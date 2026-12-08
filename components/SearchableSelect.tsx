@@ -6,17 +6,8 @@ import type { PrStateSource } from '../lib/pr-state';
 import { RepositoryMark } from './RepositoryAppearance';
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey, validRepository } from '../lib/repository-settings';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  Combobox,
-  findComboboxContainer,
-  ComboboxContent,
-  ComboboxEmpty,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxTrigger,
-} from './ui/combobox';
+import type { ReactNode } from 'react';
+import { SearchableSelectBase } from './SearchableSelectBase';
 
 export interface SelectionOption {
   value: string;
@@ -69,79 +60,22 @@ export function SearchableSelect({
     return icon && label ? <span className="subject-name">{icon}<span>{label}</span></span> : label;
   };
   const optionLabel = (value: string, label: string | undefined) => repositoryOptions && validRepository(value) ? <RepositoryMark repo={label ?? value} settings={settings[repositoryKey(value)]} /> : identityLabel(value, label);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const [container, setContainer] = useState<HTMLElement | null>(null);
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  // Saved views may refer to a value absent from the currently cached queue.
-  const choices = useMemo(
-    () => (options.some((o) => o.value === value) || !value ? options : [{ value, label: value }, ...options]),
-    [options, value]
-  );
-  const labels = useMemo(() => new Map(choices.map((o) => [o.value, o.label])), [choices]);
-  const items = useMemo(() => choices.map((o) => o.value), [choices]);
   return (
-    <Combobox
-      items={items}
-      value={value || null}
-      itemToStringLabel={(item) => labels.get(item) ?? item}
-      onValueChange={(next) => {
-        if (next !== null) onValueChange(next);
-      }}
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setContainer(findComboboxContainer(trigger.current));
-        setOpen(next);
-        setQuery('');
-      }}
-      inputValue={query}
-      onInputValueChange={setQuery}
-      autoHighlight
+    <SearchableSelectBase
+      options={options}
+      value={value}
+      onValueChange={onValueChange}
+      label={label}
+      id={id}
+      className={className}
+      popupClassName={popupClassName}
+      popupBoundary={popupBoundary}
       disabled={disabled}
-    >
-      <ComboboxTrigger
-        ref={trigger}
-        id={id}
-        value={value}
-        aria-label={label}
-        aria-describedby={describedBy}
-        aria-current={current ? 'page' : undefined}
-        className={className}
-        title={labels.get(value) ?? placeholder}
-        onKeyDown={(event) => {
-          if (
-            open ||
-            event.nativeEvent.isComposing ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.key.length !== 1 ||
-            event.key === ' '
-          )
-            return;
-          // Base UI's closed-trigger typeahead commits immediately. Search first,
-          // leaving the current selection intact until the user chooses an item.
-          event.preventBaseUIHandler();
-          event.preventDefault();
-          event.stopPropagation();
-          setContainer(findComboboxContainer(trigger.current));
-          setQuery(event.key);
-          setOpen(true);
-        }}
-      >
-        {triggerLabel !== undefined ? identityLabel(value, triggerLabel) : optionLabel(value, labels.get(value)) ?? placeholder}
-      </ComboboxTrigger>
-      <ComboboxContent container={container} collisionBoundary={popupBoundary === 'viewport' ? [] : popupBoundary === 'container' ? undefined : popupBoundary} className={popupClassName}>
-        <ComboboxInput aria-label={`Search ${label.toLowerCase()}`} placeholder="Type to search…" />
-        <ComboboxEmpty>No matches. Try another search.</ComboboxEmpty>
-        <ComboboxList>
-          {(item: string) => (
-            <ComboboxItem key={item} value={item} data-value={item}>
-              {optionLabel(item, labels.get(item)) ?? item}
-            </ComboboxItem>
-          )}
-        </ComboboxList>
-      </ComboboxContent>
-    </Combobox>
+      describedBy={describedBy}
+      triggerLabel={triggerLabel !== undefined ? identityLabel(value, triggerLabel) : undefined}
+      current={current}
+      placeholder={placeholder}
+      optionLabel={optionLabel}
+    />
   );
 }

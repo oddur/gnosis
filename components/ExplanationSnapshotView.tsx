@@ -6,7 +6,15 @@ import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
 import { DiffFileHeader } from './DiffFileHeader';
-import { HeaderRow, HunkScopeLabel, TopLevelLabel } from './DiffHunkHeader';
+import { ELSEWHERE, HeaderRow, HunkScopeLabel, TopLevelLabel, elsewhereBody, hiddenBody, hiddenLabel, type GapTargets } from './DiffHunkHeader';
+import { OutlineView } from './DiffOutlineView';
+import { SectionSymbolList } from './SectionSymbols';
+import { SearchableSelectBase } from './SearchableSelectBase';
+import { SchemaDiffCards } from './SchemaDiffCards';
+import { SchemaDiagramFrame } from './SchemaDiagramCard';
+import type { ChangedSymbol } from '../lib/symbol-outline';
+import type { SectionSymbol } from '../lib/section-symbols';
+import type { HiddenTarget } from '../lib/diff-gaps';
 import type { HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { ExplanationSplit } from './ExplanationSplit';
@@ -24,7 +32,24 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
+import {
+  formatReaderFragment,
+  holdsPlace,
+  parseReaderFragment,
+  sectionCloser,
+  snapshotLineHref,
+  type ExplanationSnapshot,
+  type SnapshotCrumb,
+  type SnapshotDiagram,
+  type SnapshotExcerpt,
+  type SnapshotFile,
+  type SnapshotGap,
+  type SnapshotHunk,
+  type SnapshotOutlineSymbol,
+  type SnapshotScope,
+  type SnapshotSection,
+  type SnapshotSymbol,
+} from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -399,8 +424,20 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       noteKey(key, nav.current, at, main.current?.scrollTop ?? 0);
       go(navStep(nav.current, key === 'j' ? 1 : -1, first, last, () => at).index);
     };
+    // The section picker keeps focus after a choice, and its typeahead would take J and K for a search: on the picker,
+    // they step between sections first, as they do anywhere else in the page.
+    const picker = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.snapshot-section-picker')) return;
+      if (event.key.toLowerCase() !== 'j' && event.key.toLowerCase() !== 'k') return;
+      event.stopPropagation();
+      key(event);
+    };
     window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
+    window.addEventListener('keydown', picker, true);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keydown', picker, true);
+    };
   }, [go, first, last, reading]);
   useEffect(() => {
     let frame = 0;
@@ -456,6 +493,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     const byId = new Map(sections.map((section, index) => [section.id, { index: index + 1, title: section.title }]));
     return { terms: snapshot.terms ?? {}, section: (id) => byId.get(id), openSection: (index) => go(index) };
   }, [snapshot.terms, sections, go]);
+  // The tab's choices: the overview, when there is one, then each section by its title.
+  const sectionOptions = useMemo(
+    () => [...(snapshot.overview ? [{ value: '0', label: 'Change overview' }] : []), ...sections.map((section, i) => ({ value: String(i + 1), label: section.title }))],
+    [snapshot.overview, sections]
+  );
   const palette = snapshot.codeTheme?.palette ? codePaletteCSS(snapshot.codeTheme.name, snapshot.codeTheme.palette) : '';
   const discuss = meta.prs[0]?.url;
   const generated = meta.generatedAt ?? meta.exportedAt;
@@ -516,9 +558,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
             <button type="button" className="snapshot-icon-button" onClick={() => go(current - 1)} disabled={current <= first} aria-label="Previous section" title="Previous section (K)">
               <ArrowUp size={16} aria-hidden="true" />
             </button>
-            <span className="snapshot-position" aria-live="off">
-              {current === 0 ? 'Overview' : `Section ${current} of ${last}`}
-            </span>
+            {/* The tab's section dropdown (components/ExplanationReader.tsx): a choice is a navigation, as J and K are. */}
+            <SearchableSelectBase
+              label="Explanation section"
+              className="snapshot-section-picker"
+              value={String(current)}
+              onValueChange={(value) => go(Number(value))}
+              options={sectionOptions}
+            />
             <button type="button" className="snapshot-icon-button" onClick={() => go(current + 1)} disabled={current >= last} aria-label="Next section" title="Next section (J)">
               <ArrowDown size={16} aria-hidden="true" />
             </button>
@@ -722,19 +769,33 @@ function SnapshotSectionView({
     };
   }, [section.excerpts, styles, codeTheme]);
   const diagrams = useMemo(() => asDiagrams(section.diagrams), [section.diagrams]);
-  const hasAside = diagrams.length > 0 || section.files.length > 0;
+  // A line of this section's code, as a symbol link goes there (its fragment, so Back returns from it).
+  const jump = useContext(SymbolJumpContext);
+  const goToLine = useCallback((path: string, side: 'after' | 'before', line: number) => jump(snapshotLineHref(index, path, side, line)), [jump, index]);
+  const symbols = useMemo(() => (section.symbols ?? []).map(sectionSymbol), [section.symbols]);
+  // The schema view of the section's migrations, first in its diagram stack, as the tab's schema card shows it
+  // (components/SchemaDiagramCard.tsx): a statement's line opens in the section's code.
+  const schema = section.schema?.length ? (
+    <SchemaDiagramFrame>
+      {section.schema.map((report) => (
+        <SchemaDiffCards key={report.path} report={report} onJump={(line, side) => goToLine(report.path, side, line)} />
+      ))}
+    </SchemaDiagramFrame>
+  ) : undefined;
+  const hasAside = diagrams.length > 0 || !!schema || section.files.length > 0;
   const aside = hasAside && (
     <>
-      {diagrams.length > 0 && (
+      {(diagrams.length > 0 || schema) && (
         <DiagramStack
           places={[{ placeId: section.id, diagrams }]}
           variant="section"
           canShowCode={canShow && ((link: DiagramLink) => covers(link))}
           onShowCode={canShow && showCode}
+          schema={schema}
         />
       )}
       {section.files.map((file, i) => (
-        <SnapshotFileView key={`${file.path}:${i}`} file={file} styles={styles} codeTheme={codeTheme} />
+        <SnapshotFileView key={`${file.path}:${i}`} file={file} styles={styles} codeTheme={codeTheme} goToLine={goToLine} />
       ))}
       {!section.files.length && !!section.shownIn?.length && (
         <p className="slide-meta">
@@ -743,7 +804,8 @@ function SnapshotSectionView({
       )}
     </>
   );
-  const parts = [diagrams.length && `${diagrams.length} ${diagrams.length === 1 ? 'diagram' : 'diagrams'}`, section.files.length && `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`].filter(Boolean);
+  const drawn = diagrams.length + (schema ? 1 : 0);
+  const parts = [drawn && `${drawn} ${drawn === 1 ? 'diagram' : 'diagrams'}`, section.files.length && `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`].filter(Boolean);
   return (
     <section
       className="explanation-section snapshot-section"
@@ -789,6 +851,8 @@ function SnapshotSectionView({
             </ul>
           </div>
         )}
+        {/* Last in the column, as in the tab: the symbols the section's code changes, each opening the code at it. */}
+        {symbols.length > 0 && <SectionSymbolList symbols={symbols} onGo={(symbol) => goToLine(symbol.filePath, symbol.goTo.side, symbol.goTo.line)} />}
       </div>
       {hasAside && (
         <div ref={column} className="explanation-column explanation-section-code" role="region" aria-label={`Diagrams and code for ${section.title}`}>
@@ -816,28 +880,135 @@ function SnapshotSectionView({
  * bar (the unchanged lines above it, its lines and what it changes), drawn with the tab's own header parts
  * (components/DiffHunkHeader.tsx). The file header pins to the top of the document, and each hunk's bar pins under it.
  */
-function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; styles?: string[]; codeTheme?: string }) {
+function SnapshotFileView({
+  file,
+  styles,
+  codeTheme,
+  goToLine,
+}: {
+  file: SnapshotFile;
+  styles?: string[];
+  codeTheme?: string;
+  goToLine: (path: string, side: 'after' | 'before', line: number) => void;
+}) {
   const sheets = useStyleSheets(styles);
   const width = `${Math.max(3, String(Math.max(...file.hunks.map((h) => h.newStart + h.newLines), 1)).length)}ch`;
   const pins = usePinnedHeaders();
+  const outline = useMemo(() => file.outline?.map(changedSymbol), [file.outline]);
+  // Where a gap's hidden changes went: another section's line (its file, or a moved definition's), or this block's
+  // file again for a change another block of it shows.
+  const jump = useContext(SymbolJumpContext);
+  const gapActions = useMemo(
+    () => ({
+      onOpenHidden: (target: HiddenTarget) =>
+        target.kind === 'section'
+          ? () => jump(target.line ? snapshotLineHref(target.section, target.filePath ?? file.path, 'after', target.line) : `#s=${target.section}`)
+          : undefined,
+      onShowElsewhere: (_run: number, line?: number) => line !== undefined && goToLine(file.path, 'after', line),
+    }),
+    [jump, goToLine, file.path]
+  );
+  const name = file.path.split('/').pop() ?? file.path;
   return (
     <div ref={pins} className="review-file-group snapshot-file" data-snapshot-file={file.path} data-code-theme={codeTheme}>
       <DiffFileHeader path={file.path} previousPath={file.previousPath} status={file.status} additions={file.additions} deletions={file.deletions} countsLabel="in this section" />
       <div className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties}>
+        {/* The file's outline, between its header and its first hunk, as the tab's diff shows it: read-only here. */}
+        {outline && <OutlineView symbols={outline} fileName={name} onGo={(symbol) => goToLine(file.path, symbol.first.side, symbol.first.line)} />}
         {file.hunks.map((hunk, i) => {
           const previous = file.hunks[Math.max(0, i - 1)];
           const skipped = i > 0 ? hunk.newStart - (previous.newStart + previous.newLines) : file.status === 'added' ? 0 : hunk.newStart - 1;
           return (
             <div key={i} className="diff-hunk snapshot-hunk">
-              <HunkHeader hunk={hunk} hidden={skipped} file={file.path} />
+              <HunkHeader hunk={hunk} hidden={skipped} file={file.path} actions={gapActions} />
               <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} symbols={hunk.symbols} />
             </div>
           );
         })}
+        {file.trailingGap && <TrailingGap gap={file.trailingGap} file={file.path} actions={gapActions} />}
       </div>
     </div>
   );
 }
+
+/** What a gap's targets do in the reader: a section's line is a jump; code no section shows is text, as it opens nothing. */
+interface GapActions {
+  onOpenHidden: (target: HiddenTarget) => (() => void) | undefined;
+  onShowElsewhere: (run: number, line?: number) => void;
+}
+
+/** A snapshot gap as the tab's gap bar reads it (lib/diff-gaps.ts `DiffGap`): its hidden changes' targets. */
+function gapTargets(gap: SnapshotGap, file: string): GapTargets {
+  return {
+    hiddenIn: gap.hiddenIn?.map((target): HiddenTarget =>
+      target.kind === 'section'
+        ? { kind: 'section', section: target.section, names: target.names, ...(target.line ? { line: target.line } : {}), ...(target.path && target.path !== file ? { filePath: target.path } : {}) }
+        : target
+    ),
+    ...(gap.elsewhere ? { elsewhere: 0, ...(gap.elsewhere.line ? { elsewhereLine: gap.elsewhere.line } : {}) } : {}),
+  };
+}
+
+/**
+ * The bar after a file's last hunk when the changes after it are shown elsewhere or left out (#563), as the tab's
+ * trailing bar says it (components/ChangesDiff.tsx `TrailingBar`). The file has no more lines here, so nothing reveals.
+ */
+function TrailingGap({ gap, file, actions }: { gap: SnapshotGap; file: string; actions: GapActions }) {
+  const targets = gapTargets(gap, file);
+  const hiddenIn = !!targets.hiddenIn?.length;
+  return (
+    <div
+      className="diff-gap"
+      role="group"
+      aria-label={hiddenIn ? hiddenLabel({ gap: targets }) : ELSEWHERE}
+      data-trailing=""
+      data-hidden-in={hiddenIn || undefined}
+      data-elsewhere={targets.elsewhere}
+    >
+      <span className="diff-gap-trailing">
+        {hiddenIn ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere) : elsewhereBody(targets, actions.onShowElsewhere)}
+      </span>
+    </div>
+  );
+}
+
+/** A snapshot's outline entry as the tab's outline takes it (lib/symbol-outline.ts `ChangedSymbol`). */
+function changedSymbol(symbol: SnapshotOutlineSymbol): ChangedSymbol {
+  const first = { side: symbol.side, line: symbol.line };
+  return {
+    id: symbol.id,
+    change: symbol.change,
+    definition: definitionOf(symbol, symbol.line),
+    side: symbol.side,
+    parents: symbol.parents.map((parent) => definitionOf(parent, symbol.line)),
+    first,
+    added: symbol.added,
+    deleted: symbol.deleted,
+  };
+}
+
+/** A crumb as a definition, for the parts that name it: it has no lines of its own in the reader. */
+function definitionOf(crumb: SnapshotCrumb, line: number): SyntaxDefinition {
+  return {
+    kind: crumb.kind as DefinitionKind,
+    name: crumb.name,
+    label: crumb.name,
+    crumb: crumb.crumb,
+    ...(crumb.keyword ? { crumbKeyword: crumb.keyword } : {}),
+    start: line,
+    end: line,
+    signatureEnd: line,
+  };
+}
+
+/** A snapshot's section symbol as the tab's Symbols line takes it (lib/section-symbols.ts `SectionSymbol`). */
+const sectionSymbol = (symbol: NonNullable<SnapshotSection['symbols']>[number], i: number): SectionSymbol => ({
+  key: `${i}\u0000${symbol.path}`,
+  filePath: symbol.path,
+  change: symbol.change,
+  name: symbol.name,
+  goTo: { line: symbol.line, side: symbol.side },
+});
 
 /** A hunk's rows, by type only: what the tab's range and counts read (lib/diff-gaps.ts `hunkRange`, `hunkCounts`). */
 function hunkRows(hunk: SnapshotHunk): DiffRow[] | undefined {
@@ -854,18 +1025,37 @@ function hunkRows(hunk: SnapshotHunk): DiffRow[] | undefined {
  * The bar above a hunk, as the tab's gap bar heads one (components/ChangesDiff.tsx `GapBar`): the unchanged lines it
  * leaves out, then the hunk's counts and lines. The file has no more lines here, so nothing reveals.
  */
-function HunkHeader({ hunk, hidden, file }: { hunk: SnapshotHunk; hidden: number; file: string }) {
+function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidden: number; file: string; actions: GapActions }) {
   const rows = hunkRows(hunk);
   const scope = hunk.scope && hunkScope(hunk.scope);
   const name = file.split('/').pop() ?? file;
-  const label = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : 'Hunk';
+  // A gap over changes this section does not show says where they went, as the tab's does (#563).
+  const targets = hunk.gap && gapTargets(hunk.gap, file);
+  const hiddenIn = !!targets?.hiddenIn?.length;
+  const elsewhere = targets?.elsewhere !== undefined;
+  const lines = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : '';
+  const label = targets && hiddenIn ? hiddenLabel({ gap: targets, hidden: hidden > 0 ? hidden : undefined }) : elsewhere ? ELSEWHERE : lines || 'Hunk';
+  const controls =
+    targets && hiddenIn
+      ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere)
+      : targets && elsewhere
+        ? elsewhereBody(targets, actions.onShowElsewhere)
+        : lines && <span className="diff-gap-count">{lines}</span>;
   return (
-    <div className="diff-gap" role="group" aria-label={label} data-hunk-header="" data-snapshot-gap={hidden || undefined}>
+    <div
+      className="diff-gap"
+      role="group"
+      aria-label={label}
+      data-hunk-header=""
+      data-snapshot-gap={hidden || undefined}
+      data-hidden-in={hiddenIn || undefined}
+      data-elsewhere={targets?.elsewhere}
+    >
       <HeaderRow
         location={
           scope ? <HunkScopeLabel scope={scope} file={name} /> : hunk.scope && 'topLevel' in hunk.scope ? <TopLevelLabel file={name} /> : undefined
         }
-        controls={hidden > 0 ? <span className="diff-gap-count">{label}</span> : undefined}
+        controls={controls || undefined}
         range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
         counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
       />

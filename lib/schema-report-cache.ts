@@ -78,6 +78,16 @@ export function loadSchemaReport(request: SchemaReportRequest): Promise<SchemaRe
   return work;
 }
 
+/**
+ * The report an export takes (lib/explanation-snapshot-render.ts): the one the tab has read, else a read that makes no
+ * model call, whatever the reader agreed to before: a model's reading comes only from its cache.
+ */
+export function exportSchemaReport(request: SchemaReportRequest): Promise<SchemaReport> {
+  const value = cached.get(schemaRequestKey(request));
+  if (value) return Promise.resolve(value);
+  return window.electronAPI.schemaReport({ ...request, allowModel: false });
+}
+
 export type SchemaReportState =
   | { status: 'loading' }
   | { status: 'ready'; report: SchemaReport }

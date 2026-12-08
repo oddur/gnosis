@@ -15,6 +15,7 @@ import { inspectionFiles } from './inspection-cache';
 import { readDefinitions } from './syntax-scope-client';
 import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
 import { fileRevisionKey, type PrFileSide } from './pr-changes';
+import { exportSchemaReport } from './schema-report-cache';
 
 /**
  * The app's drawing and highlighting for a snapshot (lib/explanation-snapshot-build.ts): diagrams through the same
@@ -38,6 +39,8 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     // Each shown hunk of an excerpt, as the section's hunks are, with the excerpt's own appearance.
     definitions: fileDefinitions,
     excerpt: (excerpt) => Promise.all(excerpt.hunks.map((hunk) => renderHunk(excerpt, hunk, excerptAppearance(appearance)))),
+    // The schema card's reports, as the tab read them, else read without a model call.
+    schema: exportSchemaReport,
   };
 }
 

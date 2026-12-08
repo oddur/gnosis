@@ -41,7 +41,8 @@ import { reviewFileStatus } from '../lib/review-diff';
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
-import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
+import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols, exportParityDefinitions, exportParityFixtureReview, exportSchemaReport } from './fixtures/explanation-export';
+import type { SchemaReport } from '../lib/schema-diff';
 import { outsideLinks, snapshotLinker, snapshotScopes } from '../lib/explanation-snapshot-symbols';
 import type { SyntaxDefinition } from '../lib/syntax-scope';
 import { explanationDiffPlace } from '../lib/symbol-link-sections';
@@ -766,8 +767,11 @@ void test("each hunk's breadcrumb is the tab's: tree-sitter's chain, top level, 
 
 void test('without code, or without the tab\'s resolver, nothing links', async () => {
   for (const [code, symbols] of [['none', exportFixtureSymbols()], ['diffs', null]] as const) {
-    const json = JSON.stringify((await buildLinked(code, symbols)).snapshot);
-    assert.ok(!json.includes('&line=') && !json.includes('bounded-queue') && !json.includes('"symbols"'), `${code}: no links`);
+    const { snapshot } = await buildLinked(code, symbols);
+    const json = JSON.stringify(snapshot);
+    // The Symbols line under the prose is no link: only the code's ⌘-click names are.
+    const linked = snapshot.sections.some((section) => section.files.some((file) => file.hunks.some((hunk) => hunk.symbols)) || section.excerpts?.some((excerpt) => excerpt.hunks.some((hunk) => hunk.symbols)));
+    assert.ok(!json.includes('&line=') && !json.includes('bounded-queue') && !linked, `${code}: no links`);
   }
   const none = JSON.stringify((await buildLinked('none')).snapshot);
   assert.ok(!none.includes('"crumbs"') && !none.includes('"topLevel"'), 'no breadcrumbs');
@@ -832,6 +836,38 @@ void test("whatever it is given, the builder's snapshot passes the validator, an
   assert.ok(shown.length > MAX_OPEN_POINT_LENGTH);
   assert.deepEqual(shownOpenPoints([shown], true), [shown]);
   assert.notDeepEqual(shownOpenPoints([shown]), [shown]);
+
+  // Outlines, the Symbols line, gaps (#563) and schema cards (tests/explanation-snapshot-parity.test.ts): long names
+  // with hidden characters, kinds the reader does not know and an oversized schema report are clipped or left out.
+  const parity = async (definitions: (path: string) => ReturnType<typeof exportParityDefinitions>, schema: () => SchemaReport, mutate?: (review: ReturnType<typeof exportParityFixtureReview>) => void) => {
+    const review = exportParityFixtureReview();
+    mutate?.(review);
+    const renderers: SnapshotRenderers = { ...excerptRenderers().renderers, definitions: (file) => Promise.resolve(definitions(file.path)), schema: () => Promise.resolve(schema()) };
+    const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers);
+    const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    assert.ok(read.ok, read.ok ? '' : read.error);
+    return snapshot;
+  };
+  const named = await parity(
+    (path) => {
+      const found = exportParityDefinitions(path);
+      const odd = (d: SyntaxDefinition): SyntaxDefinition => ({ ...d, name: long, crumb: `function ${long}`, crumbKeyword: long });
+      return found && { after: found.after?.map(odd), before: found.before?.map((d, i) => (i ? { ...d, kind: 'constant' as never } : d)) };
+    },
+    () => {
+      const report = exportSchemaReport();
+      report.files[0].summary = [`Creates ${long.repeat(20)}`];
+      report.files[0].tables[0].name = long;
+      return report;
+    },
+    (review) => (review.slides[1].diffHunks[0].label = `fn ${long}`)
+  );
+  assert.ok((named.sections[1].files[0].outline?.[0].crumb.length ?? 0) <= 300);
+  assert.ok(named.sections[1].symbols?.every((symbol) => symbol.name.length <= 1000));
+  assert.ok(named.sections[2].files[1].hunks[0].gap?.hiddenIn?.some((target) => target.kind === 'section' && target.names[0].length <= 300));
+  // A report the validator would refuse (its summary too long once its hidden characters show) is left out.
+  assert.equal(named.sections[1].schema, undefined);
+  await parity(() => undefined, () => ({ files: [] }));
 });
 
 void test('the file bounds the gaps only when its text is the code the hunks show; else the patch crumbs', async () => {

@@ -5,6 +5,7 @@ import { withDiagramFixtures } from './explanation-diagrams';
 import { createSymbolResolver, type SymbolResolver } from '../../lib/symbol-links';
 import { patchDefinitions } from '../../lib/patch-symbols';
 import type { SyntaxDefinition } from '../../lib/syntax-scope';
+import type { SchemaReport } from '../../lib/schema-diff';
 
 /**
  * A synthetic explanation for Export as HTML (lib/explanation-snapshot-build.ts): a stack of two PRs with an overview,
@@ -217,4 +218,126 @@ export function exportFixtureSymbols(): SymbolResolver {
     },
   ];
   return createSymbolResolver(files, true, files.map((file) => file.path));
+}
+
+// ── Parity with the tab: outlines, focused sections' gaps, and the schema view ─────────────────────────────────────
+
+const WORKER_FILE = 'src/worker.ts';
+export const MIGRATION_FILE = 'db/migrations/0042_queue_slots.sql';
+/**
+ * One hunk of the worker, sliced across sections (#563): section 2 shows `start` and `pause`, section 3 shows `stop`,
+ * and the constant between `start` and `pause` is in no section, so each section's gaps say where the rest went.
+ */
+const WORKER_HUNK = [
+  ' export function start() {',
+  '-  return 0;',
+  '+  return begin();',
+  ' }',
+  '+export const LIMIT = 4;',
+  ' export function pause() {',
+  '-  wait();',
+  '+  await wait();',
+  ' }',
+  ' export function stop() {',
+  '-  halt();',
+  '+  halt(true);',
+  ' }',
+].join('\n');
+const MIGRATION_HUNK = [
+  '+CREATE TABLE queue_slot (',
+  '+  id bigint PRIMARY KEY,',
+  '+  worker_id bigint NOT NULL REFERENCES worker (id),',
+  '+  acquired_at timestamptz DEFAULT now()',
+  '+);',
+].join('\n');
+
+/** The worker's definitions on each side, as tree-sitter reads them. */
+export const WORKER_DEFINITIONS = {
+  after: [definition('start', 1, 3), definition('pause', 5, 7), definition('stop', 8, 10)],
+  before: [definition('start', 1, 3), definition('pause', 4, 6), definition('stop', 7, 9)],
+};
+
+/**
+ * The fixture explanation with what the tab shows beside its code: section 2 shows two slices of the worker's hunk and a
+ * migration with a schema view; section 3 shows the worker's third slice after its test.
+ */
+export function exportParityFixtureReview(): ReviewGuide {
+  const review = exportFixtureReview();
+  const prefix = memberPrefix(members[1]);
+  const worker = `${prefix}${WORKER_FILE}`;
+  const migration = `${prefix}${MIGRATION_FILE}`;
+  const highlighted = review.slides[0].diffHunks[0].renderedHtml;
+  const slice = (start: number, end: number, label: string, sliceId: string) => ({
+    filePath: worker,
+    hunkHeader: '@@ -1,9 +1,10 @@',
+    content: WORKER_HUNK,
+    language: 'typescript',
+    renderedHtml: highlighted,
+    lineRanges: [{ start, end }],
+    label,
+    sliceId,
+  });
+  review.changedFiles = [
+    ...(review.changedFiles ?? []),
+    { filename: worker, status: 'modified', additions: 4, deletions: 3 },
+    { filename: migration, status: 'added', additions: 5, deletions: 0 },
+  ];
+  review.totalFilesChanged = review.changedFiles.length;
+  const [, second, third] = review.slides;
+  second.diffHunks = [
+    slice(0, 3, 'fn start', 'w-start'),
+    slice(5, 8, 'fn pause', 'w-pause'),
+    { filePath: migration, hunkHeader: '@@ -0,0 +1,5 @@', content: MIGRATION_HUNK, language: 'sql', renderedHtml: highlighted },
+  ];
+  second.affectedFiles = [worker, migration];
+  third.diffHunks = [...third.diffHunks, slice(9, 12, 'fn stop', 'w-stop')];
+  third.affectedFiles = [...third.affectedFiles, worker];
+  return review;
+}
+
+/** The definitions the parity fixture's files have, by path in the repository, as the export reads them. */
+export function exportParityDefinitions(path: string): { after?: SyntaxDefinition[]; before?: SyntaxDefinition[] } | undefined {
+  if (path.endsWith('src/command-queue.ts')) return { after: QUEUE_DEFINITIONS };
+  if (path.endsWith(WORKER_FILE)) return WORKER_DEFINITIONS;
+  return undefined;
+}
+
+/** What Postgres's parser reads from the fixture's migration (src/schema-diff-service.ts), as code derives it. */
+export function exportSchemaReport(): SchemaReport {
+  return {
+    files: [
+      {
+        path: MIGRATION_FILE,
+        dialect: { dialect: 'postgres', confidence: 'high', signals: ['docker-compose image postgres'] },
+        status: 'added',
+        reader: 'postgres',
+        summary: ['Creates table `queue_slot` (3 columns)', 'Adds foreign key `queue_slot.worker_id` → `worker`'],
+        risks: [
+          { rule: 'add-column-not-null', severity: 'note', message: 'Adds `worker_id` as NOT NULL: every row needs a worker.', line: 3, table: 'public.queue_slot' },
+        ],
+        tables: [
+          {
+            key: 'public.queue_slot',
+            schema: 'public',
+            name: 'queue_slot',
+            change: 'added',
+            known: 'full',
+            columns: [
+              { kind: 'column', name: 'id', change: 'added', type: 'bigint', notNull: true, primaryKey: true, line: 2 },
+              { kind: 'column', name: 'worker_id', change: 'added', type: 'bigint', notNull: true, references: { table: 'public.worker', columns: ['id'] }, line: 3 },
+              { kind: 'column', name: 'acquired_at', change: 'added', type: 'timestamptz', notNull: false, default: 'now()', line: 4 },
+            ],
+            objects: [{ kind: 'primary', name: 'queue_slot_pkey', change: 'added', label: 'PRIMARY KEY (id)', line: 2 }],
+            line: 1,
+          },
+        ],
+        context: [{ key: 'public.worker', schema: 'public', name: 'worker', columns: [{ name: 'id', type: 'bigint' }], role: 'referenced' }],
+        edges: [{ from: 'public.queue_slot', fromColumns: ['worker_id'], to: 'public.worker', toColumns: ['id'], change: 'added' }],
+        enums: [],
+        operations: [],
+        notes: [],
+        parseErrors: [],
+      },
+    ],
+  };
 }

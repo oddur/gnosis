@@ -1,0 +1,214 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildExplanationSnapshot, sectionDiffInputs, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { validateExplanationSnapshot, type ExplanationSnapshot } from '../lib/explanation-snapshot';
+import { exportedSchemaReport, snapshotSchemaReports } from '../lib/explanation-snapshot-schema';
+import { outlineDefinitions } from '../lib/explanation-snapshot-code';
+import { outlineListing } from '../lib/outline-listing';
+import { outlineEntries, sectionSymbols } from '../lib/section-symbols';
+import { TOP_LEVEL_ID } from '../lib/symbol-outline';
+import { diffGaps, markElsewhere, markHidden } from '../lib/diff-gaps';
+import { sectionSchemaGroups } from '../lib/schema-card-groups';
+import type { MigrationReport } from '../lib/schema-diff';
+import {
+  MIGRATION_FILE,
+  exportFixtureSymbols,
+  exportParityDefinitions,
+  exportParityFixtureReview,
+  exportSchemaReport,
+} from './fixtures/explanation-export';
+
+/**
+ * What an export precomputes beside a section's code, against the tab's own functions on the parity fixture
+ * (tests/fixtures/explanation-export.ts): the file outlines and the Symbols line, the gaps over changes shown elsewhere
+ * or left out (#563), and the schema view. Each is validated, and malformed data is refused.
+ */
+
+const NOW = new Date('2026-11-20T12:00:00Z');
+const theme = () => 'gnosis-github-dark';
+
+function renderers(overrides: Partial<SnapshotRenderers> = {}): SnapshotRenderers {
+  return {
+    mermaid: () => Promise.resolve('<svg viewBox="0 0 1 1"></svg>'),
+    theme,
+    diff: (file) => Promise.resolve(file.hunks.map(() => '<pre data-diff=""></pre>')),
+    definitions: (file) => Promise.resolve(exportParityDefinitions(file.path)),
+    schema: () => Promise.resolve(exportSchemaReport()),
+    ...overrides,
+  };
+}
+
+async function build(code: 'diffs' | 'none' = 'diffs', overrides: Partial<SnapshotRenderers> = {}) {
+  const snapshot = await buildExplanationSnapshot(exportParityFixtureReview(), { code, gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers(overrides));
+  const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(read.ok, read.ok ? '' : read.error);
+  return snapshot;
+}
+
+const roundTrip = (snapshot: ExplanationSnapshot) => validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+
+void test("each file's outline is the one the tab's diff lists, from the same definitions", async () => {
+  const review = exportParityFixtureReview();
+  const snapshot = await build();
+  for (const [index, slide] of review.slides.entries()) {
+    const inputs = sectionDiffInputs(review, slide, index + 1, theme);
+    inputs.forEach((input, i) => {
+      // The tab's listing (components/useDiffFileModel.tsx), from the file's definitions as its diff hands them on.
+      const listing = outlineListing(input.gapHunks, outlineDefinitions(exportParityDefinitions(input.path), input.status));
+      const file = snapshot.sections[index].files[i];
+      assert.deepEqual(
+        file.outline?.map((symbol) => [symbol.id, symbol.change, symbol.side, symbol.line, symbol.added, symbol.deleted]),
+        listing?.symbols.map((symbol) => [symbol.id, symbol.change, symbol.first.side, symbol.first.line, symbol.added, symbol.deleted]),
+        `${input.path} in section ${index + 1}`
+      );
+    });
+  }
+  // A file without a grammar has no outline, as in the tab; a parsed one names its changed functions.
+  assert.equal(snapshot.sections[1].files.find((file) => file.path === MIGRATION_FILE)?.outline, undefined);
+  assert.deepEqual(snapshot.sections[1].files[0].outline?.map((symbol) => symbol.crumb), ['function start', 'function pause']);
+});
+
+void test("an added file's symbols are added and a deleted file's removed, as the tab's diff hands its definitions on", () => {
+  const defs = exportParityDefinitions('src/worker.ts');
+  assert.deepEqual(outlineDefinitions(defs, 'added'), { after: defs?.after, before: [] });
+  assert.deepEqual(outlineDefinitions(defs, 'deleted'), { after: [], before: defs?.before });
+  assert.deepEqual(outlineDefinitions(undefined, 'added'), { after: undefined, before: undefined });
+});
+
+void test("the Symbols line under the prose is the tab's, from its blocks' outlines", async () => {
+  const review = exportParityFixtureReview();
+  const snapshot = await build();
+  for (const [index, slide] of review.slides.entries()) {
+    const listed = sectionDiffInputs(review, slide, index + 1, theme).flatMap((input) => {
+      const listing = outlineListing(input.gapHunks, outlineDefinitions(exportParityDefinitions(input.path), input.status));
+      if (!listing) return [];
+      const lines = new Map(listing.lines);
+      if (listing.top) lines.set(TOP_LEVEL_ID, listing.top.lines);
+      return [outlineEntries({ symbols: listing.symbols, lines }, input.filePath)];
+    });
+    const expected = sectionSymbols(listed).map((symbol) => [symbol.name, symbol.change, symbol.goTo.side, symbol.goTo.line]);
+    assert.deepEqual(
+      (snapshot.sections[index].symbols ?? []).map((symbol) => [symbol.name, symbol.change, symbol.side, symbol.line]),
+      expected,
+      `section ${index + 1}`
+    );
+  }
+  assert.deepEqual(snapshot.sections[1].symbols?.map((symbol) => [symbol.name, symbol.path]), [
+    ['start', 'src/worker.ts'],
+    ['pause', 'src/worker.ts'],
+  ]);
+});
+
+void test('gaps say where the changes a section leaves out went, as the tab marks them (#563)', async () => {
+  const review = exportParityFixtureReview();
+  const snapshot = await build();
+  // The tab's marks on section 2's worker block (components/useDiffFileModel.tsx).
+  const [worker] = sectionDiffInputs(review, review.slides[1], 2, theme);
+  const marked = markHidden(markElsewhere(diffGaps(worker.gapHunks, undefined, { partial: true }) ?? [], worker.elsewhere), worker.gapHunks, worker.hidden);
+  const app = marked.filter((gap) => gap.hiddenIn?.length).map((gap) => [gap.index, gap.hiddenIn?.map((target) => target.kind)]);
+  const file = snapshot.sections[1].files[0];
+  const exported = [
+    ...file.hunks.flatMap((hunk, i) => (hunk.gap?.hiddenIn ? [[i, hunk.gap.hiddenIn.map((target) => target.kind)]] : [])),
+    ...(file.trailingGap?.hiddenIn ? [[file.hunks.length, file.trailingGap.hiddenIn.map((target) => target.kind)]] : []),
+  ];
+  assert.deepEqual(exported, app);
+  // Section 2: the constant between `start` and `pause` is in no section; `stop`, after them, is in section 3.
+  assert.deepEqual(file.hunks[1].gap, { hiddenIn: [{ kind: 'outside', lines: 1, side: 'after', start: 4, end: 4 }] });
+  assert.deepEqual(file.trailingGap, { hiddenIn: [{ kind: 'section', section: 3, names: ['fn stop'], line: 9 }] });
+  // Section 3: both of section 2's slices, named once, then the code left out.
+  assert.deepEqual(snapshot.sections[2].files[1].hunks[0].gap, {
+    hiddenIn: [
+      { kind: 'section', section: 2, names: ['fn start', 'fn pause'], line: 2 },
+      { kind: 'outside', lines: 1, side: 'after', start: 4, end: 4 },
+    ],
+  });
+});
+
+void test('a gap names a section by its number in the export: a draft section it went to is not named', async () => {
+  const review = exportParityFixtureReview();
+  review.slides[2].draftStatus = 'writing' as never;
+  const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(roundTrip(snapshot).ok);
+  assert.equal(snapshot.sections.length, 2);
+  assert.equal(snapshot.sections[1].files[0].trailingGap, undefined, 'section 3 is a draft: nothing to point to');
+});
+
+void test('the schema view is the reports the tab shows for the section, code-derived and verified only', async () => {
+  const review = exportParityFixtureReview();
+  const asked: string[][] = [];
+  const snapshot = await build('diffs', {
+    schema: (request) => {
+      asked.push(request.files.map((file) => file.path));
+      return Promise.resolve(exportSchemaReport());
+    },
+  });
+  // The tab's request (lib/schema-card-groups.ts), and only the section that has the migration.
+  assert.deepEqual(asked, sectionSchemaGroups(review, review.slides[1].affectedFiles, review.prUrl).map((group) => group.request.files.map((file) => file.path)));
+  assert.deepEqual(snapshot.sections.map((section) => section.schema?.map((report) => report.path)), [undefined, [MIGRATION_FILE], undefined]);
+  assert.deepEqual(snapshot.sections[1].schema?.[0], exportSchemaReport().files[0]);
+
+  // From the model path: what code verified, with its note, and never a model's engine note or a pending read.
+  const model: MigrationReport = {
+    ...exportSchemaReport().files[0],
+    reader: 'model',
+    risks: [...exportSchemaReport().files[0].risks, { rule: 'engine-note', severity: 'note', message: 'A guess.', line: 1, source: 'engine' }],
+    unverified: [{ line: 7, reason: 'cites no line' }],
+  };
+  const kept = exportedSchemaReport(model);
+  assert.deepEqual(kept?.risks.map((risk) => risk.rule), ['add-column-not-null']);
+  assert.deepEqual(kept.unverified, [{ line: 7, reason: 'cites no line' }]);
+  assert.equal(exportedSchemaReport({ ...model, retryable: true }), undefined);
+  assert.equal(exportedSchemaReport({ ...model, tables: [], risks: [], summary: [], edges: [], context: [], unverified: undefined }), undefined, 'nothing to show');
+  assert.equal(exportedSchemaReport({ ...model, unsupported: 'Not Postgres.', needsModel: true })?.needsModel, undefined);
+  // A report of a file the section does not show, or a failed read, is left out.
+  assert.deepEqual(snapshotSchemaReports([exportSchemaReport(), undefined], [[{ reportPath: 'db/other.sql' }], [{ reportPath: MIGRATION_FILE }]]), []);
+  const failed = await build('diffs', { schema: () => Promise.reject(new Error('offline')) });
+  assert.equal(failed.sections[1].schema, undefined);
+});
+
+void test('"No code" leaves out outlines, symbols, gaps and the schema cards', async () => {
+  const snapshot = await build('none');
+  const json = JSON.stringify(snapshot);
+  for (const key of ['"outline"', '"symbols"', '"gap"', '"trailingGap"', '"schema"']) assert.ok(!json.includes(key), key);
+  // And the validator refuses them there.
+  const withCode = await build();
+  const forged = structuredClone(snapshot);
+  forged.sections[1].schema = withCode.sections[1].schema;
+  assert.equal(roundTrip(forged).ok, false, 'schema without code');
+  const symbols = structuredClone(snapshot);
+  symbols.sections[1].symbols = withCode.sections[1].symbols;
+  assert.equal(roundTrip(symbols).ok, false, 'symbols without code');
+});
+
+void test('the validator rejects malformed outlines, symbols, gaps and schema reports', async () => {
+  const snapshot = await build();
+  const outline = (s: ExplanationSnapshot) => s.sections[1].files[0].outline?.[0] as NonNullable<ExplanationSnapshot['sections'][number]['files'][number]['outline']>[number];
+  const report = (s: ExplanationSnapshot) => (s.sections[1].schema as MigrationReport[])[0];
+  const broken: [string, (s: ExplanationSnapshot) => void][] = [
+    ['outline kind', (s) => (outline(s).kind = 'script')],
+    ['outline change', (s) => ((outline(s) as { change: string }).change = 'moved')],
+    ['outline line', (s) => (outline(s).line = 0)],
+    ['outline id', (s) => (outline(s).id = 'x'.repeat(5000))],
+    ['symbol side', (s) => (((s.sections[1].symbols ?? [])[0] as { side: string }).side = 'both')],
+    ['gap section', (s) => (s.sections[1].files[0].trailingGap = { hiddenIn: [{ kind: 'section', section: 9, names: [] }] })],
+    ['gap kind', (s) => (s.sections[1].files[0].trailingGap = { hiddenIn: [{ kind: 'changes' } as never] })],
+    ['empty gap', (s) => (s.sections[1].files[0].trailingGap = {})],
+    ['outside lines', (s) => (s.sections[1].files[0].hunks[1].gap = { hiddenIn: [{ kind: 'outside', lines: 1, side: 'after', start: 5, end: 4 }] })],
+    ['engine note', (s) => report(s).risks.push({ rule: 'engine-note', severity: 'note', message: 'x', line: 1, source: 'engine' })],
+    ['pending read', (s) => (report(s).retryable = true)],
+    ['table change', (s) => ((report(s).tables[0] as { change: string }).change = 'exploded')],
+    ['risk line', (s) => (report(s).risks[0].line = 0)],
+    ['empty report', (s) => Object.assign(report(s), { summary: [], risks: [], tables: [] })],
+    ['too many reports', (s) => (s.sections[1].schema = Array.from({ length: 51 }, () => report(s)))],
+  ];
+  for (const [name, mutate] of broken) {
+    const copy = structuredClone(snapshot);
+    mutate(copy);
+    assert.equal(roundTrip(copy).ok, false, name);
+  }
+  // Unknown fields are dropped.
+  const extra = structuredClone(snapshot) as unknown as { sections: { schema: Record<string, unknown>[] }[] };
+  extra.sections[1].schema[0].secret = 'x';
+  const read = roundTrip(extra as unknown as ExplanationSnapshot);
+  assert.ok(read.ok && !('secret' in (read.snapshot.sections[1].schema?.[0] ?? {})));
+});

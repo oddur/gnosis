@@ -1,6 +1,6 @@
 import { DiagramStack } from './ExplanationDiagrams';
-import { SchemaDiagramCard, type SchemaCardGroup } from './SchemaDiagramCard';
-import { isMigrationPath } from '../lib/schema-diff';
+import { SchemaDiagramCard } from './SchemaDiagramCard';
+import { sectionSchemaGroups } from '../lib/schema-card-groups';
 import { MechanismDiagram } from './MechanismDiagram';
 import { isMarkdownFile } from '../lib/markdown-review';
 import { useSessionScroll, useSessionDraft } from '../lib/session-drafts';
@@ -825,44 +825,7 @@ function SlideViewContent({
   );
   // The section's Postgres migrations: a schema card drawn by code (components/SchemaDiagramCard.tsx), the same cards
   // as Changes shows. Grouped by PR, since a stack's members each have their own revisions.
-  const schemaGroups = useMemo((): SchemaCardGroup[] => {
-    const own = slide.affectedFiles.filter(isMigrationPath);
-    if (!own.length || !review) return [];
-    const changed = review.changedFiles?.length
-      ? review.changedFiles.map((file) => ({ path: file.filename, previousPath: file.previousFilename, status: file.status }))
-      : slide.affectedFiles.map((path) => ({ path, previousPath: undefined, status: 'modified' }));
-    const groups = new Map<string, SchemaCardGroup>();
-    for (const reviewPath of own) {
-      const { member, path } = sourceForPath(review, reviewPath);
-      const url = member?.url ?? prUrl;
-      const baseSha = member?.baseSha ?? review.baseSha;
-      const headSha = member?.headSha ?? review.headSha;
-      if (!baseSha || !headSha) continue;
-      let group = groups.get(url);
-      if (!group) {
-        const files = changed.flatMap((file) => {
-          const source = sourceForPath(review, file.path);
-          if ((source.member?.url ?? prUrl) !== url || !isMigrationPath(source.path)) return [];
-          const previous = file.previousPath && sourceForPath(review, file.previousPath).path;
-          return [{ path: source.path, ...(previous ? { previousPath: previous } : {}), status: file.status }];
-        });
-        group = {
-          request: {
-            url,
-            baseRepo: member?.baseRepo ?? review.baseRepo,
-            headRepo: member?.headRepo ?? review.headRepo,
-            baseSha,
-            headSha,
-            files,
-          },
-          files: [],
-        };
-        groups.set(url, group);
-      }
-      group.files.push({ reportPath: path, reviewPath });
-    }
-    return [...groups.values()];
-  }, [slide.affectedFiles, review, prUrl]);
+  const schemaGroups = useMemo(() => sectionSchemaGroups(review, slide.affectedFiles, prUrl), [slide.affectedFiles, review, prUrl]);
   const schemaCard = schemaGroups.length > 0 && (
     <SchemaDiagramCard
       groups={schemaGroups}

@@ -1,5 +1,5 @@
 import type { DiffHunk, ReviewGuide, Slide } from './types';
-import { afterLines, hunkCounts, matchesAfter, type GapHunk } from './diff-gaps';
+import { afterLines, hunkCounts, matchesAfter, type ElsewhereChange, type GapHunk, type HiddenChange, type HiddenTarget } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
@@ -8,7 +8,12 @@ import { normalizeReviewTerms } from './explanation-terms';
 import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
 import { withoutCheckMarks } from './narrative-review';
 import { sliceOwners, rangeBlockHunks } from './explanation-ranges';
-import { groupSlideHunks } from './slide-file-groups';
+import { elsewhereChanges, groupSlideHunks } from './slide-file-groups';
+import { LFS_VERSION } from './git-lfs';
+import { sectionSchemaGroups } from './schema-card-groups';
+import { snapshotSchemaReports, validateSnapshotSchema } from './explanation-snapshot-schema';
+import type { SchemaReport, SchemaReportRequest } from './schema-diff';
+import { snapshotGaps, snapshotOutline, snapshotSectionSymbols, type BlockOutline } from './explanation-snapshot-code';
 import { reviewGapHunks } from './review-gap-hunks';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, type DiffAppearance } from './review-diff';
 import { topToBottomSource } from './diagram-direction';
@@ -34,6 +39,7 @@ import {
   SNAPSHOT_VERSION,
   isPlainDiffHtml,
   omitEvidence,
+  withVisibleCharacters,
   withoutEvidence,
   type ExplanationSnapshot,
   type SnapshotCode,
@@ -41,6 +47,7 @@ import {
   type SnapshotDiagram,
   type SnapshotExcerpt,
   type SnapshotFile,
+  type SnapshotHiddenTarget,
   type SnapshotPr,
   type SnapshotSection,
 } from './explanation-snapshot';
@@ -77,6 +84,11 @@ export interface SnapshotRenderers {
   icon?: (path: string) => { name: string; dark: string };
   /** The Pierre theme the section's saved hunks were highlighted in (components/ReviewDiff.tsx `reviewDiffTheme`). */
   theme: (hunks: readonly DiffHunk[]) => string;
+  /**
+   * The schema report of a PR's migrations, as the tab's schema card reads it (lib/schema-report-cache.ts), never with a
+   * model call. Without it, or when it fails, the section has no schema view.
+   */
+  schema?: (request: SchemaReportRequest) => Promise<SchemaReport>;
 }
 
 /** One file block of a section, as its code column shows it. */
@@ -96,7 +108,7 @@ export interface SnapshotDefinitionsInput {
   baseSha: string;
   headSha: string;
   blobSha?: string;
-  /** Some shown hunk only deletes: its scope is read from the old side. */
+  /** Some shown hunk deletes lines: the old side is read, for delete-only hunks' scopes and the outline's removed symbols. */
   before: boolean;
 }
 
@@ -120,20 +132,25 @@ export function sectionDiffInputs(
   section: number,
   theme: (hunks: readonly DiffHunk[]) => string,
   appearance: DiffAppearance = DEFAULT_DIFF_APPEARANCE
-): (SnapshotDiffInput & { previousPath?: string; filePath: string; patch: string })[] {
+): SectionDiffInput[] {
   const context = diffContextLines(appearance);
   const owners = sliceOwners(review.slides);
   const metadata = new Map(review.changedFiles?.map((file) => [file.filename, file]));
-  return groupSlideHunks(slide.diffHunks).flatMap((group) => {
-    if (imageMimeType(group.filePath)) return [];
+  // Each block's slices cut to their ranges (#563), and the changes its file's other blocks show, as SlideView has them.
+  const groups = groupSlideHunks(slide.diffHunks).map((group) => {
     const ranged = rangeBlockHunks(group.hunks, { context, owners, section });
+    return { ...group, hunks: ranged.hunks, hidden: ranged.hidden };
+  });
+  const elsewhere = elsewhereChanges(groups, (filePath) => metadata.get(filePath)?.status);
+  return groups.flatMap((group) => {
+    if (imageMimeType(group.filePath)) return [];
     const known = metadata.get(group.filePath);
-    const status = reviewFileStatus(known?.status, ranged.hunks);
+    const status = reviewFileStatus(known?.status, group.hunks);
     // Review checks stay in view with context around them, as in the tab (components/SlideView.tsx `pinnedLines`).
     const pins = (slide.reviewChecks ?? [])
       .filter((check) => check.filePath === group.filePath && check.startLine != null)
       .map((check) => ({ line: check.startLine as number }));
-    const shown = reviewGapHunks(ranged.hunks, { status, context, pins });
+    const shown = reviewGapHunks(group.hunks, { status, context, pins });
     if (!shown.hunks.length) return [];
     return [
       {
@@ -146,10 +163,30 @@ export function sectionDiffInputs(
         theme: theme(group.hunks),
         // Bidi controls and invisible characters show as markers, in the highlighted code too (lib/visible-characters.ts).
         hunks: shown.hunks.map((hunk) => ({ ...hunk, rows: hunk.rows.map((row) => ({ ...row, text: showHiddenCharacters(row.text) })) })),
+        gapHunks: shown.hunks,
+        hidden: group.hidden,
+        ...(elsewhere.get(group.key)?.length ? { elsewhere: elsewhere.get(group.key) } : {}),
+        // ReviewDiff's rule: added, deleted and LFS files reveal nothing between their hunks.
+        expandable: status !== 'added' && status !== 'deleted' && !group.hunks.some((hunk) => hunk.content.includes(LFS_VERSION)),
       },
     ];
   });
 }
+
+/** A section's file block as the builder takes it: what the renderer draws, and what its gaps and outline read. */
+export type SectionDiffInput = SnapshotDiffInput & {
+  previousPath?: string;
+  /** The diff's own path (a stack's carries its PR's prefix) and its shown hunks' patch. */
+  filePath: string;
+  patch: string;
+  /** The shown hunks as ReviewDiff has them, before hidden characters become markers: what its gaps and outline read. */
+  gapHunks: GapHunk[];
+  /** The changes the block leaves out between its slices, and where each went (lib/explanation-ranges.ts). */
+  hidden: HiddenChange[];
+  /** The changes its file's other blocks in the section show (lib/slide-file-groups.ts `elsewhereChanges`). */
+  elsewhere?: ElsewhereChange[];
+  expandable: boolean;
+};
 
 const isStatus = (value: unknown): value is SnapshotFile['status'] =>
   value === 'added' || value === 'deleted' || value === 'modified' || value === 'renamed';
@@ -346,6 +383,47 @@ export function shownIn(slide: Pick<Slide, 'shownIn'>, slides: readonly Slide[],
   });
 }
 
+/**
+ * A hidden change's section (lib/explanation-ranges.ts numbers it among all slides) as this export numbers it, with its
+ * file shown as in the repository; undefined when that section is a draft, not exported.
+ */
+function exportedSection(
+  section: number,
+  slides: readonly Slide[],
+  written: readonly Slide[],
+  display: (path: string) => string,
+  target: Extract<HiddenTarget, { kind: 'section' }>
+): SnapshotHiddenTarget | undefined {
+  const [number] = shownIn({ shownIn: [section] }, slides, written);
+  if (!number) return undefined;
+  return {
+    kind: 'section',
+    section: number,
+    names: target.names.map(showHiddenCharacters),
+    ...(target.line !== undefined ? { line: target.line } : {}),
+    ...(target.filePath ? { path: display(target.filePath) } : {}),
+  };
+}
+
+/**
+ * The section's schema view, as its schema card shows it (components/SchemaDiagramCard.tsx): the reports of its own
+ * migrations, read through `renderers.schema`. A read that fails leaves its group out, as the card would show an error.
+ */
+async function sectionSchema(review: ReviewGuide, slide: Slide, renderers: SnapshotRenderers) {
+  const groups = renderers.schema ? sectionSchemaGroups(review, slide.affectedFiles, review.prUrl) : [];
+  if (!groups.length || !renderers.schema) return [];
+  const read = renderers.schema;
+  const reports = await Promise.all(groups.map((group) => Promise.resolve().then(() => read(group.request)).catch(() => undefined)));
+  // Hidden characters as markers, as the validator shows them; a report the validator would refuse is left out.
+  return snapshotSchemaReports(reports, groups.map((group) => group.files)).flatMap((report) => {
+    try {
+      return validateSnapshotSchema([withVisibleCharacters(report)]);
+    } catch {
+      return [];
+    }
+  }).slice(0, SNAPSHOT_LIMITS.schemaReports);
+}
+
 /** The snapshot of what the Explanation tab shows for this explanation. */
 export async function buildExplanationSnapshot(
   review: ReviewGuide,
@@ -397,21 +475,33 @@ export async function buildExplanationSnapshot(
     const legacy = sectionDiagramEvidence({ mechanism: slide.mechanism, d2Diagram: slide.d2Diagram }, slide.diffHunks, scope);
     const mechanism = !slide.svgIllustration && legacy.mechanism ? normalizeMechanism(withDisplayPaths(legacy.mechanism, review)) : null;
     let files: SnapshotFile[] = [];
+    // Each block's outline, for the section's Symbols line under the prose.
+    const outlines: BlockOutline[] = [];
     if (code === 'diffs') {
       const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance);
       files = await Promise.all(
-        inputs.map(async ({ previousPath, filePath, patch, ...input }) => {
+        inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...input }, block) => {
           themes.add(input.theme);
           const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers)]);
           const html = rendered.map((one) => splitDiffHtml(one, styles));
           // The file's length bounds its gaps only when its text is the code the hunks show (lib/diff-gaps.ts `matchesAfter`).
           const lines = definitions?.afterText === undefined ? undefined : afterLines(definitions.afterText);
+          const fileLength = lines && matchesAfter(input.hunks, lines) ? lines.length : undefined;
           const scopes = snapshotScopes(input.hunks, patch, definitions && {
             ...definitions,
-            ...(lines && matchesAfter(input.hunks, lines) ? { afterLines: lines.length } : {}),
+            ...(fileLength !== undefined ? { afterLines: fileLength } : {}),
           });
           const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
+          // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
+          const outline = snapshotOutline(gapHunks, definitions, input.status);
+          if (outline) outlines[block] = { filePath, path: input.path, listing: outline.listing };
+          // Gaps over changes the section shows elsewhere or leaves out (#563), numbered as this export numbers sections.
+          const gaps = snapshotGaps(gapHunks, { hidden, elsewhere, expandable, afterLines: fileLength }, (target) =>
+            target.kind === 'section'
+              ? exportedSection(target.section, review.slides, written, (path) => displayPath(review, path), target)
+              : target
+          );
           return {
             path: input.path,
             ...(previousPath ? { previousPath } : {}),
@@ -419,6 +509,7 @@ export async function buildExplanationSnapshot(
             additions: rows.filter((row) => row.type === '+').length,
             deletions: rows.filter((row) => row.type === '-').length,
             ...(renderers.icon ? { icon: renderers.icon(input.path) } : {}),
+            ...(outline ? { outline: outline.symbols } : {}),
             hunks: input.hunks.map((hunk, i) => ({
               oldStart: hunk.oldStart,
               newStart: hunk.newStart,
@@ -427,12 +518,16 @@ export async function buildExplanationSnapshot(
               ...hunkCountsOf(hunk),
               ...(scopes[i] ? { scope: scopes[i] } : {}),
               ...(symbols[i] ? { symbols: symbols[i] } : {}),
+              ...(gaps.hunks[i] ? { gap: gaps.hunks[i] } : {}),
               html: html[i] ?? '',
             })),
+            ...(gaps.trailing ? { trailingGap: gaps.trailing } : {}),
           };
         })
       );
     }
+    const symbols = code === 'diffs' ? snapshotSectionSymbols(outlines.filter(Boolean)) : [];
+    const schema = code === 'diffs' ? await sectionSchema(review, slide, renderers) : [];
     const own = readExplanationDiagrams(slide);
     // One section has no overview: its diagrams join the section's, as in the tab.
     const diagrams = single && index === 0 ? [...readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), ...own] : own;
@@ -450,6 +545,8 @@ export async function buildExplanationSnapshot(
       ...(mechanism ? { mechanism: code === 'none' ? stripMechanism(mechanism) : mechanism } : {}),
       files,
       ...(code === 'diffs' && shownIn(slide, review.slides, written).length ? { shownIn: shownIn(slide, review.slides, written) } : {}),
+      ...(symbols.length ? { symbols } : {}),
+      ...(schema.length ? { schema } : {}),
     });
   }
   if (!sections.length) throw new Error('This explanation has no written sections yet.');
@@ -589,7 +686,9 @@ const DEFINITIONS_TIMEOUT_MS = 10_000;
 async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: readonly GapHunk[], renderers: SnapshotRenderers) {
   const source = renderers.definitions && reviewDiffSource(review, filePath);
   if (!source || !renderers.definitions) return undefined;
-  const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-') && !hunk.rows.some((row) => row.type === '+'));
+  // The old side, as the tab parses it, when the file deletes lines: hunks that only delete are named by it, and the
+  // outline finds removed symbols in it (components/useDiffFileModel.tsx).
+  const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-'));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
