@@ -31,7 +31,17 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     },
     palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER)) as PaletteTheme),
     diff: (file) => Promise.all(file.hunks.map((hunk) => renderHunk(file, hunk, appearance))),
+    // Each shown hunk of an excerpt, as the section's hunks are, with the excerpt's own appearance.
+    excerpt: (excerpt) => Promise.all(excerpt.hunks.map((hunk) => renderHunk(excerpt, hunk, excerptAppearance(appearance)))),
   };
+}
+
+/**
+ * How the tab's excerpt shows its lines (components/ExplanationExcerpt.tsx): the reader's appearance, wrapped for the
+ * narrow prose column, with none of the quiet-change toggles, so every line the text names shows.
+ */
+export function excerptAppearance(appearance: DiffAppearance): DiffAppearance {
+  return { ...appearance, wrap: true, hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
 }
 
 /** One shown hunk as a patch of its own, so the reader can put a gap bar between hunks. */

@@ -6,6 +6,8 @@ import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
 import { DiffFileHeader } from './DiffFileHeader';
+import { DiffStats } from './DiffStats';
+import { ExcerptContext } from './excerpt-context';
 import { TermContext, TermSectionContext, type TermSource } from './ExplanationTerm';
 import { DiagramSourceContext, type DiagramSources } from '../lib/diagram-sources';
 import { FileIconContext, type FileIcon } from '../lib/file-icon-source';
@@ -15,7 +17,7 @@ import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotFile, type SnapshotSection } from '../lib/explanation-snapshot';
+import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotSection } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -445,6 +447,15 @@ function SnapshotSectionView({
     [findLine]
   );
   const canShow = code === 'diffs' ? covers : undefined;
+  // An ```excerpt fence in the prose names one of the section's pre-highlighted excerpts; any other draws nothing, as
+  // the tab draws nothing for an excerpt it cannot find.
+  const renderExcerpt = useMemo(() => {
+    const byId = new Map((section.excerpts ?? []).map((excerpt) => [excerpt.id, excerpt]));
+    return (body: string) => {
+      const excerpt = byId.get(body.trim());
+      return excerpt ? <SnapshotExcerptView excerpt={excerpt} styles={styles} codeTheme={codeTheme} /> : null;
+    };
+  }, [section.excerpts, styles, codeTheme]);
   const diagrams = useMemo(() => asDiagrams(section.diagrams), [section.diagrams]);
   const hasAside = diagrams.length > 0 || section.files.length > 0;
   const aside = hasAside && (
@@ -476,13 +487,15 @@ function SnapshotSectionView({
           {section.title}
         </h2>
         <TermSectionContext.Provider value={section.id}>
-          <Markdown className="slide-prose reading-prose">{termMarkdown(section.narrative, terms)}</Markdown>
-          {section.details && (
-            <details className="explanation-details">
-              <summary>More detail</summary>
-              <Markdown className="slide-prose">{termMarkdown(section.details, terms)}</Markdown>
-            </details>
-          )}
+          <ExcerptContext.Provider value={renderExcerpt}>
+            <Markdown className="slide-prose reading-prose">{termMarkdown(section.narrative, terms)}</Markdown>
+            {section.details && (
+              <details className="explanation-details">
+                <summary>More detail</summary>
+                <Markdown className="slide-prose">{termMarkdown(section.details, terms)}</Markdown>
+              </details>
+            )}
+          </ExcerptContext.Provider>
         </TermSectionContext.Provider>
         {section.mechanism && (
           <MechanismDiagram scene={section.mechanism} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
@@ -545,6 +558,42 @@ function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; sty
         })}
       </div>
     </div>
+  );
+}
+
+/**
+ * A code excerpt in the prose, as the tab's ExplanationExcerpt draws it: the code-tier file header with the lines it
+ * names and its counts, then its one pre-highlighted hunk, in a shadow root as the section's hunks are.
+ */
+function SnapshotExcerptView({ excerpt, styles, codeTheme }: { excerpt: SnapshotExcerpt; styles?: string[]; codeTheme?: string }) {
+  const sheets = useStyleSheets(styles);
+  const width = `${Math.max(3, String(excerpt.end).length)}ch`;
+  const lines = excerpt.end > excerpt.start ? `lines ${excerpt.start}–${excerpt.end}` : `line ${excerpt.start}`;
+  const where = excerpt.side === 'before' ? `Old ${lines}` : lines[0].toUpperCase() + lines.slice(1);
+  return (
+    <section
+      className="explanation-excerpt"
+      data-code-theme={codeTheme}
+      data-excerpt-path={excerpt.path}
+      data-snapshot-excerpt={excerpt.id}
+      aria-label={`Code excerpt, ${excerpt.path}, ${where.toLowerCase()}`}
+    >
+      <DiffFileHeader
+        path={excerpt.path}
+        stats={
+          <>
+            {where}
+            <span className="changes-file-sep"> · </span>
+            <DiffStats additions={excerpt.additions} deletions={excerpt.deletions} />
+          </>
+        }
+      />
+      <div className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties}>
+        {excerpt.html.map((html, i) => (
+          <SnapshotHunkView key={i} html={html} sheets={sheets} width={width} />
+        ))}
+      </div>
+    </section>
   );
 }
 
