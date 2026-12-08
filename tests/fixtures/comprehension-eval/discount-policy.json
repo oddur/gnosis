@@ -1,0 +1,51 @@
+{
+  "id": "discount-policy",
+  "change": "refactor",
+  "diffPath": "../shape-eval/refactor-cs-extract-discount-policy.diff",
+  "title": "Move discount rules out of OrderService",
+  "description": "Pure move: `ComputeDiscount` becomes `DiscountPolicy.For`, injected into `OrderService`. The rules and their order are unchanged; the magic numbers got names. This lets the pricing tests run without a repository.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do, and why?",
+      "expected": "It moves the discount rules from OrderService's private ComputeDiscount into a new DiscountPolicy class (method For), which is injected into OrderService. The rules and their order stay the same, and the numbers became named constants. The point is to test the pricing rules without a repository.",
+      "keyFacts": ["DiscountPolicy"]
+    },
+    {
+      "id": "constructor-break",
+      "kind": "risk",
+      "question": "What can break for code that creates an OrderService?",
+      "expected": "OrderService's constructor now takes a DiscountPolicy between the repository and the clock, so every direct construction must pass one, and dependency injection must register it (Program.cs adds AddSingleton<DiscountPolicy>).",
+      "keyFacts": [["constructor", "AddSingleton", "register", "registration", "Program.cs"]]
+    },
+    {
+      "id": "where-rules",
+      "kind": "where",
+      "question": "Where do the discount rules live now?",
+      "expected": "In DiscountPolicy.For, in src/Shop.Orders/DiscountPolicy.cs.",
+      "keyFacts": ["DiscountPolicy"]
+    },
+    {
+      "id": "time-source",
+      "kind": "before-after",
+      "question": "Does the discount an order gets change? And how do the rules learn the current date, before and after?",
+      "expected": "No, the discounts are the same. Before, ComputeDiscount called _clock.GetUtcNow() itself. Now OrderService calls _clock.GetUtcNow() and passes the result to For as its `now` argument.",
+      "keyFacts": [["now", "GetUtcNow", "clock", "date"]]
+    },
+    {
+      "id": "stacked-discounts",
+      "kind": "edge",
+      "question": "A member orders 10 items with the coupon WINTER in December. Which discounts apply, and is there a limit?",
+      "expected": "All three: 5% for members, a flat 15 for 10 or more items, and 10% for WINTER in December. The sum is capped at the subtotal (Math.Min(discount, subtotal)), and the total cannot go below 0.",
+      "keyFacts": [["5%", "0.05", "5 percent"], "15", ["10%", "0.10", "10 percent"], ["subtotal", "cap", "capped"]]
+    },
+    {
+      "id": "old-bulk-rule",
+      "kind": "old-behaviour",
+      "question": "In the old code, what bulk-order discount did an order get, and from how many items?",
+      "expected": "A flat 15 off when the order has 10 or more items in total.",
+      "keyFacts": ["10", "15"]
+    }
+  ]
+}

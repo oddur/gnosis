@@ -1,0 +1,58 @@
+{
+  "id": "customer-summary-queries",
+  "change": "performance",
+  "diffPath": "../shape-eval/perf-python-n-plus-one-orders.diff",
+  "title": "Customer summary report: two queries instead of two per customer",
+  "description": "The monthly summary report for a large workspace (about 4,000 customers) took around 40 seconds, almost all of it in 8,000 small queries. It now loads the customers in one query and aggregates the orders in the database. Locally the same report takes under a second. The output is the same; a test counts the queries.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do to build_summaries, and why?",
+      "expected": "It used to run two queries per customer (db.get for the customer and a select of their orders). Now it loads all the customers in one IN query and computes each customer's order count, total and latest order date in one GROUP BY query: two queries in all. The report was slow because of the thousands of small queries.",
+      "keyFacts": [["two queries", "2 queries", "GROUP BY", "group_by", "aggregate", "aggregates", "one query"]]
+    },
+    {
+      "id": "query-guard",
+      "kind": "risk",
+      "question": "What check stops the per-customer queries from coming back?",
+      "expected": "test_summaries_use_a_fixed_number_of_queries: it builds summaries for 25 customers and asserts exactly 2 queries.",
+      "keyFacts": [["2", "two"]]
+    },
+    {
+      "id": "where-aggregate",
+      "kind": "where",
+      "question": "Where are the order totals computed now?",
+      "expected": "In build_summaries in reports/customer_summary.py, in the database: a select of func.count, func.coalesce(func.sum(Order.total), 0) and func.max(Order.placed_at) grouped by Order.customer_id.",
+      "keyFacts": [["build_summaries", "GROUP BY", "group_by", "database", "SQL"]]
+    },
+    {
+      "id": "query-count",
+      "kind": "before-after",
+      "question": "How many queries does the report for about 4,000 customers make, before and after?",
+      "expected": "About 8,000 before (two per customer), 2 after.",
+      "keyFacts": [["8,000", "8000", "two per customer", "2 per customer"], ["2", "two"]]
+    },
+    {
+      "id": "no-orders",
+      "kind": "edge",
+      "question": "What summary does a customer with no orders get?",
+      "expected": "order_count 0, lifetime_value Decimal(\"0\") and last_order_at None, from the defaultdict's default.",
+      "keyFacts": [["0", "zero"], ["None", "no last order", "null", "empty"]]
+    },
+    {
+      "id": "old-totals",
+      "kind": "old-behaviour",
+      "question": "How did the old code compute lifetime_value and last_order_at?",
+      "expected": "In Python, over the orders it loaded for the customer: the sum of o.total starting from Decimal(\"0\"), and the max of o.placed_at with default None.",
+      "keyFacts": [["sum", "summed", "summing", "added"], ["max", "latest"]]
+    },
+    {
+      "id": "missing-customer",
+      "kind": "edge",
+      "question": "What happens if customer_ids holds an id that has no customer row?",
+      "expected": "It raises: by_id[customer_id] raises a KeyError. Before, db.get returned None and customer.id raised an AttributeError.",
+      "keyFacts": ["KeyError"]
+    }
+  ]
+}

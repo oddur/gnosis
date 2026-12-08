@@ -1,0 +1,59 @@
+{
+  "id": "sku-parse-result",
+  "change": "api",
+  "diffPath": "../shape-eval/api-rust-parse-sku-result.diff",
+  "title": "sku: return a Result from parse_sku",
+  "description": "Scanners and the CSV import could only say \"invalid SKU\". `parse_sku` now returns `Result<Sku, SkuError>` naming the wrong part, the picking station shows it, and the import keeps it as the error source. Bumps the crate to 0.4.0, since every caller has to change.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What changes in parse_sku's API, and why?",
+      "expected": "parse_sku now returns Result<Sku, SkuError> instead of Option<Sku>, so a caller can say which part of the code is wrong: the family, the item number, or trailing text.",
+      "keyFacts": ["Result", "SkuError"]
+    },
+    {
+      "id": "callers-break",
+      "kind": "risk",
+      "question": "What breaks for other code that uses the sku crate?",
+      "expected": "Every caller of parse_sku has to change, because it returns a Result, not an Option. ScanOutcome::Unreadable now carries a SkuError, so code that matches on it must bind the error. The crate goes to 0.4.0 as a breaking change.",
+      "acceptable": ["Callers that treat the return value as an Option stop compiling; the crate is bumped to 0.4.0 because of the breaking change."],
+      "keyFacts": [["0.4.0", "breaking", "every caller", "callers", "Option", "Unreadable"]]
+    },
+    {
+      "id": "where-error",
+      "kind": "where",
+      "question": "Where is the new error type defined, and what are its variants?",
+      "expected": "SkuError in crates/sku/src/lib.rs, with the variants Family, Item and Trailing.",
+      "keyFacts": ["Family", "Item", "Trailing"]
+    },
+    {
+      "id": "station-message",
+      "kind": "before-after",
+      "question": "What does the picking station show for a code it cannot read, before and after the change?",
+      "expected": "Before: \"Could not read that code, scan again\". After: the same message with the reason in parentheses, such as \"Could not read that code (the item number must be five digits), scan again\".",
+      "keyFacts": [["reason", "error", "which part", "SkuError", "the item number must be five digits", "("]]
+    },
+    {
+      "id": "two-codes",
+      "kind": "edge",
+      "question": "What does parse_sku return for \"BLT-412\", and for \"blt-00412\"?",
+      "expected": "Err(SkuError::Item) for BLT-412, because the item number is not five digits, and Err(SkuError::Family) for blt-00412, because the family is not three uppercase letters.",
+      "keyFacts": ["Item", "Family"]
+    },
+    {
+      "id": "old-import-error",
+      "kind": "old-behaviour",
+      "question": "How did the CSV import report an invalid SKU before this change?",
+      "expected": "It turned parse_sku's None into an anyhow error \"line N: invalid SKU <code>\" with ok_or_else, with no cause underneath. Now the same message is context around the SkuError, which stays as the error source.",
+      "keyFacts": [["ok_or_else", "None", "invalid SKU", "no cause", "no reason"]]
+    },
+    {
+      "id": "empty-code",
+      "kind": "edge",
+      "question": "What does parse_sku return for an empty string?",
+      "expected": "Err(SkuError::Family): the missing family becomes an empty string (unwrap_or_default), which fails the three-uppercase-letters check.",
+      "keyFacts": ["Family"]
+    }
+  ]
+}

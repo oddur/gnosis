@@ -9,8 +9,9 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 | Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 | Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
+| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9) | below |
 
-All five make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All six make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
 ## Hallucinations (grounding)
 
@@ -49,6 +50,92 @@ For each case, the script runs the research step (`lib/research-pipeline.ts`) wi
 - a writer, about 10k input tokens and 1–2k output tokens.
 
 In all, about 200–350k input tokens and 10–20k output tokens. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
+
+## Comprehension
+
+`npm run eval:comprehension` measures how well a reader understands a PR from its explanation alone. For each case:
+
+1. The app's explanation pipeline explains the diff (`scripts/comprehension-eval/pipeline.ts`). It makes the same library calls as the app's two-phase path in `src/main.ts`, in the same order: the planner, one writer per topic in parallel, the excerpt check, the text edit, the grounding pass, the final overview, and the overview's grounding. It uses the default explanation options: Concise, with review checks.
+2. A reader model answers the case's questions from the explanation's text only. It gets no diff and no repository, and its call is isolated, with no tools. The text is the overview, then each section's title, narrative, details and checks, as Markdown. Each code excerpt is replaced by the diff lines it names. The text is cut into numbered passages (`[P3]`), and the reader lists the passages it relied on. When the explanation does not say, it answers "not stated".
+3. A judge grades each answer against the expected answer with a strict rubric: correct, partial, wrong or not-stated. A single false claim makes an answer wrong. The judge sees the questions, the expected answers and the reader's answers, but not the explanation or the code.
+
+Some things differ from the app because the cases are diffs only:
+- there are no file contents or definitions beside the hunks;
+- Reduce noise is off;
+- diagrams are off, because the reader reads text only;
+- research before writing is off, because it needs a repository. `--research` is refused.
+
+**Cases** (`tests/fixtures/comprehension-eval/<id>.json`): nine synthetic PRs. Each case reuses a diff from another eval's fixtures by its relative path:
+
+| Case | Change | Diff |
+|---|---|---|
+| `pagination-last-page` | bugfix | shape-eval |
+| `import-batch-size` | config (a stale comment holds an old value) | grounding-eval |
+| `thumbnail-cancel` | concurrency | shape-eval |
+| `sku-parse-result` | API change | shape-eval |
+| `discount-policy` | refactor | shape-eval |
+| `prefs-dual-write` | feature with a migration | diagram-eval |
+| `project-archived-at` | data model change | shape-eval |
+| `customer-summary-queries` | performance | shape-eval |
+| `token-refresh` | multi-file, client and server | diagram-eval |
+
+Each case has 6–8 questions, at least one of each kind:
+- `what`: what changed and why;
+- `risk`: what can break;
+- `where`: the function or line to look at first;
+- `before-after`: the behaviour before and after;
+- `edge`: a condition or edge case;
+- `old-behaviour`: what the old code does.
+
+A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. A question can also have `wrongFacts`: patterns of the tempting wrong claim.
+
+**Deterministic checks** (`scripts/comprehension-eval/judge.ts`):
+- An answer of "not stated", or an empty answer, is not-stated, whatever the judge says.
+- A "correct" answer that names none of its key facts drops to partial. Key facts match at word edges, without regard to case.
+- A wrong-fact match does not change the verdict. The report lists it, for you to check.
+- When the judge's reply does not parse twice, the case's answers are unscored. They are counted, and the rates leave them out.
+
+**Metrics**, per case (pooled over its runs), per run, and pooled over all (`scripts/comprehension-eval/metrics.ts`):
+- **misled rate**: wrong answers / scored answers. **This is the most important number.** A wrong answer means that the explanation misled the reader. The report lists every wrong answer.
+- **accuracy**: (correct + 0.5 × partial) / scored answers.
+- **not-stated rate**: these answers score 0 for accuracy, but are counted apart from wrong.
+- **accuracy and misled rate by question kind**.
+- **reading cost**, over correct and partial answers: the words before the deepest passage the answer relied on (mean and median), and the share answered from the first screen. The first screen is the overview's first 120 words. A correct or partial answer that cites no known passage is counted as "uncited".
+- **explanation length** in words.
+
+**Options:**
+- `--runs N` explains and grades every case N times.
+- `--parallel N` runs N case runs at a time (default 2). Writers in a case also run in parallel, as in the app.
+- `--cases a,b` runs only the named cases.
+- `--variant <name>` sets the overview directive variant (see below).
+- `--provider claude|codex`, `--model <id>` and `--effort <level>` set the model. The reader and the judge use the same model.
+
+**Variants** (`evals/comprehension-variants/<name>.json`, or a path to a `.json` file) change the overview directive without a code edit. The `overviewDirective` field replaces `REVIEW_OVERVIEW_DIRECTIVE` (`lib/review-overview.ts`) in every system prompt that holds it: the planner's, which drafts the overview, and the final overview pass's. In the field, `{{BASELINE}}` stands for today's directive. The eval applies the variant where the model calls go out. The report says when no call held the directive. `answer-first.json` is a first draft for an answer-first overview. Compare it with the baseline on the same cases and model:
+
+```
+npm run eval:comprehension -- --yes --runs 3
+npm run eval:comprehension -- --yes --runs 3 --variant answer-first
+```
+
+**Output:** the report prints:
+- a line per case, per run (with `--runs` above 1) and pooled;
+- accuracy by kind;
+- the misled answers;
+- the wrong-fact flags to check;
+- the calls by step, with tokens estimated from characters.
+
+Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].json` (gitignored). The file holds the plan, the explanation as Markdown with its passages and word offsets, the reader's raw reply, each answer with its question, expected answer, judge verdict and reason, key and wrong facts, and override, the case's metrics, and every model call. `summary.json` holds the pooled and per-case metrics and the call totals.
+
+**Cost:** the script prints an estimate before it runs and asks first. Per case and run:
+- planner: 1 call;
+- writers: 1 call per topic, usually 1–3;
+- text edit: 1 call;
+- grounding rewrites: 0 calls when every section is grounded, at most 1 per section and 1 for the overview;
+- overview: 1 call;
+- reader: 1 call;
+- judge: 1 call, and 1 retry only when its reply does not parse.
+
+For the nine cases, one run is about 71 calls (54–108), about 540k input and 100k output tokens. `--runs 3` is about 210 calls. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules, the metrics, the reading cost, the variant hook and the CLI's options. No baseline has been run yet.
 
 ## Explanation diagrams, 2026-12-07
 

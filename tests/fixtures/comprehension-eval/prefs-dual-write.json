@@ -1,0 +1,66 @@
+{
+  "id": "prefs-dual-write",
+  "change": "feature-migration",
+  "diffPath": "../diagram-eval/dual-write-migration.diff",
+  "title": "Move user preferences to their own table with dual writes",
+  "description": "Preferences lived as JSON in the legacy key-value store. A new user_preferences table takes them over in steps behind two flags: first saves write to both stores, then loads read the table and backfill users it does not have yet from the legacy store.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "It adds a user_preferences table and moves preferences off the legacy key-value store in steps behind two flags: with prefsDualWrite, saves write to both stores; with prefsReadFromTable, loads read the table first and copy a user the table lacks from the legacy store into it (a lazy backfill).",
+      "keyFacts": [["user_preferences", "table"], ["prefsDualWrite", "dual write", "dual-write", "both stores"], ["prefsReadFromTable", "read from the table", "reads the table", "read the table"]]
+    },
+    {
+      "id": "flag-order",
+      "kind": "risk",
+      "question": "What would go wrong if loads read the table while saves did not write to it, and what prevents it?",
+      "expected": "Loads would serve values that saves no longer update (stale preferences). readFlags prevents it: prefsReadFromTable is only true when prefsDualWrite is on too.",
+      "keyFacts": [["readFlags", "prefsDualWrite", "dual write", "needs"]]
+    },
+    {
+      "id": "where-backfill",
+      "kind": "where",
+      "question": "Which method does the lazy backfill?",
+      "expected": "PrefsRepository.load: with prefsReadFromTable on, it reads table.find; when the table has no row, it loads from the legacy store and upserts that into the table.",
+      "keyFacts": ["load"]
+    },
+    {
+      "id": "save-before-after",
+      "kind": "before-after",
+      "question": "Where does save write, before the change and after it with prefsDualWrite on?",
+      "expected": "Before: only the legacy store, as JSON under the key prefs:<userId>. After: the legacy store first, then the table through upsert.",
+      "keyFacts": ["legacy", ["upsert", "table", "both"]]
+    },
+    {
+      "id": "unknown-user",
+      "kind": "edge",
+      "question": "With prefsReadFromTable on, what does load return for a user that neither store has?",
+      "expected": "DEFAULT_PREFERENCES (theme system, week starts on 1, email digest on), and it upserts those defaults into the table.",
+      "keyFacts": [["DEFAULT_PREFERENCES", "default", "defaults"]]
+    },
+    {
+      "id": "old-load",
+      "kind": "old-behaviour",
+      "question": "How did load work before this change?",
+      "expected": "It read the JSON stored under prefs:<userId> in the legacy store and spread it over DEFAULT_PREFERENCES.",
+      "keyFacts": ["legacy", ["DEFAULT_PREFERENCES", "default", "defaults"]]
+    },
+    {
+      "id": "write-order",
+      "kind": "risk",
+      "question": "Which store does save write first, and why?",
+      "expected": "The legacy store, because it stays the source of truth until reads move over to the table.",
+      "keyFacts": ["legacy"],
+      "wrongFacts": ["\\btable (?:is written )?first\\b"]
+    },
+    {
+      "id": "theme-values",
+      "kind": "what",
+      "question": "What does the migration create, and which values may theme hold?",
+      "expected": "The user_preferences table (user_id primary key, theme, week_starts_on, email_digest), with theme limited to light, dark or system, and system by default.",
+      "keyFacts": ["user_preferences", "light", "dark", "system"]
+    }
+  ]
+}

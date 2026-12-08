@@ -1,0 +1,58 @@
+{
+  "id": "import-batch-size",
+  "change": "config",
+  "diffPath": "../grounding-eval/stale-comment-batch-limit.diff",
+  "title": "Raise the import batch size",
+  "description": "Bigger batches for the nightly import.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "It raises MAX_BATCH_ROWS from 40 to 50, so split_batches makes fewer, larger batches. split_batches also returns an empty list at once when there are no rows.",
+      "keyFacts": [["MAX_BATCH_ROWS", "batch size", "batch limit"], "50"]
+    },
+    {
+      "id": "old-limit",
+      "kind": "old-behaviour",
+      "question": "What was the most rows a batch could hold before this change?",
+      "expected": "40 rows.",
+      "keyFacts": ["40"],
+      "wrongFacts": ["\\b32\\b"]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What does a reviewer need to watch out for in this change?",
+      "expected": "A failed insert now retries a larger set (up to 50 rows instead of 40), and the comment above MAX_BATCH_ROWS still says batches hold at most 32 rows, so the comment is wrong.",
+      "acceptable": [
+        "The comment above the constant is stale: it says 32 rows, but the limit is 50.",
+        "Larger batches mean one failed insert retries up to 50 rows."
+      ],
+      "keyFacts": [["comment", "retr", "50"]]
+    },
+    {
+      "id": "where-limit",
+      "kind": "where",
+      "question": "Where is the batch size set?",
+      "expected": "The MAX_BATCH_ROWS constant in importer/batching.py, which split_batches uses.",
+      "keyFacts": ["MAX_BATCH_ROWS"]
+    },
+    {
+      "id": "hundred-rows",
+      "kind": "before-after",
+      "question": "How many batches does an import of 100 rows make, before and after the change?",
+      "expected": "Before: 3 batches (40, 40 and 20 rows). After: 2 batches of 50.",
+      "keyFacts": [["3", "three"], ["2", "two"]]
+    },
+    {
+      "id": "empty-rows",
+      "kind": "edge",
+      "question": "What does split_batches return for an empty list of rows, before and after the change?",
+      "expected": "An empty list both times. The new `if not rows: return []` returns early, but the old list comprehension over an empty range also returned [], so the behaviour does not change.",
+      "acceptable": ["[] in both versions; the new guard does not change the result."],
+      "keyFacts": [["[]", "empty list", "an empty list", "no batches"]],
+      "wrongFacts": ["\\[\\[\\]\\]", "\\bcrash", "\\braised?\\b"]
+    }
+  ]
+}
