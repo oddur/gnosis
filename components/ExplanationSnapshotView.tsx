@@ -168,7 +168,12 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (!target) return;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       heading.current = index;
+      const from = main.current?.scrollTop;
       target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+      // Already in place, the scroll never starts and never ends: the hold ends now.
+      requestAnimationFrame(() => {
+        if (heading.current === index && main.current?.scrollTop === from && main.current?.scrollHeight !== main.current?.clientHeight) heading.current = undefined;
+      });
       if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       setCurrent(index);
       if (updateUrl) {
@@ -184,7 +189,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const reading = useCallback(() => {
     const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-snapshot-section]') ?? [])];
     // 80px into the document, as the tab reads its section (components/ExplanationReader.tsx `trackReading`).
-    const line = (main.current?.getBoundingClientRect().top ?? 0) + 80;
+    // A phone scrolls the page, and the document's top passes above the window's.
+    const line = Math.max(0, main.current?.getBoundingClientRect().top ?? 0) + 80;
     let at = first;
     for (const item of items) if (item.getBoundingClientRect().top <= line) at = Number(item.dataset.snapshotSection);
     return at;
@@ -245,29 +251,32 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     let frame = 0;
     // While a jump scrolls, the section shown is where it goes; the page's position takes over when it ends.
     const scroll = (event: Event) => {
-      // Only the document's own scroll: a diagram or a wide line scrolling inside it is not the reader moving on.
-      if (event.target !== main.current) return;
+      // Only the document's own scroll (or the page's, on a phone): a diagram or a wide line scrolling inside it is not
+      // the reader moving on.
+      if (event.target !== main.current && event.target !== document) return;
       if (heading.current !== undefined) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => setCurrent(reading()));
     };
     const arrived = (event: Event) => {
-      if (event.target !== main.current) return;
+      if (event.target !== main.current && event.target !== document) return;
       heading.current = undefined;
       scroll(event);
     };
     // The reader scrolling on their own ends a jump's hold.
-    const own = () => {
+    const own = (event: Event) => {
+      // J and K themselves keep it; any other key may scroll the document (Space, arrows, Page Down).
+      if (event instanceof KeyboardEvent && /^[jk]$/i.test(event.key)) return;
       heading.current = undefined;
     };
     // The document scrolls, not the window: scroll events do not bubble, so they are caught on their way down.
     document.addEventListener('scroll', scroll, { capture: true, passive: true });
     document.addEventListener('scrollend', arrived, { capture: true, passive: true });
-    for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.addEventListener(event, own, { passive: true });
+    for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) window.addEventListener(event, own, { passive: true });
     return () => {
       document.removeEventListener('scroll', scroll, { capture: true });
       document.removeEventListener('scrollend', arrived, { capture: true });
-      for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.removeEventListener(event, own);
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) window.removeEventListener(event, own);
       cancelAnimationFrame(frame);
     };
   }, [reading]);
