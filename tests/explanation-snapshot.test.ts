@@ -9,6 +9,7 @@ import {
   exportFileName,
   exportPrivacyWarnings,
   formatReaderFragment,
+  landsInPlace,
   parseReaderFragment,
   sectionCloser,
   snapshotBytes,
@@ -889,4 +890,18 @@ void test('open points in an export: transformed, then cut like the tab, and clo
   assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 0), { note: 'Read head.', openPoints: ['Q?'] });
   assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 1), {});
   assert.deepEqual(sectionCloser({ overview: { summary: 's', diagrams: [] }, verification: 'Read head.', openPoints: ['Q?'] }, 0), {});
+});
+
+void test('a jump holds unless its section is already where it would land: decided before scrolling', () => {
+  const at = { scrollerTop: 69, padding: 20, maxScroll: 5000 };
+  // Already at the top, less the padding: in place.
+  assert.equal(landsInPlace({ ...at, targetTop: 89, scrollTop: 1200 }), true);
+  assert.equal(landsInPlace({ ...at, targetTop: 89.6, scrollTop: 1200 }), true);
+  // Below or above: the scroll moves, and the hold lasts until it ends, however long it takes to start.
+  assert.equal(landsInPlace({ ...at, targetTop: 900, scrollTop: 1200 }), false);
+  assert.equal(landsInPlace({ ...at, targetTop: -400, scrollTop: 1200 }), false);
+  // Clamped: the first section at the top of the document, or the last at its end, moves nothing.
+  assert.equal(landsInPlace({ ...at, targetTop: 300, scrollTop: 0 - 0, maxScroll: 0 }), true);
+  assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 5000 }), true);
+  assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 4000 }), false);
 });
