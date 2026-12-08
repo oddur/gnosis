@@ -7,7 +7,8 @@ import type { SymbolLinkTarget, SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
-import type { SnapshotScope, SnapshotSymbol } from './explanation-snapshot';
+import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
+import { showHiddenCharacters } from './visible-characters';
 export { GITHUB_BLOB, SNAPSHOT_LINE } from './explanation-snapshot';
 
 /**
@@ -68,9 +69,14 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
     return `https://github.com/${repo}/blob/${sha}/${path}#${lines}`;
   };
   const resolved = new Map<string, string | undefined>();
+  // Only targets the validator keeps: an export never fails on a link.
+  const scope = { sections: written.length, repos };
   const link = (target: SymbolLinkTarget) => {
     const key = `${target.url}\u0000${target.key}\u0000${target.id}\u0000${target.side}`;
-    if (!resolved.has(key)) resolved.set(key, href(target));
+    if (!resolved.has(key)) {
+      const to = href(target);
+      resolved.set(key, to && isSnapshotTarget(to, scope) ? to : undefined);
+    }
     return resolved.get(key);
   };
   return {
@@ -87,7 +93,7 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           const line = side === 'before' ? oldLine : newLine;
           for (const span of resolvableIn(resolver, row.text, { ...place, side, line })) {
             const target = link(span.target);
-            if (target) symbols.push({ line, side, start: span.start, end: span.end, target });
+            if (target && span.end <= SYMBOL_COLUMN_MAX) symbols.push({ line, side, start: span.start, end: span.end, target });
           }
           if (row.type !== '+') oldLine++;
           if (row.type !== '-') newLine++;
@@ -107,13 +113,12 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           }
           if (fenced) return line;
           // Code spans outside links: a span in a link's text is part of that link (components/SymbolLink.tsx `InLink`).
-          return line
-            .split(/(\[[^\]]*\]\([^)]*\))/)
-            .map((part, i) =>
-              i % 2
-                ? part
-                : part.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, text: string) => {
-                    const target = resolver.resolve(text);
+          return outsideLinks(line)
+            .map(({ text, link: inLink }) =>
+              inLink
+                ? text
+                : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
+                    const target = resolver.resolve(code);
                     const to = target && link(target);
                     return to ? `[${span}](${to})` : span;
                   })
@@ -125,6 +130,41 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
   };
 }
 
+/**
+ * A line cut into Markdown links (`[text](url)`, brackets and parentheses balanced, as Markdown reads them) and the
+ * text between them.
+ */
+export function outsideLinks(line: string): { text: string; link: boolean }[] {
+  const parts: { text: string; link: boolean }[] = [];
+  let from = 0;
+  const close = (start: number, open: string, shut: string) => {
+    let depth = 0;
+    for (let i = start; i < line.length; i++) {
+      if (line[i] === '\\') i++;
+      else if (line[i] === open) depth++;
+      else if (line[i] === shut && --depth === 0) return i;
+    }
+    return -1;
+  };
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (line[i] !== '[') continue;
+    const text = close(i, '[', ']');
+    if (text < 0 || line[text + 1] !== '(') continue;
+    const target = close(text + 1, '(', ')');
+    if (target < 0) continue;
+    if (i > from) parts.push({ text: line.slice(from, i), link: false });
+    parts.push({ text: line.slice(i, target + 1), link: true });
+    from = target + 1;
+    i = target;
+  }
+  if (from < line.length || !parts.length) parts.push({ text: line.slice(from), link: false });
+  return parts;
+}
+
 /** Names a hunk may link at most: a generated file's hunk could name thousands. */
 export const MAX_SYMBOLS_PER_HUNK = 400;
 
@@ -134,15 +174,20 @@ function snapshotScope(scope: HunkScope | undefined, parsed: boolean): SnapshotS
   if (!scope.chain.length) return undefined;
   return {
     ...(scope.provisional ? { provisional: true } : {}),
+    // Clipped to what the validator keeps, as it will read them (hidden characters as markers): never fails an export.
     crumbs: scope.chain.slice(-MAX_CRUMBS).map(({ definition }) => ({
       kind: definition.kind,
-      name: definition.name,
-      crumb: definition.crumb,
-      ...(definition.crumbKeyword && !scope.provisional ? { keyword: definition.crumbKeyword } : {}),
+      name: clip(definition.name, CRUMB_TEXT_MAX),
+      crumb: clip(definition.crumb, CRUMB_TEXT_MAX),
+      ...(definition.crumbKeyword && !scope.provisional ? { keyword: clip(definition.crumbKeyword, CRUMB_KEYWORD_MAX) } : {}),
     })),
   };
 }
 export const MAX_CRUMBS = 12;
+const clip = (text: string, limit: number) => {
+  const shown = showHiddenCharacters(text);
+  return shown.length > limit ? `${shown.slice(0, limit - 1)}…` : shown;
+};
 
 /**
  * Each shown hunk's breadcrumb, as the tab's diff works it out (components/useDiffFileModel.tsx): with the file's
@@ -152,9 +197,10 @@ export const MAX_CRUMBS = 12;
 export function snapshotScopes(
   hunks: GapHunk[],
   patch: string | undefined,
-  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[] }
+  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number }
 ): (SnapshotScope | undefined)[] {
-  const gaps = diffGaps(hunks, undefined, { partial: true }) ?? [];
+  // With the file's length, the gaps end where the file does, as the tab's do once it has the after side.
+  const gaps = diffGaps(hunks, definitions?.afterLines, { partial: true }) ?? [];
   const parts = revealedParts(hunks, gaps, {});
   const keys = parts.flatMap((part) => (part.kind === 'hunk' ? [part.key] : []));
   if (keys.length !== hunks.length) return hunks.map(() => undefined);

@@ -40,7 +40,8 @@ import { reviewFileStatus } from '../lib/review-diff';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
 import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
-import { snapshotLinker, snapshotScopes } from '../lib/explanation-snapshot-symbols';
+import { outsideLinks, snapshotLinker, snapshotScopes } from '../lib/explanation-snapshot-symbols';
+import type { SyntaxDefinition } from '../lib/syntax-scope';
 import { explanationDiffPlace } from '../lib/symbol-link-sections';
 import { resolvableIn } from '../lib/diff-symbol-jump';
 import { provisionalScopes } from '../lib/hunk-scopes';
@@ -794,6 +795,57 @@ void test('the validator holds symbol targets to this export and its repositorie
     mutate(copy);
     assert.equal(validateExplanationSnapshot(copy).ok, false, name);
   }
+});
+
+void test("whatever it is given, the builder's snapshot passes the validator, and only clipped or unlinked", async () => {
+  const long = 'x'.repeat(400) + String.fromCharCode(0x202e);
+  // A file whose definitions have long, hidden-character names: the crumbs are clipped, never refused.
+  const fixture = async (mutate: (review: ReturnType<typeof exportFixtureReview>) => void, definitions?: { after: SyntaxDefinition[] }) => {
+    const review = exportFixtureReview();
+    mutate(review);
+    const fake = excerptRenderers();
+    const renderers: SnapshotRenderers = { ...fake.renderers, definitions: () => Promise.resolve(definitions ?? { after: QUEUE_DEFINITIONS }) };
+    const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers);
+    const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    assert.ok(read.ok, read.ok ? '' : read.error);
+    return snapshot;
+  };
+  await fixture(() => {});
+  const crumbs = await fixture(() => {}, { after: [{ ...QUEUE_DEFINITIONS[0], name: long, crumb: `function ${long}`, crumbKeyword: long }, QUEUE_DEFINITIONS[1]] });
+  const crumb = defined(crumbs.sections[0].files[0].hunks[0].scope && 'crumbs' in crumbs.sections[0].files[0].hunks[0].scope ? crumbs.sections[0].files[0].hunks[0].scope.crumbs[0] : undefined);
+  assert.ok(crumb.crumb.length <= 300 && crumb.crumb.endsWith('…') && (crumb.keyword ?? '').length <= 40);
+  // A name past the farthest column a symbol may have is left unlinked.
+  const far = await fixture((review) => {
+    const hunk = review.slides[2].diffHunks[0];
+    hunk.content = hunk.content.replace('+  drain();', `+  ${' '.repeat(10_000)}drain();`);
+  });
+  assert.deepEqual(far.sections[2].files[0].hunks[0].symbols?.map((symbol) => symbol.line), [2]);
+  // Open points at the tab's length with names in them: cut on the text the tab shows, then linked.
+  const point = `Does \`dispatch\` hold ${'y'.repeat(MAX_OPEN_POINT_LENGTH)}`;
+  const points = await fixture((review) => (review.openPoints = [point]));
+  const shown = defined(points.openPoints)[0];
+  assert.ok(shown.includes(`[\`dispatch\`](${SHOWN})`), 'linked');
+  assert.equal(shown.replace(`[\`dispatch\`](${SHOWN})`, '`dispatch`'), capOpenPoint(point), 'the same visible text as the tab');
+});
+
+void test('a delete-only hunk takes its breadcrumb from the old side, as the tab does', () => {
+  const hunks = [{ oldStart: 20, newStart: 20, rows: [{ type: ' ' as const, text: 'a' }, { type: '-' as const, text: 'b' }, { type: ' ' as const, text: 'c' }], noEofOld: false, noEofNew: false }];
+  const old = { ...QUEUE_DEFINITIONS[0], name: 'removed', crumb: 'function removed', start: 15, end: 30, signatureEnd: 15 };
+  // The file's length (the after side's lines) places the old definition's end past the hunk, as the tab's gaps do.
+  assert.deepEqual(snapshotScopes(hunks, undefined, { after: [], before: [old], afterLines: 40 }), [
+    { crumbs: [{ kind: 'function', name: 'removed', crumb: 'function removed', keyword: 'function' }] },
+  ]);
+});
+
+void test('prose links skip Markdown links, brackets and parentheses balanced', () => {
+  assert.deepEqual(outsideLinks('a [see [`x`] there](https://x/(y)) `z` [b] c'), [
+    { text: 'a ', link: false },
+    { text: '[see [`x`] there](https://x/(y))', link: true },
+    { text: ' `z` [b] c', link: false },
+  ]);
+  const review = exportFixtureReview();
+  const linker = snapshotLinker(review, review.slides, ['klang/engine'], exportFixtureSymbols());
+  assert.equal(linker.prose('[a [`dispatch`] b](https://x/(y)) and `dispatch`'), `[a [\`dispatch\`] b](https://x/(y)) and [\`dispatch\`](${SHOWN})`);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {

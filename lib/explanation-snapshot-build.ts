@@ -21,7 +21,7 @@ import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
-import { capOpenPoint } from './open-points';
+import { MAX_OPEN_POINT_LENGTH, capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
 import { reviewDiffSource } from './review-threads';
 import { snapshotLinker, snapshotScopes, type SnapshotLinker } from './explanation-snapshot-symbols';
@@ -29,6 +29,7 @@ import type { SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import {
   SNAPSHOT_FORMAT,
+  OPEN_POINT_LINKS,
   SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
   isPlainDiffHtml,
@@ -67,7 +68,9 @@ export interface SnapshotRenderers {
    * breadcrumbs as the tab shows them once the file is parsed. Without it, or when it fails, the breadcrumbs are the
    * patch's hunk headers, as the tab shows them until then.
    */
-  definitions?: (file: SnapshotDefinitionsInput) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[] } | undefined>;
+  definitions?: (
+    file: SnapshotDefinitionsInput
+  ) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number } | undefined>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
   /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
@@ -368,7 +371,11 @@ export async function buildExplanationSnapshot(
   const written = review.slides.filter((slide) => !slide.draftStatus);
   // Symbol links only with code: "No code" names nothing to go to.
   const linker = snapshotLinker(review, written, repos, code === 'diffs' ? options.symbols : undefined);
-  const linked = (markdown: string) => linker.prose(markdown);
+  // Linked only while the text still fits what the validator keeps; else as written, never a failed export.
+  const linked = (markdown: string, limit: number = SNAPSHOT_LIMITS.text) => {
+    const text = linker.prose(markdown);
+    return showHiddenCharacters(text).length > limit ? markdown : text;
+  };
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
@@ -429,7 +436,7 @@ export async function buildExplanationSnapshot(
       narrative: showHiddenCharacters(narrative),
       ...(details ? { details: showHiddenCharacters(details) } : {}),
       ...(excerpts.some(Boolean) ? { excerpts: excerpts.filter((excerpt): excerpt is SnapshotExcerpt => !!excerpt) } : {}),
-      checks: checks.map((check) => showHiddenCharacters(linked(withoutCodeBlocks(check, code)))),
+      checks: checks.map((check) => showHiddenCharacters(linked(withoutCodeBlocks(check, code), 4000))),
       diagrams: await snapshotDiagrams(review, diagrams, code, renderers),
       ...(d2 ? { d2 } : {}),
       ...(mechanism ? { mechanism: code === 'none' ? stripMechanism(mechanism) : mechanism } : {}),
@@ -456,7 +463,8 @@ export async function buildExplanationSnapshot(
   const openPoints = (Array.isArray(review.openPoints) ? review.openPoints : [])
     .filter((point): point is string => typeof point === 'string' && !!point.trim())
     .slice(0, 6)
-    .map((point) => capOpenPoint(showHiddenCharacters(linked(withoutCodeBlocks(point, code)))));
+    // Cut to the tab's length first, on the text it shows; the links add only targets.
+    .map((point) => linked(capOpenPoint(showHiddenCharacters(withoutCodeBlocks(point, code))), MAX_OPEN_POINT_LENGTH + OPEN_POINT_LINKS));
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
@@ -573,14 +581,19 @@ async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: rea
   const source = renderers.definitions && reviewDiffSource(review, filePath);
   if (!source || !renderers.definitions) return undefined;
   const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-') && !hunk.rows.some((row) => row.type === '+'));
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
     return await Promise.race([
       renderers.definitions({ ...source, before }),
-      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), DEFINITIONS_TIMEOUT_MS)),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), DEFINITIONS_TIMEOUT_MS);
+      }),
     ]);
   } catch {
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

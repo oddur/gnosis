@@ -179,8 +179,13 @@ void app.whenReady().then(async () => {
       await js<string>("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"https://github.com/\"]').href"),
       /^https:\/\/github\.com\/klang\/engine\/blob\/4f2c9e1a7b3d5f60\/src\/bounded-queue\.ts#L11$/
     );
+    // A jump keeps the fragment's other keys (a shared link's `key=`), and Back returns to where the reader was.
+    await js("history.replaceState(null, '', '#key=abc&s=2')");
     await js("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"#s=1\"]').click()");
-    await wait(`${landed(1)}&&location.hash.startsWith('#s=1&line=R1')`, 'the prose link lands on dispatch');
+    await wait(`${landed(1)}&&location.hash==='#key=abc&s=1&line=R1&path=src%2Fcommand-queue.ts'`, 'the prose link lands on dispatch');
+    await js('history.back()');
+    await wait("location.hash==='#key=abc&s=2'&&document.documentElement.dataset.readerSection==='2'", 'Back returns to section 2');
+    await js("history.replaceState(null, '', location.pathname + location.search)");
     await capture('symbols');
 
     // J and K move between sections and write the section into the fragment.
@@ -205,6 +210,12 @@ void app.whenReady().then(async () => {
     );
     await key('k');
     await wait("location.hash==='#key=abc&s=2'", 'the key stays in the fragment');
+    // A link to a line opens on it, marked, and stays on it while the page above it mounts.
+    await open(`${fileUrl}#key=abc&s=1&line=R45&path=src%2Fcommand-queue.ts`);
+    await wait(
+      `${landed(45)}&&(()=>{const r=[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-aside [data-snapshot-hunk]')].map(h=>h.shadowRoot.querySelector('[data-line="45"][data-here]')).find(Boolean).getBoundingClientRect();return r.top>0&&r.bottom<innerHeight})()`,
+      'a line link opens on its line'
+    );
     // The illustration plays in its sandboxed frame.
     await wait("!!document.querySelector('[data-snapshot-section=\"3\"] iframe[sandbox=\"allow-scripts\"]')", 'the illustration has its frame');
 

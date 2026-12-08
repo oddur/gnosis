@@ -1123,8 +1123,10 @@ function ReviewPageContent({
         review.overviewDiagrams?.length ?? 0,
         review.slides.map((slide) => `${slide.id}:${slide.diagrams?.length ?? 0}:${slide.draftStatus ?? ''}`).join(','),
         JSON.stringify(diffAppearance),
+        // The symbol links an export would hold: a resolver that arrives or changes builds again.
+        codeMoved ? '' : (outerSymbolLinks?.resolver.signature ?? ''),
       ].join('|'),
-    [review, diffAppearance]
+    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver.signature]
   );
   const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
   const readerActions = (

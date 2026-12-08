@@ -47,6 +47,8 @@ interface CodeLine {
   startLine: number;
   side?: 'after' | 'before';
 }
+/** Shows a line of a section's code, when the section has it, and gives back where the line is. */
+type CodeLineShow = (line: CodeLine) => (() => HTMLElement | undefined) | undefined;
 /** Follows a symbol's target: an in-page fragment, or its lines on GitHub in a new tab. */
 const SymbolJumpContext = createContext<(target: string) => void>(() => {});
 
@@ -217,18 +219,16 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     return at;
   }, [first]);
   // Each section's way to show a line of its code (its fold opened on a phone), for symbol links.
-  const codeLines = useRef(new Map<number, (line: CodeLine) => boolean>());
-  const showLine = useCallback(
-    (index: number, line: CodeLine) => {
-      const show = codeLines.current.get(index);
-      if (!show?.(line)) return false;
-      heading.current = undefined;
-      setCurrent(index);
-      document.documentElement.dataset.readerSection = String(index);
-      return true;
-    },
-    []
-  );
+  const codeLines = useRef(new Map<number, CodeLineShow>());
+  /** Shows a line of a section's code; with it, where the line is, for a hold to keep it in view. */
+  const showLine = useCallback((index: number, line: CodeLine) => {
+    const locate = codeLines.current.get(index)?.(line);
+    if (!locate) return undefined;
+    heading.current = undefined;
+    setCurrent(index);
+    document.documentElement.dataset.readerSection = String(index);
+    return locate;
+  }, []);
   // A symbol link: its line in this page when the page shows it (else its section), or its lines on GitHub.
   const jump = useCallback(
     (target: string) => {
@@ -236,12 +236,19 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         window.open(target, '_blank', 'noopener,noreferrer');
         return;
       }
-      const pairs = parseReaderFragment(target);
-      const index = Number(pairs.get('s'));
+      const to = parseReaderFragment(target);
+      const index = Number(to.get('s'));
       if (!Number.isSafeInteger(index)) return;
-      history.replaceState(null, '', `#${formatReaderFragment(pairs)}`);
+      // The page's other keys stay (a shared link's `key=`); the jump is a step Back returns from.
+      const pairs = parseReaderFragment(window.location.hash);
+      for (const key of ['s', 'line', 'path']) {
+        const value = to.get(key);
+        if (value === undefined) pairs.delete(key);
+        else pairs.set(key, value);
+      }
+      history.pushState(null, '', `#${formatReaderFragment(pairs)}`);
       const line = fragmentLine(pairs);
-      if (!line || !showLine(index, line)) go(index);
+      if (!line || !showLine(index, line)) go(index, { updateUrl: false });
     },
     [go, showLine]
   );
@@ -249,7 +256,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   useEffect(() => {
     const click = (event: MouseEvent) => {
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#s="]') : null;
-      if (!link || event.defaultPrevented || event.button !== 0) return;
+      // A modified click is the browser's: a new tab or window of the page.
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       jump(link.getAttribute('href') ?? '');
     };
@@ -280,14 +288,16 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (index === undefined) return;
       // A symbol's line: its section's code shows it, marked, instead of the section's top.
       const line = fragmentLine(parseReaderFragment(window.location.hash));
-      if (line && showLine(index, line)) return;
-      go(index, { focus: false, updateUrl: false });
-      // Diagrams and code above the section take their height as they mount: keep the section in place until the
-      // page stops growing or the reader scrolls.
+      const locate = line && showLine(index, line);
+      if (!locate) go(index, { focus: false, updateUrl: false });
+      // Diagrams and code above the section, or the line, take their height as they mount: keep the place in view
+      // until the page stops growing or the reader scrolls.
       follow?.();
       const page = main.current;
       if (!page) return;
-      const observer = new ResizeObserver(() => sectionElement(index)?.scrollIntoView({ block: 'start' }));
+      const observer = new ResizeObserver(() =>
+        locate ? locate()?.scrollIntoView({ block: 'center' }) : sectionElement(index)?.scrollIntoView({ block: 'start' })
+      );
       const stop = () => {
         observer.disconnect();
         window.removeEventListener('wheel', stop);
@@ -307,9 +317,12 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
     window.addEventListener('hashchange', open);
+    // Back and Forward between symbol jumps (pushState) come as popstate.
+    window.addEventListener('popstate', open);
     return () => {
       follow?.();
       window.removeEventListener('hashchange', open);
+      window.removeEventListener('popstate', open);
     };
   }, [go]);
   // J and K: next and previous section.
@@ -546,7 +559,7 @@ function SnapshotSectionView({
   index: number;
   desktop: boolean;
   layout: ColumnLayout;
-  codeLines: Map<number, (line: CodeLine) => boolean>;
+  codeLines: Map<number, CodeLineShow>;
   code: ExplanationSnapshot['meta']['code'];
   styles?: string[];
   codeTheme?: string;
@@ -603,16 +616,17 @@ function SnapshotSectionView({
   );
   useEffect(() => {
     codeLines.set(index, (line) => {
-      if (!hasLine(line)) return false;
+      if (!hasLine(line)) return undefined;
       setOpen(true);
+      const locate = () => findLine(line) ?? codeRef.current?.querySelector<HTMLElement>(`[data-snapshot-file="${CSS.escape(line.filePath)}"]`) ?? undefined;
       requestAnimationFrame(() => {
         const row = findLine(line);
-        const target = row ?? codeRef.current?.querySelector<HTMLElement>(`[data-snapshot-file="${CSS.escape(line.filePath)}"]`);
+        const target = locate();
         if (!target) return;
         target.scrollIntoView({ block: 'center', behavior: 'smooth' });
         if (row) markHere([row]);
       });
-      return true;
+      return locate;
     });
     return () => {
       codeLines.delete(index);

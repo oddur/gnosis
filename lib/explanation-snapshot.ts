@@ -436,7 +436,7 @@ function validateD2(v: unknown, code: SnapshotCode): SnapshotD2 {
 }
 
 /** What a symbol target may name: the export's sections, and its repositories on GitHub. */
-interface LinkScope {
+export interface LinkScope {
   sections: number;
   repos: readonly string[];
 }
@@ -451,26 +451,35 @@ function validateScope(v: unknown): SnapshotScope {
     if (!KINDS.has(kind)) fail('crumb kind is unknown');
     return defined({
       kind,
-      name: string(crumb.name, 'crumb name', 300),
-      crumb: string(crumb.crumb, 'crumb', 300),
-      keyword: optionalString(crumb.keyword, 'crumb keyword', 40),
+      name: string(crumb.name, 'crumb name', CRUMB_TEXT_MAX),
+      crumb: string(crumb.crumb, 'crumb', CRUMB_TEXT_MAX),
+      keyword: optionalString(crumb.keyword, 'crumb keyword', CRUMB_KEYWORD_MAX),
     });
   });
   if (!crumbs.length) fail('hunk scope has no crumbs');
   return defined({ provisional: scope.provisional === true ? true : undefined, crumbs });
 }
 
-/** A symbol's target: a line of one of the export's sections, or a GitHub blob in one of its repositories. */
-function symbolTarget(v: unknown, links: LinkScope): string {
-  const target = string(v, 'symbol target', 2400);
+/** Whether a symbol's target is a line of one of the export's sections, or a GitHub blob in one of its repositories. */
+export function isSnapshotTarget(target: string, links: LinkScope): boolean {
+  if (target.length > SYMBOL_TARGET_MAX) return false;
   const line = SNAPSHOT_LINE.exec(target);
-  if (line) {
-    const section = Number(line[1]);
-    if (section < 1 || section > links.sections) fail('symbol target section is out of range');
-    return target;
-  }
+  if (line) return Number(line[1]) >= 1 && Number(line[1]) <= links.sections;
   const blob = GITHUB_BLOB.exec(target);
-  if (!blob || !links.repos.includes(blob[1])) fail('symbol target is not in this export');
+  return !!blob && links.repos.includes(blob[1]);
+}
+/** The longest target, and the farthest column, a symbol may have: the builder keeps to them too. */
+export const SYMBOL_TARGET_MAX = 2400;
+export const SYMBOL_COLUMN_MAX = 10_000;
+/** What a crumb's text may hold. */
+export const CRUMB_TEXT_MAX = 300;
+export const CRUMB_KEYWORD_MAX = 40;
+/** Room for symbol links in an open point, past the length the tab cuts its text to. */
+export const OPEN_POINT_LINKS = 4000;
+
+function symbolTarget(v: unknown, links: LinkScope): string {
+  const target = string(v, 'symbol target', SYMBOL_TARGET_MAX);
+  if (!isSnapshotTarget(target, links)) fail('symbol target is not in this export');
   return target;
 }
 
@@ -480,7 +489,7 @@ function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
   const line = count(symbol.line, 'symbol line');
   const start = count(symbol.start, 'symbol start');
   const end = count(symbol.end, 'symbol end');
-  if (line < 1 || end <= start || end > 10_000) fail('symbol columns are out of range');
+  if (line < 1 || end <= start || end > SYMBOL_COLUMN_MAX) fail('symbol columns are out of range');
   return { line, side, start, end, target: symbolTarget(symbol.target, links) };
 }
 
@@ -718,7 +727,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       openPoints:
         root.openPoints === undefined
           ? undefined
-          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', MAX_OPEN_POINT_LENGTH)),
+          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', MAX_OPEN_POINT_LENGTH + OPEN_POINT_LINKS)),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
