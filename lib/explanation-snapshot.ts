@@ -739,6 +739,12 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
 }
 
 /**
+ * Whether the page is still where a deep link's hold put it (within 2px): anything that moved it further, a link, a
+ * script or the reader, ends the hold, which would otherwise pull the page back as content mounts.
+ */
+export const holdsPlace = (held: number, scrollTop: number): boolean => Math.abs(held - scrollTop) <= 2;
+
+/**
  * Whether scrolling a section to the top of its scroller (less the scroller's padding and the section's margin) would
  * leave the scroller where it is, within a pixel: the scroll is clamped to the scroller's range. Then a jump there
  * starts no scroll, and no scroll ends it.

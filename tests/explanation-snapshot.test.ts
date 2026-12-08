@@ -9,6 +9,7 @@ import {
   exportFileName,
   exportPrivacyWarnings,
   formatReaderFragment,
+  holdsPlace,
   landsInPlace,
   parseReaderFragment,
   sectionCloser,
@@ -904,4 +905,12 @@ void test('a jump holds unless its section is already where it would land: decid
   assert.equal(landsInPlace({ ...at, targetTop: 300, scrollTop: 0 - 0, maxScroll: 0 }), true);
   assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 5000 }), true);
   assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 4000 }), false);
+});
+
+void test("a deep link's hold keeps the page only while nothing else has moved it", () => {
+  assert.equal(holdsPlace(4782, 4782), true);
+  assert.equal(holdsPlace(4782, 4783.5), true, 'sub-pixel and rounding');
+  // The page was scrolled to the top (CI: J after Back went to the last section): the hold is over.
+  assert.equal(holdsPlace(4782, 0), false);
+  assert.equal(holdsPlace(0, 120), false);
 });
