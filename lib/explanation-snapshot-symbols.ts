@@ -8,6 +8,7 @@ import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
 import type { SnapshotScope, SnapshotSymbol } from './explanation-snapshot';
+export { GITHUB_BLOB, SNAPSHOT_LINE } from './explanation-snapshot';
 
 /**
  * What the exported reader cannot work out for itself, worked out at export time with the app's own code: each hunk's
@@ -33,10 +34,6 @@ export function parseSnapshotLine(line: string | undefined, path: string | undef
   return { side: match[1] === 'R' ? 'after' : 'before', line: Number(match[2]), path };
 }
 
-/** A blob link to a symbol's lines on GitHub, the only links out a symbol may have. */
-export const GITHUB_BLOB = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/[0-9a-f]{7,64}\/[^?#\s]+#L\d+(?:-L\d+)?$/;
-/** An in-page symbol target. */
-export const SNAPSHOT_LINE = /^#s=\d{1,3}&line=[RL]\d{1,7}&path=[^&#\s]{1,2000}$/;
 
 export interface SnapshotLinker {
   /** Where a symbol goes in the export: its section's line, else its lines on GitHub; undefined when neither. */

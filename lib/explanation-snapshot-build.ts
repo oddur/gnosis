@@ -23,6 +23,10 @@ import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
 import { capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
+import { reviewDiffSource } from './review-threads';
+import { snapshotLinker, snapshotScopes, type SnapshotLinker } from './explanation-snapshot-symbols';
+import type { SymbolResolver } from './symbol-links';
+import type { SyntaxDefinition } from './syntax-scope';
 import {
   SNAPSHOT_FORMAT,
   SNAPSHOT_LIMITS,
@@ -58,6 +62,12 @@ export interface SnapshotRenderers {
    * Without it, or when it fails, the excerpt is a plain diff block.
    */
   excerpt?: (excerpt: SnapshotDiffInput) => Promise<string[]>;
+  /**
+   * A file's tree-sitter definitions at the revision its section shows (lib/syntax-scope-client.ts), for its hunks'
+   * breadcrumbs as the tab shows them once the file is parsed. Without it, or when it fails, the breadcrumbs are the
+   * patch's hunk headers, as the tab shows them until then.
+   */
+  definitions?: (file: SnapshotDefinitionsInput) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[] } | undefined>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
   /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
@@ -75,12 +85,29 @@ export interface SnapshotDiffInput {
   hunks: GapHunk[];
 }
 
+/** The revision a section's file was written against (lib/review-threads.ts `reviewDiffSource`), as ReviewDiff reads it. */
+export interface SnapshotDefinitionsInput {
+  url: string;
+  path: string;
+  previousPath?: string;
+  baseSha: string;
+  headSha: string;
+  blobSha?: string;
+  /** Some shown hunk only deletes: its scope is read from the old side. */
+  before: boolean;
+}
+
 export interface SnapshotOptions {
   code: SnapshotCode;
   gnosisVersion: string;
   now?: Date;
   /** The reader's diff appearance; its context lines decide which unchanged lines show. */
   appearance?: DiffAppearance;
+  /**
+   * The resolver the tab's symbol links use (components/SymbolLink.tsx `SymbolLinkContext`): with it, names in the prose
+   * and the code link as they do in the tab. Without it, nothing links.
+   */
+  symbols?: SymbolResolver;
 }
 
 /** The file blocks a section's code column shows, cut as SlideView and ReviewDiff cut them. */
@@ -90,7 +117,7 @@ export function sectionDiffInputs(
   section: number,
   theme: (hunks: readonly DiffHunk[]) => string,
   appearance: DiffAppearance = DEFAULT_DIFF_APPEARANCE
-): (SnapshotDiffInput & { previousPath?: string })[] {
+): (SnapshotDiffInput & { previousPath?: string; filePath: string; patch: string })[] {
   const context = diffContextLines(appearance);
   const owners = sliceOwners(review.slides);
   const metadata = new Map(review.changedFiles?.map((file) => [file.filename, file]));
@@ -108,6 +135,9 @@ export function sectionDiffInputs(
     return [
       {
         path: displayPath(review, group.filePath),
+        // The diff's own path and patch (ReviewDiff `saved.patch`), for its breadcrumbs and names.
+        filePath: group.filePath,
+        patch: shown.patch,
         ...(known?.previousFilename ? { previousPath: displayPath(review, known.previousFilename) } : {}),
         ...(isStatus(status) ? { status } : {}),
         theme: theme(group.hunks),
@@ -336,19 +366,23 @@ export async function buildExplanationSnapshot(
   const sections: SnapshotSection[] = [];
   // Drafts are never exported: only written topics (`draftStatus` marks one still being written).
   const written = review.slides.filter((slide) => !slide.draftStatus);
+  // Symbol links only with code: "No code" names nothing to go to.
+  const linker = snapshotLinker(review, written, repos, code === 'diffs' ? options.symbols : undefined);
+  const linked = (markdown: string) => linker.prose(markdown);
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
     const text = normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, scope);
     const prose = { narrative: withoutCheckMarks(text.narrative), details: text.details ? withoutCheckMarks(text.details) : '' };
     // The prose's excerpts, drawn as the tab draws them; one that does not draw stays a plain diff block.
-    const excerpts = code === 'diffs' ? await snapshotExcerpts(review, slide, prose, scope, renderers, styles, context) : [];
+    const excerpts = code === 'diffs' ? await snapshotExcerpts(review, slide, prose, scope, renderers, styles, context, linker) : [];
     let drawn = 0;
     const next = () => excerpts[drawn++]?.id;
     const resolve = (markdown: string) => resolveExcerptFences(markdown, slide.diffHunks, scope, code, next);
     // Finding references become plain `File.ts:31` links to the cited lines on GitHub (lib/finding-chips.ts).
-    const narrative = exportFindingMarkdown(resolve(prose.narrative), review.findings, repos);
-    const details = prose.details ? exportFindingMarkdown(resolve(prose.details), review.findings, repos) : '';
+    // Names of changed symbols link as the tab's do (lib/explanation-snapshot-symbols.ts), after the finding links.
+    const narrative = linked(exportFindingMarkdown(resolve(prose.narrative), review.findings, repos));
+    const details = prose.details ? linked(exportFindingMarkdown(resolve(prose.details), review.findings, repos)) : '';
     // Saved D2 diagrams and mechanisms keep their stale click-to-code out, as the tab does (lib/diagram-evidence.ts).
     const legacy = sectionDiagramEvidence({ mechanism: slide.mechanism, d2Diagram: slide.d2Diagram }, slide.diffHunks, scope);
     const mechanism = !slide.svgIllustration && legacy.mechanism ? normalizeMechanism(withDisplayPaths(legacy.mechanism, review)) : null;
@@ -356,9 +390,12 @@ export async function buildExplanationSnapshot(
     if (code === 'diffs') {
       const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance);
       files = await Promise.all(
-        inputs.map(async ({ previousPath, ...input }) => {
+        inputs.map(async ({ previousPath, filePath, patch, ...input }) => {
           themes.add(input.theme);
-          const html = (await renderers.diff(input)).map((rendered) => splitDiffHtml(rendered, styles));
+          const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers)]);
+          const html = rendered.map((one) => splitDiffHtml(one, styles));
+          const scopes = snapshotScopes(input.hunks, patch, definitions);
+          const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           return {
             path: input.path,
@@ -373,6 +410,8 @@ export async function buildExplanationSnapshot(
               oldLines: hunk.rows.filter((row) => row.type !== '+').length,
               newLines: hunk.rows.filter((row) => row.type !== '-').length,
               ...hunkCountsOf(hunk),
+              ...(scopes[i] ? { scope: scopes[i] } : {}),
+              ...(symbols[i] ? { symbols: symbols[i] } : {}),
               html: html[i] ?? '',
             })),
           };
@@ -390,7 +429,7 @@ export async function buildExplanationSnapshot(
       narrative: showHiddenCharacters(narrative),
       ...(details ? { details: showHiddenCharacters(details) } : {}),
       ...(excerpts.some(Boolean) ? { excerpts: excerpts.filter((excerpt): excerpt is SnapshotExcerpt => !!excerpt) } : {}),
-      checks: checks.map((check) => showHiddenCharacters(withoutCodeBlocks(check, code))),
+      checks: checks.map((check) => showHiddenCharacters(linked(withoutCodeBlocks(check, code)))),
       diagrams: await snapshotDiagrams(review, diagrams, code, renderers),
       ...(d2 ? { d2 } : {}),
       ...(mechanism ? { mechanism: code === 'none' ? stripMechanism(mechanism) : mechanism } : {}),
@@ -402,7 +441,7 @@ export async function buildExplanationSnapshot(
   const overview = single
     ? undefined
     : {
-        summary: showHiddenCharacters(withoutCodeBlocks(exportFindingMarkdown(review.summary, review.findings, repos), code)),
+        summary: showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(review.summary, review.findings, repos), code))),
         diagrams: await snapshotDiagrams(review, readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), code, renderers),
       };
   const theme = [...themes][0];
@@ -417,7 +456,7 @@ export async function buildExplanationSnapshot(
   const openPoints = (Array.isArray(review.openPoints) ? review.openPoints : [])
     .filter((point): point is string => typeof point === 'string' && !!point.trim())
     .slice(0, 6)
-    .map((point) => capOpenPoint(showHiddenCharacters(withoutCodeBlocks(point, code))));
+    .map((point) => capOpenPoint(showHiddenCharacters(linked(withoutCodeBlocks(point, code)))));
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
@@ -457,7 +496,8 @@ async function snapshotExcerpts(
   scope: ExcerptScope,
   renderers: SnapshotRenderers,
   styles: Set<string>,
-  context: number
+  context: number,
+  linker: SnapshotLinker
 ): Promise<(SnapshotExcerpt | undefined)[]> {
   const found: ResolvedExcerpt[] = [];
   for (const text of [prose.narrative, prose.details])
@@ -480,14 +520,18 @@ async function snapshotExcerpts(
         const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: excerpt.filePath, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
         const known = reviewFileStatus(metadata.get(excerpt.filePath)?.status, saved);
         const status = isStatus(known) ? known : undefined;
-        const shown = reviewGapHunks(saved, { status: known, context }).hunks;
+        const shown = reviewGapHunks(saved, { status: known, context }).hunks.map((hunk) => ({
+          ...hunk,
+          // Bidi controls and invisible characters show as markers, as in the section's code.
+          rows: hunk.rows.map((row) => ({ ...row, text: showHiddenCharacters(row.text) })),
+        }));
         if (!shown.length) return undefined;
+        const symbols = linker.hunkSymbols(excerpt.filePath, shown);
         const rendered = await draw({
           path,
           ...(status ? { status } : {}),
           theme,
-          // Bidi controls and invisible characters show as markers, as in the section's code.
-          hunks: shown.map((hunk) => ({ ...hunk, rows: hunk.rows.map((row) => ({ ...row, text: showHiddenCharacters(row.text) })) })),
+          hunks: shown,
         });
         // Kept apart from `styles` until every hunk passes the validator's check, so a rejected excerpt leaves no sheet.
         const sheets = new Set<string>();
@@ -509,6 +553,7 @@ async function snapshotExcerpts(
             oldLines: hunk.rows.filter((row) => row.type !== '+').length,
             newLines: hunk.rows.filter((row) => row.type !== '-').length,
             ...hunkCountsOf(hunk),
+            ...(symbols[k] ? { symbols: symbols[k] } : {}),
             html: html[k],
           })),
         };
@@ -517,6 +562,26 @@ async function snapshotExcerpts(
       }
     })
   );
+}
+
+/**
+ * A section file's definitions, as the tab's diff has them once it parsed the file: through `renderers.definitions`
+ * at the revision ReviewDiff reads (lib/review-threads.ts `reviewDiffSource`). Undefined without one, or on failure.
+ */
+const DEFINITIONS_TIMEOUT_MS = 10_000;
+async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: readonly GapHunk[], renderers: SnapshotRenderers) {
+  const source = renderers.definitions && reviewDiffSource(review, filePath);
+  if (!source || !renderers.definitions) return undefined;
+  const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-') && !hunk.rows.some((row) => row.type === '+'));
+  try {
+    // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
+    return await Promise.race([
+      renderers.definitions({ ...source, before }),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), DEFINITIONS_TIMEOUT_MS)),
+    ]);
+  } catch {
+    return undefined;
+  }
 }
 
 /** A shown hunk's added and deleted lines, for its header (lib/diff-gaps.ts `hunkCounts`). */

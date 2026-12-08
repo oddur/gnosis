@@ -1105,12 +1105,14 @@ function ReviewPageContent({
           import('../../lib/explanation-snapshot-build'),
           import('../../lib/explanation-snapshot-render'),
         ]);
-        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance }, appSnapshotRenderers(diffAppearance));
+        // Names link as the tab's do, with its resolver; a local explanation whose files changed since links none.
+        const symbols = codeMoved ? undefined : outerSymbolLinks?.resolver;
+        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols }, appSnapshotRenderers(diffAppearance));
       },
       info: (repos) => window.electronAPI.explanationExportInfo(repos),
       save: (snapshot) => window.electronAPI.exportExplanationHtml(snapshot),
     }),
-    [review, diffAppearance]
+    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver]
   );
   // What a snapshot would hold: the dialog builds again when it changes, not when the actions are new closures.
   const exportVersion = useMemo(

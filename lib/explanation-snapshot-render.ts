@@ -10,7 +10,11 @@ import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
 import { CHANGES_CSS } from '../components/ChangesDiff';
 import type { GapHunk } from './diff-gaps';
-import type { SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
+import type { SnapshotDefinitionsInput, SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
+import { inspectionFiles } from './inspection-cache';
+import { readDefinitions } from './syntax-scope-client';
+import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
+import { fileRevisionKey, type PrFileSide } from './pr-changes';
 
 /**
  * The app's drawing and highlighting for a snapshot (lib/explanation-snapshot-build.ts): diagrams through the same
@@ -32,6 +36,7 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER)) as PaletteTheme),
     diff: (file) => Promise.all(file.hunks.map((hunk) => renderHunk(file, hunk, appearance))),
     // Each shown hunk of an excerpt, as the section's hunks are, with the excerpt's own appearance.
+    definitions: fileDefinitions,
     excerpt: (excerpt) => Promise.all(excerpt.hunks.map((hunk) => renderHunk(excerpt, hunk, excerptAppearance(appearance)))),
   };
 }
@@ -42,6 +47,30 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
  */
 export function excerptAppearance(appearance: DiffAppearance): DiffAppearance {
   return { ...appearance, wrap: true, hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
+}
+
+/**
+ * A file's tree-sitter definitions, as a section's diff gets them (components/ReviewDiff.tsx, lib/use-syntax-contents.ts):
+ * its two sides read at the revision the section shows, through the cache Changes reads them into, and parsed in the
+ * syntax worker under the same keys, so a file the tab already parsed costs nothing. The old side only when a hunk
+ * needs it.
+ */
+async function fileDefinitions(file: SnapshotDefinitionsInput) {
+  const contents = await inspectionFiles.read(
+    { url: file.url, path: file.path, baseSha: file.baseSha, headSha: file.headSha, ...(file.blobSha ? { expectedBlobSha: file.blobSha } : {}) },
+    true
+  );
+  const key = fileRevisionKey(file.url, file.path, file.baseSha, file.headSha);
+  const parse = (side: PrFileSide, path: string, which: 'after' | 'before'): Promise<SyntaxDefinition[] | undefined> => {
+    const language = syntaxLanguage(path);
+    if (!language || side.kind !== 'text') return Promise.resolve(undefined);
+    return readDefinitions({ key: `${key}:${which}`, url: file.url, language, text: side.content, priority: 'prefetch' });
+  };
+  const [after, before] = await Promise.all([
+    parse(contents.after, file.path, 'after'),
+    file.before ? parse(contents.before, file.previousPath ?? file.path, 'before') : Promise.resolve(undefined),
+  ]);
+  return { ...(after ? { after } : {}), ...(before ? { before } : {}) };
 }
 
 /** One shown hunk as a patch of its own, so the reader can put a gap bar between hunks. */
