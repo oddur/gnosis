@@ -47,9 +47,11 @@ void app.whenReady().then(async () => {
   const clickMode = (label: string) =>
     js(`[...${file(migration)}.querySelectorAll('.schema-view-switch button')].find(b=>b.textContent==='${label}').click()`);
   /** Light and dark at both widths: the theme is the class the app sets. */
-  const captureAll = async (name: string, ready: string) => {
+  const captureAll = async (name: string, ready: string, subject?: string) => {
     for (const [width, height] of [[1440, 900], [1024, 800]] as const) {
       await setViewport(win, width, height);
+      // A resize can move the subject out of the rendered range; bring it back first.
+      if (subject) await js(`${subject}?.scrollIntoView({block:'start'})`);
       for (const theme of ['light', 'dark'] as const) {
         await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
         await wait(ready, `${name} at ${width} in ${theme}`);
@@ -72,6 +74,19 @@ void app.whenReady().then(async () => {
     await press('Changes');
     // The PR's own tabs: the workspace tabs above them are role=tab too, and one of those is always selected.
     await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Changes'", 'the Changes tab');
+    // Changes renders only the files near the viewport, and the macOS and Windows runners have a shorter work area than
+    // the 1440×900 asked for, so a file further down may not be in the page yet. Open each migration from the file tree,
+    // as a reviewer would, so it is rendered on any window. The tree lives in a shadow root.
+    await js(
+      'window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll(\'*\')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))]'
+    );
+    const openFile = async (p: string) => {
+      const name = JSON.stringify(p.split('/').pop() ?? p);
+      await wait(`window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')===${name})`, `the tree row for ${p}`);
+      await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${name}).click()`);
+      await wait(`!!${file(p)}`, `the section for ${p}`);
+    };
+    await openFile(migration);
     // Schema is the default for a migration: the cards replace the diff, risk notes on top.
     await wait(`!!${file(migration)}?.querySelector('.schema-diff .schema-table')`, 'the schema cards');
     assert.equal(await js(pressed('Schema')), true, 'Schema is the default');
@@ -85,7 +100,7 @@ void app.whenReady().then(async () => {
     // FK edges are drawn once the cards are laid out.
     await wait(`${file(migration)}.querySelectorAll('.schema-edges path').length>0`, 'foreign key edges');
     await js(`${file(migration)}.scrollIntoView({block:'start'})`);
-    await captureAll('changes-schema', `!!${file(migration)}?.querySelector('.schema-edges path')`);
+    await captureAll('changes-schema', `!!${file(migration)}?.querySelector('.schema-edges path')`, file(migration));
 
     // The raw diff is one click away, and back.
     await clickMode('Diff');
@@ -104,6 +119,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(pressed('Diff')), true, 'the jump shows the diff');
 
     // A SQL Server migration with no model keeps its diff, under one quiet line, and offers no Schema mode.
+    await openFile(unsupported);
     await js(`${file(unsupported)}.scrollIntoView({block:'start'})`);
     await wait(`!!${file(unsupported)}?.querySelector('.schema-unsupported-status')`, 'the quiet line');
     assert.equal(await js(`!!${file(unsupported)}.querySelector('.schema-view-switch')`), false);
@@ -132,7 +148,7 @@ void app.whenReady().then(async () => {
     assert.ok((await js<number>(`${card}.querySelectorAll('.schema-risk').length`)) > 0, 'the same risk notes');
     await wait(`${card}.querySelectorAll('.schema-edges path').length>0`, 'edges in the explanation');
     await js(`${card}.scrollIntoView({block:'start'})`);
-    await captureAll('explanation-schema', `!!${card}?.querySelector('.schema-edges path')`);
+    await captureAll('explanation-schema', `!!${card}?.querySelector('.schema-edges path')`, card);
     console.log('Schema diff checks passed.');
     app.exit(0);
   } catch (error) {
