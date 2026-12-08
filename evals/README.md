@@ -120,7 +120,7 @@ A question has a short `expected` answer, optional `acceptable` variants, and `k
 In a field, `{{BASELINE}}` stands for today's text. The eval applies all fields in one pass where the model calls go out, so text that one field puts in is never replaced by another. The report says when a field was applied to no call. The variants:
 - `answer-first`: today's overview, then answer first. It scored 84% accuracy and 0% misled against the baseline's 85% and 1% (2 runs each), but its "what" accuracy fell from 100% to 87%.
 - `answer-first-v2`: today's purpose sentence and paragraph first, with an opening sentence that says what changed. Then three one-sentence lines, **What changed**, **What can break** and **Look first**, each ending with its section.
-- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. It won the first baseline (below), and the rule is now in the app's writer directive.
+- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. It won the first baseline (below). #735 moves the rule into the app's writer directive.
 
 ```
 npm run eval:comprehension -- --yes --runs 2
