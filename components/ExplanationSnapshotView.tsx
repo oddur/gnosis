@@ -253,7 +253,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     [first, last, setNav]
   );
   // The section the page is at: the last whose top has passed the header; at the page's end, the last whose top shows
-  // (lib/reader-navigation.ts `readingPosition`, as the tab reads it).
+  // (lib/reader-navigation.ts `readingPosition`).
   const reading = useCallback(() => {
     const page = main.current;
     if (!page) return first;
