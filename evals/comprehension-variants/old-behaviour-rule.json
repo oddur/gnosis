@@ -1,0 +1,4 @@
+{
+  "description": "Writers state what the old code did, in one sentence, before what changed",
+  "writerDirective": "{{BASELINE}}OLD BEHAVIOUR FIRST: When this section changes behaviour, state in one sentence what the old code did, before you say what changed. Name the old function, value or condition in backticks. Cite where the old code is shown: an excerpt of the removed lines (old-side numbers, such as src/queue.ts:-30-34), or a checked finding [F#] that cites the base. When nothing shows the old code, say only what the diff shows. A section that adds code with no old behaviour skips this sentence.\n"
+}

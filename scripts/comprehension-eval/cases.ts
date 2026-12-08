@@ -71,6 +71,15 @@ export interface ComprehensionCase {
   title: string;
   description: string;
   questions: ComprehensionQuestion[];
+  /** Research mode's repository (scripts/comprehension-eval/repo.ts). Invented content only. */
+  research?: CaseResearch;
+}
+
+export interface CaseResearch {
+  /** The whole base text of a file the diff changes, when the hunks alone are not enough. */
+  files?: Record<string, string>;
+  /** Files outside the diff, in the base and unchanged in the head: callers, configuration, the old code. */
+  context?: Record<string, string>;
 }
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -116,6 +125,27 @@ function checkFacts(where: string, facts: unknown): void {
   }
 }
 
+const textFiles = (value: unknown) =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(
+    ([file, text]) => file && !file.startsWith('/') && !file.includes('..') && typeof text === 'string'
+  );
+
+function checkResearch(where: string, research: unknown): void {
+  if (research === undefined) return;
+  if (!research || typeof research !== 'object' || Array.isArray(research))
+    throw new Error(`${where}: "research" must be an object`);
+  const unknown = Object.keys(research).filter((key) => key !== 'files' && key !== 'context');
+  if (unknown.length) throw new Error(`${where}: "research" has an unknown field ${unknown.join(', ')}`);
+  for (const key of ['files', 'context'] as const) {
+    const value = (research as CaseResearch)[key];
+    if (value !== undefined && !textFiles(value))
+      throw new Error(`${where}: "research.${key}" maps relative paths to file texts`);
+  }
+}
+
 /** Reads and checks one case file. Throws with the file, case and field on anything malformed. */
 export function loadComprehensionCase(file: string): ComprehensionCase {
   const item = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<ComprehensionCase>;
@@ -156,6 +186,7 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
   }
   const missing = QUESTION_KINDS.filter((kind) => !item.questions?.some((question) => question.kind === kind));
   if (missing.length) throw new Error(`${where}: no question of kind ${missing.join(', ')}`);
+  checkResearch(where, item.research);
   return { ...(item as ComprehensionCase), diffPath };
 }
 

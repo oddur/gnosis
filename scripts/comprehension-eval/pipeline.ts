@@ -11,6 +11,10 @@ import { GENERAL_DETECTED } from '../../lib/explanation-shape';
 import { hunkOwners, ownedHunkIds, resolveDiffHunks, shownElsewhere } from '../../lib/hunk-ownership';
 import type { ModelId, Provider } from '../../lib/models';
 import { getProvider, type GenerateOptions } from '../../lib/provider';
+import type { ResearchSummary } from '../../lib/explanation-verification';
+import type { Finding, FindingSource, ResearchPr } from '../../lib/research-findings';
+import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../../lib/research-pipeline';
+import { findingsBlock } from '../../lib/research-prompt';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
 import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide } from '../../lib/types';
 import type { EvalExplanation } from './render';
@@ -25,8 +29,11 @@ import type { EvalExplanation } from './render';
  * with the app's default explanation options (Concise style, review checks on, no education mode). What differs, and
  * why: the cases are diffs only, so there are no file contents, neighbours or definitions (outlines) beside the hunks,
  * as in the diagram eval; Reduce noise is off, since its rule step needs file contents; diagrams are off, since the
- * reader reads text only; research before writing is off, since it needs a repository. Every model call goes through
- * the provider (`getProvider(provider).generate`), where the eval counts it and applies the variant.
+ * reader reads text only. Research before writing is off unless `research` is set (`--research`): then the planner
+ * lists open questions, runTopicResearch runs the real research step against the case's repository
+ * (scripts/comprehension-eval/repo.ts), each writer gets its topic's checked findings, and the grounding pass accepts
+ * them, as main does. The writers still get no file contents, so the two modes differ only by research. Every model
+ * call goes through the provider (`getProvider(provider).generate`), where the eval counts it and applies the variant.
  *
  * `stage` labels the model calls of each step for the call count (scripts/comprehension-eval/calls.ts).
  */
@@ -40,11 +47,15 @@ export interface PipelineInput {
   signal?: AbortSignal;
   /** Runs a step with its calls labelled. The identity by default. */
   stage?: <T>(name: string, run: () => Promise<T>) => Promise<T>;
+  /** Research before writing: the research tools and the case's PR in its repository. */
+  research?: { deps: ResearchDeps; pr: ResearchPr };
 }
 
 export interface PipelineResult {
   explanation: EvalExplanation;
   plan: PlannerOutput;
+  /** With research: what it did, and every finding and open question. */
+  research?: { summary: ResearchSummary; findings: Finding[]; openQuestions: Finding[] };
 }
 
 export async function explainCase(input: PipelineInput): Promise<PipelineResult> {
@@ -81,7 +92,17 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, hunks, [], publicApi) +
     `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
   const plan = await stage('planner', () =>
-    planReview(hunkIndex, plannerContext, provider, model, undefined, false, signal, { effort }, 'off')
+    planReview(
+      hunkIndex,
+      plannerContext,
+      provider,
+      model,
+      undefined,
+      false,
+      signal,
+      { effort, openQuestions: !!input.research },
+      'off'
+    )
   );
   const topics = [...plan.topics].sort((a, b) => a.order - b.order);
   const writerShape = plan.shapeInfo ?? GENERAL_DETECTED;
@@ -112,11 +133,44 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     )
   );
 
+  const topicId = (index: number) => `slide-${index + 1}`;
+  const research = input.research;
+  const outcome = research
+    ? await stage('research', () =>
+        runTopicResearch({
+          topics: topics.map((topic, index) => ({
+            id: topicId(index),
+            title: topic.title,
+            narrativeBrief: topic.narrativeBrief,
+            openQuestions: topic.openQuestions,
+            files: [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))],
+          })),
+          pr: research.pr,
+          deps: research.deps,
+          model: { provider, model, effort },
+          signal,
+        })
+      )
+    : undefined;
+  // Checked findings sit beside the diff, as main adds them (lib/research-prompt.ts); the grounding pass accepts them.
+  const writerContexts = contexts.map(
+    (context, index) =>
+      context + findingsBlock(outcome?.findings.get(topicId(index)) ?? [], outcome?.sources.get(topicId(index)) ?? [])
+  );
+  const allFindingIds = outcome
+    ? [...[...outcome.findings.values()].flat(), ...outcome.openQuestions].map((finding) => ({
+        id: finding.id,
+        kind: finding.kind,
+      }))
+    : [];
+  const findingSources = (own: readonly FindingSource[] | undefined) =>
+    outcome ? { findings: sectionFindingMaterial(allFindingIds, own) } : {};
+
   const written = await stage('writers', () =>
     Promise.all(
       topics.map(async (topic, index) => {
         const output = await generateSlide({
-          topicContext: contexts[index],
+          topicContext: writerContexts[index],
           providerName: provider,
           model,
           instructions,
@@ -171,7 +225,11 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     groundExplanationSections(
       slides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [contexts[index], explanationSource] },
+        sources: {
+          diff: slide.diffHunks,
+          context: [writerContexts[index], explanationSource],
+          ...findingSources(outcome?.sources.get(topicId(index))),
+        },
         fallbackTitle: topics[index].title,
         position: index + 1,
       })),
@@ -200,7 +258,11 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
         [
           {
             draft: { narrative: overview },
-            sources: { diff: slides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...contexts] },
+            sources: {
+              diff: slides.flatMap((slide) => slide.diffHunks),
+              context: [explanationSource, ...writerContexts],
+              ...findingSources(outcome ? [...outcome.sources.values()].flat() : undefined),
+            },
           },
         ],
         groundingOptions
@@ -209,8 +271,18 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     overview = groundedOverview.sections[0].narrative;
   }
 
+  const rev = (sha: string) => (research && sha === research.pr.baseSha ? 'base' : 'head');
   return {
     plan,
+    ...(outcome
+      ? {
+          research: {
+            summary: outcome.summary,
+            findings: [...outcome.findings.values()].flat(),
+            openQuestions: outcome.openQuestions,
+          },
+        }
+      : {}),
     explanation: {
       overview,
       sections: slides.map((slide, index) => ({
@@ -223,6 +295,17 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           .map((check) => anchoredCheck(check, slide.diffHunks)),
         diffHunks: slide.diffHunks,
         ...(written[index].terms ? { terms: written[index].terms } : {}),
+        ...(outcome?.findings.get(topicId(index))?.length
+          ? {
+              findings: (outcome.findings.get(topicId(index)) ?? []).map((finding) => ({
+                id: finding.id,
+                claim: finding.claim,
+                where: finding.citations.map(
+                  (citation) => `${citation.path}:${citation.startLine}-${citation.endLine} (${rev(citation.rev)})`
+                ),
+              })),
+            }
+          : {}),
       })),
     },
   };

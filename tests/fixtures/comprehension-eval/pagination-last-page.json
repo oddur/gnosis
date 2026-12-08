@@ -54,5 +54,13 @@
       "keyFacts": [["1", "returned 1", "returns 1", "one page", "1 page"]],
       "wrongFacts": ["\\breturned (?:0|zero)\\b", "\\bzero pages\\b"]
     }
-  ]
+  ],
+  "research": {
+    "files": {
+      "src/lib/paginate.ts": "// Pagination helpers for list views.\n//\n// Pages are 1-based; a page outside the range is clamped to the nearest page.\n\n/** One page of a list. */\nexport interface Page<T> {\n  /** The items on this page. */\n  items: T[];\n  /** The page number, starting at 1. */\n  page: number;\n  /**\n   * Whether a later page exists.\n   */\n  hasMore: boolean;\n}\n\nexport function pageCount(total: number, pageSize: number): number {\n  return Math.floor(total / pageSize) + 1;\n}\n\nexport function paginate<T>(items: readonly T[], page: number, pageSize: number): Page<T> {\n  const pages = pageCount(items.length, pageSize);\n  const index = Math.min(Math.max(page, 1), pages) - 1;\n  const start = index * pageSize;\n  return {\n    items: items.slice(start, start + pageSize),\n    page: index + 1,\n    hasMore: index + 1 < pages,\n  };\n}\n"
+    },
+    "context": {
+      "src/components/pager.ts": "import { pageCount, paginate, type Page } from '../lib/paginate';\n\n/** The page size comes from the list's settings; a list without one shows 10 rows. */\nexport function pagerState<T>(items: readonly T[], page: number, pageSize = 10): { current: Page<T>; total: number } {\n  return { current: paginate(items, page, pageSize), total: pageCount(items.length, pageSize) };\n}\n"
+    }
+  }
 }

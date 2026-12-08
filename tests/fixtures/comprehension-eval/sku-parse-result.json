@@ -57,5 +57,13 @@
       "expected": "Err(SkuError::Family): the missing family becomes an empty string (unwrap_or_default), which fails the three-uppercase-letters check.",
       "keyFacts": ["Family"]
     }
-  ]
+  ],
+  "research": {
+    "files": {
+      "crates/sku/src/lib.rs": "use std::fmt;\n\n/// A stock-keeping unit: a family of three uppercase letters, a five-digit item number and\n/// an optional size, written FAM-00000 or FAM-00000-SIZE.\n/// Codes come from barcode scans and from CSV imports.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct Sku {\n    pub family: String,\n    pub item: u32,\n    pub size: Option<String>,\n}\n\nimpl fmt::Display for Sku {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"{}-{:05}\", self.family, self.item)?;\n        if let Some(size) = &self.size {\n            write!(f, \"-{size}\")?;\n        }\n        Ok(())\n    }\n}\n\n/// Parses a SKU code. Returns `None` when the code is not valid.\npub fn parse_sku(s: &str) -> Option<Sku> {\n    let mut parts = s.trim().split('-');\n    let family = parts.next()?;\n    if family.len() != 3 || !family.chars().all(|c| c.is_ascii_uppercase()) {\n        return None;\n    }\n    let item = parts.next()?;\n    if item.len() != 5 {\n        return None;\n    }\n    let item = item.parse().ok()?;\n    let size = parts.next().map(str::to_owned);\n    if parts.next().is_some() {\n        return None;\n    }\n    Some(Sku { family: family.to_owned(), item, size })\n}\n\n#[cfg(test)]\n\n\n\n\n\n\n\n\n\n\n    #[test]\n    fn rejects_a_short_item_number() {\n        assert_eq!(parse_sku(\"BLT-412\"), None);\n    }\n}\n"
+    },
+    "context": {
+      "crates/picking/src/list.rs": "use std::collections::HashSet;\n\nuse sku::Sku;\n\n/// The SKUs a picker still has to collect for one order.\npub struct PickList {\n    open: HashSet<Sku>,\n}\n\nimpl PickList {\n    /// Marks a SKU picked. Returns false when it is not on the list.\n    pub fn mark_picked(&mut self, sku: &Sku) -> bool {\n        self.open.remove(sku)\n    }\n}\n"
+    }
+  }
 }

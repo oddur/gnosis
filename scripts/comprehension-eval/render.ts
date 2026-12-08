@@ -23,11 +23,13 @@ export interface EvalSection {
   /** The section's own hunks: its excerpts resolve against them. */
   diffHunks: DiffHunk[];
   terms?: SectionTerms;
+  /** Research mode: the section's checked findings, which its text cites as [F3]. */
+  findings?: { id: string; claim: string; where: string[] }[];
 }
 
 /** Where a passage sits: the overview, or section N (1-based). */
 export type PassagePlace = 'overview' | `section-${number}`;
-export type PassagePart = 'overview' | 'title' | 'narrative' | 'details' | 'checks';
+export type PassagePart = 'overview' | 'title' | 'narrative' | 'details' | 'checks' | 'findings';
 
 export interface Passage {
   /** P1, P2, … in reading order. */
@@ -171,6 +173,20 @@ export function renderExplanation(explanation: EvalExplanation): RenderedExplana
     if (checks.length) {
       add(place, 'title', '### What to check');
       for (const check of checks) add(place, 'checks', checkLine(check));
+    }
+    // A finding the text cites opens as its claim and cited lines in the app: listed here, once each.
+    const text = [section.narrative, section.details ?? ''].join('\n');
+    const cited = (section.findings ?? []).filter((finding) =>
+      new RegExp(`\\[[^\\]]*\\b${finding.id}\\b[^\\]]*\\]`).test(text)
+    );
+    if (cited.length) {
+      add(place, 'title', '### Findings');
+      for (const finding of cited)
+        add(
+          place,
+          'findings',
+          `- [${finding.id}] ${finding.claim}${finding.where.length ? ` (${finding.where.join('; ')})` : ''}`
+        );
     }
   });
   return {

@@ -55,5 +55,10 @@
         ["15", "flat 15", "15 off"]
       ]
     }
-  ]
+  ],
+  "research": {
+    "context": {
+      "src/Shop.Orders/Order.cs": "namespace Shop.Orders;\n\npublic sealed class Customer\n{\n    public required string Id { get; init; }\n    public bool IsMember { get; init; }\n}\n\npublic sealed record OrderLine(string Sku, decimal UnitPrice, int Quantity);\n\npublic sealed class Order\n{\n    public required string Id { get; init; }\n    public required Customer Customer { get; init; }\n    public List<OrderLine> Lines { get; } = new();\n    public string? CouponCode { get; set; }\n    public decimal Total { get; set; }\n}\n"
+    }
+  }
 }

@@ -55,31 +55,101 @@ export function judgeContent(questions: readonly ComprehensionQuestion[], answer
   );
 }
 
-/** Reads the judge's grades. Throws when the reply is not a grades list, or misses or misgrades a question. */
-export function parseJudgeGrades(
+/** Verdict words a judge writes for the four verdicts, after lowercasing and joining words with "-". */
+const VERDICT_WORDS: Record<string, Verdict> = {
+  correct: 'correct',
+  right: 'correct',
+  partial: 'partial',
+  'partially-correct': 'partial',
+  'partly-correct': 'partial',
+  'partial-credit': 'partial',
+  wrong: 'wrong',
+  incorrect: 'wrong',
+  misleading: 'wrong',
+  false: 'wrong',
+  'not-stated': 'not-stated',
+  notstated: 'not-stated',
+  'not-answered': 'not-stated',
+  unanswered: 'not-stated',
+};
+
+/** A verdict as the judge wrote it, or undefined for anything that is not one of the four. */
+export function readVerdict(value: unknown): Verdict | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[.!]+$/, '');
+  return Object.hasOwn(VERDICT_WORDS, key) ? VERDICT_WORDS[key] : undefined;
+}
+
+const idKey = (id: string) =>
+  id
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-');
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The grades a judge's reply holds, read leniently: a `grades` list, a bare list, or an object keyed by question id;
+ * an id in other case or with spaces or underscores; `questionId` or `question` for the id and `grade` for the
+ * verdict; a verdict in other words ("incorrect", "not stated", "partially correct"). When a full list carries no
+ * usable id, its entries are read in question order. Throws only when the reply holds no grades at all.
+ */
+export function readJudgeGrades(
   response: string,
   questions: readonly ComprehensionQuestion[]
 ): Map<string, JudgeGrade> {
   const parsed: unknown = parseModelJson(response);
-  const list =
-    parsed && typeof parsed === 'object' && Array.isArray((parsed as { grades?: unknown }).grades)
-      ? (parsed as { grades: unknown[] }).grades
-      : undefined;
-  if (!list) throw new Error('The judge returned no "grades" list');
-  const grades = new Map<string, JudgeGrade>();
-  for (const raw of list) {
-    if (!raw || typeof raw !== 'object') continue;
-    const item = raw as Record<string, unknown>;
-    if (typeof item.id !== 'string' || !VERDICTS.includes(item.verdict as Verdict)) continue;
-    grades.set(item.id, {
-      id: item.id,
-      verdict: item.verdict as Verdict,
-      reason: typeof item.reason === 'string' ? item.reason.trim() : '',
-    });
+  let list: unknown[] | undefined;
+  if (Array.isArray(parsed)) list = parsed;
+  else if (isRecord(parsed) && Array.isArray(parsed.grades)) list = parsed.grades;
+  else if (isRecord(parsed)) {
+    const keyed = isRecord(parsed.grades) ? parsed.grades : parsed;
+    list = Object.entries(keyed).map(([id, value]) => (isRecord(value) ? { id, ...value } : { id, verdict: value }));
   }
-  const missing = questions.filter((question) => !grades.has(question.id)).map((question) => question.id);
+  if (!list) throw new Error('The judge returned no grades');
+  const byKey = new Map(questions.map((question) => [idKey(question.id), question.id]));
+  const grades = new Map<string, JudgeGrade>();
+  const unplaced: { index: number; verdict: Verdict; reason: string }[] = [];
+  list.forEach((raw, index) => {
+    if (!isRecord(raw)) return;
+    const verdict = readVerdict(raw.verdict ?? raw.grade);
+    if (!verdict) return;
+    const reason = typeof raw.reason === 'string' ? raw.reason.trim() : '';
+    const rawId = [raw.id, raw.questionId, raw.question].find((value): value is string => typeof value === 'string');
+    const id = rawId === undefined ? undefined : byKey.get(idKey(rawId));
+    if (id) {
+      if (!grades.has(id)) grades.set(id, { id, verdict, reason });
+    } else unplaced.push({ index, verdict, reason });
+  });
+  // A full list, in question order, whose ids match nothing: read it by position.
+  if (!grades.size && list.length === questions.length)
+    for (const { index, verdict, reason } of unplaced)
+      grades.set(questions[index].id, { id: questions[index].id, verdict, reason });
+  return grades;
+}
+
+/** The questions a set of grades leaves out. */
+export const ungraded = (questions: readonly ComprehensionQuestion[], grades: ReadonlyMap<string, JudgeGrade>) =>
+  questions.filter((question) => !grades.has(question.id));
+
+/** Reads the judge's grades. Throws when the reply holds no grades, or misses a question. */
+export function parseJudgeGrades(
+  response: string,
+  questions: readonly ComprehensionQuestion[]
+): Map<string, JudgeGrade> {
+  const grades = readJudgeGrades(response, questions);
+  const missing = ungraded(questions, grades).map((question) => question.id);
   if (missing.length) throw new Error(`The judge did not grade ${missing.join(', ')}`);
   return grades;
+}
+
+/** The note on the judge's retry: only the questions still ungraded, and the exact form again. */
+export function judgeRetryNote(missing: readonly ComprehensionQuestion[]): string {
+  return `\n\nYour previous reply did not grade every question in a form that could be read. Grade exactly these question ids, one entry each: ${missing.map((question) => question.id).join(', ')}. Copy each id exactly. "verdict" must be one of "correct", "partial", "wrong", "not-stated". Return only JSON: {"grades":[{"id":string,"verdict":string,"reason":string}]}.`;
 }
 
 /** Text normalized for matching: lowercase, no backticks or quotes, single spaces. */

@@ -63,7 +63,7 @@ Some things differ from the app because the cases are diffs only:
 - there are no file contents or definitions beside the hunks;
 - Reduce noise is off;
 - diagrams are off, because the reader reads text only;
-- research before writing is off, because it needs a repository. `--research` is refused.
+- research before writing is off by default. `--research` turns it on, against a repository made for each case (see below).
 
 **Cases** (`tests/fixtures/comprehension-eval/<id>.json`): nine synthetic PRs. Each case reuses a diff from another eval's fixtures by its relative path:
 
@@ -93,7 +93,8 @@ A question has a short `expected` answer, optional `acceptable` variants, and `k
 - An answer of "not stated", or an empty answer, is not-stated, whatever the judge says.
 - A "correct" answer that names none of its key facts drops to partial. Key facts match at word edges, without regard to case.
 - A wrong-fact match does not change the verdict. The report lists it, for you to check.
-- When the judge's reply does not parse twice, every answer of the case is unscored, "not stated" ones too. They are counted, and the rates leave them out.
+- The judge's reply is read leniently: a verdict in other words ("incorrect", "not stated", "partially correct"), an id in other case or with underscores, `questionId` or `grade` as keys, or an object keyed by id. Anything else is not a grade.
+- When the reply leaves questions ungraded, one retry asks for only those questions, with their ids and the four verdicts spelled out. A question still ungraded after the retry is unscored, "not stated" ones too. Unscored answers are counted, and the rates leave them out. The dump keeps every judge reply in full (`judgeRaws`).
 
 **Metrics**, per case (pooled over its runs), per run, and pooled over all (`scripts/comprehension-eval/metrics.ts`):
 - **misled rate**: wrong answers / scored answers. **This is the most important number.** A wrong answer means that the explanation misled the reader. The report lists every wrong answer.
@@ -107,15 +108,39 @@ A question has a short `expected` answer, optional `acceptable` variants, and `k
 - `--runs N` explains and grades every case N times.
 - `--parallel N` runs N case runs at a time (default 2). Writers in a case also run in parallel, as in the app.
 - `--cases a,b` runs only the named cases.
-- `--variant <name>` sets the overview directive variant (see below).
+- `--variant <name>` sets a directive variant (see below).
+- `--research` turns on research before writing (see below).
 - `--provider claude|codex`, `--model <id>` and `--effort <level>` set the model. The reader and the judge use the same model.
 
-**Variants** (`evals/comprehension-variants/<name>.json`, or a path to a `.json` file) change the overview directive without a code edit. The `overviewDirective` field replaces `REVIEW_OVERVIEW_DIRECTIVE` (`lib/review-overview.ts`) in every system prompt that holds it: the planner's, which drafts the overview, and the final overview pass's. In the field, `{{BASELINE}}` stands for today's directive. The eval applies the variant where the model calls go out. The report says when no call held the directive. `answer-first.json` is a first draft for an answer-first overview. Compare it with the baseline on the same cases and model:
+**Variants** (`evals/comprehension-variants/<name>.json`, or a path to a `.json` file) change directives without a code edit. A variant sets one or more fields. Each field replaces a text in every system prompt that holds it:
+- `overviewDirective` replaces `REVIEW_OVERVIEW_DIRECTIVE` (`lib/review-overview.ts`): in the planner's prompt, which drafts the overview, and in the final overview pass.
+- `writerDirective` replaces `SLIDE_NARRATIVE_DIRECTIVE` (`lib/review-overview.ts`): the section writer's directive for its narrative.
+- `sectionRecipe` replaces `BASELINE_RECIPE` (`lib/explanation-shape.ts`): in the writer's recipe, and in the planner's prompt, which plans the sections by it.
+
+In a field, `{{BASELINE}}` stands for today's text. The eval applies all fields in one pass where the model calls go out, so text that one field puts in is never replaced by another. The report says when a field was applied to no call. The variants:
+- `answer-first`: today's overview, then answer first. It scored 84% accuracy and 0% misled against the baseline's 85% and 1% (2 runs each), but its "what" accuracy fell from 100% to 87%.
+- `answer-first-v2`: today's purpose sentence and paragraph first, with an opening sentence that says what changed. Then three one-sentence lines, **What changed**, **What can break** and **Look first**, each ending with its section.
+- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. Both modes scored about 61% on old-behaviour questions.
 
 ```
-npm run eval:comprehension -- --yes --runs 3
-npm run eval:comprehension -- --yes --runs 3 --variant answer-first
+npm run eval:comprehension -- --yes --runs 2
+npm run eval:comprehension -- --yes --runs 2 --variant answer-first-v2
+npm run eval:comprehension -- --yes --runs 2 --variant old-behaviour-rule
+npm run eval:comprehension -- --yes --runs 2 --research
 ```
+
+**Research mode** (`--research`) runs the research step as the app does with research on:
+1. For each case, the eval makes a Git repository with a base commit and a head commit (`scripts/comprehension-eval/repo.ts`, written by `materializeResearchCase` in `scripts/research-eval-lib.ts`).
+   - The files the diff changes come from the diff: each hunk's old side at its line numbers, blank lines between hunks, and the head is the base with the hunks applied.
+   - A case's `research.files` gives a changed file's whole base text where the lines before the first hunk matter, such as the type a hunk sits in.
+   - Its `research.context` adds files outside the diff to the base: callers, definitions, configuration. All of it is invented.
+   - The old code that each old-behaviour question asks about is in the base commit. A unit test checks this.
+2. The planner lists open questions per topic.
+3. `runTopicResearch` runs the real research step: the research service, the clone and the MCP server under Node (`scripts/research-offline.ts`, shared with the research eval). GitHub reads are off.
+4. Each writer gets its topic's checked findings, and the grounding pass accepts them.
+5. The reader sees each section's text, then the findings its text cites (`[F2]`), with their claims and cited lines.
+
+The writers still get no file contents, so the two modes differ only by research. The report adds the researcher calls and the lookups, in total and per case. The dumps hold each case's research summary, findings and open questions.
 
 **Output:** the report prints:
 - a line per case, per run (with `--runs` above 1) and pooled;
@@ -124,7 +149,7 @@ npm run eval:comprehension -- --yes --runs 3 --variant answer-first
 - the wrong-fact flags to check;
 - the calls by step, with tokens estimated from characters.
 
-Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].json` (gitignored). The file holds the plan, the explanation as Markdown with its passages and word offsets, the reader's raw reply, each answer with its question, expected answer, judge verdict and reason, key and wrong facts, and override, the case's metrics, and every model call. `summary.json` holds the pooled and per-case metrics and the call totals.
+Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].json` (gitignored). The file holds the plan, the explanation as Markdown with its passages and word offsets, the reader's raw reply, every judge reply, research's findings (with `--research`), each answer with its question, expected answer, judge verdict and reason, key and wrong facts, and override, the case's metrics, and every model call. `summary.json` holds the pooled and per-case metrics and the call totals.
 
 **Cost:** the script prints an estimate before it runs and asks first. Per case and run:
 - planner: 1 call;
@@ -133,9 +158,10 @@ Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].j
 - grounding rewrites: 0 calls when every section is grounded, at most 1 per section and 1 for the overview;
 - overview: 1 call;
 - reader: 1 call;
-- judge: 1 call, and 1 retry only when its reply does not parse.
+- judge: 1 call, and 1 retry only for questions its reply left ungraded;
+- with `--research`, researchers: 1 call per topic with open questions (0 to T), each with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens.
 
-The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. `--runs 3` is about 210 calls. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules, the metrics, the reading cost, the variant hook and the CLI's options. No baseline has been run yet.
+The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options. No baseline is committed yet.
 
 ## Explanation diagrams, 2026-12-07
 

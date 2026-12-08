@@ -72,5 +72,10 @@
       "expected": "The user_preferences table (user_id primary key, theme, week_starts_on, email_digest), with theme limited to light, dark or system, and system by default.",
       "keyFacts": ["user_preferences", "light", "dark", "system"]
     }
-  ]
+  ],
+  "research": {
+    "context": {
+      "src/prefs/legacy-prefs-store.ts": "/** The legacy key-value store: preferences live under prefs:<userId> as JSON text. */\nexport interface LegacyPrefsStore {\n  get(key: string): Promise<string | undefined>;\n  set(key: string, value: string): Promise<void>;\n}\n"
+    }
+  }
 }

@@ -63,5 +63,10 @@
       "expected": "It raises: by_id[customer_id] raises a KeyError. Before, db.get returned None and customer.id raised an AttributeError.",
       "keyFacts": ["KeyError"]
     }
-  ]
+  ],
+  "research": {
+    "context": {
+      "reports/monthly.py": "from sqlalchemy import select\nfrom sqlalchemy.orm import Session\n\nfrom .customer_summary import CustomerSummary, build_summaries\nfrom .models import Customer\n\n\ndef monthly_report(db: Session, workspace_id: int) -> list[CustomerSummary]:\n    \"\"\"Every customer of the workspace, with their order totals.\"\"\"\n    ids = list(db.scalars(select(Customer.id).where(Customer.workspace_id == workspace_id)))\n    return build_summaries(db, ids)\n"
+    }
+  }
 }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,8 @@ import { plannerSystem } from '../lib/agent';
 import { buildIndexedHunks } from '../lib/diff-parse';
 import { resolveDiffHunks } from '../lib/hunk-ownership';
 import type { ReviewCheck } from '../lib/types';
-import { REVIEW_OVERVIEW_DIRECTIVE } from '../lib/review-overview';
+import { BASELINE_RECIPE, shapeDirective } from '../lib/explanation-shape';
+import { REVIEW_OVERVIEW_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from '../lib/review-overview';
 import {
   caseDiff,
   caseHunkCount,
@@ -29,14 +31,21 @@ import {
 } from '../scripts/comprehension-eval/cli';
 import {
   finalVerdict,
+  judgeContent,
+  judgeRetryNote,
   keyFactsFound,
   namesFact,
   parseJudgeGrades,
+  readJudgeGrades,
+  readVerdict,
   scoreAnswers,
+  ungraded,
   wrongFactsFound,
   type ScoredAnswer,
 } from '../scripts/comprehension-eval/judge';
 import { anchoredCheck } from '../scripts/comprehension-eval/pipeline';
+import { caseRepoFiles } from '../scripts/comprehension-eval/repo';
+import { materializeResearchCase } from '../scripts/research-eval-lib';
 import { computeMetrics, formatReport, median, type GradedRun } from '../scripts/comprehension-eval/metrics';
 import { isNotStated, NOT_STATED, parseReaderAnswers, readerContent } from '../scripts/comprehension-eval/reader';
 import {
@@ -260,6 +269,49 @@ void test('the reader and judge replies parse, and a skipped question reads as n
     scoreAnswers(questions, answers, undefined).map((item) => item.verdict),
     [undefined, undefined]
   );
+});
+
+void test("the judge's reply is read leniently, and the retry asks only for what is left", () => {
+  const thumbs = selectCases(cases, ['thumbnail-cancel'])[0].questions;
+  const ids = thumbs.map((entry) => entry.id);
+  // A verdict in other words, an id in other case or with underscores, and the question's id under another key.
+  const reply = JSON.stringify({
+    grades: [
+      { id: 'what-changed', verdict: 'Correct', reason: 'ok' },
+      { id: 'FATAL_ERRORS', verdict: 'incorrect', reason: 'x' },
+      { questionId: 'where-unstarted', grade: 'partially correct', reason: 'x' },
+      { id: 'cancel-midway', verdict: 'not stated', reason: 'x' },
+      { id: 'waited-for-slot', verdict: 'mostly right', reason: 'not a verdict' },
+      { id: 'old-pool', verdict: 'partial.', reason: 'x' },
+      { id: 'returns-early', verdict: 'wrong', reason: 'x' },
+    ],
+  });
+  const grades = readJudgeGrades(reply, thumbs);
+  assert.deepEqual(
+    ids.map((id) => grades.get(id)?.verdict),
+    ['correct', 'wrong', 'partial', 'not-stated', undefined, 'partial', 'wrong']
+  );
+  assert.deepEqual(
+    ungraded(thumbs, grades).map((entry) => entry.id),
+    ['waited-for-slot']
+  );
+  assert.throws(() => parseJudgeGrades(reply, thumbs), /did not grade waited-for-slot/);
+  const note = judgeRetryNote(ungraded(thumbs, grades));
+  assert.match(note, /Grade exactly these question ids, one entry each: waited-for-slot\./);
+  assert.match(note, /"correct", "partial", "wrong", "not-stated"/);
+  // The retry's content holds only the questions left.
+  const retry = JSON.parse(judgeContent(ungraded(thumbs, grades), [])) as { questions: { id: string }[] };
+  assert.deepEqual(
+    retry.questions.map((entry) => entry.id),
+    ['waited-for-slot']
+  );
+  // An object keyed by id, and a full list in question order without ids.
+  assert.equal(readJudgeGrades('{"what-changed":"correct"}', thumbs).get('what-changed')?.verdict, 'correct');
+  const positional = readJudgeGrades(JSON.stringify({ grades: ids.map(() => ({ verdict: 'wrong' })) }), thumbs);
+  assert.equal(positional.size, ids.length);
+  assert.equal(readVerdict('Not_Stated'), 'not-stated');
+  assert.equal(readVerdict('constructor'), undefined);
+  assert.throws(() => readJudgeGrades('no json here', thumbs));
 });
 
 // A small explanation: the overview, then one section with an excerpt, a list, details and checks.
@@ -492,7 +544,8 @@ void test('the CLI parses its options and rejects bad ones', () => {
   assert.throws(() => parseComprehensionArgs(['--provider', 'other']), /--provider must be/);
   assert.throws(() => parseComprehensionArgs(['--effort', 'huge']), /--effort must be one of/);
   assert.throws(() => parseComprehensionArgs(['--colour']), /Unknown option --colour/);
-  assert.throws(() => parseComprehensionArgs(['--research']), /research needs a repository/);
+  assert.equal(parseComprehensionArgs(['--research']).research, true);
+  assert.equal(defaults.research, false);
   assert.deepEqual(
     selectCases(cases, ['token-refresh']).map((item) => item.id),
     ['token-refresh']
@@ -516,21 +569,142 @@ void test('the cost: planner, writers, text edit, rewrites, overview, reader and
   const total = runCost([1, 5], 2);
   assert.equal(total.typical, (7 + 9) * 2);
   assert.equal(total.typicalInputTokens, (caseCost(1).typicalInputTokens + caseCost(5).typicalInputTokens) * 2);
+  // Research adds a researcher per topic with open questions: T typically, none at the low end.
+  const researched = caseCost(5, true);
+  assert.deepEqual([researched.low, researched.typical, researched.high], [8, 12, 15]);
+  assert.equal(researched.typicalInputTokens - caseCost(5).typicalInputTokens, 3 * 75_000);
+  assert.equal(runCost([5], 2, true).typical, 24);
+  assert.match(formatCost(researched, 1, 1, 'claude', 'm', true), /planner 1 \+ researchers \(one per topic/);
 });
 
-void test('a variant replaces the overview directive in the planner and overview prompts, and nothing else', () => {
-  const variant = parseVariant('test', { overviewDirective: '{{BASELINE}}\nANSWER FIRST.' });
+void test('a variant replaces its targets in one pass: the overview directive, the writer directive, the recipe', () => {
+  const variant = parseVariant('test', {
+    overviewDirective: '{{BASELINE}}\nANSWER FIRST.',
+    writerDirective: '{{BASELINE}}OLD FIRST.',
+    sectionRecipe: 'NEW RECIPE. {{BASELINE}}',
+  });
   assert.equal(variant.overviewDirective, `${REVIEW_OVERVIEW_DIRECTIVE}\nANSWER FIRST.`);
+  assert.equal(variant.writerDirective, `${SLIDE_NARRATIVE_DIRECTIVE}OLD FIRST.`);
+  assert.equal(variant.sectionRecipe, `NEW RECIPE. ${BASELINE_RECIPE}`);
+  // The planner holds the overview directive and the recipe.
   const planner = applyVariant(plannerSystem(), variant);
-  assert.ok(planner.replaced);
-  assert.ok(planner.systemPrompt.includes('ANSWER FIRST.'));
-  assert.deepEqual(applyVariant('A writer prompt', variant), { systemPrompt: 'A writer prompt', replaced: false });
+  assert.deepEqual(planner.applied, ['overviewDirective', 'sectionRecipe']);
+  assert.ok(planner.systemPrompt.includes('ANSWER FIRST.') && planner.systemPrompt.includes('NEW RECIPE.'));
+  // Each target is replaced once: the recipe it puts back is not replaced again.
+  assert.equal(planner.systemPrompt.split('NEW RECIPE.').length, 2);
+  // A writer's prompt holds the narrative directive and the recipe (lib/explanation-shape.ts shapeDirective).
+  const writer = applyVariant(`WRITER\n${SLIDE_NARRATIVE_DIRECTIVE}\n${shapeDirective(undefined)}`, variant);
+  assert.deepEqual(writer.applied, ['writerDirective', 'sectionRecipe']);
+  assert.ok(writer.systemPrompt.includes(`${SLIDE_NARRATIVE_DIRECTIVE}OLD FIRST.`));
+  assert.deepEqual(applyVariant('Another prompt', variant), { systemPrompt: 'Another prompt', applied: [] });
   assert.deepEqual(applyVariant(plannerSystem(), loadVariant(BASELINE_VARIANT)), {
     systemPrompt: plannerSystem(),
-    replaced: false,
+    applied: [],
   });
-  assert.ok(loadVariant('answer-first').overviewDirective?.startsWith(REVIEW_OVERVIEW_DIRECTIVE));
-  assert.throws(() => loadVariant('no-such-variant'), /No variant no-such-variant\. Variants: baseline, answer-first/);
+  assert.throws(
+    () => loadVariant('no-such-variant'),
+    /No variant no-such-variant\. Variants: baseline, answer-first, answer-first-v2, old-behaviour-rule/
+  );
   assert.throws(() => parseVariant('bad', { overviewDirective: 'x', extra: 1 }), /unknown field extra/);
-  assert.throws(() => parseVariant('bad', {}), /"overviewDirective" is required/);
+  assert.throws(() => parseVariant('bad', {}), /set at least one of/);
+  assert.throws(() => parseVariant('bad', { writerDirective: ' ' }), /"writerDirective" must be text/);
+});
+
+void test("the shipped variants load and keep today's text", () => {
+  const answerFirst = loadVariant('answer-first-v2');
+  assert.ok(answerFirst.overviewDirective?.startsWith(REVIEW_OVERVIEW_DIRECTIVE));
+  assert.ok(answerFirst.overviewDirective);
+  for (const label of ['**What changed:**', '**What can break:**', '**Look first:**'])
+    assert.ok(answerFirst.overviewDirective.includes(label), label);
+  assert.match(answerFirst.overviewDirective, /opening sentence must say what changed/);
+  const oldFirst = loadVariant('old-behaviour-rule');
+  assert.equal(oldFirst.overviewDirective, undefined);
+  assert.ok(oldFirst.writerDirective?.startsWith(SLIDE_NARRATIVE_DIRECTIVE));
+  assert.ok(oldFirst.writerDirective);
+  assert.match(oldFirst.writerDirective, /what the old code did, before you say what changed/);
+  assert.ok(loadVariant('answer-first').overviewDirective?.startsWith(REVIEW_OVERVIEW_DIRECTIVE));
+});
+
+void test("research mode: each case's repository holds the base and head the case's diff joins", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'comprehension-repos-'));
+  const files = (diff: string) => [...new Set(buildIndexedHunks(diff, {}, {}).map((hunk) => hunk.filePath))].sort();
+  const show = (sha: string, file: string) =>
+    execFileSync('git', ['show', `${sha}:${file}`], { cwd: path.join(root, `${item.id}.git`), encoding: 'utf8' });
+  let item = cases[0];
+  try {
+    for (item of cases) {
+      // caseRepoFiles checks that the case's hunks turn the base into the head at their line numbers.
+      const repo = caseRepoFiles(item);
+      // Context files are in the base only, and never a file the diff changes.
+      for (const file of Object.keys(item.research?.context ?? {}))
+        assert.ok(file in repo.base && !(file in repo.head), `${item.id}: ${file}`);
+      const made = await materializeResearchCase({ id: item.id, title: item.title, ...repo }, root);
+      assert.deepEqual(files(made.diff), files(caseDiff(item)), `${item.id}: the same files change`);
+      for (const [file, text] of Object.entries(repo.base))
+        assert.equal(show(made.baseSha, file), text, `${item.id} base ${file}`);
+      for (const [file, text] of Object.entries(repo.head))
+        assert.equal(show(made.headSha, file), text, `${item.id} head ${file}`);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test('research mode: the old code each old-behaviour question asks about is in the base commit', () => {
+  // Old code named in the expected answers, by case: the base must hold it.
+  const oldCode: Record<string, string> = {
+    'pagination-last-page': 'Math.floor(total / pageSize) + 1',
+    'import-batch-size': 'MAX_BATCH_ROWS = 40',
+    'thumbnail-cancel': 'jobs := make(chan int)',
+    'sku-parse-result': 'ok_or_else(|| anyhow!("line {line_no}: invalid SKU',
+    'discount-policy': 'discount += 15m;',
+    'prefs-dual-write': 'JSON.parse(stored)',
+    'project-archived-at': 'Archived: p.Archived}',
+    'customer-summary-queries': 'max((o.placed_at for o in orders), default=None)',
+    'token-refresh': 'private accessToken: string,',
+  };
+  for (const item of cases) {
+    const base = Object.values(caseRepoFiles(item).base).join('\n');
+    assert.ok(base.includes(oldCode[item.id]), `${item.id}: ${oldCode[item.id]}`);
+  }
+});
+
+void test('research mode: a given base text must fit the diff', () => {
+  const item = selectCases(cases, ['pagination-last-page'])[0];
+  const given = item.research?.files?.['src/lib/paginate.ts'];
+  assert.ok(given);
+  // The given text fills in the lines before the first hunk.
+  assert.match(caseRepoFiles(item).base['src/lib/paginate.ts'], /^\/\/ Pagination helpers/);
+  const broken = { ...item, research: { files: { 'src/lib/paginate.ts': given.replace('Math.floor', 'Math.round') } } };
+  assert.throws(() => caseRepoFiles(broken), /does not hold the old side of the hunk at line 14/);
+  assert.throws(
+    () => caseRepoFiles({ ...item, research: { context: { 'src/lib/paginate.ts': 'x' } } }),
+    /changes src\/lib\/paginate.ts, so it cannot be a context file/
+  );
+  assert.throws(
+    () => caseRepoFiles({ ...item, research: { files: { 'src/other.ts': 'x' } } }),
+    /src\/other.ts is not a file the diff changes/
+  );
+});
+
+void test('a section lists the findings its text cites, with their lines', () => {
+  const section = {
+    ...explanation.sections[0],
+    narrative: 'Callers pass the list setting [F2].',
+    details: undefined,
+    checks: [],
+    findings: [
+      { id: 'F1', claim: 'Not cited.', where: [] },
+      {
+        id: 'F2',
+        claim: 'The pager passes a page size of 10 by default.',
+        where: ['src/components/pager.ts:4-6 (base)'],
+      },
+    ],
+  };
+  const texts = renderExplanation({ overview: 'Short.', sections: [section] }).passages.map((passage) => passage.text);
+  assert.deepEqual(texts.slice(-2), [
+    '### Findings',
+    '- [F2] The pager passes a page size of 10 by default. (src/components/pager.ts:4-6 (base))',
+  ]);
 });

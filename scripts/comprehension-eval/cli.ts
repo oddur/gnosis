@@ -3,7 +3,7 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider 
 import { BASELINE_VARIANT } from './variants';
 
 /**
- * npm run eval:comprehension -- [--yes] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
+ * npm run eval:comprehension -- [--yes] [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
  *                               [--provider claude|codex] [--model <id>] [--effort <level>]
  * Parsed here, without side effects, so the tests can check it.
  */
@@ -18,20 +18,23 @@ export interface ComprehensionOptions {
   provider: Provider;
   model: ModelId;
   effort?: Effort;
+  /** Research before writing, against a repository made for each case. */
+  research: boolean;
   help: boolean;
 }
 
 export const DEFAULT_PARALLEL = 2;
 const VALUED = new Set(['--runs', '--parallel', '--cases', '--variant', '--provider', '--model', '--effort']);
-const FLAGS = new Set(['--yes', '--help', '-h']);
+const FLAGS = new Set(['--yes', '--help', '-h', '--research']);
 
-export const USAGE = `npm run eval:comprehension -- [--yes] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
+export const USAGE = `npm run eval:comprehension -- [--yes] [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
                               [--provider claude|codex] [--model <id>] [--effort <level>]
   --yes        run without asking (prints the cost first either way)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
   --cases a,b  only these case ids
-  --variant    an overview directive variant from evals/comprehension-variants/, or a .json path (default baseline)`;
+  --variant    a directive variant from evals/comprehension-variants/, or a .json path (default baseline)
+  --research   research before writing, against a repository made for each case`;
 
 const whole = (name: string, value: string) => {
   const number = Number(value);
@@ -48,10 +51,6 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
     const arg = argv[index];
     const eq = arg.indexOf('=');
     const name = arg.startsWith('--') && eq > 0 ? arg.slice(0, eq) : arg;
-    if (arg === '--research')
-      throw new Error(
-        '--research is not supported: the cases are diffs only, and research needs a repository. The eval runs with research off.'
-      );
     if (FLAGS.has(name)) {
       flags.add(name);
       continue;
@@ -76,6 +75,7 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
   return {
     yes: flags.has('--yes'),
     help: flags.has('--help') || flags.has('-h'),
+    research: flags.has('--research'),
     runs: values.has('--runs') ? whole('--runs', values.get('--runs') as string) : 1,
     parallel: values.has('--parallel') ? whole('--parallel', values.get('--parallel') as string) : DEFAULT_PARALLEL,
     ...(cases ? { cases } : {}),
@@ -106,6 +106,8 @@ export const CALL_TOKENS = {
   overview: { input: 4_000, output: 500 },
   reader: { input: 4_000, output: 800 },
   judge: { input: 3_000, output: 800 },
+  /** A researcher with up to 10 tool uses: each turn resends the conversation (evals/README.md, research eval). */
+  researcher: { input: 75_000, output: 3_000 },
 } as const;
 
 /** The topics the estimate assumes for a case: one per two changed files, at least 1 and at most 4. */
@@ -130,9 +132,9 @@ export interface CaseCost {
 /**
  * The calls one explanation of a case takes, from its estimated topic count T. Per case: planner 1, writers T, text
  * edit 1, grounding rewrites 0 to T + 1 (only for a section or overview that names ungrounded code), overview 1,
- * reader 1, judge 1.
+ * reader 1, judge 1. With research, a researcher per topic with open questions: 0 to T, T typically.
  */
-export function caseCost(files: number): CaseCost {
+export function caseCost(files: number, research = false): CaseCost {
   const fixed = 5;
   const topics = estimatedTopics(files);
   const t = CALL_TOKENS;
@@ -143,31 +145,40 @@ export function caseCost(files: number): CaseCost {
     t.rewrite[key] +
     t.overview[key] +
     t.reader[key] +
-    t.judge[key];
+    t.judge[key] +
+    (research ? topics * t.researcher[key] : 0);
+  const researchers = research ? topics : 0;
   return {
     low: fixed + topics,
-    typical: fixed + topics + 1,
-    high: fixed + topics + topics + 1,
+    typical: fixed + topics + 1 + researchers,
+    high: fixed + topics + topics + 1 + researchers,
     typicalInputTokens: sum('input'),
     typicalOutputTokens: sum('output'),
   };
 }
 
 /** The whole run's estimate: every case's cost, times the runs. */
-export function runCost(fileCounts: readonly number[], runs: number): CaseCost {
+export function runCost(fileCounts: readonly number[], runs: number, research = false): CaseCost {
   const total: CaseCost = { low: 0, typical: 0, high: 0, typicalInputTokens: 0, typicalOutputTokens: 0 };
   for (const files of fileCounts) {
-    const cost = caseCost(files);
+    const cost = caseCost(files, research);
     for (const key of Object.keys(total) as (keyof CaseCost)[]) total[key] += cost[key] * runs;
   }
   return total;
 }
 
-export function formatCost(cost: CaseCost, cases: number, runs: number, provider: string, model: string): string {
+export function formatCost(
+  cost: CaseCost,
+  cases: number,
+  runs: number,
+  provider: string,
+  model: string,
+  research = false
+): string {
   const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
   return (
     `The comprehension eval explains ${cases} case${cases === 1 ? '' : 's'} × ${runs} run${runs === 1 ? '' : 's'} with ${provider} ${model}, within your usage limits.\n` +
-    `Per case: planner 1 + writers (one per topic) + text edit 1 + grounding rewrites (0 to sections + 1) + overview 1 + reader 1 + judge 1.\n` +
+    `Per case: planner 1 + ${research ? 'researchers (one per topic with open questions, up to 10 lookups each) + ' : ''}writers (one per topic) + text edit 1 + grounding rewrites (0 to sections + 1) + overview 1 + reader 1 + judge 1.\n` +
     `About ${cost.typical} model calls (typical range ${cost.low}–${cost.high}; the typical high is not a maximum), about ${k(cost.typicalInputTokens)} input and ${k(cost.typicalOutputTokens)} output tokens.`
   );
 }

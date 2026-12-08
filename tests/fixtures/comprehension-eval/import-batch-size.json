@@ -60,5 +60,11 @@
       "keyFacts": [["empty list", "no batches", "return []", "returned []"]],
       "wrongFacts": ["\\[\\[\\]\\]", "\\bcrash", "\\braised?\\b"]
     }
-  ]
+  ],
+  "research": {
+    "context": {
+      "importer/nightly.py": "from .batching import split_batches\nfrom .retry import insert_with_retry\nfrom .rows import Row\n\n\ndef run_nightly(rows: list[Row]) -> int:\n    \"\"\"Inserts the night's rows batch by batch; returns how many batches it inserted.\"\"\"\n    batches = split_batches(rows)\n    for batch in batches:\n        insert_with_retry(batch)\n    return len(batches)\n",
+      "importer/retry.py": "from .db import insert_rows\nfrom .rows import Row\n\nATTEMPTS = 3\n\n\ndef insert_with_retry(batch: list[Row]) -> None:\n    \"\"\"Inserts a batch in one statement. When the insert fails, the whole batch is retried, up to ATTEMPTS times.\"\"\"\n    for attempt in range(ATTEMPTS):\n        try:\n            insert_rows(batch)\n            return\n        except Exception:\n            if attempt == ATTEMPTS - 1:\n                raise\n"
+    }
+  }
 }

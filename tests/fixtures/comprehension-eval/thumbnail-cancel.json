@@ -61,5 +61,10 @@
       "expected": "No. It waits (g.Wait) for the renders already in flight to return, then returns the per-image errors.",
       "keyFacts": [["g.Wait", "in flight", "in-flight", "already running", "started renders", "waits for"]]
     }
-  ]
+  ],
+  "research": {
+    "context": {
+      "internal/thumbs/render.go": "package thumbs\n\nimport (\n\t\"context\"\n\t\"errors\"\n)\n\n// ErrFatal marks a render error after which no other image can render either, such as a missing codec.\nvar ErrFatal = errors.New(\"thumbs: fatal render error\")\n\n// Image is one uploaded image to render a thumbnail for.\ntype Image struct {\n\tID   string\n\tPath string\n}\n\n// Renderer renders one thumbnail.\ntype Renderer interface {\n\tRender(ctx context.Context, image Image) error\n}\n\n// RendererFunc adapts a function to a Renderer.\ntype RendererFunc func(ctx context.Context, image Image) error\n\n// Render calls f.\nfunc (f RendererFunc) Render(ctx context.Context, image Image) error { return f(ctx, image) }\n"
+    }
+  }
 }

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { getProvider } from '../lib/provider';
@@ -15,19 +16,26 @@ import {
 import {
   JUDGE_PROMPT,
   judgeContent,
-  parseJudgeGrades,
+  judgeRetryNote,
+  readJudgeGrades,
   scoreAnswers,
+  ungraded,
   type JudgeGrade,
 } from './comprehension-eval/judge';
 import { computeMetrics, formatReport, type GradedRun } from './comprehension-eval/metrics';
 import { explainCase } from './comprehension-eval/pipeline';
 import { parseReaderAnswers, READER_PROMPT, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
 import { renderExplanation } from './comprehension-eval/render';
-import { loadVariant, type Variant } from './comprehension-eval/variants';
+import { caseRepoFiles } from './comprehension-eval/repo';
+import { materializeResearchCase } from './research-eval-lib';
+import { createOfflineResearch } from './research-offline';
+import type { ResearchDeps } from '../lib/research-pipeline';
+import type { ResearchPr } from '../lib/research-findings';
+import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/variants';
 import { buildIndexedHunks } from '../lib/diff-parse';
 
 /**
- * npm run eval:comprehension -- --yes [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
+ * npm run eval:comprehension -- --yes [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
  *
  * How well a reader understands a PR from its explanation alone. For each case in tests/fixtures/comprehension-eval/,
  * the app's explanation pipeline explains the diff (scripts/comprehension-eval/pipeline.ts); a reader model answers
@@ -61,8 +69,9 @@ async function runCase(
   options: ComprehensionOptions,
   variant: Variant,
   folder: string,
-  signal: AbortSignal
-): Promise<{ graded?: GradedRun; calls: CallRecord[] }> {
+  signal: AbortSignal,
+  research?: { deps: ResearchDeps; pr: ResearchPr }
+): Promise<{ graded?: GradedRun; calls: CallRecord[]; lookups?: number }> {
   const calls: CallRecord[] = [];
   const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
   const dump: Record<string, unknown> = {
@@ -70,16 +79,22 @@ async function runCase(
     change: item.change,
     run,
     variant: variant.name,
+    research: !!research,
     provider: options.provider,
     model: options.model,
     effort: options.effort,
     title: item.title,
   };
   let graded: GradedRun | undefined;
+  let lookups: number | undefined;
   const generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
   try {
     await recordCalls(calls, async () => {
-      const { explanation, plan } = await explainCase({
+      const {
+        explanation,
+        plan,
+        research: researched,
+      } = await explainCase({
         title: item.title,
         description: item.description,
         diff: caseDiff(item),
@@ -88,7 +103,12 @@ async function runCase(
         effort: options.effort,
         signal,
         stage: inStage,
+        ...(research ? { research } : {}),
       });
+      if (researched) {
+        lookups = researched.summary.lookups;
+        dump.research = { pr: research?.pr, ...researched };
+      }
       const rendered = renderExplanation(explanation);
       dump.plan = {
         summary: plan.summary,
@@ -120,14 +140,18 @@ async function runCase(
       dump.readerRaw = readerRaw;
       const answers: ReaderAnswer[] = parseReaderAnswers(readerRaw, item.questions);
 
-      // The judge gets one retry when its reply does not parse; after that the answers are unscored.
-      let grades: Map<string, JudgeGrade> | undefined;
+      // The judge's reply is read leniently (judge.ts `readJudgeGrades`). One retry asks again for only the questions
+      // still ungraded, with the exact form; a question it still leaves out is unscored.
+      const grades = new Map<string, JudgeGrade>();
       const judgeErrors: string[] = [];
-      for (let attempt = 0; attempt < 2 && !grades; attempt++) {
+      const judgeRaws: string[] = [];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const left = ungraded(item.questions, grades);
+        if (!left.length) break;
         const judgeRaw = await inStage('judge', () =>
           generate({
             systemPrompt: JUDGE_PROMPT,
-            content: judgeContent(item.questions, answers),
+            content: judgeContent(left, answers) + (attempt ? judgeRetryNote(left) : ''),
             model: options.model,
             effort: options.effort,
             thinking: true,
@@ -135,12 +159,17 @@ async function runCase(
             signal,
           })
         );
+        judgeRaws.push(judgeRaw);
         try {
-          grades = parseJudgeGrades(judgeRaw, item.questions);
+          for (const [id, grade] of readJudgeGrades(judgeRaw, left)) grades.set(id, grade);
         } catch (error) {
-          judgeErrors.push(`${error instanceof Error ? error.message : String(error)}: ${judgeRaw.slice(0, 500)}`);
+          judgeErrors.push(error instanceof Error ? error.message : String(error));
         }
+        const still = ungraded(left, grades);
+        if (still.length) judgeErrors.push(`Attempt ${attempt + 1} did not grade ${still.map((q) => q.id).join(', ')}`);
       }
+      // Every judge reply in full, so a reply that could not be read can be read here.
+      dump.judgeRaws = judgeRaws;
       if (judgeErrors.length) dump.judgeErrors = judgeErrors;
       const scored = scoreAnswers(item.questions, answers, grades);
       dump.answers = scored.map((answer) => ({
@@ -157,7 +186,7 @@ async function runCase(
   }
   dump.calls = { ...summarizeCalls(calls), list: calls };
   await fs.writeFile(path.join(folder, `${name}.json`), JSON.stringify(dump, null, 2) + '\n');
-  return { ...(graded ? { graded } : {}), calls };
+  return { ...(graded ? { graded } : {}), calls, ...(lookups !== undefined ? { lookups } : {}) };
 }
 
 async function main() {
@@ -168,10 +197,10 @@ async function main() {
   }
   const cases = selectCases(loadComprehensionCases(), options.cases);
   const variant = loadVariant(options.variant);
-  const cost = runCost(cases.map(changedFiles), options.runs);
+  const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
-    formatCost(cost, cases.length, options.runs, options.provider, options.model) +
-    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: off.`;
+    formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
+    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: ${options.research ? 'on, against a repository made for each case' : 'off'}.`;
   if (!(await confirm(options, message))) return;
 
   const folder = path.resolve(
@@ -189,19 +218,47 @@ async function main() {
   process.on('SIGINT', interrupt);
   const restore = instrumentProvider(getProvider(options.provider), variant);
 
+  // Research mode: one repository per case (its base and head commits), and the real research step, offline.
+  const researchRoot = options.research ? await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-comprehension-eval-')) : '';
+  const offlineResearch = options.research ? createOfflineResearch({ root: researchRoot }) : undefined;
+  const researchFor = new Map<string, { deps: ResearchDeps; pr: ResearchPr }>();
+  if (offlineResearch)
+    for (const item of cases) {
+      const made = await materializeResearchCase(
+        { id: item.id, title: item.title, ...caseRepoFiles(item) },
+        researchRoot
+      );
+      const repo = `eval/${item.id}`;
+      offlineResearch.setRemote(repo, made.url);
+      researchFor.set(item.id, {
+        deps: offlineResearch.deps,
+        pr: {
+          repo,
+          baseSha: made.baseSha,
+          headSha: made.headSha,
+          title: item.title,
+          description: item.description,
+          number: 1,
+          touchedPaths: made.touched,
+        },
+      });
+    }
+
   const jobs = Array.from({ length: options.runs }, (_, index) =>
     cases.map((item) => ({ item, run: index + 1 }))
   ).flat();
   const graded: GradedRun[] = [];
   const allCalls: CallRecord[] = [];
+  const lookups = new Map<string, number>();
   let failed = 0;
   let next = 0;
   const worker = async () => {
     while (next < jobs.length && !abort.signal.aborted) {
       const { item, run } = jobs[next++];
       console.log(`[eval:comprehension] ${item.id} (run ${run})`);
-      const result = await runCase(item, run, options, variant, folder, abort.signal);
+      const result = await runCase(item, run, options, variant, folder, abort.signal, researchFor.get(item.id));
       allCalls.push(...result.calls);
+      if (result.lookups !== undefined) lookups.set(item.id, (lookups.get(item.id) ?? 0) + result.lookups);
       if (result.graded) graded.push(result.graded);
       else failed++;
     }
@@ -211,6 +268,8 @@ async function main() {
   } finally {
     restore();
     process.off('SIGINT', interrupt);
+    await offlineResearch?.dispose();
+    if (researchRoot) await fs.rm(researchRoot, { recursive: true, force: true });
   }
 
   const order = new Map(cases.map((item, index) => [item.id, index]));
@@ -222,6 +281,7 @@ async function main() {
     model: options.model,
     effort: options.effort,
     runs: options.runs,
+    research: options.research,
     cases: cases.map((item) => item.id),
     failed,
     pooled: computeMetrics(graded),
@@ -229,12 +289,20 @@ async function main() {
       cases.map((item) => [item.id, computeMetrics(graded.filter((run) => run.caseId === item.id))])
     ),
     calls,
+    ...(options.research ? { researchLookups: Object.fromEntries(lookups) } : {}),
   };
   await fs.writeFile(path.join(folder, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
   console.log(`\n${formatReport(graded)}`);
   if (failed) console.log(`\n${failed} case run${failed === 1 ? '' : 's'} failed; see their dumps.`);
-  if (variant.overviewDirective && !calls.variantApplied)
-    console.log('\nThe variant was applied to no call: the overview directive was not found in any system prompt.');
+  for (const field of VARIANT_FIELDS)
+    if (variant[field] && !calls.variantApplied[field])
+      console.log(`\nThe variant's ${field} was applied to no call: its text was not found in any system prompt.`);
+  if (options.research) {
+    const researchCalls = allCalls.filter((call) => call.stage === 'research').length;
+    const total = [...lookups.values()].reduce((sum, value) => sum + value, 0);
+    console.log(`\nResearch: ${researchCalls} researcher calls, ${total} lookups`);
+    for (const item of cases) console.log(`  ${item.id.padEnd(30)} ${lookups.get(item.id) ?? 0} lookups`);
+  }
   console.log(
     `\nCalls: ${calls.calls} (${Object.entries(calls.byStage)
       .map(([stage, count]) => `${stage} ${count}`)

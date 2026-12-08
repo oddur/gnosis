@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { LLMProvider } from '../../lib/provider';
-import { applyVariant, type Variant } from './variants';
+import { applyVariant, VARIANT_FIELDS, type Variant, type VariantField } from './variants';
 
 /**
  * Every model call of the eval goes through the provider's `generate`. This wraps it for the run: each call is counted
@@ -12,8 +12,8 @@ export interface CallRecord {
   inputChars: number;
   outputChars: number;
   ms: number;
-  /** The variant replaced the overview directive in this call's system prompt. */
-  variant?: true;
+  /** The variant fields applied to this call's system prompt. */
+  variant?: VariantField[];
   error?: string;
 }
 
@@ -40,14 +40,14 @@ export function instrumentProvider(provider: LLMProvider, variant: Variant): () 
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const original = provider.generate;
   provider.generate = async (options) => {
-    const { systemPrompt, replaced } = applyVariant(options.systemPrompt, variant);
+    const { systemPrompt, applied } = applyVariant(options.systemPrompt, variant);
     const current = scope.getStore();
     const record: CallRecord = {
       stage: current?.stage ?? 'other',
       inputChars: systemPrompt.length + options.content.length,
       outputChars: 0,
       ms: 0,
-      ...(replaced ? { variant: true as const } : {}),
+      ...(applied.length ? { variant: applied } : {}),
     };
     const started = Date.now();
     current?.calls.push(record);
@@ -74,7 +74,8 @@ export function summarizeCalls(calls: readonly CallRecord[]): {
   approxInputTokens: number;
   approxOutputTokens: number;
   failed: number;
-  variantApplied: number;
+  /** Calls each variant field was applied to. */
+  variantApplied: Record<VariantField, number>;
 } {
   const byStage: Record<string, number> = {};
   for (const call of calls) byStage[call.stage] = (byStage[call.stage] ?? 0) + 1;
@@ -84,6 +85,8 @@ export function summarizeCalls(calls: readonly CallRecord[]): {
     approxInputTokens: Math.round(calls.reduce((sum, call) => sum + call.inputChars, 0) / 4),
     approxOutputTokens: Math.round(calls.reduce((sum, call) => sum + call.outputChars, 0) / 4),
     failed: calls.filter((call) => call.error).length,
-    variantApplied: calls.filter((call) => call.variant).length,
+    variantApplied: Object.fromEntries(
+      VARIANT_FIELDS.map((field) => [field, calls.filter((call) => call.variant?.includes(field)).length])
+    ) as Record<VariantField, number>,
   };
 }
