@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   SNAPSHOT_LIMITS,
   exportFileName,
   exportPrivacyWarnings,
   formatReaderFragment,
+  holdsPlace,
   parseReaderFragment,
   sectionCloser,
   snapshotBytes,
@@ -34,7 +36,9 @@ import { capOpenPoint, MAX_OPEN_POINT_LENGTH } from '../lib/open-points';
 import { groupSlideHunks } from '../lib/slide-file-groups';
 import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
+import { hunkCounts, hunkRange } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
+import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
 import { BIDI, CODE_MARKER, PRIVATE_VALUES, SCRIPT_BREAKER, exportFixtureReview } from './fixtures/explanation-export';
@@ -412,7 +416,7 @@ void test('a prose excerpt is pre-rendered as the tab draws it, and the prose na
   assert.deepEqual([second.side, second.start, second.end, second.deletions], ['before', 2, 2, 1]);
   // Highlighted spans, without the sheets and sprite Pierre repeats: those are kept once, with the section's.
   assert.equal(first.hunks.length, 1);
-  assert.deepEqual({ ...first.hunks[0], html: '' }, { oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, html: '' });
+  assert.deepEqual({ ...first.hunks[0], html: '' }, { oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, added: 2, deleted: 1, html: '' });
   assert.match(first.hunks[0].html, /<span style="color:#ff7b72"> {2}const slot = await queue\.acquire\(\);<\/span>/);
   assert.match(first.hunks[0].html, /data-line-type="change-addition"/);
   assert.doesNotMatch(first.hunks[0].html, /<style|data-icon-sprite/);
@@ -613,6 +617,57 @@ void test('the validator rejects an oversized or unsafe excerpt', async () => {
   const code = structuredClone(snapshot);
   html(code, '<pre><code><div data-line="1"><span style="color:#fff">&lt;a href="https://x" onclick="go()"&gt;url(x)&lt;/a&gt;</span></div></code></pre>');
   assert.ok(validateExplanationSnapshot(code).ok);
+});
+
+void test("each exported hunk carries the counts its header shows, as the tab's hunk header counts them", async () => {
+  const { snapshot, diffs } = await build('diffs');
+  const hunks = snapshot.sections[0].files[0].hunks;
+  // The tab's header reads them from the same shown hunks (lib/diff-gaps.ts `hunkCounts`).
+  assert.deepEqual(
+    hunks.map(({ added, deleted }) => ({ added, deleted })),
+    diffs[0].hunks.map((hunk) => hunkCounts(hunk))
+  );
+  assert.deepEqual(hunks.map(({ added, deleted }) => [added, deleted]), [[6, 1], [1, 1]]);
+  // Its lines, as the header labels them, come from the same counts.
+  const rows = (hunk: (typeof hunks)[number]) => [
+    ...Array.from({ length: hunk.deleted ?? 0 }, () => ({ type: '-' as const, text: '' })),
+    ...Array.from({ length: hunk.added ?? 0 }, () => ({ type: '+' as const, text: '' })),
+    ...Array.from({ length: hunk.newLines - (hunk.added ?? 0) }, () => ({ type: ' ' as const, text: '' })),
+  ];
+  assert.deepEqual(
+    hunks.map((hunk) => hunkRange({ ...hunk, rows: rows(hunk) })),
+    diffs[0].hunks.map((hunk) => hunkRange(hunk))
+  );
+  // The validator keeps them within the hunk's lines.
+  const broken: [string, (s: ExplanationSnapshot) => void][] = [
+    ['added past the new lines', (s) => (s.sections[0].files[0].hunks[0].added = 99)],
+    ['deleted past the old lines', (s) => (s.sections[0].files[0].hunks[0].deleted = 99)],
+    ['negative', (s) => (s.sections[0].files[0].hunks[0].added = -1)],
+    ['not a count', (s) => ((s.sections[0].files[0].hunks[0] as { deleted: unknown }).deleted = '1')],
+    // 8 new lines with 6 added leave 2 unchanged; 3 old lines with 2 deleted leave 1: the sides disagree.
+    ['counts that leave the sides different', (s) => (s.sections[0].files[0].hunks[0].deleted = 2)],
+  ];
+  for (const [name, mutate] of broken) {
+    const copy = structuredClone(snapshot);
+    mutate(copy);
+    assert.equal(validateExplanationSnapshot(copy).ok, false, name);
+  }
+  const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(read.ok);
+  assert.equal(read.snapshot.sections[0].files[0].hunks[1].added, 1);
+});
+
+void test('printed, the reader is the whole document: nothing scrolls in a box, sticks or pins', () => {
+  const css = readFileSync(new URL('../src/explanation-reader.css', import.meta.url), 'utf8');
+  const blocks = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)];
+  assert.equal(blocks.length, 1, 'one print block');
+  const print = blocks[0][1];
+  const rule = (selector: string) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&')} \\{([^}]*)\\}`).exec(print)?.[1] ?? '';
+  assert.match(rule('.snapshot-reader'), /height: auto;/);
+  assert.match(rule('.snapshot-reader .explanation-document'), /overflow: visible; flex: none;/);
+  for (const sticky of ['.snapshot-reader .explanation-column[data-sticky]', '.snapshot-reader .review-file-group > .changes-file-header', '.snapshot-reader .diff-hunk > .diff-gap[data-hunk-header]'])
+    assert.match(rule(sticky), /position: static;/, `${sticky} is static in print`);
+  assert.match(rule('.snapshot-reader .diff-hunk > .diff-gap[data-hunk-header]'), /box-shadow: none;/);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {
@@ -836,4 +891,39 @@ void test('open points in an export: transformed, then cut like the tab, and clo
   assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 0), { note: 'Read head.', openPoints: ['Q?'] });
   assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 1), {});
   assert.deepEqual(sectionCloser({ overview: { summary: 's', diagrams: [] }, verification: 'Read head.', openPoints: ['Q?'] }, 0), {});
+});
+
+void test("a deep link's hold keeps the page only while nothing else has moved it", () => {
+  assert.equal(holdsPlace(4782, 4782), true);
+  assert.equal(holdsPlace(4782, 4783.5), true, 'sub-pixel and rounding');
+  // The page was scrolled to the top (CI: J after Back went to the last section): the hold is over.
+  assert.equal(holdsPlace(4782, 0), false);
+  assert.equal(holdsPlace(0, 120), false);
+});
+
+void test("the reader's section is explicit: navigations set it and step from it, and only the reader's scrolling hands it back", () => {
+  // From the top: J, J, K, K, pressed as fast as the keys go, whatever the page's scroll is doing between them.
+  let nav = navStart(0);
+  const steps: number[] = [];
+  for (const delta of [1, 1, -1, -1]) {
+    nav = navStep(nav, delta, 0, 3);
+    steps.push(nav.index);
+    // A smooth scroll on its way, content mounting, or a script moving the page: the page reads other sections.
+    for (const at of [0, 3, 2]) nav = navScrolled(nav, at);
+  }
+  assert.deepEqual(steps, [1, 2, 1, 0]);
+  // Clamped at both ends.
+  assert.equal(navStep(navJump(3), 1, 0, 3).index, 3);
+  assert.equal(navStep(navJump(0), -1, 0, 3).index, 0);
+  // CI's failures: Back to section 3, the page scrolled to the top by a script, then J: from section 3, not from the top.
+  assert.equal(navStep(navScrolled(navJump(3), 0), 1, 0, 3).index, 3);
+  // The reader scrolls to the top on their own: the position takes over, and J goes to section 1.
+  nav = navHandBack(0);
+  assert.equal(navStep(nav, 1, 0, 3).index, 1);
+  // Once handed back, the position follows every scroll.
+  assert.deepEqual(navScrolled(navHandBack(0), 2), { index: 2, source: 'scroll' });
+  // The reader's keys: any but J, K, a bare modifier, or a shortcut.
+  for (const key of [' ', 'ArrowDown', 'PageDown', 'End', 'Home', 'Tab']) assert.equal(isReaderKey({ key }), true, key);
+  for (const event of [{ key: 'j' }, { key: 'K' }, { key: 'Shift' }, { key: 'Meta' }, { key: 'ArrowDown', metaKey: true }, { key: 'c', ctrlKey: true }])
+    assert.equal(isReaderKey(event), false, JSON.stringify(event));
 });

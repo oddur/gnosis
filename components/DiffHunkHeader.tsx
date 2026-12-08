@@ -1,0 +1,217 @@
+import type { ReactNode } from 'react';
+import { revealLabel, spokenChain, type HunkScope } from '../lib/hunk-scopes';
+import type { DefinitionReveal } from '../lib/syntax-scope';
+import type { HunkCounts, HunkRange } from '../lib/diff-gaps';
+
+/**
+ * A hunk header's parts (#393, #395): where the hunk is, its lines and what it changes. Changes' diff (ChangesDiff) and
+ * the exported explanation's reader (components/ExplanationSnapshotView.tsx) both draw their hunk headers from these,
+ * so the two read the same.
+ */
+
+const lines = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'line' : 'lines'}`;
+
+/** A crumb's text: its kind word, tinted as the syntax theme tints keywords, then its name. */
+function CrumbText({ crumb, keyword }: { crumb: string; keyword?: string }) {
+  if (!keyword || !crumb.startsWith(`${keyword} `)) return <code>{crumb}</code>;
+  return (
+    <code>
+      <span className="diff-gap-kind">{keyword}</span> {crumb.slice(keyword.length + 1)}
+    </code>
+  );
+}
+
+const PROVISIONAL_TITLE = "From GitHub's hunk header; the full location appears once the file is parsed.";
+
+/**
+ * Where the hunk below a bar is (#393): a breadcrumb of the definitions around the hunk, such as
+ * `impl StoreBridge › fn save`. The file header above already names the file, so the file is only in the tooltip and the
+ * accessible label. A long chain keeps the innermost two crumbs, with "…" for the outer ones. Each crumb whose
+ * definition is not all on screen reveals it: whole up to the cap, else its signature. The breadcrumb starts at the
+ * code's text column, in the code's type, so a provisional crumb resolves in place.
+ */
+export function HunkScopeLabel({
+  scope,
+  file,
+  onShow,
+}: {
+  scope: HunkScope;
+  file: string;
+  onShow?: (reveal: DefinitionReveal) => void;
+}) {
+  const spoken = spokenChain(file, scope.chain);
+  const crumbs = scope.chain;
+  const innermost = scope.chain.at(-1);
+  const separator = (
+    <span className="diff-gap-crumb-separator" aria-hidden="true">
+      ›
+    </span>
+  );
+  return (
+    <span
+      className="diff-gap-scope"
+      data-scope-kind={scope.provisional ? 'provisional' : scope.definition.kind}
+      data-provisional={scope.provisional || undefined}
+    >
+      <span
+        className="diff-gap-symbol"
+        role="group"
+        aria-label={spoken}
+        title={scope.provisional ? `${spoken}\n${PROVISIONAL_TITLE}` : spoken}
+      >
+        {crumbs.length > 1 && (
+          <span className="diff-gap-more" aria-hidden="true">
+            …
+          </span>
+        )}
+        {crumbs.map((crumb, index) => {
+          const lead = index > 0 && separator;
+          const last = crumb === innermost;
+          const text = (
+            <CrumbText crumb={crumb.definition.crumb} keyword={crumb.provisional ? undefined : crumb.definition.crumbKeyword} />
+          );
+          const { reveal } = crumb;
+          return (
+            <span key={index} className="diff-gap-crumb-group" data-last={last || undefined}>
+              {lead}
+              {reveal && onShow ? (
+                <button
+                  type="button"
+                  className="diff-gap-crumb"
+                  data-crumb=""
+                  data-innermost={last || undefined}
+                  title={revealLabel({ definition: crumb.definition, reveal })}
+                  onClick={() => onShow(reveal)}
+                >
+                  {text}
+                </button>
+              ) : (
+                <span className="diff-gap-crumb" data-crumb="" data-innermost={last || undefined}>
+                  {text}
+                </span>
+              )}
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * A hunk outside every definition (imports, top-level statements): "top level", muted. Shown only once the file is
+ * parsed, so it always means "outside every definition", never "not known yet".
+ */
+export function TopLevelLabel({ file }: { file: string }) {
+  return (
+    <span className="diff-gap-scope" data-scope-kind="file">
+      <span className="diff-gap-symbol" role="group" aria-label={`In ${file}, outside any definition`} title={`${file}, outside any definition`}>
+        <span className="diff-gap-crumb" data-crumb-file="" data-innermost="" data-top-level="">
+          top level
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/** The hunk's lines, at the bar's end: `L41–58`, or `old L12–20` for a hunk that only deletes. */
+export function RangeLabel({ range }: { range: HunkRange }) {
+  return (
+    <span className="diff-gap-range" data-hunk-range="" title={range.spoken}>
+      <span aria-hidden="true">{range.label}</span>
+      <span className="sr-only">{range.spoken}</span>
+    </span>
+  );
+}
+
+/** What the hunk changes, beside its lines: `+12 −3` in the code's green and red; one side alone when the other is 0. */
+export function CountsLabel({ counts }: { counts: HunkCounts }) {
+  const { added, deleted } = counts;
+  if (!added && !deleted) return null;
+  const spoken = [added && `${lines(added)} added`, deleted && `${lines(deleted)} deleted`].filter(Boolean).join(', ');
+  return (
+    <span className="diff-gap-counts" title={spoken}>
+      <span aria-hidden="true">
+        {added > 0 && <span className="diff-gap-added">+{added}</span>}
+        {deleted > 0 && <span className="diff-gap-deleted">−{deleted}</span>}
+      </span>
+      <span className="sr-only">{spoken}</span>
+    </span>
+  );
+}
+
+/** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
+export interface SinceLabel {
+  onGo?: () => void;
+}
+
+/**
+ * A hunk header's contents, in DOM order as on screen: the expand chevrons in the line-number gutter, the breadcrumb
+ * from the code's text column, the bar's other controls, and what the hunk changes and its lines at the end. Pinned,
+ * the breadcrumb and the lines follow the reader: ChangesDiff writes the location of the top line in view into the
+ * `-live` slots, which sit over the hunk's own in the same grid cell, so the swap never changes the bar's size. Only
+ * the shown one of the two locations is in the tab order and the accessibility tree: pinned, the reader's crumbs are
+ * buttons that scroll to their definitions (#417). Nothing is announced as the reader scrolls: there is no live
+ * region, and the reader's line stays hidden from screen readers.
+ */
+export function HeaderRow({
+  gutter,
+  location,
+  controls,
+  range,
+  counts,
+  live,
+  action,
+  since,
+}: {
+  gutter?: ReactNode;
+  location?: ReactNode;
+  controls?: ReactNode;
+  range?: HunkRange;
+  counts?: HunkCounts;
+  /**
+   * The hunk holds lines changed since the reader viewed it (lib/since-viewed.ts), or an item that did
+   * (lib/symbol-carry.ts): the label goes to the first of them.
+   */
+  since?: SinceLabel;
+  /** The bar heads a hunk, and pins: it has the slots the reader's location is written into. */
+  live?: boolean;
+  /** What acts on the breadcrumb's definition ("Show whole function"), right after it. */
+  action?: ReactNode;
+}) {
+  return (
+    <>
+      <span className="diff-gap-gutter">{gutter}</span>
+      <span className="diff-gap-where">
+        {location}
+        {live && <span className="diff-gap-live" role="group" />}
+      </span>
+      {action && <span className="diff-gap-act">{action}</span>}
+      {/* Hidden, not removed, while the bar is pinned, so pinning never changes its height. */}
+      <span className="diff-gap-controls">{controls}</span>
+      {(range || counts) && (
+        <span className="diff-gap-end">
+          {since &&
+            (since.onGo ? (
+              <button
+                type="button"
+                className="diff-gap-since"
+                data-since-jump=""
+                title="Go to the first line that changed since you viewed this file"
+                onClick={since.onGo}
+              >
+                Changed since you viewed
+              </button>
+            ) : (
+              <span className="diff-gap-since">Changed since you viewed</span>
+            ))}
+          {counts && <CountsLabel counts={counts} />}
+          <span className="diff-gap-lines">
+            {range && <RangeLabel range={range} />}
+            {live && <span className="diff-gap-live-line" aria-hidden="true" />}
+          </span>
+        </span>
+      )}
+    </>
+  );
+}

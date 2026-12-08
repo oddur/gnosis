@@ -95,6 +95,9 @@ export interface SnapshotHunk {
   newStart: number;
   oldLines: number;
   newLines: number;
+  /** Its added and deleted lines, for its header's counts and lines (lib/diff-gaps.ts `hunkCounts`, `hunkRange`). */
+  added?: number;
+  deleted?: number;
   html: string;
 }
 
@@ -395,13 +398,23 @@ function validateD2(v: unknown, code: SnapshotCode): SnapshotD2 {
 
 function validateHunk(v: unknown): SnapshotHunk {
   const hunk = object(v, 'hunk');
-  return {
+  const oldLines = count(hunk.oldLines, 'hunk length');
+  const newLines = count(hunk.newLines, 'hunk length');
+  // Counts within the hunk's lengths: an added line is a new line, a deleted one an old line.
+  const added = hunk.added === undefined ? undefined : count(hunk.added, 'hunk additions');
+  const deleted = hunk.deleted === undefined ? undefined : count(hunk.deleted, 'hunk deletions');
+  if ((added ?? 0) > newLines || (deleted ?? 0) > oldLines) fail('hunk counts exceed its lines');
+  // Its unchanged lines are on both sides.
+  if (added !== undefined && deleted !== undefined && oldLines - deleted !== newLines - added) fail('hunk counts do not match its lines');
+  return defined({
     oldStart: count(hunk.oldStart, 'hunk start'),
     newStart: count(hunk.newStart, 'hunk start'),
-    oldLines: count(hunk.oldLines, 'hunk length'),
-    newLines: count(hunk.newLines, 'hunk length'),
+    oldLines,
+    newLines,
+    added,
+    deleted,
     html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
-  };
+  });
 }
 
 /** An excerpt's id: what its fence in the prose holds. */
@@ -724,6 +737,12 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
           ]
   );
 }
+
+/**
+ * Whether the page is still where a deep link's hold put it (within 2px): anything that moved it further, a link, a
+ * script or the reader, ends the hold, which would otherwise pull the page back as content mounts.
+ */
+export const holdsPlace = (held: number, scrollTop: number): boolean => Math.abs(held - scrollTop) <= 2;
 
 /**
  * What closes a section's prose in the reader: with no overview (one section), the first section carries the

@@ -21,6 +21,9 @@
 @source "../components/ExplanationTerm.tsx";
 @source "../components/DiffFileHeader.tsx";
 @source "../components/DiffStats.tsx";
+@source "../components/DiffHunkHeader.tsx";
+@source "../components/ExplanationSplit.tsx";
+@source "../components/PanelResizeHandle.tsx";
 @source "../components/FileTypeIcon.tsx";
 @source "../components/LoadingState.tsx";
 @source "../components/SymbolLink.tsx";
@@ -44,7 +47,9 @@
 
 .snapshot-reader {
   --snapshot-gutter: clamp(16px, 4vw, 48px);
-  min-height: 100vh;
+  /* The page is one screen: the header, then the explanation's document, which scrolls as the tab's does. */
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -52,8 +57,7 @@
 }
 
 .snapshot-header {
-  position: sticky;
-  top: 0;
+  flex: none;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -137,20 +141,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.snapshot-document { flex: 1; padding: 0 var(--snapshot-gutter) 96px; }
-
-.snapshot-section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 24px;
-  padding: 40px 0;
-  border-bottom: 1px solid var(--border);
-  scroll-margin-top: 72px;
-}
-.snapshot-section:last-child { border-bottom: 0; }
+/* The document and its sections are the tab's (.explanation-document, .explanation-section in globals.css). */
+.snapshot-document { scroll-padding-block: 20px; }
 .snapshot-prose > h2 {
   margin: 0 0 16px;
-  font-size: var(--type-page-title);
+  font-size: var(--type-overview-title);
   line-height: 1.25;
   font-weight: 600;
   outline: none;
@@ -168,7 +163,8 @@
 
 .snapshot-outline a {
   display: grid;
-  grid-template-columns: 2.5ch minmax(0, 1fr);
+  /* The tab's outline row (.explanation-outline button): number, title, and what the section shows. */
+  grid-template-columns: 2.5ch minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 12px;
   padding: 8px;
@@ -196,7 +192,7 @@
 .snapshot-fold > .snapshot-aside { padding: 0 8px 12px; }
 
 /* The code column: each file is one framed unit, and the gaps say how many unchanged lines they hold. */
-.snapshot-file { border-radius: var(--radius-md); overflow: hidden; }
+.snapshot-file { border-radius: var(--radius-md); overflow: clip; }
 .snapshot-diff { background: var(--diff-code-bg, oklch(0.2 0.01 260)); }
 .snapshot-gap .diff-gap-message { font-size: var(--type-caption); color: var(--diff-code-muted, var(--muted-foreground)); }
 .snapshot-gap { min-height: 28px; }
@@ -207,27 +203,22 @@
   .snapshot-header-text { flex-basis: 100%; }
   .snapshot-title { white-space: normal; }
   .snapshot-header-actions { flex-basis: 100%; justify-content: space-between; }
-  .snapshot-section { scroll-margin-top: 12px; padding: 28px 0; }
   .snapshot-keys { bottom: 12px; }
 }
 
-@media (min-width: 960px) {
-  .snapshot-section[data-has-aside],
-  .snapshot-overview {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: 48px;
-    align-items: start;
-  }
-  .snapshot-prose > h2 { font-size: var(--type-overview-title); }
+@media (max-width: 640px) {
+  .snapshot-prose > h2 { font-size: var(--type-page-title); }
 }
 
-.snapshot-footer {
+/* The footer follows the last section inside the document: that section keeps the tab's bottom padding. */
+.snapshot-document > section:has(+ .snapshot-footer) { padding-bottom: 28px; }
+.explanation-document > .snapshot-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 24px;
-  padding: 20px var(--snapshot-gutter) 28px;
+  padding: 20px 24px 72px;
   font-size: var(--type-caption);
   color: var(--muted-foreground);
   border-top: 1px solid var(--border);
@@ -238,7 +229,30 @@
 .snapshot-error { max-width: 40rem; margin: 15vh auto; padding: 0 24px; }
 .snapshot-error h1 { font-size: var(--type-page-title); font-weight: 600; margin-bottom: 12px; }
 
+/* The document is focused on load so keys scroll it; it is not a control, so only a keyboard focus shows a ring. */
+.snapshot-document:focus:not(:focus-visible) { outline: none; }
+
+/* At the tab's narrow width, its last section's bottom padding (globals.css `@container explanation-reader`). */
+@container explanation-reader (max-width: 850px) {
+  .snapshot-document > section:has(+ .snapshot-footer) { padding-bottom: 24px; }
+}
+
+/* A phone reads it as a page: the window scrolls, and the header scrolls away with the prose. */
+@media (max-width: 850px) {
+  .snapshot-reader { height: auto; }
+  .snapshot-reader .explanation-split,
+  .snapshot-reader .explanation-document { overflow: visible; flex: none; }
+}
+
+/* Printed, the page is the whole document: nothing scrolls in a box, and nothing sticks, pins or casts a shadow. */
 @media print {
   .snapshot-header { position: static; }
-  .snapshot-keys { display: none; }
+  .snapshot-keys,
+  .explanation-split-handle { display: none; }
+  .snapshot-reader { height: auto; }
+  .snapshot-reader .explanation-split,
+  .snapshot-reader .explanation-document { overflow: visible; flex: none; }
+  .snapshot-reader .explanation-column[data-sticky] { position: static; }
+  .snapshot-reader .review-file-group > .changes-file-header { position: static; }
+  .snapshot-reader .diff-hunk > .diff-gap[data-hunk-header] { position: static; box-shadow: none; }
 }
