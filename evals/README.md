@@ -9,7 +9,7 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 | Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 | Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
-| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9) | below |
+| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9), `context/` (7) | below |
 
 All six make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
@@ -81,6 +81,20 @@ Some things differ from the app because the cases are diffs only:
 | `customer-summary-queries` | performance | shape-eval |
 | `token-refresh` | multi-file, client and server | diagram-eval |
 
+**The context set** (`tests/fixtures/comprehension-eval/context/<id>.json`, run with `--set context`): seven synthetic PRs whose key answers live outside the diff. In the default nine, the old code that a question asks about is in the diff, so research has nothing to add. These cases measure whether research helps. Each case has its own small diff in `context/diffs/`, and the facts are in its research repository: `research.files` holds the whole base text of a changed file, and `research.context` holds the files the diff does not touch. All names are invented.
+
+| Case | Change | What the diff does not show |
+|---|---|---|
+| `ledger-csv-export` | bugfix | Reachability: the only caller runs behind `legacyCsvExport`, which is off; users get `exportLedgerXlsx`; a test expects the old output |
+| `low-stock-index` | performance | Caller assumptions: `plan_reorders` slices the result and needs lowest stock first, `low_stock_badge` calls `len()`, `REORDER_BATCH` is 25 |
+| `notify-retry-loop` | refactor | Old design: `retry.Do` made 5 attempts with backoff, stopped on `Permanent` errors (4xx) and on `ctx.Done()` |
+| `upload-chunk-size` | config | Config elsewhere: the gateway's `client_max_body_size 8m`, `maxParallelChunks`, and `resumeOffset`'s hard-coded 4 MiB |
+| `session-touch-lock` | concurrency | Another writer: the janitor's `sweepExpired` deletes from the same map every `sweepInterval`; `ActiveCount` reads it |
+| `money-format-options` | API change | API consumers: `renderInvoiceLines`, `PriceTag` and `refundableCents` in other apps call the old signature or parse the text |
+| `event-dedupe-redis` | feature migration | Old mechanism: `seen_recently` keyed by `(event.source, event.id)` in a per-worker LRU of 10_000 |
+
+A question with `needsContext: true` needs those facts: at least 3 per context case. Every key fact of such a question must be absent from the diff, the title and the description, and at least one of its alternatives must be in a base or head file, or be its path (`outsideDiffProblems` in `scripts/comprehension-eval/repo.ts`). The unit tests check this, and the eval refuses to start when it fails. The report splits accuracy and the misled rate by the flag, labelled with the mode (baseline or research).
+
 Each case has 6–8 questions, at least one of each kind:
 - `what`: what changed and why;
 - `risk`: what can break;
@@ -109,7 +123,8 @@ A question has a short `expected` answer, optional `acceptable` variants, and `k
 **Options:**
 - `--runs N` explains and grades every case N times.
 - `--parallel N` runs N case runs at a time (default 2). Writers in a case also run in parallel, as in the app.
-- `--cases a,b` runs only the named cases.
+- `--set default|context` picks the case set (default: the nine cases). `context` runs only the context cases.
+- `--cases a,b` runs only the named cases, from the set.
 - `--variant <name>` sets a directive variant (see below).
 - `--research` turns on research before writing (see below).
 - `--provider claude|codex`, `--model <id>` and `--effort <level>` set the model. The reader and the judge use the same model.
@@ -129,6 +144,8 @@ npm run eval:comprehension -- --yes --runs 2
 npm run eval:comprehension -- --yes --runs 2 --variant answer-first-v2
 npm run eval:comprehension -- --yes --runs 2 --variant old-behaviour-rule
 npm run eval:comprehension -- --yes --runs 2 --research
+npm run eval:comprehension -- --yes --runs 2 --set context
+npm run eval:comprehension -- --yes --runs 2 --set context --research
 ```
 
 **Research mode** (`--research`) runs the research step as the app does with research on:
@@ -147,6 +164,7 @@ The writers still get no file contents, so the two modes differ only by research
 **Output:** the report prints:
 - a line per case, per run (with `--runs` above 1) and pooled;
 - accuracy by kind;
+- when any question needs context: accuracy and the misled rate for those questions and for the rest, labelled with the mode. `summary.json` holds the same split (`pooled.byContext`, `perCase.<id>.byContext`) with the `mode` and the `set`;
 - the misled answers;
 - the wrong-fact flags to check;
 - the calls by step, with tokens estimated from characters.
@@ -163,7 +181,7 @@ Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].j
 - judge: 1 call, and 1 retry only for questions its reply left ungraded;
 - with `--research`, researchers: 1 call per topic with open questions (0 to T), each with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens.
 
-The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options.
+The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. For the seven context cases (one changed file each, so one topic), one run is about 49 calls (typical range 42–56), about 340k input and 65k output tokens: 7 cases × (pipeline about 5 + reader 1 + judge 1). With `--research`, one run is about 56 calls (typical range 42–63), about 870k input and 85k output tokens: one researcher per case on top. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate (both sets, and that each context case's outside-diff facts are absent from its diff and present in its repository), the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options.
 
 ### First baseline, 2026-12-08
 

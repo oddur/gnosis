@@ -1,5 +1,6 @@
 import { buildIndexedHunks } from '../../lib/diff-parse';
 import { caseDiff, type ComprehensionCase } from './cases';
+import { namesFact } from './judge';
 
 /**
  * A case's repository for research mode: a base commit and a head commit whose diff is the case's diff. The files the
@@ -94,4 +95,27 @@ export function caseRepoFiles(item: ComprehensionCase): CaseRepoFiles {
     head[file] = text(applyHunks(before, hunks, `${item.id}: ${file}`));
   }
   return { base, head };
+}
+
+/**
+ * Why a case's needs-context questions do not need context, or [] when they do: for each such question, every key
+ * fact must be absent from what the writer sees (the diff, the title and the description), matched as answers are
+ * matched, and at least one of its alternatives must be in the case's repository (a base or head file, or its path). So the
+ * fact is there for research to find, and the diff alone cannot give it.
+ */
+export function outsideDiffProblems(item: ComprehensionCase): string[] {
+  const shown = [caseDiff(item), item.title, item.description].join('\n');
+  const { base, head } = caseRepoFiles(item);
+  const repo = [...Object.entries(base), ...Object.entries(head)].flat().join('\n');
+  const problems: string[] = [];
+  for (const question of item.questions.filter((entry) => entry.needsContext))
+    for (const fact of question.keyFacts ?? []) {
+      const options = Array.isArray(fact) ? fact : [fact];
+      const inDiff = options.filter((option) => namesFact(shown, option));
+      if (inDiff.length)
+        problems.push(`${item.id}/${question.id}: ${inDiff.map((o) => JSON.stringify(o)).join(', ')} is in the diff`);
+      if (!options.some((option) => namesFact(repo, option)))
+        problems.push(`${item.id}/${question.id}: ${JSON.stringify(fact)} is not in the base or head files`);
+    }
+  return problems;
 }

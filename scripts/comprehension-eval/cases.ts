@@ -10,6 +10,21 @@ import { buildIndexedHunks } from '../../lib/diff-parse';
  */
 export const DEFAULT_CASES_DIR = path.resolve(__dirname, '../../tests/fixtures/comprehension-eval');
 
+/**
+ * The case sets, by folder. `default` is the original nine, whose diffs show the old code a question asks about.
+ * `context` holds cases whose key answers live outside the diff (a caller, a config file, the old mechanism), in the
+ * case's research repository: they measure whether research helps. Its cases carry their own diffs in `diffs/`.
+ */
+export const CASE_SETS = {
+  default: DEFAULT_CASES_DIR,
+  context: path.join(DEFAULT_CASES_DIR, 'context'),
+} as const;
+export type CaseSet = keyof typeof CASE_SETS;
+export const CASE_SET_NAMES = Object.keys(CASE_SETS) as CaseSet[];
+
+/** A context-set case asks at least this many questions that only facts outside the diff answer. */
+export const MIN_CONTEXT_QUESTIONS = 3;
+
 /** What kind of change a case is. The set must cover the first seven. */
 export const CHANGE_KINDS = [
   'bugfix',
@@ -61,6 +76,12 @@ export interface ComprehensionQuestion {
    * stale comment holds. A match is reported beside the judge's verdict; it does not change it.
    */
   wrongFacts?: string[];
+  /**
+   * The answer needs facts outside the diff: in the case's research repository (`research.files` or
+   * `research.context`), and in neither the diff, the title nor the description. Every key fact of such a question is
+   * one of those facts (repo.ts `outsideDiffProblems` checks it). The report splits accuracy by this flag.
+   */
+  needsContext?: boolean;
 }
 
 export interface ComprehensionCase {
@@ -178,6 +199,10 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
     )
       throw new Error(`${at}: "acceptable" must list strings`);
     checkFacts(at, question.keyFacts);
+    if (question.needsContext !== undefined && typeof question.needsContext !== 'boolean')
+      throw new Error(`${at}: "needsContext" must be true or false`);
+    if (question.needsContext && !question.keyFacts?.length)
+      throw new Error(`${at}: a question that needs context names its outside-diff facts as key facts`);
     if (question.wrongFacts !== undefined) {
       if (!Array.isArray(question.wrongFacts) || !question.wrongFacts.every((pattern) => typeof pattern === 'string'))
         throw new Error(`${at}: "wrongFacts" must list patterns`);

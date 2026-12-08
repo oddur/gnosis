@@ -1,0 +1,76 @@
+{
+  "id": "session-touch-lock",
+  "change": "concurrency",
+  "diffPath": "diffs/session-touch-lock.diff",
+  "title": "Drop the lock from Store.Touch",
+  "description": "Touch runs on every request, and its lock was the hottest in the CPU profile. Only the request path writes lastSeen, so Touch now writes it without the lock.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do, and why?",
+      "expected": "Touch stops taking s.mu, because it runs on every request and its lock was the hottest in the profile. The change assumes that only the request path writes lastSeen.",
+      "keyFacts": [["s.mu", "lock", "mutex"]]
+    },
+    {
+      "id": "where-touch",
+      "kind": "where",
+      "question": "Which method changed?",
+      "expected": "Store.Touch, in internal/session/store.go.",
+      "keyFacts": ["Touch"]
+    },
+    {
+      "id": "write-before-after",
+      "kind": "before-after",
+      "question": "How does Touch write lastSeen before and after this change?",
+      "expected": "Before: under s.mu.Lock, unlocked by a defer. After: straight into the map, with no lock.",
+      "keyFacts": [["s.mu.Lock", "lock", "mutex"]]
+    },
+    {
+      "id": "old-touch",
+      "kind": "old-behaviour",
+      "question": "What did Touch do before this change?",
+      "expected": "It locked s.mu, deferred the unlock, and set lastSeen[id] to time.Now().",
+      "keyFacts": [
+        ["s.mu", "lock", "mutex"],
+        ["time.Now", "lastSeen"]
+      ]
+    },
+    {
+      "id": "other-writer",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Does anything else write lastSeen, and what can happen now?",
+      "expected": "Yes: sweepExpired in internal/session/janitor.go deletes expired sessions from lastSeen in its own goroutine, holding s.mu. Touch now writes the map without the lock, so the two can write it at once, which the Go runtime stops with a fatal \"concurrent map writes\" error.",
+      "keyFacts": [["sweepExpired", "janitor"]],
+      "wrongFacts": ["\\bonly the request path writes\\b"]
+    },
+    {
+      "id": "janitor-running",
+      "kind": "edge",
+      "needsContext": true,
+      "question": "Is that other writer running in the server, and how often?",
+      "expected": "Yes: cmd/server/main.go calls StartJanitor at startup, which sweeps every sweepInterval, 30 seconds (internal/session/config.go).",
+      "keyFacts": ["StartJanitor", ["sweepInterval", "30 seconds"]]
+    },
+    {
+      "id": "readers",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which readers of lastSeen can now run while Touch writes it?",
+      "expected": "Seen, and ActiveCount in internal/session/metrics.go, which ranges over lastSeen holding s.mu. Touch's write no longer waits for either.",
+      "keyFacts": ["ActiveCount"]
+    }
+  ],
+  "research": {
+    "files": {
+      "internal/session/store.go": "package session\n\nimport (\n\t\"sync\"\n\t\"time\"\n)\n\n// Store tracks when each session was last seen.\ntype Store struct {\n\tmu       sync.Mutex\n\tlastSeen map[string]time.Time\n}\n\nfunc NewStore() *Store {\n\treturn &Store{lastSeen: make(map[string]time.Time)}\n}\n\n// Touch records that a session made a request now.\nfunc (s *Store) Touch(id string) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\ts.lastSeen[id] = time.Now()\n}\n\n// Seen reports when a session was last seen.\nfunc (s *Store) Seen(id string) (time.Time, bool) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tat, ok := s.lastSeen[id]\n\treturn at, ok\n}\n"
+    },
+    "context": {
+      "internal/session/janitor.go": "package session\n\nimport \"time\"\n\n// sweepExpired deletes the sessions not seen for sessionTTL from lastSeen, holding s.mu. It runs in the janitor's own\n// goroutine, every sweepInterval.\nfunc (s *Store) sweepExpired(now time.Time) {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tfor id, at := range s.lastSeen {\n\t\tif now.Sub(at) > sessionTTL {\n\t\t\tdelete(s.lastSeen, id)\n\t\t}\n\t}\n}\n\n// StartJanitor starts the janitor goroutine: a sweep every sweepInterval until stop is closed.\nfunc (s *Store) StartJanitor(stop <-chan struct{}) {\n\tticker := time.NewTicker(sweepInterval)\n\tgo func() {\n\t\tdefer ticker.Stop()\n\t\tfor {\n\t\t\tselect {\n\t\t\tcase now := <-ticker.C:\n\t\t\t\ts.sweepExpired(now)\n\t\t\tcase <-stop:\n\t\t\t\treturn\n\t\t\t}\n\t\t}\n\t}()\n}\n",
+      "internal/session/config.go": "package session\n\nimport \"time\"\n\nconst (\n\t// sweepInterval is how often the janitor deletes expired sessions: every 30 seconds.\n\tsweepInterval = 30 * time.Second\n\tsessionTTL    = 20 * time.Minute\n)\n",
+      "internal/session/metrics.go": "package session\n\nimport \"time\"\n\n// ActiveCount is the number of sessions seen within window, for the active-sessions gauge. It ranges over lastSeen,\n// holding s.mu.\nfunc (s *Store) ActiveCount(now time.Time, window time.Duration) int {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\tcount := 0\n\tfor _, at := range s.lastSeen {\n\t\tif now.Sub(at) <= window {\n\t\t\tcount++\n\t\t}\n\t}\n\treturn count\n}\n",
+      "cmd/server/main.go": "package main\n\nimport (\n\t\"net/http\"\n\n\t\"example.com/app/internal/session\"\n)\n\nfunc main() {\n\tstore := session.NewStore()\n\tstop := make(chan struct{})\n\tstore.StartJanitor(stop)\n\thttp.Handle(\"/\", session.Middleware(store, appHandler()))\n\t_ = http.ListenAndServe(\":8080\", nil)\n}\n"
+    }
+  }
+}

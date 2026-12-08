@@ -11,10 +11,13 @@ import type { ReviewCheck } from '../lib/types';
 import { BASELINE_RECIPE, shapeDirective } from '../lib/explanation-shape';
 import { REVIEW_OVERVIEW_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from '../lib/review-overview';
 import {
+  CASE_SETS,
   caseDiff,
   caseHunkCount,
+  CHANGE_KINDS,
   loadComprehensionCase,
   loadComprehensionCases,
+  MIN_CONTEXT_QUESTIONS,
   QUESTION_KINDS,
   REQUIRED_CHANGE_KINDS,
   type ComprehensionQuestion,
@@ -44,7 +47,7 @@ import {
   type ScoredAnswer,
 } from '../scripts/comprehension-eval/judge';
 import { anchoredCheck } from '../scripts/comprehension-eval/pipeline';
-import { caseRepoFiles } from '../scripts/comprehension-eval/repo';
+import { caseRepoFiles, outsideDiffProblems } from '../scripts/comprehension-eval/repo';
 import { materializeResearchCase } from '../scripts/research-eval-lib';
 import { computeMetrics, formatReport, median, type GradedRun } from '../scripts/comprehension-eval/metrics';
 import { isNotStated, NOT_STATED, parseReaderAnswers, readerContent } from '../scripts/comprehension-eval/reader';
@@ -61,6 +64,9 @@ import { applyVariant, BASELINE_VARIANT, loadVariant, parseVariant } from '../sc
 // The comprehension eval (evals/README.md) is checked here without a model call: `npm run eval:comprehension` is what
 // asks a model, and it is never run by tests.
 const cases = loadComprehensionCases();
+// The context set: cases whose key answers live outside the diff, run with --set context.
+const contextCases = loadComprehensionCases(CASE_SETS.context);
+const allCases = [...cases, ...contextCases];
 
 void test('the cases validate, cover every required change kind, and every diff parses into hunks', () => {
   assert.ok(cases.length >= 8 && cases.length <= 10, `${cases.length} cases`);
@@ -80,7 +86,7 @@ void test('the cases validate, cover every required change kind, and every diff 
 });
 
 void test('each expected answer names its own key facts and trips none of its wrong facts', () => {
-  for (const item of cases)
+  for (const item of allCases)
     for (const question of item.questions) {
       const found = keyFactsFound(question.expected, question.keyFacts);
       assert.ok(
@@ -96,7 +102,7 @@ void test('each expected answer names its own key facts and trips none of its wr
 
 void test('the identifiers a case asks about are in its diff, not invented', () => {
   // Every `where` answer names code: at least one of its key facts' alternatives is in the diff.
-  for (const item of cases) {
+  for (const item of allCases) {
     const diff = caseDiff(item).toLowerCase();
     for (const question of item.questions.filter((entry) => entry.kind === 'where'))
       for (const fact of question.keyFacts ?? [])
@@ -105,6 +111,58 @@ void test('the identifiers a case asks about are in its diff, not invented', () 
           `${item.id}/${question.id}: ${JSON.stringify(fact)} is in the diff`
         );
   }
+});
+
+void test('the context set: 6–8 cases apart from the default nine, each asking at least 3 questions that need context', () => {
+  assert.equal(cases.length, 9, 'the default set is still the nine cases');
+  assert.ok(contextCases.length >= 6 && contextCases.length <= 8, `${contextCases.length} context cases`);
+  const defaultIds = new Set(cases.map((item) => item.id));
+  for (const item of contextCases) {
+    assert.ok(!defaultIds.has(item.id), `${item.id}: not in the default set`);
+    assert.ok(CHANGE_KINDS.includes(item.change), item.id);
+    assert.ok(caseHunkCount(item) > 0, `${item.id}: the diff has hunks`);
+    // Its own diff, beside the case: never another eval's fixture.
+    assert.equal(path.dirname(item.diffPath), path.join(CASE_SETS.context, 'diffs'), item.id);
+    const needing = item.questions.filter((question) => question.needsContext);
+    assert.ok(needing.length >= MIN_CONTEXT_QUESTIONS, `${item.id}: ${needing.length} questions need context`);
+    assert.ok(needing.length < item.questions.length, `${item.id}: some questions are answered by the diff`);
+    for (const question of needing) assert.ok(question.keyFacts?.length, `${item.id}/${question.id}: key facts`);
+    for (const kind of QUESTION_KINDS)
+      assert.ok(
+        item.questions.some((question) => question.kind === kind),
+        `${item.id}: a ${kind} question`
+      );
+  }
+  // The default cases do not use the flag: their old code is in the diff.
+  assert.ok(cases.every((item) => item.questions.every((question) => !question.needsContext)));
+});
+
+void test('each outside-diff fact is absent from the diff, title and description, and present in the base or head', () => {
+  for (const item of contextCases) assert.deepEqual(outsideDiffProblems(item), [], item.id);
+  // The check bites: a fact the diff shows, and a fact the repository lacks.
+  const item = contextCases.find((entry) => entry.id === 'ledger-csv-export');
+  assert.ok(item);
+  const ask = (keyFacts: ComprehensionQuestion['keyFacts']) => ({
+    ...item,
+    questions: [{ ...item.questions[0], id: 'probe', needsContext: true, keyFacts }],
+  });
+  assert.deepEqual(outsideDiffProblems(ask(['escapeCsvField'])), [
+    'ledger-csv-export/probe: "escapeCsvField" is in the diff',
+  ]);
+  assert.deepEqual(outsideDiffProblems(ask([['legacyCsvExport', 'RFC 4180']])), [
+    'ledger-csv-export/probe: "RFC 4180" is in the diff',
+  ]);
+  assert.deepEqual(outsideDiffProblems(ask(['exportLedgerPdf'])), [
+    'ledger-csv-export/probe: "exportLedgerPdf" is not in the base or head files',
+  ]);
+  // A file's path counts as in the repository: research can list it.
+  assert.deepEqual(outsideDiffProblems(ask(['csv-export.test.ts'])), []);
+  // Without its context files, the facts they held are nowhere.
+  assert.ok(
+    outsideDiffProblems({ ...item, research: { files: item.research?.files } }).some((problem) =>
+      problem.includes('"exportLedgerXlsx" is not in the base or head files')
+    )
+  );
 });
 
 void test('the loader rejects a malformed case with the field it is about', () => {
@@ -155,6 +213,23 @@ void test('the loader rejects a malformed case with the field it is about', () =
           write('fact', { ...good, questions: [{ ...questions[0], keyFacts: [[]] }, ...questions.slice(1)] })
         ),
       /key fact/
+    );
+    assert.throws(
+      () =>
+        loadComprehensionCase(
+          write('flag', { ...good, questions: [{ ...questions[0], needsContext: 'yes' }, ...questions.slice(1)] })
+        ),
+      /"needsContext" must be true or false/
+    );
+    assert.throws(
+      () =>
+        loadComprehensionCase(
+          write('flag-facts', {
+            ...good,
+            questions: [{ ...questions[0], needsContext: true, keyFacts: [] }, ...questions.slice(1)],
+          })
+        ),
+      /names its outside-diff facts as key facts/
     );
     // Key facts that match almost any answer are refused: too short, or a common word.
     for (const weak of ['(', 'ab', 'now', 'Kept', '`now`', ' "Legacy" ', 'Unchanged'])
@@ -521,6 +596,60 @@ void test('the metrics: accuracy, misled and not-stated rates, by kind, reading 
   assert.match(report, /Misled answers \(wrong\):\n {2}a#1 3 \(risk\)/);
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([]), 0);
+  // No question needs context: no split, and no split in the report.
+  assert.deepEqual(metrics.byContext, {});
+  assert.doesNotMatch(report, /By context/);
+});
+
+void test('the metrics split accuracy and the misled rate by needs-context, labelled with the mode', () => {
+  const rendered = renderExplanation(explanation);
+  const answer = (id: string, verdict: ScoredAnswer['verdict'], needsContext: boolean): ScoredAnswer => ({
+    id,
+    kind: 'risk',
+    ...(needsContext ? { needsContext: true } : {}),
+    answer: '',
+    passages: [],
+    ...(verdict ? { verdict } : {}),
+    keyFacts: [],
+    wrongFacts: [],
+  });
+  const runs: GradedRun[] = [
+    {
+      caseId: 'a',
+      run: 1,
+      rendered,
+      answers: [
+        answer('1', 'correct', false),
+        answer('2', 'correct', false),
+        answer('3', 'partial', false),
+        answer('4', 'correct', true),
+        answer('5', 'wrong', true),
+        answer('6', 'not-stated', true),
+        answer('7', 'wrong', true),
+        answer('8', undefined, true),
+      ],
+    },
+  ];
+  const metrics = computeMetrics(runs);
+  assert.deepEqual(metrics.byContext, {
+    needsContext: { scored: 4, accuracy: 1 / 4, misledRate: 2 / 4 },
+    inDiff: { scored: 3, accuracy: 2.5 / 3, misledRate: 0 },
+  });
+  const report = formatReport(runs, 'research');
+  assert.match(report, /By context \(research\):\n {2}needs context {2}accuracy {2}25% · misled {2}50% \(n=4\)/);
+  assert.match(report, /\n {2}in the diff {4}accuracy {2}83% · misled {3}0% \(n=3\)/);
+  assert.match(formatReport(runs, 'baseline'), /By context \(baseline\):/);
+  // The scorer carries the flag from the question, and only when it is set.
+  const [flagged, plain] = scoreAnswers(
+    [
+      { id: 'x', kind: 'risk', question: 'q', expected: 'e', needsContext: true },
+      { id: 'y', kind: 'what', question: 'q', expected: 'e' },
+    ],
+    [],
+    undefined
+  );
+  assert.equal(flagged.needsContext, true);
+  assert.equal('needsContext' in plain, false);
 });
 
 void test('the CLI parses its options and rejects bad ones', () => {
@@ -565,6 +694,15 @@ void test('the CLI parses its options and rejects bad ones', () => {
   assert.throws(() => parseComprehensionArgs(['--colour']), /Unknown option --colour/);
   assert.equal(parseComprehensionArgs(['--research']).research, true);
   assert.equal(defaults.research, false);
+  assert.equal(defaults.set, 'default');
+  assert.equal(parseComprehensionArgs(['--set', 'context']).set, 'context');
+  assert.equal(parseComprehensionArgs(['--set=context', '--research']).set, 'context');
+  assert.throws(() => parseComprehensionArgs(['--set', 'all']), /--set must be one of default, context/);
+  assert.deepEqual(
+    selectCases(contextCases, ['low-stock-index']).map((item) => item.id),
+    ['low-stock-index']
+  );
+  assert.throws(() => selectCases(contextCases, ['token-refresh']), /No case token-refresh/);
   assert.deepEqual(
     selectCases(cases, ['token-refresh']).map((item) => item.id),
     ['token-refresh']
@@ -649,9 +787,9 @@ void test("research mode: each case's repository holds the base and head the cas
   const files = (diff: string) => [...new Set(buildIndexedHunks(diff, {}, {}).map((hunk) => hunk.filePath))].sort();
   const show = (sha: string, file: string) =>
     execFileSync('git', ['show', `${sha}:${file}`], { cwd: path.join(root, `${item.id}.git`), encoding: 'utf8' });
-  let item = cases[0];
+  let item = allCases[0];
   try {
-    for (item of cases) {
+    for (item of allCases) {
       // caseRepoFiles checks that the case's hunks turn the base into the head at their line numbers.
       const repo = caseRepoFiles(item);
       // Context files are in the base only, and never a file the diff changes.
@@ -681,8 +819,16 @@ void test('research mode: the old code each old-behaviour question asks about is
     'project-archived-at': 'Archived: p.Archived}',
     'customer-summary-queries': 'max((o.placed_at for o in orders), default=None)',
     'token-refresh': 'private accessToken: string,',
+    // The context set: for several of these the old code is outside the diff, in a file the change no longer calls.
+    'ledger-csv-export': "row.amount.toFixed(2)].join(',')",
+    'low-stock-index': 'return sorted(low, key=lambda item: item.quantity)',
+    'notify-retry-loop': 'if errors.As(err, &p) {',
+    'upload-chunk-size': 'CHUNK_BYTES = 4 * 1024 * 1024',
+    'session-touch-lock': '\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\ts.lastSeen[id] = time.Now()',
+    'money-format-options': 'const symbol = SYMBOLS[currency]',
+    'event-dedupe-redis': 'key = (event.source, event.id)',
   };
-  for (const item of cases) {
+  for (const item of allCases) {
     const base = Object.values(caseRepoFiles(item).base).join('\n');
     assert.ok(base.includes(oldCode[item.id]), `${item.id}: ${oldCode[item.id]}`);
   }

@@ -8,6 +8,8 @@ import { readingCost, type RenderedExplanation } from './render';
  * - misled rate: wrong / scored. The most important number: a wrong answer means the explanation misled the reader;
  * - not-stated rate: not-stated / scored. Scores 0 for accuracy, but is counted apart from wrong;
  * - accuracy by question kind;
+ * - accuracy and misled rate split by whether the question needs facts outside the diff (`needsContext`), when any
+ *   question does;
  * - reading cost, over correct and partial answers that cite a known passage: the words before the deepest passage
  *   relied on (mean and median), and the share answered from the first screen (the overview's first ~120 words);
  * - explanation length in words (mean per explanation).
@@ -38,7 +40,9 @@ export interface Metrics extends Counts {
   accuracy: number;
   misledRate: number;
   notStatedRate: number;
-  byKind: Partial<Record<QuestionKind, { scored: number; accuracy: number; misledRate: number }>>;
+  byKind: Partial<Record<QuestionKind, Split>>;
+  /** Questions that need facts outside the diff, and the rest. Each key only when such questions were asked. */
+  byContext: { needsContext?: Split; inDiff?: Split };
   readingCost: {
     /** Answers with a cost: correct or partial, citing a known passage. */
     answered: number;
@@ -49,6 +53,12 @@ export interface Metrics extends Counts {
     firstScreenShare: number;
   };
   meanWords: number;
+}
+
+export interface Split {
+  scored: number;
+  accuracy: number;
+  misledRate: number;
 }
 
 const ratio = (part: number, whole: number) => (whole ? part / whole : 0);
@@ -90,15 +100,25 @@ export const accuracyOf = (counts: Counts) => ratio(counts.correct + 0.5 * count
 export function computeMetrics(runs: readonly GradedRun[]): Metrics {
   const answers = runs.flatMap((run) => run.answers);
   const counts = countVerdicts(answers);
+  const split = (subset: readonly ScoredAnswer[]): Split | undefined => {
+    const subsetCounts = countVerdicts(subset);
+    if (!subsetCounts.questions) return undefined;
+    return {
+      scored: subsetCounts.scored,
+      accuracy: accuracyOf(subsetCounts),
+      misledRate: ratio(subsetCounts.wrong, subsetCounts.scored),
+    };
+  };
   const byKind: Metrics['byKind'] = {};
   for (const kind of QUESTION_KINDS) {
-    const kindCounts = countVerdicts(answers.filter((answer) => answer.kind === kind));
-    if (!kindCounts.questions) continue;
-    byKind[kind] = {
-      scored: kindCounts.scored,
-      accuracy: accuracyOf(kindCounts),
-      misledRate: ratio(kindCounts.wrong, kindCounts.scored),
-    };
+    const entry = split(answers.filter((answer) => answer.kind === kind));
+    if (entry) byKind[kind] = entry;
+  }
+  const byContext: Metrics['byContext'] = {};
+  if (answers.some((answer) => answer.needsContext)) {
+    byContext.needsContext = split(answers.filter((answer) => answer.needsContext));
+    const inDiff = split(answers.filter((answer) => !answer.needsContext));
+    if (inDiff) byContext.inDiff = inDiff;
   }
   const costs: { wordsBefore: number; firstScreen: boolean }[] = [];
   let uncited = 0;
@@ -117,6 +137,7 @@ export function computeMetrics(runs: readonly GradedRun[]): Metrics {
     misledRate: ratio(counts.wrong, counts.scored),
     notStatedRate: ratio(counts.notStated, counts.scored),
     byKind,
+    byContext,
     readingCost: {
       answered: costs.length,
       uncited,
@@ -150,20 +171,31 @@ export function formatMetrics(label: string, metrics: Metrics): string {
   );
 }
 
+const splitLine = (label: string, entry: Split) =>
+  `  ${label.padEnd(14)} accuracy ${percent(entry.accuracy).padStart(4)} · misled ${percent(entry.misledRate).padStart(4)} (n=${entry.scored})`;
+
 /** Accuracy and misled rate per question kind. */
 export function formatByKind(metrics: Metrics): string {
   return QUESTION_KINDS.flatMap((kind) => {
     const entry = metrics.byKind[kind];
-    return entry
-      ? [
-          `  ${kind.padEnd(14)} accuracy ${percent(entry.accuracy).padStart(4)} · misled ${percent(entry.misledRate).padStart(4)} (n=${entry.scored})`,
-        ]
-      : [];
+    return entry ? [splitLine(kind, entry)] : [];
   }).join('\n');
 }
 
-/** The report: each case pooled over its runs, each run pooled over its cases when there are several, then all. */
-export function formatReport(runs: readonly GradedRun[]): string {
+/** Accuracy and misled rate for the questions that need facts outside the diff, and the rest; '' when none do. */
+export function formatByContext(metrics: Metrics): string {
+  const { needsContext, inDiff } = metrics.byContext;
+  return [
+    ...(needsContext ? [splitLine('needs context', needsContext)] : []),
+    ...(inDiff ? [splitLine('in the diff', inDiff)] : []),
+  ].join('\n');
+}
+
+/**
+ * The report: each case pooled over its runs, each run pooled over its cases when there are several, then all. `mode`
+ * (baseline or research) labels the split by needs-context, so two runs' reports compare line by line.
+ */
+export function formatReport(runs: readonly GradedRun[], mode?: string): string {
   const lines: string[] = ['COMPREHENSION'];
   const caseIds = [...new Set(runs.map((run) => run.caseId))];
   for (const id of caseIds) lines.push(formatMetrics(id, computeMetrics(runs.filter((run) => run.caseId === id))));
@@ -175,6 +207,8 @@ export function formatReport(runs: readonly GradedRun[]): string {
   }
   const pooled = computeMetrics(runs);
   lines.push('', formatMetrics('POOLED', pooled), formatByKind(pooled));
+  const byContext = formatByContext(pooled);
+  if (byContext) lines.push('', `By context${mode ? ` (${mode})` : ''}:`, byContext);
   const misled = runs.flatMap((run) =>
     run.answers
       .filter((answer) => answer.verdict === 'wrong')

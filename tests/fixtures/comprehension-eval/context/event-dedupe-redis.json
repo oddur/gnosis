@@ -1,0 +1,72 @@
+{
+  "id": "event-dedupe-redis",
+  "change": "feature-migration",
+  "diffPath": "diffs/event-dedupe-redis.diff",
+  "title": "Claim event ids in Redis to drop duplicate webhook events",
+  "description": "Duplicate webhook deliveries got through when the retry landed on another worker. Ingestor.accept now claims each event id in Redis for a minute, so every worker sees the same claims.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do, and why?",
+      "expected": "Ingestor.accept claims the event id in Redis with SET NX and a 60-second expiry (DEDUPE_SECONDS) instead of calling seen_recently, so a retry that lands on another worker is caught too.",
+      "keyFacts": [
+        ["nx=True", "SET NX", "redis"],
+        ["DEDUPE_SECONDS", "60"]
+      ]
+    },
+    {
+      "id": "where-claim",
+      "kind": "where",
+      "question": "Which line decides now whether an event is a duplicate?",
+      "expected": "The self.redis.set(f\"evt:{event.id}\", 1, nx=True, ex=DEDUPE_SECONDS) call in Ingestor.accept.",
+      "keyFacts": [["redis.set", "accept"]]
+    },
+    {
+      "id": "late-retry",
+      "kind": "edge",
+      "question": "What happens to a retry that arrives 90 seconds after the first delivery?",
+      "expected": "The claim expired after DEDUPE_SECONDS (60 seconds), so the retry claims the id again and is queued a second time.",
+      "keyFacts": [["expired", "expires", "DEDUPE_SECONDS", "60"]]
+    },
+    {
+      "id": "key-before-after",
+      "kind": "before-after",
+      "needsContext": true,
+      "question": "How was a duplicate identified before this change, and how now?",
+      "expected": "Before: by the pair (event.source, event.id), in the worker's own recent-ids table, _RECENT. Now: by event.id alone, in the Redis key evt:<id>, which every worker shares.",
+      "keyFacts": [
+        ["event.source", "source"],
+        ["_RECENT", "OrderedDict", "LRU"]
+      ]
+    },
+    {
+      "id": "old-memory",
+      "kind": "old-behaviour",
+      "needsContext": true,
+      "question": "How long did the old code remember an event, and where?",
+      "expected": "In each worker process's own memory: _RECENT, an OrderedDict of up to 10_000 keys. An entry stayed until 10_000 newer ones pushed it out, with no time limit.",
+      "keyFacts": [
+        ["10_000", "10,000", "10000"],
+        ["_RECENT", "OrderedDict"]
+      ]
+    },
+    {
+      "id": "same-id",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "What new false duplicate can this change cause?",
+      "expected": "Ids are unique per source only, and two sources can send the same id. The old key held event.source; the new key evt:<id> does not, so the second source's event is dropped as a duplicate.",
+      "keyFacts": [["event.source", "source"]]
+    }
+  ],
+  "research": {
+    "files": {
+      "events/ingest.py": "\"\"\"Accepts events from the webhook endpoint and queues them.\"\"\"\n\nfrom events.dedupe import seen_recently\nfrom events.queue import enqueue\n\n\nclass Ingestor:\n    def __init__(self, redis):\n        self.redis = redis\n\n    def accept(self, event):\n        \"\"\"Queues an event unless it is a duplicate. Returns whether it was queued.\"\"\"\n        if seen_recently(event):\n            return False\n        enqueue(event)\n        return True\n"
+    },
+    "context": {
+      "events/dedupe.py": "\"\"\"Drops events this worker has seen recently.\"\"\"\n\nfrom collections import OrderedDict\n\n# The keys this process has seen, oldest first: an LRU. Each worker process has its own.\n_RECENT = OrderedDict()\n_CAPACITY = 10_000\n\n\ndef seen_recently(event):\n    \"\"\"Whether this worker saw the event before. Events are keyed by (event.source, event.id): ids are unique per\n    source only, and two sources can send the same id.\"\"\"\n    key = (event.source, event.id)\n    if key in _RECENT:\n        _RECENT.move_to_end(key)\n        return True\n    _RECENT[key] = True\n    if len(_RECENT) > _CAPACITY:\n        _RECENT.popitem(last=False)\n    return False\n",
+      "events/queue.py": "\"\"\"The queue the processors read from.\"\"\"\n\n\ndef enqueue(event):\n    \"\"\"Adds an event to the processing queue.\"\"\"\n    _QUEUE.put(event)\n"
+    }
+  }
+}

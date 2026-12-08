@@ -4,7 +4,7 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { getProvider } from '../lib/provider';
 import { instrumentProvider, inStage, recordCalls, summarizeCalls, type CallRecord } from './comprehension-eval/calls';
-import { caseDiff, loadComprehensionCases, type ComprehensionCase } from './comprehension-eval/cases';
+import { CASE_SETS, caseDiff, loadComprehensionCases, type ComprehensionCase } from './comprehension-eval/cases';
 import {
   formatCost,
   parseComprehensionArgs,
@@ -26,7 +26,7 @@ import { computeMetrics, formatReport, type GradedRun } from './comprehension-ev
 import { explainCase } from './comprehension-eval/pipeline';
 import { parseReaderAnswers, READER_PROMPT, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
 import { renderExplanation } from './comprehension-eval/render';
-import { caseRepoFiles } from './comprehension-eval/repo';
+import { caseRepoFiles, outsideDiffProblems } from './comprehension-eval/repo';
 import { materializeResearchCase } from './research-eval-lib';
 import { createOfflineResearch } from './research-offline';
 import type { ResearchDeps } from '../lib/research-pipeline';
@@ -35,7 +35,7 @@ import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/
 import { buildIndexedHunks } from '../lib/diff-parse';
 
 /**
- * npm run eval:comprehension -- --yes [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
+ * npm run eval:comprehension -- --yes [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
  *
  * How well a reader understands a PR from its explanation alone. For each case in tests/fixtures/comprehension-eval/,
  * the app's explanation pipeline explains the diff (scripts/comprehension-eval/pipeline.ts); a reader model answers
@@ -195,11 +195,16 @@ async function main() {
     console.log(USAGE);
     return;
   }
-  const cases = selectCases(loadComprehensionCases(), options.cases);
+  const cases = selectCases(loadComprehensionCases(CASE_SETS[options.set]), options.cases);
+  // A needs-context question whose facts the diff shows would measure nothing: refuse before any call.
+  const problems = cases.flatMap(outsideDiffProblems);
+  if (problems.length) throw new Error(`Needs-context questions the diff answers:\n${problems.join('\n')}`);
+  const mode = options.research ? 'research' : 'baseline';
   const variant = loadVariant(options.variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
     formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
+    `\nCase set: ${options.set} (${cases.length} case${cases.length === 1 ? '' : 's'}).` +
     `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: ${options.research ? 'on, against a repository made for each case' : 'off'}.`;
   if (!(await confirm(options, message))) return;
 
@@ -282,6 +287,8 @@ async function main() {
     effort: options.effort,
     runs: options.runs,
     research: options.research,
+    mode,
+    set: options.set,
     cases: cases.map((item) => item.id),
     failed,
     pooled: computeMetrics(graded),
@@ -292,7 +299,7 @@ async function main() {
     ...(options.research ? { researchLookups: Object.fromEntries(lookups) } : {}),
   };
   await fs.writeFile(path.join(folder, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-  console.log(`\n${formatReport(graded)}`);
+  console.log(`\n${formatReport(graded, mode)}`);
   if (failed) console.log(`\n${failed} case run${failed === 1 ? '' : 's'} failed; see their dumps.`);
   for (const field of VARIANT_FIELDS)
     if (variant[field] && !calls.variantApplied[field])
