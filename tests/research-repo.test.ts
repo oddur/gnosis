@@ -107,11 +107,12 @@ void test('a research clone has both commits and no file contents until a tool r
 void test('a tool command that runs out of time is a research refusal', async (t) => {
   const f = await fixture(t, ['shop']);
   const { baseSha, headSha } = f.remote('acme/shop');
-  f.setToolTimeout(0);
+  // A command that always outlasts the limit: a 0 ms limit raced a fast ls-tree and lost on quick runners.
+  f.setToolTimeout(50);
   const clone = ready(await f.make().ensureResearchRepo('acme', 'shop', baseSha, headSha));
   t.after(() => clone.release());
   await assert.rejects(
-    clone.git(['ls-tree', '-r', headSha]),
+    clone.git(['-c', 'alias.stall=!sleep 30', 'stall']),
     (error: unknown) =>
       error instanceof ResearchToolError && /too large to search in time; pass paths/.test(error.message)
   );
