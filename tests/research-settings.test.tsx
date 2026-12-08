@@ -63,13 +63,15 @@ async function mount(props: { mode: 'automatic' | 'off'; parallel: boolean; chan
 const toggle = () => document.querySelector<HTMLButtonElement>('[role=switch][aria-label="Research before writing"]');
 const clearButton = () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Clear');
 
-void test('the research row is Off by default and turns Automatic on', async () => {
+void test('the research row switches between Automatic and Off', async () => {
   api(0);
   const changes: string[] = [];
   const root = await mount({ mode: 'off', parallel: true, changes });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
   assert.match(document.body.textContent, /Research before writing/);
   assert.match(document.body.textContent, /Off\. Automatic looks up what the diff cannot show/);
+  assert.match(document.body.textContent, /Small PRs and docs, config or test changes skip it/);
+  assert.match(document.body.textContent, /Answers are reused while the cited code is unchanged\./);
   await run(() => toggle()?.click());
   assert.deepEqual(changes, ['automatic']);
   await run(() => root.unmount());
@@ -86,7 +88,10 @@ void test('without parallel sections the switch is off and disabled, and says wh
   const root = await mount({ mode: 'automatic', parallel: false, changes: [] });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
   assert.equal(toggle()?.disabled, true);
-  assert.match(document.body.textContent, /Turn on “Write sections in parallel” to use this\./);
+  assert.match(
+    document.body.textContent,
+    /Research needs “Write sections in parallel”\. Turn that on to use it; until then explanations are written without research\./
+  );
   await run(() => root.unmount());
 });
 
@@ -94,6 +99,7 @@ void test('the clones row shows their size, and Clear empties them', async () =>
   const calls = api(Math.round(1.5 * 1024 ** 3));
   const root = await mount({ mode: 'off', parallel: true, changes: [] });
   assert.match(document.body.textContent, /Research clones1\.5 GB on disk, up to 5 GB\./);
+  assert.match(document.body.textContent, /Clear also forgets saved research answers\./);
   assert.equal(clearButton()?.disabled, false);
   await run(() => clearButton()?.click());
   assert.deepEqual(calls, ['size', 'clear']);

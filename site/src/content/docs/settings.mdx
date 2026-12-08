@@ -52,6 +52,13 @@ A repository setting that you do not change uses the global default.
 
 - <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. This is more thorough, but slower.
 - <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once.
+- <Setting name="Research before writing" section="Review" /> is on (Automatic) by default. Before the writers start, Gnosis looks up what the diff cannot show, such as the callers of changed code, whether a path is reachable, and the old behaviour, in a read-only copy of the PR's code. Every fact found this way cites lines that Gnosis checks. The cost depends on the PR:
+  - A small change (fewer than 40 changed lines in at most 2 sections), or a change to only docs, config or tests, is not researched.
+  - A PR with fewer than 400 changed lines in at most 3 sections gets one extra AI request, with about 6 lookups.
+  - A larger PR gets up to one extra AI request per section.
+
+  Gnosis keeps the answers. When a later explanation asks the same question and the cited files are unchanged, it reuses the answer and checks it again, with no AI request. Regenerating an explanation at the same commit reuses the answers, so it usually makes no new research requests. Research needs <Setting name="Write sections in parallel" section="Review" />. Set it to Off to write explanations without research.
+- <Setting name="Research clones" section="Review" /> shows the disk space of the read-only copies, up to 5 GB. **Clear** removes them and the saved research answers.
 - <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Explanation model" section="Review" /> is the default model and effort for explanations, chat and interactive diagrams.
 - <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.

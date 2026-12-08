@@ -610,8 +610,8 @@ export interface Preferences {
   maxPrsPerRepo: number;
   parallelReview: boolean;
   /**
-   * "Research before writing" (lib/research-pipeline.ts): Automatic researches each planned topic before its writer
-   * runs; Off (absent) keeps today's behaviour.
+   * "Research before writing" (lib/research-pipeline.ts): Automatic (the default, also when absent) researches the
+   * planned topics' open questions before the writers run, scaled to the PR's size; only an explicit Off turns it off.
    */
   researchBeforeWriting?: 'automatic' | 'off';
   analytics: boolean;

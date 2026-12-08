@@ -440,6 +440,30 @@ void test('readAtRev reads the pinned base and head from the clone, other reposi
   assert.deepEqual(github.reads.slice(before), [`acme/limits:src/limit.ts@${OTHER_SHA}`]);
 });
 
+void test('blobIds reads blob ids at the base or head from the clone’s trees, and pins the PR for readAtRev', async (t) => {
+  const { repo, service, repos, github, pr } = await fixture(t);
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => undefined });
+  const bare = repo.url.replace('file://', '');
+  const id = async (rev: string, file: string) =>
+    (await exec('git', ['rev-parse', `${rev}:${file}`], { cwd: bare })).stdout.trim();
+  const head = await runner.blobIds(pr, pr.headSha, ['src/price.ts', 'src/checkout.ts', 'src/missing.ts', 'src', '../x']);
+  assert.deepEqual(
+    [...head.entries()].sort(),
+    [
+      ['src/checkout.ts', await id(pr.headSha, 'src/checkout.ts')],
+      ['src/price.ts', await id(pr.headSha, 'src/price.ts')],
+    ]
+  );
+  const base = await runner.blobIds(pr, pr.baseSha, ['src/price.ts', 'src/checkout.ts']);
+  // The changed file has another blob at base; the unchanged one the same.
+  assert.notEqual(base.get('src/price.ts'), head.get('src/price.ts'));
+  assert.equal(base.get('src/checkout.ts'), head.get('src/checkout.ts'));
+  // Only the PR's two commits.
+  assert.equal((await runner.blobIds(pr, 'd'.repeat(40), ['src/price.ts'])).size, 0);
+  // With no research call, the cache's re-check can read the pinned commits.
+  assert.equal(await runner.readAtRev(pr.repo, 'src/price.ts', pr.headSha), HEAD_PRICE);
+});
+
 void test('a call’s budget is its lookups and stays inside the research deadline', () => {
   assert.deepEqual(researchCallBudget({ maxLookups: 15 }, 0), {
     toolUses: 15,

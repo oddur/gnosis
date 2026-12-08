@@ -10,9 +10,9 @@ export function cloneSize(bytes: number): string {
 }
 
 /**
- * Settings › Review: "Research before writing" (lib/research-pipeline.ts, Off by default) and the research clones'
- * disk use with Clear (src/research-repo.ts). Research runs on the two-phase path only, so it needs "Write sections in
- * parallel".
+ * Settings › Review: "Research before writing" (lib/research-pipeline.ts, Automatic by default) and the research
+ * clones' disk use with Clear (src/research-repo.ts), which also empties the findings cache (lib/research-cache.ts).
+ * Research runs on the two-phase path only, so it needs "Write sections in parallel"; without it the row says so.
  */
 export function ResearchSettings({
   mode,
@@ -56,8 +56,8 @@ export function ResearchSettings({
         label="Research before writing"
         description={
           parallel
-            ? `${on ? 'Automatic' : 'Off'}. Automatic looks up what the diff cannot show (callers, tests, the earlier design) in a read-only copy of the PR’s code before writing, and every fact found this way cites lines Gnosis checks. Uses one extra model call per section with open questions, within your usage limits.`
-            : 'Turn on “Write sections in parallel” to use this.'
+            ? `${on ? 'Automatic' : 'Off'}. Automatic looks up what the diff cannot show (callers, reachability, the earlier behaviour) in a read-only copy of the PR’s code before writing, and every fact found this way cites lines Gnosis checks. Small PRs and docs, config or test changes skip it; a small PR uses one extra model call, a larger one up to one per section. Answers are reused while the cited code is unchanged.`
+            : 'Research needs “Write sections in parallel”. Turn that on to use it; until then explanations are written without research.'
         }
       >
         <Toggle
@@ -70,7 +70,7 @@ export function ResearchSettings({
       {api.researchClonesSize && (
         <SettingRow
           label="Research clones"
-          description={`${size === undefined ? '…' : cloneSize(size)} on disk, up to 5 GB. The least recently used clone is removed first.`}
+          description={`${size === undefined ? '…' : cloneSize(size)} on disk, up to 5 GB. The least recently used clone is removed first. Clear also forgets saved research answers.`}
         >
           <Button variant="outline" size="sm" disabled={clearing || !size} onClick={() => void clear()}>
             {clearing ? 'Clearing…' : 'Clear'}

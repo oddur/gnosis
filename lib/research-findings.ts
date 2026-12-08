@@ -40,10 +40,24 @@ export interface Finding {
   citations: FindingCitation[];
   /** How the researcher established it. */
   checked: string;
+  /** The 1-based number of the open question it answers, in the call's list (the findings cache keys on it). */
+  question?: number;
 }
 
 /** A file's text at a commit, or undefined when it does not exist there. Injected: the research tools provide it. */
 export type ReadAtRev = (repo: string, path: string, rev: string) => Promise<string | undefined>;
+
+/**
+ * The blob ids of files at one of a pinned PR's two commits, by path; a path that is not a file there is left out.
+ * Injected: the research tools read them from the research clone's trees, without fetching any file contents. The
+ * findings cache (lib/research-cache.ts) checks a cached finding's cited files with it.
+ */
+export type BlobIds = (
+  pr: Pick<ResearchPr, 'repo' | 'baseSha' | 'headSha'>,
+  rev: string,
+  paths: readonly string[],
+  signal?: AbortSignal
+) => Promise<Map<string, string>>;
 
 /** What one research call returns, before any check. */
 export interface RawFindings {
@@ -183,7 +197,9 @@ function parseFinding(value: unknown, topicId: string): Finding | undefined {
     if (!citation) return undefined;
     citations.push(citation);
   }
-  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked };
+  // Optional: which open question it answers. Anything but a small positive integer is left out, not rejected.
+  const question = Number.isSafeInteger(f.question) && (f.question as number) >= 1 && (f.question as number) <= 99 ? (f.question as number) : undefined;
+  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked, ...(question ? { question } : {}) };
 }
 
 /** The JSON value of a researcher's answer: the text as JSON, or inside one ```json fence. Nothing is repaired. */

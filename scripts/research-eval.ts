@@ -9,6 +9,7 @@ import { generateSlide } from '../lib/agent';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../lib/models';
 import { getProvider } from '../lib/provider';
 import { checkFindings, parseFindings, type RawFindings } from '../lib/research-findings';
+import { createFindingsCache } from '../lib/research-cache';
 import { runTopicResearch } from '../lib/research-pipeline';
 import { findingsBlock } from '../lib/research-prompt';
 import { createSyntaxEngine, syntaxLanguage } from '../lib/syntax-scope';
@@ -31,7 +32,10 @@ import {
  *                                          repository, runs the research step with the real research tools (one
  *                                          researcher call), then one section writer with the checked findings, and
  *                                          scores the writer's text: the needed fact with a valid [F#], and 0
- *                                          ungrounded claims. Two real model calls per case, so it asks first.
+ *                                          ungrounded claims. Then it runs the research step again at the same
+ *                                          commits, with the findings cache the first pass filled: that second pass
+ *                                          must make 0 research calls. The report gives each case's calls and
+ *                                          lookups. Two real model calls per case, so it asks first.
  * npm run eval:research -- --yes           Runs without asking.
  * Options: --set <file>, --provider claude|codex, --model <id>, --effort <level>.
  * GitHub reads are off: the cases are local repositories, so the gh_* tools answer "not found".
@@ -47,7 +51,7 @@ const option = (name: string) => {
 
 async function confirm(count: number, provider: string, model: string): Promise<boolean> {
   console.log(
-    `The research eval makes ${count * 2} real model calls (a researcher with up to 10 tool uses and a writer per case) with ${provider} ${model}, within your usage limits.`
+    `The research eval makes ${count * 2} real model calls (a researcher with up to 10 tool uses and a writer per case; the cached second pass makes none) with ${provider} ${model}, within your usage limits.`
   );
   if (args.includes('--yes')) return true;
   if (!process.stdin.isTTY) {
@@ -121,9 +125,15 @@ async function main() {
       traces.set(topicId, list);
     },
   });
+  // The findings cache, in memory: the second pass of each case must be answered from it.
+  const cache = createFindingsCache(undefined);
+  let calls = 0;
   const deps = {
     readAtRev: runner.readAtRev,
+    blobIds: runner.blobIds,
+    cache,
     runResearch: async (...args: Parameters<typeof runner.runResearch>) => {
+      calls++;
       const raw = await runner.runResearch(...args);
       raws.push(raw);
       return raw;
@@ -165,7 +175,14 @@ async function main() {
           touchedPaths: made.touched,
         };
         dump.pr = pr;
+        calls = 0;
         const outcome = await runTopicResearch({ topics: [topic], pr, deps, model: { provider, model, effort } });
+        const firstCalls = calls;
+        // The same research again: the cache must answer it, with no research call.
+        calls = 0;
+        const again = await runTopicResearch({ topics: [topic], pr, deps, model: { provider, model, effort } });
+        const secondPass = { calls, lookups: again.summary.lookups, reused: again.summary.reused ?? 0 };
+        dump.secondPass = { ...secondPass, summary: again.summary };
         // The citation check again, on the same answer, for each finding's verdict and reason. No model call.
         const raw = raws.at(0);
         let check: unknown;
@@ -218,7 +235,9 @@ async function main() {
             kept: outcome.summary.kept,
             dropped: outcome.summary.dropped,
             skipped: outcome.summary.skipped,
+            calls: firstCalls,
           },
+          secondPass,
         });
       } catch (error) {
         dump.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
