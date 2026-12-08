@@ -143,6 +143,11 @@
 
 /* The document and its sections are the tab's (.explanation-document, .explanation-section in globals.css). */
 .snapshot-document { scroll-padding-block: 20px; }
+/* Every section lays out from the start. The tab skips sections outside the viewport and holds their place with a 900px
+   estimate; a section scrolled past then takes its real height later, and scroll anchoring does not always make up for
+   it, so the section the reader went to slides down the page and a later scroll reads the one before it (CI, Windows:
+   Back after a jump from section 3 returned to section 2). An export is a few sections, all in the file already. */
+.snapshot-document > [data-snapshot-section] { content-visibility: visible; }
 .snapshot-prose > h2 {
   margin: 0 0 16px;
   font-size: var(--type-overview-title);

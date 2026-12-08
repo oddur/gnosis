@@ -44,3 +44,30 @@ export const navHandBack = (at: number): ReaderNav => ({ index: at, source: 'scr
  */
 export const isReaderKey = (event: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }): boolean =>
   !event.metaKey && !event.ctrlKey && !event.altKey && !/^(?:[jk]|Shift|Meta|Control|Alt|CapsLock|Fn|OS)$/i.test(event.key);
+
+/** How near its end, in pixels, a scroller counts as at the end (scroll positions round to fractions of a pixel). */
+const END_SLACK = 2;
+
+/** Whether a scroller that scrolls is at, or within a rounding of, its end. */
+export const atScrollEnd = (scroller: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean => {
+  const end = scroller.scrollHeight - scroller.clientHeight;
+  return end > 0 && scroller.scrollTop >= end - END_SLACK;
+};
+
+/**
+ * The position, in document order, of the section being read: the last whose top (`top(i)`, in the viewport's
+ * coordinates) has passed the reading line. At the scroller's end (`end`: the viewport's bottom then, else undefined), the
+ * page can scroll no further, and a short last section never reaches the line: the last whose top shows instead. −1 when
+ * none has. Binary search, so it reads only a few tops; sections are in document order.
+ */
+export const readingPosition = (count: number, top: (position: number) => number, line: number, end?: number): number => {
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    const at = top(middle);
+    if (at <= line || (end !== undefined && at < end)) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
+};

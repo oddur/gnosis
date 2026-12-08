@@ -38,7 +38,7 @@ import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
 import { diffGaps, hunkCounts, hunkRange, revealedParts } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
-import { isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
+import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
 import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
@@ -1146,4 +1146,25 @@ void test("once handed back, J and K step from the page's position at the key, n
   assert.deepEqual(navStep(navStart(0), -1, 0, 3, () => 2), { index: 1, source: 'jump' });
   // The next key steps from the jump, whatever the page reads mid-scroll.
   assert.equal(navStep(navStep(stale, 1, 0, 3, () => 0), 1, 0, 3, () => 0).index, 2);
+});
+
+void test('at the end of the page, a short last section is the one being read', () => {
+  // CI (Windows, main): a 586px scroller bottoms out with the last section's top far below the reading line, so the
+  // reader read section 2 there, and Back after a jump returned to it. Tops are in the scroller's viewport: line 80,
+  // bottom 586.
+  const tops = [-3254, -1815, -100, 300];
+  const top = (index: number) => tops[index];
+  assert.equal(readingPosition(tops.length, top, 80), 2);
+  assert.equal(readingPosition(tops.length, top, 80, 586), 3);
+  // Two short sections both show at the end: the last of them.
+  assert.equal(readingPosition(5, (index) => [-900, -100, 200, 400, 500][index], 80, 586), 4);
+  // Mid-page, unchanged: the last whose top has passed the line.
+  assert.equal(readingPosition(tops.length, (index) => tops[index] + 300, 80), 1);
+  assert.equal(readingPosition(tops.length, (index) => tops[index] + 3300, 80), 0);
+  assert.equal(readingPosition(tops.length, (index) => tops[index] + 3400, 80), -1);
+  // The end: within 2px of the furthest scroll, and only for a page that scrolls.
+  assert.equal(atScrollEnd({ scrollTop: 3324, scrollHeight: 3910, clientHeight: 586 }), true);
+  assert.equal(atScrollEnd({ scrollTop: 3322.5, scrollHeight: 3910, clientHeight: 586 }), true);
+  assert.equal(atScrollEnd({ scrollTop: 3300, scrollHeight: 3910, clientHeight: 586 }), false);
+  assert.equal(atScrollEnd({ scrollTop: 0, scrollHeight: 586, clientHeight: 586 }), false);
 });

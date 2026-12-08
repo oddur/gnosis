@@ -21,7 +21,7 @@ import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
-import { isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, type ReaderNav } from '../lib/reader-navigation';
+import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
 import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
@@ -252,15 +252,20 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     },
     [first, last, setNav]
   );
-  // The section the page is at: the last whose top has passed the header.
+  // The section the page is at: the last whose top has passed the header; at the page's end, the last whose top shows
+  // (lib/reader-navigation.ts `readingPosition`).
   const reading = useCallback(() => {
-    const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-snapshot-section]') ?? [])];
+    const page = main.current;
+    if (!page) return first;
+    const items = [...page.querySelectorAll<HTMLElement>('[data-snapshot-section]')];
     // 80px into the document, as the tab reads its section (components/ExplanationReader.tsx `trackReading`).
     // A phone scrolls the page, and the document's top passes above the window's.
-    const line = Math.max(0, main.current?.getBoundingClientRect().top ?? 0) + 80;
-    let at = first;
-    for (const item of items) if (item.getBoundingClientRect().top <= line) at = Number(item.dataset.snapshotSection);
-    return at;
+    const box = page.getBoundingClientRect();
+    const line = Math.max(0, box.top) + 80;
+    const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
+    const end = atScrollEnd(scroller) ? (scroller === page ? box.top + page.clientHeight : document.documentElement.clientHeight) : undefined;
+    const position = readingPosition(items.length, (index) => items[index].getBoundingClientRect().top, line, end);
+    return position < 0 ? first : Number(items[position].dataset.snapshotSection);
   }, [first]);
   // Each section's way to show a line of its code (its fold opened on a phone), for symbol links.
   const codeLines = useRef(new Map<number, CodeLineShow>());
