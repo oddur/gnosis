@@ -844,6 +844,28 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
 }
 
 /**
+ * Whether scrolling a section to the top of its scroller (less the scroller's padding and the section's margin) would
+ * leave the scroller where it is, within a pixel: the scroll is clamped to the scroller's range. Then a jump there
+ * starts no scroll, and no scroll ends it.
+ */
+export function landsInPlace({
+  targetTop,
+  scrollerTop,
+  scrollTop,
+  padding,
+  maxScroll,
+}: {
+  targetTop: number;
+  scrollerTop: number;
+  scrollTop: number;
+  padding: number;
+  maxScroll: number;
+}): boolean {
+  const landing = Math.max(0, Math.min(Math.max(0, maxScroll), scrollTop + targetTop - scrollerTop - padding));
+  return Math.abs(landing - scrollTop) <= 1;
+}
+
+/**
  * What closes a section's prose in the reader: with no overview (one section), the first section carries the
  * verification note and the open points, as the tab does.
  */

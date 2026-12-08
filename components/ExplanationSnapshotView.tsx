@@ -23,7 +23,7 @@ import { topToBottomSource } from '../lib/diagram-direction';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
+import { formatReaderFragment, landsInPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -211,13 +211,23 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       const target = sectionElement(index);
       if (!target) return;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      heading.current = index;
-      const from = main.current?.scrollTop;
+      // Already in place, the scroll never starts and never ends: no hold. Decided before scrolling, from where the
+      // section would land; a smooth scroll that has not moved yet is still on its way, and holds until it ends.
+      const page = main.current;
+      const scroller = page && page.scrollHeight > page.clientHeight ? page : document.scrollingElement;
+      heading.current =
+        scroller &&
+        landsInPlace({
+          targetTop: target.getBoundingClientRect().top,
+          scrollerTop: scroller === page ? page.getBoundingClientRect().top : 0,
+          scrollTop: scroller.scrollTop,
+          padding:
+            (parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0) + (parseFloat(getComputedStyle(target).scrollMarginTop) || 0),
+          maxScroll: scroller.scrollHeight - scroller.clientHeight,
+        })
+          ? undefined
+          : index;
       target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
-      // Already in place, the scroll never starts and never ends: the hold ends now.
-      requestAnimationFrame(() => {
-        if (heading.current === index && main.current?.scrollTop === from && main.current?.scrollHeight !== main.current?.clientHeight) heading.current = undefined;
-      });
       if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       setCurrent(index);
       if (updateUrl) {
