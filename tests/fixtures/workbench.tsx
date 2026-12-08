@@ -657,6 +657,13 @@ const history: ReviewHistoryEntry[] = [
 if (symbolNotesScenario) history[0].symbolNotes = true;
 // A shape the reader set is among the explanation's options, so Regenerate restores it.
 if (shapeScenario === 'user') history[0].explanationOptions = { ...DEFAULT_EXPLANATION_PREFERENCES, fileOverrides: {}, shape: 'bugfix' };
+// ?regenerate-versions (tests/explanation-options-browser.ts): an explanation written as a Bugfix with Sonnet 5.5, whose
+// "Regenerate with different settings…" writes a new version beside it (startReview below).
+const regenerateVersions = new URLSearchParams(location.search).has('regenerate-versions');
+if (regenerateVersions) {
+  Object.assign(review, { shape: 'bugfix', shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'user' });
+  history[0].explanationOptions = { ...DEFAULT_EXPLANATION_PREFERENCES, fileOverrides: {}, shape: 'bugfix', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
+}
 const otherTitles = [
   'Fix reconnect handling after transport shutdown',
   'Reduce allocations in snapshot serialization',
@@ -1538,6 +1545,26 @@ const mocks = {
 };
 for (const item of items) { item.starredUrls=item.subject.members.filter(m=>fixtureStars.some(e=>e.member.url===m.url)).map(m=>m.url);item.starred=!!item.starredUrls.length; }
 if (new URLSearchParams(location.search).has('threads')) Object.assign(mocks, threadMocks());
+// ?regenerate-versions: each start saves a finished version at once, newest first, as main's history does; the earlier
+// version stays in the history and loads as it was.
+if (regenerateVersions) {
+  const loadReview = mocks.loadReview;
+  const versions = new Map<string, ReviewGuide>();
+  Object.assign(mocks, {
+    startReview: (request: GenerateReviewRequest) => {
+      fixtureStarted = true;
+      const reviewId = `regenerated-${versions.size + 1}`;
+      const options = request.explanationOptions;
+      versions.set(reviewId, { ...review, reviewId, summary: `Regenerated version ${versions.size + 2}. ${review.summary}`, ...(options?.shape && options.shape !== 'general' ? { shape: options.shape, shapeSource: 'user' as const } : {}) });
+      const entry: ReviewHistoryEntry = { ...history[0], id: reviewId, savedAt: new Date().toISOString(), status: 'completed', explanationOptions: options };
+      history.unshift(entry);
+      items[0].review = entry;
+      (window as unknown as { regenerateRequests?: GenerateReviewRequest[] }).regenerateRequests = [...((window as unknown as { regenerateRequests?: GenerateReviewRequest[] }).regenerateRequests ?? []), request];
+      return Promise.resolve({ reviewId, prUrl: review.prUrl, prTitle: review.prTitle, author: review.author });
+    },
+    loadReview: (id: string) => (versions.has(id) ? Promise.resolve(versions.get(id)) : loadReview(id)),
+  });
+}
 // ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).
 // "Fix reconnect" gets an explanation whose one section shows store.ts's `added` and tasks.ts's `start` (which calls
 // `flush`, for ⌘-click in its diff), and a review thread on store.ts; both

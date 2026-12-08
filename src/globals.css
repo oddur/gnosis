@@ -6162,6 +6162,11 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-setup-footer { display:flex;align-items:center;gap:8px;flex-shrink:0;padding-top:16px;border-top:1px solid var(--border); }
 .explanation-setup-footer>span { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--type-caption);color:var(--muted-foreground); }
 .explanation-bulk-options { display:grid;gap:12px;margin-bottom:20px; }
+/* Regenerate with different settings (lib/explanation-regenerate.ts): what changes, in one line above Regenerate. */
+.explanation-regenerate-summary { font-size:var(--type-control);line-height:1.5;color:var(--foreground);overflow-wrap:anywhere; }
+.explanation-setup-inline .explanation-regenerate-summary { max-width:65ch; }
+/* An explanation's versions, beside its actions: "Version N of M". */
+.explanation-version-select.selection-trigger { max-width:180px; }
 .repository-explanation-settings { display:grid;gap:12px;border-bottom:1px solid var(--border);padding-block:16px; }
 .repository-explanation-settings h4 { font-size:var(--type-control);font-weight:600; }
 .repository-explanation-settings>p { font-size:var(--type-caption);color:var(--muted-foreground); }

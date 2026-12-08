@@ -102,6 +102,13 @@ export interface ExplanationSetup {
    * makes it out of date, and Generate reads Regenerate.
    */
   writtenShape?: import('./explanation-shape').WrittenShape;
+  /**
+   * For an existing explanation: its own settings (lib/explanation-regenerate.ts). `options` may follow the repository
+   * where the explanation did; "Regenerate with different settings…" opens on these instead.
+   */
+  written?: ExplanationOptions;
+  /** The settings the existing explanation never saved: they take the current defaults, and the setup says so. */
+  defaulted?: import('./explanation-regenerate').SettingField[];
 }
 /** GitHub's answer for a setup that came from saved data: a newer setup, or why the scope can't be explained. */
 export interface ExplanationSetupUpdate {
