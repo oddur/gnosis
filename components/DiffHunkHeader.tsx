@@ -11,6 +11,7 @@ import type { HunkCounts, HunkRange } from '../lib/diff-gaps';
 
 const lines = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'line' : 'lines'}`;
 
+/** A crumb's text: its kind word, tinted as the syntax theme tints keywords, then its name. */
 function CrumbText({ crumb, keyword }: { crumb: string; keyword?: string }) {
   if (!keyword || !crumb.startsWith(`${keyword} `)) return <code>{crumb}</code>;
   return (

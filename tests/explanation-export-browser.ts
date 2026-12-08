@@ -53,7 +53,7 @@ void app.whenReady().then(async () => {
         throw new Error(`${code}: ${String(e)}`);
       }) as Promise<T>;
     const dump =
-      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
     const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
     const capture = async (name: string) => {
       if (!screenshotsEnabled()) return settleStill(win);
@@ -69,6 +69,8 @@ void app.whenReady().then(async () => {
       `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===5&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
 
     await open(fileUrl);
+    // Keys scroll the document from the start: it has focus when nothing else does.
+    assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
     // The overview and three sections, with their titles.
     assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
     assert.deepEqual(await js("[...document.querySelectorAll('.snapshot-prose > h2')].map(h=>h.textContent)"), [

@@ -210,6 +210,8 @@
   .snapshot-prose > h2 { font-size: var(--type-page-title); }
 }
 
+/* The footer follows the last section inside the document: that section keeps the tab's bottom padding. */
+.snapshot-document > section:has(+ .snapshot-footer) { padding-bottom: 28px; }
 .explanation-document > .snapshot-footer {
   display: flex;
   flex-wrap: wrap;
@@ -230,4 +232,15 @@
 @media print {
   .snapshot-header { position: static; }
   .snapshot-keys { display: none; }
+}
+
+/* Printed, the page is the whole document: nothing scrolls in a box, and nothing sticks or pins. */
+@media print {
+  .snapshot-reader { height: auto; }
+  .snapshot-reader .explanation-split,
+  .snapshot-reader .explanation-document { overflow: visible; flex: none; }
+  .snapshot-reader .explanation-column[data-sticky],
+  .snapshot-reader .review-file-group > .changes-file-header,
+  .snapshot-reader .diff-hunk > .diff-gap[data-hunk-header] { position: static; }
+  .snapshot-keys, .explanation-split-handle { display: none; }
 }

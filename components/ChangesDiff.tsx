@@ -288,7 +288,6 @@ function batch(slices: DiffSlice[], from: number): DiffSlice[] {
   return result;
 }
 
-/** A crumb's text: its kind word, tinted as the syntax theme tints keywords, then its name. */
 /**
  * "Show whole function": the innermost definition, right after the breadcrumb. Where show scope showed a definition
  * whole (lib/show-scope.ts), "Collapse function" takes the hunk back to plain context.

@@ -404,6 +404,8 @@ function validateHunk(v: unknown): SnapshotHunk {
   const added = hunk.added === undefined ? undefined : count(hunk.added, 'hunk additions');
   const deleted = hunk.deleted === undefined ? undefined : count(hunk.deleted, 'hunk deletions');
   if ((added ?? 0) > newLines || (deleted ?? 0) > oldLines) fail('hunk counts exceed its lines');
+  // Its unchanged lines are on both sides.
+  if (added !== undefined && deleted !== undefined && oldLines - deleted !== newLines - added) fail('hunk counts do not match its lines');
   return defined({
     oldStart: count(hunk.oldStart, 'hunk start'),
     newStart: count(hunk.newStart, 'hunk start'),
