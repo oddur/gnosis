@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
@@ -6,7 +6,9 @@ import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
 import { DiffFileHeader } from './DiffFileHeader';
-import { HeaderRow } from './DiffHunkHeader';
+import { HeaderRow, HunkScopeLabel, TopLevelLabel } from './DiffHunkHeader';
+import type { HunkScope } from '../lib/hunk-scopes';
+import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiffStats } from './DiffStats';
 import { ExcerptContext } from './excerpt-context';
@@ -22,7 +24,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotSection } from '../lib/explanation-snapshot';
+import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -39,6 +41,48 @@ import type { D2Render } from '../lib/d2';
  */
 
 const SITE = 'https://gnosis.to';
+
+/** A line of a section's code: what a symbol link's fragment names (`#s=2&line=R12&path=…`). */
+interface CodeLine {
+  filePath: string;
+  startLine: number;
+  side?: 'after' | 'before';
+}
+/** Shows a line of a section's code, when the section has it, and gives back where the line is. */
+type CodeLineShow = (line: CodeLine, instant?: boolean) => (() => HTMLElement | undefined) | undefined;
+/** Follows a symbol's target: an in-page fragment, or its lines on GitHub in a new tab. */
+const SymbolJumpContext = createContext<(target: string) => void>(() => {});
+
+/** The page's fragment with a link's section and line: its other keys (a shared link's `key=`) stay. */
+function mergedFragment(current: string, target: string): string {
+  const to = parseReaderFragment(target);
+  const pairs = parseReaderFragment(current);
+  for (const key of ['s', 'line', 'path']) {
+    const value = to.get(key);
+    if (value === undefined) pairs.delete(key);
+    else pairs.set(key, value);
+  }
+  return `#${formatReaderFragment(pairs)}`;
+}
+
+/**
+ * Each in-page symbol link's href, as the page's fragment with the link's place: a modified click (a new tab) opens a
+ * page that works, with the page's keys. The link's own place is kept in `data-target`.
+ */
+function refreshLinks() {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="#s="], a[data-target]')) {
+    const target = (link.dataset.target ??= link.getAttribute('href') ?? '');
+    link.setAttribute('href', mergedFragment(window.location.hash, target));
+  }
+}
+
+/** `R12` / `L9` and a path, from a fragment's pairs. */
+function fragmentLine(pairs: ReadonlyMap<string, string>): CodeLine | undefined {
+  const match = /^([RL])(\d{1,7})$/.exec(pairs.get('line') ?? '');
+  const path = pairs.get('path');
+  if (!match || !path) return undefined;
+  return { filePath: path, startLine: Number(match[2]), side: match[1] === 'R' ? 'after' : 'before' };
+}
 /** Two columns down to the width the tab keeps them (globals.css `@container explanation-reader`); a phone folds the code. */
 const DESKTOP = '(min-width: 851px)';
 
@@ -195,7 +239,10 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (updateUrl) {
         const pairs = parseReaderFragment(window.location.hash);
         pairs.set('s', String(index));
+        pairs.delete('line');
+        pairs.delete('path');
         history.replaceState(null, '', `#${formatReaderFragment(pairs)}`);
+        refreshLinks();
       }
     },
     [first, last, setNav]
@@ -210,22 +257,89 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     for (const item of items) if (item.getBoundingClientRect().top <= line) at = Number(item.dataset.snapshotSection);
     return at;
   }, [first]);
+  // Each section's way to show a line of its code (its fold opened on a phone), for symbol links.
+  const codeLines = useRef(new Map<number, CodeLineShow>());
+  /** Shows a line of a section's code; with it, where the line is, for a hold to keep it in view. */
+  const showLine = useCallback((index: number, line: CodeLine, instant = false) => {
+    const locate = codeLines.current.get(index)?.(line, instant);
+    if (!locate) return undefined;
+    // A link to a line is a navigation to its section, as J and K are.
+    setNav(navJump(index));
+    return locate;
+  }, [setNav]);
+  // A symbol link: its line in this page when the page shows it (else its section), or its lines on GitHub.
+  const jump = useCallback(
+    (target: string) => {
+      if (!target.startsWith('#')) {
+        window.open(target, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const index = Number(parseReaderFragment(target).get('s'));
+      if (!Number.isSafeInteger(index)) return;
+      // The page's other keys stay (a shared link's `key=`); the jump is a step Back returns from, to the section the
+      // reader was at.
+      const next = mergedFragment(window.location.hash, target);
+      if (next === window.location.hash) history.replaceState(null, '', next);
+      else {
+        // The section the reader is at (lib/reader-navigation.ts), for Back to return to.
+        history.replaceState(null, '', mergedFragment(window.location.hash, `#s=${nav.current.index}`));
+        history.pushState(null, '', next);
+      }
+      refreshLinks();
+      const line = fragmentLine(parseReaderFragment(next));
+      if (!line || !showLine(index, line)) go(index, { updateUrl: false });
+    },
+    [go, showLine]
+  );
+  // Links in the prose to a line of this page go through the same jump: a second click on the same link still goes.
+  useEffect(() => {
+    const click = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-target], a[href^="#s="]') : null;
+      // A modified click is the browser's: a new tab or window of the page.
+      if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      jump(link.dataset.target ?? link.getAttribute('href') ?? '');
+    };
+    document.addEventListener('click', click);
+    return () => document.removeEventListener('click', click);
+  }, [jump]);
+  // ⌘ or Ctrl held underlines every name in the code that goes somewhere, as in the tab (lib/symbol-reveal.ts).
+  useEffect(() => {
+    const reveal = (on: boolean) => {
+      for (const host of document.querySelectorAll('[data-snapshot-hunk]')) host.toggleAttribute('data-symbol-reveal', on);
+    };
+    const key = (event: KeyboardEvent) => reveal(event.metaKey || event.ctrlKey);
+    const off = () => reveal(false);
+    window.addEventListener('keydown', key);
+    window.addEventListener('keyup', key);
+    window.addEventListener('blur', off);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('keyup', key);
+      window.removeEventListener('blur', off);
+    };
+  }, []);
   // Open at the fragment's section, and follow it when the fragment changes.
   useEffect(() => {
     let follow: (() => void) | undefined;
     const open = () => {
+      refreshLinks();
       const index = fragmentSection();
       if (index === undefined) return;
-      go(index, { focus: false, updateUrl: false, instant: true });
-      // Diagrams and code above the section take their height as they mount: keep the section in place until the
-      // page stops growing, the reader scrolls, or anything else moves the page from where this put it.
+      // A symbol's line: its section's code shows it, marked, instead of the section's top.
+      const line = fragmentLine(parseReaderFragment(window.location.hash));
+      const locate = line && showLine(index, line, true);
+      if (!locate) go(index, { focus: false, updateUrl: false, instant: true });
+      // Diagrams and code above the section, or the line, take their height as they mount: keep the place in view
+      // until the page stops growing, the reader scrolls, or anything else moves the page from where this put it.
       follow?.();
       const page = main.current;
       if (!page) return;
       const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
       let held: number | undefined;
       const place = () => {
-        sectionElement(index)?.scrollIntoView({ block: 'start' });
+        if (locate) locate()?.scrollIntoView({ block: 'center' });
+        else sectionElement(index)?.scrollIntoView({ block: 'start' });
         held = scroller.scrollTop;
       };
       const observer = new ResizeObserver(() => (held === undefined || holdsPlace(held, scroller.scrollTop) ? place() : stop()));
@@ -250,13 +364,15 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       follow = stop;
     };
     open();
+    refreshLinks();
     // Keys scroll the document from the start, as they would scroll a page: it takes focus when nothing else has it.
     if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
-    window.addEventListener('hashchange', open);
+    // A new fragment, typed or from Back and Forward between symbol jumps (pushState), comes as popstate.
+    window.addEventListener('popstate', open);
     return () => {
       follow?.();
-      window.removeEventListener('hashchange', open);
+      window.removeEventListener('popstate', open);
     };
   }, [go]);
   // J and K: next and previous section.
@@ -344,6 +460,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   );
   return (
     <DiagramSourceContext.Provider value={sources}>
+      <SymbolJumpContext.Provider value={jump}>
       <FileIconContext.Provider value={icons}>
       <TermContext.Provider value={termSource}>
         {palette && <style>{palette}</style>}
@@ -411,7 +528,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                       Change overview
                     </h2>
                     <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
-                    <ExplanationOpenPoints points={snapshot.openPoints} />
+                    <ExplanationOpenPoints points={snapshot.openPoints} capped />
                     {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   </div>
                   {snapshot.overview.diagrams.length > 0 && (
@@ -463,6 +580,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   index={index + 1}
                   desktop={desktop}
                   layout={layout}
+                  codeLines={codeLines.current}
                   code={meta.code}
                   styles={snapshot.codeTheme?.styles}
                   codeTheme={snapshot.codeTheme?.name}
@@ -485,6 +603,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         </div>
       </TermContext.Provider>
       </FileIconContext.Provider>
+      </SymbolJumpContext.Provider>
     </DiagramSourceContext.Provider>
   );
 }
@@ -494,6 +613,7 @@ function SnapshotSectionView({
   index,
   desktop,
   layout,
+  codeLines,
   code,
   styles,
   codeTheme,
@@ -507,6 +627,7 @@ function SnapshotSectionView({
   index: number;
   desktop: boolean;
   layout: ColumnLayout;
+  codeLines: Map<number, CodeLineShow>;
   code: ExplanationSnapshot['meta']['code'];
   styles?: string[];
   codeTheme?: string;
@@ -519,13 +640,18 @@ function SnapshotSectionView({
   const titleId = useId();
   // A linked diagram node or walkthrough step lands on its line in this section's code.
   const findLine = useCallback(
-    (link: { filePath: string; startLine: number }) => {
+    (link: CodeLine) => {
       const files = [...(codeRef.current?.querySelectorAll<HTMLElement>('[data-snapshot-file]') ?? [])].filter(
         (file) => file.dataset.snapshotFile === link.filePath
       );
+      // A new-side line is any row but a removed one; an old-side line, a removed row or an unchanged row's old number.
+      const selector =
+        link.side === 'before'
+          ? `[data-line="${link.startLine}"][data-line-type=change-deletion], [data-alt-line="${link.startLine}"][data-line-type=context]`
+          : `[data-line="${link.startLine}"]:not([data-line-type=change-deletion])`;
       for (const file of files)
         for (const host of file.querySelectorAll<HTMLElement>('[data-snapshot-hunk]')) {
-          const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-line="${link.startLine}"]:not([data-line-type=change-deletion])`);
+          const row = host.shadowRoot?.querySelector<HTMLElement>(selector);
           if (row) return row;
         }
       return undefined;
@@ -540,7 +666,7 @@ function SnapshotSectionView({
     [section.files]
   );
   const showCode = useCallback(
-    (link: { filePath: string; startLine: number }) => {
+    (link: CodeLine) => {
       setOpen(true);
       requestAnimationFrame(() => {
         const row = findLine(link);
@@ -551,6 +677,29 @@ function SnapshotSectionView({
     },
     [findLine]
   );
+  // A symbol link's line: shown and marked when this section's code has it.
+  const hasLine = useCallback(
+    (line: CodeLine) => line.startLine > 0 && section.files.some((file) => file.path === line.filePath),
+    [section.files]
+  );
+  useEffect(() => {
+    codeLines.set(index, (line, instant) => {
+      if (!hasLine(line)) return undefined;
+      setOpen(true);
+      const locate = () => findLine(line) ?? codeRef.current?.querySelector<HTMLElement>(`[data-snapshot-file="${CSS.escape(line.filePath)}"]`) ?? undefined;
+      requestAnimationFrame(() => {
+        const row = findLine(line);
+        const target = locate();
+        if (!target) return;
+        target.scrollIntoView({ block: 'center', behavior: instant ? 'auto' : 'smooth' });
+        if (row) markHere([row]);
+      });
+      return locate;
+    });
+    return () => {
+      codeLines.delete(index);
+    };
+  }, [codeLines, index, hasLine, findLine]);
   const canShow = code === 'diffs' ? covers : undefined;
   // An ```excerpt fence in the prose names one of the section's pre-highlighted excerpts; any other draws nothing, as
   // the tab draws nothing for an excerpt it cannot find.
@@ -613,7 +762,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
-        <ExplanationOpenPoints points={openPoints} />
+        <ExplanationOpenPoints points={openPoints} capped />
         {note && <p className="explanation-verification">{note}</p>}
         {section.checks.length > 0 && (
           <div className="editorial-callout snapshot-checks">
@@ -669,8 +818,8 @@ function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; sty
           const skipped = i > 0 ? hunk.newStart - (previous.newStart + previous.newLines) : file.status === 'added' ? 0 : hunk.newStart - 1;
           return (
             <div key={i} className="diff-hunk snapshot-hunk">
-              <HunkHeader hunk={hunk} hidden={skipped} />
-              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} />
+              <HunkHeader hunk={hunk} hidden={skipped} file={file.path} />
+              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} symbols={hunk.symbols} />
             </div>
           );
         })}
@@ -694,12 +843,17 @@ function hunkRows(hunk: SnapshotHunk): DiffRow[] | undefined {
  * The bar above a hunk, as the tab's gap bar heads one (components/ChangesDiff.tsx `GapBar`): the unchanged lines it
  * leaves out, then the hunk's counts and lines. The file has no more lines here, so nothing reveals.
  */
-function HunkHeader({ hunk, hidden }: { hunk: SnapshotHunk; hidden: number }) {
+function HunkHeader({ hunk, hidden, file }: { hunk: SnapshotHunk; hidden: number; file: string }) {
   const rows = hunkRows(hunk);
+  const scope = hunk.scope && hunkScope(hunk.scope);
+  const name = file.split('/').pop() ?? file;
   const label = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : 'Hunk';
   return (
     <div className="diff-gap" role="group" aria-label={label} data-hunk-header="" data-snapshot-gap={hidden || undefined}>
       <HeaderRow
+        location={
+          scope ? <HunkScopeLabel scope={scope} file={name} /> : hunk.scope && 'topLevel' in hunk.scope ? <TopLevelLabel file={name} /> : undefined
+        }
         controls={hidden > 0 ? <span className="diff-gap-count">{label}</span> : undefined}
         range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
         counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
@@ -787,7 +941,7 @@ function SnapshotExcerptView({ excerpt, styles, codeTheme }: { excerpt: Snapshot
           return (
             <div key={i} className="snapshot-hunk">
               {skipped > 0 && <GapBar lines={skipped} />}
-              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} />
+              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} symbols={hunk.symbols} />
             </div>
           );
         })}
@@ -829,14 +983,107 @@ function useStyleSheets(styles: string[] | undefined): CSSStyleSheet[] {
 }
 
 /** A hunk's sanitized HTML in its own shadow root: Pierre's markup with Pierre's styles, as the tab draws it. */
-function SnapshotHunkView({ html, sheets, width }: { html: string; sheets: CSSStyleSheet[]; width: string }) {
+function SnapshotHunkView({ html, sheets, width, symbols }: { html: string; sheets: CSSStyleSheet[]; width: string; symbols?: SnapshotSymbol[] }) {
   const host = useRef<HTMLDivElement>(null);
+  const jump = useContext(SymbolJumpContext);
   useLayoutEffect(() => {
     const element = host.current;
     if (!element) return;
     const root = element.shadowRoot ?? element.attachShadow({ mode: 'open' });
-    root.adoptedStyleSheets = sheets;
+    root.adoptedStyleSheets = symbols?.length ? [...sheets, symbolSheet()] : sheets;
     root.innerHTML = snapshotSanitizer().diff(html);
-  }, [html, sheets]);
+    if (!symbols?.length) return;
+    markSymbols(root, symbols);
+    // ⌘ or Ctrl and a click follows a name, as in the tab (components/DiffSymbolLinks.tsx); a tap on a touch screen too.
+    let touch = false;
+    const pointer = (event: PointerEvent) => {
+      touch = event.pointerType === 'touch';
+    };
+    const click = (event: MouseEvent) => {
+      const name = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-symbol-target]') : null;
+      if (!name || !(event.metaKey || event.ctrlKey || touch)) return;
+      event.preventDefault();
+      jump(name.dataset.symbolTarget ?? '');
+    };
+    root.addEventListener('pointerdown', pointer as EventListener);
+    root.addEventListener('click', click as EventListener);
+    return () => {
+      root.removeEventListener('pointerdown', pointer as EventListener);
+      root.removeEventListener('click', click as EventListener);
+    };
+  }, [html, sheets, symbols, jump]);
   return <div ref={host} data-snapshot-hunk="" style={{ ...DIFF_HOST_STYLE, '--diffs-min-number-column-width': width } as CSSProperties} />;
+}
+
+/** A scope as the tab's breadcrumb takes it (lib/hunk-scopes.ts `HunkScope`): the crumbs, nothing to reveal. */
+function hunkScope(scope: SnapshotScope): HunkScope | undefined {
+  if ('topLevel' in scope || !scope.crumbs.length) return undefined;
+  const definition = (crumb: (typeof scope.crumbs)[number]): SyntaxDefinition => ({
+    kind: crumb.kind as DefinitionKind,
+    name: crumb.name,
+    label: crumb.name,
+    crumb: crumb.crumb,
+    ...(crumb.keyword ? { crumbKeyword: crumb.keyword } : {}),
+    start: 0,
+    end: 0,
+    signatureEnd: 0,
+  });
+  const chain = scope.crumbs.map((crumb) => ({ definition: definition(crumb), ...(scope.provisional ? { provisional: true } : {}) }));
+  return { definition: chain[chain.length - 1].definition, side: 'after', chain, ...(scope.provisional ? { provisional: true } : {}) };
+}
+
+/**
+ * The tab's symbol link marks in a diff (components/ChangesDiff.tsx `SYMBOL_LINK_CSS`): ⌘ or Ctrl held underlines every
+ * name that goes somewhere, dotted, and the one under the pointer solid.
+ */
+const SYMBOL_CSS = `[data-symbol-target] { border-radius: 2px; }
+:host([data-symbol-reveal]) [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; cursor: pointer; }
+:host([data-symbol-reveal]) [data-symbol-target]:hover { text-decoration: underline solid 1px var(--ring, currentColor); }
+@media (pointer: coarse) { [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 3px; } }`;
+let symbolSheetCache: CSSStyleSheet | undefined;
+function symbolSheet(): CSSStyleSheet {
+  if (!symbolSheetCache) {
+    symbolSheetCache = new CSSStyleSheet();
+    symbolSheetCache.replaceSync(SYMBOL_CSS);
+  }
+  return symbolSheetCache;
+}
+
+/** Wraps each linked name in its row's text in a span that carries its target; a name whose row is not there is left. */
+function markSymbols(root: ShadowRoot, symbols: readonly SnapshotSymbol[]) {
+  for (const symbol of symbols) {
+    const row = root.querySelector<HTMLElement>(
+      symbol.side === 'before'
+        ? `[data-line="${symbol.line}"][data-line-type=change-deletion]`
+        : `[data-line="${symbol.line}"]:not([data-line-type=change-deletion])`
+    );
+    if (!row) continue;
+    const range = textRange(row, symbol.start, symbol.end);
+    if (!range) continue;
+    const span = document.createElement('span');
+    span.dataset.symbolTarget = symbol.target;
+    span.appendChild(range.extractContents());
+    range.insertNode(span);
+  }
+}
+
+/** The DOM range of columns `start` to `end` of an element's text. */
+function textRange(element: HTMLElement, start: number, end: number): Range | undefined {
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let offset = 0;
+  let started = false;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = node.textContent?.length ?? 0;
+    if (!started && start < offset + length) {
+      range.setStart(node, start - offset);
+      started = true;
+    }
+    if (started && end <= offset + length) {
+      range.setEnd(node, end - offset);
+      return range;
+    }
+    offset += length;
+  }
+  return undefined;
 }

@@ -89,6 +89,38 @@ export interface SnapshotD2 {
   frames: { light: SnapshotD2Frame[]; dark: SnapshotD2Frame[] };
 }
 
+/** One crumb of a hunk's breadcrumb (lib/syntax-scope.ts `SyntaxDefinition`): what the tab's header shows of it. */
+export interface SnapshotCrumb {
+  kind: string;
+  name: string;
+  crumb: string;
+  /** The kind word that starts `crumb`, tinted as a keyword. */
+  keyword?: string;
+}
+
+/**
+ * Where a hunk is (lib/hunk-scopes.ts): the definitions around it, outermost first, from the file's tree-sitter
+ * definitions or, `provisional`, from the patch's hunk header; or outside every definition of a parsed file.
+ */
+export type SnapshotScope = { provisional?: boolean; crumbs: SnapshotCrumb[] } | { topLevel: true };
+
+/**
+ * A name in a hunk's row that ⌘-click follows (lib/diff-symbol-jump.ts): the row by its line on its side, the name's
+ * columns in the row's text, and where it goes, an in-page line (`#s=2&line=R12&path=…`) or its lines on GitHub.
+ */
+export interface SnapshotSymbol {
+  line: number;
+  side: 'after' | 'before';
+  start: number;
+  end: number;
+  target: string;
+}
+
+/** An in-page symbol target: a line of a section's code. */
+export const SNAPSHOT_LINE = /^#s=(\d{1,3})&line=[RL]\d{1,7}&path=[^&#\s]{1,2000}$/;
+/** A symbol's lines on GitHub: a blob at a commit, in one of the export's repositories. */
+export const GITHUB_BLOB = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/[0-9a-f]{7,64}\/[^?#\s]+#L\d+(?:-L\d+)?$/;
+
 /** One hunk as the section shows it: its first lines and counts, and Pierre's pre-highlighted HTML. */
 export interface SnapshotHunk {
   oldStart: number;
@@ -98,6 +130,10 @@ export interface SnapshotHunk {
   /** Its added and deleted lines, for its header's counts and lines (lib/diff-gaps.ts `hunkCounts`, `hunkRange`). */
   added?: number;
   deleted?: number;
+  /** Its breadcrumb, for its header. */
+  scope?: SnapshotScope;
+  /** Its names that ⌘-click follows. */
+  symbols?: SnapshotSymbol[];
   html: string;
 }
 
@@ -181,6 +217,9 @@ export const SNAPSHOT_LIMITS = {
   sections: 200,
   filesPerSection: 200,
   hunksPerFile: 400,
+  /** Names a hunk links (lib/explanation-snapshot-symbols.ts keeps 400), and crumbs a breadcrumb keeps (12). */
+  symbolsPerHunk: 400,
+  crumbs: 12,
   /** A section's excerpts (lib/explanation-excerpts.ts keeps 2 for the narrative and its details). */
   excerptsPerSection: 8,
   /** A place's diagrams (lib/explanation-diagrams.ts keeps 4); a single section also shows the overview's: 4 + 4. */
@@ -396,7 +435,68 @@ function validateD2(v: unknown, code: SnapshotCode): SnapshotD2 {
   };
 }
 
-function validateHunk(v: unknown): SnapshotHunk {
+/** What a symbol target may name: the export's sections, and its repositories on GitHub. */
+export interface LinkScope {
+  sections: number;
+  repos: readonly string[];
+}
+
+const KINDS = new Set(['function', 'method', 'property', 'class', 'interface', 'struct', 'enum', 'impl', 'trait', 'module', 'type', 'macro', 'test', 'key']);
+function validateScope(v: unknown): SnapshotScope {
+  const scope = object(v, 'hunk scope');
+  if (scope.topLevel === true) return { topLevel: true };
+  const crumbs = list(scope.crumbs, 'hunk crumbs', SNAPSHOT_LIMITS.crumbs).map((c) => {
+    const crumb = object(c, 'hunk crumb');
+    const kind = string(crumb.kind, 'crumb kind', 20);
+    if (!KINDS.has(kind)) fail('crumb kind is unknown');
+    return defined({
+      kind,
+      name: string(crumb.name, 'crumb name', CRUMB_TEXT_MAX),
+      crumb: string(crumb.crumb, 'crumb', CRUMB_TEXT_MAX),
+      keyword: optionalString(crumb.keyword, 'crumb keyword', CRUMB_KEYWORD_MAX),
+    });
+  });
+  if (!crumbs.length) fail('hunk scope has no crumbs');
+  return defined({ provisional: scope.provisional === true ? true : undefined, crumbs });
+}
+
+/** Whether a symbol's target is a line of one of the export's sections, or a GitHub blob in one of its repositories. */
+export function isSnapshotTarget(target: string, links: LinkScope): boolean {
+  if (target.length > SYMBOL_TARGET_MAX) return false;
+  const line = SNAPSHOT_LINE.exec(target);
+  if (line) return Number(line[1]) >= 1 && Number(line[1]) <= links.sections;
+  const blob = GITHUB_BLOB.exec(target);
+  return !!blob && links.repos.includes(blob[1]);
+}
+/** The longest target, and the farthest column, a symbol may have: the builder keeps to them too. */
+export const SYMBOL_TARGET_MAX = 2400;
+export const SYMBOL_COLUMN_MAX = 10_000;
+/** What a crumb's text may hold. */
+export const CRUMB_TEXT_MAX = 300;
+export const CRUMB_KEYWORD_MAX = 40;
+/**
+ * The longest open point a snapshot holds: the tab's length, each character possibly a hidden-character marker (at
+ * most 10 long, `[U+10FFFF]`), and room for symbol link targets.
+ */
+export const OPEN_POINT_MAX = MAX_OPEN_POINT_LENGTH * 10 + 4000;
+
+function symbolTarget(v: unknown, links: LinkScope): string {
+  const target = string(v, 'symbol target', SYMBOL_TARGET_MAX);
+  if (!isSnapshotTarget(target, links)) fail('symbol target is not in this export');
+  return target;
+}
+
+function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
+  const symbol = object(v, 'symbol');
+  const side = symbol.side === 'after' || symbol.side === 'before' ? symbol.side : fail('symbol side is unknown');
+  const line = count(symbol.line, 'symbol line');
+  const start = count(symbol.start, 'symbol start');
+  const end = count(symbol.end, 'symbol end');
+  if (line < 1 || end <= start || end > SYMBOL_COLUMN_MAX) fail('symbol columns are out of range');
+  return { line, side, start, end, target: symbolTarget(symbol.target, links) };
+}
+
+function validateHunk(v: unknown, links: LinkScope): SnapshotHunk {
   const hunk = object(v, 'hunk');
   const oldLines = count(hunk.oldLines, 'hunk length');
   const newLines = count(hunk.newLines, 'hunk length');
@@ -413,6 +513,9 @@ function validateHunk(v: unknown): SnapshotHunk {
     newLines,
     added,
     deleted,
+    scope: hunk.scope === undefined ? undefined : validateScope(hunk.scope),
+    symbols:
+      hunk.symbols === undefined ? undefined : list(hunk.symbols, 'hunk symbols', SNAPSHOT_LIMITS.symbolsPerHunk).map((s) => validateSymbol(s, links)),
     html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
   });
 }
@@ -444,7 +547,7 @@ const diffHtml = (v: unknown, what: string) => {
   return html;
 };
 
-function validateExcerpt(v: unknown): SnapshotExcerpt {
+function validateExcerpt(v: unknown, links: LinkScope): SnapshotExcerpt {
   const excerpt = object(v, 'excerpt');
   const id = string(excerpt.id, 'excerpt id', 20);
   if (!SNAPSHOT_EXCERPT_ID.test(id)) fail('excerpt id is malformed');
@@ -453,7 +556,7 @@ function validateExcerpt(v: unknown): SnapshotExcerpt {
   const end = count(excerpt.end, 'excerpt end');
   if (start < 1 || end < start) fail('excerpt lines are out of order');
   const hunks = list(excerpt.hunks, 'excerpt hunks', 20).map((h) => {
-    const hunk = validateHunk(h);
+    const hunk = validateHunk(h, links);
     return { ...hunk, html: diffHtml(hunk.html, 'excerpt') };
   });
   if (!hunks.length) fail('excerpt has no code');
@@ -481,7 +584,7 @@ function validateIcon(v: unknown): { name: string; dark: string } {
 }
 
 const STATUSES = ['added', 'deleted', 'modified', 'renamed'] as const;
-function validateFile(v: unknown): SnapshotFile {
+function validateFile(v: unknown, links: LinkScope): SnapshotFile {
   const file = object(v, 'file');
   const status = file.status === undefined ? undefined : (STATUSES as readonly unknown[]).includes(file.status) ? (file.status as SnapshotFile['status']) : fail('file status is unknown');
   return defined({
@@ -491,15 +594,16 @@ function validateFile(v: unknown): SnapshotFile {
     additions: count(file.additions, 'file additions'),
     deletions: count(file.deletions, 'file deletions'),
     icon: file.icon === undefined ? undefined : validateIcon(file.icon),
-    hunks: list(file.hunks, 'file hunks', SNAPSHOT_LIMITS.hunksPerFile).map(validateHunk),
+    hunks: list(file.hunks, 'file hunks', SNAPSHOT_LIMITS.hunksPerFile).map((h) => validateHunk(h, links)),
   });
 }
 
-function validateSection(v: unknown, code: SnapshotCode, sections: number, diagramLimit: number): SnapshotSection {
+function validateSection(v: unknown, code: SnapshotCode, sections: number, diagramLimit: number, repos: readonly string[]): SnapshotSection {
   const section = object(v, 'section');
-  const files = list(section.files ?? [], 'section files', SNAPSHOT_LIMITS.filesPerSection).map(validateFile);
+  const links: LinkScope = { sections, repos };
+  const files = list(section.files ?? [], 'section files', SNAPSHOT_LIMITS.filesPerSection).map((f) => validateFile(f, links));
   if (code === 'none' && files.length) fail('a snapshot without code has section files');
-  const excerpts = section.excerpts === undefined ? undefined : list(section.excerpts, 'section excerpts', SNAPSHOT_LIMITS.excerptsPerSection).map(validateExcerpt);
+  const excerpts = section.excerpts === undefined ? undefined : list(section.excerpts, 'section excerpts', SNAPSHOT_LIMITS.excerptsPerSection).map((e) => validateExcerpt(e, links));
   if (code === 'none' && excerpts?.length) fail('a snapshot without code has excerpts');
   if (excerpts && new Set(excerpts.map((e) => e.id)).size !== excerpts.length) fail('excerpt ids repeat');
   const shownIn =
@@ -582,7 +686,8 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
     // One section without an overview shows the overview's diagrams with its own (lib/explanation-snapshot-build.ts).
     const merged = root.overview === undefined && sectionsRaw.length === 1;
     const diagramLimit = merged ? SNAPSHOT_LIMITS.diagramsMerged : SNAPSHOT_LIMITS.diagramsPerPlace;
-    const sections = sectionsRaw.map((s) => validateSection(s, meta.code, sectionsRaw.length, diagramLimit));
+    const repos = [...new Set([meta.repo, ...meta.prs.map((pr) => pr.repo)])];
+    const sections = sectionsRaw.map((s) => validateSection(s, meta.code, sectionsRaw.length, diagramLimit, repos));
     if (!sections.length) fail('the snapshot has no sections');
     if (new Set(sections.map((s) => s.id)).size !== sections.length) fail('section ids repeat');
     const overview =
@@ -625,7 +730,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       openPoints:
         root.openPoints === undefined
           ? undefined
-          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', MAX_OPEN_POINT_LENGTH)),
+          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
@@ -642,7 +747,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
  * in the code), stylesheets, links, colours and identifiers it looks things up by.
  */
 const NOT_TEXT = new Set([
-  ...['html', 'svg', 'light', 'dark', 'styles', 'url', 'palette', 'icon', 'headSha', 'baseSha', 'format'],
+  ...['html', 'svg', 'light', 'dark', 'styles', 'url', 'palette', 'icon', 'headSha', 'baseSha', 'format', 'target'],
   // Ids and the references to them, which must match exactly: D2 entities and notes, diagram links, walkthrough steps,
   // mechanism and map nodes and edges.
   ...['id', 'sectionId', 'src', 'dst', 'subject', 'node', 'focus', 'layoutId', 'board', 'from', 'to', 'edge'],

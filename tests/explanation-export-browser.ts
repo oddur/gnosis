@@ -147,6 +147,60 @@ void app.whenReady().then(async () => {
     );
     await capture('excerpt');
 
+    // Each hunk's breadcrumb, as the tab's header shows it once the file is parsed (lib/hunk-scopes.ts).
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-file [data-hunk-header] .diff-gap-crumb')].map(c=>c.textContent)`),
+      ['function dispatch', 'function drain']
+    );
+
+    // ⌘-click on a name in a hunk lands on its definition's line in this page, marked as a diagram's link marks it.
+    const testHunk = "document.querySelector('[data-snapshot-section=\"3\"] .snapshot-file [data-snapshot-hunk]')";
+    await wait(`!!${testHunk}?.shadowRoot?.querySelector('[data-symbol-target]')`, 'the test file links its names');
+    assert.deepEqual(
+      await js(`[...${testHunk}.shadowRoot.querySelectorAll('[data-symbol-target]')].map(n=>[n.textContent,n.dataset.symbolTarget])`),
+      [
+        ['dispatch', '#s=1&line=R1&path=src%2Fcommand-queue.ts'],
+        ['drain', '#s=1&line=R45&path=src%2Fcommand-queue.ts'],
+      ]
+    );
+    // Held, ⌘ underlines them.
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Meta',metaKey:true}))");
+    assert.equal(await js(`getComputedStyle(${testHunk}.shadowRoot.querySelector('[data-symbol-target]')).textDecorationLine`), 'underline');
+    await js("window.dispatchEvent(new KeyboardEvent('keyup',{key:'Meta'}))");
+    await js(`${testHunk}.shadowRoot.querySelectorAll('[data-symbol-target]')[1].dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,metaKey:true}))`);
+    const landed = (line: number) =>
+      `[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-aside [data-snapshot-hunk]')].some(h=>h.shadowRoot.querySelector('[data-line="${line}"][data-here]'))`;
+    await wait(`${landed(45)}&&document.documentElement.dataset.readerSection==='1'&&location.hash.startsWith('#s=1&line=R45')`, '⌘-click lands on drain');
+    // A plain click does not follow it.
+    assert.equal(await js(`${testHunk}.shadowRoot.querySelector('[data-symbol-target]').closest('a')`), null);
+
+    // A name in the prose: the section that shows it, else its lines on GitHub at the PR's head.
+    assert.match(
+      await js<string>("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"https://github.com/\"]').href"),
+      /^https:\/\/github\.com\/klang\/engine\/blob\/4f2c9e1a7b3d5f60\/src\/bounded-queue\.ts#L11$/
+    );
+    // A jump keeps the fragment's other keys (a shared link's `key=`), and Back returns to where the reader was.
+    await js("history.replaceState(null, '', '#key=abc&s=2')");
+    await js("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"#s=1\"]').click()");
+    await wait(`${landed(1)}&&location.hash==='#key=abc&s=1&line=R1&path=src%2Fcommand-queue.ts'`, 'the prose link lands on dispatch');
+    await js('history.back()');
+    // Back: the section the reader was at, keys kept (the late-section case is below).
+    await wait("/^#key=abc&s=\\d$/.test(location.hash)&&location.hash.endsWith('s='+document.documentElement.dataset.readerSection)", 'Back returns, the key kept');
+    await js("history.replaceState(null, '', location.pathname + location.search)");
+    await capture('symbols');
+
+    // Back returns to where the reader was: a late section, reached by scrolling, with no fragment.
+    await open(fileUrl);
+    await js("(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=document.querySelector('[data-snapshot-section=\"3\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()");
+    await wait("document.querySelector('.snapshot-position').textContent==='Section 3 of 3'", 'scrolled to section 3');
+    await js(`${testHunk}.shadowRoot.querySelectorAll('[data-symbol-target]')[0].dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,metaKey:true}))`);
+    await wait(`${landed(1)}&&document.documentElement.dataset.readerSection==='1'`, 'the jump lands');
+    await js('history.back()');
+    await wait(
+      "location.hash==='#s=3'&&document.documentElement.dataset.readerSection==='3'&&Math.abs(document.querySelector('[data-snapshot-section=\"3\"]').getBoundingClientRect().top-document.querySelector('.snapshot-document').getBoundingClientRect().top)<40",
+      'Back returns to section 3'
+    );
+
     // J and K move between sections and write the section into the fragment.
     const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
     // The reader scrolls back to the top on their own (a wheel): the page's position takes over from any earlier jump.
@@ -170,6 +224,17 @@ void app.whenReady().then(async () => {
     );
     await key('k');
     await wait("location.hash==='#key=abc&s=2'", 'the key stays in the fragment');
+    // A link to a line opens on it, marked, and stays on it while the page above it mounts.
+    await open(`${fileUrl}#key=abc&s=1&line=R45&path=src%2Fcommand-queue.ts`);
+    // In-page links carry the page's keys, so a new tab opened from one works.
+    assert.equal(
+      await js("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[data-target]').getAttribute('href')"),
+      '#key=abc&s=1&line=R1&path=src%2Fcommand-queue.ts'
+    );
+    await wait(
+      `${landed(45)}&&(()=>{const r=[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-aside [data-snapshot-hunk]')].map(h=>h.shadowRoot.querySelector('[data-line="45"][data-here]')).find(Boolean).getBoundingClientRect();return r.top>0&&r.bottom<innerHeight})()`,
+      'a line link opens on its line'
+    );
     // The illustration plays in its sandboxed frame.
     await wait("!!document.querySelector('[data-snapshot-section=\"3\"] iframe[sandbox=\"allow-scripts\"]')", 'the illustration has its frame');
 

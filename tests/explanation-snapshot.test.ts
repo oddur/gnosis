@@ -32,16 +32,22 @@ import { explanationExportHtml, inlineScripts, readerTemplate, scriptJson, SNAPS
 import { SVG_ILLUSTRATION_SCRIPT } from '../lib/svg-illustration-document';
 import { createSnapshotSanitizer } from '../lib/snapshot-sanitize';
 import { showHiddenCharacters } from '../lib/visible-characters';
-import { capOpenPoint, MAX_OPEN_POINT_LENGTH } from '../lib/open-points';
+import { capOpenPoint, MAX_OPEN_POINT_LENGTH, shownOpenPoints } from '../lib/open-points';
 import { groupSlideHunks } from '../lib/slide-file-groups';
 import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
-import { hunkCounts, hunkRange } from '../lib/diff-gaps';
+import { diffGaps, hunkCounts, hunkRange, revealedParts } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
 import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
-import { BIDI, CODE_MARKER, PRIVATE_VALUES, SCRIPT_BREAKER, exportFixtureReview } from './fixtures/explanation-export';
+import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
+import { outsideLinks, snapshotLinker, snapshotScopes } from '../lib/explanation-snapshot-symbols';
+import type { SyntaxDefinition } from '../lib/syntax-scope';
+import { explanationDiffPlace } from '../lib/symbol-link-sections';
+import { resolvableIn } from '../lib/diff-symbol-jump';
+import { provisionalScopes } from '../lib/hunk-scopes';
+import type { SymbolResolver } from '../lib/symbol-links';
 
 const NOW = new Date('2026-11-20T12:00:00Z');
 const defined = <T>(value: T | undefined | null): T => {
@@ -190,7 +196,8 @@ void test('the exported diff shows the lines the Explanation section shows (Chan
         next = hunk.newStart;
       return hunk.rows.map((row) => `${row.type}${row.type === '+' ? '' : old++}:${row.type === '-' ? '' : next++}`);
     });
-  assert.deepEqual(diffs.map((file) => lines(file.hunks)), expected.map(lines));
+  // Section 1's files: the fixture's section 3 shows a file of its own.
+  assert.deepEqual(diffs.filter((file) => file.path === 'src/command-queue.ts').map((file) => lines(file.hunks)), expected.map(lines));
   // The file's two hunks are apart: the reader shows the unchanged lines between them as a gap.
   const [first, second] = snapshot.sections[0].files[0].hunks;
   assert.ok(second.newStart > first.newStart + first.newLines, 'a gap between the hunks');
@@ -670,6 +677,204 @@ void test('printed, the reader is the whole document: nothing scrolls in a box, 
   assert.match(rule('.snapshot-reader .diff-hunk > .diff-gap[data-hunk-header]'), /box-shadow: none;/);
 });
 
+/** The fixture's snapshot with the tab's symbol links, and the queue file's tree-sitter definitions. */
+async function buildLinked(code: 'diffs' | 'none', symbols: SymbolResolver | null = exportFixtureSymbols()) {
+  const fake = excerptRenderers();
+  const renderers: SnapshotRenderers = {
+    ...fake.renderers,
+    definitions: (file) => Promise.resolve(file.path.endsWith('src/command-queue.ts') ? { after: QUEUE_DEFINITIONS } : undefined),
+  };
+  const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code, gnosisVersion: '1', now: NOW, symbols: symbols ?? undefined }, renderers);
+  return { snapshot, ...fake };
+}
+const SHOWN = '#s=1&line=R1&path=src%2Fcommand-queue.ts';
+const ON_GITHUB = 'https://github.com/klang/engine/blob/4f2c9e1a7b3d5f60/src/bounded-queue.ts#L11';
+
+void test("prose names link where the tab's symbol links go: the section that shows them, else GitHub", async () => {
+  const { snapshot } = await buildLinked('diffs');
+  const narrative = snapshot.sections[1].narrative;
+  // The tab's rule (components/SymbolLink.tsx): an inline code span links when the resolver resolves it.
+  const resolver = exportFixtureSymbols();
+  for (const name of ['dispatch', 'acquire', 'flush', SCRIPT_BREAKER]) {
+    const linked = narrative.includes(`[\`${name}\`](`);
+    assert.equal(linked, !!resolver.resolve(name), `${name} links as the tab links it`);
+  }
+  assert.ok(narrative.includes(`[\`dispatch\`](${SHOWN})`), 'shown in section 1: an in-page line');
+  assert.ok(narrative.includes(`[\`acquire\`](${ON_GITHUB})`), 'shown nowhere: its lines on GitHub at the head');
+  assert.ok(narrative.includes('`flush` is unchanged'), 'an unchanged name stays code');
+  // A code span already in a link's text is part of that link.
+  assert.equal(snapshotLinker(exportFixtureReview(), exportFixtureReview().slides, ['klang/engine'], resolver).prose('[see `dispatch`](https://x)'), '[see `dispatch`](https://x)');
+  // Code blocks are left alone.
+  assert.equal(snapshotLinker(exportFixtureReview(), exportFixtureReview().slides, ['klang/engine'], resolver).prose('```\n`dispatch`\n```'), '```\n`dispatch`\n```');
+});
+
+void test("⌘-click names in the code are the ones the tab's diff resolves, with the same targets", async () => {
+  const review = exportFixtureReview();
+  const resolver = exportFixtureSymbols();
+  const { snapshot, diffs } = await buildLinked('diffs');
+  // The tab's place for a row (src/pages/ReviewPage.tsx) and its resolver (lib/diff-symbol-jump.ts `resolvableIn`).
+  const files = [
+    { hunks: snapshot.sections[0].files[0].hunks, input: diffs[0], filePath: review.slides[0].diffHunks[0].filePath },
+    { hunks: snapshot.sections[2].files[0].hunks, input: diffs[1], filePath: review.slides[2].diffHunks[0].filePath },
+  ];
+  for (const { hunks, input, filePath } of files) {
+    const place = defined(explanationDiffPlace(review, filePath));
+    input.hunks.forEach((hunk, i) => {
+      const expected: { line: number; start: number; end: number; id: string }[] = [];
+      let oldLine = hunk.oldStart,
+        newLine = hunk.newStart;
+      for (const row of hunk.rows) {
+        const side = row.type === '-' ? 'before' : 'after';
+        const line = side === 'before' ? oldLine : newLine;
+        for (const span of resolvableIn(resolver, row.text, { ...place, side, line })) expected.push({ line, start: span.start, end: span.end, id: span.target.id });
+        if (row.type !== '+') oldLine++;
+        if (row.type !== '-') newLine++;
+      }
+      assert.deepEqual((hunks[i].symbols ?? []).map(({ line, start, end }) => ({ line, start, end })), expected.map(({ line, start, end }) => ({ line, start, end })));
+    });
+  }
+  // The test calls the changed functions: each goes to its line in section 1's code.
+  assert.deepEqual(
+    snapshot.sections[2].files[0].hunks[0].symbols?.map((symbol) => [symbol.line, symbol.target]),
+    [
+      [2, SHOWN],
+      [3, '#s=1&line=R45&path=src%2Fcommand-queue.ts'],
+    ]
+  );
+  // `queue.acquire()` goes to GitHub; `worker.run()` names nothing the PR changes.
+  assert.deepEqual(snapshot.sections[0].files[0].hunks[0].symbols?.map((symbol) => symbol.target), [ON_GITHUB]);
+  // The excerpt's lines link as the section's do.
+  assert.deepEqual(snapshot.sections[0].excerpts?.[0].hunks[0].symbols?.map((symbol) => symbol.target), [ON_GITHUB]);
+});
+
+void test("each hunk's breadcrumb is the tab's: tree-sitter's chain, top level, or the patch's header text", async () => {
+  const { snapshot } = await buildLinked('diffs');
+  assert.deepEqual(snapshot.sections[0].files[0].hunks.map((hunk) => hunk.scope), [
+    { crumbs: [{ kind: 'function', name: 'dispatch', crumb: 'function dispatch', keyword: 'function' }] },
+    { crumbs: [{ kind: 'function', name: 'drain', crumb: 'function drain', keyword: 'function' }] },
+  ]);
+  // Without definitions, the patch's hunk headers, as the tab shows them until the file is parsed.
+  const hunks = [{ oldStart: 10, newStart: 10, rows: [{ type: ' ' as const, text: 'a' }, { type: '+' as const, text: 'b' }], noEofOld: false, noEofNew: false }];
+  const patch = '@@ -10,1 +10,2 @@ export class BoundedQueue {\n a\n+b';
+  const gaps = defined(diffGaps(hunks, undefined, { partial: true }));
+  const parts = revealedParts(hunks, gaps, {});
+  const app = defined(provisionalScopes(parts, patch).get('h0'));
+  assert.deepEqual(snapshotScopes(hunks, patch), [{ provisional: true, crumbs: [{ kind: app.definition.kind, name: app.definition.name, crumb: 'export class BoundedQueue' }] }]);
+  // Parsed, a hunk outside every definition is at the top level.
+  assert.deepEqual(snapshotScopes(hunks, patch, { after: [] }), [{ topLevel: true }]);
+});
+
+void test('without code, or without the tab\'s resolver, nothing links', async () => {
+  for (const [code, symbols] of [['none', exportFixtureSymbols()], ['diffs', null]] as const) {
+    const json = JSON.stringify((await buildLinked(code, symbols)).snapshot);
+    assert.ok(!json.includes('&line=') && !json.includes('bounded-queue') && !json.includes('"symbols"'), `${code}: no links`);
+  }
+  const none = JSON.stringify((await buildLinked('none')).snapshot);
+  assert.ok(!none.includes('"crumbs"') && !none.includes('"topLevel"'), 'no breadcrumbs');
+});
+
+void test('the validator holds symbol targets to this export and its repositories', async () => {
+  const { snapshot } = await buildLinked('diffs');
+  assert.ok(validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot))).ok);
+  const symbol = (s: ExplanationSnapshot) => defined(defined(s.sections[2].files[0].hunks[0].symbols)[0]);
+  const hunk = (s: ExplanationSnapshot) => s.sections[0].files[0].hunks[0];
+  const broken: [string, (s: ExplanationSnapshot) => void][] = [
+    ['another repository', (s) => (symbol(s).target = 'https://github.com/evil/repo/blob/4f2c9e1a7b3d5f60/a.ts#L1')],
+    ['not a blob', (s) => (symbol(s).target = 'https://github.com/klang/engine/pull/121')],
+    ['another host', (s) => (symbol(s).target = 'https://example.com/klang/engine/blob/4f2c9e1a7b3d5f60/a.ts#L1')],
+    ['script', (s) => (symbol(s).target = 'javascript:alert(1)')],
+    ['section out of range', (s) => (symbol(s).target = '#s=9&line=R1&path=a.ts')],
+    ['columns', (s) => (symbol(s).end = symbol(s).start)],
+    ['line', (s) => (symbol(s).line = 0)],
+    ['side', (s) => ((symbol(s) as { side: string }).side = 'both')],
+    ['too many', (s) => (s.sections[2].files[0].hunks[0].symbols = Array.from({ length: SNAPSHOT_LIMITS.symbolsPerHunk + 1 }, () => symbol(s)))],
+    ['crumb kind', (s) => (hunk(s).scope = { crumbs: [{ kind: 'script', name: 'x', crumb: 'x' }] })],
+    ['no crumbs', (s) => (hunk(s).scope = { crumbs: [] })],
+    ['too many crumbs', (s) => (hunk(s).scope = { crumbs: Array.from({ length: SNAPSHOT_LIMITS.crumbs + 1 }, () => ({ kind: 'function', name: 'x', crumb: 'x' })) })],
+  ];
+  for (const [name, mutate] of broken) {
+    const copy = structuredClone(snapshot);
+    mutate(copy);
+    assert.equal(validateExplanationSnapshot(copy).ok, false, name);
+  }
+});
+
+void test("whatever it is given, the builder's snapshot passes the validator, and only clipped or unlinked", async () => {
+  const long = 'x'.repeat(400) + String.fromCharCode(0x202e);
+  // A file whose definitions have long, hidden-character names: the crumbs are clipped, never refused.
+  const fixture = async (mutate: (review: ReturnType<typeof exportFixtureReview>) => void, definitions?: { after: SyntaxDefinition[] }) => {
+    const review = exportFixtureReview();
+    mutate(review);
+    const fake = excerptRenderers();
+    const renderers: SnapshotRenderers = { ...fake.renderers, definitions: () => Promise.resolve(definitions ?? { after: QUEUE_DEFINITIONS }) };
+    const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers);
+    const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    assert.ok(read.ok, read.ok ? '' : read.error);
+    return snapshot;
+  };
+  await fixture(() => {});
+  const crumbs = await fixture(() => {}, { after: [{ ...QUEUE_DEFINITIONS[0], name: long, crumb: `function ${long}`, crumbKeyword: long }, QUEUE_DEFINITIONS[1]] });
+  const crumb = defined(crumbs.sections[0].files[0].hunks[0].scope && 'crumbs' in crumbs.sections[0].files[0].hunks[0].scope ? crumbs.sections[0].files[0].hunks[0].scope.crumbs[0] : undefined);
+  assert.ok(crumb.crumb.length <= 300 && crumb.crumb.endsWith('…') && (crumb.keyword ?? '').length <= 40);
+  // A name past the farthest column a symbol may have is left unlinked.
+  const far = await fixture((review) => {
+    const hunk = review.slides[2].diffHunks[0];
+    hunk.content = hunk.content.replace('+  drain();', `+  ${' '.repeat(10_000)}drain();`);
+  });
+  assert.deepEqual(far.sections[2].files[0].hunks[0].symbols?.map((symbol) => symbol.line), [2]);
+  // Open points at the tab's length with names in them: cut on the text the tab shows, then linked.
+  const point = `Does \`dispatch\` hold ${'y'.repeat(MAX_OPEN_POINT_LENGTH)}`;
+  const points = await fixture((review) => (review.openPoints = [point]));
+  const shown = defined(points.openPoints)[0];
+  assert.ok(shown.includes(`[\`dispatch\`](${SHOWN})`), 'linked');
+  assert.equal(shown.replace(`[\`dispatch\`](${SHOWN})`, '`dispatch`'), capOpenPoint(point), 'the same visible text as the tab');
+  // The reader shows it as it comes: its links made it longer than the cut, and cutting it again would lose its end.
+  assert.ok(shown.length > MAX_OPEN_POINT_LENGTH);
+  assert.deepEqual(shownOpenPoints([shown], true), [shown]);
+  assert.notDeepEqual(shownOpenPoints([shown]), [shown]);
+});
+
+void test('the file bounds the gaps only when its text is the code the hunks show; else the patch crumbs', async () => {
+  // A short after file that is not the code shown: its length is not used, and the breadcrumbs still come.
+  const fake = excerptRenderers();
+  const renderers: SnapshotRenderers = { ...fake.renderers, definitions: () => Promise.resolve({ after: QUEUE_DEFINITIONS, afterText: 'x' }) };
+  const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code: 'diffs', gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers);
+  assert.ok(validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot))).ok);
+  assert.deepEqual(snapshot.sections[0].files[0].hunks.map((hunk) => hunk.scope && 'crumbs' in hunk.scope && hunk.scope.crumbs[0].name), ['dispatch', 'drain']);
+  // A length the hunks run past gives no gaps: the patch's hunk headers, as before the file is parsed.
+  const hunks = [{ oldStart: 10, newStart: 10, rows: [{ type: ' ' as const, text: 'a' }, { type: '+' as const, text: 'b' }], noEofOld: false, noEofNew: false }];
+  const patch = '@@ -10,1 +10,2 @@ export class BoundedQueue {\n a\n+b';
+  assert.equal(diffGaps(hunks, 3, { partial: true }), undefined);
+  assert.deepEqual(snapshotScopes(hunks, patch, { after: QUEUE_DEFINITIONS, afterLines: 3 }), snapshotScopes(hunks, patch));
+  assert.ok(snapshotScopes(hunks, patch)[0] && 'crumbs' in (snapshotScopes(hunks, patch)[0] ?? {}));
+});
+
+void test('a delete-only hunk takes its breadcrumb from the old side, as the tab does', () => {
+  const hunks = [{ oldStart: 20, newStart: 20, rows: [{ type: ' ' as const, text: 'a' }, { type: '-' as const, text: 'b' }, { type: ' ' as const, text: 'c' }], noEofOld: false, noEofNew: false }];
+  const old = { ...QUEUE_DEFINITIONS[0], name: 'removed', crumb: 'function removed', start: 15, end: 30, signatureEnd: 15 };
+  // The file's length (the after side's lines) places the old definition's end past the hunk, as the tab's gaps do.
+  assert.deepEqual(snapshotScopes(hunks, undefined, { after: [], before: [old], afterLines: 40 }), [
+    { crumbs: [{ kind: 'function', name: 'removed', crumb: 'function removed', keyword: 'function' }] },
+  ]);
+});
+
+void test('prose links skip Markdown links, brackets and parentheses balanced', () => {
+  assert.deepEqual(outsideLinks('a [see [`x`] there](https://x/(y)) `z` [b] c'), [
+    { text: 'a ', link: false },
+    { text: '[see [`x`] there](https://x/(y))', link: true },
+    { text: ' `z` [b] c', link: false },
+  ]);
+  // A code span holds no link, whatever brackets it shows.
+  assert.deepEqual(outsideLinks('`[a](b)` and `]` [c](d)'), [
+    { text: '`[a](b)` and `]` ', link: false },
+    { text: '[c](d)', link: true },
+  ]);
+  const review = exportFixtureReview();
+  const linker = snapshotLinker(review, review.slides, ['klang/engine'], exportFixtureSymbols());
+  assert.equal(linker.prose('[`]`](x) `dispatch`'), `[\`]\`](x) [\`dispatch\`](${SHOWN})`);
+  assert.equal(linker.prose('[a [`dispatch`] b](https://x/(y)) and `dispatch`'), `[a [\`dispatch\`] b](https://x/(y)) and [\`dispatch\`](${SHOWN})`);
+});
+
 void test('every string the reader shows has hidden characters as markers after validation', async () => {
   const { snapshot } = await build('diffs');
   const hidden = String.fromCharCode(0x202e);
@@ -880,10 +1085,10 @@ void test('open points in an export: transformed, then cut like the tab, and clo
   const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fake.renderers);
   const points = snapshot.openPoints ?? [];
   assert.equal(points.length, 2);
-  // The hidden character shows as a marker first; then the point is cut to the shared length with an ellipsis.
-  assert.equal(points[0].length, MAX_OPEN_POINT_LENGTH);
+  // Cut first, as the tab cuts the text it shows; then the hidden character shows as a marker.
   assert.ok(points[0].endsWith('…') && !points[0].includes('\u202e'));
-  assert.equal(points[0], capOpenPoint(showHiddenCharacters(long)));
+  assert.equal(points[0], showHiddenCharacters(capOpenPoint(long)));
+  assert.equal(points[0].length, MAX_OPEN_POINT_LENGTH + '[U+202E]'.length - 1);
   assert.ok(validateExplanationSnapshot(snapshot).ok);
   // A citation without a link is a code span, so `_` cannot become emphasis; one without a citation has no label.
   assert.equal(snapshot.sections[1].narrative, 'The description says it is faster. Shared `a_b_.ts:1`.');

@@ -2,6 +2,9 @@ import type { ReviewGuide } from '../../lib/types';
 import { groupSubjects, memberPrefix, snapshot, type ReviewMember } from '../../lib/workbench';
 import { review as example, slide } from './explainer';
 import { withDiagramFixtures } from './explanation-diagrams';
+import { createSymbolResolver, type SymbolResolver } from '../../lib/symbol-links';
+import { patchDefinitions } from '../../lib/patch-symbols';
+import type { SyntaxDefinition } from '../../lib/syntax-scope';
 
 /**
  * A synthetic explanation for Export as HTML (lib/explanation-snapshot-build.ts): a stack of two PRs with an overview,
@@ -58,6 +61,7 @@ export function exportFixtureReview(): ReviewGuide {
   const subject = groupSubjects(members)[0];
   const prefix = memberPrefix(members[1]);
   const queue = `${prefix}src/command-queue.ts`;
+  const testPath = `${prefix}${TEST_FILE}`;
   const body = [
     ' export async function dispatch(command) {',
     '-  return worker.run(command);',
@@ -90,7 +94,10 @@ export function exportFixtureReview(): ReviewGuide {
     terms: { slot: { name: 'Queue slot', text: 'Permission to run one command; released when the command ends.', sectionId: 'slide-1' } },
     riskRationale: 'Review the backpressure path.',
     prDescription: `Private description ${PRIVATE_VALUES[3]} by ${PRIVATE_VALUES[5]}`,
-    changedFiles: [{ filename: queue, status: 'modified', additions: 7, deletions: 2 }],
+    changedFiles: [
+      { filename: queue, status: 'modified', additions: 7, deletions: 2 },
+      { filename: testPath, status: 'added', additions: 5, deletions: 0 },
+    ],
     totalFilesChanged: 2,
     totalLinesChanged: 40,
     projectClaudeContext: { projectInstructions: PRIVATE_VALUES[4], commands: [], agents: [], skills: [] },
@@ -123,7 +130,9 @@ export function exportFixtureReview(): ReviewGuide {
         id: 'slide-2',
         slideNumber: 2,
         title: 'Adapt batches without changing order',
-        narrative: `The scheduler adjusts batch size using the previous dispatch latency. Prose that quotes \`${SCRIPT_BREAKER}\` must not end the page.`,
+        // Names of changed symbols: `dispatch` is shown in section 1, `acquire` in no section (its lines on GitHub), and
+        // `flush` is changed nowhere (plain code).
+        narrative: `The scheduler adjusts batch size using the previous dispatch latency, calls \`dispatch\` once per command and waits in \`acquire\`; \`flush\` is unchanged. Prose that quotes \`${SCRIPT_BREAKER}\` must not end the page.`,
         diffHunks: [],
         affectedFiles: [],
         reviewFocus: 'Check that a slow dispatch only shrinks the next batch.',
@@ -135,10 +144,77 @@ export function exportFixtureReview(): ReviewGuide {
         title: 'Verify cancellation and recovery',
         slideType: 'test',
         narrative: 'Tests cover queue capacity, worker failures, and cancellation.',
-        diffHunks: [],
-        affectedFiles: [],
+        // A new test that calls the changed functions: ⌘-click on them goes to section 1's code.
+        diffHunks: [{ filePath: testPath, hunkHeader: '@@ -0,0 +1,5 @@', content: TEST_BODY, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' }],
+        affectedFiles: [testPath],
       },
     ],
   };
   return withDiagramFixtures(base, prefix);
+}
+
+const TEST_FILE = 'tests/command-queue.test.ts';
+const TEST_BODY = ['+test("drain releases every slot", async () => {', '+  await dispatch(command);', '+  drain();', '+  expect(pending()).toBe(0);', '+});'].join('\n');
+const QUEUE_PATCH = [
+  '@@ -1,3 +1,8 @@',
+  ' export async function dispatch(command) {',
+  '-  return worker.run(command);',
+  '+  const slot = await queue.acquire();',
+  '+  try {',
+  '+    return await worker.run(command);',
+  '+  } finally {',
+  '+    slot.release();',
+  '+  }',
+  ' }',
+  '@@ -40,3 +45,3 @@',
+  ' export function drain() {',
+  '-  return 0;',
+  '+  return 1;',
+  ' }',
+].join('\n');
+const BOUNDED_PATCH = ['@@ -10,3 +10,7 @@ export class BoundedQueue {', '   constructor(limit) {}', '+  async acquire() {', '+    return this.slot();', '+  }', '+', ' }'].join('\n');
+
+const definition = (name: string, start: number, end: number): SyntaxDefinition => ({
+  kind: 'function',
+  name,
+  label: `${name}()`,
+  crumb: `function ${name}`,
+  crumbKeyword: 'function',
+  start,
+  end,
+  signatureEnd: start,
+});
+/** The queue file's new side, as tree-sitter reads it: `dispatch` at 1–8, `drain` at 45–47. */
+export const QUEUE_DEFINITIONS = [definition('dispatch', 1, 8), definition('drain', 45, 47)];
+const queueText = Array.from({ length: 47 }, (_, i) =>
+  i === 0 ? 'export async function dispatch(command) {' : i === 44 ? 'export function drain() {' : i === 7 || i === 46 ? '}' : ''
+).join('\n');
+
+/**
+ * What the tab's symbol links resolve against for the fixture (lib/symbol-link-index.ts): the stack's changed files
+ * with their patches' definitions, and the outlines the diffs read. Every changed file is known (`complete`).
+ */
+export function exportFixtureSymbols(): SymbolResolver {
+  const url = members[1].url;
+  const { headSha } = members[1];
+  const files = [
+    {
+      key: 'src/command-queue.ts',
+      url,
+      path: 'src/command-queue.ts',
+      headSha,
+      definitions: patchDefinitions(QUEUE_PATCH, 'src/command-queue.ts'),
+      outline: { after: { definitions: QUEUE_DEFINITIONS, text: queueText } },
+    },
+    { key: 'src/bounded-queue.ts', url, path: 'src/bounded-queue.ts', headSha, definitions: patchDefinitions(BOUNDED_PATCH, 'src/bounded-queue.ts') },
+    {
+      key: TEST_FILE,
+      url,
+      path: TEST_FILE,
+      headSha,
+      definitions: patchDefinitions(`@@ -0,0 +1,5 @@\n${TEST_BODY}`, TEST_FILE),
+      outline: { after: { definitions: [], text: TEST_BODY.split('\n').map((line) => line.slice(1)).join('\n') } },
+    },
+  ];
+  return createSymbolResolver(files, true, files.map((file) => file.path));
 }
