@@ -1,6 +1,7 @@
 import { normalizeEffort } from './effort';
 import type { QueueViewsSnapshot } from './saved-views';
 import type { QueueFilters } from './queue-filters';
+import type { AncestryAnswer } from './stack-ancestry';
 import type { Preferences, PrMetadata, PrSearchResult, ReviewGuide, ReviewHistoryEntry, Slide } from './types';
 
 export interface ReviewMember extends PrMetadata {
@@ -204,7 +205,8 @@ export function snapshot(subject: ReviewSubject): ReviewSnapshot {
 export function groupSubjects(
   members: ReviewMember[],
   overrides: GroupingOverride[] = [],
-  previous: ReviewSubject[] = []
+  previous: ReviewSubject[] = [],
+  ancestry?: Readonly<Record<string, AncestryAnswer>>
 ): ReviewSubject[] {
   const byUrl = new Map(members.map((m) => [m.url, m]));
   const edges: StackEdge[] = [];
@@ -224,15 +226,18 @@ export function groupSubjects(
     if (candidates.length === 1) edges.push({ parent: candidates[0].url, child: child.url, evidence: 'branch' });
     else if (candidates.length > 1) warn(child.url, 'Multiple possible parents. Confirm the stack relationship.');
   }
-  // Retain observed lineage when GitHub retargets a child after its parent merges.
+  // Retain observed lineage when GitHub retargets a child after its parent merges, until the child's ancestry read
+  // says it no longer carries the parent's head (`lib/stack-ancestry.ts`). Unknown keeps it, for "Needs to move".
   const children = new Set(edges.map((edge) => edge.child));
+  const retained = new Set<StackEdge>();
   for (const old of previous)
     for (const edge of old.edges) {
       const parent = byUrl.get(edge.parent);
-      if (parent?.merged && byUrl.has(edge.child) && !children.has(edge.child)) {
-        edges.push(edge);
-        children.add(edge.child);
-      }
+      const child = byUrl.get(edge.child);
+      if (!parent?.merged || !child || children.has(edge.child) || leftParent(child, parent, ancestry?.[edge.child])) continue;
+      edges.push(edge);
+      retained.add(edge);
+      children.add(edge.child);
     }
   for (const override of overrides) {
     for (let i = edges.length - 1; i >= 0; i--) {
@@ -247,6 +252,11 @@ export function groupSubjects(
     )
       edges.push({ parent: override.parent, child: override.child, evidence: 'manual' });
   }
+  const group = <T>(map: Map<string, T[]>, key: string, value: T) => {
+    const list = map.get(key);
+    if (list) list.push(value);
+    else map.set(key, [value]);
+  };
   // Connected components over the edges, in both directions. Every edge joins two members.
   const parents = new Map<string, string>(members.map((m) => [m.url, m.url]));
   const root = (url: string): string => {
@@ -259,20 +269,40 @@ export function groupSubjects(
     }
     return top;
   };
-  for (const edge of edges) {
+  const join = (edge: StackEdge) => {
     const a = root(edge.parent), b = root(edge.child);
     if (a !== b) parents.set(b, a);
-  }
-  const group = <T>(map: Map<string, T[]>, key: string, value: T) => {
-    const list = map.get(key);
-    if (list) list.push(value);
-    else map.set(key, [value]);
   };
+  for (const edge of edges) if (!retained.has(edge)) join(edge);
+  // A merged parent never joins independent trees: when its retained children's groups and its own hold open PRs
+  // in more than one group, it joins none of them and stands at the top of each child's group instead.
+  const open = new Set([...byUrl.values()].filter((m) => !m.merged).map((m) => root(m.url)));
+  const retainedByParent = new Map<string, StackEdge[]>();
+  for (const edge of edges) if (retained.has(edge)) group(retainedByParent, edge.parent, edge);
+  const spanning = new Map<string, StackEdge[]>();
+  for (const [parent, list] of retainedByParent) {
+    const groups = new Set([parent, ...list.map((edge) => edge.child)].map(root).filter((key) => open.has(key)));
+    if (groups.size > 1) spanning.set(parent, list);
+  }
+  for (const [parent, list] of retainedByParent) if (!spanning.has(parent)) list.forEach(join);
   // Each component's edges in edge order, and its members.
   const componentEdges = new Map<string, StackEdge[]>();
   for (const edge of edges) group(componentEdges, root(edge.child), edge);
   const componentUrls = new Map<string, string[]>();
   for (const url of byUrl.keys()) group(componentUrls, root(url), url);
+  // A spanning merged parent in each child's group; in its own only when that holds other members.
+  const extras = new Map<string, Set<string>>();
+  for (const [parent, list] of spanning)
+    for (const edge of list) {
+      const key = root(edge.child);
+      if (key === root(parent)) continue;
+      let set = extras.get(key);
+      if (!set) extras.set(key, (set = new Set()));
+      if (!set.has(parent)) {
+        set.add(parent);
+        group(componentUrls, key, parent);
+      }
+    }
   // Earlier stacks by member, in their saved order, so a group keeps its identity and name.
   const stacksByUrl = new Map<string, number[]>();
   for (const [index, subject] of previous.entries())
@@ -285,9 +315,12 @@ export function groupSubjects(
   };
   const seen = new Set<string>();
   for (const member of members) {
-    if (seen.has(member.url)) continue;
     const key = root(member.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (spanning.has(member.url) && componentUrls.get(key)?.length === 1) continue;
     const component = new Set(componentUrls.get(key) ?? [member.url]);
+    const extra = extras.get(key);
     const relevant = componentEdges.get(key) ?? [];
     // By dependency, one level at a time, each level sorted by URL.
     const ordered: ReviewMember[] = [];
@@ -313,7 +346,7 @@ export function groupSubjects(
       // A cycle: each member stands alone, in the order a walk from this member reaches it.
       for (const url of reachOrder(member.url, relevant)) {
         const m = byUrl.get(url);
-        if (!m) continue;
+        if (!m || extra?.has(url)) continue;
         add({
           id: m.url,
           kind: 'pr',
@@ -322,17 +355,19 @@ export function groupSubjects(
           edges: [],
           warnings: ['Conflicting stack dependencies. Correct the grouping before reviewing together.'],
         });
-        seen.add(url);
       }
       continue;
     }
+    // A borrowed merged parent is context: the group is named after, and keeps identity by, its own first PR.
+    const own = extra ? new Set([...component].filter((url) => !extra.has(url))) : component;
+    const start = ordered.find((m) => !extra?.has(m.url)) ?? ordered[0];
     // The earlier stack that shares the most members, the first saved on a tie, unless a group already took its id.
     let old: ReviewSubject | undefined;
     let shared = 0;
     const indexes = [...new Set([...component].flatMap((url) => stacksByUrl.get(url) ?? []))].sort((a, b) => a - b);
     for (const index of indexes) {
       const candidate = previous[index];
-      if (ids.has(candidate.id)) continue;
+      if (ids.has(candidate.id) || !keepsIdentity(candidate, own, byUrl)) continue;
       const count = candidate.members.filter((m) => component.has(m.url)).length;
       if (count > shared) {
         shared = count;
@@ -340,21 +375,38 @@ export function groupSubjects(
       }
     }
     const stack = ordered.length > 1 || !!old && old.members.filter(m => byUrl.has(m.url)).length === 1;
-    const id = stack ? (old?.id ?? `stack:${ordered[0].url}`) : ordered[0].url;
+    const id = stack ? (old?.id ?? `stack:${start.url}`) : start.url;
     // A split group cannot retain the same identity as another resulting group.
-    const uniqueId = ids.has(id) ? `stack:${ordered[0].url}` : id;
+    const uniqueId = ids.has(id) ? `stack:${start.url}` : id;
     add({
       id: uniqueId,
       kind: stack ? 'stack' : 'pr',
-      title: stack && old?.name ? old.name : ordered[0].title,
+      title: stack && old?.name ? old.name : start.title,
       ...(stack && old?.name ? { name: old.name } : {}),
       members: ordered,
       edges: relevant,
       warnings: ordered.flatMap((m) => warnings.get(m.url) ?? []),
     });
-    for (const url of component) seen.add(url);
   }
   return result;
+}
+/** The saved ancestry answer for `child`'s current head and base says it no longer carries `parent`'s head. */
+function leftParent(child: ReviewMember, parent: ReviewMember, answer: AncestryAnswer | undefined): boolean {
+  return (
+    answer?.contains === false &&
+    answer.headSha === child.headSha &&
+    answer.baseBranch === child.baseBranch &&
+    answer.parentHeadSha === parent.headSha
+  );
+}
+/**
+ * Whether a group may keep an earlier stack's identity and name. A stack that split into groups with open PRs stays
+ * with the group holding the PR it started from; while that PR is still here, the other groups start their own.
+ */
+function keepsIdentity(old: ReviewSubject, component: ReadonlySet<string>, byUrl: ReadonlyMap<string, ReviewMember>) {
+  const first = old.members[0]?.url;
+  if (!first || component.has(first) || !byUrl.has(first)) return true;
+  return old.members.every((m) => component.has(m.url) || byUrl.get(m.url)?.merged !== false);
 }
 /** The members a walk over `edges` from `start` reaches, in the order it reaches them, pass after pass. */
 function reachOrder(start: string, edges: readonly StackEdge[]): Set<string> {

@@ -837,7 +837,7 @@ export function createWorkbenchService(deps: Deps) {
         // Keep unseen members until reconciliation completes; partial results must not erase stacks.
         const merged = new Map(s.subjects.flatMap(subject => subject.members.map(member => [member.url, member] as const)));
         for (const [url, member] of members) merged.set(url, member);
-        s.subjects = groupSubjects([...merged.values()].map(withQueueFacts(s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects);
+        s.subjects = groupSubjects([...merged.values()].map(withQueueFacts(s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects, s.parentHeads);
       });
       dirty = false;
       shown = true;
@@ -1133,7 +1133,8 @@ export function createWorkbenchService(deps: Deps) {
       if (deps.auth().login !== login || discoveryKey() !== discoverySettings)
         return { items: [], warnings: [], remaining: 0 };
       progress('Updating your queue');
-      let updatedSubjects = groupSubjects([...members.values()].map(withQueueFacts(s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects);
+      const regroup = () => groupSubjects([...members.values()].map(withQueueFacts(s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects, s.parentHeads);
+      let updatedSubjects = regroup();
       // A PR moved onto its merged parent's base may still carry the parent's commits (#468): one batched read for
       // the PRs whose head, base or parent head changed since their last answer.
       const ancestry = ancestryRequests(updatedSubjects);
@@ -1156,8 +1157,8 @@ export function createWorkbenchService(deps: Deps) {
           return answer ? [[request.url, answer] as const] : [];
         })
       );
-      if (read.size)
-        updatedSubjects = updatedSubjects.map((subject) => ({ ...subject, members: subject.members.map((member) => withParentHead(member, s.parentHeads)) }));
+      // New answers set or clear each moved PR's carried parent, and drop a parent the PR no longer carries.
+      if (read.size) updatedSubjects = regroup();
       // Keep unrelated saved subjects for an instant return to the full queue.
       // Previously personal subjects absent from the new result may have closed
       // or been unassigned, so do not retain those as current personal work.
@@ -1348,7 +1349,7 @@ export function createWorkbenchService(deps: Deps) {
           s.unreadActivityPending = [...new Set([...(s.unreadActivityPending ?? []), member.url])];
         merged.set(member.url, member);
       }
-      s.subjects = groupSubjects([...merged.values()].map(member => withParentHead(member, s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects);
+      s.subjects = groupSubjects([...merged.values()].map(member => withParentHead(member, s.parentHeads)).filter(member => !isArchived(member)), s.overrides, s.subjects, s.parentHeads);
       stars.update(s.account, changed);
       reads.observe(s.account, changed);
       notifyMembers(s.account, changed);
@@ -1864,7 +1865,7 @@ export function createWorkbenchService(deps: Deps) {
         const s = load();
         const members = new Map(s.subjects.flatMap(subject => subject.members.map(member => [member.url, member] as const)));
         for (const member of restored) if (!members.has(member.url)) members.set(member.url, member);
-        s.subjects = groupSubjects([...members.values()], s.overrides, s.subjects);
+        s.subjects = groupSubjects([...members.values()], s.overrides, s.subjects, s.parentHeads);
         try { save(); } catch (error) { console.warn('Could not refresh queue cache after unmuting:', error); }
       }
       if (request.muted && runningKey) {
@@ -2201,7 +2202,7 @@ export function createWorkbenchService(deps: Deps) {
         for (const [i, member] of (await readMembers(octokit, missing.map((url) => ({ url })))).entries())
           members.set(missing[i], member);
         if (
-          groupSubjects([...members.values()], proposed, s.subjects).some((sub) =>
+          groupSubjects([...members.values()], proposed, s.subjects, s.parentHeads).some((sub) =>
             sub.warnings.some((w) => w.includes('Conflicting stack'))
           )
         )
