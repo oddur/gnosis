@@ -13,6 +13,11 @@ export const TERMINAL_WRITE_LIMIT = 64 * 1024;
 export const TERMINALS_PER_WORKTREE = 4;
 /** How long output collects before it goes to the window, so a busy shell sends one message a frame. */
 export const TERMINAL_BATCH_MS = 16;
+/**
+ * How long ending every terminal waits for the host to report the shells' exits before it force-kills what is left
+ * and settles anyway: a shell that ignores its kill, or an exit report that never comes, never holds Gnosis open.
+ */
+export const TERMINAL_DISPOSE_MS = 1_500;
 export const TERMINAL_COLS = { min: 2, max: 1000 };
 export const TERMINAL_ROWS = { min: 1, max: 500 };
 
@@ -100,6 +105,8 @@ export interface TerminalSessionsOptions {
   broadcast?(channel: 'terminal-exit', payload: { id: string; exitCode: number | null }): void;
   /** A PTY started: main tracks it so quitting stops it (lib/child-processes.ts). `exited` settles when it ends. */
   started?(pid: number, exited: Promise<void>): void;
+  /** Force-kills a shell and its children: SIGKILL to its process group, `taskkill /T /F` on Windows. */
+  forceKill?(pid: number): void;
   /** Ids for new sessions. */
   newId?: () => string;
   timers?: { set(callback: () => void, ms: number): unknown; clear(timer: unknown): void };
@@ -111,7 +118,7 @@ const intIn = (value: unknown, { min, max }: { min: number; max: number }, fallb
 export function createTerminalSessions(options: TerminalSessionsOptions) {
   const sessions = new Map<string, Session>();
   /** A tracked shell's exit, settled only when the host reports it or the host itself ends: never on a mere close. */
-  const exits = new Map<string, { done: Promise<void>; resolve: () => void }>();
+  const exits = new Map<string, { pid: number; done: Promise<void>; resolve: () => void }>();
   /** Shells closed before they exited: a late `spawned` is still tracked, and killed. */
   const closing = new Set<string>();
   const exited = (id: string) => {
@@ -152,7 +159,7 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
       if (session) session.pid = pid;
       let resolve = () => {};
       const done = new Promise<void>((settle) => (resolve = settle));
-      exits.set(id, { done, resolve });
+      exits.set(id, { pid, done, resolve });
       options.started?.(pid, done);
       // Closed while it started: it is tracked now, and asked to end again.
       if (closing.has(id)) options.host.kill(id);
@@ -284,10 +291,28 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
       for (const session of sessions.values()) events.exit(session.id, null);
       for (const id of [...exits.keys()]) exited(id);
     },
-    /** Ends every terminal. Settles once the host reported each tracked shell's exit (or itself ended). */
-    dispose(): Promise<void> {
+    /**
+     * Ends every terminal. Settles once the host reported each tracked shell's exit (or itself ended), and never later
+     * than `deadlineMs`: then what is left is force-killed and counted as gone. Reports what it had to force.
+     */
+    dispose(deadlineMs = TERMINAL_DISPOSE_MS): Promise<{ forced: number[] }> {
       for (const session of [...sessions.values()]) end(session);
-      return Promise.all([...exits.values()].map((exit) => exit.done)).then(() => {});
+      const all = Promise.all([...exits.values()].map((exit) => exit.done));
+      if (!exits.size) return Promise.resolve({ forced: [] });
+      return new Promise((resolve) => {
+        const deadline = timers.set(() => {
+          const forced = [...exits.entries()];
+          for (const [id, exit] of forced) {
+            options.forceKill?.(exit.pid);
+            exited(id);
+          }
+          resolve({ forced: forced.map(([, exit]) => exit.pid) });
+        }, deadlineMs);
+        void all.then(() => {
+          timers.clear(deadline);
+          resolve({ forced: [] });
+        });
+      });
     },
   };
 

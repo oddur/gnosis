@@ -41,7 +41,7 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 | --- | --- |
 | Sessions: folder check, ring, batching, owner, limits | `lib/terminal-sessions.ts`, `lib/terminal-ring.ts` |
 | PTY host (utility process, node-pty) | `src/terminal-host.ts`, started by `src/terminal-service.ts` |
-| Quit and child-process tracking | `trackPty` in `src/terminal-service.ts` (SIGHUP to the shell's group, SIGKILL at the deadline; `taskkill /T` on Windows) |
+| Quit and child-process tracking | `trackPty` in `src/terminal-service.ts` (SIGHUP to the shell's group, SIGKILL at the deadline; on Windows `taskkill /T /F` at once, since a console program under ConPTY has no window to close). Ending the terminals waits at most 1.5 s for their exits, then force-kills what is left |
 | IPC | `src/preload.ts`: `openTerminal`, `listTerminals`, `attachTerminal`, `writeTerminal`, `resizeTerminal`, `closeTerminal`, `onTerminalOutput`, `onTerminalExit`, `getTerminalApps`, `openTerminalApp` |
 | Drawer and screen | `components/TerminalDrawer.tsx`, `components/terminal/` (xterm.js 6 behind `TerminalView`) |
 | Live refresh | `lib/terminal-refresh.ts`, `components/LocalWorkspace.tsx` |

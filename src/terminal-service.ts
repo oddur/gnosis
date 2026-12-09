@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { execFile } from 'node:child_process';
 import { utilityProcess, webContents, type IpcMain } from 'electron';
 import type { createChildProcessRegistry } from '../lib/child-processes';
 import {
@@ -13,44 +13,37 @@ import type { HostEvent, HostRequest } from './terminal-host';
 type Registry = ReturnType<typeof createChildProcessRegistry>;
 
 /**
- * Quitting stops a PTY's whole process group (node-pty starts each shell as a session leader): SIGHUP first, the
- * signal a terminal closing sends, which an interactive shell does not ignore as it does SIGTERM; SIGKILL at the
- * deadline. On Windows, `taskkill /T`, then `/T /F`.
+ * Force-kills a shell and everything it started: SIGKILL to its process group (node-pty starts each shell as a
+ * session leader), or `taskkill /PID <pid> /T /F` on Windows.
  */
-export function trackPty(registry: Registry, pid: number, exited: Promise<void>, platform = process.platform) {
+export function forceKillPty(pid: number, platform = process.platform) {
   if (platform === 'win32') {
-    const events = new EventEmitter();
-    let gone = false;
-    void exited.then(() => {
-      gone = true;
-      events.emit('exit');
-    });
-    registry.trackChild(
-      {
-        pid,
-        get exitCode() {
-          return gone ? 0 : null;
-        },
-        signalCode: null,
-        kill: () => true,
-        once: (event, listener) => events.once(event, listener),
-      },
-      { tree: true }
-    );
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
     return;
   }
-  const signal = (name: NodeJS.Signals) => {
+  signalPty(pid, 'SIGKILL');
+}
+function signalPty(pid: number, name: NodeJS.Signals) {
+  try {
+    process.kill(-pid, name);
+  } catch {
     try {
-      process.kill(-pid, name);
+      process.kill(pid, name);
     } catch {
-      try {
-        process.kill(pid, name);
-      } catch {
-        // Already gone.
-      }
+      // Already gone.
     }
-  };
-  registry.track({ terminate: () => signal('SIGHUP'), kill: () => signal('SIGKILL') }, exited);
+  }
+}
+
+/**
+ * Quitting stops a PTY's shell and its children. On macOS and Linux: SIGHUP to the process group first, the signal a
+ * terminal closing sends, which an interactive shell does not ignore as it does SIGTERM; SIGKILL at the deadline. On
+ * Windows a console program under ConPTY has no window to close, so a plain `taskkill /T` cannot end it: the tree is
+ * force-killed at once.
+ */
+export function trackPty(registry: Registry, pid: number, exited: Promise<void>, platform = process.platform) {
+  const force = () => forceKillPty(pid, platform);
+  registry.track({ terminate: platform === 'win32' ? force : () => signalPty(pid, 'SIGHUP'), kill: force }, exited);
 }
 
 /**
@@ -70,7 +63,7 @@ export function createTerminalHostProcess({
   registry: Registry;
   events: TerminalSessions['events'];
   hostExited: () => void;
-}): TerminalHost & { stop(): void } {
+}): TerminalHost & { stop(): void; forceStop(): void } {
   let child: Electron.UtilityProcess | undefined;
   const live = new Set<string>();
   /** Asked to stop: it ends once its shells have exited, so their kill messages are handled first. */
@@ -122,6 +115,8 @@ export function createTerminalHostProcess({
     resize: (id, cols, rows) => post({ type: 'resize', id, cols, rows }),
     kill: (id) => post({ type: 'kill', id }),
     stop: stopWhenIdle,
+    /** Ends the host now, shells or not: after `dispose`'s deadline. */
+    forceStop: () => child?.kill(),
   };
 }
 
@@ -166,6 +161,7 @@ export function createTerminalService({
         if (!target.isDestroyed() && target.getType() === 'window') target.send(channel, payload);
     },
     started: (pid, exited) => trackPty(registry, pid, exited),
+    forceKill: (pid) => forceKillPty(pid),
   });
   const host = createTerminalHostProcess({
     script,
@@ -203,7 +199,14 @@ export function createTerminalService({
     dispose() {
       const shells = sessions.dispose();
       host.stop();
-      return shells;
+      // Settles by the deadline at the latest: then the shells left are force-killed, and the host goes with them.
+      return shells.then((result) => {
+        if (result.forced.length) {
+          console.warn(`[terminal] Force-killed shells that did not exit in time: ${result.forced.join(', ')}.`);
+          host.forceStop();
+        }
+        return result;
+      });
     },
   };
 }

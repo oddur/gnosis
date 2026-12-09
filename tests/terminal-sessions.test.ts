@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { listedWorktree, type LocalWorkSnapshot } from '../lib/local-work';
 import {
   TERMINAL_BATCH_MS,
+  TERMINAL_DISPOSE_MS,
   TERMINAL_WRITE_LIMIT,
   createTerminalSessions,
   quitStopsQuestion,
@@ -65,7 +66,7 @@ function setup() {
     newId: () => `t${++next}`,
     timers: {
       set: (callback, ms) => {
-        assert.equal(ms, TERMINAL_BATCH_MS);
+        assert.ok(ms === TERMINAL_BATCH_MS || ms === TERMINAL_DISPOSE_MS, `timer of ${ms} ms`);
         pending.set(++timer, callback);
         return timer;
       },
@@ -235,6 +236,44 @@ void test('a shell closed before it started is still tracked and killed; dispose
   // The host itself ended: whatever it ran is gone.
   sessions.hostExited();
   await disposing;
+});
+
+void test('ending every terminal never waits forever: at the deadline what is left is force-killed', async () => {
+  const forced: number[] = [];
+  const timers = new Map<number, { ms: number; callback: () => void }>();
+  let next = 0;
+  const tracked: Promise<void>[] = [];
+  const sessions = createTerminalSessions({
+    // A host that never reports an exit, as when a shell ignores its kill.
+    host: { spawn: () => {}, write: () => {}, resize: () => {}, kill: () => {} },
+    worktree: known,
+    shell: () => ({ file: 'powershell.exe', args: [] }),
+    env: () => ({}),
+    send: () => {},
+    started: (_pid, exited) => tracked.push(exited),
+    forceKill: (pid) => forced.push(pid),
+    newId: () => `t${++next}`,
+    timers: {
+      set: (callback, ms) => {
+        timers.set(++next, { ms, callback });
+        return next;
+      },
+      clear: (id) => void timers.delete(id as number),
+    },
+  });
+  const a = sessions.open(1, 'klang/engine', '/src/engine').id;
+  sessions.events.spawned(a, 401);
+  let settled: { forced: number[] } | undefined;
+  const disposing = sessions.dispose().then((result) => (settled = result));
+  await Promise.resolve();
+  assert.equal(settled, undefined, 'it waits for the exit first');
+  const deadline = [...timers.values()].find((timer) => timer.ms === TERMINAL_DISPOSE_MS);
+  assert.ok(deadline, 'with a deadline');
+  deadline.callback();
+  assert.deepEqual(await disposing, { forced: [401] });
+  assert.deepEqual(forced, [401], 'the shell left is force-killed');
+  await tracked[0];
+  assert.deepEqual(await sessions.dispose(), { forced: [] }, 'nothing left: it settles at once');
 });
 
 void test('every window hears a busy worktree and an exit, without the output; batches never copy the ring', () => {

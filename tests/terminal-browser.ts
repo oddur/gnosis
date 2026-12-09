@@ -303,7 +303,10 @@ contextBridge.exposeInMainWorld('terminalFixture',{
   } finally {
     win.destroy();
     // The shells end before their folder goes: on Windows a shell's working folder cannot be removed while it runs.
-    await Promise.all([terminals.dispose(), registry.stop()]);
+    // dispose settles by its own deadline, force-killing what has not exited; the suite reports what that took.
+    const { forced } = await terminals.dispose();
+    if (forced.length) console.warn(`Teardown force-killed shells that did not exit: ${forced.join(', ')}.`);
+    if (registry.size()) console.warn(`Teardown: ${registry.size()} tracked processes still running; ending them.`);
     registry.kill();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
