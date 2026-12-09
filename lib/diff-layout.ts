@@ -5,6 +5,32 @@ import { noteLayout } from './test-settled';
 
 export type DiffLayout = Preferences['diffLayout'];
 
+/** What keeps each scroller's position now: each entry says whether it still does. */
+const followers = new WeakMap<Element, Set<() => boolean>>();
+
+/**
+ * Notes that something places `scroller` while `active()` says so (a kept line, a jump, a held target, a restore).
+ * Those that have stopped are forgotten here too, so a scroller nobody asks about keeps only the live ones, not every
+ * stopped follower and the diff it held.
+ */
+export function noteFollower(scroller: Element, active: () => boolean) {
+  let set = followers.get(scroller);
+  if (!set) followers.set(scroller, (set = new Set()));
+  for (const entry of [...set]) if (!entry()) set.delete(entry);
+  set.add(active);
+}
+
+/** Whether something noted with noteFollower places `scroller` now. One that has stopped is forgotten. */
+export function scrollerFollowed(scroller: Element): boolean {
+  const set = followers.get(scroller);
+  if (!set) return false;
+  for (const active of [...set]) {
+    if (active()) return true;
+    set.delete(active);
+  }
+  return false;
+}
+
 /** `d` switches between split and unified diffs. `u` and `s` choose one directly. */
 export const DIFF_LAYOUT_KEYS = { toggle: 'd', unified: 'u', split: 's' } as const;
 
@@ -225,7 +251,9 @@ export function followScrollAnchor(
     for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   });
   frame = requestAnimationFrame(step);
-  return Object.assign(stop, { active: () => !stopped && performance.now() <= until && scroller.isConnected });
+  const active = () => !stopped && performance.now() <= until && scroller.isConnected;
+  noteFollower(scroller, active);
+  return Object.assign(stop, { active });
 }
 
 /** Hold a scroll target in place for `duration` ms while content around it renders. Corrections run in a
@@ -268,6 +296,7 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   for (const child of scroller.children) observer.observe(child);
   scroller.addEventListener('scroll', check, { passive: true });
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
+  noteFollower(scroller, () => !stopped);
   /** Whether the hold still corrects the position. */
   return Object.assign(stop, { active: () => !stopped });
 }
@@ -326,6 +355,8 @@ export function scrollToMovingTarget(
   }
   scroller.scrollTo({ top: destination, behavior: 'smooth' });
   scrolling = true;
+  // Noted once on its way: the hold it lands in notes itself (holdScrollTarget).
+  noteFollower(scroller, active);
   scroller.addEventListener('scrollend', land);
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   timer = setTimeout(stop, limit);
