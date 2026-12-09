@@ -1968,6 +1968,33 @@ void test('automatic allowances reset at local midnight independently of manual 
   } finally { s.cleanup(); }
 });
 
+void test('a grouping correction joins a running background refresh at interactive priority', async () => {
+  const { githubPriority } = await import('../lib/github-scheduler');
+  const s = setup(async () => '', false);
+  const client = s.deps.client();
+  const { list } = client.pulls;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const priorities: string[] = [];
+  Object.assign(client.pulls, {
+    list: async (...args: Parameters<typeof list>) => {
+      await gate;
+      priorities.push(githubPriority());
+      return list(...args);
+    },
+  });
+  try {
+    const refreshing = s.service.queue(true, false);
+    // Before the refresh finishes, so the correction joins it. An invalid action fails only after the join.
+    const correcting = s.service.correct({ action: 'bogus' as 'link', parent: s.pr.html_url, child: s.pr.html_url });
+    release();
+    await refreshing;
+    await assert.rejects(correcting, /Invalid grouping action/);
+    assert.ok(priorities.length > 0, 'The refresh listed pull requests');
+    assert.ok(priorities.every((p) => p === 'interactive'), `The refresh ran at ${priorities.join(', ')}`);
+  } finally { s.cleanup(); }
+});
+
 void test('a cross-repository stack spends one overall attempt and one in each repository', async () => {
   const s = setup(async () => '{"summary":"One stack briefing"}', false);
   const child = { ...s.pr, title: 'Second repository', number: 2, html_url: 'https://github.com/owner/second/pull/2',

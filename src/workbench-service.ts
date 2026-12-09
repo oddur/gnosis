@@ -2184,8 +2184,10 @@ export function createWorkbenchService(deps: Deps) {
       return view();
     },
     async correct(override: GroupingOverride) {
-      // Wait for a running refresh; its failure is the refresh's to report.
-      if (refresh) await refresh.promise.catch(() => {});
+      // Join a running refresh at interactive priority, as queue(true) does, so a background pass can't hold this up.
+      // Its failure is the refresh's to report.
+      const running = refresh;
+      if (running) await withGitHubPriority('interactive', () => joinGitHubWork(running)).catch(() => {});
       if (!['link', 'unlink'].includes(override.action)) throw new Error('Invalid grouping action.');
       parsePrUrl(override.parent);
       parsePrUrl(override.child);

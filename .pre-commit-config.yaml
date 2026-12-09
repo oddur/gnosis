@@ -3,7 +3,7 @@ repos:
     hooks:
       - id: oxlint
         name: oxlint
-        entry: npx oxlint --fix
+        entry: npx oxlint
         language: system
         types: [file]
         files: \.(ts|tsx|js|jsx|mjs)$
