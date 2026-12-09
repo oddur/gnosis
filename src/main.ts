@@ -2799,7 +2799,10 @@ function accountShell() {
     return null;
   }
 }
-/** Worktrees the reader chose to keep terminals in after the worktree was removed: not asked about again. */
+/**
+ * Removed worktrees whose question the reader cancelled: not asked again while they stay removed. A worktree listed
+ * again leaves the set, so a later removal asks again.
+ */
 const keptRemovedWorktrees = new Set<string>();
 let askingAboutRemovedWorktrees = false;
 /**
@@ -2809,7 +2812,9 @@ let askingAboutRemovedWorktrees = false;
 async function closeRemovedWorktreeTerminals(snapshot: import('../lib/local-work').LocalWorkSnapshot) {
   if (askingAboutRemovedWorktrees) return;
   const same = (a: string, b: string) => path.resolve(a) === path.resolve(b);
-  const removed = removedWorktrees(snapshot, terminals.sessions.places(), same).filter((folder) => !keptRemovedWorktrees.has(folder));
+  const gone = removedWorktrees(snapshot, terminals.sessions.places(), same);
+  for (const folder of keptRemovedWorktrees) if (!gone.includes(folder)) keptRemovedWorktrees.delete(folder);
+  const removed = gone.filter((folder) => !keptRemovedWorktrees.has(folder));
   if (!removed.length) return;
   askingAboutRemovedWorktrees = true;
   try {
@@ -2821,7 +2826,7 @@ async function closeRemovedWorktreeTerminals(snapshot: import('../lib/local-work
       }
       const options = {
         type: 'question' as const,
-        buttons: ['Close Terminals', 'Keep Running'],
+        buttons: ['Close Terminals', 'Cancel'],
         defaultId: 0,
         cancelId: 1,
         message: `The worktree ${path.basename(folder)} was removed. Close its ${running === 1 ? 'terminal' : `${running} terminals`}?`,

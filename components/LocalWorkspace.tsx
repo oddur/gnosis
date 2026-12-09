@@ -322,6 +322,10 @@ export function LocalWorkspace({
     return selection !== window.getSelection() || panel.contains(selection.getRangeAt(0).commonAncestorContainer);
   };
   const terminalRefresh = useRef(() => {});
+  const loadingNow = useRef(loading);
+  loadingNow.current = loading;
+  /** A change found while Changes was loading: checked again once the load ends, so it is never lost. */
+  const refreshAfterLoad = useRef(false);
   terminalRefresh.current = () => {
     if (!state || !terminalRefreshesChanges(preferences)) return;
     void window.electronAPI
@@ -329,12 +333,17 @@ export function LocalWorkspace({
       .then((now) => {
         if (now === state) return;
         setStaleCheck((n) => n + 1);
-        if (loading) return;
-        if (readerBusy()) setOnDisk(true);
+        if (loadingNow.current) refreshAfterLoad.current = true;
+        else if (readerBusy()) setOnDisk(true);
         else void load();
       })
       .catch(() => {});
   };
+  useEffect(() => {
+    if (loading || !refreshAfterLoad.current) return;
+    refreshAfterLoad.current = false;
+    terminalRefresh.current();
+  }, [loading]);
   useEffect(() => {
     if (embedded) return;
     const refresh = createQuietRefresh(() => terminalRefresh.current());

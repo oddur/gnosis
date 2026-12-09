@@ -55,15 +55,22 @@ export default function TerminalDrawer({
 }) {
   const [terminals, setTerminals] = useState<TerminalInfo[]>();
   const [active, setActive] = useState<string | undefined>(() => drawerState(folder).active);
+  // `error`: the first shell could not open, so there is nothing to show. `note`: a later open or a close failed; the
+  // running terminal stays on screen under it.
   const [error, setError] = useState('');
+  const [note, setNote] = useState('');
   const [opening, setOpening] = useState(false);
   const [retry, setRetry] = useState(0);
+  // The list and tab as they are now, for a close that resolves after other changes (a tab opened meanwhile).
+  const latest = useRef({ terminals, active });
+  latest.current = { terminals, active };
   const focusNext = useRef(autoFocus);
   const drawer = useRef<HTMLElement>(null);
 
   const show = useCallback(
     (id: string | undefined) => {
       setActive(id);
+      setNote('');
       setDrawerState(folder, { open: true, active: id });
     },
     [folder]
@@ -77,7 +84,8 @@ export default function TerminalDrawer({
       focusNext.current = true;
       show(opened.id);
     } catch (reason) {
-      setError(message(reason));
+      if (latest.current.terminals?.length) setNote(`Couldn’t open another terminal. ${message(reason)}`);
+      else setError(message(reason));
     } finally {
       setOpening(false);
     }
@@ -90,6 +98,7 @@ export default function TerminalDrawer({
       .listTerminals(repo, folder)
       .then((list) => {
         if (!alive) return;
+        setError('');
         setTerminals(list);
         if (!list.length) void openNew();
         else if (!list.some((terminal) => terminal.id === drawerState(folder).active)) show(list.at(-1)?.id);
@@ -102,16 +111,14 @@ export default function TerminalDrawer({
     };
   }, [repo, folder, retry]);
 
-  // The list and tab as they are now, for a close that resolves after other changes (a tab opened meanwhile).
-  const latest = useRef({ terminals, active });
-  latest.current = { terminals, active };
   const close = async (id: string) => {
     const closed = await window.electronAPI.closeTerminal(repo, folder, id).catch(() => false);
     // Main did not close it: the tab stays, so its shell never runs on unseen.
     if (!closed) {
-      setError('Couldn’t close the terminal. Its shell is still running.');
+      setNote('Couldn’t close the terminal. Its shell is still running.');
       return;
     }
+    setNote('');
     const { rest, next } = withoutTerminal(latest.current.terminals, id, latest.current.active);
     setTerminals((list) => withoutTerminal(list, id, undefined).rest);
     if (next !== latest.current.active) {
@@ -124,6 +131,12 @@ export default function TerminalDrawer({
   const exited = useCallback((id: string, exitCode: number | null) => {
     setTerminals((list) => list?.map((terminal) => (terminal.id === id ? { ...terminal, exitCode } : terminal)));
   }, []);
+  // Every tab hears its shell exit, not only the one shown: a background tab says "· exited" too.
+  const listed = terminals?.map((terminal) => terminal.id).join() ?? '';
+  useEffect(() => {
+    const offs = listed ? listed.split(',').map((id) => onTerminalExit(id, (code) => exited(id, code))) : [];
+    return () => offs.forEach((off) => off());
+  }, [listed, exited]);
 
   // The tab strip moves with the arrow keys, as a tab list does.
   const tabKey = (event: ReactKeyboardEvent, index: number) => {
@@ -140,6 +153,17 @@ export default function TerminalDrawer({
     const room = (drawer.current?.parentElement?.clientHeight ?? window.innerHeight) - DRAWER_MIN_HEIGHT;
     return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(Math.max(DRAWER_MIN_HEIGHT, room), value)));
   };
+  // A height saved in a taller window fits this one: on opening, and whenever the window resizes.
+  const fit = useRef(() => {});
+  fit.current = () => {
+    if (!expanded && limit(height) !== height) onHeight(limit(height), true);
+  };
+  useEffect(() => {
+    fit.current();
+    const resized = () => fit.current();
+    window.addEventListener('resize', resized);
+    return () => window.removeEventListener('resize', resized);
+  }, []);
 
   const atLimit = (terminals?.length ?? 0) >= TERMINALS_PER_WORKTREE;
   return (
@@ -265,20 +289,21 @@ export default function TerminalDrawer({
           <PanelBottomClose size={14} aria-hidden="true" />
         </Button>
       </div>
+      {note && (
+        <p className="terminal-drawer-note" role="alert">
+          {note}
+        </p>
+      )}
       <div
         className="terminal-drawer-panel"
         id="terminal-drawer-panel"
         role="tabpanel"
         aria-labelledby={active ? `terminal-tab-${active}` : undefined}
       >
-        {error ? (
+        {error && !terminals?.length ? (
           <div className="terminal-drawer-message" role="alert">
             <strong>Couldn’t open a terminal</strong> {error}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => (terminals?.length ? void openNew() : setRetry((n) => n + 1))}
-            >
+            <Button variant="outline" size="sm" onClick={() => (terminals ? void openNew() : setRetry((n) => n + 1))}>
               Try again
             </Button>
           </div>

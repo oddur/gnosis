@@ -58,6 +58,7 @@ export const createXtermView: CreateTerminalView = (element, { theme, passThroug
       webgl?.dispose();
       webgl = undefined;
       renderer = 'dom';
+      element.dataset.terminalRenderer = 'dom';
     });
     term.loadAddon(webgl);
     renderer = 'webgl';
