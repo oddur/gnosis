@@ -45,7 +45,7 @@ function withValidEvidence<T>(items: readonly T[], valid: (evidence: unknown) =>
     changed = true;
     const copy = { ...item };
     delete copy.evidence;
-    return copy as T;
+    return copy;
   });
   return changed ? result : (items as T[]);
 }

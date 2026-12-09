@@ -94,10 +94,10 @@ void test('failed matrix jobs stay individually visible without manual expansion
       const graph = compactWorkflow(staged.nodes, staged.edges, { showCompleted: false, showSkipped: false });
       const failed = graph.nodes.find((node) => node.jobs.some((j) => j.id === 2));
       assert.equal(failed?.jobs.length, 1, `${conclusion} must not hide inside a group`);
-      assert.equal(failed?.name, 'Test Linux');
+      assert.equal(failed.name, 'Test Linux');
       assert.ok(!assembled.groups.some((group) => group.id === 'test'), 'Cannot offer collapse for a failed group');
-      assert.ok(graph.edges.some((edge) => edge.target === failed?.id));
-      assert.ok(graph.edges.some((edge) => edge.source === failed?.id));
+      assert.ok(graph.edges.some((edge) => edge.target === failed.id));
+      assert.ok(graph.edges.some((edge) => edge.source === failed.id));
     }
   }
 });
@@ -307,14 +307,14 @@ void test('cold load reads workflow source at the run commit and jobs together, 
   assert.equal(h.calls.length, 0);
   const graph = await readWorkflowGraph(h.client, input);
   assert.equal(graph?.nodes.length, 3);
-  assert.equal(graph?.edges.length, 2);
+  assert.equal(graph.edges.length, 2);
   assert.ok(h.calls.find((c) => c.includes('/contents/') && c.includes(`ref=${sha}`)));
   assert.equal(h.calls.filter((c) => c.includes('/jobs')).length, 1);
   const count = h.calls.length;
   await readWorkflowGraph(h.client, input);
   await readWorkflowGraph(h.client, { ...input, expanded: ['test'] });
   assert.equal(h.calls.length, count);
-  assert.ok(graph?.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)));
+  assert.ok(graph.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y)));
 });
 void test('concurrent reads coalesce and account caches are isolated', async () => {
   const h = harness();
@@ -345,7 +345,7 @@ void test('a rerun invalidates completed jobs; layout stays stable', async () =>
   assert.equal(next?.run.attempt, 2);
   assert.ok(h.calls.some((c) => c.includes('/attempts/2/jobs')));
   assert.deepEqual(
-    next?.nodes.map((n) => [n.x, n.y]),
+    next.nodes.map((n) => [n.x, n.y]),
     first?.nodes.map((n) => [n.x, n.y])
   );
 });
@@ -360,8 +360,8 @@ void test('missing source access preserves actual jobs with a clear warning and 
   h.fail();
   const graph = await readWorkflowGraph(h.client, input);
   assert.equal(graph?.nodes.length, 4);
-  assert.equal(graph?.edges.length, 0);
-  assert.ok(graph?.warnings.some((w) => w.includes('Dependencies unavailable')));
+  assert.equal(graph.edges.length, 0);
+  assert.ok(graph.warnings.some((w) => w.includes('Dependencies unavailable')));
 });
 void test('cache clear during a request cannot repopulate its result', async () => {
   const h = harness();
@@ -782,7 +782,7 @@ void test('distinct-file limit does not block reuse of an already resolved sourc
   h.files(files);
   const graph = await readWorkflowGraph(h.client, input);
   assert.equal(graph?.warnings.filter((w) => w.includes('distinct source files')).length, 1);
-  assert.ok(!graph?.warnings.some((w) => w.startsWith('again:')));
+  assert.ok(!graph.warnings.some((w) => w.startsWith('again:')));
   assert.equal(h.calls.filter((c) => c.includes('/contents/')).length, 50);
 });
 void test('resolved definitions honor changed reusable-workflow pins at the same caller revision', async () => {
@@ -1134,8 +1134,8 @@ void test('expanding inline annotations reroutes cached graph without GitHub req
   assert.equal(initial?.nodes.find((n) => n.id === id)?.height, 232);
   const expanded = await readWorkflowGraph(h.client, { ...input, expandedAnnotations: [id] }, { cachedOnly: true });
   assert.equal(expanded?.nodes.find((n) => n.id === id)?.height, 440);
-  assert.equal(expanded?.nodes.find((n) => n.id === id)?.annotationsExpanded, true);
-  assert.ok(expanded?.edges.every((edge) => edge.points?.length));
+  assert.equal(expanded.nodes.find((n) => n.id === id)?.annotationsExpanded, true);
+  assert.ok(expanded.edges.every((edge) => edge.points?.length));
   const collapsed = await readWorkflowGraph(h.client, input, { cachedOnly: true });
   assert.equal(collapsed?.nodes.find((n) => n.id === id)?.height, 232);
   assert.equal(h.calls.length, count);
@@ -1338,6 +1338,7 @@ void test('falls back to REST for oversize or failed blobs', async () => {
 
 type FixtureCheck = PrChecks['checks'][number];
 const fixtureCheck = (id: number, name: string, conclusion: string | null, extra: Partial<FixtureCheck> = {}) =>
+  // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
   ({
     id: `check:${id}`,
     databaseId: id,

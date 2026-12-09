@@ -300,8 +300,8 @@ void test('the jobs that make a .dmg check the dmg toolchain after npm ci, on ma
   type Step = { if?: string; name?: string; run?: string };
   const release = (parse(readFileSync('.github/workflows/release.yml', 'utf8')) as { jobs: Record<string, Job> }).jobs;
   const cases: [string, Step[], string][] = [
-    ['checks.yml package', (jobs.package.steps ?? []) as Step[], 'npm run make'],
-    ['release.yml release', (release.release.steps ?? []) as Step[], 'npm run publish'],
+    ['checks.yml package', (jobs.package.steps ?? []), 'npm run make'],
+    ['release.yml release', (release.release.steps ?? []), 'npm run publish'],
   ];
   for (const [label, steps, build] of cases) {
     const install = steps.findIndex((step) => step.run?.trim() === 'npm ci');

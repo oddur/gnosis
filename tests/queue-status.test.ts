@@ -23,7 +23,7 @@ function signals(
     comments: 0,
     checks,
     readiness: { state: 'OPEN', isDraft: mergeState === 'DRAFT', mergeable, mergeState, reviewDecision, baseBranch: 'main', baseSha: 'base', behindBy: 0, mergeQueue: false, queueState: null },
-  } as QueueSignals;
+  };
 }
 /** What the queue row shows for one PR: the lead's label, and what it says only in the tooltip. */
 function row(members: ReviewMember[], values: QueueSignals[], checking = false) {

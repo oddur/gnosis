@@ -211,7 +211,7 @@ void test('hidden characters show as markers in code and prose', async () => {
   const { diffs } = await build('diffs');
   const text = diffs.flatMap((file) => file.hunks.flatMap((hunk) => hunk.rows.map((row) => row.text))).join('\n');
   assert.ok(text.includes('[U+202E]') && !text.includes(BIDI), 'the code is highlighted with the marker');
-  const sanitizer = createSnapshotSanitizer(new JSDOM('').window as unknown as Parameters<typeof createSnapshotSanitizer>[0]);
+  const sanitizer = createSnapshotSanitizer(new JSDOM('').window);
   assert.equal(sanitizer.diff(`<span>x${BIDI}y</span>`), '<span>x[U+202E]y</span>');
 });
 
@@ -269,7 +269,7 @@ void test('the validator drops unknown fields and rejects malformed data', async
 });
 
 void test('sanitizing keeps drawings and diffs and removes anything that runs or loads', () => {
-  const sanitizer = createSnapshotSanitizer(new JSDOM('').window as unknown as Parameters<typeof createSnapshotSanitizer>[0]);
+  const sanitizer = createSnapshotSanitizer(new JSDOM('').window);
   const svg = sanitizer.svg(
     '<svg viewBox="0 0 10 10" onload="alert(1)"><style>.a{fill:red}@import url(https://x/y.css);</style><script>alert(1)</script><a href="https://x"><text>t</text></a><use href="#m"/><use href="https://x/s.svg#m"/><foreignObject><div class="nodeLabel" onclick="alert(1)">Label</div></foreignObject><image href="https://x/i.png"/></svg>'
   );
@@ -435,7 +435,7 @@ void test('a prose excerpt is pre-rendered as the tab draws it, and the prose na
   const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
   assert.ok(read.ok);
   assert.deepEqual(read.snapshot.sections[0].excerpts, section.excerpts);
-  const sanitizer = createSnapshotSanitizer(new JSDOM('').window as unknown as Parameters<typeof createSnapshotSanitizer>[0]);
+  const sanitizer = createSnapshotSanitizer(new JSDOM('').window);
   assert.equal(sanitizer.diff(first.hunks[0].html), first.hunks[0].html);
 });
 
@@ -944,7 +944,7 @@ void test('a single section shows the overview\'s diagrams with its own: up to 8
 });
 
 void test('escaped CSS and url() in any attribute are caught', () => {
-  const sanitizer = createSnapshotSanitizer(new JSDOM('').window as unknown as Parameters<typeof createSnapshotSanitizer>[0]);
+  const sanitizer = createSnapshotSanitizer(new JSDOM('').window);
   // The two bypasses: a CSS escape that spells url(, and url() in SVG presentation attributes.
   const svg = sanitizer.svg(
     '<svg viewBox="0 0 1 1"><style>.a{background:u\\72l(https://x/a.png)}</style><rect style="fill:u\\72 l(https://x/b)" fill="url(https://x/c.svg#p)" filter="url(\'https://x/f\')" mask="url(https://x/m)" clip-path="url(https://x/c)" marker-end="url(https://x/e)"/><rect fill="url(#local)"/></svg>'

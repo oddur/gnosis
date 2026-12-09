@@ -302,8 +302,8 @@ void test('the index a PR view builds from its file lists, before Changes ever o
 });
 
 void test('symbolLinkChangesOf keeps the same object while the lists hold, so a read of another PR renders nothing', () => {
-  const a = { url: 'https://github.com/o/r/pull/1', baseSha: 'b1', headSha: 'h1' } as InspectionRevision;
-  const b = { url: 'https://github.com/o/r/pull/2', baseSha: 'b2', headSha: 'h2' } as InspectionRevision;
+  const a = { url: 'https://github.com/o/r/pull/1', baseSha: 'b1', headSha: 'h1' };
+  const b = { url: 'https://github.com/o/r/pull/2', baseSha: 'b2', headSha: 'h2' };
   const listA = { url: a.url } as PrChanges;
   const listB = { url: b.url } as PrChanges;
   const lists = new Map<string, PrChanges>([[a.url, listA]]);

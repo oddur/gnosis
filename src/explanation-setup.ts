@@ -1,4 +1,4 @@
-import { explanationFile, type ExplanationFile, type ExplanationOptions, type ExplanationSetup } from '../lib/explanation-options';
+import { explanationFile, type ExplanationFile, type ExplanationSetup } from '../lib/explanation-options';
 import { fileOverrideKey, type FileKindOverride, type FileKinds } from '../lib/file-kinds';
 import { memberPrefix, snapshot, type ReviewSnapshot, type ReviewSubject } from '../lib/workbench';
 import { GITHUB_PR_FILE_LIMIT } from '../lib/inspection-limits';

@@ -41,6 +41,9 @@ import { conflictPauseNotice } from '../lib/provider-limits';
 import { carryFile } from '../lib/conflict-carry';
 import { MODEL_STALE, createProposalQueue, modelInput } from '../lib/conflict-model';
 
+/** The abort reason as the Error `reject` expects. An aborted signal's reason is already a DOMException, an Error. */
+const abortError = (signal: AbortSignal) => (signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)));
+
 /** Asking the model per conflict (#445 items 6 and 7), with a mocked provider: no model is ever called. */
 const assets = path.resolve(__dirname, '../src/assets/tree-sitter');
 const engine = createSyntaxEngine(TreeSitter, {
@@ -154,7 +157,7 @@ function fixture(
   return { service, calls, pauses, parsed, saved, run, data };
 }
 
-test('the request holds the conflict’s three texts, its enclosing definition and the PR title, and nothing else', async () => {
+void test('the request holds the conflict’s three texts, its enclosing definition and the PR title, and nothing else', async () => {
   const f = fixture([conflictFile()], () => resolved());
   assert.deepEqual(await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 }), { status: 'proposal' });
   assert.equal(f.calls.length, 1);
@@ -178,7 +181,7 @@ test('the request holds the conflict’s three texts, its enclosing definition a
   assert.equal(JSON.stringify(content).includes('github.com'), false);
 });
 
-test('a conflict outside any definition sends a few lines on each side', () => {
+void test('a conflict outside any definition sends a few lines on each side', () => {
   const lines = Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};\n`);
   const text = `${lines.slice(0, 20).join('')}<<<<<<< a\nconst a = 1;\n=======\nconst a = 2;\n>>>>>>> b\n${lines.slice(20).join('')}`;
   const probe = conflictProbe(text, 0);
@@ -189,7 +192,7 @@ test('a conflict outside any definition sends a few lines on each side', () => {
   assert.equal(scope.after, lines.slice(20, 30).join(''));
 });
 
-test('files that match secret patterns never go to a model', async () => {
+void test('files that match secret patterns never go to a model', async () => {
   for (const name of [
     '.env',
     'config/.env.production',
@@ -262,7 +265,7 @@ test('files that match secret patterns never go to a model', async () => {
   assert.deepEqual(modelTargets(secret), []);
 });
 
-test('the reply is parsed strictly', () => {
+void test('the reply is parsed strictly', () => {
   assert.deepEqual(parseModelReply(resolved()), {
     status: 'resolved',
     prIntent: 'The PR raises x to 10.',
@@ -298,7 +301,7 @@ test('the reply is parsed strictly', () => {
     assert.equal(parseModelReply(bad), undefined, bad.slice(0, 80));
 });
 
-test('a replacement may only fill its own conflict', () => {
+void test('a replacement may only fill its own conflict', () => {
   const sides = { ours: '  const x = 10;\n  const y = 2;\n', theirs: '  const x = 1;\n  const y = 20;\n', base: '' };
   const around = { before: 'export function settings() {\n', after: '  return x + y;\n}\n' };
   assert.deepEqual(checkReplacement(sides, both, around), { text: both });
@@ -325,7 +328,7 @@ test('a replacement may only fill its own conflict', () => {
   );
 });
 
-test('the splice changes only that conflict’s span, and only while it is open', () => {
+void test('the splice changes only that conflict’s span, and only while it is open', () => {
   const two = `${original}<<<<<<< feature/retry\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> main\n`;
   const proposal = { source: 'model' as const, text: both, by: 'Claude' };
   const decidedSecond = two.replace(/<<<<<<< feature\/retry\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> main\n$/, 'export const a = 2;\n');
@@ -347,7 +350,7 @@ test('the splice changes only that conflict’s span, and only while it is open'
   assert.deepEqual(modelTargets(conflictFile({ original: two, result: decidedSecond })), [0]);
 });
 
-test('a model proposal is offered on its card, checked, never Merged, and never written into the draft', async () => {
+void test('a model proposal is offered on its card, checked, never Merged, and never written into the draft', async () => {
   // The same text from structural merge passes every check and is Merged.
   const mergiraf = await verifyProposals(conflictFile({ proposals: [{ source: 'mergiraf', text: both }], result: `export function settings() {\n${both}  return x + y;\n}\n` }), (l, t, r) => engine.definitions(l, t, r));
   assert.equal(mergiraf.merged, true, mergiraf.note);
@@ -384,7 +387,7 @@ test('a model proposal is offered on its card, checked, never Merged, and never 
   await assert.rejects(f.run({ kind: 'model', path: 'src/settings.ts', index: 0 }), /changed/);
 });
 
-test('a model proposal that fails a check says so first', async () => {
+void test('a model proposal that fails a check says so first', async () => {
   const f = fixture([conflictFile()], () => resolved({ replacement: '  const x = 10;\n' }));
   await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 });
   const { session } = await f.run({ kind: 'model', path: 'src/settings.ts', index: 0 });
@@ -393,7 +396,7 @@ test('a model proposal that fails a check says so first', async () => {
   assert.deepEqual(blockBuckets(session.files[0], session.files[0].result, session.files[0].verdict?.verdict), ['check']);
 });
 
-test('a reply that reaches outside the conflict, or doesn’t parse, is not used', async () => {
+void test('a reply that reaches outside the conflict, or doesn’t parse, is not used', async () => {
   for (const reply of [resolved({ replacement: `export function settings() {\n${both}` }), 'I merged it for you.']) {
     const f = fixture([conflictFile()], () => reply);
     const outcome = await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 });
@@ -403,7 +406,7 @@ test('a reply that reaches outside the conflict, or doesn’t parse, is not used
   }
 });
 
-test('a model that declines with a question leaves the conflict in Decide', async () => {
+void test('a model that declines with a question leaves the conflict in Decide', async () => {
   const f = fixture([conflictFile()], () => JSON.stringify({ status: 'question', question: 'Should x and y both change?' }));
   assert.deepEqual(await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 }), {
     status: 'question',
@@ -415,7 +418,7 @@ test('a model that declines with a question leaves the conflict in Decide', asyn
   assert.deepEqual(blockBuckets(file, file.result, undefined), ['decide']);
 });
 
-test('your choice before the proposal lands wins', async () => {
+void test('your choice before the proposal lands wins', async () => {
   const f = fixture([conflictFile()], () => resolved());
   await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 });
   const chosen = `export function settings() {\n  const x = 10;\n  const y = 2;\n  return x + y;\n}\n`;
@@ -427,7 +430,7 @@ test('your choice before the proposal lands wins', async () => {
   assert.equal(f.saved().files[0].result, chosen);
 });
 
-test('a provider pause skips the model and says so', async () => {
+void test('a provider pause skips the model and says so', async () => {
   let paused: string | undefined = 'Claude is paused until 14:00.';
   const f = fixture([conflictFile()], () => resolved(), { paused: () => paused });
   assert.deepEqual(await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 }), {
@@ -456,7 +459,7 @@ test('a provider pause skips the model and says so', async () => {
   assert.match(conflictPauseNotice({ provider: 'claude', until }, until - 3_600_000), /^Claude is paused until .*2.*00/);
 });
 
-test('requests run at most a few at once, and each one can be cancelled', async () => {
+void test('requests run at most a few at once, and each one can be cancelled', async () => {
   const limiter = createLimiter(4);
   let running = 0;
   let most = 0;
@@ -471,7 +474,7 @@ test('requests run at most a few at once, and each one can be cancelled', async 
       try {
         await new Promise<void>((resolve, reject) => {
           releases[i] = resolve;
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          signal.addEventListener('abort', () => reject(abortError(signal)), { once: true });
         });
       } finally {
         running--;
@@ -497,7 +500,7 @@ test('requests run at most a few at once, and each one can be cancelled', async 
   assert.equal(most, 4);
 
   // The service: cancelModel stops a running request; its signal reaches the provider.
-  const f = fixture([conflictFile()], (_input, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))));
+  const f = fixture([conflictFile()], (_input, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(abortError(signal)))));
   const asked = f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 });
   while (!f.calls.length) await new Promise((r) => setImmediate(r));
   f.service.cancelModel({ id: ID, path: 'src/settings.ts', index: 0 });
@@ -505,8 +508,8 @@ test('requests run at most a few at once, and each one can be cancelled', async 
   assert.equal(f.calls[0].signal.aborted, true);
 });
 
-test('the service runs at most `concurrency` model requests across conflicts', async () => {
-  const many = `${Array.from({ length: 6 }, (_, i) => `<<<<<<< a\nexport const v${i} = 1;\n=======\nexport const v${i} = 2;\n>>>>>>> b\n`).join('')}`;
+void test('the service runs at most `concurrency` model requests across conflicts', async () => {
+  const many = Array.from({ length: 6 }, (_, i) => `<<<<<<< a\nexport const v${i} = 1;\n=======\nexport const v${i} = 2;\n>>>>>>> b\n`).join('');
   let running = 0;
   let most = 0;
   const f = fixture(
@@ -526,7 +529,7 @@ test('the service runs at most `concurrency` model requests across conflicts', a
   assert.ok(outcomes.every((o) => o.status === 'question'));
 });
 
-test('model requests are validated at the IPC boundary', () => {
+void test('model requests are validated at the IPC boundary', () => {
   assert.doesNotThrow(() => validateModelRequest({ id: ID, path: 'src/a.ts', index: 0 }));
   for (const bad of [null, {}, { id: 'x', path: 'a', index: 0 }, { id: ID, path: '', index: 0 }, { id: ID, path: 'a', index: -1 }, { id: ID, path: 'a', index: 1.5 }])
     assert.throws(() => validateModelRequest(bad));
@@ -534,7 +537,7 @@ test('model requests are validated at the IPC boundary', () => {
   assert.throws(() => validateConflictRequest({ kind: 'model', id: ID, version: 1, path: 'src/a.ts', index: -1 }));
 });
 
-test('a proposal applied while another is cancelled keeps the rest of the queue', async () => {
+void test('a proposal applied while another is cancelled keeps the rest of the queue', async () => {
   const { createProposalQueue, ModelProposalWaits } = await import('../lib/conflict-model');
   const applied: string[] = [];
   let release: () => void = () => {};
@@ -566,7 +569,7 @@ test('a proposal applied while another is cancelled keeps the rest of the queue'
   assert.deepEqual(applied, ['a', 'b', 'c', 'd']);
 });
 
-test('the main process refuses what the renderer should not have asked for', async () => {
+void test('the main process refuses what the renderer should not have asked for', async () => {
   const wholeFile = conflictFile({ wholeFile: { source: 'mergiraf', text: `export function settings() {\n${both}  return x + y;\n}\n` } });
   const decided = conflictFile({
     path: 'src/decided.ts',
@@ -581,7 +584,7 @@ test('the main process refuses what the renderer should not have asked for', asy
   assert.equal(f.calls.length, 0);
 });
 
-test('a decided conflict refuses a waiting proposal, checked against the saved draft', async () => {
+void test('a decided conflict refuses a waiting proposal, checked against the saved draft', async () => {
   const f = fixture([conflictFile()], () => resolved());
   await f.service.askModel({ id: ID, path: 'src/settings.ts', index: 0 });
   // A draft decided outside the workspace's own checks (another window, say).
@@ -591,7 +594,7 @@ test('a decided conflict refuses a waiting proposal, checked against the saved d
   await assert.rejects(f.run({ kind: 'model', path: 'src/settings.ts', index: 0 }), /already decided/);
 });
 
-test('each conflict is asked about once per draft, and a file’s definitions are parsed once', async () => {
+void test('each conflict is asked about once per draft, and a file’s definitions are parsed once', async () => {
   const two = `${original}<<<<<<< feature/retry\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> main\n`;
   const f = fixture([conflictFile({ original: two, result: two })], () => JSON.stringify({ status: 'question', question: 'Which?' }));
   for (const index of [0, 1]) assert.equal((await f.service.askModel({ id: ID, path: 'src/settings.ts', index })).status, 'question');
@@ -610,7 +613,7 @@ test('each conflict is asked about once per draft, and a file’s definitions ar
   g.service.cancelModel({ id: ID, path: 'src/settings.ts', index: 0 });
 });
 
-test('at most MODEL_CONFLICTS_PER_SESSION conflicts are asked about in one draft', async () => {
+void test('at most MODEL_CONFLICTS_PER_SESSION conflicts are asked about in one draft', async () => {
   const { MODEL_CONFLICTS_PER_SESSION } = await import('../lib/conflict-model');
   const count = MODEL_CONFLICTS_PER_SESSION + 2;
   const many = Array.from({ length: count }, (_, i) => `<<<<<<< a\nexport const v${i} = 1;\n=======\nexport const v${i} = 2;\n>>>>>>> b\n`).join('');
@@ -623,7 +626,7 @@ test('at most MODEL_CONFLICTS_PER_SESSION conflicts are asked about in one draft
   assert.match((outcomes.at(-1) as { reason: string }).reason, /at most/);
 });
 
-test('the whole-file Ask refuses a file whose text looks like a secret', async () => {
+void test('the whole-file Ask refuses a file whose text looks like a secret', async () => {
   const keyed = conflictFile({ ours: ours.replace('x = 10', 'x = "sk_live_abcdefghij0123456789"') });
   const f = fixture([keyed], () => resolved());
   await assert.rejects(
@@ -632,7 +635,7 @@ test('the whole-file Ask refuses a file whose text looks like a secret', async (
   );
 });
 
-test('secret text in its common forms is refused (round 3, item 1)', () => {
+void test('secret text in its common forms is refused (round 3, item 1)', () => {
   // The reviewer's eight forms.
   for (const text of [
     '  "db_password": "s3cr3tP@ss",',
@@ -667,7 +670,7 @@ test('secret text in its common forms is refused (round 3, item 1)', () => {
     assert.equal(hasSecretText(text), false, text);
 });
 
-test('a title or branch name that looks like a secret is not sent (round 3, item 2)', async () => {
+void test('a title or branch name that looks like a secret is not sent (round 3, item 2)', async () => {
   const session = {
     title: 'Rotate creds: password=hunter2hunter2',
     headBranch: 'fix/token=' + 'ghp_' + 'abcdefghijklmnopqrstuvwxyz0123456789',
@@ -686,7 +689,7 @@ test('a title or branch name that looks like a secret is not sent (round 3, item
   assert.equal(f.calls[0].content.title, '(title hidden)');
 });
 
-test('a model’s text never carries over as your decision (round 3, item 3)', () => {
+void test('a model’s text never carries over as your decision (round 3, item 3)', () => {
   const proposal = { source: 'model' as const, text: both, by: 'Claude' };
   const spliced = spliceModelProposal(conflictFile(), 0, proposal);
   assert.ok(spliced);
@@ -713,7 +716,7 @@ test('a model’s text never carries over as your decision (round 3, item 3)', (
   assert.equal(edit.file.modelStale, undefined);
 });
 
-test('requests running or waiting count toward the cap (round 3, item 5)', async () => {
+void test('requests running or waiting count toward the cap (round 3, item 5)', async () => {
   const { MODEL_CONFLICTS_PER_SESSION } = await import('../lib/conflict-model');
   const count = MODEL_CONFLICTS_PER_SESSION + 2;
   const many = Array.from({ length: count }, (_, i) => `<<<<<<< a\nexport const v${i} = 1;\n=======\nexport const v${i} = 2;\n>>>>>>> b\n`).join('');
@@ -740,7 +743,7 @@ test('requests running or waiting count toward the cap (round 3, item 5)', async
   assert.equal(f.calls.length, MODEL_CONFLICTS_PER_SESSION);
 });
 
-test('a failed request can be asked again; an answer can’t (round 3, item 6)', async () => {
+void test('a failed request can be asked again; an answer can’t (round 3, item 6)', async () => {
   let fail = true;
   const f = fixture([conflictFile()], () => {
     if (fail) throw new Error('socket hang up');
@@ -753,14 +756,14 @@ test('a failed request can be asked again; an answer can’t (round 3, item 6)',
   assert.equal(f.calls.length, 2, 'The failure was retried; the answer was not asked for again');
 });
 
-test('a refused proposal leaves the queue with its reason (round 3, item 8)', async () => {
+void test('a refused proposal leaves the queue with its reason (round 3, item 8)', async () => {
   const refusals: string[] = [];
   const queue = createProposalQueue<{ key: string }>({
     apply: async (entry) => {
       if (entry.key === 'a') throw new Error('This conflict changed, so the proposal wasn’t used.');
     },
     busy: () => false,
-    done: (_entry, refused) => refusals.push(refused ? String((refused.reason as Error).message) : 'used'),
+    done: (_entry, refused) => refusals.push(refused ? (refused.reason as Error).message : 'used'),
   });
   queue.push({ key: 'a' });
   queue.push({ key: 'b' });
@@ -779,7 +782,7 @@ const request = (f: ReturnType<typeof fixture>, fields: Record<string, unknown>)
   );
 const bucketsOf = (file: ConflictFile) => blockBuckets(file, file.result, file.verdict?.verdict, file.picks, file.edits);
 
-test('Edit whole file: a proposal your edit left in a draft that can’t be split waits until you accept your edit (#533)', async () => {
+void test('Edit whole file: a proposal your edit left in a draft that can’t be split waits until you accept your edit (#533)', async () => {
   // An empty proposal is "in" any draft: before Accept my edit, nothing could take it out of Check.
   const f = fixture([conflictFile({ proposals: [{ source: 'mergiraf', text: '' }] })], () => resolved());
   validateConflictRequest({ kind: 'accept-edit-file', id: ID, version: 1, path: 'a' });
@@ -830,7 +833,7 @@ test('Edit whole file: a proposal your edit left in a draft that can’t be spli
   await assert.rejects(request(g, { kind: 'accept-edit-file' }), /Nothing your edit left waits/);
 });
 
-test('Edit whole file: a Keep after the edit keeps the edit, its Undo and its note (#533)', async () => {
+void test('Edit whole file: a Keep after the edit keeps the edit, its Undo and its note (#533)', async () => {
   const proposal = { source: 'mergiraf' as const, text: 'export const a = 3;\n' };
   const f = fixture([conflictFile({ original: twoConflicts, result: twoConflicts, proposals: [null, proposal] })], () => resolved());
   // Your edit types the first conflict's lines and leaves the second one open: the draft still splits into them.
@@ -877,7 +880,7 @@ test('Edit whole file: a Keep after the edit keeps the edit, its Undo and its no
   }
 });
 
-test('Edit whole file: Undo keeps a model proposal made after the edit on its card, never in the draft (#533)', async () => {
+void test('Edit whole file: Undo keeps a model proposal made after the edit on its card, never in the draft (#533)', async () => {
   const f = fixture([conflictFile({ original: twoConflicts, result: twoConflicts })], () => resolved());
   // Your Keep on the first conflict, then a whole-file edit that opens it again and decides the second.
   const keptFirst = twoConflicts.replace(block, '  const x = 10;\n  const y = 2;\n');
@@ -891,7 +894,7 @@ test('Edit whole file: Undo keeps a model proposal made after the edit on its ca
   assert.equal(file.result, keptFirst);
   assert.deepEqual(file.picks, ['ours', null]);
   assert.equal(file.proposals?.[0]?.source, 'model');
-  assert.equal(file.proposals?.[0]?.text, both);
+  assert.equal(file.proposals[0].text, both);
   assert.equal(file.resolverText, undefined);
   assert.deepEqual(bucketsOf(file), ['decided', 'decide']);
   // It is used once: the waiting request finds nothing left to put in.
@@ -949,7 +952,7 @@ function demotedFixture() {
   return { run, c, three, prepared };
 }
 
-test('Edit whole file: a Keep on a card of the draft’s own markers never decides another conflict (#556 review)', async () => {
+void test('Edit whole file: a Keep on a card of the draft’s own markers never decides another conflict (#556 review)', async () => {
   const { run, c, three, prepared } = demotedFixture();
   let file = (await run({ kind: 'save', contents: prepared, resolved: false })).session.files[0];
   // Your edit types conflict 1's lines, matching no option: the draft splits, but its cards are its own markers.
@@ -972,7 +975,7 @@ test('Edit whole file: a Keep on a card of the draft’s own markers never decid
   assert.equal(file.resolved, false);
 });
 
-test('Edit whole file: a choice from before the edit counts only where it named its conflict (#556 review 2)', async () => {
+void test('Edit whole file: a choice from before the edit counts only where it named its conflict (#556 review 2)', async () => {
   const { run, c, prepared } = demotedFixture();
   // Lines typed in conflict 1 match no option: the cards are the draft's own markers. A pick saved for index 0 there
   // (an older build, or crafted) names no conflict of the file.

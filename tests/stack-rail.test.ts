@@ -33,7 +33,7 @@ const member = (n: number, base: string, head: string, extra: Partial<ReviewMemb
     autoMerge: null,
     milestone: null,
     ...extra,
-  }) as ReviewMember;
+  });
 
 const signal = (m: ReviewMember, checks: QueueSignals['checks']['state'], readiness: Partial<NonNullable<QueueSignals['readiness']>> = {}, checkedAt = 1): QueueSignals => ({
   url: m.url,

@@ -140,7 +140,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function sinceLine(summary: SinceSummary, since: number, now: number): string {
   const parts = [
     summary.merged ? `${summary.merged} merged` : '',
-    summary.requests ? `${count(summary.requests, 'new review request', 'new review requests')}` : '',
+    summary.requests ? count(summary.requests, 'new review request', 'new review requests') : '',
     summary.repliers.length ? `${people(summary.repliers)} replied` : '',
     summary.red || summary.green
       ? `checks ${[summary.red ? `failed on ${summary.red}` : '', summary.green ? `passed on ${summary.green}` : ''].filter(Boolean).join(', ')}`

@@ -230,7 +230,7 @@ export function preparedBuckets(file: ConflictFile, disabled: readonly SyntaxLan
     result: file.proposals ? withProposals(file.original, file.proposals) : file.original,
   };
   const buckets = blockBuckets(prepared, prepared.result, verdict);
-  return buckets.every((b) => b !== 'decided') ? (buckets as StatsBucket[]) : undefined;
+  return buckets.every((b) => b !== 'decided') ? (buckets) : undefined;
 }
 
 /**

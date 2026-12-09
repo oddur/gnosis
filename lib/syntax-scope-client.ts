@@ -238,7 +238,7 @@ export function readDefinitions(request: {
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         timings.set(id, (timing) => {
           timings.delete(id);
           if (after)
@@ -473,7 +473,7 @@ function compare(request: NoiseRequest): Promise<Comparison> {
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         noiseTimings.set(id, (timing) => {
           noiseTimings.delete(id);
           noiseClassifyTimings.push({ ...timing, key, language: request.language, characters });
@@ -604,7 +604,7 @@ export function readSymbols(request: {
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         symbolTimings.set(id, (timing) => {
           symbolTimings.delete(id);
           countSymbolRead(timing.ms, timing.wait, timing.parses);
@@ -656,7 +656,7 @@ export function readMoves(files: MoveFile[]): Promise<MovesResult> {
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         instance.postMessage({ type: 'moves', id, files } satisfies SyntaxRequest);
       })
   );
@@ -682,7 +682,7 @@ export function checkSyntax(
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         instance.postMessage({
           type: 'check',
           id,
@@ -711,7 +711,7 @@ export function checkFormatting(language: SyntaxLanguage, before: string, after:
           return;
         }
         const id = ++nextId;
-        waiting.set(id, { resolve: resolve as (value: never) => void, reject });
+        waiting.set(id, { resolve: resolve, reject });
         instance.postMessage({
           type: 'equivalent',
           id,

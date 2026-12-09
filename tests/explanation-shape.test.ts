@@ -178,7 +178,7 @@ void test('Shape is never remembered for a repository', () => {
   assert.ok(saved);
   assert.equal('shape' in saved, false);
   const local = rememberExplanationDefault({}, 'local:/tmp/repo', options, false);
-  assert.equal('shape' in (local.localExplanationPreferences?.['local:/tmp/repo'] as object), false);
+  assert.equal('shape' in (local.localExplanationPreferences!['local:/tmp/repo'] as object), false);
 });
 
 void test('the override log: only a changed detected shape, bounded, local', () => {

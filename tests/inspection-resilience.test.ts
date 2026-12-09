@@ -47,7 +47,7 @@ void test('healthy stack members arrive while an earlier PR is stalled; cancella
     started: number[] = [];
   const controller = new AbortController();
   // The healthy members have arrived: the stalled one did not hold them back.
-  const healthy = deferred<void>();
+  const healthy = deferred<undefined>();
   const running = loadInspectionBatch(
     [1, 2, 3],
     (member) => {
@@ -56,7 +56,7 @@ void test('healthy stack members arrive while an earlier PR is stalled; cancella
     },
     (_member, result) => {
       if ('value' in result) received.push(result.value);
-      if (received.length === 2) healthy.resolve();
+      if (received.length === 2) healthy.resolve(undefined);
     },
     controller.signal,
     2

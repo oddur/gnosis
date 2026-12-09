@@ -346,7 +346,7 @@ void test('quitting cancels every active task that can be cancelled, even when o
   const activities = createActivityService();
   const cancelled: string[] = [];
   const start = (id: string, cancel?: () => void) =>
-    activities.start({ id, kind: 'exploration', title: id, detail: '' } as Parameters<typeof activities.start>[0], {
+    activities.start({ id, kind: 'exploration', title: id, detail: '' }, {
       cancel,
     });
   start('a', () => {

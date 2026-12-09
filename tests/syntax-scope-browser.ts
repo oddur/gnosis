@@ -168,7 +168,7 @@ void app.whenReady().then(async () => {
       assert.ok(Math.abs(header.offset + 1) <= 1, `${surface}: it sits right under the file header: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.fileTop) <= 1, `${surface}: the file header is at the top: ${JSON.stringify(header)}`);
       assert.ok(header.onTop, `${surface}: nothing covers the pinned header`);
-      assert.ok(header.controls.every((v) => v === '0'), `${surface}: a pinned header hides its expand controls: ${header.controls}`);
+      assert.ok(header.controls.every((v) => v === '0'), `${surface}: a pinned header hides its expand controls: ${header.controls.join(',')}`);
       for (const [other, value] of all.entries())
         if (value && other !== index) assert.ok(!value.stuck, `${surface}: only the hunk on screen pins its header (${other}: ${JSON.stringify(value)})`);
     }
@@ -891,7 +891,7 @@ void app.whenReady().then(async () => {
       h.querySelector('.diff-gap-controls > button').focus({preventScroll:true});
       return [document.activeElement.closest('[data-hunk-header]')===h,...[...h.querySelectorAll(':is(.diff-gap-gutter,.diff-gap-act,.diff-gap-controls) > button')].map(b=>getComputedStyle(b).opacity)]})()`);
     assert.deepEqual(focused.slice(0, 1), [true], 'A pinned bar\'s controls stay in the tab order');
-    assert.ok(focused.length > 1 && focused.slice(1).every((v) => v === '1'), `Focus shows a pinned bar's controls: ${focused}`);
+    assert.ok(focused.length > 1 && focused.slice(1).every((v) => v === '1'), `Focus shows a pinned bar's controls: ${focused.join(',')}`);
     await js('document.activeElement.blur()');
     // Scrolling costs no layout of its own: CSS sticky pins the headers, and pinning flips one attribute per header.
     await js(`(()=>{const s=window.stream();const row=window.stickyRow('src/sticky.ts');s.scrollTop+=row.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
@@ -1640,7 +1640,7 @@ void app.whenReady().then(async () => {
     await handled();
     await waitSettled(win.webContents, 'changes-jump');
     const cancelled = await js<number>('Math.round(window.stream().scrollTop)');
-    const stillFar = await js<number>(`window.lineTop('src/far.ts','export class FarRunner {')`);
+    const stillFar = await js<number | null>(`window.lineTop('src/far.ts','export class FarRunner {')`);
     console.log('Cancelled jump:', JSON.stringify({ beforeCancel, wheelAt: await js<number>('window.__wheelAt'), cancelled, classLine: stillFar }));
     assert.ok(stillFar === null || Math.abs(stillFar - (inWork.bottom ?? 0)) > 50, 'Wheel input stops the scroll before it lands');
     assert.deepEqual(await js(`window.jumped('src/far.ts')`), [], 'A stopped jump does not flash');

@@ -1453,7 +1453,7 @@ export function PrFileInspection({
       ref={sectionRef}
       onFocusCapture={() => setFocusedFile(true)}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedFile(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusedFile(false);
       }}
       className="commit-stream-file"
       aria-label={entry.file.path}

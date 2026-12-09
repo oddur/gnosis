@@ -295,7 +295,7 @@ void test('response links select the exact kind of outstanding feedback, ignorin
   const { responseFeedbackTarget } = await import('../lib/feedback');
   const data = structuredClone(snapshot);
   data.threads.unshift({ ...thread, id: 'own', comments: [{ ...comment, author: { login: 'oddur', avatarUrl: '' } }] });
-  const own = { ...member, author: 'oddur' } as ReviewMember;
+  const own = { ...member, author: 'oddur' };
   const items = feedbackItems(own, data);
   assert.equal(responseFeedbackTarget(items, 'oddur', 'response-threads')?.id, 'T1');
   assert.equal(responseFeedbackTarget(items, 'oddur', 'response-review')?.id, 'R1');
@@ -470,7 +470,7 @@ void test('the Feedback timeline reads oldest first, groups pushes and repeated 
   const { buildTimeline, botSummary } = await import('../lib/feedback-timeline');
   const { feedbackEvents } = await import('../src/review-thread-service');
   type Item = ReturnType<typeof feedbackItems>[number];
-  const owner = { ...member, description: 'Keep uploads ordered.', createdAt: '2026-11-01T08:00:00Z', author: 'oddur' } as ReviewMember;
+  const owner = { ...member, description: 'Keep uploads ordered.', createdAt: '2026-11-01T08:00:00Z', author: 'oddur' };
   const say = (id: string, login: string, at: string, bot = false) =>
     ({ id, member: owner, kind: 'comment', relatedThreads: [], comments: [{ ...comment, id, createdAt: at, updatedAt: at, author: { login, avatarUrl: '', ...(bot ? { __typename: 'Bot' } : {}) } }] }) as Item;
   const events = feedbackEvents([
@@ -578,7 +578,7 @@ void test('Feedback previews read bot HTML as text, and find mentions, anchors a
   assert.deepEqual(out.comments.map((c) => c.createdAt), ['2026-11-01', '2026-11-02']);
 });
 
-test('a review indexes its code threads by file path, then line, with line-less threads last', async () => {
+void test('a review indexes its code threads by file path, then line, with line-less threads last', async () => {
   const { threadIndex } = await import('../lib/feedback-timeline');
   const threads = [
     { id: 'a', path: 'src/b.ts', line: 39 },

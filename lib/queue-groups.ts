@@ -118,8 +118,7 @@ export function toggleCollapsedGroup(all: Readonly<Record<string, string[]>>, vi
   const collapse = open === undefined ? !current.has(key) : !open;
   if (collapse) current.add(key);
   else current.delete(key);
-  const next = { ...all };
-  if (current.size) next[view] = [...current];
-  else delete next[view];
-  return next;
+  if (current.size) return { ...all, [view]: [...current] };
+  const { [view]: _closed, ...rest } = all;
+  return rest;
 }

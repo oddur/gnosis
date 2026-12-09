@@ -41,7 +41,7 @@ void test('device sign-in keeps its secret in main, respects polling/slow-down/R
       const r = responses.shift();
       assert.ok(r);
       return Promise.resolve(r);
-    }) as typeof fetch,
+    }),
     identify: () => Promise.resolve('reviewer'),
     save: (token, login) => saved.push(token + ':' + login),
   });
@@ -68,7 +68,7 @@ void test('device denial, expiry, and disabled applications offer recovery witho
         now += ms;
         return Promise.resolve();
       },
-      fetch: (() => Promise.resolve(json(n++ ? { error } : deviceResponse))) as typeof fetch,
+      fetch: (() => Promise.resolve(json(n++ ? { error } : deviceResponse))),
       identify: () => Promise.resolve('reviewer'),
       save: () => assert.fail('must not save'),
     });
@@ -83,7 +83,7 @@ void test('device denial, expiry, and disabled applications offer recovery witho
       now += ms;
       return Promise.resolve();
     },
-    fetch: (() => Promise.resolve(json({ ...deviceResponse, expires_in: 5 }))) as typeof fetch,
+    fetch: (() => Promise.resolve(json({ ...deviceResponse, expires_in: 5 }))),
     identify: () => Promise.resolve('reviewer'),
     save: () => assert.fail('expired'),
   });
@@ -100,7 +100,7 @@ void test('cancelling device sign-in during identity lookup cannot overwrite a n
   const service = createGitHubAuthService({
     clientId: 'client',
     wait: () => Promise.resolve(),
-    fetch: (() => Promise.resolve(json(calls++ ? { access_token: 'old-token' } : deviceResponse))) as typeof fetch,
+    fetch: (() => Promise.resolve(json(calls++ ? { access_token: 'old-token' } : deviceResponse))),
     identify: () => {
       entered();
       return new Promise((r) => {
@@ -121,7 +121,7 @@ void test('malformed device response cannot redirect sign-in to another host', a
   const service = createGitHubAuthService({
     clientId: 'client',
     fetch: (() =>
-      Promise.resolve(json({ ...deviceResponse, verification_uri: 'https://evil.example' }))) as typeof fetch,
+      Promise.resolve(json({ ...deviceResponse, verification_uri: 'https://evil.example' }))),
     identify: () => Promise.resolve('x'),
     save: () => assert.fail('unexpected'),
   });
@@ -146,7 +146,7 @@ void test('browser OAuth uses state and PKCE, ignores an invalid callback, then 
     fetch: ((_url, init) => {
       params = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
       return Promise.resolve(json({ access_token: 'browser-token' }));
-    }) as typeof fetch,
+    }),
   });
   const completing = service.start();
   try {
@@ -263,7 +263,7 @@ void test('cancelling browser OAuth during identity lookup ends its callback and
       opened(url);
       return Promise.resolve();
     },
-    fetch: (() => Promise.resolve(json({ access_token: 'late-token' }))) as typeof fetch,
+    fetch: (() => Promise.resolve(json({ access_token: 'late-token' }))),
     identify: () => {
       entered();
       return new Promise((r) => {
