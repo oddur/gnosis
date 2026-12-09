@@ -985,7 +985,7 @@ void test('decision diagrams are scored for check order and each check outcome; 
   C2 -->|no| R2[${outcome(first)}]
   C2 -->|yes| C3{${second}}
   C3 -->|no| R3[${outcome(second)}]
-  C3 -->|yes| S[sendInvite]`;
+  C3 -->|yes| S(sendInvite)`;
   const right = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?'), expected);
   assert.deepEqual([right.order, right.outcomes, right.problems], [true, true, []]);
   assert.deepEqual(right.drawn, ['INVITE_ROLES has role?', 'archivedAt unset?', 'inviteQuota left?']);
@@ -1000,7 +1000,7 @@ void test('decision diagrams are scored for check order and each check outcome; 
   const checks = (n: number) =>
     [
       'flowchart TD',
-      ...Array.from({ length: n }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < n - 1 ? `C${i + 1}` : 'S[done]'}`),
+      ...Array.from({ length: n }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < n - 1 ? `C${i + 1}` : 'S(done)'}`),
     ].join('\n');
   assert.deepEqual(checkLimits({ kind: 'decision', mermaid: checks(8) }).problems, []);
   assert.match(checkLimits({ kind: 'decision', mermaid: checks(11) }).problems.join('\n'), /11 checks/);

@@ -10,7 +10,7 @@ import {
   readDecision,
   type DecisionLink,
 } from '../lib/decision-diagram';
-import { outlineFlowchart } from '../lib/mermaid-diagram';
+import { outlineFlowchart, sanitizeMermaid } from '../lib/mermaid-diagram';
 import {
   applyDiagramOutcome,
   diagramTextAlternative,
@@ -41,7 +41,7 @@ const CHAIN = `flowchart TD
   C2 -->|no| R2[404 project_not_found]
   C2 -->|yes| C3{archivedAt unset?}:::added
   C3 -->|no| R3[409 project_archived]
-  C3 -->|yes| S[sendInvite]
+  C3 -->|yes| S(sendInvite)
   N1>no write before this point] -.- C3`;
 
 const FILE = 'server/routes/invites.ts';
@@ -110,20 +110,48 @@ void test('a decision flowchart reads as one chain: checks in yes order, each wi
   assert.deepEqual(decision.refusals.map((node) => node.id), ['R1', 'R2', 'R3']);
   assert.ok(decisionWithinLimits(outlineFlowchart(CHAIN)));
   // Declared out of order, the yes-path still decides the order.
-  const shuffled = `flowchart TD\n  C2{b?} -->|yes| S[done]\n  C2 -->|no| R2[409]\n  C1{a?} -->|yes| C2\n  C1 -->|no| R1[403]`;
+  const shuffled = `flowchart TD\n  C2{b?} -->|yes| S(done)\n  C2 -->|no| R2[409]\n  C1{a?} -->|yes| C2\n  C1 -->|no| R1[403]`;
   assert.deepEqual(decisionOf(shuffled).checks.map((check) => check.id), ['C1', 'C2']);
 });
 
-void test('the structure check fails closed: header, yes/no edges, refusals only by "no", one chain, sizes', () => {
+void test('a check exits on whichever answer the code exits on; the other answer continues the chain', () => {
+  const router = `flowchart TD
+  C1{req.path is /healthz?} -->|yes| R1[200 ok]
+  C1 -->|no| C2{req.method is OPTIONS?}
+  C2 -->|yes| R2[preflight]
+  C2 -->|no| C3{routes.match found no handler?}
+  C3 -->|yes| R3[404 no_route]
+  C3 -->|no| S("handler(req)")`;
+  const { decision, issues } = readDecision(outlineFlowchart(router));
+  assert.deepEqual(issues, []);
+  assert.deepEqual(decision.checks.map((check) => [check.id, check.exit, check.refusal]), [
+    ['C1', 'yes', 'R1'],
+    ['C2', 'yes', 'R2'],
+    ['C3', 'yes', 'R3'],
+  ]);
+  assert.equal(decision.success?.id, 'S');
+  // Mixed polarity, where the code reads that way.
+  const mixed = router
+    .replace('req.method is OPTIONS?', 'keys.verify(apiKey) true?')
+    .replace('C2 -->|yes| R2[preflight]', 'C2 -->|no| R2[401]')
+    .replace('C2 -->|no| C3', 'C2 -->|yes| C3');
+  assert.deepEqual(readDecision(outlineFlowchart(mixed)).decision.checks.map((check) => check.exit), ['yes', 'no', 'yes']);
+  assert.match(lintDecision(router).issues.join('\n') || 'clean', /clean/);
+});
+
+void test('the structure check fails closed: header, one exit and one continue edge per check, one chain, sizes', () => {
   const issues = (source: string) => lintDecision(source).issues.join('\n');
   assert.deepEqual(lintDecision(CHAIN).issues, []);
   assert.match(issues(CHAIN.replace('flowchart TD', 'flowchart LR')), /flowchart TD/);
-  // "no" into another check: the chain must continue on "yes".
-  assert.match(issues(`flowchart TD\n  C1{a?} -->|no| C2{b?}\n  C1 -->|yes| R1[403]\n  C2 -->|yes| S[done]\n  C2 -->|no| R2[409]`), /"no" edge of C1 leads to another check/);
-  // A refusal also reached by "yes".
-  assert.match(issues(`flowchart TD\n  C1{a?} -->|no| R[403]\n  C1 -->|yes| C2{b?}\n  C2 -->|yes| R\n  C2 -->|no| R2[409]`), /Outcome R .* only by "no" edges/);
+  // Both edges of a check lead to outcomes, or both continue.
+  assert.match(issues(`flowchart TD\n  C1{a?} -->|no| R0[400]\n  C1 -->|yes| R1[403]\n  C2{b?} -->|yes| S(done)\n  C2 -->|no| R2[409]`), /exactly one edge to its outcome/);
+  assert.match(issues(`flowchart TD\n  C1{a?} -->|no| C2{b?}\n  C1 -->|yes| C3{c?}\n  C2 -->|yes| R2[409]\n  C2 -->|no| C3\n  C3 -->|yes| R3[x]\n  C3 -->|no| S(done)`), /exactly one edge to its outcome/);
+  // An outcome reached by an edge that is not a check's exit.
+  assert.match(issues(`flowchart TD\n  C1{a?} -->|no| R[403]\n  C1 -->|yes| C2{b?}\n  C2 -->|yes| R2[409]\n  C2 -->|no| S(done)\n  R2 --> R`), /Outcome R .* only by the exit edges/);
+  // The success action must be rounded: a rectangle after the last check reads as a second outcome.
+  assert.match(issues(CHAIN.replace('S(sendInvite)', 'S[sendInvite]')), /exactly one edge to its outcome/);
   // An unlabelled edge from a check.
-  assert.match(issues(`flowchart TD\n  C1{a?} --> C2{b?}\n  C1 -->|no| R1[403]\n  C2 -->|yes| S[done]\n  C2 -->|no| R2[409]`), /exactly two edges/);
+  assert.match(issues(`flowchart TD\n  C1{a?} --> C2{b?}\n  C1 -->|no| R1[403]\n  C2 -->|yes| S(done)\n  C2 -->|no| R2[409]`), /exactly two edges/);
   // Two separate chains.
   assert.match(issues(`flowchart TD\n  C1{a?} -->|yes| S1[x]\n  C1 -->|no| R1[403]\n  C2{b?} -->|yes| S2[y]\n  C2 -->|no| R2[409]`), /one chain/);
   // A stray node.
@@ -132,10 +160,10 @@ void test('the structure check fails closed: header, yes/no edges, refusals only
   assert.match(issues(`${CHAIN}\n  N2>a note] --> C1`), /dotted line/);
   // Long conditions, too many checks, subgraphs.
   assert.match(issues(CHAIN.replace('project found?', 'the project exists in the store and is visible?')), /longer than 5 words/);
-  const many = ['flowchart TD', ...Array.from({ length: 11 }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < 10 ? `C${i + 1}` : 'S[done]'}`)].join('\n');
+  const many = ['flowchart TD', ...Array.from({ length: 11 }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < 10 ? `C${i + 1}` : 'S(done)'}`)].join('\n');
   assert.match(issues(many), /Too many checks \(11/);
   assert.equal(decisionWithinLimits(outlineFlowchart(many)), false);
-  assert.match(issues(`flowchart TD\n  subgraph g [G]\n  C1{a?} -->|yes| C2{b?}\n  end\n  C1 -->|no| R1[x]\n  C2 -->|yes| S[done]\n  C2 -->|no| R2[y]`), /subgraphs/);
+  assert.match(issues(`flowchart TD\n  subgraph g [G]\n  C1{a?} -->|yes| C2{b?}\n  end\n  C1 -->|no| R1[x]\n  C2 -->|yes| S(done)\n  C2 -->|no| R2[y]`), /subgraphs/);
 });
 
 void test('the lines the writer was given: new-side hunk lines, numbered excerpts and whole files, never the old side', () => {
@@ -198,7 +226,9 @@ void test('intents accept "decision", ordered after architecture; the intent sch
   assert.deepEqual(intents.map((intent) => intent.kind), ['decision', 'sequence'], 'one per kind, decision before sequence');
   assert.match(DIAGRAM_INTENT_SCHEMA, /"decision"/);
   assert.match(DIAGRAM_INTENT_PROMPT, /"decision"/);
-  assert.match(DECISION_DIAGRAM_PROMPT, /flowchart TD/);
+  // The prompt's example passes the check it will face.
+  const example = /EXAMPLE \(the form, not facts\)\n([\s\S]*?)\nWhat it shows:/.exec(DECISION_DIAGRAM_PROMPT)?.[1] ?? '';
+  assert.deepEqual(lintDecision(sanitizeMermaid(example, 'architecture')).issues, []);
 });
 
 void test('the explainer, mechanism and illustration routing exclude a fixed chain of checks from simulations', () => {
@@ -325,7 +355,7 @@ void test('the order message names its scope: the function with outlines, the fi
 void test('a decision fallback keeps every check: grouped or a cut end said in the title passes, a missing middle check does not', () => {
   const previous = { mermaid: CHAIN, links: links({ C1: 2, C2: 6, C3: 9 }) };
   const two = (first: string, second: string, map: Record<string, number>, title: string) => ({
-    mermaid: `flowchart TD\n  C1{${first}} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C2{${second}}\n  C2 -->|no| R2[409 project_archived]\n  C2 -->|yes| S[sendInvite]`,
+    mermaid: `flowchart TD\n  C1{${first}} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C2{${second}}\n  C2 -->|no| R2[409 project_archived]\n  C2 -->|yes| S(sendInvite)`,
     links: links(map),
     title,
   });
@@ -346,7 +376,7 @@ void test('the pipeline: a decision fallback that drops a middle check is not sh
   const full = JSON.stringify({ title: 'Invite checks', mermaid: CHAIN, links: links({ C1: 2, C2: 6, C3: 9 }) });
   const shorter = JSON.stringify({
     title: 'Invite checks',
-    mermaid: 'flowchart TD\n  C1{INVITE_ROLES has role?} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C3{archivedAt unset?}\n  C3 -->|no| R3[409 project_archived]\n  C3 -->|yes| S[sendInvite]',
+    mermaid: 'flowchart TD\n  C1{INVITE_ROLES has role?} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C3{archivedAt unset?}\n  C3 -->|no| R3[409 project_archived]\n  C3 -->|yes| S(sendInvite)',
     links: links({ C1: 2, C3: 9 }),
   });
   const wrong = JSON.stringify({ verdict: 'repair', findings: [{ severity: 'wrong', text: 'The lookup returns 404, not 410.' }] });

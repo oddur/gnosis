@@ -112,7 +112,7 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
   F -->|reports| G[ResultStore]:::added
   G -->|notifies| H[caller callback]:::context`,
   };
-  // A guard chain: the checks in the code's order, each "no" to its outcome, a note on a side effect.
+  // A guard chain: the checks in the code's order, each asked as the code reads it and exiting on "yes" to its outcome.
   const decision: ExplanationDiagram = {
     id: 't2-decision',
     kind: 'decision',
@@ -122,13 +122,13 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
     status: 'ready',
     mermaid: `flowchart TD
   E([enqueueCommand]) --> C1
-  C1{queue.closed unset?} -->|no| R1[Err QueueClosed]
-  C1 -->|yes| C2{command.size within maxBytes?}
-  C2 -->|no| R2[Err TooLarge]
-  C2 -->|yes| C3{pending below capacity?}:::added
-  C3 -->|no| R3[wait for a slot]
-  C3 -->|yes| S[push and wake worker]
-  N1>no slot taken before this point] -.- C3`,
+  C1{queue.closed set?} -->|yes| R1[Err QueueClosed]
+  C1 -->|no| C2{command.size over maxBytes?}
+  C2 -->|yes| R2[Err TooLarge]
+  C2 -->|no| C3{pending at capacity?}:::added
+  C3 -->|yes| R3[wait for a slot]
+  C3 -->|no| S(push and wake worker)
+  N1>no slot taken on any exit above] -.- C3`,
   };
   const failed: ExplanationDiagram = { id: 't2-failed', kind: 'architecture', title: 'Dropped diagram', question: '', takeaway: '', status: 'failed' };
   const legacy = (generated as { slide: { svgIllustration?: unknown } }[])[0].slide.svgIllustration as ReviewGuide['slides'][number]['svgIllustration'];
