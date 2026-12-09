@@ -214,6 +214,12 @@ jobs:
           GNOSIS_RELEASE_KIND: ${{ env.RELEASE_KIND }}
         run: npm run publish
 
+      # The worktree terminal (docs/terminal.md) in the app just published: on macOS, node-pty's binaries carry the
+      # app's signature; on every OS, the app runs a shell in a PTY and reads its output. After publishing, so it never
+      # blocks a release: a failure means this release's terminal is broken and the next one must fix it.
+      - name: Check the packaged terminal
+        run: node scripts/check-packaged-terminal.mjs
+
       # A stable user must never be offered a prerelease, and update.electronjs.org serves every release that is not
       # flagged prerelease. Check the flag every job published under; if a pre-release tag is not flagged, flag it and fail.
       - name: Check the release's prerelease flag
