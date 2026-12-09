@@ -1,8 +1,18 @@
+import { DECISION_LIMITS, readDecision } from '../../lib/decision-diagram';
 import { evidenceInSection } from '../../lib/diagram-evidence';
+import { outlineFlowchart } from '../../lib/mermaid-diagram';
 import type { IndexedHunk } from '../../lib/diff-parse';
 import type { DiffHunk } from '../../lib/types';
 import type { EvalDiagram, EvalDiagramIntent, EvalPipelineResult, EvalPlace } from './pipeline-adapter';
-import { isNoneScenario, type DiagramKind, type DiagramLabel, type PlaceLabel, type Scenario } from './scenarios';
+import {
+  checkNames,
+  isNoneScenario,
+  type DecisionExpectation,
+  type DiagramKind,
+  type DiagramLabel,
+  type PlaceLabel,
+  type Scenario,
+} from './scenarios';
 import type { JudgeVerdict } from './judge';
 
 /**
@@ -245,7 +255,14 @@ export function checkLimits(diagram: Pick<EvalDiagram, 'kind' | 'mermaid'>): { o
   if (!diagram.mermaid) return { ok: false, problems: ['no Mermaid source'] };
   const counts = countMermaid(diagram.mermaid);
   const problems: string[] = [];
-  if (diagram.kind === 'sequence') {
+  if (diagram.kind === 'decision') {
+    // A chain of checks has its own limits (lib/decision-diagram.ts): more nodes, no subgraphs, yes/no edges.
+    if (counts.type !== 'flowchart') problems.push('not a flowchart');
+    const diamonds = new Set([...diagram.mermaid.matchAll(/(?:^|[\s>|&])([A-Za-z_][\w-]*)\{(?!\{)/gm)].map((match) => match[1])).size;
+    if (diamonds > DECISION_LIMITS.decisions) problems.push(`${diamonds} checks (max ${DECISION_LIMITS.decisions})`);
+    if (counts.nodes > DECISION_LIMITS.nodes) problems.push(`${counts.nodes} nodes (max ${DECISION_LIMITS.nodes})`);
+    if (counts.subgraphs) problems.push(`${counts.subgraphs} subgraphs (none allowed)`);
+  } else if (diagram.kind === 'sequence') {
     if (counts.type !== 'sequence') problems.push('not a sequenceDiagram');
     if (counts.participants > LIMITS.participants)
       problems.push(`${counts.participants} participants (max ${LIMITS.participants})`);
@@ -324,6 +341,56 @@ export function checkEvidence(intent: EvalDiagramIntent | undefined, hunks: Diff
   };
 }
 
+// ── Decision diagrams ───────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface DecisionScore {
+  /** Every expected check is drawn, in the code's order along the yes-path. */
+  order: boolean;
+  /** Each expected check's "no" leads to its expected outcome. */
+  outcomes: boolean;
+  /** The checks as drawn, first to last. */
+  drawn: string[];
+  problems: string[];
+}
+
+/**
+ * A decision diagram against its label: the expected checks must appear along the yes-path in order (other checks
+ * may sit between them), and each one's "no" must lead to its expected outcome. Names match ignoring case and
+ * punctuation, as must-include does.
+ */
+export function scoreDecision(mermaid: string, expected: DecisionExpectation): DecisionScore {
+  const outline = outlineFlowchart(mermaid);
+  const { decision, issues } = readDecision(outline);
+  const label = new Map(outline.nodes.map((node) => [node.id, node.label]));
+  const has = (text: string, names: readonly string[]) =>
+    names.some((name) => !!normalize(name) && normalize(text).includes(normalize(name)));
+  const problems = issues.map((issue) => `structure: ${issue}`);
+  let order = true;
+  let outcomes = true;
+  let at = -1;
+  expected.checks.forEach((check, index) => {
+    const names = checkNames(check);
+    const found = decision.checks.findIndex((drawn, position) => position > at && has(drawn.label, names));
+    if (found < 0) {
+      order = false;
+      outcomes = false;
+      const anywhere = decision.checks.some((drawn) => has(drawn.label, names));
+      problems.push(`check ${names.join(' / ')} ${anywhere ? 'is drawn out of order' : 'is not drawn'}`);
+      return;
+    }
+    at = found;
+    const refusal = decision.checks[found].refusal;
+    const outcome = checkNames(expected.outcomes[index] ?? []);
+    if (!refusal || !has(label.get(refusal) ?? '', outcome)) {
+      outcomes = false;
+      problems.push(
+        `check ${names.join(' / ')} must refuse with ${outcome.join(' / ')}, drawn: ${refusal ? (label.get(refusal) ?? refusal) : 'nothing'}`
+      );
+    }
+  });
+  return { order, outcomes, drawn: decision.checks.map((check) => check.label.replace(/\n/g, ' ')), problems };
+}
+
 // ── Records and the summary ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** Paths of a diagram's PNGs, relative to the gallery. */
@@ -354,6 +421,8 @@ export interface DiagramRecord {
   repaired: boolean;
   judge?: JudgeVerdict;
   judgeError?: string;
+  /** A decision diagram matched to a decision label: its order and outcomes against the label. */
+  decision?: DecisionScore;
 }
 
 export interface ScenarioRecord {
@@ -376,6 +445,8 @@ export interface ScenarioRecord {
     noneRespected: number;
   };
   caps: { ok: boolean; problems: string[] };
+  /** Decision labels in the scenario, and how many the plan matched with a decision intent. */
+  decisions?: { labels: number; chosen: number };
   diagrams: DiagramRecord[];
   /**
    * Calls the harness counted (every pipeline call goes through its `generate`), and what the pipeline itself
@@ -424,6 +495,11 @@ export interface RunSummary {
   evidence: Metric;
   coverage: Metric;
   shownValid: Metric;
+  /**
+   * Guard chains: decision labels the plan answered with a decision intent, and the shown decision diagrams whose
+   * checks are in the code's order and whose outcomes match.
+   */
+  decision: { kindChosen: Metric; order: Metric; outcomes: Metric };
   judge: {
     judged: number;
     errors: number;
@@ -500,6 +576,7 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
   const withSource = diagrams.filter((record) => record.diagram.mermaid || record.diagram.svgIllustration);
   const covered = diagrams.flatMap((record) => (record.coverage ? [record.coverage] : []));
   const pipelineCalls = records.reduce((sum, record) => sum + record.calls.pipeline, 0);
+  const decisionScores = shown.flatMap((record) => (record.decision ? [record.decision] : []));
   const judgeCalls = records.reduce((sum, record) => sum + record.calls.judge, 0);
   return {
     run,
@@ -540,6 +617,14 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
       covered.reduce((sum, coverage) => sum + coverage.found.length + coverage.missing.length, 0)
     ),
     shownValid: metric(shown.filter((record) => record.valid).length, shown.length),
+    decision: {
+      kindChosen: metric(
+        records.reduce((sum, record) => sum + (record.decisions?.chosen ?? 0), 0),
+        records.reduce((sum, record) => sum + (record.decisions?.labels ?? 0), 0)
+      ),
+      order: metric(decisionScores.filter((score) => score.order).length, decisionScores.length),
+      outcomes: metric(decisionScores.filter((score) => score.outcomes).length, decisionScores.length),
+    },
     judge: {
       judged: judged.length,
       errors: shown.filter((record) => record.judgeError).length,
@@ -727,6 +812,11 @@ export function formatSummary(
     `  "None"        scenarios ${percent(summary.noneScenarios)}, places ${percent(summary.nonePlaces)}`,
     `  Diagrams      ${summary.planned} planned, ${summary.shown} shown; drop ${percent(summary.dropRate)}, repair ${percent(summary.repairRate)}`,
     `  Checks        Mermaid parse ${percent(summary.mermaidParse)}, SVG lint ${percent(summary.svgLint)}, limits ${percent(summary.limits)}, caps ${percent(summary.caps)}`,
+    ...(summary.decision.kindChosen.total
+      ? [
+          `  Decisions     kind chosen ${percent(summary.decision.kindChosen)}, check order ${percent(summary.decision.order)}, outcomes ${percent(summary.decision.outcomes)}`,
+        ]
+      : []),
     `  Grounding     evidence in scope ${percent(summary.evidence)} (what the pipeline dropped is not reported), must-include ${percent(summary.coverage)}`,
     `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity median ${fixed(summary.judge.clarityMedian, 1)} (mean ${fixed(summary.judge.clarity)}, lowest ${summary.judge.clarityMin ?? 'n/a'}), mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
     `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens${summary.calls.pipelineReported === null ? '' : `; the pipeline reports ${summary.calls.pipelineReported}`}`,
@@ -772,6 +862,9 @@ export function scenarioRecord(options: {
         repaired: diagram.attempts.some((attempt) => attempt.stage !== 'generate'),
         ...(judge?.verdict ? { judge: judge.verdict } : {}),
         ...(judge?.error ? { judgeError: judge.error } : {}),
+        ...(choice?.label?.decision && diagram.kind === 'decision' && diagram.mermaid
+          ? { decision: scoreDecision(diagram.mermaid, choice.label.decision) }
+          : {}),
       };
     })
   );
@@ -800,10 +893,21 @@ export function scenarioRecord(options: {
       noneRespected: kinds.noneRespected,
     },
     caps: checkCaps(result),
+    decisions: {
+      labels: decisionLabels(scenario),
+      chosen: [...kinds.intents.values()].filter((choice) => choice.result === 'hit' && choice.label?.kind === 'decision').length,
+    },
     diagrams,
     calls: options.calls,
   };
 }
+
+/** How many diagrams a scenario labels as decision diagrams. */
+const decisionLabels = (scenario: Pick<Scenario, 'places'>) =>
+  scenario.places.reduce(
+    (sum, place) => sum + (place.diagrams === 'none' ? 0 : place.diagrams.filter((diagram) => diagram.kind === 'decision').length),
+    0
+  );
 
 /** A scenario whose pipeline run failed: every label is missed, and nothing was planned. */
 export function failedScenarioRecord(
@@ -825,6 +929,7 @@ export function failedScenarioRecord(
     planned: [],
     kinds: { tp: 0, fp: 0, fn, neutral: 0, missed: [], noneGroups: 0, noneRespected: 0 },
     caps: { ok: false, problems: ['the pipeline failed'] },
+    decisions: { labels: decisionLabels(scenario), chosen: 0 },
     diagrams: [],
     calls,
   };

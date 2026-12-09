@@ -1,12 +1,22 @@
 import type { ExplainerIdea, InteractiveExplainer, ReviewGuide, Slide } from './types';
 import { normalizeReviewTerms, plainTermText } from './explanation-terms';
 import { PROSE_STYLE_RULES } from './prose-style';
+import { DECISION_NOT_SIMULATION } from './diagram-prompts/shared';
 
 export const EXPLAINER_IDEA_DIRECTIVE = `
 INTERACTIVE EXPLAINER (optional): Identify topics where manipulating an example would help explain an algorithm, queue, concurrency rule, protocol, state transition, or data flow in this change.
 Set "explainerIdea" to {"title": a short concept title, "description": one sentence naming what the reader can change and what they will learn}, or null when not useful.
+${DECISION_NOT_SIMULATION} Set "explainerIdea" to null for one.
 Suggest at most one focused simulation per slide. Ordinary config, dependency, copy, and mechanical refactors do not need one. Do not generate HTML or JavaScript now; generation happens only when the reader selects Explore.
 `;
+
+/**
+ * A section whose plan has a decision diagram (a fixed chain of checks, lib/decision-diagram.ts) gets no interactive
+ * explainer: the static diagram answers its question, and a simulation of fixed checks only adds Play and Step.
+ */
+export function explainerIdeaBeside(idea: ExplainerIdea | null, plannedKinds: readonly string[]): ExplainerIdea | null {
+  return plannedKinds.includes('decision') ? null : idea;
+}
 
 export function normalizeExplainerIdea(value: unknown): ExplainerIdea | null {
   if (!value || typeof value !== 'object') return null;

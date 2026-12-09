@@ -1,0 +1,111 @@
+{
+  "id": "invite-guard-chain",
+  "change": "Ordered permission and validation checks in a request handler",
+  "title": "Let project owners and admins invite people by email",
+  "description": "Adds POST /projects/:projectId/invites. The handler checks the caller's role, that the project exists and is not archived, that the email is in an allowed domain and not already a member, and the daily invite quota, each with its own status, before it sends the invite and spends the quota.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR is one handler; its chain of checks is drawn beside the handler, and a map of three files adds nothing.",
+      "diagrams": "none",
+      "alsoAcceptable": [
+        "decision"
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the invite handler and its checks",
+      "files": [
+        "server/routes/invites.ts"
+      ],
+      "why": "Which check refuses first, and with which status, is the question a reviewer asks of this handler.",
+      "diagrams": [
+        {
+          "kind": "decision",
+          "mustInclude": [
+            "createInvite",
+            "INVITE_ROLES",
+            "archivedAt",
+            "inviteQuota",
+            "sendInvite"
+          ],
+          "mustShow": [
+            "the role check runs first and refuses with 403",
+            "a missing project is 404, an archived one 409",
+            "a domain outside allowedDomains is 422 and an existing member 409",
+            "the quota is checked last, with 429, before sendInvite"
+          ],
+          "why": "Six ordered guards, each with its own status, are a decision chain, not a flow between participants.",
+          "decision": {
+            "checks": [
+              [
+                "INVITE_ROLES",
+                "session.role",
+                "role"
+              ],
+              [
+                "projects.find",
+                "project found",
+                "project exists",
+                "project missing",
+                "project?"
+              ],
+              [
+                "archivedAt",
+                "archived"
+              ],
+              [
+                "isAllowedDomain",
+                "allowedDomains",
+                "domain"
+              ],
+              [
+                "members.has",
+                "member"
+              ],
+              [
+                "inviteQuota",
+                "remaining",
+                "quota"
+              ]
+            ],
+            "outcomes": [
+              [
+                "forbidden_role",
+                "403"
+              ],
+              [
+                "project_not_found",
+                "404"
+              ],
+              [
+                "project_archived"
+              ],
+              [
+                "domain_not_allowed",
+                "422"
+              ],
+              [
+                "already_member"
+              ],
+              [
+                "invite_quota_exceeded",
+                "429"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the daily invite quota and the route",
+      "files": [
+        "server/invites/quota.ts",
+        "server/routes/index.ts"
+      ],
+      "why": "A counter with a limit and one route line read faster as code.",
+      "diagrams": "none"
+    }
+  ]
+}

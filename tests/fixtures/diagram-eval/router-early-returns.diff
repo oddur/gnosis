@@ -1,0 +1,72 @@
+diff --git a/gateway/router.ts b/gateway/router.ts
+--- a/gateway/router.ts
++++ b/gateway/router.ts
+@@ -1,7 +1,27 @@
+ import type { IncomingRequest, RouteResult } from './types';
+ import { routes } from './routes';
++import { keys } from './keys';
++import { preflight } from './cors';
++import { serveStatic } from './static';
+ 
++/**
++ * Every request passes the same gates in order: the health check and CORS preflight answer without a key, static
++ * files are public, and everything else needs a valid API key before a route is matched.
++ */
+ export async function route(req: IncomingRequest): Promise<RouteResult> {
++  if (req.path === '/healthz') {
++    return { status: 200, body: 'ok' };
++  }
++  if (req.method === 'OPTIONS') {
++    return preflight(req);
++  }
++  if (req.path.startsWith('/static/')) {
++    return serveStatic(req.path);
++  }
++  const apiKey = req.headers['x-api-key'];
++  if (!apiKey || !(await keys.verify(apiKey))) {
++    return { status: 401, body: 'invalid_api_key' };
++  }
+   const handler = routes.match(req.method, req.path);
+   if (!handler) {
+     return { status: 404, body: 'no_route' };
+diff --git a/gateway/keys.ts b/gateway/keys.ts
+new file mode 100644
+--- /dev/null
++++ b/gateway/keys.ts
+@@ -0,0 +1,15 @@
++import { createHash, timingSafeEqual } from 'node:crypto';
++import { apiKeys } from './store';
++
++const digest = (value: string) => createHash('sha256').update(value).digest();
++
++/** API keys are stored as SHA-256 digests; a key is valid when its digest matches an active one. */
++export const keys = {
++  async verify(apiKey: string): Promise<boolean> {
++    const record = await apiKeys.findByPrefix(apiKey.slice(0, 8));
++    if (!record || record.revokedAt) return false;
++    const given = digest(apiKey);
++    const stored = Buffer.from(record.digest, 'hex');
++    return given.length === stored.length && timingSafeEqual(given, stored);
++  },
++};
+diff --git a/gateway/static.ts b/gateway/static.ts
+new file mode 100644
+--- /dev/null
++++ b/gateway/static.ts
+@@ -0,0 +1,16 @@
++import path from 'node:path';
++import { readFile } from 'node:fs/promises';
++import type { RouteResult } from './types';
++
++const ROOT = path.resolve(__dirname, '../public');
++
++/** A file under public/, or 404. A path that escapes the folder is 404 too. */
++export async function serveStatic(requestPath: string): Promise<RouteResult> {
++  const file = path.resolve(ROOT, `.${requestPath.slice('/static'.length)}`);
++  if (!file.startsWith(`${ROOT}${path.sep}`)) return { status: 404, body: 'not_found' };
++  try {
++    return { status: 200, body: await readFile(file) };
++  } catch {
++    return { status: 404, body: 'not_found' };
++  }
++}

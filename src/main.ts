@@ -223,6 +223,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
+import { definitionKey } from '../lib/decision-diagram';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
 import { extractDiagramIntents, type DiagramIntentsResult } from '../lib/diagram-intents';
@@ -232,7 +233,7 @@ import { loadElkScript, loadMermaidScript } from './mermaid-script';
 import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
-import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
+import { captureExplainerContext, explainerIdeaBeside, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
 import { checkForUpdate, listReleases, normalizeUpdateChannel, type UpdateChannel } from '../lib/updater';
@@ -3921,6 +3922,8 @@ async function runBackgroundGeneration(
             // Evidence lands in the place's own code; a link elsewhere in the PR opens in Changes.
             inScope: (evidence) => evidenceInSection(evidence, hunks),
             linkable: (evidence) => prFiles.has(evidence.filePath),
+            // A decision diagram's checks run top to bottom within one definition (lib/decision-diagram.ts).
+            definitionOf: (evidence) => definitionKey(outlines, evidence),
           };
         });
         if (diagramsMode === 'automatic') {
@@ -4017,7 +4020,8 @@ async function runBackgroundGeneration(
               d2Diagram: writerOutput.d2Diagram,
               mechanism: writerOutput.mechanism,
               svgIllustration: writerOutput.svgIllustration,
-              explainerIdea: normalizeExplainerIdea(writerOutput.explainerIdea),
+              // A guard chain gets its static decision diagram, not a simulation (lib/explainer.ts).
+              explainerIdea: explainerIdeaBeside(normalizeExplainerIdea(writerOutput.explainerIdea), (plannedPlaces[idx + 1]?.diagrams ?? []).map((d) => d.kind)),
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
               importance: topic.importance,
