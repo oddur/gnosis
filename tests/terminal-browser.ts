@@ -308,8 +308,15 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     if (forced.length) console.warn(`Teardown force-killed shells that did not exit: ${forced.join(', ')}.`);
     if (registry.size()) console.warn(`Teardown: ${registry.size()} tracked processes still running; ending them.`);
     registry.kill();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+    // Best effort: on Windows a killed console host can hold the folder a moment longer than its shell. A delete that
+    // still fails after its retries is logged and left to the system's temp cleanup; it never fails a passing suite.
+    // (Thrown here, it was an unhandled rejection that ended the suite with exit code 1.)
+    for (const folder of [root, dir])
+      try {
+        fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+      } catch (error) {
+        console.warn(`Left temp folder ${folder}: ${String(error)}`);
+      }
     app.exit(process.exitCode ? 1 : 0);
   }
 });
