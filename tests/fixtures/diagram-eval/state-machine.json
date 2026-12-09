@@ -34,6 +34,14 @@
     },
     {
       "place": "topic",
+      "hint": "the transition table",
+      "files": ["src/tickets/ticket-lifecycle.ts"],
+      "why": "The table is the lifecycle; the overview's state diagram may sit here instead, beside the code that defines it.",
+      "diagrams": "none",
+      "alsoAcceptable": ["state"]
+    },
+    {
+      "place": "topic",
       "hint": "TicketService applies events",
       "files": ["src/tickets/ticket-service.ts", "src/tickets/ticket-repository.ts"],
       "why": "One method that reads, checks and saves; the code is clearer than a diagram.",

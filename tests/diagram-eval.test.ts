@@ -128,6 +128,45 @@ void test('an acceptable kind matches a label, and a missed label is a false neg
   assert.equal(recall(0, 0), 1, 'no diagram expected: nothing missed');
 });
 
+void test('a label met in another place that accepts its kind is a hit: a class diagram in the overview, a state in its table section', () => {
+  const scenarios = loadScenarios();
+  const byId = (id: string) => scenarios.find((scenario) => scenario.id === id) as (typeof scenarios)[number];
+  const blob = scoreKindChoice(
+    groupPlaces(byId('blob-store-trait'), {
+      places: [
+        place('overview', [], intent('o', 'class')),
+        place('s1', ['src/storage/mod.rs', 'src/upload.rs']),
+        place('s2', ['src/storage/disk.rs']),
+      ],
+    })
+  );
+  assert.deepEqual([blob.tp, blob.fp, blob.fn, blob.neutral], [1, 0, 0, 0]);
+  assert.equal(blob.intents.get('overview::o')?.result, 'hit');
+  assert.equal(blob.intents.get('overview::o')?.label?.kind, 'class', 'the label is scored against the drawing');
+  const tickets = scoreKindChoice(
+    groupPlaces(byId('state-machine'), {
+      places: [
+        place('overview', []),
+        place('s1', ['src/tickets/ticket-lifecycle.ts'], intent('t', 'state')),
+        place('s2', ['src/tickets/ticket-service.ts']),
+      ],
+    })
+  );
+  assert.deepEqual([tickets.tp, tickets.fp, tickets.fn], [1, 0, 0]);
+  // Drawn in both places: the label's own place is the hit, the other one stays neutral.
+  const both = scoreKindChoice(
+    groupPlaces(byId('blob-store-trait'), {
+      places: [
+        place('overview', [], intent('o', 'class')),
+        place('s1', ['src/storage/mod.rs', 'src/upload.rs'], intent('t', 'class')),
+        place('s2', ['src/storage/disk.rs']),
+      ],
+    })
+  );
+  assert.deepEqual([both.tp, both.fp, both.fn, both.neutral], [1, 0, 0, 1]);
+  assert.equal(both.intents.get('s1::t')?.result, 'hit');
+});
+
 void test('a single-section explanation pools the overview and the section', () => {
   const groups = groupPlaces(
     { places: labels },

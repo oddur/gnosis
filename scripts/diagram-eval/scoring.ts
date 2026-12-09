@@ -96,6 +96,10 @@ export const intentKey = (placeKey: string, intentId: string) => `${placeKey}::$
  * Kind precision and recall per place (design §7). Within a group, an intent of a label's kind matches it first; then
  * one of the label's `acceptableKinds`. Each label and each intent matches at most once, so a second intent of a kind
  * is a false positive: redundancy counts against the plan.
+ *
+ * Then across places: a label still unmatched is a hit for a free intent of its kind in another place whose labels
+ * accept that kind (`alsoAcceptable`). A PR whose whole point is one type change may draw its class diagram in the
+ * overview instead of the section: right kind, accepted place. Otherwise that intent stays neutral and the label a miss.
  */
 export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
   const score: KindChoice = {
@@ -108,7 +112,7 @@ export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
     noneGroups: 0,
     noneRespected: 0,
   };
-  for (const group of groups) {
+  const states = groups.map((group) => {
     const labels = group.labels.flatMap((place) => (place.diagrams === 'none' ? [] : place.diagrams));
     const neutralKinds = new Set(group.labels.flatMap((place) => place.alsoAcceptable ?? []));
     const intents = group.places.flatMap((place) => place.intents.map((intent) => ({ place, intent })));
@@ -129,6 +133,24 @@ export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
         const { place, intent } = intents[index];
         score.intents.set(intentKey(place.key, intent.id), { result: pass, label, group: group.name });
       }
+    return { group, labels, neutralKinds, intents, free, matched };
+  });
+  for (const state of states)
+    for (const label of state.labels) {
+      if (state.matched.has(label)) continue;
+      for (const other of states) {
+        if (other === state || !other.neutralKinds.has(label.kind)) continue;
+        const index = [...other.free].find((i) => other.intents[i].intent.kind === label.kind);
+        if (index === undefined) continue;
+        other.free.delete(index);
+        state.matched.add(label);
+        score.tp++;
+        const { place, intent } = other.intents[index];
+        score.intents.set(intentKey(place.key, intent.id), { result: 'hit', label, group: other.group.name });
+        break;
+      }
+    }
+  for (const { group, labels, neutralKinds, intents, free, matched } of states) {
     let unexpected = 0;
     for (const index of free) {
       const { place, intent } = intents[index];

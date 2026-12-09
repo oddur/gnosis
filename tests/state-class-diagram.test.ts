@@ -111,6 +111,25 @@ void test('a state diagram reads as states, transitions with triggers and tags, 
   assert.ok(stateWithinLimits(outline));
 });
 
+void test('the state lint: a guard in brackets is not counted as trigger words; every live state is reachable', () => {
+  const issues = (source: string) => lintState(source).issues.join('\n');
+  assert.doesNotMatch(issues(LIFECYCLE.replace('charge() throws [new]', 'handler throws [attempt < MAX_ATTEMPTS] [new]')), /longer than/);
+  // A state entered only by a removed transition looks unreachable in the new code.
+  const socket = `stateDiagram-v2
+  [*] --> idle
+  idle --> connecting : connect()
+  connecting --> open : onopen
+  open --> reconnecting : onclose [new]
+  reconnecting --> connecting : timer [new]
+  open --> closed : onclose [removed]`;
+  assert.match(issues(socket), /State closed is entered only by removed transitions/);
+  assert.doesNotMatch(issues(`${socket}\n  reconnecting --> closed : close()`), /entered only|cannot be reached/);
+  // With a start marker, a live state must be reachable from it.
+  assert.match(issues(`${LIFECYCLE}\n  Shipped --> Refunded : refund() [new]`), /Shipped cannot be reached from the start marker/);
+  // A removed state may be unreachable; transitions into it do not count as the way in.
+  assert.doesNotMatch(issues(`${LIFECYCLE}\n  Paid --> Lost : lose() [removed]\n  class Lost removed`), /Lost/);
+});
+
 void test('the state lint fails closed: header, composites, choices, notes, triggers, markers and marks', () => {
   const issues = (source: string) => lintState(source).issues.join('\n');
   assert.match(issues(LIFECYCLE.replace('stateDiagram-v2', 'stateDiagram')), /stateDiagram-v2/);

@@ -16,9 +16,10 @@ export const STATE_LIMITS = {
   states: 10,
   minStates: 2,
   transitions: 16,
-  /** Words in a trigger, its tag aside. */
+  /** Words in a trigger, its tag and its guard aside. */
   triggerWords: 5,
-  triggerChars: 48,
+  /** Characters in a trigger with its guard. */
+  triggerChars: 72,
   /** An entity starts in one state. */
   starts: 1,
   ends: 3,
@@ -191,14 +192,48 @@ export function lintState(source: string): { outline: StateOutline; issues: stri
     const marker = transition.from === STATE_MARKER || transition.to === STATE_MARKER;
     if (!marker && !transition.trigger)
       issues.push(`Transition ${transition.from} --> ${transition.to} has no trigger: label it with the code name that makes it (a function, event or condition).`);
-    if (transition.trigger && (words(transition.trigger) > STATE_LIMITS.triggerWords || transition.trigger.length > STATE_LIMITS.triggerChars))
+    // A guard in brackets ("handler throws [attempt < MAX_ATTEMPTS]") does not count toward the trigger's words.
+    const said = transition.trigger?.replace(/\[[^\]]*\]/g, ' ').trim();
+    if (transition.trigger && said !== undefined && (words(said) > STATE_LIMITS.triggerWords || transition.trigger.length > STATE_LIMITS.triggerChars))
       issues.push(`Trigger "${transition.trigger.slice(0, 60)}" is longer than ${STATE_LIMITS.triggerWords} words: use the code's name for it.`);
   }
   for (const [key, count] of pairs)
     if (count > 1) issues.push(`Transition ${key.replace('->', ' --> ')} is drawn ${count} times: draw it once, with its triggers joined ("a or b").`);
   if (!outline.states.some((node) => node.role && node.role !== 'context' && node.role !== 'external') && !outline.transitions.some((t) => t.role))
     issues.push('Mark what the PR adds, changes or removes: "class State added" (or changed, removed) for a state, and [new], [changed] or [removed] at the end of a trigger.');
+  issues.push(...reachabilityIssues(outline));
   return { outline, issues: [...new Set(issues)] };
+}
+
+/**
+ * The new code's lifecycle, without what the PR removes: every state it still has must be reachable. A state whose
+ * only ways in are removed transitions looks unreachable; with a start marker, every state that is not removed must be
+ * reachable from it through transitions that are not removed (a transition into or out of a removed state is removed).
+ */
+export function reachabilityIssues(outline: StateOutline): string[] {
+  const removed = new Set(outline.states.filter((node) => node.role === 'removed').map((node) => node.id));
+  const live = outline.transitions.filter((t) => t.role !== 'removed' && !removed.has(t.from) && !removed.has(t.to));
+  const issues: string[] = [];
+  for (const node of outline.states) {
+    if (removed.has(node.id)) continue;
+    const into = outline.transitions.filter((t) => t.to === node.id);
+    if (into.length && !live.some((t) => t.to === node.id))
+      issues.push(`State ${node.id} is entered only by removed transitions, so the new code never reaches it. Draw the transition the new code uses to reach it, or mark the state removed.`);
+  }
+  if (!live.some((t) => t.from === STATE_MARKER)) return issues;
+  const reached = new Set<string>([STATE_MARKER]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const t of live)
+      if (reached.has(t.from) && !reached.has(t.to)) {
+        reached.add(t.to);
+        grew = true;
+      }
+  }
+  const unreached = outline.states.filter((node) => !removed.has(node.id) && !reached.has(node.id)).map((node) => node.id);
+  if (unreached.length)
+    issues.push(`${unreached.join(', ')} cannot be reached from the start marker through transitions that are not removed. Draw how the new code reaches ${unreached.length > 1 ? 'them' : 'it'}.`);
+  return issues;
 }
 
 /** Within the state limits: states and transitions. */
