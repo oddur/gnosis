@@ -300,7 +300,7 @@ void test('fresh responses survive restart; stale responses revalidate and refre
     const first = await client.request('GET /test');
     assert.deepEqual(first.data, { value: 'saved' });
     assert.equal(restart.calls.length, 0);
-    (first.data as { value: string }).value = 'modified';
+    (first.data).value = 'modified';
     assert.deepEqual((await client.request('GET /test')).data, { value: 'saved' });
     restart.advance(60_001);
     assert.deepEqual((await client.request('GET /test')).data, { value: 'saved' });
@@ -444,7 +444,7 @@ void test('sign-out prevents an already-running read from repopulating the persi
       started();
       await gate;
       return json({ value: 'old' }, 200, { etag: '"v1"' });
-    }) as typeof fetch,
+    }),
   });
   try {
     await flushCaches();
@@ -674,7 +674,7 @@ void test('automatic downloads cannot spend more than a fifth of an hourly allow
       requests++;
       return Promise.resolve(json({}, 200, { 'x-ratelimit-resource': 'core', 'x-ratelimit-remaining': String(5000 - requests),
         'x-ratelimit-limit': '5000', 'x-ratelimit-reset': '4600' }));
-    }) as typeof fetch,
+    }),
   });
   const start = now;
   const client = pool.client('one');
@@ -820,7 +820,7 @@ void test('a burst beyond sixty starts is delayed, not rejected', async () => {
     fetch: (() => {
       calls++;
       return Promise.resolve(json({ ok: true }));
-    }) as typeof fetch,
+    }),
   });
   const client = pool.client('one');
   const results = await Promise.all(
@@ -1061,7 +1061,7 @@ void test('predictions stop at six percent of the hourly allowance, unpaced, and
       requests++;
       return Promise.resolve(json({}, 200, { 'x-ratelimit-resource': 'core', 'x-ratelimit-remaining': String(5000 - requests),
         'x-ratelimit-limit': '5000', 'x-ratelimit-reset': '4600' }));
-    }) as typeof fetch,
+    }),
   });
   const client = pool.client('one');
   const start = now;

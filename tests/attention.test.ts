@@ -240,6 +240,6 @@ void test('a PR with merge conflicts has one icon everywhere', () => {
   assert.equal(KIND_ICON, attentionIcons);
   // Notifications have no conflicts event today; one that names conflicts must use the same glyph.
   const conflictKinds = Object.entries(NOTIFICATION_ICONS).filter(([kind]) => kind.includes('conflict'));
-  for (const [kind, value] of conflictKinds) assert.equal(value.icon as string, 'git-merge-conflict', `${kind} uses the conflict icon`);
+  for (const [kind, value] of conflictKinds) assert.equal(value.icon, 'git-merge-conflict', `${kind} uses the conflict icon`);
   assert.ok(!Object.values(NOTIFICATION_ICONS).some((value) => (value.icon as string) === 'triangle-alert'), 'no notification uses the old warning triangle');
 });

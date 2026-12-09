@@ -102,7 +102,7 @@ export function exportFixtureReview(): ReviewGuide {
     totalFilesChanged: 2,
     totalLinesChanged: 40,
     projectClaudeContext: { projectInstructions: PRIVATE_VALUES[4], commands: [], agents: [], skills: [] },
-    webSources: [{ url: PRIVATE_VALUES[2], title: 'remote' }] as unknown as ReviewGuide['webSources'],
+    webSources: [{ url: PRIVATE_VALUES[2], title: 'remote' }],
     local: { repo: PRIVATE_VALUES[0], path: PRIVATE_VALUES[0], from: PRIVATE_VALUES[1] } as unknown as ReviewGuide['local'],
     excludedFiles: [PRIVATE_VALUES[0]],
     slides: [

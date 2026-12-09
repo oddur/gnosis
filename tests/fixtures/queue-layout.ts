@@ -91,7 +91,7 @@ export function queueLayoutItems(base: ReviewMember): QueueItem[] {
       labelDetails: (row.labels ?? []).map((name) => ({ name, color: row.labelColors?.[name] })),
     };
   };
-  const prs = rows.map((row) => ({ subject: groupSubjects([member(row)])[0], attention: row.attention }) as QueueItem);
+  const prs = rows.map((row) => ({ subject: groupSubjects([member(row)])[0], attention: row.attention }));
   // A four-PR stack in another repository, each PR based on the one before.
   const stackRepo = 'klanggames/seed-launcher';
   const stack = [376, 377, 378, 379].map((number, i) => ({
@@ -126,5 +126,5 @@ export function queueLayoutSignals(request: QueueSignalRequest): QueueSignals | 
       mergeQueue: false,
       queueState: null,
     },
-  } as QueueSignals;
+  };
 }

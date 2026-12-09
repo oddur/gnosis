@@ -125,7 +125,7 @@ export function selectionStep(selection: string | undefined, fallbackPath?: stri
     label: located ? baseName(path) : 'Selected code',
     detail: `${lines} ${lines === 1 ? 'line' : 'lines'} you selected`,
     ...(located ? { path, startLine: parsed.startLine, endLine: parsed.endLine, side: parsed.side } : {}),
-  } as ChatTraceStep;
+  };
 }
 
 function historyStep(count: number): ChatTraceStep | undefined {

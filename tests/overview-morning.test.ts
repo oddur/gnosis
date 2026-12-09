@@ -168,7 +168,7 @@ function assertPage(page: MorningPage) {
   // Chains: the first PR is Next, every one after it Waiting (or Conflicts), never Ready.
   for (const group of page.others.flatMap((entry) => entry.children ?? []))
     for (const [i, node] of (group.chain ?? []).entries())
-      if (node.kind === 'line') {
+      {
         assert.ok(i === 0 ? node.line.status === 'next' : node.line.status === 'waiting' || node.line.status === 'conflicts', `${group.label} #${node.line.member.number}: ${node.line.status}`);
         if (i > 0) assert.match(node.line.description, /, after #\d+$/);
       }
@@ -1101,9 +1101,9 @@ void test('the page’s words: every visible string on every fixture counts corr
       for (const group of list) {
         if (group.kind !== 'person' && group.kind !== 'stack') strings.push(group.label);
         strings.push(group.detail);
-        for (const line of group.lines) strings.push(line.description ?? '', line.reasonText ?? '');
+        for (const line of group.lines) strings.push(line.description, line.reasonText ?? '');
         if (group.step) strings.push(group.step.text, ...(group.step.caveats ?? []), stackLine(group, names).slice(group.label.length));
-        for (const node of group.chain ?? []) strings.push(node.line.description ?? '');
+        for (const node of group.chain ?? []) strings.push(node.line.description);
         if (group.nudge) {
           const words = nudgeConfirmation(group);
           strings.push(words.title.replace(group.nudge.reviewer, ''), words.action.replace(group.nudge.reviewer, ''));

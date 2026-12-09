@@ -27,7 +27,7 @@ function fakeHost() {
 
 void test('one timer for many subscribers', () => {
   const host = fakeHost();
-  const clock = createStatusClock(() => host as StatusClockHost);
+  const clock = createStatusClock(() => host);
   const seen: number[][] = [[], [], []];
   const stops = seen.map((values) => clock.subscribe(() => values.push(clock.getSnapshot())));
   assert.equal(host.timers.size, 1);
@@ -40,7 +40,7 @@ void test('one timer for many subscribers', () => {
 
 void test('focus and visibilitychange tick', () => {
   const host = fakeHost();
-  const clock = createStatusClock(() => host as StatusClockHost);
+  const clock = createStatusClock(() => host);
   let ticks = 0;
   const stop = clock.subscribe(() => ticks++);
   host.time += 5_000;
@@ -56,7 +56,7 @@ void test('focus and visibilitychange tick', () => {
 
 void test('timer stops with the last unsubscribe', () => {
   const host = fakeHost();
-  const clock = createStatusClock(() => host as StatusClockHost);
+  const clock = createStatusClock(() => host);
   const first = clock.subscribe(() => {});
   const second = clock.subscribe(() => {});
   first();

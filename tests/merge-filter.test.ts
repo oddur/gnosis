@@ -207,7 +207,7 @@ function fakeGitHub(mergeable: (number: number, attempt: number) => string) {
       }
       batches.push({ numbers, query });
       return Promise.resolve(new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } }));
-    }) as typeof fetch,
+    }),
   });
   const client = pool.client(`fixture-${Math.random()}`);
   const service = createQueueSignalsService(() => clock);

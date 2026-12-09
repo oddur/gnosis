@@ -70,7 +70,7 @@ const event = (type: NotificationEvent['type'], n = 1, key = `${type}|${n}`): No
   target: prTarget(`https://github.com/o/r/pull/${n}`, type === 'checks-failed' ? 'checks' : 'summary')!,
 });
 
-test('events for one PR settle for 20 seconds and become one notification', () => {
+void test('events for one PR settle for 20 seconds and become one notification', () => {
   const h = harness();
   h.service.deliver([event('checks-failed')]);
   h.advance(5_000);
@@ -82,7 +82,7 @@ test('events for one PR settle for 20 seconds and become one notification', () =
   assert.equal(h.desktop[0].subtitle, 'o/r #1');
 });
 
-test('clicking a desktop notification opens its target; no action buttons', () => {
+void test('clicking a desktop notification opens its target; no action buttons', () => {
   const h = harness();
   h.service.deliver([event('checks-failed')]);
   h.advance(20_000);
@@ -92,7 +92,7 @@ test('clicking a desktop notification opens its target; no action buttons', () =
   assert.equal('actions' in h.desktop[0], false);
 });
 
-test('focused: one toast, never a desktop notification too', () => {
+void test('focused: one toast, never a desktop notification too', () => {
   const h = harness({ focused: true });
   h.service.deliver([event('approved')]);
   h.advance(20_000);
@@ -100,7 +100,7 @@ test('focused: one toast, never a desktop notification too', () => {
   assert.equal(h.toasts.length, 1);
 });
 
-test('the PR you are looking at in the focused window shows nothing', () => {
+void test('the PR you are looking at in the focused window shows nothing', () => {
   const h = harness({ focused: true, activeUrl: 'https://github.com/o/r/pull/1' });
   h.service.deliver([event('approved')]);
   h.advance(20_000);
@@ -108,7 +108,7 @@ test('the PR you are looking at in the focused window shows nothing', () => {
   assert.ok(h.counts.includes('approved:suppressed:active'));
 });
 
-test('a failed desktop delivery is shown in the app instead, and later events go there', () => {
+void test('a failed desktop delivery is shown in the app instead, and later events go there', () => {
   const h = harness();
   h.service.deliver([event('approved')]);
   h.advance(20_000);
@@ -121,7 +121,7 @@ test('a failed desktop delivery is shown in the app instead, and later events go
   assert.equal(h.service.status().blocked, true);
 });
 
-test('catch-up: three or more events become one summary that opens the queue filtered to its PRs', () => {
+void test('catch-up: three or more events become one summary that opens the queue filtered to its PRs', () => {
   const h = harness();
   h.service.beginCatchUp();
   h.service.deliver([event('review-requested', 1), event('checks-failed', 2), event('approved', 3)]);
@@ -132,7 +132,7 @@ test('catch-up: three or more events become one summary that opens the queue fil
   assert.deepEqual(h.opened, [{ kind: 'queue', filters: { prs: [1, 2, 3].map((n) => `https://github.com/o/r/pull/${n}`) } }]);
 });
 
-test('at most three desktop notifications in five minutes; the rest wait as one digest', () => {
+void test('at most three desktop notifications in five minutes; the rest wait as one digest', () => {
   const h = harness();
   for (let n = 1; n <= 6; n++) h.service.local({ ...event('explanation-ready', n), key: `explanation|${n}` });
   assert.equal(h.desktop.length, 3);
@@ -141,7 +141,7 @@ test('at most three desktop notifications in five minutes; the rest wait as one 
   assert.equal(h.desktop[3].title, '3 more updates');
 });
 
-test('until introduced, PR events are toasts, and only the first offers "Turn on"', () => {
+void test('until introduced, PR events are toasts, and only the first offers "Turn on"', () => {
   const h = harness({ prefs: { introduced: false } });
   h.service.deliver([event('approved', 1), event('approved', 2)]);
   h.advance(20_000);
@@ -149,7 +149,7 @@ test('until introduced, PR events are toasts, and only the first offers "Turn on
   assert.deepEqual(h.toasts.map((toast) => !!toast.introduce), [true, false]);
 });
 
-test('paused: nothing shown; when the pause ends, held events become one summary', () => {
+void test('paused: nothing shown; when the pause ends, held events become one summary', () => {
   const h = harness({ prefs: { pausedUntil: T0 + 60 * 60_000 } });
   h.service.deliver([event('approved', 1), event('approved', 2), event('checks-failed', 3)]);
   h.advance(20_000);
@@ -160,7 +160,7 @@ test('paused: nothing shown; when the pause ends, held events become one summary
   assert.equal(h.desktop[0].title, '3 updates while notifications were paused');
 });
 
-test('marking a PR read drops its waiting events; switched-off types never show', () => {
+void test('marking a PR read drops its waiting events; switched-off types never show', () => {
   const h = harness({ prefs: { events: { approved: false } } });
   h.service.deliver([event('approved', 1), event('checks-failed', 2)]);
   h.service.read(['https://github.com/o/r/pull/2']);
@@ -169,7 +169,7 @@ test('marking a PR read drops its waiting events; switched-off types never show'
   assert.ok(h.counts.includes('approved:suppressed:type-off'));
 });
 
-test('a local result is announced once, immediately', () => {
+void test('a local result is announced once, immediately', () => {
   const h = harness();
   const ready = { ...event('explanation-ready'), key: 'explanation|r1', target: { kind: 'review', reviewId: 'r1' } as DeepLinkTarget };
   h.service.local(ready);
@@ -178,7 +178,7 @@ test('a local result is announced once, immediately', () => {
   assert.equal(h.desktop[0].title, 'Explanation ready · PR 1');
 });
 
-test('the test notification uses the desktop when it can', () => {
+void test('the test notification uses the desktop when it can', () => {
   assert.equal(harness().service.test(), 'desktop');
   assert.equal(harness({ desktop: false }).service.test(), 'toast');
   assert.equal(harness({ supported: false }).service.test(), 'toast');
@@ -196,7 +196,7 @@ const mention = (): NotificationEvent => ({
 });
 const flushPromises = () => new Promise((resolve) => setImmediate(resolve));
 
-test('macOS: a mention offers Reply to its author and the two local buttons; the quote is the body', () => {
+void test('macOS: a mention offers Reply to its author and the two local buttons; the quote is the body', () => {
   const h = harness({ deps: { platform: 'darwin' } });
   h.service.deliver([mention()]);
   h.advance(20_000);
@@ -208,7 +208,7 @@ test('macOS: a mention offers Reply to its author and the two local buttons; the
   assert.equal(h.desktop[0].icon, undefined, 'macOS keeps the app icon');
 });
 
-test('a reply from the notification posts through the reply path and counts', async () => {
+void test('a reply from the notification posts through the reply path and counts', async () => {
   const sent: [string, string][] = [];
   const h = harness({ deps: { platform: 'darwin', reply: (target, text) => { sent.push([target.kind === 'thread' ? target.threadId : target.sourceId, text]); return Promise.resolve(); } } });
   h.service.deliver([mention()]);
@@ -220,7 +220,7 @@ test('a reply from the notification posts through the reply path and counts', as
   assert.deepEqual(h.opened, [], 'a reply does not open the app');
 });
 
-test('a reply GitHub refuses keeps the text for the thread and asks for Retry', async () => {
+void test('a reply GitHub refuses keeps the text for the thread and asks for Retry', async () => {
   const failures: { text: string; message: string; threadId?: string }[] = [];
   const h = harness({
     deps: {
@@ -237,7 +237,7 @@ test('a reply GitHub refuses keeps the text for the thread and asks for Retry', 
   assert.ok(h.counts.includes('mention:replyFailed'));
 });
 
-test('with "Allow replies from notifications" off there is no Reply, and a stray reply only opens the thread', async () => {
+void test('with "Allow replies from notifications" off there is no Reply, and a stray reply only opens the thread', async () => {
   let posted = 0;
   const h = harness({ prefs: { allowReplies: false }, deps: { platform: 'darwin', reply: () => { posted++; return Promise.resolve(); } } });
   h.service.deliver([mention()]);
@@ -249,7 +249,7 @@ test('with "Allow replies from notifications" off there is no Reply, and a stray
   assert.deepEqual(h.opened, [mention().target]);
 });
 
-test('Snooze 1 h and Mark read run the local handlers by button index, never a GitHub write', () => {
+void test('Snooze 1 h and Mark read run the local handlers by button index, never a GitHub write', () => {
   const acted: string[] = [];
   const h = harness({ deps: { platform: 'darwin', act: (action, delivery) => acted.push(`${action}:${delivery.url}`) } });
   h.service.deliver([event('checks-failed')]);
@@ -266,7 +266,7 @@ test('Snooze 1 h and Mark read run the local handlers by button index, never a G
   assert.equal(acted.at(-1), 'read:https://github.com/o/r/pull/3', 'toasts use the same handler');
 });
 
-test('Windows and Linux: the event icon, no Reply and no buttons; the body names the repository; Linux text is plain', () => {
+void test('Windows and Linux: the event icon, no Reply and no buttons; the body names the repository; Linux text is plain', () => {
   for (const platform of ['win32', 'linux']) {
     const h = harness({ deps: { platform, icon: (kind) => `/icons/${kind}.png` } });
     h.service.deliver([{ ...mention(), quote: 'Use <b>backoff</b> & jitter' }]);
@@ -280,7 +280,7 @@ test('Windows and Linux: the event icon, no Reply and no buttons; the body names
   }
 });
 
-test('a pause holds events; when it ends, more than one becomes one catch-up summary', () => {
+void test('a pause holds events; when it ends, more than one becomes one catch-up summary', () => {
   const h = harness({ prefs: { pausedUntil: T0 + 60_000 } });
   h.service.deliver([event('checks-failed', 1), event('approved', 2)]);
   assert.equal(h.desktop.length, 0);

@@ -133,7 +133,7 @@ void test('explanation freshness is checked against the whole stack snapshot', (
   assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 0, unread: false });
 });
 
-test('the sidebar finds a tab already showing the Overview, and only that', () => {
+void test('the sidebar finds a tab already showing the Overview, and only that', () => {
   assert.equal(isOverviewTab(newWorkspaceTab('o', { kind: 'home', section: 'overview' })), true);
   assert.equal(isOverviewTab(newWorkspaceTab('q', { kind: 'home', section: 'all' })), false);
   assert.equal(isOverviewTab(newWorkspaceTab('v', { kind: 'home', viewId: 'hotfix' })), false);

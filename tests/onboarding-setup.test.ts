@@ -276,7 +276,7 @@ void test('onboarding applies repository overrides and retains unwatched reposit
   draft.repositoryDailyLimit = 8;
   const saved = setupPreferences(prefs, draft);
   assert.equal(saved.repositorySettings?.['org/new'].briefingDailyLimit, 3);
-  assert.equal(saved.repositorySettings?.['org/old'].color, 'blue');
+  assert.equal(saved.repositorySettings['org/old'].color, 'blue');
   assert.equal(saved.repositoryBriefingDailyLimit, 8);
   assert.deepEqual(normalizeSetup(draft).repositorySettings, saved.repositorySettings);
 });

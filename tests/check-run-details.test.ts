@@ -556,10 +556,10 @@ void test('selecting a completed job starts its log read without checks.get, and
   await h.list();
   const original = globalThis.fetch;
   let downloads = 0;
-  globalThis.fetch = (() => {
+  globalThis.fetch = () => {
     downloads++;
     return Promise.resolve(new Response('FAIL line 12'));
-  }) as unknown as typeof fetch;
+  };
   try {
     const before = h.calls.length;
     const prefetch = prefetchCheckLog(h.client, h.select(11));

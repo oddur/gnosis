@@ -12,6 +12,7 @@ const prototype = FileDiff.prototype as unknown as {
  * Pierre writes a diff's lines in `applyHunksToDOM`. Diffs with `FLAT_TOKENS` in their options get one text node per
  * line (lib/token-gradient.ts); the lines are changed before Pierre writes them, so this adds no DOM work.
  */
+// oxlint-disable-next-line typescript/unbound-method -- called with .call(this) below
 const apply = prototype.applyHunksToDOM;
 if (typeof apply === 'function')
   prototype.applyHunksToDOM = function (pre, result) {

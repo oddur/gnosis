@@ -39,6 +39,7 @@ function fakeSquirrel() {
   return updater as typeof updater & UpdaterLike & FeedUpdater;
 }
 
+// oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
 function setup({ platform = 'darwin', arch = 'arm64', current = '0.41.0', channel = 'stable' as UpdateChannel, releases = [] as ReleaseLike[], status = null as AppUpdateStatus | null } = {}) {
   const squirrel = fakeSquirrel();
   const state = { channel, releases, listed: 0, fail: null as Error | null };

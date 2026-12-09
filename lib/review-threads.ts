@@ -104,6 +104,18 @@ export interface ReviewThreadAction {
   body?: string;
 }
 
+/**
+ * The rows an Explanation file block shows around its code (components/SlideView.tsx): its stack member's PR row in a
+ * stack's topic, and the GitHub comments bar on a PR's file (ReviewFileDiscussion, first block only). For the blocks'
+ * placeholder heights (lib/review-gap-hunks.ts estimateFileBlockHeight).
+ */
+export function fileBlockRows(review: ReviewGuide, filePath: string): { source: boolean; discussion: boolean } {
+  return {
+    source: review.snapshot?.subject.kind === 'stack' && !!sourceForPath(review, filePath).member,
+    discussion: !!threadSource(review, filePath),
+  };
+}
+
 export function threadSource(review: ReviewGuide, filePath: string) {
   const source = sourceForPath(review, filePath);
   // An unknown stack prefix must never fall back to the submission target PR.

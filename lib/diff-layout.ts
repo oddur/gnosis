@@ -138,7 +138,7 @@ export function readerLineCorrection(before: number | undefined, after: number |
  */
 export function diffLineHost(row: HTMLElement, anchor: DiffLineAnchor): HTMLElement | undefined {
   if (anchor.line === undefined) return undefined;
-  return row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host] as HTMLElement | undefined;
+  return row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host];
 }
 
 /**

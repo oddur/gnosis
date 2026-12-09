@@ -362,7 +362,7 @@ export function createAppDataStore() {
       const saved = removed ? null : snapshot(name, value);
       if (removed) Reflect.deleteProperty(all, name);
       else all[name] = saved;
-      if (late()) return lose(name);
+      if (late()) { lose(name); return; }
       updates.set(name, saved);
       // The whole state replaces any row changes queued before it.
       patches.delete(name);
@@ -375,14 +375,14 @@ export function createAppDataStore() {
       if (updates.has(name) && updates.get(name) === null) {
         const next = applyPatch(undefined, change);
         if (!taken.has(name)) all[name] = next;
-        if (late()) return lose(name);
+        if (late()) { lose(name); return; }
         updates.set(name, next);
         schedule();
         return;
       }
       // A state nobody has taken stays readable.
       if (name in all) all[name] = applyPatch(all[name], change);
-      if (late()) return lose(name);
+      if (late()) { lose(name); return; }
       // A queued whole state already carries the change; otherwise queue the rows. Rows apply after
       // whole states in the same transaction.
       if (updates.has(name) && name in all) updates.set(name, all[name]);
@@ -397,12 +397,12 @@ export function createAppDataStore() {
     loadReviewState: (legacy: Record<string, string>) => call<Record<string, unknown>>('review-load', legacy),
     // Review state goes straight to the worker, so a save sent before close is ordered ahead of it.
     saveReviewState: async (value: ReviewStateWrite) => {
-      if (late()) return lose('review state');
+      if (late()) { lose('review state'); return; }
       if (closed) throw new Error(SAVED_WORK_UNAVAILABLE);
       await call('review-save', value);
     },
     saveFileProgress: async (value: FileProgressPatch) => {
-      if (late()) return lose('file progress');
+      if (late()) { lose('file progress'); return; }
       if (closed) throw new Error(SAVED_WORK_UNAVAILABLE);
       await call('progress-save', value);
     },
@@ -455,6 +455,7 @@ export function createAppDataStore() {
         for (const request of pending.values()) request.reject(stopped);
         pending.clear();
       }
+      // oxlint-disable-next-line typescript/only-throw-error -- rethrows the first caught error as it was
       if (failed) throw failed;
     },
   };

@@ -89,7 +89,7 @@ void test('titles start with the event in words and carry no symbols; bodies quo
   assert.ok(eventTitle('mention', 'x'.repeat(200)).length <= TITLE_LIMIT);
   const quoted = coalesce([event('reply', { actor: 'lena', quote: 'The retry loop never backs off' })], 'a');
   assert.equal(quoted?.title, 'Reply · Fix retry backoff');
-  assert.equal(quoted?.body, "lena: 'The retry loop never backs off'");
+  assert.equal(quoted.body, "lena: 'The retry loop never backs off'");
   assert.equal(eventLine(event('changes-requested', { actor: 'lena', quote: 'Back off' })), "lena requested changes: 'Back off'");
   assert.equal(eventLine(event('mention', { actor: 'lena' })), 'lena mentioned you');
   const long = quoteLine('lena: ', 'word '.repeat(100));
@@ -126,9 +126,9 @@ void test('icons render to cached PNG files once', () => {
     const icons = createNotificationIcons(directory);
     const file = icons('mention');
     assert.ok(file && fs.existsSync(file));
-    const written = fs.statSync(file as string).mtimeMs;
+    const written = fs.statSync(file).mtimeMs;
     assert.equal(icons('mention'), file);
-    assert.equal(fs.statSync(file as string).mtimeMs, written, 'rendered once');
+    assert.equal(fs.statSync(file).mtimeMs, written, 'rendered once');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

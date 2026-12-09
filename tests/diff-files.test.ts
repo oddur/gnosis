@@ -142,7 +142,7 @@ void test('the whole-diff fallback keeps listed entries, fills patches GitHub om
   const { createGitHubClientPool } = await import('./cache-test-pool');
   const { wholeDiffFiles } = await import('../lib/github');
   const pool = createGitHubClientPool({
-    fetch: (() => Promise.resolve(new Response(DIFF, { headers: { 'content-type': 'application/vnd.github.diff; charset=utf-8' } }))) as typeof fetch,
+    fetch: (() => Promise.resolve(new Response(DIFF, { headers: { 'content-type': 'application/vnd.github.diff; charset=utf-8' } }))),
   });
   const listed = [
     { filename: 'src/main.ts', status: 'modified', additions: 1, deletions: 1, patch: 'json patch', sha: 'f'.repeat(40) },

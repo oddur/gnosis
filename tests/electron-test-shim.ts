@@ -357,7 +357,7 @@ export class BrowserWindow extends electron.BrowserWindow {
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
       }
-    }) as typeof contents.capturePage;
+    });
   }
   /** The page is going away with the window; the exit check does not wait on it (flushPages above). */
   override destroy() {

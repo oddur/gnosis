@@ -140,7 +140,7 @@ export function createStackChangesService(prs: Pick<ReturnType<typeof createPrCh
           const whole = await wholeDiffFiles(client, owner, repo, root.metadata.baseSha, tip.metadata.headSha, files);
           if (whole) {
             // Listed files keep GitHub's own entries, so their identities match an uncapped comparison's.
-            files = whole.files.map((f) => (whole.added.has(f) ? comparedFile(f as ChangedFile) : (f as ComparedFile)));
+            files = whole.files.map((f) => (whole.added.has(f) ? comparedFile(f as ChangedFile) : (f)));
             filesTruncated = false;
           }
         }

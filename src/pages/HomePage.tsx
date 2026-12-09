@@ -1509,8 +1509,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (!stack) return;
     const parent = workspaceItems.find(item => item.subject.id === stack.id) ?? { subject: stack, attention: 'other' as const };
     const member = parent.subject.members.find(member => member.url === id);
-    if (id !== stack.id && !member) return;
-    setOpenedItem(id === stack.id ? parent : focusStackPr(parent, member!));
+    const opened = id === stack.id ? parent : member && focusStackPr(parent, member);
+    if (!opened) return;
+    setOpenedItem(opened);
     setSelected(stack.id);
     setOverviewTabState((tab) => (tab === 'conflicts' ? 'summary' : tab));
   };
@@ -1584,8 +1585,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       const cached = workspaceItems.find((item) =>
         item.subject.members.some((m) => m.url.toLowerCase() === canonical.toLowerCase())
       );
-      if (cached) {
-        setOpenedItem(focusStackPr(cached, cached.subject.members.find(m => m.url.toLowerCase() === canonical.toLowerCase())!));
+      const member = cached?.subject.members.find((m) => m.url.toLowerCase() === canonical.toLowerCase());
+      if (cached && member) {
+        setOpenedItem(focusStackPr(cached, member));
         setSelected(cached.subject.id);
       } else {
         const meta = await window.electronAPI.getPrMetadata(canonical);

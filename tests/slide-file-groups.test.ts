@@ -269,10 +269,10 @@ void test('the planner and the single-pass prompt ask for hunks in reading order
         : JSON.stringify({ prTitle: 'P', summary: 'S', riskLevel: 'low', slides: [] })
     );
   });
-  await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never);
+  await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5');
   await generateReviewGuide({
     providerName: 'claude',
-    model: 'claude-sonnet-5-5' as never,
+    model: 'claude-sonnet-5-5',
     contextPackage: 'ctx',
     prUrl: '',
   });
@@ -314,7 +314,7 @@ void test('the writer sees its hunks in the planned order and is told to follow 
   const context = buildTopicContext(topic, map, {}, {}, {}, 'PR', '', 'arc', [topic]);
   const at = (id: string) => context.indexOf(`[${id}]`);
   assert.ok(at('hunk-2') < at('hunk-0') && at('hunk-0') < at('hunk-1'), 'hunks keep the planner order');
-  await generateSlide({ providerName: 'claude', model: 'claude-sonnet-5-5' as never, topicContext: context });
+  await generateSlide({ providerName: 'claude', model: 'claude-sonnet-5-5', topicContext: context });
   assert.match(prompts[0], /The <diff_hunks> arrive in reading order/);
   assert.match(prompts[0], /Follow the same order in the narrative/);
 });

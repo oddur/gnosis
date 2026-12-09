@@ -218,7 +218,7 @@ export function LocalCommitsView({
               // As Changes does: the viewed versions first, then each file's content alias, so marks are shared.
               await loadLocalViewed(value.url);
               registerSharedChangeProgress(value, new Map());
-              return value as PrChanges;
+              return value;
             });
     void read
       .then((value) => {

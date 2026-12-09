@@ -131,9 +131,9 @@ void test('a pass the reader asked for reports requested, then its PR count batc
     assert.equal(s.queries(), 3, 'before, 60 PRs took 60 REST reads in 12 waves');
     const done = sync();
     assert.equal(done?.status, 'idle');
-    assert.equal(done?.progress, undefined, 'a finished pass has no progress');
-    assert.equal(done?.requested, undefined);
-    assert.equal(typeof done?.checkedAt, 'number', 'checkedAt is when the pass finished');
+    assert.equal(done.progress, undefined, 'a finished pass has no progress');
+    assert.equal(done.requested, undefined);
+    assert.equal(typeof done.checkedAt, 'number', 'checkedAt is when the pass finished');
   } finally {
     s.cleanup();
   }
@@ -167,8 +167,8 @@ void test('a failed pass says GitHub was unreachable; snapshots carry the change
     await assert.rejects(s.service.queue(true));
     const sync = s.service.snapshot().sync;
     assert.equal(sync?.status, 'error');
-    assert.equal(sync?.reason, 'unreachable');
-    assert.equal(sync?.signals, true);
+    assert.equal(sync.reason, 'unreachable');
+    assert.equal(sync.signals, true);
     healthy = false;
     assert.equal(s.service.snapshot().sync?.signals, false);
   } finally {

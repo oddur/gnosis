@@ -518,7 +518,7 @@ export function withoutEvidence(illustration: SvgIllustration): SvgIllustration 
           },
         }
       : {}),
-  } as SvgIllustration;
+  };
 }
 
 function validateD2Frame(v: unknown): SnapshotD2Frame {

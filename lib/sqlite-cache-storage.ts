@@ -47,7 +47,7 @@ export function createCacheStorage() {
         worker.postMessage({ id, method, args });
       } catch (error) {
         pending.delete(id);
-        reject(error as Error);
+        reject(error instanceof Error ? error : new Error(String(error)));
         if (!pending.size) worker.unref();
       } finally {
         noteWork(`github cache ${method}`, started);

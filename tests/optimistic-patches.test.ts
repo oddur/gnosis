@@ -88,7 +88,7 @@ const member = (patch: Partial<ReviewMember> = {}): ReviewMember =>
     commentCount: 2,
     reviewCommentCount: 3,
     ...patch,
-  }) as ReviewMember;
+  });
 const signals = (patch: Partial<QueueSignals> = {}): QueueSignals => ({
   url,
   headSha: 'head',

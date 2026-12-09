@@ -51,7 +51,7 @@ void test('source bytes are scoped by repository and account, while concurrent r
     fetch: (() => {
       calls++;
       return Promise.resolve(new Response('source'));
-    }) as typeof fetch,
+    }),
   });
   const source = { owner: 'o', repo: 'r', path: 'file.ts', ref: first };
   const client = pool.client('one');
@@ -82,7 +82,7 @@ void test('shared source bytes survive restart in the existing disk cache', asyn
       fetch: (() => {
         calls++;
         return Promise.resolve(new Response('immutable source'));
-      }) as typeof fetch,
+      }),
     });
   try {
     const original = create();

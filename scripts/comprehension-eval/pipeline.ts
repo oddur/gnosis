@@ -16,7 +16,7 @@ import type { Finding, FindingSource, ResearchPr } from '../../lib/research-find
 import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../../lib/research-pipeline';
 import { findingsBlock } from '../../lib/research-prompt';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
-import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide } from '../../lib/types';
+import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck } from '../../lib/types';
 import type { EvalExplanation } from './render';
 
 /**
@@ -197,7 +197,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
             dependsOn: topic.dependsOn,
             reviewChecks: output.reviewChecks,
             importance: topic.importance,
-          } as Slide,
+          },
           terms: output.terms,
         };
       })

@@ -508,7 +508,7 @@ void test('Claude: a structured answer reported only as the StructuredOutput cal
     thinking: false,
     systemPrompt: 'Notes.',
     content: symbolNotesPrompt(candidates),
-    jsonSchema: SYMBOL_NOTES_SCHEMA as unknown as Record<string, unknown>,
+    jsonSchema: SYMBOL_NOTES_SCHEMA,
   });
   assert.deepEqual(
     parseSymbolNotes(JSON.parse(text), candidates).map((n) => n.does),

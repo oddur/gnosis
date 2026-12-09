@@ -182,7 +182,7 @@ function enqueue(job: Job) {
 }
 /** Answers a job's request and every request it replaced. */
 function answer(job: Job, response: Omit<SyntaxResponse, 'id'>) {
-  for (const id of followers.answer(job.id)) self.postMessage({ id, ...response } as SyntaxResponse);
+  for (const id of followers.answer(job.id)) self.postMessage({ id, ...response });
 }
 const failed = (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) });
 // One parse at a time, nearest the reader first (lib/syntax-parse-queue.ts); a cached file answers at once.

@@ -153,7 +153,7 @@ void app.whenReady().then(async () => {
     // At laptop widths the details sit beside the timeline. A window the screen clamps below 1100px (the 1024px
     // Windows runner) shows them as a strip above the description instead (tests/conversation-browser.ts checks that).
     const beside = await js<boolean>("(()=>{const side=document.querySelector('.conversation-sidebar')?.getBoundingClientRect(),main=document.querySelector('.conversation-main')?.getBoundingClientRect();return !!side&&!!main&&side.left>=main.right-1})()");
-    if (beside) assert.ok(JSON.parse(descriptionAt).top < 500, `The author description should be in the first laptop viewport: ${descriptionAt}`);
+    if (beside) assert.ok((JSON.parse(descriptionAt) as { top: number }).top < 500, `The author description should be in the first laptop viewport: ${descriptionAt}`);
     await capture('pr-summary-dark');
     await resizeWindow(window, { width: 980, height: 700 });
     await capture('pr-summary-laptop');

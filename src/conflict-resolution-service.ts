@@ -1826,7 +1826,7 @@ export function createConflictResolutionService(deps: Deps) {
       if (settled !== 'not-landed' && !restart) return { ...saved, undoUnsettled: settled };
     }
     // Starting over from an unsettled undo: its draft is yours to carry onto the fresh preparation. Nothing is pushed.
-    const unsettled = !!restart && saved?.status === 'published' && !!saved.undoing;
+    const unsettled = restart && saved?.status === 'published' && !!saved.undoing;
     // A background draft counts only for the revisions it was prepared on. Your own draft, or a push still to restack,
     // is never replaced in the background.
     const current = !!saved && revisionChange(saved, state) === 'none';

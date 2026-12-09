@@ -173,6 +173,7 @@ export function contentPolicy(env: Env, id: string, scriptHash: string): string 
 export async function contentPage(ctx: Context, id: string): Promise<Response> {
   checkLinkId(id);
   const shellOrigin = configOrigin(ctx.env.SHELL_ORIGIN, 'SHELL_ORIGIN');
+  // oxlint-disable-next-line typescript/no-unsafe-assignment -- src/generated is built by the worker's own scripts; unbuilt, its type is unknown here
   const script = CONTENT_CLIENT;
   const html = `<!doctype html>
 <html lang="en">
@@ -194,6 +195,7 @@ export async function contentPage(ctx: Context, id: string): Promise<Response> {
     headers: {
       ...BASE_HEADERS,
       'Content-Type': 'text/html; charset=utf-8',
+      // oxlint-disable-next-line typescript/no-unsafe-argument -- src/generated is built by the worker's own scripts; unbuilt, its type is unknown here
       'Content-Security-Policy': contentPolicy(ctx.env, id, await hashOf(script)),
       'Cache-Control': 'no-store',
       'X-Robots-Tag': 'noindex, nofollow',
