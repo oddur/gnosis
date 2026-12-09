@@ -278,7 +278,7 @@ void test('saved state and class diagrams normalize as drawn: roles and annotati
   assert.doesNotMatch(state.mermaid ?? '', /classDef|shiny|glow/);
   assert.ok(state.links?.some((link) => link.node === 'Pending->Paid'), 'transition links are kept');
   const types = normalizeExplanationDiagram({ id: 'c', kind: 'class', title: 'Gateway types', question: 'q', takeaway: 't', mermaid: `${TYPES}\n  cssClass "Order" shiny\n  class Order:::glow\n  style Order fill:red`, status: 'ready' });
-  assert.equal(types.kind, 'class');
+  assert.equal(types?.kind, 'class');
   assert.match(types.mermaid ?? '', /<<interface>>/);
   assert.match(types.mermaid ?? '', /class StripeGateway:::changed \{/);
   assert.doesNotMatch(types.mermaid ?? '', /cssClass|glow|style/);
