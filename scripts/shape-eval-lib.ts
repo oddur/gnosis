@@ -71,6 +71,7 @@ export function loadShapeEvalSet(file = DEFAULT_SET): ShapeEvalCase[] {
     const acceptable = item.acceptablePrimary ?? [];
     if (!Array.isArray(acceptable) || !acceptable.every(isShapeChoice) || acceptable.includes(item.expectedPrimary))
       throw new Error(`${where}: "acceptablePrimary" must list other shapes or "general"`);
+    // oxlint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- JSON input: only a real true counts
     if (item.noExtras !== undefined && (item.noExtras !== true || extras.length))
       throw new Error(`${where}: "noExtras" is true, and only on a case with no "expectedExtras"`);
     if (item.kind !== undefined && !SHAPE_EVAL_KINDS.includes(item.kind)) throw new Error(`${where}: "kind" must be ${SHAPE_EVAL_KINDS.join(', ')}`);
@@ -80,7 +81,7 @@ export function loadShapeEvalSet(file = DEFAULT_SET): ShapeEvalCase[] {
       expectedPrimary: item.expectedPrimary,
       expectedExtras: extras,
       ...(acceptable.length ? { acceptablePrimary: acceptable } : {}),
-    } as ShapeEvalCase;
+    };
   });
 }
 

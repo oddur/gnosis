@@ -144,7 +144,7 @@ Object.assign(window, {
         try {
           resolve(preview(req));
         } catch (error) {
-          reject(error as Error);
+          reject(error instanceof Error ? error : new Error(String(error)));
         }
       });
     },

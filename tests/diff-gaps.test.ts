@@ -345,8 +345,8 @@ void test('a selection across hidden lines numbers each shown line', () => {
   assert.equal(shownSelection(shown.after, 54, 56), '54: export const g53 = 53;');
 });
 
-test('a hunk names its lines for a pinned header without structure (#395)', () => {
-  const rows = (types: string) => [...types].map((type) => ({ type: type as ' ' | '+' | '-', text: '' }));
+void test('a hunk names its lines for a pinned header without structure (#395)', () => {
+  const rows = (types: string) => Array.from(types).map((type) => ({ type: type as ' ' | '+' | '-', text: '' }));
   assert.deepEqual(hunkRange({ oldStart: 120, newStart: 120, rows: rows(' -+-+ ') }), { label: 'L120–123', spoken: 'Lines 120 to 123' });
   assert.deepEqual(hunkRange({ oldStart: 4, newStart: 4, rows: rows('+') }), { label: 'L4', spoken: 'Line 4' });
   assert.deepEqual(hunkRange({ oldStart: 9, newStart: 9, rows: rows('---') }), { label: 'old L9–11', spoken: 'Old lines 9 to 11' });

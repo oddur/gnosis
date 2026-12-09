@@ -17,6 +17,7 @@ import { explanationPositionKey, useExplanationScroll } from '../lib/use-explana
 import { useBeforeDiffLayoutChange } from '../lib/use-diff-layout';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
+import { fileBlockRows } from '../lib/review-threads';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
@@ -228,6 +229,7 @@ export function ExplanationReader({
       estimateCodeColumnHeight(slide.diffHunks, {
         status: (path) => statuses.get(path),
         viewed: (path) => viewedFiles.has(path),
+        rows: (path) => fileBlockRows(review, path),
       })
     );
   }, [review, viewedFiles]);

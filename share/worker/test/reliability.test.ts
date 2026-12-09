@@ -290,7 +290,7 @@ void test('a version pushed out by 20 newer ones added at the same time gets 409
 void test('writes to a removed link get the removed code', async () => {
   const h = harness();
   const session = await h.signIn();
-  const { id, deleteToken } = (await create(h, session.accessToken)) as { id: string; deleteToken: string };
+  const { id, deleteToken } = (await create(h, session.accessToken));
   h.db.db.prepare("UPDATE links SET deleted_at = 1, deleted_reason = 'removed' WHERE id = ?").run(id);
   for (const response of [
     await put(h, session.accessToken, id),

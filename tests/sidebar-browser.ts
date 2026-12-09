@@ -307,7 +307,7 @@ void app.whenReady().then(async () => {
     await capture('local-work-collapsed');
     await loadWorkbenchPage(win, url + '?polish&local-work&keep-progress');
     await waitForWorkbenchQueue(win.webContents);
-    await wait(`${toolsOpen}==='false' && !!document.querySelector('.workbench-sidebar [data-local-repo=\"klang/engine\"] .local-work-worktree')`);
+    await wait(`${toolsOpen}==='false' && !!document.querySelector('.workbench-sidebar [data-local-repo="klang/engine"] .local-work-worktree')`);
     await click('[aria-label="Collapse sidebar"]');
     await js("document.querySelector('.sidebar-local-trigger').click()");
     await wait("!!document.querySelector('.sidebar-local-popup [data-local-repo=\"klang/tools\"][data-collapsed]') && !document.querySelector('.sidebar-local-popup [data-local-repo=\"klang/tools\"] .local-work-worktree')");

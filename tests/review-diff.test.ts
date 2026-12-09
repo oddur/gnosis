@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { prepareReviewHunk, diffContextLines, DEFAULT_DIFF_APPEARANCE, CODE_LINE_HEIGHT } from '../lib/review-diff';
 import {
+  DISCUSSION_BAR,
   FILE_HEADER,
+  FILE_SOURCE_ROW,
   HUNK_BAR,
   TRAILING_BAR,
   estimateCodeColumnHeight,
@@ -160,4 +162,32 @@ void test('placeholder heights follow what Changes renders: rows, slices, bars a
     viewed: (path) => path === 'other.ts',
   });
   assert.equal(column, 80 + 20 + (FILE_HEADER + 100 * CODE_LINE_HEIGHT + SLICE_CHROME) + 20 + FILE_HEADER);
+});
+
+void test("placeholder heights count a file block's PR row and GitHub comments bar", () => {
+  const added = hunk('@@ -0,0 +1,10 @@', Array.from({ length: 10 }, (_, i) => `+${i}`).join('\n'));
+  const code = 10 * CODE_LINE_HEIGHT + SLICE_CHROME;
+  // A stack member's file in a PR: its PR row above the header, the comments bar above its code.
+  assert.equal(
+    estimateFileBlockHeight([added], { status: 'added', source: true, discussion: true }),
+    FILE_SOURCE_ROW + FILE_HEADER + DISCUSSION_BAR + code
+  );
+  // Collapsed, the PR row still shows; the code and its bar do not.
+  assert.equal(
+    estimateFileBlockHeight([added], { status: 'added', expanded: false, source: true, discussion: true }),
+    FILE_SOURCE_ROW + FILE_HEADER
+  );
+  // Only a file's first block has the comments bar: a return to the file starts a second block without it.
+  const other = { ...added, filePath: 'src/other.ts', hunkHeader: '@@ -0,0 +1,1 @@', content: '+x' };
+  const column = estimateCodeColumnHeight([added, other, { ...added, hunkHeader: '@@ -20,0 +21,10 @@' }], {
+    status: () => 'added',
+    rows: (path) => ({ source: path !== 'src/other.ts', discussion: true }),
+  });
+  assert.equal(
+    column,
+    80 +
+      (20 + FILE_SOURCE_ROW + FILE_HEADER + DISCUSSION_BAR + code) +
+      (20 + FILE_HEADER + DISCUSSION_BAR + CODE_LINE_HEIGHT + SLICE_CHROME) +
+      (20 + FILE_SOURCE_ROW + FILE_HEADER + code)
+  );
 });

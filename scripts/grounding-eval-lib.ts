@@ -176,7 +176,7 @@ export async function passRemovals(prose: string, context: string, correct: read
     return Promise.resolve(options.content.slice(options.content.lastIndexOf(marker) + marker.length));
   };
   const result = await groundExplanationSections([{ draft: { narrative: prose }, sources: { context: [context] } }], {
-    model: 'claude-opus-5-5' as GenerateOptions['model'],
+    model: 'claude-opus-5-5',
     generate: echo,
   });
   const sentences = (text: string) =>

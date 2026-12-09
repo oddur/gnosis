@@ -312,7 +312,7 @@ export function placeHunks(place: EvalPlace, hunks: readonly IndexedHunk[]): Dif
     place.key === 'overview' || !place.files.length
       ? hunks
       : hunks.filter((hunk) => place.files.includes(hunk.filePath));
-  return inPlace.map((hunk) => ({ ...hunk, renderedHtml: '' }) as DiffHunk);
+  return inPlace.map((hunk) => ({ ...hunk, renderedHtml: '' }));
 }
 
 /** Evidence the pipeline kept, checked again against the place's code (lib/diagram-evidence.ts). */

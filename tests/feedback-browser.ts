@@ -283,7 +283,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('[data-request-review]').length===1");
     assert.equal(await js("document.querySelector('[data-request-review]').getAttribute('data-request-review')"), '121');
     await capture('filtered-requests-light');
-    await js('document.querySelector(\'[aria-label="Close review requests\"]\').click()');
+    await js('document.querySelector(\'[aria-label="Close review requests"]\').click()');
     await show('r-121');
     await filter('Unresolved');
     await wait("[...document.querySelectorAll('.feedback-entry[data-feedback-id]')].map(e=>e.dataset.feedbackId).sort().join()==='r-121,t-121'");

@@ -451,7 +451,7 @@ void test('a stack member whose base is still open says so, and the stack merges
   });
   const [row] = lane(result, 'merge');
   assert.equal(row.merge?.member.number, 11, 'the lowest PR in the lane is the one to merge');
-  assert.deepEqual(row.merge?.notes.map((note) => note.text), ['Approved by lena', 'Waits for #10 to merge']);
+  assert.deepEqual(row.merge.notes.map((note) => note.text), ['Approved by lena', 'Waits for #10 to merge']);
   // Once the base can merge too, it goes first and has no open base of its own.
   const ready = model([item([base, child])], { signals: { [base.url]: clean(base, { decision: null }), [child.url]: clean(child, { decision: null }) } });
   assert.equal(lane(ready, 'merge')[0].merge?.member.number, 10);
@@ -516,8 +516,8 @@ void test('Merge splits into Ready and Parked; only Ready counts as work', () =>
   });
   const merge = result.lanes.find((state) => state.lane === 'merge');
   assert.deepEqual(merge?.rows.map((row) => row.focus.number).sort(), [1, 2, 6]);
-  assert.deepEqual(merge?.parked.map((row) => row.focus.number).sort(), [3, 4, 5]);
-  assert.ok(merge?.rows.every((row) => row.merge?.ready) && merge.parked.every((row) => row.merge?.ready === false));
+  assert.deepEqual(merge.parked.map((row) => row.focus.number).sort(), [3, 4, 5]);
+  assert.ok(merge.rows.every((row) => row.merge?.ready) && merge.parked.every((row) => row.merge?.ready === false));
   // The strip and the tab title count Ready only; the queue's lane filter keeps every mergeable PR.
   assert.equal(result.counts.merge, 3);
   assert.equal(result.parked, 3);
@@ -575,7 +575,7 @@ void test('rows are flagged by their lane limit, Parked merges never, and headin
   assert.equal(flag('waiting', 5), false);
   const fix = result.lanes.find((state) => state.lane === 'fix');
   assert.equal(fix?.overWeek, 1);
-  assert.deepEqual(overviewLaneSummary(fix!), ['2 checks failed', '1 over a week']);
+  assert.deepEqual(overviewLaneSummary(fix), ['2 checks failed', '1 over a week']);
   const merge = result.lanes.find((state) => state.lane === 'merge');
   assert.deepEqual(overviewLaneSummary(merge!), ['1 idle or unapproved'], 'parked rows are not counted as over a week');
   assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'review')!), []);

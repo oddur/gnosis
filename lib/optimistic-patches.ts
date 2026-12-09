@@ -863,7 +863,7 @@ export function applyToActionState<
     case 'enable-auto-merge':
       return {
         ...state,
-        autoMerge: (state.autoMerge ?? change.method) as T['autoMerge'],
+        autoMerge: (state.autoMerge ?? change.method),
         canDisableAuto: true,
         canEnableAuto: false,
       };

@@ -229,7 +229,7 @@ void app.whenReady().then(async () => {
     console.log('Old flushQueue paint:', JSON.stringify(oldRows.map((r) => [r.moved, r.paint])));
     assert.equal(edited?.moved, false, 'The old side’s edited line keeps its colour');
     assert.ok(
-      oldRows.every((r) => r === edited || (r.moved && r.paint !== edited?.paint)),
+      oldRows.every((r) => r === edited || (r.moved && r.paint !== edited.paint)),
       'The old side’s carried-over lines are painted dimmed'
     );
     await capture('old-side-dimmed', row(MOVE_FILES.store));

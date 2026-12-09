@@ -263,7 +263,7 @@ void test('review submission waits for draft removal and recovers after a failed
     globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
       fakeClearTimeout(id);
       realClearTimeout(id);
-    }) as typeof clearTimeout;
+    });
     try {
       act(() => {
         root.unmount();

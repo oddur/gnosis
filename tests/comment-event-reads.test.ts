@@ -5,7 +5,7 @@ import { COMMENT_READS_PER_POLL } from '../lib/notification-comments';
 import type { CommentCandidate } from '../lib/notification-comments';
 
 const candidate = (n: number, since = 100): CommentCandidate =>
-  ({ url: `https://github.com/o/r/pull/${n}`, reason: 'mention', since, updatedAt: since + 1 }) as CommentCandidate;
+  ({ url: `https://github.com/o/r/pull/${n}`, reason: 'mention', since, updatedAt: since + 1 });
 const limit = { rateLimited: true };
 
 void test('a rate-limited discussion is read again later; the ones that were read are delivered now', async () => {

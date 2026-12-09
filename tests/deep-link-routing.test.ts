@@ -99,7 +99,7 @@ void test('routing: reuse the tab showing the PR, else a new tab; never replace 
   const a = member(1), b = member(2, { baseBranch: a.headBranch });
   const [stack] = groupSubjects([a, b]);
   const queue = { items: [{ subject: stack, attention: 'other' as const }] };
-  const fresh = routeDeepLink({ kind: 'pr', pr: { host: 'github.com', owner: 'klang', repo: 'engine', number: 2 }, tab: 'checks' } as DeepLinkTarget, { tabs: [tab('t1')], active: 't1' }, queue, 5);
+  const fresh = routeDeepLink({ kind: 'pr', pr: { host: 'github.com', owner: 'klang', repo: 'engine', number: 2 }, tab: 'checks' }, { tabs: [tab('t1')], active: 't1' }, queue, 5);
   assert.deepEqual(fresh.tab, { kind: 'new' });
   const showing = tab('t2', { page: 'home', home: { item: { subject: stack, attention: 'other' } } as never });
   const url = new URL(b.url);
@@ -107,7 +107,7 @@ void test('routing: reuse the tab showing the PR, else a new tab; never replace 
   const target: DeepLinkTarget = { kind: 'pr', pr: { host: 'github.com', owner, repo, number: Number(number) } };
   assert.deepEqual(routeDeepLink(target, { tabs: [tab('t1'), showing], active: 't1' }, queue).tab, { kind: 'reuse', id: 't2' });
   // A stack-scoped target opens the whole stack, unfocused.
-  const scoped = routeDeepLink({ ...target, scope: 'stack' } as DeepLinkTarget, { tabs: [tab('t1')], active: 't1' }, queue, 1);
+  const scoped = routeDeepLink({ ...target, scope: 'stack' }, { tabs: [tab('t1')], active: 't1' }, queue, 1);
   assert.equal(scoped.destination.kind === 'home' && scoped.destination.subject, queue.items[0]);
   const member2 = routeDeepLink(target, { tabs: [tab('t1')], active: 't1' }, queue, 1);
   assert.equal(member2.destination.kind === 'home' && member2.destination.subject?.subject.members[0].url, b.url, 'A stack member is focused');

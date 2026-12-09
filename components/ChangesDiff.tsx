@@ -148,7 +148,7 @@ function useStableOptions<A>(options: FileDiffOptions<A, undefined>): FileDiffOp
       if (typeof value === 'function')
         stable[key] = (...args: unknown[]) =>
           (latest.current as Record<string, ((...a: unknown[]) => unknown) | undefined>)[key]?.(...args);
-    return stable as FileDiffOptions<A, undefined>;
+    return stable;
   }, [signature]);
 }
 
@@ -1490,7 +1490,7 @@ export function ChangesDiff<A>({
       // The rows are new: a "here" band showing on the diff moves to them (lib/diff-here.ts).
       reapplyHere(node);
     },
-  } as FileDiffOptions<A, undefined>);
+  });
   const latestRender = useRef(renderAnnotation);
   latestRender.current = renderAnnotation;
   const openMove = useContext(MoveNavigation);

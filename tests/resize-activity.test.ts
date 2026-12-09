@@ -19,7 +19,7 @@ function setup() {
         observe: (element: Element) => void record.observed.add(element),
         unobserve: (element: Element) => void record.observed.delete(element),
         disconnect: () => record.observed.clear(),
-      } as unknown as ResizeObserver;
+      };
     },
   });
   const resize = () => target.dispatchEvent(new Event('resize'));

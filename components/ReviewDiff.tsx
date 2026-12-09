@@ -716,6 +716,7 @@ export function openReviewLine(container: HTMLElement, filePath: string, line: n
 
 export function reviewCodeSelection(container: HTMLElement) {
   for (const host of container.querySelectorAll('diffs-container')) {
+    // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
     const root = host.shadowRoot as (ShadowRoot & { getSelection?: () => Selection | null }) | null;
     const selection = root?.getSelection?.();
     if (selection && !selection.isCollapsed && selection.rangeCount) return selection;

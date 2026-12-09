@@ -5,7 +5,7 @@ import { renderDiagramMermaid } from './mermaid';
 import { renderD2 } from './d2';
 import { DIAGRAM_TOKENS } from './diagram-theme';
 import { fileIcon } from './file-icons';
-import { codePalette, type PaletteTheme } from './code-palette';
+import { codePalette } from './code-palette';
 import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
 import { CHANGES_CSS } from '../components/ChangesDiff';
@@ -39,7 +39,7 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
       const { name, dark } = fileIcon(path);
       return { name, dark };
     },
-    palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER)) as PaletteTheme),
+    palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER))),
     diff: (file) => Promise.all(file.hunks.map((hunk, i) => renderHunk(file, hunk, appearance, file.annotations?.[i]))),
     // Each shown hunk of an excerpt, as the section's hunks are, with the excerpt's own appearance.
     definitions: fileDefinitions,

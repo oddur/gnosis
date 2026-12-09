@@ -190,7 +190,7 @@ void test('interactive priority cannot bypass GitHub Retry-After', async () => {
           headers: { 'content-type': 'application/json', 'retry-after': '60' },
         })
       );
-    }) as typeof fetch,
+    }),
   });
   const read = () => withGitHubPriority('interactive', () => pool.client('account').request('GET /wanted'));
   await assert.rejects(read(), GitHubBackoffError);
@@ -277,7 +277,7 @@ void test('required file contents surface rate limits instead of silently omitti
   const pool = createGitHubClientPool({
     fetch: (() => Promise.resolve(new Response(JSON.stringify({ message: 'secondary rate limit' }), {
       status: 429, headers: { 'content-type': 'application/json', 'retry-after': '60' },
-    }))) as typeof fetch,
+    }))),
   });
   await assert.rejects(getFileContent(pool.client('account'), 'o', 'r', 'file.ts', 'head'), GitHubBackoffError);
 });
