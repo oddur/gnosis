@@ -162,6 +162,7 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
       const stage = state.stage ?? 'context';
       const topics = state.topics.map((topic) =>
         topic.status === 'running' || topic.status === 'queued'
+          // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
           ? { ...topic, status: (event.status === 'cancelled' ? 'cancelled' : 'queued') as ActivityStepStatus }
           : topic
       );

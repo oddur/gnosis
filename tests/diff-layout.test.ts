@@ -151,7 +151,7 @@ function followPage() {
     disconnect() {
       this.entry.targets.clear();
     }
-  } as unknown as typeof ResizeObserver;
+  };
   type Child = { height: number; getBoundingClientRect: () => { height: number } };
   const children: Child[] = [500, 800].map((height) => {
     const element: Child = { height, getBoundingClientRect: () => ({ height: element.height }) };

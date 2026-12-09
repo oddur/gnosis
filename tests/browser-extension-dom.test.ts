@@ -37,7 +37,7 @@ function fakeTimers(win: Win) {
     await deliver();
     const until = now + ms;
     for (;;) {
-      const due = [...timers].filter(([, timer]) => timer.at <= until).sort(([, a], [, b]) => a.at - b.at)[0];
+      const due = [...timers].filter(([, timer]) => timer.at <= until).sort(([, a], [, b]) => a.at - b.at).at(0);
       if (!due) break;
       timers.delete(due[0]);
       now = due[1].at;

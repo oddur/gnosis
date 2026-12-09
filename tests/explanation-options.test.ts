@@ -147,7 +147,7 @@ void test('the explanation model falls back to the review model and effort is no
   // Unknown model, unknown provider, or a model the provider doesn't offer: Settings' provider and model.
   const fallback = { provider: 'claude', model: 'claude-opus-5-5' };
   const pick = (value: object) => {
-    const { provider, model } = explanationModel(value as never, review);
+    const { provider, model } = explanationModel(value, review);
     return { provider, model };
   };
   assert.deepEqual(pick({ model: 'claude-unknown-9' }), fallback);

@@ -126,9 +126,9 @@ void test('a path read stores its bytes once, under the blob SHA they hash to', 
   assert.equal((await readGitHubFile(s.client, source)).toString(), content);
   const { githubCacheFor } = await import('./cache-test-pool');
   const cache = githubCacheFor(s.client);
-  const hint = cache?.get(`git-source:v2:${JSON.stringify(['o', 'r', head(1), 'p.ts'])}`, (v): v is { blob: string } => true);
+  const hint = cache?.get(`git-source:v2:${JSON.stringify(['o', 'r', head(1), 'p.ts'])}`, (_v): _v is { blob: string } => true);
   assert.deepEqual(hint?.value, { blob: sha(content) }, 'The ref and path keep only a hint');
-  assert.ok(cache?.get(`git-blob:v1:${sha(content)}`, (v): v is { base64: string } => true));
+  assert.ok(cache?.get(`git-blob:v1:${sha(content)}`, (_v): _v is { base64: string } => true));
   // The blob is now known by SHA as well: reading it by SHA needs no request.
   const count = s.reads.length;
   await readGitHubFile(s.client, { ...source, path: 'other.ts', ref: head(9), blobSha: sha(content) });
@@ -219,7 +219,7 @@ void test('bytes that do not hash to the requested SHA are returned but never ca
   const wrong = 'b'.repeat(40);
   // The fake serves nothing for `wrong`; give it different bytes under that SHA.
   const pool = createGitHubClientPool({
-    fetch: (() => Promise.resolve(new Response('not the blob\n'))) as typeof fetch,
+    fetch: (() => Promise.resolve(new Response('not the blob\n'))),
   });
   const client = pool.client('account');
   let requests = 0;

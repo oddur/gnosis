@@ -1872,7 +1872,7 @@ void test('a check that runs out of time answers nothing, and the worker restart
   t.mock.timers.tick(300);
   assert.equal(await slowAgain, undefined);
   assert.deepEqual(await b, { merged: true, note: 'b.ts' });
-  checks.dispose();
+  void checks.dispose();
   assert.equal(await checks.check(file('a.ts')), undefined, 'After dispose, no worker starts');
 });
 
@@ -4056,7 +4056,7 @@ void test('Edit whole file: the file becomes yours, Undo restores your choices, 
   session = (await f.run({ kind: 'edit-file', id, version: session.version, path: 'sample.ts', contents: again })).session;
   saved = session.files[0];
   assert.equal(saved.wholeEdit?.result, kept.result);
-  assert.equal(saved.wholeEdit?.later, true, 'Undo asks before it discards a later edit');
+  assert.equal(saved.wholeEdit.later, true, 'Undo asks before it discards a later edit');
   // A whole-file request names the revision its editor started from (#517): an older one is refused, nothing changes.
   validateConflictRequest({ kind: 'edit-file', id, version: 1, path: 'a', contents: 'x\n', base: 'b'.repeat(16) });
   assert.throws(() => validateConflictRequest({ kind: 'undo-edit-file', id, version: 1, path: 'a', base: 'x'.repeat(65) }));

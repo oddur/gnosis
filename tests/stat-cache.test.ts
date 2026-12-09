@@ -27,7 +27,7 @@ void test('a cached file is read again only after it changes', () => {
     assert.deepEqual(cache.get(), { theme: 'dark' }, 'An external edit is picked up');
     assert.equal(reads, 2);
     assert.throws(() => {
-      (cache.get() as { theme: string }).theme = 'light';
+      (cache.get()).theme = 'light';
     }, TypeError);
     const written = deepFreeze({ theme: 'light' });
     fs.writeFileSync(file, JSON.stringify(written));

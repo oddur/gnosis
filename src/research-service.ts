@@ -192,7 +192,7 @@ export async function openResearchChannel(options: {
       options.call(tool, input).then(
         (result) => {
           // The run's result bytes, counted here too: what the server sends the model is this JSON.
-          const tooLarge = budget.take(Buffer.byteLength((JSON.stringify(result) as string | undefined) ?? ''));
+          const tooLarge = budget.take(Buffer.byteLength(JSON.stringify(result) ?? ''));
           options.onCall?.(tool, tooLarge ? 'refused' : 'ok', { input, ...(tooLarge ? { error: tooLarge } : {}) });
           if (!tooLarge)
             try {

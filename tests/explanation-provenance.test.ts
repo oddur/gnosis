@@ -45,5 +45,5 @@ void test('a working-tree explanation never shows its synthetic head', () => {
   assert.deepEqual(worktree, { worktree: true, base });
   assert.equal(provenanceText(worktree, when), 'Explains the working tree against base 9e8d7c6');
   // A committed local range keeps its head.
-  assert.equal(explanationProvenance({ prUrl: 'local:/Users/me/repo#a..b', headSha: head } as ReviewGuide).head, head);
+  assert.equal(explanationProvenance({ prUrl: 'local:/Users/me/repo#a..b', headSha: head }).head, head);
 });

@@ -19,32 +19,32 @@ function run(steps: PrObservation[], start?: PrBasis, extra: { initialized?: boo
 }
 const obs = (pr: ReviewMember, value?: ReturnType<typeof signals>): PrObservation => ({ member: pr, signals: value });
 
-test('nothing is raised before the first-run baseline', () => {
+void test('nothing is raised before the first-run baseline', () => {
   const pr = member(1, { requestedReviewers: [LOGIN] });
   assert.deepEqual(run([obs(pr)], undefined, { initialized: false }).events, []);
 });
 
-test('a PR seen for the first time after the baseline raises only Review requested', () => {
+void test('a PR seen for the first time after the baseline raises only Review requested', () => {
   const requested = member(1, { requestedReviewers: [LOGIN], role: 'review-requested' });
   assert.deepEqual(run([obs(requested)]).events, [{ type: 'review-requested', key: 'requested|https://github.com/o/r/pull/1|1' }]);
   const failing = mine(2);
   assert.deepEqual(run([obs(failing, signals(failing, { checks: 'failure' }))]).events, []);
 });
 
-test('review requested fires once on its edge, again on a re-request, never on a replay', () => {
+void test('review requested fires once on its edge, again on a re-request, never on a replay', () => {
   const pr = member(1);
   const asked = { ...pr, requestedReviewers: [LOGIN] };
   const { events } = run([obs(pr), obs(asked), obs(asked), obs(pr), obs(asked)]);
   assert.deepEqual(events.map((e) => e.key), ['requested|https://github.com/o/r/pull/1|1', 'requested|https://github.com/o/r/pull/1|2']);
 });
 
-test('a draft waits and fires when it becomes ready for review', () => {
+void test('a draft waits and fires when it becomes ready for review', () => {
   const draft = member(1, { requestedReviewers: [LOGIN], isDraft: true });
   const { events } = run([obs(member(1)), obs(draft), obs({ ...draft, isDraft: false })]);
   assert.deepEqual(events.map((e) => e.type), ['review-requested']);
 });
 
-test('a team request is its own type, and a metadata update without a role keeps it', () => {
+void test('a team request is its own type, and a metadata update without a role keeps it', () => {
   const team = member(1, { role: 'review-requested', requestedTeams: ['core'] });
   const { events, basis } = run([obs(member(1)), obs(team)]);
   assert.deepEqual(events.map((e) => e.type), ['team-review-requested']);
@@ -52,11 +52,11 @@ test('a team request is its own type, and a metadata update without a role keeps
   assert.deepEqual(deriveEvents(basis, { member: metadata }, context(T0 + 600_000)).events, []);
 });
 
-test('your own PR never raises a review request', () => {
+void test('your own PR never raises a review request', () => {
   assert.deepEqual(run([obs(mine(1)), obs(mine(1, { requestedReviewers: [LOGIN] }))]).events, []);
 });
 
-test('changes requested on your PR fires once per review, from someone else only', () => {
+void test('changes requested on your PR fires once per review, from someone else only', () => {
   const pr = mine(1);
   const changes = signals(pr, { review: { id: '1', author: 'maya', state: 'CHANGES_REQUESTED' }, decision: 'CHANGES_REQUESTED', checkedAt: T0 + 1 });
   const { events } = run([obs(pr, signals(pr)), obs(pr, changes), obs(pr, { ...changes, checkedAt: T0 + 2 })]);
@@ -65,25 +65,25 @@ test('changes requested on your PR fires once per review, from someone else only
   assert.deepEqual(run([obs(pr, signals(pr)), obs(pr, own)]).events, []);
 });
 
-test('the first signals for a PR only start a basis', () => {
+void test('the first signals for a PR only start a basis', () => {
   const pr = mine(1);
   const approved = signals(pr, { review: { id: '1', author: 'maya', state: 'APPROVED' } });
   assert.deepEqual(run([obs(pr), obs(pr, approved)]).events, []);
 });
 
-test('approval fires, and a bot approval is kept', () => {
+void test('approval fires, and a bot approval is kept', () => {
   const pr = mine(1);
   const bot = signals(pr, { review: { id: '9', author: 'renovate[bot]', state: 'APPROVED' }, checkedAt: T0 + 1 });
   assert.deepEqual(run([obs(pr, signals(pr)), obs(pr, bot)]).events.map((e) => e.type), ['approved']);
 });
 
-test('Ready to merge absorbs Approved when both arrive together', () => {
+void test('Ready to merge absorbs Approved when both arrive together', () => {
   const pr = mine(1);
   const both = { ...readySignals(pr, T0 + 1), latestReview: { url: `${pr.url}#r1`, author: 'maya', state: 'APPROVED', submittedAt: '', headSha: pr.headSha } };
   assert.deepEqual(run([obs(pr, signals(pr)), obs(pr, both)]).events.map((e) => e.type), ['ready-to-merge']);
 });
 
-test('checks failed fires from pending, success or neutral, once per head SHA', () => {
+void test('checks failed fires from pending, success or neutral, once per head SHA', () => {
   const pr = mine(1);
   for (const from of ['pending', 'success', 'neutral'] as const) {
     const { events } = run([obs(pr, signals(pr, { checks: from })), obs(pr, signals(pr, { checks: 'failure', checkedAt: T0 + 5 }))]);
@@ -99,14 +99,14 @@ test('checks failed fires from pending, success or neutral, once per head SHA', 
   assert.equal(new Set(events.map((e) => e.key)).size, 1);
 });
 
-test('a head SHA change resets status without an event; a failure on the new head fires', () => {
+void test('a head SHA change resets status without an event; a failure on the new head fires', () => {
   const pr = mine(1);
   const pushed = { ...pr, headSha: 'head-2' };
   const { events } = run([obs(pr, signals(pr, { checks: 'failure' })), obs(pushed), obs(pushed, signals(pushed, { checks: 'failure', checkedAt: T0 + 120_000 }))]);
   assert.deepEqual(events.map((e) => e.key), ['checks-failed|https://github.com/o/r/pull/1|head-2']);
 });
 
-test('ready to merge is judged at the time of the check, so a sweep result minutes old still fires', () => {
+void test('ready to merge is judged at the time of the check, so a sweep result minutes old still fires', () => {
   const pr = mine(1);
   const result = run([obs(pr, signals(pr)), obs(pr, readySignals(pr, T0 + 1))]);
   assert.deepEqual(result.events.map((e) => e.type), ['ready-to-merge']);
@@ -115,7 +115,7 @@ test('ready to merge is judged at the time of the check, so a sweep result minut
   assert.deepEqual(late.events.map((e) => e.type), ['ready-to-merge']);
 });
 
-test('signals older than 30 minutes and older snapshots raise nothing', () => {
+void test('signals older than 30 minutes and older snapshots raise nothing', () => {
   const pr = mine(1);
   const start = deriveEvents(undefined, obs(pr, signals(pr, { checkedAt: T0 })), context()).basis;
   const old = deriveEvents(start, obs(pr, signals(pr, { checks: 'failure', checkedAt: T0 + 1 })), context(T0 + 31 * 60_000));
@@ -124,7 +124,7 @@ test('signals older than 30 minutes and older snapshots raise nothing', () => {
   assert.deepEqual(replay.events, []);
 });
 
-test('own writes made in Gnosis update the basis and raise nothing', () => {
+void test('own writes made in Gnosis update the basis and raise nothing', () => {
   const pr = member(1);
   const { basis } = run([obs(pr)]);
   const own = deriveEvents(basis, obs({ ...pr, requestedReviewers: [LOGIN] }), context(T0 + 1, { own: true }));
@@ -132,14 +132,14 @@ test('own writes made in Gnosis update the basis and raise nothing', () => {
   assert.equal(own.basis.kinds['review-requested'], 'direct');
 });
 
-test('a basis older than seven days is replaced silently', () => {
+void test('a basis older than seven days is replaced silently', () => {
   const pr = member(1);
   const { basis } = run([obs(pr)]);
   const later = deriveEvents(basis, obs({ ...pr, requestedReviewers: [LOGIN] }), context(T0 + 8 * 86_400_000));
   assert.deepEqual(later.events, []);
 });
 
-test('a merge keeps the head but clears the saved status kinds and raises nothing', () => {
+void test('a merge keeps the head but clears the saved status kinds and raises nothing', () => {
   const pr = mine(1);
   const failing = deriveEvents(undefined, obs(pr, signals(pr, { checks: 'failure' })), context()).basis;
   assert.ok(failing.kinds['checks-failed']);
@@ -151,7 +151,7 @@ test('a merge keeps the head but clears the saved status kinds and raises nothin
   assert.deepEqual(deriveEvents(merged.basis, obs({ ...pr, merged: true, state: 'closed' }, approval), context(T0 + 120_000)).events, []);
 });
 
-test('every raised event kind has a matching menu bar row', () => {
+void test('every raised event kind has a matching menu bar row', () => {
   const pr = mine(1);
   const start = deriveEvents(undefined, obs(pr, signals(pr)), context()).basis;
   const failing = signals(pr, { checks: 'failure', checkedAt: T0 + 1 });
@@ -224,7 +224,7 @@ void test('every raised event of every level kind has a matching panel row with 
   assert.deepEqual(none, []);
 });
 
-test('the attention model: rank order, ready dropped beside a fix, team requests opt in', () => {
+void test('the attention model: rank order, ready dropped beside a fix, team requests opt in', () => {
   assert.equal(ATTENTION_RANK[0], 'review-requested');
   const pr = mine(1);
   const conflicted = signals(pr, { checks: 'success', decision: 'APPROVED', mergeState: 'DIRTY', mergeable: 'CONFLICTING' });

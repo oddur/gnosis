@@ -53,6 +53,7 @@ function frame(h: Harness, id: string, serverError = false) {
     URLSearchParams,
   });
   context.window = context;
+  // oxlint-disable-next-line typescript/no-unsafe-argument -- src/generated is built by the worker's own scripts; unbuilt, its type is unknown here
   vm.runInContext(CONTENT_CLIENT, context);
   const send = (data: unknown, origin = SHELL, source: unknown = parent) => {
     for (const listener of listeners) listener({ origin, source, data });
