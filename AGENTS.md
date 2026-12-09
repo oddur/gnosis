@@ -5,7 +5,7 @@
 **Agents run browser and performance tests in CI, not on the developer's machine.** These runs, in Docker or on the host, take over the machine: it can't be used while they run.
 
 - **Locally, run only fast checks:**
-  - `npx tsc --noEmit`;
+  - `npm run typecheck` (TypeScript 7, about 2 s);
   - `npm run lint` on the files you changed;
   - the unit test files you changed or that cover your change, for example `npx tsx --test tests/foo.test.ts`.
 

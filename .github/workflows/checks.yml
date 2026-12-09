@@ -204,8 +204,13 @@ jobs:
           path: resources/mergiraf/runtime
           key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
       - run: npm ci
+      # Lint results don't depend on the OS: Linux only.
+      - name: Lint (oxlint)
+        if: runner.os == 'Linux'
+        run: npm run lint
       - run: npm run prepare:mergiraf
-      - run: npx tsc --noEmit
+      - name: Type check (TypeScript 7)
+        run: npm run typecheck
       # Windows runs the unit tests in the two `Unit tests (windows-latest n/2)` jobs instead.
       - name: Unit tests
         if: runner.os != 'Windows'
