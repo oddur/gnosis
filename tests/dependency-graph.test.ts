@@ -8,6 +8,7 @@ import { createGraphAnalyzer } from '../lib/dependency-graph-analyzer';
 import {
   buildDependencyGraph,
   dependencyDiagrams,
+  dependencyGraphKey,
   dirname,
   graphMermaid,
   newCycles,
@@ -23,6 +24,10 @@ import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explana
 import { SNAPSHOT_LIMITS, validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { dependencyGraphFixture } from './fixtures/dependency-graph';
+import { reviewGraphRequest, snapshotGraphRequest } from '../lib/dependency-graph-cache';
+import { MAX_FILE_CALLS } from '../lib/dependency-graph-facts';
+import type { PrChanges } from '../lib/pr-changes';
+import type { ReviewGuide } from '../lib/types';
 
 /**
  * The dependency and call-graph diff (lib/dependency-graph.ts) on synthetic multi-file PRs in TypeScript, Python, Go
@@ -446,4 +451,102 @@ void test('an export carries the overview graph in both themes, marked built fro
   assert.ok(read.ok, read.ok ? '' : read.error);
   assert.equal(read.snapshot.overview?.diagrams[0].computed, true);
   assert.ok(read.snapshot.overview.diagrams.length <= SNAPSHOT_LIMITS.diagramsPerPlace);
+});
+
+// ── Review round 1 ──────────────────────────────────────────────────────────
+
+void test('with no call changed, the call view starts from the changed files, so the Calls switch has a graph', async () => {
+  const same = 'export function main() {\n  helper();\n}\n\nfunction helper() {}\n';
+  const graph = await graphOf({ 'src/a.ts': same, 'src/b.ts': 'export const x = 1;\n' }, { 'src/a.ts': `// note\n${same}`, 'src/b.ts': 'export const x = 2;\n' });
+  assert.equal(graph.calls.added + graph.calls.removed, 0);
+  assert.deepEqual(edges(graph.calls, 'unchanged'), ['src/a.ts#main -> src/a.ts#helper']);
+  assert.deepEqual(dependencyDiagrams(graph, { allCalls: true }).map((d) => d.id), ['dependencies-calls']);
+  assert.equal(graph.overview, false, 'nothing to draw in the overview');
+});
+
+void test('an explanation reads its graph at the comparison base Changes uses, never the base tip', async () => {
+  const review = { prUrl: 'https://github.com/acme/app/pull/7', baseSha: 'tip', headSha: 'head1', slides: [] } as unknown as ReviewGuide;
+  const snapshot = (headSha: string) =>
+    ({
+      url: review.prUrl,
+      comparisonBase: 'merge-base',
+      metadata: { headSha, baseRepo: 'acme/app', headRepo: 'acme/app' },
+      files: [{ path: 'src/a.ts', status: 'modified' }],
+    }) as unknown as PrChanges;
+  const asked: string[] = [];
+  const request = await reviewGraphRequest(review, (revision) => {
+    asked.push(`${revision.baseSha}..${revision.headSha}`);
+    return Promise.resolve(snapshot('head1'));
+  });
+  assert.deepEqual(asked, ['tip..head1']);
+  assert.equal(request?.baseSha, 'merge-base');
+  assert.equal(dependencyGraphKey(request), dependencyGraphKey(snapshotGraphRequest(snapshot('head1'))), 'one key with Changes');
+  assert.equal(await reviewGraphRequest(review, () => Promise.resolve(snapshot('head2'))), undefined, 'a list for another head is not used');
+  assert.equal(await reviewGraphRequest({ ...review, prUrl: 'local:/tmp/w#worktree' }, () => Promise.resolve(snapshot('head1'))), undefined);
+});
+
+void test('an unread changed file fails its family in the move match', async () => {
+  const before = `${TS_FORMAT}\nexport function keep(): number {\n  return 1;\n}\n`;
+  const after = `export function keep(): number {\n  return 1;\n}\n`;
+  const other = 'export function other(): number {\n  return 2;\n}\n';
+  const target = `${other}\n${TS_FORMAT}`;
+  const local = createGraphAnalyzer(engine);
+  await local.facts(
+    [
+      { key: 'b0', language: 'typescript', text: before },
+      { key: 'b1', language: 'typescript', text: after },
+      { key: 'c0', language: 'typescript', text: other },
+      { key: 'c1', language: 'typescript', text: target },
+    ],
+    10_000
+  );
+  const refs = [
+    { path: 'src/b.ts', status: 'modified', language: 'typescript' as const, before: 'b0', after: 'b1' },
+    { path: 'src/c.ts', status: 'modified', language: 'typescript' as const, before: 'c0', after: 'c1' },
+  ];
+  assert.equal((await local.moves(refs)).length, 1, 'the move, with every file read');
+  assert.deepEqual(await local.moves([...refs, { path: 'src/d.ts', status: 'modified', language: 'typescript', unread: true }]), [], 'an unread file could hold a rival');
+  // Past the file cap, a changed file counts as unread too.
+  const { request, sources } = memoryPr(
+    { 'src/b.ts': before, 'src/c.ts': other, 'src/d.ts': 'export const d = 1;\n' },
+    { 'src/b.ts': after, 'src/c.ts': target, 'src/d.ts': 'export const d = 2;\n' }
+  );
+  const capped = await createDependencyGraphService({ analyzer, caps: { changedFiles: 2 } }).graph(request, sources);
+  assert.equal(capped.stats.movedBetweenFiles, 0);
+});
+
+void test('a copied file leaves its source in place', async () => {
+  const base = { 'src/a.ts': `import { b } from './b';\nexport function main() {\n  b();\n}\n`, 'src/b.ts': 'export function b() {}\n' };
+  const head = { ...base, 'src/d.ts': 'export function b() {}\n' };
+  const { sources } = memoryPr(base, head);
+  const request: DependencyGraphRequest = { url: 'u', baseSha: 'b', headSha: 'h', files: [{ path: 'src/d.ts', previousPath: 'src/b.ts', status: 'copied' }] };
+  const graph = await createDependencyGraphService({ analyzer }).graph(request, sources);
+  assert.deepEqual(edges(graph.modules, 'removed'), [], 'b.ts is still imported');
+  assert.deepEqual(edges(graph.calls, 'removed'), []);
+});
+
+void test('a graph cut short is shown but not kept', async () => {
+  let clock = 0;
+  const service = createDependencyGraphService({ analyzer, caps: { budgetMs: 5 }, now: () => (clock += 10) });
+  const { request, sources } = memoryPr({ 'src/a.ts': 'export function a() {}\n' }, { 'src/a.ts': 'export function a() {\n  a();\n}\n' });
+  const graph = await service.graph(request, sources);
+  assert.equal(graph.partial, true);
+  assert.ok(graph.notes.some((note) => /Reading stopped/.test(note)));
+  await service.graph(request, sources);
+  assert.equal(service.computed(), 2, 'read again on the next open');
+});
+
+void test('a build whose parsed files were lost fails instead of drawing without them', async () => {
+  const local = createGraphAnalyzer(engine);
+  await assert.rejects(
+    local.build({ changed: [{ path: 'src/a.ts', status: 'modified', language: 'typescript', before: 'gone', after: 'gone2' }], neighbours: [], files: { base: [], head: [] } }),
+    /lost its parsed files/
+  );
+});
+
+void test('require() imports are read past the call cap', async () => {
+  const calls = Array.from({ length: MAX_FILE_CALLS + 5 }, (_, i) => `f${i}();`).join('\n');
+  const facts = await engine.graphFacts('javascript', `${calls}\nconst b = require('./b');\n`);
+  assert.equal(facts.calls.length, MAX_FILE_CALLS);
+  assert.deepEqual(facts.imports.map((fact) => fact.module), ['./b']);
 });

@@ -1,6 +1,7 @@
 import { DiagramStack } from './ExplanationDiagrams';
 import { DependencyGraphCard } from './DependencyGraphCard';
-import { reviewGraphRequest, useDependencyGraph } from '../lib/dependency-graph-cache';
+import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
+import { useInsertWithoutShift } from './DependencyGraphCard';
 import { SchemaDiagramCard } from './SchemaDiagramCard';
 import { sectionSchemaGroups } from '../lib/schema-card-groups';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -852,12 +853,9 @@ function SlideViewContent({
   // A single-section explanation has no overview: the PR's dependency graph joins its stack, as the overview's
   // diagrams do (components/ExplanationReader.tsx shows it in the overview otherwise).
   const singleReview = review && singleSection(review) ? review : undefined;
-  const graphRequest = useMemo(
-    () => reviewGraphRequest(singleReview),
-    [singleReview?.prUrl, singleReview?.baseSha, singleReview?.headSha, singleReview?.changedFiles, singleReview?.snapshot]
-  );
-  const graphState = useDependencyGraph(graphRequest);
-  const dependencyCard = graphState?.status === 'ready' && graphState.graph.overview && (
+  const graphState = useReviewDependencyGraph(singleReview, !!singleReview);
+  const graphShown = useInsertWithoutShift(graphState?.status === 'ready' && graphState.graph.overview);
+  const dependencyCard = graphShown && graphState?.status === 'ready' && (
     <DependencyGraphCard graph={graphState.graph} canShowCode={canShowDiagramCode} onShowCode={showDiagramCode} onOpenInChanges={openDiagramInChanges} />
   );
   const diagramStack = (schemaCard || dependencyCard || diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan)) && (

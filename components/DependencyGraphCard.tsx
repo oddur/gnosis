@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from './ui/button';
 import { DiagramCard } from './ExplanationDiagrams';
 import { LoadingIndicator } from './LoadingState';
@@ -64,6 +64,21 @@ export function DependencyGraphCard({
       </DiagramCard>
     </div>
   );
+}
+
+/**
+ * Whether the Explanation may show a card that became ready after it opened, without moving what the reader is
+ * reading (the reading position, #740, relies on stable heights): ready at the first render, or later while the
+ * document is still at its top. Otherwise it waits for the next open, when the graph is cached and ready at once.
+ */
+export function useInsertWithoutShift(ready: boolean): boolean {
+  const [allowed, setAllowed] = useState(ready);
+  useEffect(() => {
+    if (!ready || allowed) return;
+    const document_ = typeof document === 'undefined' ? null : document.querySelector('[aria-label="Explanation document"]');
+    if (!document_ || document_.scrollTop <= 1) setAllowed(true);
+  }, [ready, allowed]);
+  return ready && allowed;
 }
 
 /** What the marks mean: each one is a line style or a label, never a colour alone. */

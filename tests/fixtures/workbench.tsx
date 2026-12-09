@@ -227,7 +227,7 @@ const schemaScenario = new URLSearchParams(location.search).has('schema-diff');
 if (schemaScenario) Object.assign(review, withSchemaFixture(review, prefix));
 // The dependency graph (tests/dependency-graph-browser.ts), with `?dependency-graph`: the explanation is one PR's.
 const dependencyScenario = new URLSearchParams(location.search).has('dependency-graph');
-if (dependencyScenario) Object.assign(review, withDependencyFixture());
+if (dependencyScenario) Object.assign(review, withDependencyFixture(members[0]));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];

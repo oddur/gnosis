@@ -143,6 +143,8 @@ export interface DependencyGraph {
   notes: string[];
   /** The Explanation's overview shows it: imports changed in 3 or more files, or definitions moved between files. */
   overview: boolean;
+  /** Cut short (the time budget, or files that were not parsed in time): shown, never kept, and read again next time. */
+  partial?: true;
 }
 
 export const emptyGraph = (notes: string[] = []): DependencyGraph => ({
@@ -477,6 +479,11 @@ export interface GraphBuildInput {
 
 /** A side's own copy of a file's definitions: files with the same text share their facts (the parse cache). */
 const own = (facts: FileFacts): FileFacts => ({ ...facts, definitions: facts.definitions.map((definition) => ({ ...definition })) });
+/** A file the PR adds: added, or copied from another (whose source stays). */
+export const isNewStatus = (status: string) => status === 'added' || status === 'copied';
+/** Only a rename moves a file: a copy leaves its source in place. */
+export const isRenamed = (file: { status: string; previousPath?: string; path: string }) =>
+  file.status === 'renamed' && !!file.previousPath && file.previousPath !== file.path;
 const removedStatus = (status: string) => status === 'removed' || status === 'deleted';
 const qualifiedOf = (label: string) => label.replace(/\(\)$/, '');
 const callId = (path: string, qualified: string) => `${path}#${qualified}`;
@@ -813,7 +820,7 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
   const languages = new Set<GraphLanguage>();
   for (const file of input.changed) {
     const removed = removedStatus(file.status);
-    const added = file.status === 'added';
+    const added = isNewStatus(file.status);
     const before = added ? undefined : file.before;
     const after = removed ? undefined : file.after;
     // A side that exists and was not read: the file counts on neither side.
@@ -822,8 +829,8 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
       continue;
     }
     languages.add(file.language);
-    const oldPath = file.previousPath ?? file.path;
-    if (file.previousPath && file.previousPath !== file.path) renamed.set(file.previousPath, file.path);
+    const oldPath = isRenamed(file) ? (file.previousPath ?? file.path) : file.path;
+    if (isRenamed(file) && file.previousPath) renamed.set(file.previousPath, file.path);
     if (before) base.push({ path: oldPath, canonical: removed ? oldPath : file.path, language: file.language, facts: own(before), changed: true });
     if (after) head.push({ path: file.path, canonical: file.path, language: file.language, facts: own(after), changed: true });
   }
@@ -874,7 +881,7 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
     } else {
       const file = changedPaths.get(id) ?? removedPaths.get(id);
       if (file) {
-        status = file.status === 'added' ? 'added' : removedStatus(file.status) ? 'removed' : file.previousPath && file.previousPath !== file.path ? 'moved' : 'changed';
+        status = isNewStatus(file.status) ? 'added' : removedStatus(file.status) ? 'removed' : isRenamed(file) ? 'moved' : 'changed';
         if (status === 'moved') movedFrom = file.previousPath;
       }
     }
@@ -957,7 +964,15 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
           : {}),
       });
     }
-  const calls = capView(callNodes, callEdges, caps.functions);
+  // With no call changed, the changed files' own definitions are where the view starts, as the changed files are for
+  // the module view.
+  const changedFiles = new Set(input.changed.map((file) => file.path));
+  const calls = capView(
+    callNodes,
+    callEdges,
+    caps.functions,
+    [...callNodes.keys()].filter((id) => changedFiles.has(id.slice(0, id.indexOf('#'))))
+  );
   const movedBetweenFiles = moves.filter((move) => (renamed.get(move.from.path) ?? move.from.path) !== move.to.path).length;
   for (const [view, cap, noun] of [
     [modules, caps.modules, 'modules'],
@@ -973,15 +988,18 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
     const node = moduleNodes.get(id);
     return node ? (node.detail && !id.endsWith('/') ? `${node.detail}${node.label}` : node.label) : id;
   };
-  return {
+  const graph: DependencyGraph = {
     modules,
     calls,
     cycles: cycles.map((cycle) => cycle.map(labelOf)),
     stats: { importFiles, movedBetweenFiles, ambiguousCalls, unresolvedCalls },
     languages: [...languages].sort(),
     notes,
-    overview: importFiles >= 3 || movedBetweenFiles > 0,
+    overview: false,
   };
+  // The overview shows it only with something to draw.
+  graph.overview = (importFiles >= 3 || movedBetweenFiles > 0) && dependencyDiagrams(graph).length > 0;
+  return graph;
 }
 
 function diffEdges(base: ReadonlyMap<string, ReadonlySet<string>>, head: ReadonlyMap<string, ReadonlySet<string>>, cycles: ReadonlySet<string>): GraphEdge[] {

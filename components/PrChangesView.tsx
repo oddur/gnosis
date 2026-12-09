@@ -47,6 +47,7 @@ import { ChevronDown, ChevronRight, Network, PanelLeft, RefreshCw, RotateCcw, Sq
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { lazyComponent } from '../lib/lazy-component';
 import type { DependencyGraphRequest } from '../lib/dependency-graph';
+import { snapshotGraphRequest } from '../lib/dependency-graph-cache';
 import type { DiagramLink } from '../lib/explanation-diagrams';
 import { finishVHint, useVHint } from '../lib/review-hint';
 import { ChangesFileTree } from './ChangesFileTree';
@@ -1559,18 +1560,7 @@ export function PrChangesView({
   // range or a stack's combined diff, whose revisions the graph is not read at.
   const [graphOpen, setGraphOpen] = useState(false);
   const graphSnapshot = !commit && !combined && snapshots.length === 1 && !snapshots[0].comparison && !snapshots[0].stackComparison ? snapshots[0] : undefined;
-  const graphRequest = useMemo<DependencyGraphRequest | undefined>(
-    () =>
-      graphSnapshot && {
-        url: graphSnapshot.url,
-        ...(graphSnapshot.metadata.baseRepo ? { baseRepo: graphSnapshot.metadata.baseRepo } : {}),
-        ...(graphSnapshot.metadata.headRepo ? { headRepo: graphSnapshot.metadata.headRepo } : {}),
-        baseSha: graphSnapshot.comparisonBase,
-        headSha: graphSnapshot.metadata.headSha,
-        files: graphSnapshot.files.map((file) => ({ path: file.path, ...(file.previousPath ? { previousPath: file.previousPath } : {}), status: file.status })),
-      },
-    [graphSnapshot]
-  );
+  const graphRequest = useMemo<DependencyGraphRequest | undefined>(() => graphSnapshot && snapshotGraphRequest(graphSnapshot), [graphSnapshot]);
   // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
   const graphJump = useRef(jumpToLines);
   graphJump.current = jumpToLines;

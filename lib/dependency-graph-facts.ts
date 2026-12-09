@@ -250,11 +250,12 @@ export function readGraphFacts(tree: TreeSitter.Tree, language: GraphLanguage, t
   const cursor = tree.walk();
   try {
     outer: for (;;) {
-      if (cursor.nodeType === type && calls.length < MAX_FILE_CALLS) {
+      if (cursor.nodeType === type) {
         const node = cursor.currentNode;
+        // `require()` is an import, read whatever the call cap: only calls stop at it.
         const required = script ? requireImport(node) : undefined;
         if (required) imports?.push(required);
-        else {
+        else if (calls.length < MAX_FILE_CALLS) {
           const found = callee(node, language);
           if (found && IDENT.test(found.name)) calls.push({ line: node.startPosition.row + 1, ...found });
         }

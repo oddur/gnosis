@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import { dependencyDiagrams, dependencyGraphKey, type DependencyGraph, type DependencyGraphRequest } from './dependency-graph';
 import type { ExplanationDiagram } from './explanation-diagrams';
 import type { ReviewGuide } from './types';
+import type { InspectionRevision, PrChanges } from './pr-changes';
+import { isWorktreeUrl } from './local-url';
 
 /**
  * The dependency graphs the renderer has read (src/dependency-graph-service.ts builds them), shared by Changes'
- * Dependencies view, the Explanation's overview and an export, so all three show one read. Keyed by PR and base and
- * head commit: the commits are immutable, so a graph never goes stale.
+ * Dependencies view, the Explanation's overview and an export, so all three show one read: each asks at the PR's
+ * comparison base (the merge base Changes diffs against) and head. Keyed by PR and those commits, which are
+ * immutable. A worktree's graph, whose head is the working tree, and a graph cut short are never kept.
  */
 const cached = new Map<string, DependencyGraph>();
 const pending = new Map<string, Promise<DependencyGraph>>();
@@ -28,6 +31,7 @@ export function loadDependencyGraph(request: DependencyGraphRequest): Promise<De
   })();
   const work = read
     .then((graph) => {
+      if (graph.partial || isWorktreeUrl(request.url)) return graph;
       cached.set(key, graph);
       while (cached.size > LIMIT) cached.delete(cached.keys().next().value as string);
       return graph;
@@ -48,6 +52,8 @@ export function useDependencyGraph(request: DependencyGraphRequest | undefined, 
   useEffect(() => {
     if (!request || cached.has(key)) return;
     let cancelled = false;
+    // A retry shows its read in progress.
+    setState({ key, value: { status: 'loading' } });
     loadDependencyGraph(request).then(
       (graph) => !cancelled && setState({ key, value: { status: 'ready', graph } }),
       (error: unknown) =>
@@ -68,22 +74,70 @@ export function useDependencyGraph(request: DependencyGraphRequest | undefined, 
   return state?.key === key ? state.value : { status: 'loading' };
 }
 
-/**
- * An explanation's PR as a graph request: its commits and changed files. Undefined for a stack (each member has its own
- * commits) and for an explanation saved without its commits or file list.
- */
-export function reviewGraphRequest(review: ReviewGuide | undefined): DependencyGraphRequest | undefined {
-  if (!review?.baseSha || !review.headSha || !review.changedFiles?.length) return undefined;
-  if ((review.snapshot?.subject.members.length ?? 0) > 1) return undefined;
+/** A PR's changes as a graph request: its comparison base (the merge base), its head and its files, as Changes has them. */
+export function snapshotGraphRequest(snapshot: PrChanges): DependencyGraphRequest {
   return {
-    url: review.prUrl,
-    ...(review.baseRepo ? { baseRepo: review.baseRepo } : {}),
-    ...(review.headRepo ? { headRepo: review.headRepo } : {}),
-    baseSha: review.baseSha,
-    headSha: review.headSha,
-    files: review.changedFiles.map((file) => ({ path: file.filename, ...(file.previousFilename ? { previousPath: file.previousFilename } : {}), status: file.status })),
+    url: snapshot.url,
+    ...(snapshot.metadata.baseRepo ? { baseRepo: snapshot.metadata.baseRepo } : {}),
+    ...(snapshot.metadata.headRepo ? { headRepo: snapshot.metadata.headRepo } : {}),
+    baseSha: snapshot.comparisonBase,
+    headSha: snapshot.metadata.headSha,
+    files: snapshot.files.map((file) => ({ path: file.path, ...(file.previousPath ? { previousPath: file.previousPath } : {}), status: file.status })),
   };
 }
+
+/** The revision an explanation was written at, or undefined for a stack (each member has its own) or a worktree. */
+export function reviewRevision(review: ReviewGuide | undefined): InspectionRevision | undefined {
+  if (!review?.baseSha || !review.headSha || isWorktreeUrl(review.prUrl)) return undefined;
+  if ((review.snapshot?.subject.members.length ?? 0) > 1) return undefined;
+  return { url: review.prUrl, baseSha: review.baseSha, headSha: review.headSha };
+}
+
+/**
+ * An explanation's PR as a graph request, from the same file list Changes reads (lib/inspection-cache.ts): at its
+ * comparison base, never the base branch's tip, so the base branch's own later changes are not counted as the PR's.
+ * Undefined when there is no revision to read or the list read is for another head.
+ */
+export async function reviewGraphRequest(
+  review: ReviewGuide | undefined,
+  readChanges: (revision: InspectionRevision) => Promise<PrChanges> = (revision) =>
+    import('./inspection-cache').then(({ inspectionData }) => inspectionData.readChanges(revision, false, true))
+): Promise<DependencyGraphRequest | undefined> {
+  const revision = reviewRevision(review);
+  if (!revision) return undefined;
+  const snapshot = await readChanges(revision).catch(() => undefined);
+  return snapshot && snapshot.metadata.headSha === revision.headSha && !snapshot.comparison && !snapshot.stackComparison ? snapshotGraphRequest(snapshot) : undefined;
+}
+
+/** The graph of an explanation's PR, read once `enabled`; undefined while there is nothing to read. */
+export function useReviewDependencyGraph(review: ReviewGuide | undefined, enabled: boolean): DependencyGraphState | undefined {
+  const revision = enabled ? reviewRevision(review) : undefined;
+  const revisionKey = revision ? `${revision.url}\u0000${revision.baseSha}\u0000${revision.headSha}` : '';
+  // Known at once on a later open, so a kept graph is ready at the first render.
+  const [request, setRequest] = useState<{ key: string; value?: DependencyGraphRequest } | undefined>(() =>
+    resolved.has(revisionKey) ? { key: revisionKey, value: resolved.get(revisionKey) } : undefined
+  );
+  useEffect(() => {
+    if (!revisionKey) return;
+    if (resolved.has(revisionKey)) {
+      setRequest({ key: revisionKey, value: resolved.get(revisionKey) });
+      return;
+    }
+    let cancelled = false;
+    void reviewGraphRequest(review).then((value) => {
+      if (value) resolved.set(revisionKey, value);
+      if (!cancelled) setRequest({ key: revisionKey, value });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // The revision key stands for the review's revision.
+  }, [revisionKey]);
+  const known = request?.key === revisionKey ? request.value : resolved.get(revisionKey);
+  return useDependencyGraph(known);
+}
+/** Explanations' requests already read, by revision: the comparison base of a revision never changes. */
+const resolved = new Map<string, DependencyGraphRequest>();
 
 /** How long an export waits for a graph it has not read yet. */
 export const EXPORT_GRAPH_BUDGET_MS = 15_000;
@@ -93,14 +147,13 @@ export const EXPORT_GRAPH_BUDGET_MS = 15_000;
  * when the graph would not show in the overview, or when it cannot be read within the budget.
  */
 export async function exportDependencyDiagrams(review: ReviewGuide, budgetMs = EXPORT_GRAPH_BUDGET_MS): Promise<ExplanationDiagram[]> {
-  const request = reviewGraphRequest(review);
-  if (!request) return [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => resolve(undefined), budgetMs);
   });
   try {
-    const graph = await Promise.race([loadDependencyGraph(request).catch(() => undefined), late]);
+    const read = reviewGraphRequest(review).then((request) => (request ? loadDependencyGraph(request) : undefined)).catch(() => undefined);
+    const graph = await Promise.race([read, late]);
     return graph?.overview ? dependencyDiagrams(graph) : [];
   } finally {
     clearTimeout(timer);

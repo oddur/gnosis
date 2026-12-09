@@ -31,6 +31,8 @@ export interface MovesRef {
   language: GraphLanguage;
   before?: string;
   after?: string;
+  /** Not read or not parsed: its family matches nothing, since it could hold a rival. */
+  unread?: true;
 }
 /** The graph's input with each file's facts named by key. A side that is null was not read. */
 export type GraphBuildRefs = Omit<GraphBuildInput, 'changed' | 'neighbours'> & {
@@ -46,6 +48,8 @@ export interface GraphAnalyzer {
   moves(files: MovesRef[]): Promise<GraphMove[]>;
   /** The graph; the keys it names are let go. */
   build(input: GraphBuildRefs): Promise<DependencyGraph>;
+  /** Keeps the parser's state (texts and facts by key) from facts() to build(); returns its release. */
+  hold?(): () => void;
 }
 
 /** Parsed texts kept by content, and the texts and facts of builds in progress by key. */
@@ -97,6 +101,7 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
       for (const file of files) {
         const family = languageFamily(file.language);
         try {
+          if (file.unread) throw Error('Not read');
           const before = file.before === undefined ? undefined : byKey.get(file.before)?.text;
           const after = file.after === undefined ? undefined : byKey.get(file.after)?.text;
           const removed = file.status === 'removed' || file.status === 'deleted';
@@ -131,7 +136,10 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
         if (key === undefined) return undefined;
         if (key === null) return null;
         used.add(key);
-        return byKey.get(key)?.facts ?? null;
+        const kept = byKey.get(key);
+        // A key this parser never read (it restarted since): fail, never a graph missing the file.
+        if (!kept) throw Error('The dependency graph lost its parsed files. Open it again to read them.');
+        return kept.facts;
       };
       try {
         return Promise.resolve(
@@ -144,6 +152,8 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
             }),
           })
         );
+      } catch (error) {
+        return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       } finally {
         for (const key of used) byKey.delete(key);
       }

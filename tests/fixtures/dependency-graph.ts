@@ -73,12 +73,16 @@ export function dependencyContents(path: string) {
   return text === undefined ? undefined : { before: { kind: 'absent' as const }, after: { kind: 'text' as const, content: text } };
 }
 
-/** The explanation as one PR's, with its commits and the fixture's files: its overview shows the graph. */
-export function withDependencyFixture(): Partial<ReviewGuide> {
+/**
+ * The explanation as one PR's, at that PR's revision, so its graph is read from the same file list Changes reads: its
+ * overview shows the graph.
+ */
+export function withDependencyFixture(member: { url: string; baseSha: string; headSha: string }): Partial<ReviewGuide> {
   return {
     snapshot: undefined,
-    baseSha: 'dependency-base',
-    headSha: 'dependency-head',
+    prUrl: member.url,
+    baseSha: member.baseSha,
+    headSha: member.headSha,
     changedFiles: DEPENDENCY_FIXTURE_FILES.map((filename) => ({ filename, status: filename.endsWith('batch.ts') ? 'added' : 'modified', additions: 3, deletions: 1 })),
   };
 }

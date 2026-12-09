@@ -6,6 +6,8 @@ import {
   dirname,
   emptyGraph,
   GRAPH_CAPS,
+  isNewStatus,
+  isRenamed,
   goPackageId,
   importCandidates,
   resolveImport,
@@ -18,6 +20,7 @@ import {
 } from '../lib/dependency-graph';
 import type { FactsItem, FactsSummary, GraphAnalyzer, GraphBuildRefs, MovesRef } from '../lib/dependency-graph-analyzer';
 import type { TreeSitterFiles } from './conflict-checks';
+import { isWorktreeUrl } from '../lib/local-url';
 import { mapLimit, type SchemaSources } from './schema-diff-service';
 
 /**
@@ -41,12 +44,28 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
   let computed = 0;
 
   async function compute(request: DependencyGraphRequest, sources: GraphSources): Promise<DependencyGraph> {
+    // The worker holds this build's texts and facts until it is built: it must not stop in between.
+    const release = deps.analyzer.hold?.();
+    try {
+      return await build(request, sources);
+    } finally {
+      release?.();
+    }
+  }
+
+  async function build(request: DependencyGraphRequest, sources: GraphSources): Promise<DependencyGraph> {
     computed++;
+    // A graph cut short (the budget, a failed read, a parse past the budget) is shown but not kept.
+    let cut = false;
     // The worker keeps each text and its facts under these keys, apart from any other build in progress.
     const scope = `${computed}\u0000${dependencyGraphKey(request)}`;
     const keyOf = (which: 'before' | 'after' | 'neighbour', path: string) => `${scope}\u0000${which}\u0000${path}`;
     const started = now();
-    const late = () => now() - started > caps.budgetMs;
+    const late = () => {
+      const over = now() - started > caps.budgetMs;
+      if (over) cut = true;
+      return over;
+    };
     const notes: string[] = [];
     const all = request.files.flatMap((file) => {
       const language = syntaxLanguage(removed(file.status) ? file.path : file.path);
@@ -60,13 +79,17 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
 
     const fit = (text: string | null) => (text !== null && text.length <= caps.fileCharacters ? text : null);
     const read = (side: 'base' | 'head', path: string) =>
-      (side === 'base' ? sources.readBase(path) : sources.readHead(path)).then(fit, () => null);
+      (side === 'base' ? sources.readBase(path) : sources.readHead(path)).then(fit, () => {
+        // A failed read may work next time; an absent file (null) is an answer.
+        cut = true;
+        return null;
+      });
 
     // ── The changed files, both sides ──
     const texts = await mapLimit(files, READ_PARALLEL, async (file) => {
       if (late()) return { before: null, after: null };
       const [before, after] = await Promise.all([
-        file.status === 'added' ? Promise.resolve(undefined) : read('base', file.previousPath ?? file.path),
+        isNewStatus(file.status) ? Promise.resolve(undefined) : read('base', isRenamed(file) ? (file.previousPath ?? file.path) : file.path),
         removed(file.status) ? Promise.resolve(undefined) : read('head', file.path),
       ]);
       return { before, after };
@@ -78,6 +101,7 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
       if (typeof after === 'string') items.push({ key: keyOf('after', file.path), language: file.language, text: after });
     });
     const facts = await deps.analyzer.facts(items, Math.max(0, caps.budgetMs - (now() - started)));
+    if (items.some((item) => !(item.key in facts))) cut = true;
     // Each side's imports, and the key its facts stay under in the worker: null when it was not read or did not parse.
     const changed = files.map((file, i) => {
       const { before, after } = texts[i];
@@ -118,16 +142,18 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
     const folders = new Set<string>();
     for (const file of changed)
       for (const side of [file.before, file.after]) if (side) for (const path of importCandidates(file.path, file.language, side, goModules)) folders.add(dirname(path));
-    for (const file of changed) if (file.previousPath) for (const path of importCandidates(file.previousPath, file.language, file.before ?? { imports: [] }, goModules)) folders.add(dirname(path));
+    for (const file of changed) if (isRenamed(file) && file.previousPath) for (const path of importCandidates(file.previousPath, file.language, file.before ?? { imports: [] }, goModules)) folders.add(dirname(path));
     const listed = [...folders].slice(0, caps.folders);
     if (folders.size > listed.length) notes.push(`Listed ${listed.length} of ${folders.size} folders imports point into: imports into the rest are left out.`);
     const listings = await mapLimit(listed, READ_PARALLEL, (folder) => (late() ? Promise.resolve(undefined) : sources.list(folder).catch(() => undefined)));
     const baseFiles = new Set<string>();
     for (const listing of listings) for (const entry of listing ?? []) baseFiles.add(entry.path);
-    for (const file of request.files) if (file.status !== 'added') baseFiles.add(file.previousPath ?? file.path);
+    for (const file of request.files) if (!isNewStatus(file.status)) baseFiles.add(isRenamed(file) ? (file.previousPath ?? file.path) : file.path);
+    // A copied file's source stays where it is; only a rename moves it.
+    for (const file of request.files) if (file.status === 'copied' && file.previousPath) baseFiles.add(file.previousPath);
     const headFiles = new Set(baseFiles);
     for (const file of request.files) {
-      if (file.previousPath) headFiles.delete(file.previousPath);
+      if (isRenamed(file) && file.previousPath) headFiles.delete(file.previousPath);
       if (removed(file.status)) headFiles.delete(file.path);
       else headFiles.add(file.path);
     }
@@ -171,6 +197,7 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
       return text ? [{ key: keyOf('neighbour', path), language, text }] : [];
     });
     const neighbourFacts = await deps.analyzer.facts(neighbourItems, Math.max(0, caps.budgetMs - (now() - started)));
+    if (neighbourItems.some((item) => !(item.key in neighbourFacts))) cut = true;
     // A Go package with an unread file is not complete: its imports are not compared.
     neighbourList.forEach(([path, language], i) => {
       if (language === 'go' && (!neighbourTexts[i] || !neighbourFacts[keyOf('neighbour', path)]) && !partialPackages.includes(goPackageId(dirname(path)))) partialPackages.push(goPackageId(dirname(path)));
@@ -178,26 +205,30 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
     const neighbours = neighbourList.flatMap(([path, language]) => (neighbourFacts[keyOf('neighbour', path)] ? [{ path, language, key: keyOf('neighbour', path) }] : []));
 
     // ── Moved definitions, then the graph, in the worker ──
-    const moveItems: MovesRef[] = files.flatMap((file, i) => {
-      const { before, after } = texts[i];
-      if (before === null || after === null) return [];
-      return [
-        {
+    // A changed file that was not read (too large, failed, past the budget or the file cap) is passed as unread: it
+    // could hold a rival, so its language family matches nothing.
+    const moveItems: MovesRef[] = [
+      ...files.map((file, i): MovesRef => {
+        const { before, after } = texts[i];
+        const unread = before === null || after === null || (typeof before === 'string' && !facts[keyOf('before', file.path)]) || (typeof after === 'string' && !facts[keyOf('after', file.path)]);
+        return {
           path: file.path,
-          ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+          ...(isRenamed(file) && file.previousPath ? { previousPath: file.previousPath } : {}),
           status: file.status,
           language: file.language,
           ...(typeof before === 'string' ? { before: keyOf('before', file.path) } : {}),
           ...(typeof after === 'string' ? { after: keyOf('after', file.path) } : {}),
-        },
-      ];
-    });
+          ...(unread ? { unread: true } : {}),
+        };
+      }),
+      ...all.slice(files.length).map((file): MovesRef => ({ path: file.path, status: file.status, language: file.language, unread: true })),
+    ];
     const moves: GraphMove[] = late() ? [] : await deps.analyzer.moves(moveItems).catch(() => []);
     if (late()) notes.push(`Reading stopped after ${Math.round(caps.budgetMs / 1000)} seconds: what was read is shown.`);
     const input: GraphBuildRefs = {
       changed: changed.map((file) => ({
         path: file.path,
-        ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+        ...(isRenamed(file) && file.previousPath ? { previousPath: file.previousPath } : {}),
         status: file.status,
         language: file.language,
         before: file.before === undefined ? undefined : (file.before?.key ?? null),
@@ -211,7 +242,8 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
       notes,
       caps,
     };
-    return deps.analyzer.build(input);
+    const graph = await deps.analyzer.build(input);
+    return cut ? { ...graph, partial: true } : graph;
   }
 
   return {
@@ -225,11 +257,15 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
         return known;
       }
       const work = compute(request, sources);
+      // A worktree's head is its working tree, which changes under the same commit: never kept.
+      if (isWorktreeUrl(request.url)) return work;
       graphs.set(key, work);
       while (graphs.size > CACHED_GRAPHS) graphs.delete(graphs.keys().next().value as string);
-      work.catch(() => {
+      // A failed or cut-short graph is let go: the next open reads again.
+      const forget = () => {
         if (graphs.get(key) === work) graphs.delete(key);
-      });
+      };
+      work.then((graph) => graph.partial && forget(), forget);
       return work;
     },
     /** Graphs built so far, for the tests. */
@@ -255,6 +291,8 @@ export function createDependencyGraphWorker(script: string, files: () => TreeSit
   let disposed = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const waiting = new Map<number, { resolve: (result: unknown) => void; reject: (error: Error) => void }>();
+  /** Builds in progress: the worker keeps their texts and facts, so it never stops for idleness while one runs. */
+  let holds = 0;
   const terminate = async () => {
     const previous = worker;
     worker = undefined;
@@ -268,8 +306,9 @@ export function createDependencyGraphWorker(script: string, files: () => TreeSit
   };
   const scheduleIdle = () => {
     clearTimeout(idle);
+    if (holds) return;
     idle = setTimeout(() => {
-      if (!waiting.size) void terminate();
+      if (!waiting.size && !holds) void terminate();
     }, idleMs);
     idle.unref();
   };
@@ -329,6 +368,17 @@ export function createDependencyGraphWorker(script: string, files: () => TreeSit
       }
     });
   return {
+    hold: () => {
+      holds++;
+      clearTimeout(idle);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        holds--;
+        scheduleIdle();
+      };
+    },
     facts: (items, budgetMs) => call({ type: 'facts', items, budgetMs }),
     moves: (files) => call({ type: 'moves', files }),
     build: (input) => call({ type: 'build', input }),
