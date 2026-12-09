@@ -1,4 +1,6 @@
 import { DECISION_LIMITS, readDecision } from '../../lib/decision-diagram';
+import { STATE_LIMITS, STATE_MARKER, outlineState } from '../../lib/state-diagram';
+import { CLASS_LIMITS, outlineClass } from '../../lib/class-diagram';
 import { evidenceInSection } from '../../lib/diagram-evidence';
 import { outlineFlowchart } from '../../lib/mermaid-diagram';
 import type { IndexedHunk } from '../../lib/diff-parse';
@@ -12,6 +14,8 @@ import {
   type DiagramLabel,
   type PlaceLabel,
   type Scenario,
+  type StateExpectation,
+  type TypeExpectation,
 } from './scenarios';
 import type { JudgeVerdict } from './judge';
 
@@ -92,6 +96,10 @@ export const intentKey = (placeKey: string, intentId: string) => `${placeKey}::$
  * Kind precision and recall per place (design §7). Within a group, an intent of a label's kind matches it first; then
  * one of the label's `acceptableKinds`. Each label and each intent matches at most once, so a second intent of a kind
  * is a false positive: redundancy counts against the plan.
+ *
+ * Then across places: a label still unmatched is a hit for a free intent of its kind in another place whose labels
+ * accept that kind (`alsoAcceptable`). A PR whose whole point is one type change may draw its class diagram in the
+ * overview instead of the section: right kind, accepted place. Otherwise that intent stays neutral and the label a miss.
  */
 export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
   const score: KindChoice = {
@@ -104,7 +112,7 @@ export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
     noneGroups: 0,
     noneRespected: 0,
   };
-  for (const group of groups) {
+  const states = groups.map((group) => {
     const labels = group.labels.flatMap((place) => (place.diagrams === 'none' ? [] : place.diagrams));
     const neutralKinds = new Set(group.labels.flatMap((place) => place.alsoAcceptable ?? []));
     const intents = group.places.flatMap((place) => place.intents.map((intent) => ({ place, intent })));
@@ -125,6 +133,24 @@ export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
         const { place, intent } = intents[index];
         score.intents.set(intentKey(place.key, intent.id), { result: pass, label, group: group.name });
       }
+    return { group, labels, neutralKinds, intents, free, matched };
+  });
+  for (const state of states)
+    for (const label of state.labels) {
+      if (state.matched.has(label)) continue;
+      for (const other of states) {
+        if (other === state || !other.neutralKinds.has(label.kind)) continue;
+        const index = [...other.free].find((i) => other.intents[i].intent.kind === label.kind);
+        if (index === undefined) continue;
+        other.free.delete(index);
+        state.matched.add(label);
+        score.tp++;
+        const { place, intent } = other.intents[index];
+        score.intents.set(intentKey(place.key, intent.id), { result: 'hit', label, group: other.group.name });
+        break;
+      }
+    }
+  for (const { group, labels, neutralKinds, intents, free, matched } of states) {
     let unexpected = 0;
     for (const index of free) {
       const { place, intent } = intents[index];
@@ -262,6 +288,21 @@ export function checkLimits(diagram: Pick<EvalDiagram, 'kind' | 'mermaid'>): { o
     if (diamonds > DECISION_LIMITS.decisions) problems.push(`${diamonds} checks (max ${DECISION_LIMITS.decisions})`);
     if (counts.nodes > DECISION_LIMITS.nodes) problems.push(`${counts.nodes} nodes (max ${DECISION_LIMITS.nodes})`);
     if (counts.subgraphs) problems.push(`${counts.subgraphs} subgraphs (none allowed)`);
+  } else if (diagram.kind === 'state') {
+    // A lifecycle has its own limits (lib/state-diagram.ts): states and transitions, no composites.
+    const outline = outlineState(diagram.mermaid);
+    if (!/^\s*stateDiagram/.test(diagram.mermaid)) problems.push('not a stateDiagram-v2');
+    if (outline.states.length > STATE_LIMITS.states) problems.push(`${outline.states.length} states (max ${STATE_LIMITS.states})`);
+    if (outline.transitions.length > STATE_LIMITS.transitions)
+      problems.push(`${outline.transitions.length} transitions (max ${STATE_LIMITS.transitions})`);
+  } else if (diagram.kind === 'class') {
+    // Types and relations have their own limits (lib/class-diagram.ts).
+    const outline = outlineClass(diagram.mermaid);
+    if (!/^\s*classDiagram/.test(diagram.mermaid)) problems.push('not a classDiagram');
+    if (outline.types.length > CLASS_LIMITS.types) problems.push(`${outline.types.length} types (max ${CLASS_LIMITS.types})`);
+    if (outline.relations.length > CLASS_LIMITS.relations) problems.push(`${outline.relations.length} relations (max ${CLASS_LIMITS.relations})`);
+    for (const type of outline.types)
+      if (type.members.length > CLASS_LIMITS.members) problems.push(`${type.id}: ${type.members.length} members (max ${CLASS_LIMITS.members})`);
   } else if (diagram.kind === 'sequence') {
     if (counts.type !== 'sequence') problems.push('not a sequenceDiagram');
     if (counts.participants > LIMITS.participants)
@@ -391,6 +432,82 @@ export function scoreDecision(mermaid: string, expected: DecisionExpectation): D
   return { order, outcomes, drawn: decision.checks.map((check) => check.label.replace(/\n/g, ' ')), problems };
 }
 
+// ── State and class diagrams ────────────────────────────────────────────────────────────────────────────────────────
+
+export interface StateScore {
+  /** Every expected state is drawn. */
+  states: boolean;
+  /** Every expected transition is drawn, from and to the right states. */
+  transitions: boolean;
+  problems: string[];
+}
+
+/**
+ * A state diagram against its label: each expected state is a drawn state (by its name or id, ignoring case and
+ * punctuation), and each expected transition is drawn between them. Extra states and transitions are not counted.
+ */
+export function scoreState(mermaid: string, expected: StateExpectation): StateScore {
+  const outline = outlineState(mermaid);
+  const idOf = (names: readonly string[]) =>
+    outline.states.find((state) => names.some((name) => normalize(name) && (normalize(state.label) === normalize(name) || normalize(state.id) === normalize(name))))?.id;
+  const problems: string[] = [];
+  let states = true;
+  for (const state of expected.states) {
+    if (idOf(checkNames(state))) continue;
+    states = false;
+    problems.push(`state ${checkNames(state).join(' / ')} is not drawn`);
+  }
+  // A transition's ends name any of a state's names.
+  const namesOf = (name: string) => checkNames(expected.states.find((state) => checkNames(state).includes(name)) ?? name);
+  let transitions = true;
+  for (const [from, to] of expected.transitions) {
+    const a = idOf(namesOf(from));
+    const b = idOf(namesOf(to));
+    if (a && b && outline.transitions.some((t) => t.from === a && t.to === b && t.from !== STATE_MARKER)) continue;
+    transitions = false;
+    problems.push(`transition ${from} → ${to} is not drawn`);
+  }
+  return { states, transitions, problems };
+}
+
+export interface ClassScore {
+  /** Every expected type is drawn. */
+  types: boolean;
+  /** Every expected relation is drawn between the right types, of a kind the label accepts. */
+  relations: boolean;
+  problems: string[];
+}
+
+/**
+ * A class diagram against its label: each expected type is drawn, and each expected relation joins its two types with
+ * the subject and object the right way round (either way for a plain link), of a kind the label accepts.
+ */
+export function scoreClass(mermaid: string, expected: TypeExpectation): ClassScore {
+  const outline = outlineClass(mermaid);
+  const same = (a: string, b: string) => normalize(a) === normalize(b);
+  const problems: string[] = [];
+  let types = true;
+  for (const type of expected.types) {
+    if (outline.types.some((drawn) => same(drawn.id, type))) continue;
+    types = false;
+    problems.push(`type ${type} is not drawn`);
+  }
+  let relations = true;
+  for (const relation of expected.relations) {
+    const drawn = outline.relations.find(
+      (r) => (same(r.subject, relation.from) && same(r.object, relation.to)) || (r.kind === 'link' && same(r.subject, relation.to) && same(r.object, relation.from))
+    );
+    if (drawn && (!relation.kinds || relation.kinds.includes(drawn.kind))) continue;
+    relations = false;
+    problems.push(
+      drawn
+        ? `relation ${relation.from} → ${relation.to} is drawn as ${drawn.kind}, expected ${relation.kinds?.join(' or ')}`
+        : `relation ${relation.from} → ${relation.to} is not drawn`
+    );
+  }
+  return { types, relations, problems };
+}
+
 // ── Records and the summary ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** Paths of a diagram's PNGs, relative to the gallery. */
@@ -423,6 +540,10 @@ export interface DiagramRecord {
   judgeError?: string;
   /** A decision diagram matched to a decision label: its order and outcomes against the label. */
   decision?: DecisionScore;
+  /** A state diagram matched to a state label: its states and transitions against the label. */
+  state?: StateScore;
+  /** A class diagram matched to a class label: its types and relations against the label. */
+  types?: ClassScore;
 }
 
 export interface ScenarioRecord {
@@ -447,6 +568,10 @@ export interface ScenarioRecord {
   caps: { ok: boolean; problems: string[] };
   /** Decision labels in the scenario, and how many the plan matched with a decision intent. */
   decisions?: { labels: number; chosen: number };
+  /** State labels, and how many the plan matched with a state intent. */
+  states?: { labels: number; chosen: number };
+  /** Class labels, and how many the plan matched with a class intent. */
+  classes?: { labels: number; chosen: number };
   diagrams: DiagramRecord[];
   /**
    * Calls the harness counted (every pipeline call goes through its `generate`), and what the pipeline itself
@@ -500,6 +625,10 @@ export interface RunSummary {
    * checks are in the code's order and whose outcomes match.
    */
   decision: { kindChosen: Metric; order: Metric; outcomes: Metric };
+  /** Lifecycles: state labels the plan answered with a state intent, and shown state diagrams with every state and transition. */
+  state: { kindChosen: Metric; states: Metric; transitions: Metric };
+  /** Types: class labels the plan answered with a class intent, and shown class diagrams with every type and relation. */
+  types: { kindChosen: Metric; types: Metric; relations: Metric };
   judge: {
     judged: number;
     errors: number;
@@ -577,6 +706,13 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
   const covered = diagrams.flatMap((record) => (record.coverage ? [record.coverage] : []));
   const pipelineCalls = records.reduce((sum, record) => sum + record.calls.pipeline, 0);
   const decisionScores = shown.flatMap((record) => (record.decision ? [record.decision] : []));
+  const stateScores = shown.flatMap((record) => (record.state ? [record.state] : []));
+  const classScores = shown.flatMap((record) => (record.types ? [record.types] : []));
+  const chosen = (key: 'states' | 'classes') =>
+    metric(
+      records.reduce((sum, record) => sum + (record[key]?.chosen ?? 0), 0),
+      records.reduce((sum, record) => sum + (record[key]?.labels ?? 0), 0)
+    );
   const judgeCalls = records.reduce((sum, record) => sum + record.calls.judge, 0);
   return {
     run,
@@ -624,6 +760,16 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
       ),
       order: metric(decisionScores.filter((score) => score.order).length, decisionScores.length),
       outcomes: metric(decisionScores.filter((score) => score.outcomes).length, decisionScores.length),
+    },
+    state: {
+      kindChosen: chosen('states'),
+      states: metric(stateScores.filter((score) => score.states).length, stateScores.length),
+      transitions: metric(stateScores.filter((score) => score.transitions).length, stateScores.length),
+    },
+    types: {
+      kindChosen: chosen('classes'),
+      types: metric(classScores.filter((score) => score.types).length, classScores.length),
+      relations: metric(classScores.filter((score) => score.relations).length, classScores.length),
     },
     judge: {
       judged: judged.length,
@@ -817,6 +963,12 @@ export function formatSummary(
           `  Decisions     kind chosen ${percent(summary.decision.kindChosen)}, check order ${percent(summary.decision.order)}, outcomes ${percent(summary.decision.outcomes)}`,
         ]
       : []),
+    ...(summary.state.kindChosen.total
+      ? [`  States        kind chosen ${percent(summary.state.kindChosen)}, states ${percent(summary.state.states)}, transitions ${percent(summary.state.transitions)}`]
+      : []),
+    ...(summary.types.kindChosen.total
+      ? [`  Types         kind chosen ${percent(summary.types.kindChosen)}, types ${percent(summary.types.types)}, relations ${percent(summary.types.relations)}`]
+      : []),
     `  Grounding     evidence in scope ${percent(summary.evidence)} (what the pipeline dropped is not reported), must-include ${percent(summary.coverage)}`,
     `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity median ${fixed(summary.judge.clarityMedian, 1)} (mean ${fixed(summary.judge.clarity)}, lowest ${summary.judge.clarityMin ?? 'n/a'}), mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
     `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens${summary.calls.pipelineReported === null ? '' : `; the pipeline reports ${summary.calls.pipelineReported}`}`,
@@ -838,6 +990,11 @@ export function scenarioRecord(options: {
   const { scenario, result } = options;
   const groups = groupPlaces(scenario, result);
   const kinds = scoreKindChoice(groups);
+  // A kind's labels, and how many of them the plan answered with an intent of that kind.
+  const chosenOf = (kind: DiagramKind) => ({
+    labels: kindLabels(scenario, kind),
+    chosen: [...kinds.intents.values()].filter((choice) => choice.result === 'hit' && choice.label?.kind === kind).length,
+  });
   const groupOf = new Map(groups.flatMap((group) => group.places.map((place) => [place.key, group.name] as const)));
   const diagrams: DiagramRecord[] = result.places.flatMap((place) =>
     place.diagrams.map((diagram) => {
@@ -865,6 +1022,8 @@ export function scenarioRecord(options: {
         ...(choice?.label?.decision && diagram.kind === 'decision' && diagram.mermaid
           ? { decision: scoreDecision(diagram.mermaid, choice.label.decision) }
           : {}),
+        ...(choice?.label?.states && diagram.kind === 'state' && diagram.mermaid ? { state: scoreState(diagram.mermaid, choice.label.states) } : {}),
+        ...(choice?.label?.types && diagram.kind === 'class' && diagram.mermaid ? { types: scoreClass(diagram.mermaid, choice.label.types) } : {}),
       };
     })
   );
@@ -893,19 +1052,18 @@ export function scenarioRecord(options: {
       noneRespected: kinds.noneRespected,
     },
     caps: checkCaps(result),
-    decisions: {
-      labels: decisionLabels(scenario),
-      chosen: [...kinds.intents.values()].filter((choice) => choice.result === 'hit' && choice.label?.kind === 'decision').length,
-    },
+    decisions: chosenOf('decision'),
+    states: chosenOf('state'),
+    classes: chosenOf('class'),
     diagrams,
     calls: options.calls,
   };
 }
 
-/** How many diagrams a scenario labels as decision diagrams. */
-const decisionLabels = (scenario: Pick<Scenario, 'places'>) =>
+/** How many diagrams a scenario labels with a kind. */
+const kindLabels = (scenario: Pick<Scenario, 'places'>, kind: DiagramKind) =>
   scenario.places.reduce(
-    (sum, place) => sum + (place.diagrams === 'none' ? 0 : place.diagrams.filter((diagram) => diagram.kind === 'decision').length),
+    (sum, place) => sum + (place.diagrams === 'none' ? 0 : place.diagrams.filter((diagram) => diagram.kind === kind).length),
     0
   );
 
@@ -929,7 +1087,9 @@ export function failedScenarioRecord(
     planned: [],
     kinds: { tp: 0, fp: 0, fn, neutral: 0, missed: [], noneGroups: 0, noneRespected: 0 },
     caps: { ok: false, problems: ['the pipeline failed'] },
-    decisions: { labels: decisionLabels(scenario), chosen: 0 },
+    decisions: { labels: kindLabels(scenario, 'decision'), chosen: 0 },
+    states: { labels: kindLabels(scenario, 'state'), chosen: 0 },
+    classes: { labels: kindLabels(scenario, 'class'), chosen: 0 },
     diagrams: [],
     calls,
   };

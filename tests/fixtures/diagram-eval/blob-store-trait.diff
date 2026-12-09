@@ -1,0 +1,133 @@
+diff --git a/src/storage/mod.rs b/src/storage/mod.rs
+--- a/src/storage/mod.rs
++++ b/src/storage/mod.rs
+@@ -1,3 +1,18 @@
++mod disk;
+ mod s3;
+ 
++pub use disk::DiskStore;
+ pub use s3::S3Store;
++
++use std::io;
++
++/// Where uploads are kept. S3Store in production; DiskStore for local runs and tests.
++pub trait BlobStore: Send + Sync {
++    /// Stores `bytes` under `key`, replacing what was there.
++    fn put(&self, key: &str, bytes: &[u8]) -> io::Result<()>;
++    /// The bytes under `key`, or None.
++    fn get(&self, key: &str) -> io::Result<Option<Vec<u8>>>;
++    /// Removes `key`; removing a missing key is not an error.
++    fn delete(&self, key: &str) -> io::Result<()>;
++}
++
+diff --git a/src/storage/s3.rs b/src/storage/s3.rs
+--- a/src/storage/s3.rs
++++ b/src/storage/s3.rs
+@@ -1,20 +1,28 @@
+ use std::io;
+ 
++use super::BlobStore;
++
+ pub struct S3Store {
+     bucket: String,
+     client: s3::Client,
+ }
+ 
+ impl S3Store {
+     pub fn new(bucket: &str, client: s3::Client) -> Self {
+         Self { bucket: bucket.to_string(), client }
+     }
++}
+ 
+-    pub fn upload(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
++impl BlobStore for S3Store {
++    fn put(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
+         self.client.put_object(&self.bucket, key, bytes)
+     }
+ 
+-    pub fn download(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
++    fn get(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
+         self.client.get_object(&self.bucket, key)
+     }
++
++    fn delete(&self, key: &str) -> io::Result<()> {
++        self.client.delete_object(&self.bucket, key)
++    }
+ }
+diff --git a/src/storage/disk.rs b/src/storage/disk.rs
+new file mode 100644
+--- /dev/null
++++ b/src/storage/disk.rs
+@@ -0,0 +1,37 @@
++use std::fs;
++use std::io;
++use std::path::PathBuf;
++
++use super::BlobStore;
++
++/// Keeps each blob as a file under `root`, named by its key.
++pub struct DiskStore {
++    root: PathBuf,
++}
++
++impl DiskStore {
++    pub fn new(root: impl Into<PathBuf>) -> Self {
++        Self { root: root.into() }
++    }
++}
++
++impl BlobStore for DiskStore {
++    fn put(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
++        fs::write(self.root.join(key), bytes)
++    }
++
++    fn get(&self, key: &str) -> io::Result<Option<Vec<u8>>> {
++        match fs::read(self.root.join(key)) {
++            Ok(bytes) => Ok(Some(bytes)),
++            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
++            Err(error) => Err(error),
++        }
++    }
++
++    fn delete(&self, key: &str) -> io::Result<()> {
++        match fs::remove_file(self.root.join(key)) {
++            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
++            _ => Ok(()),
++        }
++    }
++}
+diff --git a/src/upload.rs b/src/upload.rs
+--- a/src/upload.rs
++++ b/src/upload.rs
+@@ -1,21 +1,26 @@
+ use std::io;
++use std::sync::Arc;
+ 
+-use crate::storage::S3Store;
++use crate::storage::BlobStore;
+ 
+ pub struct Uploader {
+-    s3: S3Store,
++    store: Arc<dyn BlobStore>,
+     max_bytes: usize,
+ }
+ 
+ impl Uploader {
+-    pub fn new(s3: S3Store, max_bytes: usize) -> Self {
+-        Self { s3, max_bytes }
++    pub fn new(store: Arc<dyn BlobStore>, max_bytes: usize) -> Self {
++        Self { store, max_bytes }
+     }
+ 
+     pub fn save(&self, key: &str, bytes: &[u8]) -> io::Result<()> {
+         if bytes.len() > self.max_bytes {
+             return Err(io::Error::new(io::ErrorKind::InvalidInput, "upload too large"));
+         }
+-        self.s3.upload(key, bytes)
++        self.store.put(key, bytes)
++    }
++
++    pub fn discard(&self, key: &str) -> io::Result<()> {
++        self.store.delete(key)
+     }
+ }

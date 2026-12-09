@@ -52,13 +52,22 @@ export function preferredDirection(
 
 /**
  * The source with its flowchart header turned top to bottom: only the first statement, and only when it is
- * `flowchart LR|RL` or `graph LR|RL`. Undefined when there is nothing to turn (already vertical, or not a flowchart).
+ * `flowchart LR|RL` or `graph LR|RL`, or a state or class diagram's first `direction LR|RL` line. Undefined when there is
+ * nothing to turn (already vertical, or a sequence).
  * Subgraph `direction` lines and everything else stay as written.
  */
 export function topToBottomSource(source: string): string | undefined {
   const lines = source.split('\n');
   const index = lines.findIndex((line) => line.trim() !== '' && !line.trim().startsWith('%%'));
   if (index < 0) return undefined;
+  // A state or class diagram says its direction on a `direction LR` line of its own (lib/state-diagram.ts,
+  // lib/class-diagram.ts): the first one, at the top level, turns.
+  if (/^\s*(?:stateDiagram(?:-v2)?|classDiagram(?:-v2)?)\b/.test(lines[index])) {
+    const at = lines.findIndex((line, i) => i > index && /^\s*direction\s+(?:LR|RL)\s*$/i.test(line));
+    if (at < 0) return undefined;
+    lines[at] = lines[at].replace(/direction\s+(?:LR|RL)/i, 'direction TB');
+    return lines.join('\n');
+  }
   const turned = lines[index].replace(/^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/i, '$1TB');
   if (turned === lines[index]) return undefined;
   lines[index] = turned;

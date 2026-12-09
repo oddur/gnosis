@@ -1,0 +1,124 @@
+diff --git a/payments/payment-gateway.ts b/payments/payment-gateway.ts
+new file mode 100644
+--- /dev/null
++++ b/payments/payment-gateway.ts
+@@ -0,0 +1,14 @@
++export interface ChargeResult {
++  chargeId: string;
++  status: 'succeeded' | 'declined';
++}
++
++/**
++ * What checkout needs from a payment provider. StripeGateway is the real one; FakeGateway answers in tests and in
++ * the local demo without a network.
++ */
++export interface PaymentGateway {
++  charge(amountCents: number, customerId: string): Promise<ChargeResult>;
++  refund(chargeId: string): Promise<void>;
++}
++
+diff --git a/payments/stripe-gateway.ts b/payments/stripe-gateway.ts
+--- a/payments/stripe-gateway.ts
++++ b/payments/stripe-gateway.ts
+@@ -1,19 +1,20 @@
+ import Stripe from 'stripe';
++import type { ChargeResult, PaymentGateway } from './payment-gateway';
+ 
+-export class StripeGateway {
++export class StripeGateway implements PaymentGateway {
+   constructor(private readonly client: Stripe) {}
+ 
+-  async charge(amountCents: number, customerId: string): Promise<{ id: string; paid: boolean }> {
++  async charge(amountCents: number, customerId: string): Promise<ChargeResult> {
+     const intent = await this.client.paymentIntents.create({
+       amount: amountCents,
+       currency: 'eur',
+       customer: customerId,
+       confirm: true,
+     });
+-    return { id: intent.id, paid: intent.status === 'succeeded' };
++    return { chargeId: intent.id, status: intent.status === 'succeeded' ? 'succeeded' : 'declined' };
+   }
+ 
+-  async capture(id: string): Promise<void> {
+-    await this.client.paymentIntents.capture(id);
++  async refund(chargeId: string): Promise<void> {
++    await this.client.refunds.create({ payment_intent: chargeId });
+   }
+ }
+diff --git a/payments/fake-gateway.ts b/payments/fake-gateway.ts
+new file mode 100644
+--- /dev/null
++++ b/payments/fake-gateway.ts
+@@ -0,0 +1,22 @@
++import type { ChargeResult, PaymentGateway } from './payment-gateway';
++
++/** A gateway that never calls out: amounts ending in 99 cents are declined, everything else succeeds. */
++export class FakeGateway implements PaymentGateway {
++  readonly refunded: string[] = [];
++  private next = 1;
++
++  async charge(amountCents: number, customerId: string): Promise<ChargeResult> {
++    const chargeId = `fake_${customerId}_${this.next++}`;
++    return { chargeId, status: amountCents % 100 === 99 ? 'declined' : 'succeeded' };
++  }
++
++  async refund(chargeId: string): Promise<void> {
++    this.refunded.push(chargeId);
++  }
++}
++
++export const isFakeCharge = (chargeId: string) => chargeId.startsWith('fake_');
++
++export function fakeGateway(): FakeGateway {
++  return new FakeGateway();
++}
+diff --git a/checkout/checkout-service.ts b/checkout/checkout-service.ts
+--- a/checkout/checkout-service.ts
++++ b/checkout/checkout-service.ts
+@@ -1,16 +1,22 @@
+-import { StripeGateway } from '../payments/stripe-gateway';
++import type { PaymentGateway } from '../payments/payment-gateway';
+ import type { Cart, OrderStore } from './types';
+ 
+ export class CheckoutService {
+   constructor(
+-    private readonly stripe: StripeGateway,
++    private readonly gateway: PaymentGateway,
+     private readonly orders: OrderStore
+   ) {}
+ 
+   async checkout(cart: Cart, customerId: string): Promise<string> {
+-    const charge = await this.stripe.charge(cart.totalCents, customerId);
+-    if (!charge.paid) throw new Error('payment_declined');
+-    await this.stripe.capture(charge.id);
+-    return this.orders.create(cart, charge.id);
++    const charge = await this.gateway.charge(cart.totalCents, customerId);
++    if (charge.status === 'declined') throw new Error('payment_declined');
++    return this.orders.create(cart, charge.chargeId);
++  }
++
++  /** Cancels an order and gives the money back through whichever gateway charged it. */
++  async cancel(orderId: string): Promise<void> {
++    const order = await this.orders.get(orderId);
++    await this.gateway.refund(order.chargeId);
++    await this.orders.markCancelled(orderId);
+   }
+ }
+diff --git a/server/app.ts b/server/app.ts
+--- a/server/app.ts
++++ b/server/app.ts
+@@ -4,9 +4,12 @@ import { orderStore } from './stores';
+ import { CheckoutService } from '../checkout/checkout-service';
+ import { StripeGateway } from '../payments/stripe-gateway';
++import { fakeGateway } from '../payments/fake-gateway';
+ import { stripeClient } from './stripe';
+ 
+-const checkout = new CheckoutService(new StripeGateway(stripeClient()), orderStore);
++const gateway = process.env.PAYMENTS === 'fake' ? fakeGateway() : new StripeGateway(stripeClient());
++const checkout = new CheckoutService(gateway, orderStore);
+ 
+ export const routes = {
+   checkout: checkout.checkout.bind(checkout),
++  cancel: checkout.cancel.bind(checkout),
+ };

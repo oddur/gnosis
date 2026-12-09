@@ -4031,6 +4031,8 @@ async function runBackgroundGeneration(
             linkable: (evidence) => prFiles.has(evidence.filePath),
             // A decision diagram's checks run top to bottom within one definition (lib/decision-diagram.ts).
             definitionOf: (evidence) => definitionKey(outlines, evidence),
+            // State and class diagrams find setters and type definitions in the same outlines (lib/state-diagram.ts).
+            definitionsIn: (filePath) => outlines.get(filePath)?.after?.definitions,
           };
         });
         if (diagramsMode === 'automatic') {

@@ -233,13 +233,25 @@ const TRUNCATED = /^(?:\.\.\. \[truncated after \d+ lines\]|\[Further surroundin
 const HUNK_FILE = /^--- (.+?) \([a-z]+\) \[[^\]]+\]|^--- (.+?) \[[^\]]+\](?: .*)? \(shown in section \d+\)$|^--- (.+?) \[[^\]]+\]$/;
 
 /**
+ * One row of a diagram's context as contextNewSideLines reads it, for the checks that need the text
+ * (lib/state-diagram.ts, lib/class-diagram.ts): a new-side line with its number (`added` or `context` in a hunk, `file`
+ * in a `<file>` block), or a hunk's removed line, which has none.
+ */
+export interface ContextRow {
+  filePath: string;
+  line?: number;
+  text: string;
+  change: 'added' | 'removed' | 'context' | 'file';
+}
+
+/**
  * The new-side lines the diagram's writer was given, by file: from the context's hunks (`@@ … +c,d @@` and their
  * lines), numbered source (`12: code`) and whole files under `<file_contents_after>` or `<neighbor_files>`. Old-side
  * source (`<file_contents_before>`) and removed lines are not new-side lines. Fails closed where the context is loose:
  * an `@@` header counts only right after a hunk's `--- path (status) [id]` header (or the hunk part before it), so a
  * moved definition's patch, numbered from its own body, never counts; a blank line ends a hunk.
  */
-export function contextNewSideLines(context: string): Map<string, Set<number>> {
+export function contextNewSideLines(context: string, visit?: (row: ContextRow) => void): Map<string, Set<number>> {
   const lines = new Map<string, Set<number>>();
   const add = (file: string | undefined, line: number) => {
     if (!file || !Number.isSafeInteger(line) || line < 1) return;
@@ -252,12 +264,18 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
   /** After a hunk's file header, until text that is not part of its hunks. */
   let armed = false;
   let hunkLine: number | undefined;
-  let inFile: { path: string; numbered?: boolean; plain: number; lines: number[] } | undefined;
+  let inFile: { path: string; numbered?: boolean; plain: number; lines: number[]; rows: string[] } | undefined;
   /** Credits a `<file>` block's lines: its numbered lines, or each line read so far of a file sent whole. */
   const closeFile = () => {
     if (!inFile) return;
     if (inFile.numbered) for (const line of inFile.lines) add(inFile.path, line);
     else for (let line = 1; line <= inFile.plain; line++) add(inFile.path, line);
+    if (visit)
+      for (const [index, row] of inFile.rows.entries()) {
+        const numbered = inFile.numbered ? /^(\d+): /.exec(row) : undefined;
+        if (inFile.numbered && !numbered) continue;
+        visit({ filePath: inFile.path, line: numbered ? Number(numbered[1]) : index + 1, text: numbered ? row.slice(numbered[0].length) : row, change: 'file' });
+      }
     inFile = undefined;
   };
   for (const row of context.split('\n')) {
@@ -278,6 +296,7 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
         const numbered = /^(\d+): /.exec(row);
         if (inFile.numbered && numbered) inFile.lines.push(Number(numbered[1]));
         inFile.plain++;
+        inFile.rows.push(row);
         continue;
       }
     }
@@ -289,7 +308,7 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
     if (before) continue;
     const open = /^<file path="([^"]+)">$/.exec(trimmed);
     if (open) {
-      inFile = { path: open[1], plain: 0, lines: [] };
+      inFile = { path: open[1], plain: 0, lines: [], rows: [] };
       hunkLine = undefined;
       armed = false;
       continue;
@@ -297,9 +316,13 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
     if (/^<truncated>/.test(trimmed)) break;
     if (hunkLine !== undefined) {
       // Inside a hunk's body: its lines, the next part of the same hunk, or the end of it.
-      if (row.startsWith('-') || row.startsWith('\\')) continue;
+      if (row.startsWith('-') || row.startsWith('\\')) {
+        if (file && row.startsWith('-')) visit?.({ filePath: file, text: row.slice(1), change: 'removed' });
+        continue;
+      }
       if (row.startsWith('+') || row.startsWith(' ')) {
         add(file, hunkLine);
+        if (file) visit?.({ filePath: file, line: hunkLine, text: row.slice(1), change: row.startsWith('+') ? 'added' : 'context' });
         hunkLine++;
         continue;
       }

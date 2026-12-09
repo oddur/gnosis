@@ -7,7 +7,7 @@ import path from 'node:path';
  */
 export const SCENARIO_DIR = path.resolve(__dirname, '../../tests/fixtures/diagram-eval');
 
-export const DIAGRAM_KINDS = ['sequence', 'architecture', 'decision', 'illustration'] as const;
+export const DIAGRAM_KINDS = ['sequence', 'architecture', 'decision', 'state', 'class', 'illustration'] as const;
 export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
 export const isDiagramKind = (value: unknown): value is DiagramKind => DIAGRAM_KINDS.includes(value as DiagramKind);
 
@@ -23,6 +23,29 @@ export interface DiagramLabel {
   why: string;
   /** A decision diagram's expectations (kind "decision" only): its checks in the code's order, and the outcomes "no" leads to. */
   decision?: DecisionExpectation;
+  /** A state diagram's expectations (kind "state" only): its states and transitions. */
+  states?: StateExpectation;
+  /** A class diagram's expectations (kind "class" only): its types and relations. */
+  types?: TypeExpectation;
+}
+
+/**
+ * What a state diagram must show. Each state is a name or several, any one of which will do (an enum variant and its
+ * status string); each transition is [from, to], by those names.
+ */
+export interface StateExpectation {
+  states: Array<string | string[]>;
+  transitions: Array<[string, string]>;
+}
+
+/**
+ * What a class diagram must show: its types by name, and each relation from the type that implements, extends, holds
+ * or uses to the other one, with the kinds that will do ("implements", "inherits", "composition", "aggregation",
+ * "association", "dependency"; any kind when none is given).
+ */
+export interface TypeExpectation {
+  types: string[];
+  relations: Array<{ from: string; to: string; kinds?: string[] }>;
 }
 
 /**
@@ -34,6 +57,9 @@ export interface DecisionExpectation {
   checks: Array<string | string[]>;
   outcomes: Array<string | string[]>;
 }
+
+/** The relation kinds a class label may name (lib/class-diagram.ts). */
+export const RELATION_KINDS = ['inherits', 'implements', 'composition', 'aggregation', 'association', 'dependency', 'link'];
 
 /** One expected check's names, as a list. */
 export const checkNames = (check: string | string[]) => (Array.isArray(check) ? check : [check]);
@@ -98,6 +124,37 @@ function validateDiagram(diagram: unknown, place: Loose, at: string) {
     const outcomes = Array.isArray(decision.outcomes) ? decision.outcomes : [];
     if (outcomes.length !== checks.length || !outcomes.every(names))
       throw new Error(`${at}: "decision.outcomes" names each check's outcome, beside "decision.checks"`);
+  }
+  if (diagram.kind === 'state' || diagram.states !== undefined) {
+    const states = diagram.states;
+    if (diagram.kind !== 'state' || !record(states))
+      throw new Error(`${at}: a "state" label has a "states" object with "states" and "transitions", and only it does`);
+    const names = (value: unknown) => line(value) || (words(value) && value.length > 0);
+    const list = Array.isArray(states.states) ? states.states : [];
+    if (list.length < 2 || !list.every(names)) throw new Error(`${at}: "states.states" lists at least two states`);
+    const known = new Set<unknown>(list.flatMap((value: unknown) => (Array.isArray(value) ? (value as unknown[]) : [value])));
+    const transitions = Array.isArray(states.transitions) ? states.transitions : [];
+    if (!transitions.length || !transitions.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every((end) => known.has(end))))
+      throw new Error(`${at}: "states.transitions" lists [from, to] pairs of the listed states`);
+  }
+  if (diagram.kind === 'class' || diagram.types !== undefined) {
+    const types = diagram.types;
+    if (diagram.kind !== 'class' || !record(types))
+      throw new Error(`${at}: a "class" label has a "types" object with "types" and "relations", and only it does`);
+    if (!words(types.types) || types.types.length < 2) throw new Error(`${at}: "types.types" lists at least two types`);
+    const known = new Set(types.types);
+    const relations = Array.isArray(types.relations) ? types.relations : [];
+    if (
+      !relations.length ||
+      !relations.every(
+        (relation) =>
+          record(relation) &&
+          known.has(relation.from as string) &&
+          known.has(relation.to as string) &&
+          (relation.kinds === undefined || (words(relation.kinds) && relation.kinds.every((kind) => RELATION_KINDS.includes(kind))))
+      )
+    )
+      throw new Error(`${at}: "types.relations" lists {from, to, kinds?} between the listed types`);
   }
   if (kinds(place.alsoAcceptable) && place.alsoAcceptable.includes(diagram.kind))
     throw new Error(`${at}: "alsoAcceptable" repeats an expected kind`);

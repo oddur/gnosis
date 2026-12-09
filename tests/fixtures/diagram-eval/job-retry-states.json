@@ -1,0 +1,57 @@
+{
+  "id": "job-retry-states",
+  "change": "A job lifecycle gains retry and dead-letter states",
+  "title": "Retry failed jobs with backoff and dead-letter them after five attempts",
+  "description": "A failed job used to end as Failed. The runner now schedules another attempt with a doubling delay, as RetryScheduled, and a scheduler puts due retries back in the queue. After MAX_ATTEMPTS the job is DeadLettered for a person to look at.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR changes which states a job has and what moves it between them; that is the mental model to give first.",
+      "diagrams": [
+        {
+          "kind": "state",
+          "acceptableKinds": ["illustration"],
+          "mustInclude": ["Queued", "Running", "Succeeded", "RetryScheduled", "DeadLettered"],
+          "mustShow": [
+            "a failed attempt below MAX_ATTEMPTS goes to RetryScheduled",
+            "the scheduler moves a due RetryScheduled job back to Queued",
+            "the last failed attempt goes to DeadLettered, which is final",
+            "Failed is removed"
+          ],
+          "why": "Five states with triggered transitions, two of them new, are a lifecycle, not a flow between participants.",
+          "states": {
+            "states": [
+              ["Queued", "queued"],
+              ["Running", "running"],
+              ["Succeeded", "succeeded"],
+              ["RetryScheduled", "retry_scheduled"],
+              ["DeadLettered", "dead_lettered"]
+            ],
+            "transitions": [
+              ["Queued", "Running"],
+              ["Running", "Succeeded"],
+              ["Running", "RetryScheduled"],
+              ["RetryScheduled", "Queued"],
+              ["Running", "DeadLettered"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the runner and the retry scheduler",
+      "files": ["worker/runner.ts", "worker/scheduler.ts"],
+      "why": "The overview's states already answer the question; the backoff arithmetic reads faster as code.",
+      "diagrams": "none",
+      "alsoAcceptable": ["state"]
+    },
+    {
+      "place": "topic",
+      "hint": "the job fields and statuses",
+      "files": ["worker/job-status.ts", "worker/job-store.ts"],
+      "why": "An enum and two fields are clearest as code.",
+      "diagrams": "none"
+    }
+  ]
+}

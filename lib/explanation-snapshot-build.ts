@@ -4,7 +4,7 @@ import { shownSymbolNotes } from './symbol-notes';
 import { afterLines, hunkCounts, matchesAfter, type ElsewhereChange, type GapHunk, type HiddenChange, type HiddenTarget } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
-import { readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
+import { mermaidKindOf, readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
 import { singleSection } from './explanation-shape';
 import { normalizeReviewTerms } from './explanation-terms';
 import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
@@ -396,13 +396,13 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
   };
   const links = code === 'diffs' && diagram.links?.length ? { links: diagram.links } : {};
   if (diagram.mermaid) {
-    const kind: MermaidKind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
+    const kind: MermaidKind = mermaidKindOf(diagram.kind);
     try {
       const [light, dark] = await Promise.all([renderers.mermaid(diagram.mermaid, false, kind), renderers.mermaid(diagram.mermaid, true, kind)]);
-      // A wide architecture diagram is drawn top to bottom in a narrow column (components/ExplanationDiagrams.tsx).
-      const turned = kind === 'architecture' ? topToBottomSource(diagram.mermaid) : undefined;
+      // A wide flowchart, state or class diagram is drawn top to bottom in a narrow column (components/ExplanationDiagrams.tsx).
+      const turned = kind !== 'sequence' ? topToBottomSource(diagram.mermaid) : undefined;
       const topToBottom = turned
-        ? await Promise.all([renderers.mermaid(turned, false, 'architecture'), renderers.mermaid(turned, true, 'architecture')]).then(
+        ? await Promise.all([renderers.mermaid(turned, false, kind), renderers.mermaid(turned, true, kind)]).then(
             ([l, d]) => ({ light: l, dark: d }),
             () => undefined
           )

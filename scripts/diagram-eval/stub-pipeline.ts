@@ -24,7 +24,34 @@ function firstAddedLine(hunks: readonly IndexedHunk[], files: readonly string[] 
 
 const quote = (name: string) => name.replace(/"/g, "'");
 
-export function stubMermaid(label: Pick<DiagramLabel, 'kind' | 'mustInclude' | 'decision'>): string {
+export function stubMermaid(label: Pick<DiagramLabel, 'kind' | 'mustInclude' | 'decision' | 'states' | 'types'>): string {
+  if (label.kind === 'state' && label.states) {
+    // The label's states by their first name and its transitions between them. The must-include names ride on a
+    // comment, so coverage reads them.
+    const { states, transitions } = label.states;
+    const id = (name: string) => `S${states.findIndex((state) => checkNames(state).includes(name))}`;
+    const lines = ['stateDiagram-v2', ...states.map((state, index) => `  state "${quote(checkNames(state)[0])}" as S${index}`)];
+    for (const [from, to] of transitions) lines.push(`  ${id(from)} --> ${id(to)} : moves [new]`);
+    lines.push(`  %% ${label.mustInclude.join(' ')}`);
+    return lines.join('\n');
+  }
+  if (label.kind === 'class' && label.types) {
+    // The label's types and each relation with the arrow of its first kind, the subject on the arrow's tail side.
+    const lines = ['classDiagram', ...label.types.types.map((type) => `  class ${type}:::changed`)];
+    for (const relation of label.types.relations) {
+      const kind = relation.kinds?.[0] ?? 'association';
+      const { from, to } = relation;
+      if (kind === 'implements') lines.push(`  ${to} <|.. ${from}`);
+      else if (kind === 'inherits') lines.push(`  ${to} <|-- ${from}`);
+      else if (kind === 'composition') lines.push(`  ${from} *-- ${to}`);
+      else if (kind === 'aggregation') lines.push(`  ${from} o-- ${to}`);
+      else if (kind === 'dependency') lines.push(`  ${from} ..> ${to}`);
+      else if (kind === 'link') lines.push(`  ${from} -- ${to}`);
+      else lines.push(`  ${from} --> ${to}`);
+    }
+    lines.push(`  %% ${label.mustInclude.join(' ')}`);
+    return lines.join('\n');
+  }
   if (label.kind === 'decision' && label.decision) {
     // The label's checks in order, each exiting on "yes" to its outcome, the last "no" to the rounded success action.
     const { checks, outcomes } = label.decision;

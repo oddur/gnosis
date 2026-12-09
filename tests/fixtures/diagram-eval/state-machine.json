@@ -9,17 +9,36 @@
       "why": "The lifecycle is the PR; a states-and-transitions picture is the fastest way to read the table.",
       "diagrams": [
         {
-          "kind": "illustration",
-          "acceptableKinds": ["architecture"],
+          "kind": "state",
+          "acceptableKinds": ["illustration", "architecture"],
           "mustInclude": ["open", "assigned", "waiting_on_requester", "resolved", "closed"],
           "mustShow": [
             "resolved can be reopened to assigned",
             "closed is terminal",
             "waiting_on_requester returns to assigned when the requester replies"
           ],
-          "why": "States with labelled transitions are the mental model; a flowchart of states is an acceptable alternative."
+          "why": "States with labelled transitions are the mental model: a state diagram, with an illustration or a flowchart of states as acceptable alternatives.",
+          "states": {
+            "states": ["open", "assigned", "waiting_on_requester", "resolved", "closed"],
+            "transitions": [
+              ["open", "assigned"],
+              ["assigned", "waiting_on_requester"],
+              ["waiting_on_requester", "assigned"],
+              ["assigned", "resolved"],
+              ["resolved", "assigned"],
+              ["resolved", "closed"]
+            ]
+          }
         }
       ]
+    },
+    {
+      "place": "topic",
+      "hint": "the transition table",
+      "files": ["src/tickets/ticket-lifecycle.ts"],
+      "why": "The table is the lifecycle; the overview's state diagram may sit here instead, beside the code that defines it.",
+      "diagrams": "none",
+      "alsoAcceptable": ["state"]
     },
     {
       "place": "topic",

@@ -165,6 +165,50 @@ void test('guard chains: at least three scenarios expect a decision diagram, wit
   assert.equal(label().kind, 'decision');
 });
 
+void test('lifecycles and types: two or more scenarios each expect a state and a class diagram, with grounded states, types and relations', () => {
+  const labelled = (kind: 'state' | 'class') =>
+    scenarios.flatMap((scenario) =>
+      scenario.places.flatMap((place) =>
+        place.diagrams === 'none' ? [] : place.diagrams.filter((diagram) => diagram.kind === kind).map((diagram) => ({ scenario, diagram }))
+      )
+    );
+  const states = labelled('state');
+  const classes = labelled('class');
+  assert.ok(new Set(states.map(({ scenario }) => scenario.id)).size >= 2, 'two lifecycle scenarios');
+  assert.ok(new Set(classes.map(({ scenario }) => scenario.id)).size >= 2, 'two type scenarios');
+  for (const { scenario, diagram } of states) {
+    assert.ok(diagram.states, `${scenario.id}: a state label has its expected states`);
+    const text = normalize(scenario.diff);
+    for (const names of diagram.states.states.map(checkNames))
+      assert.ok(names.some((name) => text.includes(normalize(name))), `${scenario.id}: one of ${names.join(', ')} appears in the diff`);
+  }
+  for (const { scenario, diagram } of classes) {
+    assert.ok(diagram.types, `${scenario.id}: a class label has its expected types`);
+    for (const type of diagram.types.types) assert.match(scenario.diff, new RegExp(`\\b${type}\\b`), `${scenario.id}: ${type} appears in the diff`);
+    // Each expected relation is on one line of the diff, or a member of the first type names the second.
+    for (const relation of diagram.types.relations)
+      assert.ok(
+        scenario.diff.split('\n').some((line) => line.includes(relation.from) && line.includes(relation.to)) ||
+          new RegExp(`\\b${relation.from}\\b[\\s\\S]{0,400}\\b\\w+:\\s*[\\w<> ]*\\b${relation.to}\\b`).test(scenario.diff),
+        `${scenario.id}: ${relation.from} → ${relation.to} is shown by the diff`
+      );
+  }
+  const good = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/gateway-interface.json`, 'utf8')) as {
+    places: Array<{ diagrams: Array<Record<string, unknown>> | 'none' }>;
+  };
+  assert.doesNotThrow(() => validateScenario(good, 'good'));
+  const noTypes = structuredClone(good);
+  delete (noTypes.places[1].diagrams as Array<Record<string, unknown>>)[0].types;
+  assert.throws(() => validateScenario(noTypes, 'no expectations'), /"types" object/);
+  const unknownType = structuredClone(good);
+  ((unknownType.places[1].diagrams as Array<Record<string, { relations: Array<{ to: string }> }>>)[0].types.relations[0].to = 'Ledger');
+  assert.throws(() => validateScenario(unknownType, 'unknown type'), /between the listed types/);
+  const lifecycle = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/socket-reconnect-states.json`, 'utf8')) as typeof good;
+  const badPair = structuredClone(lifecycle);
+  ((badPair.places[1].diagrams as Array<Record<string, { transitions: string[][] }>>)[0].states.transitions[0] = ['idle', 'gone']);
+  assert.throws(() => validateScenario(badPair, 'bad pair'), /pairs of the listed states/);
+});
+
 void test('the scenario set has nothing that looks like a secret or a real address', () => {
   for (const scenario of scenarios) {
     const text = scenario.diff + fs.readFileSync(`${SCENARIO_DIR}/${scenario.id}.json`, 'utf8');

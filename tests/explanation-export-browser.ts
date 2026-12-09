@@ -68,7 +68,7 @@ void app.whenReady().then(async () => {
       assert.equal(await js('document.documentElement.dataset.snapshotError ?? ""'), '', 'the snapshot reads');
     };
     const rendered = (theme: 'light' | 'dark') =>
-      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===6&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
+      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===8&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
 
     await open(fileUrl);
     // Keys scroll the document from the start: it has focus when nothing else does.
@@ -95,6 +95,15 @@ void app.whenReady().then(async () => {
       assert.equal(await js(`${decision}.dataset.kind`), 'decision');
       assert.ok((await js<number>(`${decision}.querySelectorAll('svg g.node polygon').length`)) >= 3, `the checks are diamonds in ${theme}`);
       assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), theme, `drawn for ${theme}`);
+      // The state and class diagrams are exported drawn as themselves, with their marks in words, in both themes.
+      const states = "document.querySelector('[data-diagram-id=t1-state]')";
+      assert.equal(await js(`${states}.dataset.kind`), 'state');
+      assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-mermaid svg').textContent`), /waiting_for_slot \(new\)/, `the new state in ${theme}`);
+      assert.equal(await js(`${states}.querySelector('.explanation-diagram-mermaid').dataset.rendered`), theme, `the state diagram is drawn for ${theme}`);
+      const types = "document.querySelector('[data-diagram-id=t1-class]')";
+      assert.equal(await js(`${types}.dataset.kind`), 'class');
+      assert.ok((await js<number>(`${types}.querySelectorAll('.explanation-diagram-mermaid svg g.node').length`)) >= 5, `the types are nodes in ${theme}`);
+      assert.equal(await js(`${types}.querySelector('.explanation-diagram-mermaid').dataset.rendered`), theme, `the class diagram is drawn for ${theme}`);
     };
     await decisionDrawn(first);
     await capture(`desktop-${first}`);

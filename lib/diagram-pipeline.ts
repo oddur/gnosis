@@ -26,6 +26,11 @@ import { SEQUENCE_DIAGRAM_PROMPT } from './diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from './diagram-prompts/architecture';
 import { ILLUSTRATION_DIAGRAM_PROMPT } from './diagram-prompts/illustration';
 import { DECISION_DIAGRAM_PROMPT } from './diagram-prompts/decision';
+import { STATE_DIAGRAM_PROMPT } from './diagram-prompts/state';
+import { CLASS_DIAGRAM_PROMPT } from './diagram-prompts/class';
+import { readContextSource, type ContextSource, type DefinitionsIn } from './diagram-context-source';
+import { outlineState, stateLinkIssues, stateWithinLimits } from './state-diagram';
+import { classLinkIssues, classWithinLimits, outlineClass } from './class-diagram';
 
 /**
  * The diagram pipeline (docs/diagrams.md): one dedicated model call per intent, the free checks (Mermaid's parser and
@@ -54,6 +59,11 @@ export interface DiagramPlace {
    * check (lib/decision-diagram.ts). Unset or undefined: the file is the scope.
    */
   definitionOf?: (evidence: DiagramEvidence) => string | undefined;
+  /**
+   * A file's new-side definitions from the explanation's outlines (tree-sitter), for the state and class checks: the
+   * functions that set a state, and where a type is defined. Unset or undefined: those checks read the code's lines.
+   */
+  definitionsIn?: DefinitionsIn;
 }
 
 export interface MermaidRender {
@@ -174,6 +184,8 @@ export function capDiagramContext(context: string, budget = DIAGRAM_CONTEXT_BUDG
 function promptFor(intent: DiagramIntent): string {
   if (diagramFormat(intent) === 'svg') return ILLUSTRATION_DIAGRAM_PROMPT;
   if (intent.kind === 'decision') return DECISION_DIAGRAM_PROMPT;
+  if (intent.kind === 'state') return STATE_DIAGRAM_PROMPT;
+  if (intent.kind === 'class') return CLASS_DIAGRAM_PROMPT;
   return intent.kind === 'sequence' ? SEQUENCE_DIAGRAM_PROMPT : ARCHITECTURE_DIAGRAM_PROMPT;
 }
 
@@ -226,7 +238,7 @@ const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string):
 
 /** Draw one diagram: generate, free checks with one fix, review with at most one repair, then at most one fallback. */
 export async function drawDiagram(
-  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf'>,
+  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf' | 'definitionsIn'>,
   intent: DiagramIntent,
   deps: DiagramPipelineDeps
 ): Promise<DiagramOutcome> {
@@ -334,7 +346,7 @@ interface Candidate {
  * counts on `outcome.calls` and stops with the run's signal and the grace (`deps.stop`).
  */
 function diagramSession(
-  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf'>,
+  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf' | 'definitionsIn'>,
   intent: DiagramIntent,
   deps: DiagramPipelineDeps,
   outcome: DiagramOutcome
@@ -356,6 +368,22 @@ function diagramSession(
     given ??= contextNewSideLines(place.context);
     const { decision } = readDecision(outlineFlowchart(diagram.mermaid));
     return decisionLinkIssues(decision, diagram.links ?? [], { lines: given, definitionOf: place.definitionOf });
+  };
+  // The code the writer was given, with its text, read once: state and class diagrams are checked against it.
+  let source: ContextSource | undefined;
+  /**
+   * The state and class diagrams' deterministic checks, after out-of-scope links are dropped (lib/state-diagram.ts,
+   * lib/class-diagram.ts): every state, transition, type and relation links to a line the writer read that shows it,
+   * and every name drawn is in that code. Fail closed, like the decision check: the issues go to the one fix, and a
+   * diagram that still fails is dropped with the reason.
+   */
+  const lifecycleIssues = (diagram: ExplanationDiagram): string[] => {
+    if ((intent.kind !== 'state' && intent.kind !== 'class') || !diagram.mermaid) return [];
+    source ??= readContextSource(place.context);
+    const context = { source, definitionsIn: place.definitionsIn };
+    return intent.kind === 'state'
+      ? stateLinkIssues(outlineState(diagram.mermaid), diagram.links ?? [], context)
+      : classLinkIssues(outlineClass(diagram.mermaid), diagram.links ?? [], context);
   };
   const call = async (content: string, images?: GenerationImage[]) => {
     signal?.throwIfAborted();
@@ -449,9 +477,15 @@ function diagramSession(
     const diagram = scoped(draft.diagram);
     if (diagram.mermaid)
       attempt.withinLimits =
-        intent.kind === 'decision' ? decisionWithinLimits(outlineFlowchart(diagram.mermaid)) : mermaidWithinLimits(outlineMermaid(diagram.mermaid, mermaidKind));
+        intent.kind === 'decision'
+          ? decisionWithinLimits(outlineFlowchart(diagram.mermaid))
+          : intent.kind === 'state'
+            ? stateWithinLimits(outlineState(diagram.mermaid))
+            : intent.kind === 'class'
+              ? classWithinLimits(outlineClass(diagram.mermaid))
+              : mermaidWithinLimits(outlineMermaid(diagram.mermaid, mermaidKind));
     const rendered = await render(diagram, attempt);
-    attempt.issues = [...new Set([...draft.issues, ...decisionIssues(diagram), ...rendered.issues])];
+    attempt.issues = [...new Set([...draft.issues, ...decisionIssues(diagram), ...lifecycleIssues(diagram), ...rendered.issues])];
     return { diagram, issues: attempt.issues, images: rendered.images, attempt };
   };
   /**
