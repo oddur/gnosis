@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_SYMBOL_USES, symbolUseKey, symbolUses, type SymbolUse } from '../lib/symbol-uses';
+import { MAX_SYMBOL_USES, clearSymbolUses, highlightsSupported, paintSymbolUses, symbolUseKey, symbolUses, type SymbolUse } from '../lib/symbol-uses';
 
 /** Rows of names, each a symbol key; a range is the name's own label, so the result reads as the names it tints. */
 const rows = (...names: string[][]) => names;
@@ -33,4 +33,13 @@ void test("a symbol's key tells the same name in another PR or file apart", () =
   assert.notEqual(symbolUseKey(one), symbolUseKey({ ...one, path: 'b.ts' }));
   assert.notEqual(symbolUseKey(one), symbolUseKey({ ...one, url: 'https://github.com/o/r/pull/2' }));
   assert.equal(symbolUseKey(one), symbolUseKey({ ...one }));
+});
+
+void test('without CSS highlights (older Firefox and Safari), painting and clearing do nothing and never throw', () => {
+  // Node has neither `Highlight` nor `CSS.highlights`, as those browsers do not.
+  assert.equal(highlightsSupported(), false);
+  const owner = {};
+  assert.doesNotThrow(() => paintSymbolUses(owner, [{} as Range]));
+  assert.doesNotThrow(() => paintSymbolUses(owner, []));
+  assert.doesNotThrow(() => clearSymbolUses(owner));
 });

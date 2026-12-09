@@ -141,24 +141,38 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       const target = resolveDiffIdentifier(scope.resolver, name.identifier, name.place);
       return target && { target, range, host };
     };
+    // Rows that change under a tint (the syntax worker re-renders their spans, which collapses its ranges): tinted again.
+    const usesRows = new MutationObserver(() => refreshUses());
     const clearUses = () => {
       cancelAnimationFrame(usesFrame);
       uses = undefined;
+      usesRows.disconnect();
       clearSymbolUses(self);
     };
-    /** Tints the uses of the symbol under the pointer among this view's rows on screen. */
-    const showUses = (key: string) => {
-      if (uses === key) return;
-      uses = key;
+    /** Tints the uses of the symbol under the pointer among this view's rows on screen, a frame from now. */
+    const paintUses = (key: string) => {
       cancelAnimationFrame(usesFrame);
       usesFrame = requestAnimationFrame(() => {
         const scope = latest.current;
         if (!scope || uses !== key) return;
+        const rows = rowsOnScreen();
+        usesRows.disconnect();
+        for (const root of new Set(rows.map((row) => row.getRootNode())))
+          usesRows.observe(root, { childList: true, subtree: true, characterData: true });
         paintSymbolUses(
           self,
-          symbolUses(rowsOnScreen(), (row) => namesIn(scope, row).map((one) => ({ key: one.use, range: () => rangeIn(row, one.start, one.end) })), key)
+          symbolUses(rows, (row) => namesIn(scope, row).map((one) => ({ key: one.use, range: () => rangeIn(row, one.start, one.end) })), key)
         );
       });
+    };
+    const showUses = (key: string) => {
+      if (uses === key) return;
+      uses = key;
+      paintUses(key);
+    };
+    /** The same symbol still hovered, but its rows scrolled, changed or resolve anew: its uses are found again. */
+    const refreshUses = () => {
+      if (uses !== undefined) paintUses(uses);
     };
     const clearLink = () => {
       if (!shown) return;
@@ -290,7 +304,10 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       watched = new WeakSet<Node>();
     };
     const sized = new ResizeObserver(revealSoon);
-    scopeChanged.current = revealSoon;
+    scopeChanged.current = () => {
+      revealSoon();
+      refreshUses();
+    };
 
     const move = (event: PointerEvent) => {
       pointer = { x: event.clientX, y: event.clientY };
@@ -321,6 +338,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     // The diff moves under a still pointer: the name under it is another one, and others come into view.
     const scrolled = () => {
       if (pointer) show(pointer.x, pointer.y, down);
+      refreshUses();
       revealSoon();
     };
     const wheel = (event: WheelEvent) => {
@@ -360,6 +378,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     return () => {
       scopeChanged.current = () => {};
       rows.disconnect();
+      usesRows.disconnect();
       sized.disconnect();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(revealFrame);

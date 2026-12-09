@@ -39,11 +39,16 @@ export function symbolUses<Row>(rows: Iterable<Row>, names: (row: Row) => Iterab
   return found;
 }
 
+/** Whether this browser paints CSS highlights: older Firefox and Safari, which an export may open in, do not. */
+export const highlightsSupported = () => typeof Highlight !== 'undefined' && typeof CSS !== 'undefined' && !!(CSS as { highlights?: unknown }).highlights;
+
 /** Owners of the painted uses: the last hover wins; clearing someone else's is a no-op. */
 let painted: { owner: object; highlight: Highlight } | undefined;
 
 /** Tints `ranges` as the uses of the hovered name, for `owner` (a diff view); no ranges clears its tint. */
 export function paintSymbolUses(owner: object, ranges: readonly Range[]) {
+  // Without highlights there is no tint, and nothing else (a peek) waits on it.
+  if (!highlightsSupported()) return;
   if (!ranges.length) {
     clearSymbolUses(owner);
     return;
@@ -56,7 +61,7 @@ export function paintSymbolUses(owner: object, ranges: readonly Range[]) {
 }
 
 export function clearSymbolUses(owner: object) {
-  if (painted?.owner !== owner) return;
+  if (painted?.owner !== owner || !highlightsSupported()) return;
   if (CSS.highlights.get(SYMBOL_USES) === painted.highlight) CSS.highlights.delete(SYMBOL_USES);
   painted = undefined;
   delete document.documentElement.dataset.symbolUses;

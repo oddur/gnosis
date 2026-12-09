@@ -16,7 +16,7 @@ import { SymbolNoteView } from './SymbolNoteView';
 import { InlineCodeExplanation } from './InlineCodeExplanation';
 import { SymbolLinkContext, type SymbolLinkScope } from './SymbolLink';
 import type { SymbolNote } from '../lib/symbol-notes';
-import { clearSymbolUses, paintSymbolUses, symbolUses } from '../lib/symbol-uses';
+import { SYMBOL_USES_CSS, clearSymbolUses, highlightsSupported, paintSymbolUses, symbolUses } from '../lib/symbol-uses';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { SectionSymbol } from '../lib/section-symbols';
 import type { HiddenTarget } from '../lib/diff-gaps';
@@ -1475,6 +1475,7 @@ const HUNK_CSS = `[data-symbol-target] { border-radius: 2px; }
 :host([data-symbol-reveal]) [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; cursor: pointer; }
 :host([data-symbol-reveal]) [data-symbol-target]:hover { text-decoration: underline solid 1px var(--ring, currentColor); }
 :host([data-notes-off]) [data-line-annotation], :host([data-notes-off]) [data-gutter-buffer="annotation"] { display: none; }
+${SYMBOL_USES_CSS}
 @media (pointer: coarse) { [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 3px; } }`;
 let hunkSheetCache: CSSStyleSheet | undefined;
 function hunkSheet(): CSSStyleSheet {
@@ -1593,11 +1594,12 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
         clearTimeout(timers.current.show);
         clearTimeout(timers.current.hide);
         const target = name.dataset.symbolTarget ?? '';
-        paintSymbolUses(owner, sectionUses(name, target));
+        // The peek first: the tint is an extra, and a browser without highlights has none.
         timers.current.show = window.setTimeout(
           () => setPeek({ name: name.textContent, target, ...(name.dataset.symbolId ? { id: name.dataset.symbolId } : {}), anchor: name, rect: name.getBoundingClientRect() }),
           PEEK_DELAY_MS
         );
+        if (highlightsSupported()) paintSymbolUses(owner, sectionUses(name, target));
       },
       leave: () => {
         clearTimeout(timers.current.show);
@@ -1658,19 +1660,18 @@ function sectionUses(name: HTMLElement, target: string): Range[] {
   const root = name.getRootNode();
   const host = root instanceof ShadowRoot ? root.host : undefined;
   const scope = host?.closest('[data-snapshot-section]') ?? document;
-  const names = [...scope.querySelectorAll('[data-snapshot-hunk]')].flatMap((hunk) => [...(hunk.shadowRoot?.querySelectorAll<HTMLElement>('[data-symbol-target]') ?? [])]);
+  // Hunk by hunk: the search stops at the limit, however many names the section has.
   return symbolUses(
-    names,
-    (use) => [
-      {
+    scope.querySelectorAll('[data-snapshot-hunk]'),
+    (hunk) =>
+      [...(hunk.shadowRoot?.querySelectorAll<HTMLElement>('[data-symbol-target]') ?? [])].map((use) => ({
         key: use.dataset.symbolTarget ?? '',
         range: () => {
           const range = document.createRange();
           range.selectNodeContents(use);
           return range;
         },
-      },
-    ],
+      })),
     target
   );
 }
