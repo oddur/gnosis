@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lintState, outlineState, stateLinkIssues, stateWithinLimits, type DiagramNodeLink } from '../lib/state-diagram';
-import { classLinkIssues, classWithinLimits, lintClass, outlineClass } from '../lib/class-diagram';
+import { lintState, outlineState, stateLinkIssues, stateSetters, stateWithinLimits, type DiagramNodeLink } from '../lib/state-diagram';
+import { classLinkIssues, classWithinLimits, lintClass, memberName, outlineClass } from '../lib/class-diagram';
+import { mermaidNodeId } from '../lib/mermaid-diagram';
 import { mentions, readContextSource } from '../lib/diagram-context-source';
 import {
   diagramTextAlternative,
@@ -41,11 +42,12 @@ const STATE_CONTEXT = `<diff_hunks>
  }
 
 --- ${SERVICE} (modified) [h2]
-@@ -10,9 +10,18 @@
+@@ -10,9 +10,20 @@
    async create(cart: Cart): Promise<Order> {
      return this.orders.insert({ cart, status: OrderStatus.Pending });
    }
    async pay(order: Order): Promise<void> {
++    if (order.status !== OrderStatus.Pending) throw new Error('not_pending');
      try {
        await this.gateway.charge(order.total);
        await this.markPaid(order);
@@ -54,6 +56,7 @@ const STATE_CONTEXT = `<diff_hunks>
      }
    }
 +  async refund(order: Order): Promise<void> {
++    if (order.status !== OrderStatus.Paid) return;
 +    await this.gateway.refund(order.chargeId);
 +    await this.orders.update(order.id, { status: OrderStatus.Refunded });
 +  }
@@ -73,7 +76,7 @@ const at = (file: string, map: Record<string, number>): DiagramNodeLink[] =>
   Object.entries(map).map(([node, startLine]) => ({ node, filePath: file, startLine }));
 const STATE_LINKS = [
   ...at(STATUS, { Pending: 2, Paid: 3, Refunded: 4, PaymentFailed: 6 }),
-  ...at(SERVICE, { '[*]->Pending': 11, 'Pending->Paid': 16, 'Pending->PaymentFailed': 18, 'Paid->Refunded': 23 }),
+  ...at(SERVICE, { '[*]->Pending': 11, 'Pending->Paid': 17, 'Pending->PaymentFailed': 19, 'Paid->Refunded': 25 }),
 ];
 const stateSource = readContextSource(STATE_CONTEXT);
 const stateIssues = (source: string, links: DiagramNodeLink[], definitionsIn?: Parameters<typeof stateLinkIssues>[2]['definitionsIn']) =>
@@ -85,8 +88,8 @@ void test('the context source: new-side text, added lines and removed lines, rea
   assert.equal(stateSource.text(STATUS, 4), "  Refunded = 'refunded',");
   assert.ok(stateSource.added.get(STATUS)?.has(4) && !stateSource.added.get(STATUS)?.has(5));
   assert.deepEqual(stateSource.removed.get(STATUS), ["  Lost = 'lost',"]);
-  assert.equal(stateSource.text(SERVICE, 26), '    await this.orders.update(order.id, { status: OrderStatus.Paid });');
-  assert.ok(!stateSource.lines.get(SERVICE)?.has(28), 'no line after the hunk');
+  assert.equal(stateSource.text(SERVICE, 28), '    await this.orders.update(order.id, { status: OrderStatus.Paid });');
+  assert.ok(!stateSource.lines.get(SERVICE)?.has(30), 'no line after the hunk');
 });
 
 void test('a state diagram reads as states, transitions with triggers and tags, roles and markers', () => {
@@ -129,12 +132,16 @@ void test('the state check passes a diagram whose states and transitions are lin
   // Pending->Paid links to the markPaid() call: markPaid sets Paid, so the call counts as the setter.
   assert.deepEqual(stateIssues(LIFECYCLE, STATE_LINKS), []);
   // With outlines, the setter is found by its definition.
-  const definitionsIn = (file: string) => (file === SERVICE ? [{ kind: 'method', name: 'markPaid', start: 25, end: 27 }] : undefined);
+  const definitionsIn = (file: string) => (file === SERVICE ? [
+          { kind: 'method', name: 'pay', start: 13, end: 21 },
+          { kind: 'method', name: 'refund', start: 22, end: 26 },
+          { kind: 'method', name: 'markPaid', start: 27, end: 29 },
+        ] : undefined);
   assert.deepEqual(stateIssues(LIFECYCLE, STATE_LINKS, definitionsIn), []);
   // A removed state links to where it was removed, and a removed line names it.
   assert.deepEqual(stateIssues(`${LIFECYCLE}\n  class Lost removed`, [...STATE_LINKS, ...at(STATUS, { Lost: 6 })]), []);
   // An end marker linked to a line that names its state.
-  assert.deepEqual(stateIssues(`${LIFECYCLE}\n  Refunded --> [*]`, [...STATE_LINKS, ...at(SERVICE, { 'Refunded->[*]': 23 })]), []);
+  assert.deepEqual(stateIssues(`${LIFECYCLE}\n  Refunded --> [*]`, [...STATE_LINKS, ...at(SERVICE, { 'Refunded->[*]': 25 })]), []);
 });
 
 void test('the state check fails closed: names, links, transition lines and markers', () => {
@@ -151,7 +158,7 @@ void test('the state check fails closed: names, links, transition lines and mark
   // A start or end marker needs a line that shows the initial or terminal state.
   assert.match(issues(LIFECYCLE, replaceLink(STATE_LINKS, '[*]->Pending')), /start marker .* has no link/);
   assert.match(issues(`${LIFECYCLE}\n  Paid --> [*]`), /end marker .* has no link/);
-  assert.match(issues(`${LIFECYCLE}\n  Paid --> [*]`, [...STATE_LINKS, ...at(SERVICE, { 'Paid->[*]': 22 })]), /Paid --> \[\*\] .* neither name "Paid"/);
+  assert.match(issues(`${LIFECYCLE}\n  Paid --> [*]`, [...STATE_LINKS, ...at(SERVICE, { 'Paid->[*]': 11 })]), /end marker Paid --> \[\*\] .* sets or handles "Paid"/);
   // A state marked removed that no removed line names.
   assert.match(issues(`${LIFECYCLE}\n  class Paid removed`), /marked removed, but no removed line/);
 });
@@ -298,7 +305,7 @@ void test('intents accept "state" and "class"; the intent prompt, schema and exa
   assert.equal(intentOf('state').kind, 'state');
   assert.equal(intentOf('class').kind, 'class');
   const intents = normalizeDiagramIntents([{ kind: 'sequence', question: 'q', takeaway: 't' }, { kind: 'state', question: 'q', takeaway: 't' }, { kind: 'class', question: 'q', takeaway: 't' }], 's1');
-  assert.deepEqual(intents.map((intent) => intent.kind), ['class', 'state'], 'one per kind, two per place, class before state');
+  assert.deepEqual(intents.map((intent) => intent.kind), ['state', 'sequence'], 'one per kind; a sequence is kept before a class, and state shows before sequence');
   for (const kind of ['state', 'class']) {
     assert.ok(DIAGRAM_INTENT_DIRECTIVE.includes(`"${kind}"`), `the directive offers "${kind}"`);
     assert.ok(DIAGRAM_INTENT_SCHEMA.includes(`"${kind}"`), `the schema offers "${kind}"`);
@@ -529,4 +536,98 @@ void test('class diagram generics keep their types as Mermaid tildes', () => {
   assert.match(saved?.mermaid ?? '', /-store: Arc~dyn BlobStore~/);
   assert.match(saved?.mermaid ?? '', /-index: Map~string, List~Order~~/);
   assert.match(saved?.mermaid ?? '', /PaymentGateway <\|\.\. StripeGateway/, 'relation arrows are not generics');
+});
+
+// ── Review round 2 ───────────────────────────────────────────────────────────────────────────────────────────────
+
+void test('a generic method is named by its name, not its return type', () => {
+  assert.deepEqual(memberName('+get~T~(key) Result'), { name: 'get', method: true });
+  assert.deepEqual(memberName('+map~K, List~V~~(entries) Map'), { name: 'map', method: true });
+  assert.deepEqual(memberName('-store: Arc~dyn BlobStore~'), { name: 'store', method: false });
+});
+
+void test('a relation never passes on an import, or on a line in its subject that is not a field or a clause', () => {
+  const FILE = 'src/checkout.ts';
+  const context = `<diff_hunks>
+--- ${FILE} (modified) [h1]
+@@ -1,2 +1,9 @@
++import { CheckoutService, PaymentGateway } from './types';
++
+ export class Checkout {
++  gateway: PaymentGateway;
++  run() {
++    return this.gateway.charge(PaymentGateway.MIN);
++  }
+ }
++export interface PaymentGateway {}
+</diff_hunks>`;
+  const check = (diagram: string, links: DiagramNodeLink[]) => classLinkIssues(outlineClass(diagram), links, { source: readContextSource(context) }).join('\n');
+  // Both names on an import line, and nothing else near it.
+  const imported = `classDiagram\n  class CheckoutService:::changed\n  class PaymentGateway:::added\n  CheckoutService --> PaymentGateway`;
+  assert.match(check(imported, at(FILE, { CheckoutService: 1, PaymentGateway: 9, 'CheckoutService->PaymentGateway': 1 })), /Relation CheckoutService → PaymentGateway .* shows neither/);
+  // Inside Checkout: the field shows the relation, a call that names the type does not.
+  const held = `classDiagram\n  class Checkout:::changed\n  class PaymentGateway:::added\n  Checkout --> PaymentGateway`;
+  const links = at(FILE, { Checkout: 3, PaymentGateway: 9, 'Checkout->PaymentGateway': 4 });
+  assert.equal(check(held, links), '');
+  assert.match(check(held, replaceLink(links, 'Checkout->PaymentGateway', { startLine: 6 })), /Relation Checkout → PaymentGateway .* shows neither/);
+});
+
+void test('a marker never links to a declaration; a transition names its source; a predicate is not a setter', () => {
+  // The start marker on the enum variant fails; on the line that creates the order it passes (STATE_LINKS).
+  assert.match(stateIssues(LIFECYCLE, replaceLink(STATE_LINKS, '[*]->Pending', { filePath: STATUS, startLine: 2 })).join('\n'), /start marker .*\(a declaration does not count\)/);
+  // The same line drawn as leaving Shipped: neither the lines around it nor refund() name Shipped.
+  const fromShipped = LIFECYCLE.replace('Paid --> Refunded : refund() [new]', 'Shipped --> Refunded : refund() [new]');
+  const shippedLinks = [...replaceLink(STATE_LINKS, 'Paid->Refunded', { node: 'Shipped->Refunded' }), ...at(STATUS, { Shipped: 5 })];
+  assert.match(stateIssues(fromShipped, shippedLinks).join('\n'), /nor its function name "Shipped", the state it leaves/);
+  // A predicate that compares a state does not set it.
+  const predicate = `<diff_hunks>
+--- src/order.ts (added) [h1]
+@@ -0,0 +1,6 @@
++  isShipped(): boolean {
++    return this.status === OrderStatus.Shipped;
++  }
++  ship(): void {
++    this.status = OrderStatus.Shipped;
++  }
+</diff_hunks>`;
+  assert.deepEqual([...stateSetters('Shipped', { source: readContextSource(predicate) })], ['ship']);
+});
+
+void test('the code the checks read is the code only: never the PR description or the old side', () => {
+  const context = `<pr_description>Adds a Cancelled status.</pr_description>
+<file_contents_before>
+  <file path="src/order.ts">
+export enum OrderStatus { Archived }
+  </file>
+</file_contents_before>
+${STATE_CONTEXT}`;
+  const source = readContextSource(context);
+  assert.ok(!mentions(source.all, 'Cancelled') && !mentions(source.all, 'Archived'));
+  assert.ok(mentions(source.all, 'Refunded') && mentions(source.all, 'Lost'), 'new-side and removed lines are kept');
+  const cancelled = `${LIFECYCLE}\n  Paid --> Cancelled : cancel()`;
+  assert.match(
+    stateLinkIssues(outlineState(cancelled), STATE_LINKS, { source }).join('\n'),
+    /"Cancelled" is not in the code/,
+    'a state only the description names is not in the code'
+  );
+});
+
+void test('a node id loses only its own kind prefix: a flowchart node may be called app-state-store', () => {
+  assert.equal(mermaidNodeId('gnosis-diagram-3-flowchart-app-state-store-4', 'architecture'), 'app-state-store');
+  assert.equal(mermaidNodeId('flowchart-classId-cache-1', 'architecture'), 'classId-cache');
+  assert.equal(mermaidNodeId('app-state-store', 'architecture'), 'app-state-store', 'a data-id is the id');
+  assert.equal(mermaidNodeId('gnosis-diagram-7-state-Held-2', 'state'), 'Held');
+  assert.equal(mermaidNodeId('gnosis-diagram-8-classId-CommandQueue-0', 'class'), 'CommandQueue');
+});
+
+void test('a place keeps a sequence before a state or class diagram, and shows them in display order', () => {
+  const keep = normalizeDiagramIntents(
+    [
+      { kind: 'class', question: 'q', takeaway: 't' },
+      { kind: 'sequence', question: 'q', takeaway: 't' },
+      { kind: 'architecture', question: 'q', takeaway: 't' },
+    ],
+    's1'
+  );
+  assert.deepEqual(keep.map((intent) => intent.kind), ['architecture', 'sequence']);
 });

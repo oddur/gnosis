@@ -10,7 +10,7 @@ import { renderDiagramMermaid } from '../lib/mermaid';
 import { looksLikeIdentifier, markBandNotes } from '../lib/diagram-theme';
 import { columnBucket, preferredDirection, svgNaturalSize, topToBottomSource } from '../lib/diagram-direction';
 import { settledObserver } from '../lib/resize-activity';
-import { outlineFlowchart, outlineSequence, type MermaidKind } from '../lib/mermaid-diagram';
+import { mermaidNodeId, outlineFlowchart, outlineSequence, type MermaidKind } from '../lib/mermaid-diagram';
 import { outlineState } from '../lib/state-diagram';
 import { outlineClass } from '../lib/class-diagram';
 import {
@@ -459,11 +459,8 @@ function useColumnBucket(ref: RefObject<HTMLElement | null>, enabled: boolean) {
 
 type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
 
-/** A node id from Mermaid's markup: `data-id` is the id, or "flowchart-<id>-<n>", "state-<id>-<n>" or "classId-<id>-<n>". */
-const nodeIdOf = (element: Element) => {
-  const raw = element.getAttribute('data-id') ?? element.id;
-  return /^(?:.*-)?(?:flowchart|state|classId)-(.+)-\d+$/.exec(raw)?.[1] ?? raw;
-};
+/** A node id from Mermaid's markup (lib/mermaid-diagram.ts mermaidNodeId). */
+const nodeIdOf = (element: Element, kind: MermaidKind) => mermaidNodeId(element.getAttribute('data-id') ?? element.id, kind);
 
 function MermaidArt({
   diagram,
@@ -602,7 +599,7 @@ function MermaidArt({
     const edgeEnds = (element: Element) => ends.get(element);
     const targets =
       kind !== 'sequence'
-        ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element) }))
+        ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element, kind) }))
         : [...svg.querySelectorAll<SVGElement>('rect.actor[name], g[name]')].map((element) => ({
             element: (element.tagName.toLowerCase() === 'rect' ? element.parentElement : element) as unknown as SVGElement,
             node: element.getAttribute('name') ?? '',

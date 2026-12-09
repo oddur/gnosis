@@ -80,6 +80,11 @@ export const DIAGRAMS_PER_EXPLANATION = 6;
 export const FOCUS_LIMIT = 8;
 /** The order a place shows its diagrams in: architecture first. */
 export const KIND_ORDER: Record<DiagramKind, number> = { architecture: 0, class: 1, decision: 2, state: 3, sequence: 4, illustration: 5 };
+/**
+ * Which intents a place keeps when the plan offers more than two: architecture, decision and sequence before the newer
+ * state and class kinds, and illustration last. A sequence is never dropped for a state or class diagram.
+ */
+export const KEEP_ORDER: Record<DiagramKind, number> = { architecture: 0, decision: 1, sequence: 2, state: 3, class: 4, illustration: 5 };
 
 /** How Mermaid draws a kind: a sequence, state or class diagram, or a flowchart (architecture and decision, themed alike). */
 export const mermaidKindOf = (kind: DiagramKind): MermaidKind =>
@@ -143,7 +148,7 @@ export function normalizeDiagramIntent(value: unknown, fallbackId: string): Diag
   };
 }
 
-/** A place's intents: valid ones, one per kind, at most two, architecture first. */
+/** A place's intents: valid ones, one per kind, at most two by KEEP_ORDER, shown architecture first. */
 export function normalizeDiagramIntents(value: unknown, place: string): DiagramIntent[] {
   if (!Array.isArray(value)) return [];
   const out: DiagramIntent[] = [];
@@ -152,7 +157,11 @@ export function normalizeDiagramIntents(value: unknown, place: string): DiagramI
     if (!intent || out.some((other) => other.kind === intent.kind)) continue;
     out.push(intent);
   }
-  return out.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).slice(0, DIAGRAMS_PER_PLACE);
+  // Which two are kept follows the priority from before state and class existed; the display order is KIND_ORDER.
+  return out
+    .sort((a, b) => KEEP_ORDER[a.kind] - KEEP_ORDER[b.kind])
+    .slice(0, DIAGRAMS_PER_PLACE)
+    .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
 }
 
 /**

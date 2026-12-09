@@ -36,7 +36,7 @@ SIZE
 
 LINKS (checked by code; a diagram that fails is not shown)
 - One for EVERY state: the new-side line that defines it (the enum variant, the constant, the status string's first use).
-- One for EVERY transition, the start and end markers included, keyed "From->To" exactly as drawn ("Pending->Paid", "[*]->Pending", "Shipped->[*]"): the line that makes it, that is, the assignment, the return or the emit of the new state. That line, or one within ${TRANSITION_RADIUS} lines of it, must name the target state or call a function that sets it.
+- One for EVERY transition, the start and end markers included, keyed "From->To" exactly as drawn ("Pending->Paid", "[*]->Pending", "Shipped->[*]"): the line that makes it, that is, the assignment, the return or the emit of the new state. That line, or one within ${TRANSITION_RADIUS} lines of it, must name the target state or call a function that sets it, and those lines or the function they sit in must name the source state (a guard such as "if (status !== Pending)", or a case). A marker links to the line that creates the entity in its state (an initial value or a constructor default) or ends it there, never to the enum declaration.
 - A removed state or transition links to the new-side line where the code removed it. Its name must be on a removed line.
 - Use exact paths and new-side line numbers from the code you were given. Every state name must appear in that code. Never guess a line.
 

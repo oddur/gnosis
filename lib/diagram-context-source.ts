@@ -3,7 +3,7 @@ import { contextNewSideLines } from './decision-diagram';
 /**
  * What a diagram's writer was given, read once for the state and class checks (lib/state-diagram.ts,
  * lib/class-diagram.ts): the new-side lines with their text, the lines the PR adds, the text of the lines it removes,
- * and the whole context. It is read with contextNewSideLines, so every diagram kind agrees on which lines were given.
+ * and all of that code as one text. It is read with contextNewSideLines, so every diagram kind agrees on which lines were given.
  */
 export interface ContextSource {
   /** New-side line numbers by file (contextNewSideLines). */
@@ -14,7 +14,7 @@ export interface ContextSource {
   added: Map<string, Set<number>>;
   /** The text of the lines a hunk removes (`-`), by file. */
   removed: Map<string, string[]>;
-  /** The whole context, as the writer read it. */
+  /** The code the writer was given, as text: every new-side line and every removed line. Not the prompt around it. */
   all: string;
 }
 
@@ -38,7 +38,9 @@ export function readContextSource(context: string): ContextSource {
       set.add(row.line);
     }
   });
-  return { lines, text: (filePath, line) => texts.get(filePath)?.get(line), added, removed, all: context };
+  // The code alone: the new-side lines and the removed ones, never the PR description, the plan or the old side.
+  const all = [...[...texts.values()].flatMap((byLine) => [...byLine.values()]), ...[...removed.values()].flat()].join('\n');
+  return { lines, text: (filePath, line) => texts.get(filePath)?.get(line), added, removed, all };
 }
 
 /** A name compared loosely: lower case, without separators, so `in_progress`, `in-progress` and `InProgress` match. */

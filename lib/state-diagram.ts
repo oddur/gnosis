@@ -243,7 +243,25 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
 const calls = (text: string, name: string) => new RegExp(String.raw`(?:^|[^\w$])${escapeRegExp(name)}\s*\(`).test(text);
 
 /**
- * The functions that set a state: a function or method whose body, as given, names the state. Bodies come from the
+ * A line that declares a state rather than setting one: an enum header or variant (`Pending = 'pending',`,
+ * `Shipped,`, `Failed(String),`), a type union (`type S = 'idle' | 'open'`, `| 'open'`) or a bare literal in a list.
+ */
+const DECLARATION_LINE =
+  /^\s*(?:export\s+)?(?:(?:const\s+)?enum|type|union)\b|^\s*[A-Za-z_]\w*\s*(?:=\s*(?:'[^']*'|"[^"]*"|-?\d+)|\([^)]*\)|\{[^}]*\})?\s*,?\s*$|^\s*\|?\s*(?:'[^']*'|"[^"]*")\s*(?:\||,|;)?\s*$/;
+/** A line that only compares (`status === Paid`, `case Paid:`, `if s != Open`): it reads a state, never sets it. */
+const comparesOnly = (line: string) =>
+  (/[!=]==?|\bcase\b|\bmatches!|\bis\s/.test(line) || /^\s*(?:if|elif|else if|while)\b/.test(line)) &&
+  !/(?<![=!<>:])=(?![=>])/.test(line.replace(/[!=]==?|[<>]=/g, ''));
+/** The lines of a text that can set a state: not declarations, not comparisons alone. */
+const settingText = (text: string) =>
+  text
+    .split('\n')
+    .filter((line) => !DECLARATION_LINE.test(line) && !comparesOnly(line))
+    .join('\n');
+
+/**
+ * The functions that set a state: a function or method whose body, as given, names the state on a line that is neither
+ * a declaration nor a comparison alone (a predicate such as isShipped() is not a setter). Bodies come from the
  * explanation's outlines where it has them, and otherwise from the given lines after a definition, up to the next
  * definition or BODY_LINES.
  */
@@ -259,17 +277,42 @@ export function stateSetters(name: string, context: StateLinkContext): Set<strin
     const definitions = context.definitionsIn?.(filePath);
     if (definitions) {
       for (const definition of definitions)
-        if ((definition.kind === 'function' || definition.kind === 'method') && mentions(body(definition.start - 1, definition.end), name)) setters.add(definition.name);
+        if ((definition.kind === 'function' || definition.kind === 'method') && mentions(settingText(body(definition.start - 1, definition.end)), name)) setters.add(definition.name);
       continue;
     }
     sorted.forEach((line, index) => {
       const defined = definedName(context.source.text(filePath, line) ?? '');
       if (!defined) return;
       const next = sorted.slice(index + 1).find((later) => definedName(context.source.text(filePath, later) ?? ''));
-      if (mentions(body(line - 1, Math.min(next === undefined ? Infinity : next - 1, line + BODY_LINES)), name)) setters.add(defined);
+      if (mentions(settingText(body(line - 1, Math.min(next === undefined ? Infinity : next - 1, line + BODY_LINES))), name)) setters.add(defined);
     });
   }
   return setters;
+}
+
+/**
+ * The given text of the function or method a line sits in: the innermost one in the explanation's outlines, or the
+ * given lines from the nearest definition above it (within BODY_LINES) to the next one. Empty when there is none.
+ */
+export function enclosingText(context: StateLinkContext, filePath: string, line: number): string {
+  const numbers = [...(context.source.lines.get(filePath) ?? [])].sort((a, b) => a - b);
+  const text = (start: number, end: number) =>
+    numbers
+      .filter((at) => at >= start && at <= end)
+      .map((at) => context.source.text(filePath, at) ?? '')
+      .join('\n');
+  const definitions = context.definitionsIn?.(filePath);
+  if (definitions) {
+    const inner = definitions
+      .filter((d) => (d.kind === 'function' || d.kind === 'method') && d.start <= line && line <= d.end)
+      .sort((a, b) => a.end - a.start - (b.end - b.start))
+      .at(0);
+    return inner ? text(inner.start, inner.end) : '';
+  }
+  const start = numbers.filter((at) => at <= line && at >= line - BODY_LINES).reverse().find((at) => definedName(context.source.text(filePath, at) ?? ''));
+  if (start === undefined) return '';
+  const next = numbers.find((at) => at > start && definedName(context.source.text(filePath, at) ?? ''));
+  return text(start, Math.min(next === undefined ? Infinity : next - 1, start + BODY_LINES));
 }
 
 /**
@@ -279,7 +322,9 @@ export function stateSetters(name: string, context: StateLinkContext): Set<strin
  * - every state links to a given new-side line that names it (where it is defined: an enum variant or a constant);
  * - every transition, the start and end markers included, links to a given new-side line, and that line or one within
  *   TRANSITION_RADIUS names the target state (for an end marker, the state that ends) or calls a function that sets it.
- *   So a start or end marker is drawn only where a line of code shows the initial or terminal state.
+ *   For a start or end marker that line is never a declaration (an enum variant): a marker is drawn only where a line
+ *   of code creates the entity in the state or ends it there. Any other transition also names its source state in
+ *   those lines or in its function (a guard, a case).
  * Something the PR removes (a state, a transition, or a transition into or out of a removed state) is not on the new
  * side: its name must be on a removed line instead, and its link only has
  * to be a given line (where it was removed).
@@ -344,11 +389,26 @@ export function stateLinkIssues(outline: StateOutline, links: readonly DiagramNo
       continue;
     }
     const window = windowText(context.source, link.filePath, link.startLine, TRANSITION_RADIUS);
-    if (mentions(window, target)) continue;
-    if ([...settersOf(target)].some((setter) => calls(window, setter))) continue;
-    issues.push(
-      `Transition ${shown} links to ${link.filePath}:${link.startLine}, but that line and the ${TRANSITION_RADIUS} lines around it neither name "${target}" nor call a function that sets it. Link it to the line that moves the state to "${target}".`
-    );
+    const marker = transition.from === STATE_MARKER || transition.to === STATE_MARKER;
+    // A marker shows an initial or terminal state where the code sets or tests it, never where the state is declared.
+    const names = marker
+      ? window.split('\n').some((text) => !DECLARATION_LINE.test(text) && mentions(text, target))
+      : mentions(window, target);
+    if (!names && ![...settersOf(target)].some((setter) => calls(window, setter))) {
+      issues.push(
+        marker
+          ? `The ${transition.from === STATE_MARKER ? 'start' : 'end'} marker ${shown} links to ${link.filePath}:${link.startLine}, but no line within ${TRANSITION_RADIUS} of it sets or handles "${target}" (a declaration does not count). Link it to the line that creates the entity in "${target}" or ends it there, or remove the marker.`
+          : `Transition ${shown} links to ${link.filePath}:${link.startLine}, but that line and the ${TRANSITION_RADIUS} lines around it neither name "${target}" nor call a function that sets it. Link it to the line that moves the state to "${target}".`
+      );
+      continue;
+    }
+    if (marker) continue;
+    // The transition leaves its source: the line, the lines around it or its function must name it (a guard, a case).
+    const source = label.get(transition.from) ?? transition.from;
+    if (!mentions(window, source) && !mentions(enclosingText(context, link.filePath, link.startLine), source))
+      issues.push(
+        `Transition ${shown} links to ${link.filePath}:${link.startLine}, but neither the lines around it nor its function name "${source}", the state it leaves. Link it to code that handles "${source}" (a guard, a case) and moves it to "${target}".`
+      );
   }
   return issues;
 }

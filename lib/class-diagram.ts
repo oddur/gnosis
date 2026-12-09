@@ -93,7 +93,8 @@ const CLASS_LINE = /^class\s+([A-Za-z_]\w*)(?:~[^~]*~)?(?:\["[^"]*"\])?(?::::([\
 /** A member's name: a method's name before "(", or a field's name ("+String name", "-client: StripeClient"). */
 export function memberName(text: string): { name: string; method: boolean } {
   const body = text.replace(/^[+\-#~]\s*/, '').replace(/[$*]$/, '').trim();
-  const call = /([A-Za-z_$][\w$]*)\s*\(/.exec(body);
+  // A generic method (`get~T~(key)`) keeps its type parameters between its name and "(".
+  const call = /([A-Za-z_$][\w$]*)\s*(?:~[^(]*~)?\s*\(/.exec(body);
   if (call) return { name: call[1], method: true };
   const colon = /([A-Za-z_$][\w$]*)\s*:/.exec(body);
   if (colon) return { name: colon[1], method: false };
@@ -259,6 +260,19 @@ const IMPORT = /^\s*(?:(?:import|use|from)\b|export\s+(?:type\s+)?\{)/;
  */
 const DECLARATION_START =
   /^\s*(?:(?:export|default|public|private|protected|internal|abstract|final|sealed|static|partial|data|pub(?:\([^)]*\))?)\s+)*(?:class|struct|interface|trait|enum|type|record|impl(?:<[^>]*>)?|protocol|object|union)\s+[A-Za-z_]/;
+/**
+ * A line that can show a relation from inside its subject's declaration: a field (`store: BlobStore`, `private Store
+ * store;`, Go's `store Store`) or an implements, extends or `impl … for` clause. Any other line in the range (a call,
+ * a return) does not.
+ */
+const MEMBER_LINE = new RegExp(
+  [
+    String.raw`\b(?:implements|extends)\b|^\s*impl\b.*\bfor\b`,
+    String.raw`^\s*(?:(?:pub(?:\([^)]*\))?|public|private|protected|internal|readonly|static|final|val|var|let|const)\s+)*[A-Za-z_$][\w$]*\??\s*:(?!:)`,
+    String.raw`^\s*(?:(?:public|private|protected|internal|readonly|static|final)\s+)*[A-Z][\w.<>,\[\]? ]*\s+[a-z_]\w*\s*(?:[;=]|$)`,
+    String.raw`^\s*[a-z_]\w*\s+[*\[\]]*[A-Z][\w.]*\s*(?:` + '`' + String.raw`.*)?$`,
+  ].join('|')
+);
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -392,10 +406,14 @@ export function classLinkIssues(outline: ClassOutline, links: readonly DiagramNo
         issues.push(`Relation ${shown} is to a removed type, but no removed line shows it.`);
       continue;
     }
-    const window = windowText(context.source, link.filePath, link.startLine, RELATION_RADIUS);
+    // An import names both types without relating them: it never counts.
+    const window = windowText(context.source, link.filePath, link.startLine, RELATION_RADIUS)
+      .split('\n')
+      .filter((text) => !IMPORT.test(text))
+      .join('\n');
     if (mentions(window, relation.left) && mentions(window, relation.right)) continue;
     const field = context.source.text(link.filePath, link.startLine) ?? '';
-    if (mentions(field, relation.object) && insideType(context, link.filePath, link.startLine, relation.subject)) continue;
+    if (MEMBER_LINE.test(field) && mentions(field, relation.object) && insideType(context, link.filePath, link.startLine, relation.subject)) continue;
     issues.push(
       `Relation ${shown} links to ${link.filePath}:${link.startLine}, which shows neither both names nor a member of ${relation.subject} that names ${relation.object}. Link it to the line that makes the relation.`
     );

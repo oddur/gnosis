@@ -360,6 +360,18 @@ export function outlineSequence(source: string): SequenceOutline {
   return { kind: 'sequence', participants: [...participants.values()], messages, notes, blocks };
 }
 
+/** The prefix Mermaid gives a node's DOM id, by diagram kind: "flowchart-<id>-<n>", "state-<id>-<n>", "classId-<id>-<n>". */
+const NODE_ID_PREFIX: Record<MermaidKind, string> = { architecture: 'flowchart', sequence: 'flowchart', state: 'state', class: 'classId' };
+
+/**
+ * A node's id from Mermaid's markup: its `data-id`, or its DOM id without the diagram's prefix and counter. Only the
+ * diagram kind's own prefix is removed, up to its first occurrence, so a flowchart node "app-state-store" keeps its id.
+ */
+export function mermaidNodeId(raw: string, kind: MermaidKind): string {
+  const prefix = NODE_ID_PREFIX[kind];
+  return new RegExp(String.raw`^(?:.*?-)?${prefix}-(.+)-\d+$`).exec(raw)?.[1] ?? raw;
+}
+
 export const outlineMermaid = (source: string, kind: MermaidKind): MermaidOutline =>
   kind === 'sequence' ? outlineSequence(source) : outlineFlowchart(source);
 
