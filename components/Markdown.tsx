@@ -3,7 +3,7 @@ import { LoadingIndicator } from './LoadingState';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
-import { Children, isValidElement, memo, useContext, useMemo, useState, type ComponentProps } from 'react';
+import { Children, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
 import type { PluggableList } from 'unified';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
@@ -16,7 +16,7 @@ import { MermaidDiagram } from './MermaidDiagram';
 import { D2Diagram } from './D2Diagram';
 import { countRender } from '../lib/render-count';
 import { ExcerptContext } from './excerpt-context';
-import { InLinkText, SymbolCode, inlineCodeText } from './SymbolLink';
+import { InLinkText, SymbolCode, SymbolKindTitles, inlineCodeText, spokenSymbolName, symbolLinkKind } from './SymbolLink';
 import { TermReference } from './ExplanationTerm';
 import { TERM_HREF_PREFIX } from '../lib/explanation-terms';
 import { CHECK_HREF_PREFIX } from '../lib/narrative-review';
@@ -100,6 +100,34 @@ function MarkdownCodeBlock({ children }: ComponentProps<'pre'>) {
   );
 }
 
+/**
+ * A link in review text. On a page whose symbol links carry their kind (the exported reader, `SymbolKindTitles`), a
+ * link titled with one shows its kind's glyph in its code and names the kind in its tooltip.
+ */
+function MarkdownLink({ href, title, children }: { href?: string; title?: string; children: ReactNode }) {
+  const symbolTarget = useContext(SymbolKindTitles);
+  const kind = href && symbolTarget?.(href) ? symbolLinkKind(title) : undefined;
+  return (
+    <a
+      href={href}
+      target={href?.startsWith('#') ? undefined : '_blank'}
+      rel="noopener noreferrer"
+      // Other titles stay off, as before: only the kind's words, which the glyph shows, need saying.
+      title={kind ? spokenSymbolName(linkText(children), kind) : undefined}
+      className="text-foreground underline decoration-dotted decoration-[var(--ring)] underline-offset-[3px] hover:decoration-solid transition-[text-decoration-style]"
+    >
+      <InLinkText kind={kind}>{children}</InLinkText>
+    </a>
+  );
+}
+
+/** A link's text, from the code span its Markdown wrote: `[`Store`](…)` → `Store`. */
+function linkText(children: ReactNode): string {
+  return Children.toArray(children)
+    .map((child) => (typeof child === 'string' ? child : isValidElement<{ children?: ReactNode }>(child) ? linkText(child.props.children) : ''))
+    .join('');
+}
+
 // Shared reading roles keep heading hierarchy consistent across Markdown surfaces.
 // Code uses the selected monospace family; prose follows its reading container.
 const components: Components = {
@@ -118,7 +146,7 @@ const components: Components = {
     <blockquote className="border-l border-border pl-4 text-foreground my-3 last:mb-0">{children}</blockquote>
   ),
   // A term an explanation defines (lib/explanation-terms.ts): its definition opens in place. Plain text without one.
-  a: ({ href, children }) =>
+  a: ({ href, title, children }) =>
     href?.startsWith(TERM_HREF_PREFIX) ? (
       <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
     ) : href?.startsWith(FINDING_HREF_PREFIX) ? (
@@ -128,14 +156,9 @@ const components: Components = {
       // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
       <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />
     ) : (
-    <a
-      href={href}
-      target={href?.startsWith('#') ? undefined : '_blank'}
-      rel="noopener noreferrer"
-      className="text-foreground underline decoration-dotted decoration-[var(--ring)] underline-offset-[3px] hover:decoration-solid transition-[text-decoration-style]"
-    >
-      <InLinkText>{children}</InLinkText>
-    </a>
+      <MarkdownLink href={href} title={title}>
+        {children}
+      </MarkdownLink>
     ),
   // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
   code: ({ className, children }) => (

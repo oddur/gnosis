@@ -223,6 +223,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
+import { definitionKey } from '../lib/decision-diagram';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
 import { extractDiagramIntents, type DiagramIntentsResult } from '../lib/diagram-intents';
@@ -4025,6 +4026,8 @@ async function runBackgroundGeneration(
             // Evidence lands in the place's own code; a link elsewhere in the PR opens in Changes.
             inScope: (evidence) => evidenceInSection(evidence, hunks),
             linkable: (evidence) => prFiles.has(evidence.filePath),
+            // A decision diagram's checks run top to bottom within one definition (lib/decision-diagram.ts).
+            definitionOf: (evidence) => definitionKey(outlines, evidence),
           };
         });
         if (diagramsMode === 'automatic') {

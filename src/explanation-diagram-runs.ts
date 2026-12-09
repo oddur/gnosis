@@ -8,6 +8,7 @@ import {
   type DiagramPlace,
 } from '../lib/diagram-pipeline';
 import { orderDiagrams, type DiagramIntent, type DiagramsMode, type ExplanationDiagram } from '../lib/explanation-diagrams';
+import { explainerIdeaBeside } from '../lib/explainer';
 import type { DiagramPlan, Slide } from '../lib/types';
 import type { ExplanationBuilds } from './explanation-builds';
 import type { SavedDiagram } from './review-checkpoint';
@@ -163,6 +164,8 @@ export function placeDiagramResults(options: {
     const slide = options.slides.find((s) => s.id === place.placeId);
     if (!slide) continue;
     if (ready.length) slide.diagrams = orderDiagrams(ready);
+    // A shown decision diagram replaces the section's Explore simulation (lib/explainer.ts).
+    if (ready.length) slide.explainerIdea = explainerIdeaBeside(slide.explainerIdea, ready.map((diagram) => diagram.kind));
     if (planned) slide.diagramPlan = planned;
   }
   for (const slide of options.written) slide.diagrams ??= [];

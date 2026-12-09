@@ -46,6 +46,7 @@ import type { SchemaReport } from '../lib/schema-diff';
 import { outsideLinks, snapshotLinker, snapshotScopes } from '../lib/explanation-snapshot-symbols';
 import type { SyntaxDefinition } from '../lib/syntax-scope';
 import { explanationDiffPlace } from '../lib/symbol-link-sections';
+import { symbolLinkKind } from '../lib/symbol-links';
 import { resolvableIn } from '../lib/diff-symbol-jump';
 import { provisionalScopes } from '../lib/hunk-scopes';
 import type { SymbolResolver } from '../lib/symbol-links';
@@ -60,10 +61,10 @@ const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;
 /** Renderers that record what they were asked for: no Mermaid, no highlighter, no model. */
 function fakeRenderers() {
   const diffs: SnapshotDiffInput[] = [];
-  const mermaid: { source: string; dark: boolean }[] = [];
+  const mermaid: { source: string; dark: boolean; kind: string }[] = [];
   const renderers: SnapshotRenderers = {
-    mermaid: (source, dark) => {
-      mermaid.push({ source, dark });
+    mermaid: (source, dark, kind) => {
+      mermaid.push({ source, dark, kind });
       return Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"><g class="node"></g></svg>`);
     },
     theme: () => 'gnosis-github-dark',
@@ -130,9 +131,16 @@ void test('a snapshot holds what the Explanation tab shows, and nothing it does 
   }
   assert.ok(mermaid.some((call) => call.dark) && mermaid.some((call) => !call.dark));
   // Section 2: the failed diagram, the placeholder being drawn and the On request intents are not there.
-  assert.deepEqual(snapshot.sections[1].diagrams.map((d) => d.id), ['t2-wide']);
+  assert.deepEqual(snapshot.sections[1].diagrams.map((d) => d.id), ['t2-wide', 't2-decision']);
   // A wide architecture diagram also carries its top-to-bottom drawing.
   assert.ok(snapshot.sections[1].diagrams[0].mermaid?.svg.topToBottom);
+  // A decision diagram is a flowchart drawn for both themes; it already runs top to bottom, so it has no second drawing.
+  const decision = snapshot.sections[1].diagrams[1];
+  assert.equal(decision.kind, 'decision');
+  assert.match(decision.mermaid?.svg.light ?? '', /data-theme="light"/);
+  assert.match(decision.mermaid?.svg.dark ?? '', /data-theme="dark"/);
+  assert.equal(decision.mermaid?.svg.topToBottom, undefined);
+  assert.ok(mermaid.some((call) => call.kind === 'architecture' && /C1\{queue\.closed set\?\}/.test(call.source)), 'drawn as a flowchart');
   // Section 3: the illustration already generated, kept for its sandboxed frame.
   assert.equal(snapshot.sections[2].diagrams[0].kind, 'illustration');
   assert.ok(snapshot.sections[2].diagrams[0].illustration);
@@ -690,6 +698,9 @@ async function buildLinked(code: 'diffs' | 'none', symbols: SymbolResolver | nul
 }
 const SHOWN = '#s=1&line=R1&path=src%2Fcommand-queue.ts';
 const ON_GITHUB = 'https://github.com/klang/engine/blob/4f2c9e1a7b3d5f60/src/bounded-queue.ts#L11';
+/** The title a linked function carries for its kind's glyph (components/SymbolLink.tsx). */
+const FUNCTION = ' "symbol-kind:function"';
+const METHOD = ' "symbol-kind:method"';
 
 void test("prose names link where the tab's symbol links go: the section that shows them, else GitHub", async () => {
   const { snapshot } = await buildLinked('diffs');
@@ -700,8 +711,8 @@ void test("prose names link where the tab's symbol links go: the section that sh
     const linked = narrative.includes(`[\`${name}\`](`);
     assert.equal(linked, !!resolver.resolve(name), `${name} links as the tab links it`);
   }
-  assert.ok(narrative.includes(`[\`dispatch\`](${SHOWN})`), 'shown in section 1: an in-page line');
-  assert.ok(narrative.includes(`[\`acquire\`](${ON_GITHUB})`), 'shown nowhere: its lines on GitHub at the head');
+  assert.ok(narrative.includes(`[\`dispatch\`](${SHOWN}${FUNCTION})`), 'shown in section 1: an in-page line');
+  assert.ok(narrative.includes(`[\`acquire\`](${ON_GITHUB}${METHOD})`), 'shown nowhere: its lines on GitHub at the head');
   assert.ok(narrative.includes('`flush` is unchanged'), 'an unchanged name stays code');
   // A code span already in a link's text is part of that link.
   assert.equal(snapshotLinker(exportFixtureReview(), exportFixtureReview().slides, ['klang/engine'], resolver).prose('[see `dispatch`](https://x)'), '[see `dispatch`](https://x)');
@@ -830,12 +841,17 @@ void test("whatever it is given, the builder's snapshot passes the validator, an
   const point = `Does \`dispatch\` hold ${'y'.repeat(MAX_OPEN_POINT_LENGTH)}`;
   const points = await fixture((review) => (review.openPoints = [point]));
   const shown = defined(points.openPoints)[0];
-  assert.ok(shown.includes(`[\`dispatch\`](${SHOWN})`), 'linked');
-  assert.equal(shown.replace(`[\`dispatch\`](${SHOWN})`, '`dispatch`'), capOpenPoint(point), 'the same visible text as the tab');
+  assert.ok(shown.includes(`[\`dispatch\`](${SHOWN}${FUNCTION})`), 'linked');
+  assert.equal(shown.replace(`[\`dispatch\`](${SHOWN}${FUNCTION})`, '`dispatch`'), capOpenPoint(point), 'the same visible text as the tab');
   // The reader shows it as it comes: its links made it longer than the cut, and cutting it again would lose its end.
   assert.ok(shown.length > MAX_OPEN_POINT_LENGTH);
   assert.deepEqual(shownOpenPoints([shown], true), [shown]);
   assert.notDeepEqual(shownOpenPoints([shown]), [shown]);
+  // A check that fits its 4,000 characters with plain links but not with their kind titles keeps its links, untitled.
+  const many = Array.from({ length: 55 }, () => '`dispatch`').join(' ');
+  const titled = await fixture((review) => (review.slides[1].reviewChecks = [{ text: many }, { text: 'And the rest.' }] as never));
+  const check = titled.sections[1].checks[0];
+  assert.equal(check.split(`[\`dispatch\`](${SHOWN})`).length - 1, 55, 'every name linked, without kind titles');
 
   // Outlines, the Symbols line, gaps (#563) and schema cards (tests/explanation-snapshot-parity.test.ts): long names
   // with hidden characters, kinds the reader does not know and an oversized schema report are clipped or left out.
@@ -894,6 +910,33 @@ void test('a delete-only hunk takes its breadcrumb from the old side, as the tab
   ]);
 });
 
+void test("a prose link carries its symbol's kind in its title only when the kind is known", () => {
+  const review = exportFixtureReview();
+  const known = exportFixtureSymbols();
+  const target = defined(known.resolve('dispatch'));
+  const linkOf = (kind: unknown) =>
+    snapshotLinker(review, review.slides, ['klang/engine'], { signature: 'k', resolve: (text) => (text === 'dispatch' ? ({ ...target, kind } as typeof target) : undefined) }).prose('`dispatch`');
+  assert.equal(linkOf('struct'), `[\`dispatch\`](${SHOWN} "symbol-kind:struct")`);
+  // No kind, or one the app does not know: the plain link older exports have.
+  assert.equal(linkOf(undefined), `[\`dispatch\`](${SHOWN})`);
+  assert.equal(linkOf('constant'), `[\`dispatch\`](${SHOWN})`);
+  // Kind titles the text already had are dropped, resolver or not: only the linker's own links say a kind.
+  assert.equal(
+    snapshotLinker(review, review.slides, ['klang/engine'], known).prose('[`a`](https://x "symbol-kind:struct") [b](#s=1 \'symbol-kind:enum\') [c](https://x "a title")'),
+    '[`a`](https://x) [b](#s=1) [c](https://x "a title")'
+  );
+  assert.equal(snapshotLinker(review, review.slides, ['klang/engine'], undefined).prose('[`a`](https://x (symbol-kind:class))'), '[`a`](https://x)');
+  // Without kinds: the plain links, for text the titles would make too long.
+  assert.equal(snapshotLinker(review, review.slides, ['klang/engine'], known).prose('`dispatch`', { kinds: false }), `[\`dispatch\`](${SHOWN})`);
+  // A GitHub path with parentheses keeps the link's destination whole.
+  const github = defined(known.resolve('acquire'));
+  const paren = snapshotLinker(review, review.slides, ['klang/engine'], { signature: 'p', resolve: (text) => (text === 'acquire' ? { ...github, path: 'src/a (1)/q.ts' } : undefined) }).prose('`acquire`');
+  assert.match(paren, /\/src\/a%20%281%29\/q\.ts#L11 "symbol-kind:method"\)$/);
+  // The reader reads the title back.
+  assert.equal(symbolLinkKind('symbol-kind:struct'), 'struct');
+  for (const title of [undefined, '', 'struct', 'symbol-kind:', 'symbol-kind:constant', 'symbol-kind:toString', 'symbol-kind:constructor', 'symbol-kind:struct x']) assert.equal(symbolLinkKind(title), undefined, String(title));
+});
+
 void test('prose links skip Markdown links, brackets and parentheses balanced', () => {
   assert.deepEqual(outsideLinks('a [see [`x`] there](https://x/(y)) `z` [b] c'), [
     { text: 'a ', link: false },
@@ -907,8 +950,8 @@ void test('prose links skip Markdown links, brackets and parentheses balanced', 
   ]);
   const review = exportFixtureReview();
   const linker = snapshotLinker(review, review.slides, ['klang/engine'], exportFixtureSymbols());
-  assert.equal(linker.prose('[`]`](x) `dispatch`'), `[\`]\`](x) [\`dispatch\`](${SHOWN})`);
-  assert.equal(linker.prose('[a [`dispatch`] b](https://x/(y)) and `dispatch`'), `[a [\`dispatch\`] b](https://x/(y)) and [\`dispatch\`](${SHOWN})`);
+  assert.equal(linker.prose('[`]`](x) `dispatch`'), `[\`]\`](x) [\`dispatch\`](${SHOWN}${FUNCTION})`);
+  assert.equal(linker.prose('[a [`dispatch`] b](https://x/(y)) and `dispatch`'), `[a [\`dispatch\`] b](https://x/(y)) and [\`dispatch\`](${SHOWN}${FUNCTION})`);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {

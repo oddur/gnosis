@@ -6,6 +6,7 @@ import { identifierAt, resolvableIn, resolveDiffIdentifier, type DiffIdentifier,
 import { revealHeld, subscribeReveal } from '../lib/symbol-reveal';
 import { diffOutlinesVersion, subscribeDiffOutlines } from '../lib/diff-outlines';
 import { isMac } from '../lib/platform';
+import { clearSymbolUses, paintSymbolUses, symbolUseKey, symbolUses } from '../lib/symbol-uses';
 
 /**
  * ⌘-click (Ctrl-click off macOS) a name in a diff to go to the symbol it names, when this PR changes it
@@ -65,6 +66,13 @@ const HOVER = 'data-symbol-link-hover';
 const mac = isMac;
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
 
+/** The last uses search, for the browser checks' timeout dumps (`window.__symbolUses`). */
+const usesDebug: { key?: string; asked?: number; painted?: number; cleared?: number; rows?: number; ranges?: number } = {};
+function noteUses(patch: Partial<typeof usesDebug>) {
+  Object.assign(usesDebug, patch);
+  (window as unknown as { __symbolUses?: typeof usesDebug }).__symbolUses = usesDebug;
+}
+
 /** Rows looked at per reveal, per diff (each DiffSymbolLinks): the rest wait for the next scroll. */
 const MAX_REVEAL_ROWS = 400;
 /** Each diff's revealed names; one highlight paints them all, so diffs on screen together do not replace each other. */
@@ -74,8 +82,8 @@ function paintRevealed() {
   if (ranges.length) CSS.highlights.set(ALL, new Highlight(...ranges));
   else CSS.highlights.delete(ALL);
 }
-/** A row's linking names, kept while its text, its place and the resolver are the same. */
-const rowNames = new WeakMap<object, WeakMap<Element, { key: string; found: { start: number; end: number }[] }>>();
+/** A row's linking names with the symbol each goes to, kept while its text, its place and the resolver are the same. */
+const rowNames = new WeakMap<object, WeakMap<Element, { key: string; found: { start: number; end: number; use: string }[] }>>();
 
 /** Chromium's `caretPositionFromPoint` takes the shadow roots to look into (the DOM lib's type does not say so yet). */
 type CaretFromPoint = (
@@ -109,6 +117,9 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     if (!container) return;
     const self = {};
     let shown: { host: Element; highlight: Highlight; name: string; id: string; range: Range } | undefined;
+    // The symbol whose uses are tinted (lib/symbol-uses.ts): found once per hovered symbol, a frame after the hover.
+    let uses: string | undefined;
+    let usesFrame = 0;
     let pointer: { x: number; y: number } | undefined;
     // The modifier as last seen: a scroll carries no keys.
     let down = false;
@@ -137,11 +148,56 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       const target = resolveDiffIdentifier(scope.resolver, name.identifier, name.place);
       return target && { target, range, host };
     };
-    const clear = () => {
+    // Rows that change under a tint (the syntax worker re-renders their spans, which collapses its ranges): tinted again.
+    const usesRows = new MutationObserver(() => refreshUses());
+    const clearUses = () => {
+      cancelAnimationFrame(usesFrame);
+      usesFrame = 0;
+      uses = undefined;
+      usesRows.disconnect();
+      clearSymbolUses(self);
+      noteUses({ cleared: (usesDebug.cleared ?? 0) + 1 });
+    };
+    /**
+     * Tints the uses of the symbol under the pointer among this view's rows on screen, a frame from now. A paint
+     * already waiting stays: it reads the rows when it runs, and rows that change every frame (a large stream still
+     * rendering) would otherwise put it off for good.
+     */
+    const paintUses = (key: string) => {
+      noteUses({ key, asked: (usesDebug.asked ?? 0) + 1 });
+      if (usesFrame) return;
+      usesFrame = requestAnimationFrame(() => {
+        usesFrame = 0;
+        const scope = latest.current;
+        if (!scope || uses === undefined) return;
+        const rows = rowsOnScreen();
+        usesRows.disconnect();
+        for (const root of new Set(rows.map((row) => row.getRootNode())))
+          usesRows.observe(root, { childList: true, subtree: true, characterData: true });
+        const current = uses;
+        const ranges = symbolUses(rows, (row) => namesIn(scope, row).map((one) => ({ key: one.use, range: () => rangeIn(row, one.start, one.end) })), current);
+        paintSymbolUses(self, ranges);
+        noteUses({ painted: (usesDebug.painted ?? 0) + 1, rows: rows.length, ranges: ranges.length });
+      });
+    };
+    const showUses = (key: string) => {
+      if (uses === key) return;
+      uses = key;
+      paintUses(key);
+    };
+    /** The same symbol still hovered, but its rows scrolled, changed or resolve anew: its uses are found again. */
+    const refreshUses = () => {
+      if (uses !== undefined) paintUses(uses);
+    };
+    const clearLink = () => {
       if (!shown) return;
       shown.host.removeAttribute(HOVER);
       if (CSS.highlights.get(shown.name) === shown.highlight) CSS.highlights.delete(shown.name);
       shown = undefined;
+    };
+    const clear = () => {
+      clearUses();
+      clearLink();
     };
     /** Underlines the linking name under a point: solid with ⌘ held (`strong`), dotted without. */
     const show = (x: number, y: number, strong: boolean) => {
@@ -159,30 +215,26 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
         shown.range.startOffset === startOffset
       )
         return;
-      clear();
+      // Another use of the same symbol keeps its tint: only a new symbol looks for uses again.
+      clearLink();
+      showUses(symbolUseKey(found.target));
       const highlight = new Highlight(found.range);
       CSS.highlights.set(name, highlight);
       if (strong) found.host.setAttribute(HOVER, found.target.name);
       shown = { host: found.host, highlight, name, id: found.target.id, range: found.range };
     };
 
-    /** Every linking name in this diff's rows on screen, painted with the others' (lib/symbol-reveal.ts). */
-    const reveal = () => {
-      const scope = latest.current;
-      const ranges: Range[] = [];
-      if (scope && revealHeld()) {
-        watchRows();
-        let cache = rowNames.get(scope.resolver);
-        if (!cache) rowNames.set(scope.resolver, (cache = new WeakMap()));
-        let budget = MAX_REVEAL_ROWS;
-        const bottom = innerHeight,
-          right = innerWidth;
-        for (const host of container.querySelectorAll('diffs-container')) {
-          const box = host.getBoundingClientRect();
-          if (box.bottom < 0 || box.top > bottom || box.right < 0 || box.left > right || !host.shadowRoot) continue;
-          // Column by column: a split diff lists its old column's rows first, and a row below the screen ends only its
-          // own column.
-          for (const column of host.shadowRoot.querySelectorAll('[data-code]')) {
+    /** This view's rows on screen, in order, at most MAX_REVEAL_ROWS of them. */
+    const rowsOnScreen = (): HTMLElement[] => {
+      const rows: HTMLElement[] = [];
+      const bottom = innerHeight,
+        right = innerWidth;
+      for (const host of container.querySelectorAll('diffs-container')) {
+        const box = host.getBoundingClientRect();
+        if (box.bottom < 0 || box.top > bottom || box.right < 0 || box.left > right || !host.shadowRoot) continue;
+        // Column by column: a split diff lists its old column's rows first, and a row below the screen ends only its
+        // own column.
+        for (const column of host.shadowRoot.querySelectorAll('[data-code]')) {
           const columnRows = [...column.querySelectorAll<HTMLElement>('[data-line]')];
           // Rows are in order: the first one on screen by halving, not by measuring every row above it.
           let low = 0,
@@ -196,27 +248,46 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
             const row = columnRows[at];
             const rect = row.getBoundingClientRect();
             if (rect.height === 0) continue;
-            if (rect.top > bottom || budget <= 0) break;
-            budget--;
-            const line = lineOf(row);
-            const place = scope.place({
-              path: datasetUp(row, 'filePath'),
-              line: line?.line,
-              side: line?.type === 'deletion' ? 'before' : 'after',
-            });
-            if (!place) continue;
-            const text = row.textContent;
-            // An outline landing (lib/diff-outlines.ts) can let a bare name in the row link.
-            const key = `${diffOutlinesVersion()}\u0000${text}\u0000${place.path ?? ''}\u0000${place.url ?? ''}\u0000${place.headSha ?? ''}\u0000${place.side}\u0000${place.line ?? ''}`;
-            let known = cache.get(row);
-            if (known?.key !== key) cache.set(row, (known = { key, found: resolvableIn(scope.resolver, text, place) }));
-            for (const one of known.found) {
-              const range = rangeIn(row, one.start, one.end);
-              if (range) ranges.push(range);
-            }
-          }
+            if (rect.top > bottom || rows.length >= MAX_REVEAL_ROWS) break;
+            rows.push(row);
           }
         }
+      }
+      return rows;
+    };
+    /** A row's linking names, from the cache while its text, place and the resolver are the same. */
+    const namesIn = (scope: DiffSymbolScope, row: HTMLElement) => {
+      let cache = rowNames.get(scope.resolver);
+      if (!cache) rowNames.set(scope.resolver, (cache = new WeakMap()));
+      const line = lineOf(row);
+      const place = scope.place({
+        path: datasetUp(row, 'filePath'),
+        line: line?.line,
+        side: line?.type === 'deletion' ? 'before' : 'after',
+      });
+      if (!place) return [];
+      const text = row.textContent;
+      // An outline landing (lib/diff-outlines.ts) can let a bare name in the row link.
+      const key = `${diffOutlinesVersion()}\u0000${text}\u0000${place.path ?? ''}\u0000${place.url ?? ''}\u0000${place.headSha ?? ''}\u0000${place.side}\u0000${place.line ?? ''}`;
+      let known = cache.get(row);
+      if (known?.key !== key)
+        cache.set(
+          row,
+          (known = { key, found: resolvableIn(scope.resolver, text, place).map((one) => ({ start: one.start, end: one.end, use: symbolUseKey(one.target) })) })
+        );
+      return known.found;
+    };
+    /** Every linking name in this diff's rows on screen, painted with the others' (lib/symbol-reveal.ts). */
+    const reveal = () => {
+      const scope = latest.current;
+      const ranges: Range[] = [];
+      if (scope && revealHeld()) {
+        watchRows();
+        for (const row of rowsOnScreen())
+          for (const one of namesIn(scope, row)) {
+            const range = rangeIn(row, one.start, one.end);
+            if (range) ranges.push(range);
+          }
       }
       if (ranges.length) revealed.set(self, ranges);
       else if (!revealed.delete(self)) return;
@@ -248,7 +319,10 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       watched = new WeakSet<Node>();
     };
     const sized = new ResizeObserver(revealSoon);
-    scopeChanged.current = revealSoon;
+    scopeChanged.current = () => {
+      revealSoon();
+      refreshUses();
+    };
 
     const move = (event: PointerEvent) => {
       pointer = { x: event.clientX, y: event.clientY };
@@ -279,6 +353,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     // The diff moves under a still pointer: the name under it is another one, and others come into view.
     const scrolled = () => {
       if (pointer) show(pointer.x, pointer.y, down);
+      refreshUses();
       revealSoon();
     };
     const wheel = (event: WheelEvent) => {
@@ -318,9 +393,11 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     return () => {
       scopeChanged.current = () => {};
       rows.disconnect();
+      usesRows.disconnect();
       sized.disconnect();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(revealFrame);
+      cancelAnimationFrame(usesFrame);
       clear();
       stopReveal();
       stopOutlines();

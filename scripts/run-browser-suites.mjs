@@ -14,6 +14,7 @@
 //   node scripts/run-browser-suites.mjs --shard 1/4 --weights scripts/browser-suite-durations-macos.json
 //   node scripts/run-browser-suites.mjs --perf          # suites with timing budgets, enforced (npm run test:perf)
 //   node scripts/run-browser-suites.mjs --no-rerun      # a failed suite fails at once
+//   node scripts/run-browser-suites.mjs --suite diff-gaps   # one suite, by its key (.github/workflows/suite.yml)
 //
 // Performance tests run locally only; see "Performance tests" in docs/continuous-integration.md. CI runs every suite,
 // with timing assertions report-only; --perf picks the suites whose test file uses tests/perf-budget.ts.
@@ -78,6 +79,15 @@ export function browserSuites(scripts, list = CI_SCRIPTS) {
     }
   }
   return suites;
+}
+
+/**
+ * The CI suite named `name`: its key as `--list` prints it, or its `scripts/test-workbench.mjs` flag (`diff-gaps` or
+ * `--diff-gaps`). Undefined for a name that is not a CI suite.
+ */
+export function findSuite(suites, name) {
+  const key = String(name ?? '').trim().replace(/^--/, '');
+  return suites.find((suite) => suite.key === key);
 }
 
 /**
@@ -497,6 +507,18 @@ async function main() {
       `${all.length} browser suites cover ${count} shards exactly once.${unmeasured.length ? ` Unmeasured (median weight): ${unmeasured.join(', ')}` : ''}`
     );
     return;
+  }
+  const only = argument('--suite');
+  if (process.argv.includes('--suite')) {
+    // One suite on demand (.github/workflows/suite.yml). An unknown name fails here, not by running every suite.
+    const suite = findSuite(all, only);
+    if (!suite) {
+      const keys = all.map((entry) => entry.key).join(', ');
+      console.error(`Unknown browser suite "${only ?? ''}". The CI suites: ${keys}`);
+      process.exitCode = 2;
+      return;
+    }
+    all = [suite];
   }
   if (process.argv.includes('--perf')) {
     // Timing assertions fail the run here, also in a container or on a runner (tests/perf-budget.ts).

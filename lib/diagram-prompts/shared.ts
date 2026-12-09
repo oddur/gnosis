@@ -16,3 +16,9 @@ export const DIAGRAM_CONTENT_RULES = `CONTENT THE READER NEEDS
 export const DIAGRAM_SYNTAX_RULE = `SAFE LABELS: Mermaid reads ";" as the end of a statement and "#" as the start of an entity code. Do not put them in labels, guards or messages; write "#59;" or "#35;" when the character matters. Quote a node label that holds brackets or quotes, with "#quot;" for a quote inside. Example: write "loop until a job is claimed", not "loop for (;;)", and "ApiClient.get() #35;1", not "ApiClient.get() #1".`;
 
 export const DIAGRAM_OMIT_RULE = `If the code does not support the intended diagram, return {"omit": "<one-sentence reason>"} instead. That is better than a wrong picture.`;
+
+/**
+ * Routing for guard chains (lib/decision-diagram.ts): a fixed, ordered set of checks gets a static decision diagram,
+ * never an interactive explainer or an animated mechanism. Every prompt that can propose a simulation carries it.
+ */
+export const DECISION_NOT_SIMULATION = `A fixed, ordered set of checks or branches (guards, validation, permission checks, routing, fallback chains, feature-flag branching) is a static decision diagram, never a simulation. Use a simulation only when state changes over time (queues, races, retries, rate limits).`;

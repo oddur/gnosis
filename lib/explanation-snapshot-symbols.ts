@@ -3,12 +3,24 @@ import { diffGaps, revealedParts, shownLines, type GapPart } from './diff-gaps';
 import { hunkScopes, provisionalScopes, type HunkScope } from './hunk-scopes';
 import { resolvableIn } from './diff-symbol-jump';
 import { explanationDiffPlace, explanationSection } from './symbol-link-sections';
-import type { SymbolLinkTarget, SymbolResolver } from './symbol-links';
+import { symbolKindTitle, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
-import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, snapshotLineHref, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
+import {
+  CRUMB_KEYWORD_MAX,
+  CRUMB_TEXT_MAX,
+  OUTLINE_ID_MAX,
+  SYMBOL_COLUMN_MAX,
+  isSnapshotTarget,
+  snapshotLineHref,
+  type SnapshotNoteLink,
+  type SnapshotScope,
+  type SnapshotSymbol,
+} from './explanation-snapshot';
 import { showHiddenCharacters } from './visible-characters';
+import { knownDefinitionKind } from './tree-symbols';
+import { outlineDefinitions } from './explanation-snapshot-code';
 export { GITHUB_BLOB, SNAPSHOT_LINE, snapshotLineHref } from './explanation-snapshot';
 
 /**
@@ -37,8 +49,14 @@ export interface SnapshotLinker {
   href(target: SymbolLinkTarget): string | undefined;
   /** The ⌘-click names of each row of a file block's shown hunks, with their targets. */
   hunkSymbols(filePath: string, hunks: readonly GapHunk[]): (SnapshotSymbol[] | undefined)[];
-  /** Markdown with each inline code span that names a changed symbol as a link to it (components/SymbolLink.tsx). */
-  prose(markdown: string): string;
+  /**
+   * Markdown with each inline code span that names a changed symbol as a link to it (components/SymbolLink.tsx), the
+   * link titled with the symbol's kind unless `kinds` is false. Kind titles the text already had are dropped: only the
+   * linker's own links say a kind.
+   */
+  prose(markdown: string, options?: { kinds?: boolean }): string;
+  /** The inline code spans of a note's text that name a changed symbol, with where each goes (components/SymbolLink.tsx). */
+  noteLinks(text: string): SnapshotNoteLink[];
 }
 
 /** The PR repository a symbol's PR is in, when the export names it. */
@@ -60,7 +78,11 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
     const member = members.find((one) => one.url === url);
     const sha = target.side === 'after' ? target.headSha : (member?.baseSha ?? review.baseSha);
     if (!repo || !sha || !/^[0-9a-f]{7,64}$/i.test(sha)) return undefined;
-    const path = target.path.split('/').map(encodeURIComponent).join('/');
+    // Parentheses too: a Markdown link's destination ends at an unbalanced `)`.
+    const path = target.path
+      .split('/')
+      .map((part) => encodeURIComponent(part).replace(/[()]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`))
+      .join('/');
     const lines = target.end > target.start ? `L${target.start}-L${target.end}` : `L${target.start}`;
     return `https://github.com/${repo}/blob/${sha}/${path}#${lines}`;
   };
@@ -89,7 +111,8 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           const line = side === 'before' ? oldLine : newLine;
           for (const span of resolvableIn(resolver, row.text, { ...place, side, line })) {
             const target = link(span.target);
-            if (target && span.end <= SYMBOL_COLUMN_MAX) symbols.push({ line, side, start: span.start, end: span.end, target });
+            if (target && span.end <= SYMBOL_COLUMN_MAX)
+              symbols.push({ line, side, start: span.start, end: span.end, target, ...(span.target.id.length <= OUTLINE_ID_MAX ? { id: span.target.id } : {}) });
           }
           if (row.type !== '+') oldLine++;
           if (row.type !== '-') newLine++;
@@ -97,8 +120,21 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
         return symbols.length ? symbols.slice(0, MAX_SYMBOLS_PER_HUNK) : undefined;
       });
     },
-    prose(markdown) {
-      if (!resolver) return markdown;
+    noteLinks(text) {
+      if (!resolver) return [];
+      const found = new Map<string, SnapshotNoteLink>();
+      // Inline Markdown, as the note draws it: each single-backtick span that resolves, once.
+      for (const [, code] of text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)) {
+        if (found.has(code) || code.length > 300) continue;
+        const target = resolver.resolve(code);
+        const to = target && link(target);
+        // Its kind, for its glyph, as a prose link's title carries it.
+        const kind = knownDefinitionKind(target?.kind);
+        if (target && to) found.set(code, { code, target: to, name: clip(target.name, 300), path: clip(target.path, 1000), ...(kind ? { kind } : {}) });
+      }
+      return [...found.values()];
+    },
+    prose(markdown, { kinds = true } = {}) {
       let fenced = false;
       return markdown
         .split('\n')
@@ -112,11 +148,16 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           return outsideLinks(line)
             .map(({ text, link: inLink }) =>
               inLink
-                ? text
-                : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
+                ? withoutKindTitle(text)
+                : !resolver
+                  ? text
+                  : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
                     const target = resolver.resolve(code);
                     const to = target && link(target);
-                    return to ? `[${span}](${to})` : span;
+                    // The symbol's kind rides in the link's title, for its glyph (components/SymbolLink.tsx
+                    // `symbolLinkKind`): a reader without it reads a plain link, as before.
+                    const kind = kinds ? knownDefinitionKind(target?.kind) : undefined;
+                    return to ? `[${span}](${to}${kind ? ` "${symbolKindTitle(kind)}"` : ''})` : span;
                   })
             )
             .join('');
@@ -125,6 +166,9 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
     },
   };
 }
+
+/** A Markdown link without a kind title (`"symbol-kind:…"`, in any of Markdown's title quotes): the text's own. */
+export const withoutKindTitle = (link: string) => link.replace(/\s+(?:"symbol-kind:[^"]*"|'symbol-kind:[^']*'|\(symbol-kind:[^()]*\))\s*\)$/, ')');
 
 /**
  * A line cut into Markdown links (`[text](url)`, brackets and parentheses balanced, as Markdown reads them) and the
@@ -215,16 +259,24 @@ const clip = (text: string, limit: number) => {
 export function snapshotScopes(
   hunks: GapHunk[],
   patch: string | undefined,
-  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number }
+  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number },
+  status?: string
 ): (SnapshotScope | undefined)[] {
   // With the file's length, the gaps end where the file does, as the tab's do once it has the after side.
   const keysOf = (parts: GapPart[]) => parts.flatMap((part) => (part.kind === 'hunk' ? [part.key] : []));
-  const exact = definitions?.after ? diffGaps(hunks, definitions.afterLines, { partial: true }) : undefined;
-  if (definitions?.after && exact) {
-    const parts = revealedParts(hunks, exact, {});
+  // An added file has no old side and a deleted file no new one: the tab reads the side it has as the whole file
+  // (components/useDiffFileModel.tsx `fileDefinitions`), so a deleted file's hunks are named by its old definitions, and
+  // such a file is one block with no gaps.
+  const whole = status === 'added' || status === 'deleted';
+  const sides = definitions && { ...outlineDefinitions(definitions, status), afterLines: definitions.afterLines };
+  const gaps = sides?.after ? diffGaps(hunks, sides.afterLines, { partial: true }) : undefined;
+  const exact = gaps ?? (sides?.after && whole ? [] : undefined);
+  if (sides?.after && exact) {
+    // Without gaps, the hunks as they are, as the tab takes them (components/useDiffFileModel.tsx `parts`).
+    const parts: GapPart[] = gaps ? revealedParts(hunks, gaps, {}) : hunks.map((hunk, index) => ({ kind: 'hunk', key: `h${index}`, hunk }));
     const keys = keysOf(parts);
     if (keys.length === hunks.length) {
-      const scopes = hunkScopes(parts, exact, definitions, shownLines(parts).after);
+      const scopes = hunkScopes(parts, exact, sides, shownLines(parts).after);
       return keys.map((key) => snapshotScope(scopes.get(key), true));
     }
   }

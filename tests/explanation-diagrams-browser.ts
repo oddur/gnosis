@@ -125,6 +125,27 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await wait("!document.querySelector('.mermaid-dialog')", 'the expanded view closes');
+    // A decision diagram of a guard chain: a themed flowchart after the architecture map, its checks as diamonds, and a
+    // text version that lists the checks in order with their outcomes.
+    const decision = `${section(2)}.querySelector('[data-diagram-id=t2-decision]')`;
+    await wait(`!!${decision}?.querySelector('.explanation-diagram-svg-host svg')`, 'the decision diagram renders');
+    assert.equal(await js(`${decision}.dataset.kind`), 'decision');
+    assert.match(await js<string>(`${decision}.querySelector('.explanation-diagram-kind').textContent`), /Decision/);
+    assert.deepEqual(
+      await js(`[...${section(2)}.querySelectorAll('.review-code .explanation-diagram-card:not(.explanation-diagram-placeholder)')].map(c=>c.dataset.diagramId).filter(id=>id==='t2-wide'||id==='t2-decision')`),
+      ['t2-wide', 't2-decision'],
+      'architecture first, then decision'
+    );
+    assert.ok((await js<number>(`${decision}.querySelectorAll('.explanation-diagram-svg-host svg g.node polygon').length`)) >= 3, 'each check is a diamond');
+    assert.equal(await js(`!!${decision}.querySelector('.explanation-diagram-svg-host svg g.node.added .dg-new')`), true, 'the added check says "new"');
+    assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), 'light', 'drawn for the light theme');
+    // The text version lists the checks in order, with their outcomes.
+    const outline = await js<string>(`${decision}.querySelector('.explanation-diagram-text pre').textContent`);
+    const at = ['queue.closed set?', 'command.size over maxBytes?', 'pending at capacity?'].map((check) => outline.indexOf(check));
+    assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), `the checks in order: ${outline}`);
+    for (const outcome of ['Err QueueClosed', 'Err TooLarge', 'wait for a slot', 'push and wake worker']) assert.ok(outline.includes(outcome), outcome);
+    await js(`${decision}.scrollIntoView({block:'center'})`);
+    await capture('decision');
     // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;
     // the fixture's Draw saves it the same way). The fixture's answer is held until the placeholder is checked.
     await js(
@@ -160,6 +181,13 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='dark')", 'dark re-render');
     assert.notEqual(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), before);
     assert.match(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), /#9bb8ff/i, 'the dark ring token');
+    assert.equal(
+      await js("document.querySelector('[data-diagram-id=t2-decision] .explanation-diagram-mermaid')?.dataset.rendered"),
+      'dark',
+      'the decision diagram follows the dark theme'
+    );
+    await js("document.querySelector('[data-diagram-id=t2-decision]').scrollIntoView({block:'center'})");
+    await capture('decision-dark');
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await capture('dark');
     await js("document.documentElement.classList.remove('dark')");

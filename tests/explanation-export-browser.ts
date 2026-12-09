@@ -68,7 +68,7 @@ void app.whenReady().then(async () => {
       assert.equal(await js('document.documentElement.dataset.snapshotError ?? ""'), '', 'the snapshot reads');
     };
     const rendered = (theme: 'light' | 'dark') =>
-      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===5&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
+      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===6&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
 
     await open(fileUrl);
     // Keys scroll the document from the start: it has focus when nothing else does.
@@ -89,10 +89,19 @@ void app.whenReady().then(async () => {
     const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
     const second = first === 'dark' ? 'light' : 'dark';
     await wait(rendered(first), `diagrams draw in ${first}`);
+    // The decision diagram is exported as a flowchart in both themes, with its checks as diamonds, drawn for the theme.
+    const decision = "document.querySelector('[data-diagram-id=t2-decision]')";
+    const decisionDrawn = async (theme: 'light' | 'dark') => {
+      assert.equal(await js(`${decision}.dataset.kind`), 'decision');
+      assert.ok((await js<number>(`${decision}.querySelectorAll('svg g.node polygon').length`)) >= 3, `the checks are diamonds in ${theme}`);
+      assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), theme, `drawn for ${theme}`);
+    };
+    await decisionDrawn(first);
     await capture(`desktop-${first}`);
     await js("document.querySelector('[data-theme-toggle]').click()");
     await wait(`document.documentElement.classList.contains('dark')===${second === 'dark'}`, 'the theme toggles');
     await wait(rendered(second), `diagrams draw in ${second}`);
+    await decisionDrawn(second);
     await capture(`desktop-${second}`);
 
     // The code: two hunks of one file, the unchanged lines between them as a bar, the bidi override as a marker.
@@ -193,6 +202,23 @@ void app.whenReady().then(async () => {
     assert.match(
       await js<string>("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"https://github.com/\"]').href"),
       /^https:\/\/github\.com\/klang\/engine\/blob\/4f2c9e1a7b3d5f60\/src\/bounded-queue\.ts#L11$/
+    );
+    // Each prose link's code starts with its symbol kind's glyph, as in the tab (components/SymbolLink.tsx), and its
+    // title names the kind; an unchanged name stays plain code. The glyph is not text and keeps the chip's height.
+    const proseKinds = await js<{ text: string; kind: string | null; title: string | null; height: number }[]>(
+      "[...document.querySelectorAll('[data-snapshot-section=\"2\"] .snapshot-prose :not(pre) > code')].map(c=>({text:c.textContent,kind:c.querySelector(':scope > .symbol-kind-icon')?.dataset.symbolKind??null,title:c.closest('a')?.getAttribute('title')??null,height:Math.round(c.getBoundingClientRect().height*10)/10}))"
+    );
+    console.log('Export prose code:', JSON.stringify(proseKinds));
+    assert.deepEqual(
+      ['dispatch', 'acquire', 'flush'].map((name) => proseKinds.find((c) => c.text === name)).map((c) => c && { kind: c.kind, title: c.title }),
+      [{ kind: 'function', title: 'function dispatch' }, { kind: 'method', title: 'function acquire' }, { kind: null, title: null }]
+    );
+    assert.equal(new Set(proseKinds.map((c) => c.height)).size, 1, 'Chips keep one height');
+    assert.deepEqual(
+      await js(
+        "(()=>{const i=document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose .symbol-kind-icon');const c=getComputedStyle(i);return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,mask:c.maskImage.startsWith('url(\"data:image/svg+xml')}})()"
+      ),
+      { select: 'none', hidden: 'true', text: '', mask: true }
     );
     // A jump keeps the fragment's other keys (a shared link's `key=`), and Back returns to where the reader was.
     await js("history.replaceState(null, '', '#key=abc&s=2')");
@@ -331,6 +357,41 @@ void app.whenReady().then(async () => {
     await capture('leftovers');
     win.setSize(1440, 900);
     await wait('innerWidth>=1400');
+
+    // Inline explanations, as the tab's diff shows them: the worker's symbol notes head their hunks, with the tab's own
+    // note view, and the older line note fills its row's annotation slot. The header's checkbox hides them and closes
+    // their rows.
+    await open(`${parityUrl}#s=2`);
+    const workerFile = `${section2}.querySelector('[data-snapshot-file="src/worker.ts"]')`;
+    await wait(`${workerFile}.querySelectorAll('.diff-symbol-note-lead .diff-symbol-note').length===2`, 'the symbol notes head their hunks');
+    assert.deepEqual(await js(`[...${workerFile}.querySelectorAll('.diff-symbol-note-lead .diff-symbol-note')].map(n=>n.textContent.includes('worker'))`), [true, true]);
+    const lineNote = `${workerFile}.querySelector('[data-snapshot-hunk] > [slot="annotation-additions-2"] .inline-code-explanation')`;
+    await wait(`!!${lineNote}?.parentElement?.parentElement?.assignedSlot&&${lineNote}.getBoundingClientRect().height>0`, 'the line note fills its row');
+    // A name in a note that the export resolves shows its kind's glyph, as a prose link does, and links where the tab's
+    // link goes.
+    assert.equal(await js(`!!${workerFile}.querySelector('.diff-symbol-note .symbol-link > code > .symbol-kind-icon[data-symbol-kind]')`), true, "a note's link shows its glyph");
+    await js(`${workerFile}.querySelector('.diff-symbol-note .symbol-link').click()`);
+    await wait(`location.hash.startsWith('#s=1&line=R1')&&document.documentElement.dataset.readerSection==='1'`, "a note's symbol link goes to its section");
+    await open(`${parityUrl}#s=2`);
+    const firstHunk = `${workerFile}.querySelector('[data-snapshot-hunk]')`;
+    const withNotes = Number(await js(`${firstHunk}.getBoundingClientRect().height`));
+    await js("document.querySelector('[data-notes-toggle]').click()");
+    await wait(`!${workerFile}.querySelector('.diff-symbol-note, .inline-code-explanation')&&${firstHunk}.getBoundingClientRect().height<${withNotes}`, 'the checkbox hides the notes and their rows');
+    await js("document.querySelector('[data-notes-toggle]').click()");
+    await wait(`!!${workerFile}.querySelector('.diff-symbol-note')&&${firstHunk}.getBoundingClientRect().height===${withNotes}`, 'and shows them again');
+
+    // A linked name under the pointer: its uses in the section are marked, and its peek shows the definition's rows
+    // from section 1, goes there, and lists the sections that change it.
+    await open(`${parityUrl}#s=3`);
+    const dispatchName = `[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-hunk]')].map(h=>h.shadowRoot?.querySelector('[data-symbol-target^="#s=1&"]')).find(Boolean)`;
+    await wait(`!!${dispatchName}`, 'section 3 links dispatch');
+    await js(`(${dispatchName}).dispatchEvent(new PointerEvent('pointerover',{bubbles:true,composed:true,pointerType:'mouse'}))`);
+    await wait("document.documentElement.dataset.symbolUses==='1'&&!!document.querySelector('[data-snapshot-peek] [data-peek-preview]')", 'the peek opens with the definition');
+    assert.equal(await js("document.querySelector('[data-snapshot-peek] .snapshot-peek-code').shadowRoot.querySelector('[data-content] > [data-line]').textContent.trim()"), 'export async function dispatch(command) {');
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-peek-changes] button')].map(b=>b.textContent)"), ['Section 1']);
+    await capture('symbol-peek');
+    await js("document.querySelector('[data-peek-go]').click()");
+    await wait(`location.hash.startsWith('#s=1&line=R1')&&!document.querySelector('[data-snapshot-peek]')`, 'the peek goes to the definition');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
