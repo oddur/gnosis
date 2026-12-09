@@ -34,22 +34,15 @@ on:
         default: '1'
         options: ['1', '2', '3', '4', '5']
       screenshots:
-        description: Take screenshots (GNOSIS_SCREENSHOTS=1). Off runs the suite exactly as Checks does.
+        description: Take screenshots (GNOSIS_SCREENSHOTS=1) and upload them, also when the suite passes
         required: false
         type: boolean
-        default: true
+        default: false
 
 run-name: Suite ${{ inputs.suite }} on ${{ inputs.os }} at ${{ inputs.ref }}${{ inputs.repeat != '1' && format(' x{0}', inputs.repeat) || '' }}
 
 permissions:
   contents: read
-
-# Its own group per ref, suite and OS: a new dispatch of the same suite on the same ref and OS replaces the one in
-# progress. The `suite-` prefix keeps it apart from the Checks groups, so it never cancels a Checks run, and a Checks
-# run never cancels it.
-concurrency:
-  group: suite-${{ inputs.ref }}-${{ inputs.suite }}-${{ inputs.os }}
-  cancel-in-progress: true
 
 jobs:
   validate:
@@ -60,6 +53,8 @@ jobs:
     outputs:
       suite: ${{ steps.suite.outputs.suite }}
       os: ${{ steps.suite.outputs.os }}
+      # The commit validated here is the one every suite job tests, even if the branch moves on meanwhile.
+      sha: ${{ steps.suite.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,13 +82,19 @@ jobs:
             all) os='["ubuntu-latest","windows-latest","macos-latest"]' ;;
             *) os="[\"$OS-latest\"]" ;;
           esac
-          printf 'suite=%s\nos=%s\n' "$key" "$os" >> "$GITHUB_OUTPUT"
+          printf 'suite=%s\nos=%s\nsha=%s\n' "$key" "$os" "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Testing \`$key\` on $OS at \`$REF\` ($(git rev-parse --short HEAD)), $REPEAT run(s)." >> "$GITHUB_STEP_SUMMARY"
 
   suite:
     name: ${{ needs.validate.outputs.suite }} (${{ matrix.os }})
     needs: validate
     runs-on: ${{ matrix.os }}
+    # One group per ref, suite (its normalized key) and OS: a new dispatch of the same suite on the same ref and OS
+    # replaces the one in progress. The `suite-` prefix keeps it apart from the Checks groups, so it never cancels a
+    # Checks run, and a Checks run never cancels it.
+    concurrency:
+      group: suite-${{ inputs.ref }}-${{ needs.validate.outputs.suite }}-${{ matrix.os }}
+      cancel-in-progress: true
     # The browser jobs' 35 minutes, and 16 more (the longest suite's ceiling, 15.5 minutes) per extra run.
     timeout-minutes: ${{ fromJSON('{"1":35,"2":51,"3":67,"4":83,"5":99}')[inputs.repeat] }}
     strategy:
@@ -104,7 +105,7 @@ jobs:
       # The same setup as the Browser jobs in checks.yml.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.validate.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -187,8 +188,9 @@ jobs:
           echo "$SUITE on $RUNNER_OS $verdict."
           printf '\n%s on %s %s.\n' "$SUITE" "$RUNNER_OS" "$verdict" >> "$GITHUB_STEP_SUMMARY"
           [ "$failed" = 0 ]
+      # On a failure or a cancel (a timeout too), and whenever screenshots were asked for.
       - name: Collect screenshots and dumps
-        if: failure()
+        if: failure() || cancelled() || inputs.screenshots
         shell: bash
         env:
           ARTIFACTS: ${{ runner.temp }}/suite-artifacts
@@ -202,9 +204,10 @@ jobs:
               -not -path '*/profile/*' -size -50M -print0 |
               while IFS= read -r -d '' file; do mkdir -p "$ARTIFACTS/tmp/$(dirname "$file")" && cp "$file" "$ARTIFACTS/tmp/$file"; done)
           fi
-          find "$ARTIFACTS" -type f | head -200
+          # sed reads to the end, so find never gets SIGPIPE (head would stop early and fail the step under pipefail).
+          find "$ARTIFACTS" -type f | sed -n '1,200p'
       - name: Upload screenshots and dumps
-        if: failure()
+        if: failure() || cancelled() || inputs.screenshots
         uses: actions/upload-artifact@v4
         with:
           name: suite-${{ needs.validate.outputs.suite }}-${{ runner.os }}-${{ github.run_attempt }}

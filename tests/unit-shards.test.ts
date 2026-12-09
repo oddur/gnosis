@@ -65,10 +65,12 @@ void test('the parts of a split file run each of its tests exactly once', () => 
 // (pull requests, the OS-sensitive suites) name, and balance by a duration file that measures every suite.
 void test('the native browser jobs match NATIVE_SHARDS and NATIVE_PR_SHARDS and balance every suite by measured durations', () => {
   const all = browserSuites(scripts);
-  const include = /include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}/.exec(workflow);
-  assert.ok(include, 'checks.yml picks the native matrix by event');
+  // One native job per OS (native-browser-macos, native-browser-windows), each picking its matrix by event.
+  const includes = [...workflow.matchAll(/include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}/g)];
+  assert.equal(includes.length, 2, 'checks.yml picks each native matrix by event');
   type Row = { os: string; platform: string; shards: number; shard: number; timeout: number; suites: string };
-  const [pr, main] = [JSON.parse(include[1]) as Row[], JSON.parse(include[2]) as Row[]];
+  const pr = includes.flatMap((include) => JSON.parse(include[1]) as Row[]);
+  const main = includes.flatMap((include) => JSON.parse(include[2]) as Row[]);
   // A pull request runs the OS-sensitive suites on macOS and Windows; every other run runs every suite there.
   assert.ok(pr.every((row) => row.suites === 'os-sensitive'), 'pull requests run the OS-sensitive suites');
   assert.ok(main.every((row) => row.suites === 'all'), 'main, manual and nightly runs run every suite');
@@ -117,8 +119,12 @@ void test('the browser jobs run every suite on Linux, the OS-sensitive ones on a
   const linuxRun = jobs.browser.steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
   assert.match(linuxRun, new RegExp(`--shard \\$\\{\\{ matrix\\.shard \\}\\}/${LINUX_SHARDS} `));
   assert.doesNotMatch(linuxRun, /os-sensitive/, 'Linux always runs every suite');
-  const nativeRun = jobs['native-browser'].steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
-  assert.match(nativeRun, /\$\{\{ matrix\.suites == 'os-sensitive' && '--os-sensitive' \|\| '' \}\}/);
+  for (const name of ['native-browser-macos', 'native-browser-windows']) {
+    const nativeRun = jobs[name].steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
+    assert.match(nativeRun, /\$\{\{ matrix\.suites == 'os-sensitive' && '--os-sensitive' \|\| '' \}\}/, name);
+  }
+  // The two jobs differ only in their matrix and max-parallel.
+  assert.deepEqual(jobs['native-browser-macos'].steps, jobs['native-browser-windows'].steps);
   const verify = jobs.check.steps?.find((step) => step.name === 'Browser suite shards cover every suite')?.run ?? '';
   const layouts = [
     `--verify ${LINUX_SHARDS}`,
@@ -146,7 +152,8 @@ void test('checks.yml gates the heavy jobs on the one `heavy` output, and the na
   assert.equal(on.schedule?.length, 1, 'a nightly full run');
   for (const name of ['browser', 'unit-windows', 'package'])
     assert.match(jobs[name].if ?? '', /needs\.changes\.outputs\.heavy != 'false'/, name);
-  assert.match(jobs['native-browser'].if ?? '', /needs\.changes\.outputs\.native != 'false'/);
+  for (const name of ['native-browser-macos', 'native-browser-windows'])
+    assert.match(jobs[name].if ?? '', /needs\.changes\.outputs\.native != 'false'/, name);
   assert.equal(
     jobs.check.strategy?.matrix?.os,
     // macOS only on main: a pull request, also with full-ci, runs Check on Linux and Windows.

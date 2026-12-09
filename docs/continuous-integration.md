@@ -5,7 +5,7 @@ Pull requests run a light set of checks. The heavy suites run on every push to `
 | Check                                                 | Pull request (light set) | `main`, nightly, manual run, or PR with `full-ci` (full set) |
 | ----------------------------------------------------- | ------------------------ | --------------------------------------------------- |
 | `Check (ubuntu-latest)`: TypeScript and unit tests    | Yes                      | Yes                                                 |
-| Startup bundle, shard verification, Electron smoke    | Linux                    | Linux; Electron smoke on all platforms              |
+| Startup bundle, shard verification, Electron smoke    | Linux                    | Linux; Electron smoke on all platforms (on a PR, macOS's runs in `Package (macos-latest)`) |
 | `Package`: unsigned app and installers, all platforms | No                       | Yes                                                 |
 | Website, Browser extension                            | When they change         | When they change (Website on PRs only)              |
 | Linux browser suites, `Browser (shard n/8)`           | No                       | Yes, every suite                                    |
@@ -18,7 +18,7 @@ The table is for a change to the app; see [What each change runs](#what-each-cha
 
 ### macOS runners
 
-macOS runners are the scarce ones. The account runs at most 5 macOS jobs at once, and in 14 runs before 2026-12-09 a macOS job waited 155 s for a runner on average and up to 10 minutes (Linux 17 s, Windows 5 s); some were cancelled after about 15 minutes without one. So on a pull request, also with `full-ci`, macOS runs only what is likely to differ there: the OS-sensitive browser suites (`Browser (macos-latest n/2, OS-sensitive)`) and `Package (macos-latest)`. `Check (macos-latest)` (unit tests on macOS) runs on a push to `main`, the nightly run and a manual run. Linux and Windows run on a PR what they ran before. The macOS browser shards also start at most 2 at a time (`max-parallel` on `native-browser`, with the Windows shards listed first because the limit counts the whole matrix), so one run doesn't take every macOS runner. A push to `main` then starts at most 4 macOS jobs at once, and a `full-ci` PR at most 3.
+macOS runners are the scarce ones. The account runs at most 5 macOS jobs at once, and in 14 runs before 2026-12-09 a macOS job waited 155 s for a runner on average and up to 10 minutes (Linux 17 s, Windows 5 s); some were cancelled after about 15 minutes without one. So on a pull request, also with `full-ci`, macOS runs only what is likely to differ there: the OS-sensitive browser suites (`Browser (macos-latest n/2, OS-sensitive)`) and `Package (macos-latest)`. `Check (macos-latest)` (unit tests on macOS) runs on a push to `main`, the nightly run and a manual run; on a PR, `Package (macos-latest)` runs the macOS Electron smoke after its build instead. Linux and Windows run on a PR what they ran before. The macOS browser shards run at most 2 at a time (`max-parallel: 2` on `native-browser-macos`), so one run doesn't take every macOS runner. They are a job of their own, apart from `native-browser-windows` with the same steps, because `max-parallel` limits a whole matrix, not one OS. A push to `main` then runs at most 4 macOS jobs at once, and a `full-ci` PR at most 3.
 
 ### Labels
 
@@ -114,10 +114,11 @@ gh run watch <run-id> --exit-status
 - `suite` is a key from `node scripts/run-browser-suites.mjs --list`: a `scripts/test-workbench.mjs` flag with or without its `--` (`diff-gaps`, `--diff-gaps`), `explainer`, or `default` for the workbench suite without a flag. A name that is not a CI suite fails the `Validate suite` job at once, with the list of suites, before a macOS or Windows runner is taken.
 - `os` is `ubuntu` (the default), `windows`, `macos` or `all`. Use `macos` only for a failure seen on macOS: those runners are scarce ([macOS runners](#macos-runners)).
 - `repeat` (1 to 5, default 1) runs the suite that many times, each run on its own and without the automatic rerun (`--no-rerun`). The job summary lists each run. Some runs failing is a flake; every run failing is a failure.
-- `screenshots` (default `true`) sets `GNOSIS_SCREENSHOTS=1` and `GNOSIS_SCREENSHOT_DIR`. Pass `-f screenshots=false` to run the suite exactly as Checks does.
-- On failure, the job uploads `suite-<suite>-<OS>-<attempt>`: each run's log, the screenshots, `.impeccable/review/`, and the images and dumps the suite left in the temp folder. Download it with `gh run download <run-id>`.
+- `screenshots` (default `false`) sets `GNOSIS_SCREENSHOTS=1` and `GNOSIS_SCREENSHOT_DIR`, and uploads them also when the suite passes.
+- On a failure or a cancel, and whenever screenshots were asked for, the job uploads `suite-<suite>-<OS>-<attempt>`: each run's log, the screenshots, `.impeccable/review/`, and the images and dumps the suite left in the temp folder. Download it with `gh run download <run-id>`.
+- It runs the suite as a Checks browser shard does, with three differences: no automatic rerun of a failed suite (`--no-rerun`), a private temp folder (`TMPDIR`, `TEMP` and `TMP` under the runner's temp folder, so the dumps can be collected), and no shard, so no other suite runs before it in the same job.
 
-`gh workflow run suite.yml` uses the workflow file on the default branch; to try a changed `suite.yml` from a branch, add `--ref <branch>`. Each dispatch of the same suite, ref and OS replaces the one in progress; it never cancels a Checks run, and Checks never cancels it. A ref from before the workflow existed fails the `Validate suite` job: update it from `main`.
+`gh workflow run suite.yml` uses the workflow file on the default branch; to try a changed `suite.yml` from a branch, add `--ref <branch>`. The `Validate suite` job resolves `ref` to a commit, and every suite job tests that commit, even if the branch moves on. Each dispatch of the same suite (by its key), ref and OS replaces the one in progress; it never cancels a Checks run, and Checks never cancels it. A ref from before the workflow existed fails the `Validate suite` job: update it from `main`.
 
 ## Hangs and flaky suites
 
