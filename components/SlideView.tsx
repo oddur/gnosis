@@ -1,4 +1,7 @@
 import { DiagramStack } from './ExplanationDiagrams';
+import { DependencyGraphCard } from './DependencyGraphCard';
+import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
+import { useInsertWithoutShift } from './DependencyGraphCard';
 import { SchemaDiagramCard } from './SchemaDiagramCard';
 import { sectionSchemaGroups } from '../lib/schema-card-groups';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -847,9 +850,28 @@ function SlideViewContent({
       }}
     />
   );
-  const diagramStack = (schemaCard || diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan)) && (
+  // A single-section explanation has no overview: the PR's dependency graph joins its stack, as the overview's
+  // diagrams do (components/ExplanationReader.tsx shows it in the overview otherwise).
+  const singleReview = review && singleSection(review) ? review : undefined;
+  const graphState = useReviewDependencyGraph(singleReview, !!singleReview);
+  // The section's nearest scrolling ancestor is the Explanation's document.
+  const graphScroller = useCallback(() => {
+    let element = rightPanelRef.current?.parentElement ?? null;
+    while (element && !/(auto|scroll)/.test(getComputedStyle(element).overflowY)) element = element.parentElement;
+    return element;
+  }, []);
+  const graphShown = useInsertWithoutShift(
+    graphState?.status === 'ready' && graphState.graph.overview,
+    graphScroller,
+    `${singleReview?.prUrl ?? ''}\u0000${singleReview?.baseSha ?? ''}\u0000${singleReview?.headSha ?? ''}`
+  );
+  const dependencyCard = graphShown && graphState?.status === 'ready' && (
+    <DependencyGraphCard graph={graphState.graph} canShowCode={canShowDiagramCode} onShowCode={showDiagramCode} onOpenInChanges={openDiagramInChanges} />
+  );
+  const diagramStack = (schemaCard || dependencyCard || diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan)) && (
     <DiagramStack
       schema={schemaCard || undefined}
+      dependencies={dependencyCard || undefined}
       places={diagramPlaces}
       reviewId={review?.draft ? undefined : review?.reviewId}
       variant="section"

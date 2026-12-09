@@ -7,6 +7,8 @@ import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
 import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
 import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
+import { dependencyDiagrams } from '../../lib/dependency-graph';
+import { dependencyGraphFixture } from './dependency-graph';
 
 /**
  * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
@@ -15,6 +17,7 @@ import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-sn
  * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog;
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
+ * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code.
  */
 applyTheme('system');
 applyFixtureTheme();
@@ -32,6 +35,7 @@ const build = (code: SnapshotCode) =>
       definitions: (file) =>
         Promise.resolve(parity ? exportParityDefinitions(file.path) : file.path.endsWith('src/command-queue.ts') ? { after: QUEUE_DEFINITIONS } : undefined),
       schema: () => (parity ? Promise.resolve(exportSchemaReport()) : Promise.reject(new Error('No schema service in this page.'))),
+      dependencies: () => Promise.resolve(params.get('fixture') === 'dependencies' ? dependencyDiagrams(dependencyGraphFixture()) : []),
     }
   );
 const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };

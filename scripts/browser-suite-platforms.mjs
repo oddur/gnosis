@@ -80,6 +80,8 @@ export const OS_AGNOSTIC_SUITES = [
   // structural. It still runs on macOS and Windows on main.
   'renderer-heap',
   'schema-diff',
+  // Mermaid drawings and a dialog, checked by structure only.
+  'dependency-graph',
   'sidebar',
   'response-filter',
   'feedback-inline',
