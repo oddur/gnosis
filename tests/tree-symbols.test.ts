@@ -17,6 +17,8 @@ import {
   symbolTree,
   topLevelChanges,
   topLevelSymbol,
+  knownDefinitionKind,
+  treeSymbolKind,
   type TreeSymbolNode,
 } from '../lib/tree-symbols';
 import { FILE_MARK, NAME_SLASH, ancestorPaths, rowCodes, symbolRowKey, symbolTreePaths, type FileSymbols } from '../lib/tree-symbol-paths';
@@ -312,4 +314,17 @@ void test('a row\'s ancestors, outermost first, for a jump to open: folders, the
   // A directory row's own path is not its ancestor.
   assert.deepEqual(ancestorPaths('src/store.ts⁢/Store⁣x/'), ['src/', 'src/store.ts⁢/']);
   assert.deepEqual(ancestorPaths('readme.md'), []);
+});
+
+void test("one glyph per kind for the tree, a peek and a symbol link; a kind read from data shows one only when known", () => {
+  // The mapping every symbol glyph uses (components/symbol-kind-glyphs.ts): a struct is drawn as a class, a trait as an
+  // interface, a field as a variable.
+  const kinds = ['function', 'test', 'macro', 'method', 'class', 'struct', 'impl', 'interface', 'trait', 'type', 'enum', 'property', 'key', 'module'] as const;
+  assert.deepEqual(
+    Object.fromEntries(kinds.map((kind) => [kind, treeSymbolKind(kind)])),
+    { function: 'function', test: 'function', macro: 'function', method: 'method', class: 'class', struct: 'class', impl: 'class', interface: 'interface', trait: 'interface', type: 'type', enum: 'enum', property: 'variable', key: 'variable', module: 'module' }
+  );
+  for (const kind of kinds) assert.equal(knownDefinitionKind(kind), kind);
+  // Fail closed: nothing, a kind the app does not know, an object key, or not a string.
+  for (const kind of [undefined, null, '', 'constant', 'Struct', 'toString', 'constructor', '__proto__', 3, {}]) assert.equal(knownDefinitionKind(kind), undefined, JSON.stringify(kind));
 });

@@ -4,6 +4,7 @@ import type { FileOutline } from './tree-symbol-paths';
 import { patchDefinitionId, type PatchDefinition } from './patch-symbols';
 import type { DefinitionKind } from './syntax-scope';
 import { textHash } from './text-hash';
+import { knownDefinitionKind } from './tree-symbols';
 
 /**
  * Symbol links in review text: an inline code span in an explanation, a comment or a chat answer that names a symbol
@@ -19,6 +20,15 @@ import { textHash } from './text-hash';
  *
  * `SymbolResolver` is the seam: an import-aware index can replace `createSymbolResolver` without the renderers changing.
  */
+
+/**
+ * The title an exported symbol link carries for its kind (lib/explanation-snapshot-symbols.ts):
+ * `[`Store`](#s=1&… "symbol-kind:class")`. The reader shows its glyph (components/SymbolLink.tsx).
+ */
+export const symbolKindTitle = (kind: DefinitionKind) => `symbol-kind:${kind}`;
+/** The kind a link's title names, when it is a known one; undefined for any other title. */
+export const symbolLinkKind = (title: string | null | undefined): DefinitionKind | undefined =>
+  knownDefinitionKind(/^symbol-kind:([a-z]+)$/.exec(title ?? '')?.[1]);
 
 /** A changed file of the PR whose symbols are known: Changes' entry key, its path and tree rows. */
 export interface SymbolLinkFile {
@@ -61,6 +71,8 @@ export interface SymbolLinkTarget {
   /** The review item's id (`class:Store>method:flush`). */
   id: string;
   name: string;
+  /** What kind of definition it is, for the link's glyph and name (components/SymbolLink.tsx); absent when not known. */
+  kind?: DefinitionKind;
   side: 'after' | 'before';
   start: number;
   end: number;
@@ -218,13 +230,14 @@ function distinct(found: readonly Definition[]): Definition[] {
   });
 }
 
-const targetOf = ({ file, id, name, side, start, end, signatureEnd }: Definition): SymbolLinkTarget => ({
+const targetOf = ({ file, id, name, kind, side, start, end, signatureEnd }: Definition): SymbolLinkTarget => ({
   key: file.key,
   url: file.url,
   path: file.path,
   headSha: file.headSha,
   id,
   name,
+  kind,
   side,
   start,
   end,

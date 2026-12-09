@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { NO_SYMBOLS, createSymbolResolver, type SymbolLinkTarget, type SymbolResolver } from '../lib/symbol-links';
+export { symbolLinkKind } from '../lib/symbol-links';
 import {
   subscribeSymbolLinks,
   symbolLinkFiles,
@@ -19,6 +20,10 @@ import {
 } from '../lib/symbol-link-store';
 import { symbolLinkIndex, type SymbolLinkChanges } from '../lib/symbol-link-index';
 import { subscribeReveal } from '../lib/symbol-reveal';
+import { knownDefinitionKind, treeSymbolKind } from '../lib/tree-symbols';
+import { kindNoun } from '../lib/hunk-scopes';
+import type { DefinitionKind } from '../lib/syntax-scope';
+import { LUCIDE } from './symbol-kind-glyphs';
 
 /**
  * Symbol links in review text (lib/symbol-links.ts): an inline code span that names a symbol this PR changes is a link
@@ -32,11 +37,43 @@ export interface SymbolLinkScope {
 }
 
 export const SymbolLinkContext = createContext<SymbolLinkScope | undefined>(undefined);
-/** Inside a Markdown link: inline code there is part of the link's text, so it never becomes a link of its own. */
-const InLink = createContext(false);
+/**
+ * Inside a Markdown link: inline code there is part of the link's text, so it never becomes a link of its own. The
+ * value is the kind of symbol the link goes to, when its page says so (an exported symbol link, `symbolLinkKind`).
+ */
+const InLink = createContext<false | { kind?: DefinitionKind }>(false);
 /** Wraps a Markdown link's text (Markdown.tsx, CommentMarkdown.tsx). */
-export const InLinkText = ({ children }: { children: ReactNode }) => (
-  <InLink.Provider value>{children}</InLink.Provider>
+export const InLinkText = ({ kind, children }: { kind?: DefinitionKind; children: ReactNode }) => (
+  <InLink.Provider value={{ kind }}>{children}</InLink.Provider>
+);
+
+/**
+ * Pages whose Markdown links to symbols carry their kind in the link's title (the exported reader,
+ * lib/explanation-snapshot-symbols.ts): which links are symbol targets there. Elsewhere a link's title is only a title:
+ * no glyph comes from text a writer chose.
+ */
+export const SymbolKindTitles = createContext<((href: string) => boolean) | undefined>(undefined);
+/** A symbol in words, for its link's name and tooltip: "struct DeveloperPlayers", or the name alone without a kind. */
+export const spokenSymbolName = (name: string, kind: DefinitionKind | undefined) => (kind ? `${kindNoun(kind)} ${name}` : name);
+
+const glyphs = new Map<DefinitionKind, string>();
+/** A kind's glyph as a mask image: the tree's own icon (components/symbol-kind-glyphs.ts) for that kind. */
+function glyphMask(kind: DefinitionKind): string {
+  let mask = glyphs.get(kind);
+  if (!mask) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LUCIDE[treeSymbolKind(kind)]}</svg>`;
+    glyphs.set(kind, (mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}")`));
+  }
+  return mask;
+}
+
+/**
+ * The glyph of a symbol's kind at the start of its code chip. An empty inline box painted through a mask: no text, so a
+ * copy of the chip is the name alone, and no wrap opportunity between it and the name, so the two never part at a line
+ * end; inline, so the line keeps its height (globals.css `.symbol-kind-icon`).
+ */
+export const SymbolKindIcon = ({ kind }: { kind: DefinitionKind }) => (
+  <span className="symbol-kind-icon" data-symbol-kind={kind} aria-hidden="true" style={{ maskImage: glyphMask(kind), WebkitMaskImage: glyphMask(kind) }} />
 );
 
 /**
@@ -131,13 +168,16 @@ export function SymbolCode({
   const links = useContext(SymbolLinkContext);
   const inLink = useContext(InLink);
   const target = text === undefined || inLink ? undefined : links?.resolver.resolve(text);
+  // A glyph only for a symbol whose kind is known: a resolved link's, or an exported link's (`symbolLinkKind`).
+  const kind = knownDefinitionKind(inLink ? inLink.kind : links && target?.kind);
   const code = (
     <code {...codeProps} className={className}>
+      {kind && text !== undefined && <SymbolKindIcon kind={kind} />}
       {children}
     </code>
   );
   if (!links || !target) return code;
-  const label = `Go to ${target.name} in ${target.path}`;
+  const label = `Go to ${spokenSymbolName(target.name, kind)} in ${target.path}`;
   return (
     <button
       type="button"

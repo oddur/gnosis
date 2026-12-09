@@ -548,6 +548,9 @@ export async function buildExplanationSnapshot(
   const linked = (markdown: string, limit: number = SNAPSHOT_LIMITS.text) => {
     const text = linker.prose(markdown);
     if (showHiddenCharacters(text).length <= limit) return text;
+    // Too long with the links' kind titles: the links without them, their glyphs left out.
+    const plain = linker.prose(markdown, { kinds: false });
+    if (showHiddenCharacters(plain).length <= limit) return plain;
     // Too long with its links: as written, and cut when that is too long too, as the validator reads it.
     const shown = showHiddenCharacters(markdown);
     return shown.length <= limit ? markdown : `${shown.slice(0, limit - 1)}…`;

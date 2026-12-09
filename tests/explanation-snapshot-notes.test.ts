@@ -87,7 +87,7 @@ void test("each hunk carries the notes the tab's diff shows on it, placed as the
   assert.ok(isPlainDiffHtml(html));
   // A code span that names a changed symbol links where the tab's link goes: the section that shows it.
   const start = notes.find((note) => note.kind === 'symbol' && note.name === 'start');
-  assert.deepEqual(start?.links, [{ code: 'dispatch', target: '#s=1&line=R1&path=src%2Fcommand-queue.ts', name: 'dispatch', path: 'src/command-queue.ts' }]);
+  assert.deepEqual(start?.links, [{ code: 'dispatch', target: '#s=1&line=R1&path=src%2Fcommand-queue.ts', name: 'dispatch', path: 'src/command-queue.ts', kind: 'function' }]);
 });
 
 void test('"No code" has no notes, and a file without notes renders without annotations', async () => {
@@ -165,6 +165,18 @@ void test('the validator reads notes and symbol ids, rejects malformed ones, and
     /symbol target is not in this export/
   );
   rejects((value) => (hunkWithNotes(value).notes = Array.from({ length: 51 }, () => ({ kind: 'line', text: 'x', at: { side: 'after', line: 2 } }))), /too many/);
+  // A note link's kind, for its glyph: kept when the reader knows it, dropped (not a failure) when it does not.
+  const kinds = (kind: unknown) => {
+    const value = clone();
+    const link = value.sections.flatMap((section) => section.files.flatMap((file) => file.hunks)).flatMap((hunk) => hunk.notes ?? []).flatMap((note) => note.links ?? [])[0] as { kind?: unknown } | undefined;
+    assert.ok(link, 'a note link');
+    link.kind = kind;
+    const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(value)));
+    assert.ok(read.ok);
+    return read.snapshot.sections.flatMap((section) => section.files.flatMap((file) => file.hunks)).flatMap((hunk) => hunk.notes ?? []).flatMap((note) => note.links ?? [])[0];
+  };
+  assert.equal(kinds('struct').kind, 'struct');
+  for (const kind of ['constant', 7, 'toString']) assert.ok(!('kind' in kinds(kind)), JSON.stringify(kind));
   // Without notes and symbol ids, as a file exported before them: read as it is.
   const older = clone();
   for (const section of older.sections)

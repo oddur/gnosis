@@ -7174,6 +7174,10 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .symbol-link:hover > code, .symbol-link:focus-visible > code, [data-symbol-links-reveal] .symbol-link > code { text-decoration-color:var(--ring); }
 .symbol-link:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 @media (prefers-reduced-motion: reduce) { .symbol-link > code { transition:none; } }
+/* The glyph of a linked symbol's kind, first in its code chip (components/SymbolLink.tsx): an empty inline box the size
+   of the code's text, painted in the muted colour through the glyph's mask. No text, so a copy is the name alone. */
+.symbol-kind-icon { display:inline; padding-inline-start:1em; margin-inline-end:.25em; background-color:var(--muted-foreground); -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; -webkit-mask-position:left center; mask-position:left center; -webkit-mask-size:.95em .95em; mask-size:.95em .95em; user-select:none; -webkit-user-select:none; }
+@media (forced-colors: active) { .symbol-kind-icon { forced-color-adjust:none; background-color:CanvasText; } }
 .symbol-peek-footer { padding:6px 12px; border-top:1px solid var(--border); font-size:12px; color:var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .symbol-peek { animation:none; transition:none; } }
 .symbol-peek-method h4 { margin:4px 0 2px; font-family:var(--font-mono); font-size:inherit; font-weight:500; }

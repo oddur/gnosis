@@ -36,6 +36,12 @@ const KINDS: Record<DefinitionKind, TreeSymbolKind> = {
   module: 'module',
 };
 export const treeSymbolKind = (kind: DefinitionKind): TreeSymbolKind => KINDS[kind];
+/**
+ * The definition kind a value names, or undefined: for a kind read from data (a symbol link's target, an exported
+ * link), where an unknown or missing kind shows no glyph rather than a guessed one.
+ */
+export const knownDefinitionKind = (kind: unknown): DefinitionKind | undefined =>
+  typeof kind === 'string' && Object.hasOwn(KINDS, kind) ? (kind as DefinitionKind) : undefined;
 
 export interface TreeSymbolNode {
   /** The symbol's id (`class:Store>method:flush`): what its Viewed tick is kept under. */
