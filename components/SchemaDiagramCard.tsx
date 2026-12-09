@@ -1,13 +1,26 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { LoadingIndicator } from './LoadingState';
 import { SchemaDiffCards, type SchemaJumpSide } from './SchemaDiffCards';
-import { hasSchemaContent, type SchemaReportRequest } from '../lib/schema-diff';
+import { hasSchemaContent } from '../lib/schema-diff';
 import { readSchemaWithModel, retrySchemaReport, useSchemaReport } from '../lib/schema-report-cache';
+import type { SchemaCardGroup } from '../lib/schema-card-groups';
 
-/** One PR's request, and the section's migration files in it: the path the report uses and the path the review uses. */
-export interface SchemaCardGroup {
-  request: SchemaReportRequest;
-  files: { reportPath: string; reviewPath: string }[];
+export type { SchemaCardGroup } from '../lib/schema-card-groups';
+
+/**
+ * The schema card's frame in the diagram stack: its heading and kind, around the cards. The exported reader frames its
+ * saved reports in it too (components/ExplanationSnapshotView.tsx).
+ */
+export function SchemaDiagramFrame({ children }: { children: ReactNode }) {
+  return (
+    <figure className="explanation-diagram-card" data-kind="schema" data-diagram-id="schema">
+      <header className="explanation-diagram-head">
+        <h3 className="explanation-diagram-title">What the migration does to the schema</h3>
+        <span className="explanation-diagram-kind">Schema</span>
+      </header>
+      {children}
+    </figure>
+  );
 }
 
 /**
@@ -22,15 +35,11 @@ export function SchemaDiagramCard({
   onJump?: (reviewPath: string, line: number, side: SchemaJumpSide) => void;
 }) {
   return (
-    <figure className="explanation-diagram-card" data-kind="schema" data-diagram-id="schema">
-      <header className="explanation-diagram-head">
-        <h3 className="explanation-diagram-title">What the migration does to the schema</h3>
-        <span className="explanation-diagram-kind">Schema</span>
-      </header>
+    <SchemaDiagramFrame>
       {groups.map((group) => (
         <SchemaGroup key={group.request.url + group.files.map((file) => file.reportPath).join('\u0000')} group={group} onJump={onJump} />
       ))}
-    </figure>
+    </SchemaDiagramFrame>
   );
 }
 

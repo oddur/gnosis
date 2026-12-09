@@ -21,19 +21,21 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/explanation-export');
   try {
     const template = fs.readFileSync(process.env.GNOSIS_READER_TEMPLATE ?? '', 'utf8');
-    const build = async (code: 'diffs' | 'none') => {
-      await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=${code}`, {
+    const build = async (code: 'diffs' | 'none', fixtureName = '') => {
+      await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=${code}${fixtureName ? `&fixture=${fixtureName}` : ''}`, {
         ready: "document.documentElement.dataset.snapshotBuilt !== undefined",
       });
       const error = (await fixture.webContents.executeJavaScript('window.__snapshotError ?? ""')) as string;
       assert.equal(error, '', 'the snapshot builds');
       const snapshot = JSON.parse((await fixture.webContents.executeJavaScript('window.__snapshotJson')) as string) as ExplanationSnapshot;
-      const file = path.join(out, `${code}.html`);
+      const file = path.join(out, `${code}${fixtureName ? `-${fixtureName}` : ''}.html`);
       fs.writeFileSync(file, explanationExportHtml(template, snapshot));
       return pathToFileURL(file).href;
     };
     const fileUrl = await build('diffs');
     const noCodeUrl = await build('none');
+    // Outlines, the Symbols line, gaps over changes shown elsewhere (#563) and a migration's schema view.
+    const parityUrl = await build('diffs', 'parity');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -53,7 +55,7 @@ void app.whenReady().then(async () => {
         throw new Error(`${code}: ${String(e)}`);
       }) as Promise<T>;
     const dump =
-      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,nav:window.__readerNav,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,picker:document.querySelector('.snapshot-section-picker')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,nav:window.__readerNav,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
     const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
     const capture = async (name: string) => {
       if (!screenshotsEnabled()) return settleStill(win);
@@ -125,7 +127,10 @@ void app.whenReady().then(async () => {
       }
     );
     const file = 'document.querySelector(\'[data-snapshot-section="1"] .snapshot-file\')';
-    await scroll(`${file}.getBoundingClientRect().top-d.getBoundingClientRect().top+250`);
+    // The second hunk's top just under the document's top, above the line its bar pins at (under the file header):
+    // measured from the hunk, not the file, as the rows above it (the outline, the first hunk) take what height they
+    // take, in the tab as here.
+    await scroll(`${file}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10`);
     await wait(
       `(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect().top;const f=${file};const h=f.querySelector('.changes-file-header');const b=f.querySelectorAll('[data-hunk-header]')[1];return f.getBoundingClientRect().top<d-100&&Math.abs(h.getBoundingClientRect().top-d)<2&&b.hasAttribute('data-stuck')&&b.getBoundingClientRect().top<h.getBoundingClientRect().bottom})()`,
       'the file header and the hunk bar pin'
@@ -202,7 +207,7 @@ void app.whenReady().then(async () => {
     // Back returns to where the reader was: a late section, reached by scrolling, with no fragment.
     await open(fileUrl);
     await js("(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=document.querySelector('[data-snapshot-section=\"3\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()");
-    await wait("document.querySelector('.snapshot-position').textContent==='Section 3 of 3'", 'scrolled to section 3');
+    await wait("document.documentElement.dataset.readerSection==='3'&&document.querySelector('.snapshot-section-picker').textContent==='Verify cancellation and recovery'", 'scrolled to section 3');
     await js(`${testHunk}.shadowRoot.querySelectorAll('[data-symbol-target]')[0].dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,metaKey:true}))`);
     await wait(`${landed(1)}&&document.documentElement.dataset.readerSection==='1'`, 'the jump lands');
     await js('history.back()');
@@ -265,6 +270,67 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('[data-snapshot-hunk], [data-snapshot-file]').length"), 0);
     assert.equal(await js("document.querySelectorAll('[data-snapshot-excerpt]').length"), 0, 'no excerpts');
     assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-prose').textContent"), /Code left out of this export\./);
+
+    // What the tab shows beside the code, at the Windows runner's window size (the checks hold at any size above it).
+    win.setSize(1008, 655);
+    await wait('innerWidth<=1010', 'the window is the Windows runner size');
+    await open(`${parityUrl}#s=2`);
+    await wait("document.documentElement.dataset.readerSection==='2'", 'section 2 opens');
+    // The section picker, as the tab's: the current section's title; a choice goes there, and J and K still step.
+    const picker = "document.querySelector('.snapshot-section-picker')";
+    assert.equal(await js(`${picker}.textContent`), 'Adapt batches without changing order');
+    await js(`${picker}.click()`);
+    await wait("document.querySelectorAll('.selection-popup [data-value]').length===4", 'the picker lists the overview and three sections');
+    assert.deepEqual(await js("[...document.querySelectorAll('.selection-popup [data-value]')].map(o=>o.textContent)"), [
+      'Change overview',
+      'Bound work before it reaches the worker',
+      'Adapt batches without changing order',
+      'Verify cancellation and recovery',
+    ]);
+    await js("document.querySelector('.selection-popup [data-value=\"3\"]').click()");
+    await wait(`document.documentElement.dataset.readerSection==='3'&&location.hash==='#s=3'&&${picker}.textContent==='Verify cancellation and recovery'&&!document.querySelector('.selection-popup')`, 'the picker goes to section 3');
+    await js(`${picker}.dispatchEvent(new KeyboardEvent('keydown',{key:'k',bubbles:true}))`);
+    await wait(`document.documentElement.dataset.readerSection==='2'&&location.hash==='#s=2'&&!document.querySelector('.selection-popup')`, 'K on the picker steps to section 2');
+
+    // Each file's outline under its header, and the section's Symbols line under its prose.
+    const section2 = "document.querySelector('[data-snapshot-section=\"2\"]')";
+    assert.deepEqual(await js(`[...${section2}.querySelectorAll('.snapshot-file .diff-outline .diff-outline-go')].map(b=>b.textContent)`), ['function start', 'function pause']);
+    assert.deepEqual(await js(`[...${section2}.querySelectorAll('.snapshot-prose .section-symbol-go')].map(b=>b.textContent)`), ['start', 'pause']);
+    assert.equal(await js("!!document.querySelector('.diff-outline input, .diff-outline-progress')"), false, 'no ticks or progress in an export');
+    const marked = (section: number, path: string, line: number) =>
+      `[...document.querySelectorAll('[data-snapshot-section="${section}"] [data-snapshot-file="${path}"] [data-snapshot-hunk]')].some(h=>h.shadowRoot?.querySelector('[data-line="${line}"][data-here]'))`;
+    await js(`[...${section2}.querySelectorAll('.snapshot-prose .section-symbol-go')][1].click()`);
+    await wait(`${marked(2, 'src/worker.ts', 6)}&&location.hash.startsWith('#s=2&line=R6')`, 'a symbol opens the code at its change');
+
+    // Gaps over changes the section does not show say where they went (#563): the code no section shows, as text; a
+    // section, as a jump to its line.
+    assert.deepEqual(
+      await js(`[...${section2}.querySelectorAll('[data-snapshot-file="src/worker.ts"] [data-hidden-in]')].map(g=>[g.hasAttribute('data-trailing'),[...g.querySelectorAll('[data-hidden-target]')].map(t=>t.dataset.hiddenTarget+':'+t.textContent.replace(' ↗',''))])`),
+      [
+        [false, ['outside:1 line left out']],
+        [true, ['section:fn stop: section 3']],
+      ]
+    );
+    assert.equal(await js(`${section2}.querySelector('[data-hidden-target=outside]').tagName`), 'SPAN', 'code left out opens nothing');
+    await js(`${section2}.querySelector('button[data-hidden-target=section]').click()`);
+    await wait(`${marked(3, 'src/worker.ts', 9)}&&document.documentElement.dataset.readerSection==='3'`, 'the gap goes to section 3, at stop');
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-file="src/worker.ts"] [data-hidden-target]')].map(t=>t.textContent.replace(' ↗',''))`),
+      ['fn start, fn pause: section 2', '1 line left out']
+    );
+
+    // The migration's schema view, first in the section's diagram stack, as the tab's: its table, the table it
+    // references with the edge between them, and a row that opens its statement's line in the section's code.
+    await open(`${parityUrl}#s=2`);
+    const schema = `${section2}.querySelector('.explanation-diagrams-list > [data-kind=schema]')`;
+    await wait(`!!${schema}&&${schema}===${section2}.querySelector('.explanation-diagrams-list').firstElementChild`, 'the schema card leads the stack');
+    assert.deepEqual(await js(`[...${schema}.querySelectorAll('.schema-table')].map(t=>t.dataset.tableKey)`), ['public.queue_slot', 'public.worker']);
+    await wait(`!!${schema}.querySelector('.schema-edges path')`, 'the foreign key is drawn');
+    await js(`${schema}.querySelector('[data-col="worker_id"] button').click()`);
+    await wait(marked(2, 'db/migrations/0042_queue_slots.sql', 3), "a row opens its statement's line");
+    await capture('leftovers');
+    win.setSize(1440, 900);
+    await wait('innerWidth>=1400');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));

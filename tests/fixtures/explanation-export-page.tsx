@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import '../../src/globals.css';
 import { applyTheme } from '../../lib/theme';
 import { applyFixtureTheme } from './fixture-theme';
-import { QUEUE_DEFINITIONS, exportFixtureReview, exportFixtureSymbols } from './explanation-export';
+import { QUEUE_DEFINITIONS, exportFixtureReview, exportFixtureSymbols, exportParityDefinitions, exportParityFixtureReview, exportSchemaReport } from './explanation-export';
 import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
 import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
 import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
@@ -12,21 +12,26 @@ import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-sn
  * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
  * with the app's own renderers (Mermaid in both themes, Pierre's highlighting) and the fixture's symbol links, as the
  * Explanation tab's menu does, and
- * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog.
+ * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog;
+ * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
+ * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  */
 applyTheme('system');
 applyFixtureTheme();
 const params = new URLSearchParams(location.search);
-const review = exportFixtureReview();
+const parity = params.get('fixture') === 'parity';
+const review = parity ? exportParityFixtureReview() : exportFixtureReview();
 const build = (code: SnapshotCode) =>
   buildExplanationSnapshot(
     review,
     // The tab's symbol links for the fixture, and the queue file's definitions as tree-sitter reads them: this page has
-    // no file reads (lib/explanation-snapshot-render.ts reads through the app's cache).
+    // no file reads (lib/explanation-snapshot-render.ts reads through the app's cache), and no schema service.
     { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z'), symbols: exportFixtureSymbols() },
     {
       ...appSnapshotRenderers(),
-      definitions: (file) => Promise.resolve(file.path.endsWith('src/command-queue.ts') ? { after: QUEUE_DEFINITIONS } : undefined),
+      definitions: (file) =>
+        Promise.resolve(parity ? exportParityDefinitions(file.path) : file.path.endsWith('src/command-queue.ts') ? { after: QUEUE_DEFINITIONS } : undefined),
+      schema: () => (parity ? Promise.resolve(exportSchemaReport()) : Promise.reject(new Error('No schema service in this page.'))),
     }
   );
 const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };
