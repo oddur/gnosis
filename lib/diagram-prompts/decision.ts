@@ -29,9 +29,9 @@ What it shows:
 - An outcome is a rectangle with the code's real result: the status and its code, the error variant, or the returned value ("403 not_referee", "Err(QuotaExceeded)", "return renderLegacy()"). Only exit edges lead to an outcome. Two checks may share an outcome node when the code returns the same thing.
 - The success action is the one rounded node, S(call): what runs after every check passes ("saveScore and broadcast").
 - A lookup or match that can fail (find, match, get, lookup, a route or handler resolution) is a check with its miss outcome, never the success action. In the example, matches.find is a check with "404 match_not_found". In a router, "const handler = routes.match(...); if (!handler) return 404" is the diamond {routes.match found no handler?} with "yes" to "404 no_route" and "no" to the success action S("handler(req)").
-- Keep a call's arguments when they change the meaning: "experimentBucket(shopperId, 'checkout-v2')", not "experimentBucket()".
+- A condition is a short paraphrase that names the argument that changes its meaning: {bucket < v2Rollout % (checkout-v2)?}, not {experimentBucket()?}. Never put a full call with all its arguments in a diamond: every label line fits in ${MERMAID_LIMITS.labelLine} characters, and a whole label in ${MERMAID_LIMITS.label}.
 - An optional entry node before the first check, ([functionName]), with one plain arrow into it.
-- Optional notes, at most ${DECISION_LIMITS.notes}, only for a side effect that matters to the order: "no write on any exit above", "cache forgets the kept sector". Say exactly which path a note covers: every exit above it, only one outcome, or only the success action. A note is N1>text] joined to its check or outcome with a dotted line: N1>text] -.- C3.
+- Optional notes, at most ${DECISION_LIMITS.notes}, only for a side effect that matters to the order: "no write on any exit above", "cache forgets the kept sector". A note is one short sentence that fits in ${MERMAID_LIMITS.labelLine} characters, and says exactly which path it covers: every exit above it, only one outcome, or only the success action. A note is N1>text] joined to its check or outcome with a dotted line: N1>text] -.- C3.
 - A check the PR adds may carry :::added, a check it changes :::changed. No other classes.
 
 SIZE
