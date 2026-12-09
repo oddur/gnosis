@@ -13,7 +13,7 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 - **Lifetime.** Shells live in main. Switching tabs, closing the drawer and closing the window (while Gnosis runs in
   the tray) leave them running; opening again replays the last 512 KB of output. Nothing is kept across restarts.
   Quitting asks first when shells run, then stops them. When Local work stops listing a worktree (removed, or
-  prunable) while it has running shells, Gnosis asks before it closes them.
+  prunable), Gnosis closes its terminals and says so in a notification. A repository whose listing failed counts for nothing.
 - **Live Changes refresh** (Settings › Integrations › "Refresh Changes while the terminal runs", on by default): once a
   worktree's terminals have been quiet for 1.5 s, at most every 5 s, Gnosis runs the cheap state check (`git status`,
   HEAD and file stats). Only a real change re-reads Changes, through the same path as **Refresh**, which keeps the

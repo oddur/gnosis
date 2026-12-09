@@ -276,7 +276,7 @@ import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
 import { createTerminalService } from './terminal-service';
 import { runTerminalSmoke } from './terminal-smoke';
-import { quitStopsQuestion, removedWorktrees } from '../lib/terminal-sessions';
+import { quitStopsQuestion, removedWorktreeNotice, removedWorktrees } from '../lib/terminal-sessions';
 import { listedWorktree } from '../lib/local-work';
 import { terminalEnvironment, terminalShell } from '../lib/terminal-env';
 import { TERMINAL_APP_KINDS, TERMINAL_APP_NAMES, terminalAppCandidates, terminalAppLaunch, terminalAppPreference, type OpenTerminalAppResult, type TerminalApp, type TerminalAppKind } from '../lib/terminal-apps';
@@ -2753,7 +2753,7 @@ const localWork = createLocalWorkService({
   clones: () => localClones.status().map(({ repo, path, remote }) => ({ repo, path, remote })),
   onChange: (snapshot) => {
     for (const win of appWindows()) if (!win.isDestroyed()) win.webContents.send('local-work-changed', snapshot);
-    void closeRemovedWorktreeTerminals(snapshot);
+    closeRemovedWorktreeTerminals(snapshot);
   },
 });
 const localWorkReasons = new Set(['open', 'focus', 'poll', 'manual', 'clones']);
@@ -2800,45 +2800,17 @@ function accountShell() {
   }
 }
 /**
- * Removed worktrees whose question the reader cancelled: not asked again while they stay removed. A worktree listed
- * again leaves the set, so a later removal asks again.
+ * A worktree with terminals is gone from Local work (removed, or prunable; a repository whose listing failed counts
+ * for nothing): its terminals close, and a notification says so. Gnosis does not remove worktrees itself, so this is
+ * the moment the removal shows, and there is nothing left to keep them for: no shell outlives its worktree unseen.
  */
-const keptRemovedWorktrees = new Set<string>();
-let askingAboutRemovedWorktrees = false;
-/**
- * A worktree with terminals is gone from Local work (removed, or prunable): ask, then close its terminals. Gnosis does
- * not remove worktrees itself, so this is the moment the removal shows.
- */
-async function closeRemovedWorktreeTerminals(snapshot: import('../lib/local-work').LocalWorkSnapshot) {
-  if (askingAboutRemovedWorktrees) return;
+function closeRemovedWorktreeTerminals(snapshot: import('../lib/local-work').LocalWorkSnapshot) {
   const same = (a: string, b: string) => path.resolve(a) === path.resolve(b);
-  const gone = removedWorktrees(snapshot, terminals.sessions.places(), same);
-  for (const folder of keptRemovedWorktrees) if (!gone.includes(folder)) keptRemovedWorktrees.delete(folder);
-  const removed = gone.filter((folder) => !keptRemovedWorktrees.has(folder));
-  if (!removed.length) return;
-  askingAboutRemovedWorktrees = true;
-  try {
-    for (const folder of removed) {
-      const running = terminals.sessions.runningIn(folder);
-      if (!running) {
-        terminals.sessions.closeFolder(folder);
-        continue;
-      }
-      const options = {
-        type: 'question' as const,
-        buttons: ['Close Terminals', 'Cancel'],
-        defaultId: 0,
-        cancelId: 1,
-        message: `The worktree ${path.basename(folder)} was removed. Close its ${running === 1 ? 'terminal' : `${running} terminals`}?`,
-        detail: `${folder}\n\nClosing stops ${running === 1 ? 'its shell' : 'their shells'} and everything running in ${running === 1 ? 'it' : 'them'}.`,
-      };
-      const parent = BrowserWindow.getFocusedWindow() ?? appWindows().at(0);
-      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
-      if (response === 0) terminals.sessions.closeFolder(folder);
-      else keptRemovedWorktrees.add(folder);
-    }
-  } finally {
-    askingAboutRemovedWorktrees = false;
+  for (const folder of removedWorktrees(snapshot, terminals.sessions.places(), same)) {
+    const running = terminals.sessions.runningIn(folder);
+    terminals.sessions.closeFolder(folder);
+    if (running && Notification.isSupported())
+      new Notification({ title: 'Gnosis', body: removedWorktreeNotice(folder, running) }).show();
   }
 }
 

@@ -310,6 +310,12 @@ export function removedWorktrees(
     .map(({ folder }) => folder);
 }
 
+/** The notification after a removed worktree's running terminals were closed. */
+export function removedWorktreeNotice(folder: string, closed: number): string {
+  const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? folder;
+  return `Closed ${closed === 1 ? '1 terminal' : `${closed} terminals`}: worktree ${name} was removed`;
+}
+
 /**
  * The question quitting asks first, for what it would stop: reviews generating, and shells running in worktree
  * terminals. None when neither runs.

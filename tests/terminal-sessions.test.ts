@@ -7,6 +7,7 @@ import {
   TERMINAL_WRITE_LIMIT,
   createTerminalSessions,
   quitStopsQuestion,
+  removedWorktreeNotice,
   removedWorktrees,
   type TerminalHost,
   type TerminalSpawn,
@@ -268,6 +269,12 @@ void test('a worktree counts as removed only when its repository listed cleanly 
   assert.deepEqual(removedWorktrees(snapshot, places, same), ['/src/engine-wt/gone', '/src/engine-wt/deleted']);
   const failed = { ...snapshot, repos: [{ ...snapshot.repos[0], worktrees: [], error: 'git failed' }] };
   assert.deepEqual(removedWorktrees(failed, places, same), [], 'a listing that failed proves nothing');
+  // Their terminals close without a question, and a notification says so.
+  assert.equal(
+    removedWorktreeNotice('/src/engine-wt/feature-x', 2),
+    'Closed 2 terminals: worktree feature-x was removed'
+  );
+  assert.equal(removedWorktreeNotice('C:\\src\\gone\\', 1), 'Closed 1 terminal: worktree gone was removed');
 });
 
 void test('quitting asks about running terminals, alone or with generating reviews', () => {
