@@ -35,7 +35,8 @@ export function traceStructure(key: string, values: Partial<StructureTrace>) {
   if (!entry) {
     entry = {};
     traces.set(key, entry);
-    if (traces.size > ENTRIES) traces.delete(traces.keys().next().value!);
+    const oldest = traces.keys().next();
+    if (traces.size > ENTRIES && !oldest.done) traces.delete(oldest.value);
   }
   for (const [name, value] of Object.entries(values) as [keyof StructureTrace, never][])
     if (entry[name] === undefined && value !== undefined) entry[name] = value;

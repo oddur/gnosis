@@ -76,7 +76,7 @@ export function parseResetTime(message: string, now: number): number | undefined
   if (dated) {
     const month = MONTHS.indexOf(dated[1].toLowerCase());
     if (month < 0) return undefined;
-    const [hours, minutes] = clock((dated[4] as string | undefined) ?? '') ?? [0, 0];
+    const [hours, minutes] = clock(dated[4] ?? '') ?? [0, 0];
     const year = dated[3] ? Number(dated[3]) : base.getFullYear();
     let value = new Date(year, month, Number(dated[2]), hours, minutes).getTime();
     // "Jan 2" read in late December is next year.

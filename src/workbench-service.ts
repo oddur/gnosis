@@ -2184,7 +2184,8 @@ export function createWorkbenchService(deps: Deps) {
       return view();
     },
     async correct(override: GroupingOverride) {
-      if (refresh) await refresh;
+      // Wait for a running refresh; its failure is the refresh's to report.
+      if (refresh) await refresh.promise.catch(() => {});
       if (!['link', 'unlink'].includes(override.action)) throw new Error('Invalid grouping action.');
       parsePrUrl(override.parent);
       parsePrUrl(override.child);

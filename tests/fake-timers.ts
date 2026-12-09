@@ -29,7 +29,7 @@ export function useFakeTimers() {
     globalThis.clearTimeout = ((id: unknown) => {
       pending.delete(id);
       fakeClear(id as Parameters<typeof clearTimeout>[0]);
-    }) as typeof clearTimeout;
+    });
     restore = () => {
       globalThis.setTimeout = fakeSet;
       globalThis.clearTimeout = fakeClear;

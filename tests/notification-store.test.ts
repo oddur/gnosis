@@ -7,7 +7,7 @@ import { LOGIN, T0, member, mine, signals } from './notification-fixtures';
 const observe = (store: ReturnType<typeof createNotificationStore>, observations: Parameters<ReturnType<typeof createNotificationStore>['observe']>[1], extra: { finishBaseline?: boolean; count?: boolean } = {}) =>
   store.observe(LOGIN, observations, { login: LOGIN, ...extra }).map((event) => event.key);
 
-test('keys survive a reload, so a replayed snapshot after a restart fires nothing', () => {
+void test('keys survive a reload, so a replayed snapshot after a restart fires nothing', () => {
   const saved = new Map<string, string>();
   let clock = T0;
   const first = createNotificationStore(createMemoryStorage(saved), () => clock);
@@ -20,7 +20,7 @@ test('keys survive a reload, so a replayed snapshot after a restart fires nothin
   assert.deepEqual(observe(restarted, [{ member: asked }]), []);
 });
 
-test('the same event arriving by two paths is delivered once', () => {
+void test('the same event arriving by two paths is delivered once', () => {
   let clock = T0;
   const store = createNotificationStore(createMemoryStorage(), () => clock);
   const pr = mine(1);
@@ -37,7 +37,7 @@ test('the same event arriving by two paths is delivered once', () => {
   assert.equal(today['checks-failed']?.['suppressed:duplicate'], 1);
 });
 
-test('the first run only records a baseline', () => {
+void test('the first run only records a baseline', () => {
   const store = createNotificationStore(createMemoryStorage(), () => T0);
   assert.deepEqual(observe(store, [{ member: member(1, { requestedReviewers: [LOGIN] }) }]), []);
   assert.equal(store.initialized(LOGIN), false);
@@ -46,7 +46,7 @@ test('the first run only records a baseline', () => {
   assert.deepEqual(observe(store, [{ member: member(1, { requestedReviewers: [LOGIN] }) }]), []);
 });
 
-test('a suppressed event keeps its key, so unmuting does not deliver it later', () => {
+void test('a suppressed event keeps its key, so unmuting does not deliver it later', () => {
   const store = createNotificationStore(createMemoryStorage(), () => T0);
   observe(store, [{ member: member(1) }], { finishBaseline: true });
   const asked = member(1, { requestedReviewers: [LOGIN] });
@@ -54,7 +54,7 @@ test('a suppressed event keeps its key, so unmuting does not deliver it later', 
   assert.deepEqual(observe(store, [{ member: asked }]), []);
 });
 
-test('an unchanged queue saves nothing; rows unseen for 30 days are dropped', () => {
+void test('an unchanged queue saves nothing; rows unseen for 30 days are dropped', () => {
   const saved = new Map<string, string>();
   let clock = T0;
   const store = createNotificationStore(createMemoryStorage(saved), () => clock);
@@ -68,7 +68,7 @@ test('an unchanged queue saves nothing; rows unseen for 30 days are dropped', ()
   assert.equal(later.basis(LOGIN, member(1).url), undefined);
 });
 
-test('invalid saved data is rejected and replaced by a new silent baseline', () => {
+void test('invalid saved data is rejected and replaced by a new silent baseline', () => {
   for (const value of [{ initialized: 'yes', entries: {} }, { initialized: true, entries: { 'not a url': {} } }, { initialized: true, entries: { [member(1).url]: { basis: { headSha: 1 }, fired: {} } } }]) {
     const saved = new Map([[notificationStateName(LOGIN), JSON.stringify(value)]]);
     const store = createNotificationStore(createMemoryStorage(saved), () => T0);
@@ -77,7 +77,7 @@ test('invalid saved data is rejected and replaced by a new silent baseline', () 
   }
 });
 
-test('counters hold no names and keep 30 days', () => {
+void test('counters hold no names and keep 30 days', () => {
   let clock = T0;
   const store = createNotificationStore(createMemoryStorage(), () => clock);
   for (let day = 0; day < 35; day++) {
@@ -89,7 +89,7 @@ test('counters hold no names and keep 30 days', () => {
   assert.doesNotMatch(JSON.stringify(counters), /github|o\/r/);
 });
 
-test('a mention or reply read from a discussion is claimed once, only for a PR with a basis, after the baseline', () => {
+void test('a mention or reply read from a discussion is claimed once, only for a PR with a basis, after the baseline', () => {
   const saved = new Map<string, string>();
   const store = createNotificationStore(createMemoryStorage(saved), () => T0);
   const event = { type: 'mention' as const, key: 'comment|https://github.com/o/r/pull/1|C_1', title: 'PR 1', url: 'https://github.com/o/r/pull/1', at: T0 };

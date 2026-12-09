@@ -58,7 +58,7 @@ void test('a full preferences save keeps the chat fields a chat save wrote', () 
     chatModels: { topic: { provider: 'claude', model: 'claude-haiku-5-5' } },
     chatContextTokens: 128_000,
   });
-  assert.deepEqual(keepChatPreferences({ theme: 'light', chatContextTokens: 32_000 } as Partial<Preferences>, {}), {
+  assert.deepEqual(keepChatPreferences({ theme: 'light', chatContextTokens: 32_000 }, {}), {
     theme: 'light',
   });
 });

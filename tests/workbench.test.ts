@@ -85,7 +85,7 @@ function reviewFor(members: ReviewMember[]): ReviewGuide {
     ],
   };
 }
-test('a stack becomes one ordered subject while standalone PRs retain full identity', () => {
+void test('a stack becomes one ordered subject while standalone PRs retain full identity', () => {
   const result = groupSubjects([member(3, 'branch-2'), member(1), member(4), member(2, 'branch-1')]);
   assert.equal(result.length, 2);
   const stack = result.find((s) => s.kind === 'stack')!;
@@ -95,11 +95,11 @@ test('a stack becomes one ordered subject while standalone PRs retain full ident
   );
   assert.equal(result.find((s) => s.kind === 'pr')!.id, member(4).url);
 });
-test('same branch name across forks is not dependency evidence', () => {
+void test('same branch name across forks is not dependency evidence', () => {
   const child = { ...member(2, 'branch-1'), baseRepo: 'upstream/repo' };
   assert.equal(groupSubjects([member(1), child]).length, 2);
 });
-test('ambiguous parents and cycles are not silently ordered', () => {
+void test('ambiguous parents and cycles are not silently ordered', () => {
   const candidates = groupSubjects([member(1, 'main', 'shared'), member(2, 'main', 'shared'), member(3, 'shared')]);
   assert.equal(candidates.length, 3);
   assert.match(candidates.find((s) => s.id === member(3).url)!.warnings[0], /Multiple/);
@@ -107,7 +107,7 @@ test('ambiguous parents and cycles are not silently ordered', () => {
   assert.equal(cycle.length, 2);
   assert.ok(cycle.every((s) => s.warnings.length));
 });
-test('user correction and merged-parent lineage survive discovery', () => {
+void test('user correction and merged-parent lineage survive discovery', () => {
   const a = member(1),
     b = member(2, 'branch-1');
   const old = groupSubjects([a, b]);
@@ -118,7 +118,7 @@ test('user correction and merged-parent lineage survive discovery', () => {
   const separated = groupSubjects([a, b], [{ parent: a.url, child: b.url, action: 'unlink' }], old);
   assert.equal(separated.length, 2);
 });
-test('base-only changes and descriptions invalidate the snapshot', () => {
+void test('base-only changes and descriptions invalidate the snapshot', () => {
   const r = reviewFor([member(1)]);
   const subject = r.snapshot!.subject;
   assert.notEqual(
@@ -138,7 +138,7 @@ test('base-only changes and descriptions invalidate the snapshot', () => {
     'updated'
   );
 });
-test('progress preserves unchanged own hunks but invalidates changed ancestors', () => {
+void test('progress preserves unchanged own hunks but invalidates changed ancestors', () => {
   const r = reviewFor([member(1), member(2, 'branch-1')]);
   const key = coverageKey(r, r.slides[0]);
   const unchanged = structuredClone(r);
@@ -152,7 +152,7 @@ test('progress preserves unchanged own hunks but invalidates changed ancestors',
   changed.slides[0].diffHunks[0].content += '+changed';
   assert.notEqual(coverageKey(changed, changed.slides[0]), key);
 });
-test('repeated filenames retain distinct PR identities and real comment paths', () => {
+void test('repeated filenames retain distinct PR identities and real comment paths', () => {
   const a = member(1),
     b = member(2, 'branch-1');
   const r = reviewFor([a, b]);
@@ -166,7 +166,7 @@ test('repeated filenames retain distinct PR identities and real comment paths', 
   assert.equal(sourceForPath(r, prefix + 'queue.ts').path, 'queue.ts');
   assert.notEqual(memberPrefix(member(1, 'main', 'head', 'other/repo')), memberPrefix(a));
 });
-test('stack snapshots survive archive export and import', () => {
+void test('stack snapshots survive archive export and import', () => {
   const review = reviewFor([member(1), member(2, 'branch-1')]);
   const archive = buildArchive({
     review,
@@ -183,14 +183,14 @@ test('stack snapshots survive archive export and import', () => {
   assert.deepEqual(parseArchive(archive).review.snapshot, review.snapshot);
 });
 
-test('adding downstream work preserves completed ancestor coverage', () => {
+void test('adding downstream work preserves completed ancestor coverage', () => {
   const r = reviewFor([member(1), member(2, 'branch-1')]);
   const key = coverageKey(r, r.slides[0]);
   r.snapshot = snapshot(groupSubjects([...r.snapshot!.subject.members, member(3, 'branch-2')])[0]);
   assert.equal(coverageKey(r, r.slides[0]), key);
 });
 
-test('bulk check prompts keep the real member source and revision', () => {
+void test('bulk check prompts keep the real member source and revision', () => {
   const r = reviewFor([member(1), member(2, 'branch-1')]);
   r.slides[0].reviewChecks = [
     { text: 'Check cancellation', filePath: memberPrefix(member(2)) + 'queue.ts', startLine: 1 },
@@ -201,7 +201,7 @@ test('bulk check prompts keep the real member source and revision', () => {
   assert.doesNotMatch(prompt, /PR-owner/);
 });
 
-test('local stack names survive membership updates without changing explanation identity', () => {
+void test('local stack names survive membership updates without changing explanation identity', () => {
   const original = groupSubjects([member(1), member(2, 'branch-1')])[0];
   const named = { ...original, name: 'Queue redesign', title: 'Queue redesign' };
   assert.equal(fingerprint(named), fingerprint(original));
@@ -214,7 +214,7 @@ test('local stack names survive membership updates without changing explanation 
   assert.equal(remaining[0].name, 'Queue redesign');
 });
 
-test('splitting a named stack does not copy its identity or name into two stacks', () => {
+void test('splitting a named stack does not copy its identity or name into two stacks', () => {
   const original = groupSubjects([member(1), member(2, 'branch-1'), member(3, 'branch-2'), member(4, 'branch-3')])[0];
   const named = { ...original, name: 'Queue redesign', title: 'Queue redesign' };
   const split = groupSubjects(original.members, [{ parent: member(2).url, child: member(3).url, action: 'unlink' }], [named]);

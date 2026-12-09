@@ -137,7 +137,7 @@ void test('failures remain retryable and image previews obey the shared GitHub c
     fetch: (() => {
       calls++;
       return Promise.resolve(new Response('rate limited', { status: 429, headers: { 'retry-after': '60' } }));
-    }) as typeof fetch,
+    }),
   });
   const load = createReviewImageService({ loadReview: () => saved, client: () => pool.client('a') });
   assert.equal((await load('r', 'art/new.svg')).after.status, 'error');

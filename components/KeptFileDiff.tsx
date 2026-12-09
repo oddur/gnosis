@@ -26,6 +26,8 @@ export function KeptFileDiff<A>({
   renderAnnotation: (annotation: DiffLineAnnotation<A>) => ReactNode;
   style: CSSProperties;
 }) {
+  // The hook returns plain callbacks; its types declare them as methods.
+  /* oxlint-disable typescript/unbound-method */
   const {
     ref,
     getHoveredLine,
@@ -45,6 +47,7 @@ export function KeptFileDiff<A>({
     disableWorkerPool: false,
     edit: false,
   });
+  /* oxlint-enable typescript/unbound-method */
   const keep = useCallback(
     (element: HTMLElement | null) => {
       if (!element) return;

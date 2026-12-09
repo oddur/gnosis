@@ -73,19 +73,19 @@ void test('a mention anywhere is a mention; the notification quotes it and lands
   const inline = thread([comment('maya', 'Looks off'), comment('lena', '@oddur The retry loop never backs off')]);
   const event = commentEvent(input({ threads: [inline], feedback: feedback() }, { pr: { url: URL, title: 'Fix retry backoff', repo: 'acme/app', number: 7, author: 'maya' } }));
   assert.equal(event?.type, 'mention');
-  assert.equal(event?.actor, 'lena');
-  assert.equal(event?.quote, '@oddur The retry loop never backs off');
-  assert.deepEqual(event?.target, { kind: 'pr', pr: { host: 'github.com', owner: 'acme', repo: 'app', number: 7 }, tab: 'feedback', threadId: inline.id });
-  assert.deepEqual(event?.reply, { kind: 'thread', prUrl: URL, threadId: inline.id, to: 'lena' });
-  assert.equal(event?.key, `comment|${URL}|${inline.comments[1].id}`);
+  assert.equal(event.actor, 'lena');
+  assert.equal(event.quote, '@oddur The retry loop never backs off');
+  assert.deepEqual(event.target, { kind: 'pr', pr: { host: 'github.com', owner: 'acme', repo: 'app', number: 7 }, tab: 'feedback', threadId: inline.id });
+  assert.deepEqual(event.reply, { kind: 'thread', prUrl: URL, threadId: inline.id, to: 'lena' });
+  assert.equal(event.key, `comment|${URL}|${inline.comments[1].id}`);
 });
 
 void test('a reply: a new comment in a review thread you started or wrote in', () => {
   const mine = thread([comment('maya', 'Why a loop?', T0 - 5000), comment(ME, 'To retry', T0 - 4000), comment('maya', 'It never backs off')]);
   const event = commentEvent(input({ threads: [mine], feedback: feedback() }, { pr: { url: URL, title: 'T', repo: 'acme/app', number: 7, author: 'lena' } }));
   assert.equal(event?.type, 'reply');
-  assert.equal(event?.actor, 'maya');
-  assert.equal(event?.quote, 'It never backs off');
+  assert.equal(event.actor, 'maya');
+  assert.equal(event.quote, 'It never backs off');
 });
 
 void test('on someone else\'s PR, threads you are not in and top-level comments without a mention are not about you', () => {
@@ -101,10 +101,10 @@ void test('on your own PR, any new comment from someone else is a reply, inline 
   const top = comment('lena', 'The **retry loop** never backs off. See [docs](https://example.com).');
   const event = commentEvent(input({ threads: [], feedback: feedback([top]) }, { pr: own }));
   assert.equal(event?.type, 'reply');
-  assert.equal(event?.mine, true, 'part 1 counts replies on your own PRs as "on me"');
-  assert.equal(event?.quote, 'The retry loop never backs off. See docs.');
-  assert.deepEqual(event?.reply, { kind: 'feedback', prUrl: URL, sourceId: top.id, to: 'lena' });
-  assert.equal(event?.target?.kind === 'pr' && event.target.threadId, top.id);
+  assert.equal(event.mine, true, 'part 1 counts replies on your own PRs as "on me"');
+  assert.equal(event.quote, 'The retry loop never backs off. See docs.');
+  assert.deepEqual(event.reply, { kind: 'feedback', prUrl: URL, sourceId: top.id, to: 'lena' });
+  assert.equal(event.target?.kind === 'pr' && event.target.threadId, top.id);
   const inline = thread([comment('maya', 'Rename this')]);
   assert.equal(commentEvent(input({ threads: [inline], feedback: feedback() }, { pr: own }))?.reply?.kind, 'thread');
 });
@@ -128,7 +128,7 @@ void test('own comments, bots, hidden, pending and old comments never notify', (
   // Part 1's allow list can let a bot through.
   const allowed = commentEvent(input(discussion, { pr: own, allowBot: (login) => login === 'coderabbitai[bot]' }));
   assert.equal(allowed?.actor, 'coderabbitai[bot]');
-  assert.equal(allowed?.actorIsBot, true);
+  assert.equal(allowed.actorIsBot, true);
 });
 
 void test('the newest mention wins over a newer reply; otherwise the newest reply', () => {

@@ -88,7 +88,7 @@ void app.whenReady().then(async () => {
     await js("window.stackMembers[1].baseBranch='main';window.publishStatus()");
     await wait(`${plan}?.querySelector('button')?.textContent==='Resolve conflicts in #121'`);
     assert.equal(await js<string>(`${plan}.querySelector('p').textContent`), '#121 has merge conflicts.');
-    await win.webContents.debugger.attach('1.3');
+    win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 640, height: 700, deviceScaleFactor: 1, mobile: false });
     await wait('innerWidth===640');
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'), 'No horizontal scroll at 640 px');

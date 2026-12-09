@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Octokit } from '@octokit/rest';
-import { groupSubjects, snapshot, type ReviewMember } from '../lib/workbench';
+import { groupSubjects, snapshot, type ReviewMember, type ReviewSubject } from '../lib/workbench';
 import type { ReviewHistoryEntry } from '../lib/types';
 import type { QueueSignals } from '../lib/queue-signals';
 import { createMutedPrStore, type MutedPrStore } from '../src/muted-pr-store';
@@ -119,7 +119,7 @@ async function settle(service: ReturnType<typeof createWorkbenchService>, status
     return q.items[0]?.briefing?.status === status && q;
   }, `the briefing to reach ${status}`, () => last);
 }
-test('briefings are cached, bounded, and survive a restart', async () => {
+void test('briefings are cached, bounded, and survive a restart', async () => {
   let calls = 0;
   const s = setup(async () => {
     calls++;
@@ -148,7 +148,7 @@ test('briefings are cached, bounded, and survive a restart', async () => {
     s.cleanup();
   }
 });
-test('foreground work and disabled automation prevent model calls', async () => {
+void test('foreground work and disabled automation prevent model calls', async () => {
   let calls = 0;
   const s = setup(async () => {
     calls++;
@@ -169,7 +169,7 @@ test('foreground work and disabled automation prevent model calls', async () => 
     s.cleanup();
   }
 });
-test('provider failures leave the queue usable and consume the bounded attempt', async () => {
+void test('provider failures leave the queue usable and consume the bounded attempt', async () => {
   const s = setup(async () => {
     throw new Error('Provider unavailable');
   });
@@ -183,7 +183,7 @@ test('provider failures leave the queue usable and consume the bounded attempt',
     s.cleanup();
   }
 });
-test('interrupted saved jobs become retryable after restart', async () => {
+void test('interrupted saved jobs become retryable after restart', async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   try {
     await s.service.queue();
@@ -196,13 +196,13 @@ test('interrupted saved jobs become retryable after restart', async () => {
     const restarted = createWorkbenchService(s.deps);
     const q = await restarted.queue();
     assert.equal(q.items[0].briefing?.status, 'failed');
-    assert.match(q.items[0].briefing?.error ?? '', /interrupted/);
+    assert.match(q.items[0].briefing.error ?? '', /interrupted/);
   } finally {
     s.cleanup();
   }
 });
 
-test('a push during generation never caches mixed revisions', async () => {
+void test('a push during generation never caches mixed revisions', async () => {
   const s = setup(async () => {
     s.pr.head.sha = 'pushed-during-generation';
     return '{"summary":"Old context"}';
@@ -215,7 +215,7 @@ test('a push during generation never caches mixed revisions', async () => {
     s.cleanup();
   }
 });
-test('foreground preemption resumes within the daily attempt budget', async () => {
+void test('foreground preemption resumes within the daily attempt budget', async () => {
   let calls = 0;
   const s = setup(async () => {
     calls++;
@@ -236,7 +236,7 @@ test('foreground preemption resumes within the daily attempt budget', async () =
     s.cleanup();
   }
 });
-test('new children invalidate standalone reviews, but explicit single scope stays isolated', async () => {
+void test('new children invalidate standalone reviews, but explicit single scope stays isolated', async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   try {
     const old = (await s.service.queue()).items[0].subject;
@@ -279,7 +279,7 @@ test('new children invalidate standalone reviews, but explicit single scope stay
     s.cleanup();
   }
 });
-test('removing a watched repository removes its unrelated subjects', async () => {
+void test('removing a watched repository removes its unrelated subjects', async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   try {
     Object.assign(s.deps.client().search, { issuesAndPullRequests: async () => ({ data: { items: [] } }) });
@@ -292,7 +292,7 @@ test('removing a watched repository removes its unrelated subjects', async () =>
   }
 });
 
-test('cached queue remains usable while GitHub refresh is pending', { timeout: 1000 }, async () => {
+void test('cached queue remains usable while GitHub refresh is pending', { timeout: 1000 }, async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   let release = () => {};
   try {
@@ -322,7 +322,7 @@ test('cached queue remains usable while GitHub refresh is pending', { timeout: 1
   }
 });
 
-test('clearing the briefing override routes generation to the selected Codex model', async () => {
+void test('clearing the briefing override routes generation to the selected Codex model', async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   const calls: { provider: string; model: string; effort: string }[] = [];
   s.prefs.provider = 'codex';
@@ -353,7 +353,7 @@ test('clearing the briefing override routes generation to the selected Codex mod
   }
 });
 
-test('queued briefings can be cancelled without a model call and retried from activity', async () => {
+void test('queued briefings can be cancelled without a model call and retried from activity', async () => {
   let calls = 0;
   const s = setup(async () => {
     calls++;
@@ -377,7 +377,7 @@ test('queued briefings can be cancelled without a model call and retried from ac
     s.cleanup();
   }
 });
-test('running briefing cancellation is not reported as a provider failure', async () => {
+void test('running briefing cancellation is not reported as a provider failure', async () => {
   const s = setup(async () => {
     s.service.cancel(s.pr.html_url);
     return '{"summary":"Cancelled result"}';
@@ -391,7 +391,7 @@ test('running briefing cancellation is not reported as a provider failure', asyn
   }
 });
 
-test('Dependabot PRs are ignored by default in personal and watched queues without spending briefing attempts', async () => {
+void test('Dependabot PRs are ignored by default in personal and watched queues without spending briefing attempts', async () => {
   let calls = 0;
   const s = setup(async () => {
     calls++;
@@ -417,7 +417,7 @@ test('Dependabot PRs are ignored by default in personal and watched queues witho
     s.cleanup();
   }
 });
-test('human dependency updates remain visible and keep required Dependabot parents', async () => {
+void test('human dependency updates remain visible and keep required Dependabot parents', async () => {
   const s = setup(async () => '{"summary":"Ready"}', false);
   try {
     s.pr.title = 'Bump dependencies using dependabot configuration';
@@ -1422,9 +1422,9 @@ void test('PR label colors and descriptions persist alongside filter-compatible 
     const member = q.items[0].subject.members[0];
     assert.deepEqual(member.labels, ['bug', 'unsafe-color', 'legacy']);
     assert.equal(member.labelDetails?.[0].color, 'd73a4a');
-    assert.equal(member.labelDetails?.[0].description, 'Something is not working');
-    assert.equal(member.labelDetails?.[1].color, undefined);
-    assert.equal(member.labelDetails?.[2].color, undefined);
+    assert.equal(member.labelDetails[0].description, 'Something is not working');
+    assert.equal(member.labelDetails[1].color, undefined);
+    assert.equal(member.labelDetails[2].color, undefined);
     const restarted = createWorkbenchService(s.deps);
     assert.equal((await restarted.queue()).items[0].subject.members[0].labelDetails?.[0].color, 'd73a4a');
     assert.equal(reads, 1);
@@ -1703,7 +1703,7 @@ void test('upgrading an existing queue retains verified details instead of rehyd
   } finally { s.cleanup(); }
 });
 
-test('normal discovery detects new reviews on read PRs hidden by the unread filter without refetching unchanged activity', async () => {
+void test('normal discovery detects new reviews on read PRs hidden by the unread filter without refetching unchanged activity', async () => {
   const s = setup(() => Promise.resolve('unused'), false);
   let calls = 0;
   let now = Date.parse('2026-10-26T12:00:00Z');
@@ -1734,12 +1734,12 @@ test('normal discovery detects new reviews on read PRs hidden by the unread filt
   } finally { s.cleanup(); }
 });
 
-test('activity polling reads preferences once per projection and builds the queue once', async () => {
+void test('activity polling reads preferences once per projection and builds the queue once', async () => {
   const s = setup(async () => { throw new Error('Daily limit must prevent generation'); }, false);
   try {
     await s.service.queue();
     const file = path.join(s.deps.directory(), 'workbench.json');
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { subjects: ReviewSubject[] };
     const subject = saved.subjects[0];
     saved.subjects = Array.from({ length: 100 }, (_, i) => ({ ...subject, id: `subject-${i}`,
       members: subject.members.map((m: ReviewMember) => ({ ...m, url: `https://github.com/owner/repo/pull/${i + 1}`, number: i + 1 })) }));
@@ -1757,7 +1757,7 @@ test('activity polling reads preferences once per projection and builds the queu
   } finally { s.cleanup(); }
 });
 
-test('unchanged PR metadata does not rewrite the queue file', async (t) => {
+void test('unchanged PR metadata does not rewrite the queue file', async (t) => {
   const s = setup(async () => '', false);
   try {
     const queue = await s.service.queue();
@@ -1772,7 +1772,7 @@ test('unchanged PR metadata does not rewrite the queue file', async (t) => {
   } finally { t.mock.restoreAll(); s.cleanup(); }
 });
 
-test('the real queue and unread store recover from SQLite without consulting legacy files', async () => {
+void test('the real queue and unread store recover from SQLite without consulting legacy files', async () => {
   const { createAppDataStore } = await import('../src/app-data-store');
   const s = setup(async () => '', false);
   let storage = createAppDataStore();
@@ -1800,9 +1800,9 @@ void test('PR badge previews read saved metadata and briefings without discovery
     const restarted=createWorkbenchService({...s.deps,client:()=>{throw Error('Preview must not contact GitHub');},provider:()=>{throw Error('Preview must not generate text');}});
     const preview=restarted.prPreview(s.pr.html_url);
     assert.equal(preview?.member.title,'Bounded queue');
-    assert.equal(preview?.briefing?.summary,'Bound queue growth.');
-    assert.equal(preview?.stack,undefined);
-    assert.equal(preview && 'description' in preview.member,false);
+    assert.equal(preview.briefing?.summary,'Bound queue growth.');
+    assert.equal(preview.stack,undefined);
+    assert.equal('description' in preview.member,false);
     assert.equal(restarted.prPreview('https://github.com/owner/repo/pull/999'),null);
     assert.equal(generated,1);
     const signedOut=createWorkbenchService({...s.deps,auth:()=>({token:null,login:null})});
@@ -1820,13 +1820,13 @@ void test('PR badge previews do not enqueue missing briefings', async()=>{
   }finally{s.cleanup();}
 });
 
-test('stack names persist locally, preserve explanations, reset, and stay account scoped', async () => {
+void test('stack names persist locally, preserve explanations, reset, and stay account scoped', async () => {
   const s = setup(async () => '{}', false);
   try {
     const queue = await s.service.queue(true);
     const original = queue.items[0].subject;
     const file = path.join(s.deps.directory(), 'workbench.json');
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { subjects: ReviewSubject[] };
     saved.subjects[0] = { ...original, id: 'stack:' + original.id, kind: 'stack' };
     fs.writeFileSync(file, JSON.stringify(saved));
     const service = createWorkbenchService(s.deps);
@@ -1845,12 +1845,12 @@ test('stack names persist locally, preserve explanations, reset, and stay accoun
   } finally { s.cleanup(); }
 });
 
-test('absent stacks leave the active queue but retain local identity across discovery and restart', async () => {
+void test('absent stacks leave the active queue but retain local identity across discovery and restart', async () => {
   const s = setup(async () => '{}', false);
   try {
     await s.service.queue(true);
     const file = path.join(s.deps.directory(), 'workbench.json');
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { subjects: ReviewSubject[] };
     const subject = saved.subjects[0];
     subject.id = 'stack:' + subject.id;
     subject.kind = 'stack';
@@ -1869,7 +1869,7 @@ test('absent stacks leave the active queue but retain local identity across disc
   } finally { s.cleanup(); }
 });
 
-test('briefings reuse legacy low cache keys, but changing effort generates a distinct result', async () => {
+void test('briefings reuse legacy low cache keys, but changing effort generates a distinct result', async () => {
   let calls = 0;
   const s = setup(async () => { calls++; return '{"summary":"Ready"}'; });
   s.prefs.briefingDailyLimit = 3;
@@ -1890,7 +1890,7 @@ test('briefings reuse legacy low cache keys, but changing effort generates a dis
   } finally { s.cleanup(); }
 });
 
-test('repository automation overrides global defaults and its own limit persists across restart', async () => {
+void test('repository automation overrides global defaults and its own limit persists across restart', async () => {
   let calls = 0;
   const s = setup(async () => { calls++; return '{"summary":"Repository briefing"}'; }, false);
   s.prefs.briefingDailyLimit = 10;
@@ -1898,7 +1898,7 @@ test('repository automation overrides global defaults and its own limit persists
   try {
     await settle(s.service, 'ready');
     const budget = s.service.cached().briefingBudget;
-    assert.equal(budget?.used, 1); assert.equal(budget?.repositories['owner/repo'].used, 1);
+    assert.equal(budget?.used, 1); assert.equal(budget.repositories['owner/repo'].used, 1);
     const restarted = createWorkbenchService(s.deps);
     assert.equal(restarted.cached().briefingBudget?.repositories['owner/repo'].remaining, 0);
     s.pr.head.sha = 'next-revision';
@@ -1914,7 +1914,7 @@ test('repository automation overrides global defaults and its own limit persists
   } finally { s.cleanup(); }
 });
 
-test('repository inactivity and bot overrides apply to personally discovered PRs', async () => {
+void test('repository inactivity and bot overrides apply to personally discovered PRs', async () => {
   const s = setup(async () => '{"summary":"unused"}', false);
   s.pr.updated_at = '2025-01-01'; s.pr.user.login = 'dependabot[bot]';
   s.prefs.ignoreDependabotPrs = true; s.prefs.prInactivityDays = 30;
@@ -1932,7 +1932,7 @@ test('repository inactivity and bot overrides apply to personally discovered PRs
   } finally { s.cleanup(); }
 });
 
-test('changing repository settings lets an in-flight briefing finish without spending another attempt', async (t) => {
+void test('changing repository settings lets an in-flight briefing finish without spending another attempt', async (t) => {
   // The running briefing checks every 500 ms whether it should stop. Its interval is fake, so the test runs that check.
   t.mock.timers.enable({ apis: ['setInterval'] });
   let finish: ((value: string) => void) | undefined;
@@ -1949,12 +1949,12 @@ test('changing repository settings lets an in-flight briefing finish without spe
     await s.service.whenBriefingsIdle();
     const result = await s.service.queue();
     assert.equal(result.items[0].briefing?.status, 'ready', JSON.stringify(result.items[0].briefing));
-    assert.equal(result.items[0].briefing?.summary, 'Finished existing work');
+    assert.equal(result.items[0].briefing.summary, 'Finished existing work');
     assert.equal(result.briefingBudget?.used, 1);
   } finally { s.cleanup(); }
 });
 
-test('automatic allowances reset at local midnight independently of manual work', async () => {
+void test('automatic allowances reset at local midnight independently of manual work', async () => {
   const s = setup(async () => '{"summary":"Daily briefing"}');
   let now = new Date(2026, 9, 31, 23, 59).getTime();
   s.pr.updated_at = new Date(now).toISOString();
@@ -1968,7 +1968,7 @@ test('automatic allowances reset at local midnight independently of manual work'
   } finally { s.cleanup(); }
 });
 
-test('a cross-repository stack spends one overall attempt and one in each repository', async () => {
+void test('a cross-repository stack spends one overall attempt and one in each repository', async () => {
   const s = setup(async () => '{"summary":"One stack briefing"}', false);
   const child = { ...s.pr, title: 'Second repository', number: 2, html_url: 'https://github.com/owner/second/pull/2',
     head: { ref: 'child', sha: 'child-sha', repo: { full_name: 'owner/second', archived: false } },
@@ -1989,12 +1989,12 @@ test('a cross-repository stack spends one overall attempt and one in each reposi
     s.prefs.repositorySettings['owner/second'] = { autoBriefings: true, briefingDailyLimit: 2 };
     const result = await settle(s.service, 'ready');
     assert.equal(result.briefingBudget?.used, 1);
-    assert.equal(result.briefingBudget?.repositories['owner/repo'].used, 1);
-    assert.equal(result.briefingBudget?.repositories['owner/second'].used, 1);
+    assert.equal(result.briefingBudget.repositories['owner/repo'].used, 1);
+    assert.equal(result.briefingBudget.repositories['owner/second'].used, 1);
   } finally { s.cleanup(); }
 });
 
-test('response filter, saved counts, and automatic briefings share cached feedback evidence', async () => {
+void test('response filter, saved counts, and automatic briefings share cached feedback evidence', async () => {
   const s = setup(async () => '{"summary":"No automatic job should start."}', false);
   s.pr.user.login = 'reviewer';
   let discussion: import('../lib/review-threads').GitHubReviewThreads | undefined;
@@ -2455,7 +2455,7 @@ void test('slow evidence reads defer a briefing without charging it, and a slow 
     calls++;
     // A CLI killed by the abort reports cancellation; the abort reason must win.
     return new Promise<string>((_resolve, reject) => options?.signal?.addEventListener('abort', () => reject(new Error('GNOSIS_CANCELLED'))));
-  }) as () => Promise<string>);
+  }));
   let hang = true;
   const listFiles = s.deps.client().pulls.listFiles;
   Object.assign(s.deps.client().pulls, {

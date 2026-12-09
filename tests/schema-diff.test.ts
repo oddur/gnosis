@@ -474,6 +474,7 @@ void test('a changed rollback migration is one quiet line, never replayed', asyn
 void test('replay never changes the operations it reads: a second request replays the same', () => {
   const dialect = createPostgresDialect(parser);
   const read = new Map<string, MigrationOps>();
+  // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
   const cached = { read: (p: string, text: string) => read.get(text) ?? (read.set(text, dialect.read(p, text)), read.get(text) as MigrationOps) };
   const input = {
     prior: [{ path: 'm/1.sql', text: 'CREATE TABLE p (id int PRIMARY KEY) PARTITION BY RANGE (id);\nCREATE TABLE c PARTITION OF p FOR VALUES FROM (1) TO (2);\nCREATE TABLE r (id int PRIMARY KEY, p_id int REFERENCES p (id));' }],

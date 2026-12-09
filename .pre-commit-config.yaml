@@ -1,9 +1,9 @@
 repos:
   - repo: local
     hooks:
-      - id: eslint
-        name: ESLint
-        entry: npx eslint --fix
+      - id: oxlint
+        name: oxlint
+        entry: npx oxlint --fix
         language: system
         types: [file]
         files: \.(ts|tsx|js|jsx|mjs)$

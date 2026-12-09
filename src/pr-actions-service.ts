@@ -235,7 +235,7 @@ export function createPrActionsService(now = Date.now) {
       try {
         target = prActionTarget(url);
       } catch (error) {
-        reads.set(url, Promise.reject(error as Error));
+        reads.set(url, Promise.reject(error instanceof Error ? error : new Error(String(error))));
         continue;
       }
       const saved = a.cache.get(url),
@@ -297,7 +297,7 @@ export function createPrActionsService(now = Date.now) {
               const failed = answer.error('repository', `p${j}`);
               if (failed) throw failed;
               const state = normalize(
-                { ...repository, pullRequest: (repository[`p${j}`] as GraphPr | null | undefined) ?? null } as GraphRepo,
+                { ...repository, pullRequest: (repository[`p${j}`] as GraphPr | null | undefined) ?? null },
                 now(),
                 login
               );

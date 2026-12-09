@@ -20,7 +20,7 @@ const queue = (account = 'alice') => ({
   day: '',
   used: 0,
 });
-test('legacy queue migrates once; incremental rows survive restart and cache clearing preserves user data', async () => {
+void test('legacy queue migrates once; incremental rows survive restart and cache clearing preserves user data', async () => {
   const dir = fixture();
   let store = createAppDataStore();
   try {
@@ -62,7 +62,7 @@ test('legacy queue migrates once; incremental rows survive restart and cache cle
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-test('failed legacy migration rolls back and leaves original data untouched', async () => {
+void test('failed legacy migration rolls back and leaves original data untouched', async () => {
   const dir = fixture(),
     store = createAppDataStore();
   try {
@@ -78,7 +78,7 @@ test('failed legacy migration rolls back and leaves original data untouched', as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-test('writes do not use synchronous filesystem operations on the host thread', async (t) => {
+void test('writes do not use synchronous filesystem operations on the host thread', async (t) => {
   const dir = fixture(),
     store = createAppDataStore();
   try {
@@ -95,7 +95,7 @@ test('writes do not use synchronous filesystem operations on the host thread', a
   }
 });
 
-test('browser drafts and file progress import once and survive edits, deletion, clearing and restart', async () => {
+void test('browser drafts and file progress import once and survive edits, deletion, clearing and restart', async () => {
   const dir = fixture();
   let store = createAppDataStore();
   const key = 'gnosis-changes-drafts:alice:https://github.com/o/r/pull/1';
@@ -132,7 +132,7 @@ test('browser drafts and file progress import once and survive edits, deletion, 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-test('a malformed browser import rolls back as a unit and can be retried', async () => {
+void test('a malformed browser import rolls back as a unit and can be retried', async () => {
   const dir = fixture(),
     store = createAppDataStore();
   try {
@@ -146,7 +146,7 @@ test('a malformed browser import rolls back as a unit and can be retried', async
   }
 });
 
-test('a failed queue transaction retains the latest snapshot and can be retried', async () => {
+void test('a failed queue transaction retains the latest snapshot and can be retried', async () => {
   const dir = fixture();
   let store = createAppDataStore();
   try {
@@ -443,6 +443,7 @@ void test('a write while a failed close is shutting the worker down never hangs,
   const error = console.error;
   console.error = () => {};
   // Runs right after the store sends `close` to the worker.
+  // oxlint-disable-next-line typescript/unbound-method -- called with .call(this) below
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (this: Worker, message: unknown, ...rest: unknown[]) {
     post.call(this, message, ...(rest as []));

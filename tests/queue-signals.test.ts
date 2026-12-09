@@ -56,7 +56,7 @@ function harness() {
           headers: { 'content-type': 'application/json', ...(fail ? { 'retry-after': '600' } : {}) },
         })
       );
-    }) as typeof fetch,
+    }),
   });
   return {
     get: createQueueSignalsService(() => now),
@@ -400,7 +400,7 @@ void test('a PR read rides along in the signals query, from main only, and its f
           JSON.stringify({ data: { ...base, pull: { pullRequest: { title: 'x', headRepository: null } } }, errors: [{ message: 'Bad', path: ['pull', 'pullRequest', 'headRepository'] }] }),
           { headers: { 'content-type': 'application/json' } }
         )
-      )) as typeof fetch,
+      )),
   });
   const failed: { failed: boolean }[] = [];
   const [signals] = await createQueueSignalsService(() => 1_000_000)(pool.client('partial'), [request], { withPull: (answer) => failed.push(answer) });

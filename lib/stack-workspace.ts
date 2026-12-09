@@ -19,8 +19,10 @@ export function focusStackPr(stack: QueueItem, member: ReviewMember): QueueItem 
 export function resolveWorkspace(item: QueueItem, items: QueueItem[]): QueueItem {
   if (item.subject.kind === 'stack') return items.find(i => i.subject.id === item.subject.id) ?? item;
   const url = item.subject.members[0]?.url;
-  const parent = items.find(i => i.subject.kind === 'stack' && i.subject.members.some(m => m.url === url));
-  if (parent) return { ...item, ...focusStackPr(parent, parent.subject.members.find(m => m.url === url)!) };
+  for (const parent of items) {
+    const member = parent.subject.kind === 'stack' ? parent.subject.members.find(m => m.url === url) : undefined;
+    if (member) return { ...item, ...focusStackPr(parent, member) };
+  }
   const current = items.find(i => i.subject.id === item.subject.id);
   return current ? { ...current, subject: { ...current.subject, scope: 'single' }, parentStack: item.parentStack } : item;
 }

@@ -238,7 +238,7 @@ const stickyBefore = [
   '  return value;',
   '}',
 ];
-const stickyAfter = stickyBefore.map((line) => line.replace(/^  value ([+-])= (\d+);$/, '  value $1= $2 * 2;'));
+const stickyAfter = stickyBefore.map((line) => line.replace(/^ {2}value ([+-])= (\d+);$/, '  value $1= $2 * 2;'));
 const stickyNotesBefore = [
   '# Sticky notes for #395',
   ...Array.from({ length: 80 }, (_, i) => `FIRST_${i} = ${i}`),
@@ -283,7 +283,7 @@ const spanBefore = [
   '}',
 ];
 const spanAfter = spanBefore
-  .map((line) => line.replace(/^  value ([+-])= (\d+);$/, '  value $1= $2 * 2;'))
+  .map((line) => line.replace(/^ {2}value ([+-])= (\d+);$/, '  value $1= $2 * 2;'))
   .flatMap((line, i, all) => (all[i - 1] === 'export function beta(input: number): number {' ? [line, '  value = value | 0;'] : [line]));
 /**
  * Also in `?syntax-span`: a long method inside a class, for a pinned crumb that scrolls to its definition (#417). The

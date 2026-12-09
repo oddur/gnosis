@@ -35,7 +35,9 @@ function checkDiff(text: string, where: string): number {
     while (i < lines.length && !lines[i].startsWith('diff --git ')) {
       const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(lines[i]);
       assert.ok(hunk, `${where}: line ${i + 1} is a hunk header: ${lines[i]}`);
+      // oxlint-disable-next-line typescript/no-unnecessary-condition -- an optional regex group is undefined when it doesn't match
       let oldLeft = Number(hunk[1] ?? 1),
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- an optional regex group is undefined when it doesn't match
         newLeft = Number(hunk[2] ?? 1),
         changes = 0;
       i++;

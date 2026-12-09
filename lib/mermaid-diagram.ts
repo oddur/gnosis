@@ -304,7 +304,7 @@ export function outlineSequence(source: string): SequenceOutline {
     if (!line || line.startsWith('%%') || /^sequenceDiagram\b/.test(line)) continue;
     const declared = /^(?:participant|actor)\s+(\S+?)(?:\s+as\s+(.+))?$/.exec(line);
     if (declared) {
-      participants.set(declared[1], { id: declared[1], label: labelText((declared[2] as string | undefined) ?? declared[1]) });
+      participants.set(declared[1], { id: declared[1], label: labelText((declared[2]) ?? declared[1]) });
       continue;
     }
     const block = /^(alt|else|opt|loop|par|and|critical|option|break|rect|box)\b\s*(.*)$/.exec(line);

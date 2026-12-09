@@ -300,7 +300,7 @@ void test('commit lists, comparisons, and opened files survive restart; latest c
     const pool = createGitHubClientPool({
       fetch: (async () => {
         throw Error('Must not fetch');
-      }) as typeof fetch,
+      }),
     });
     await flushCaches();
     await pool.setStorage(path.join(dir, 'cache.json'));

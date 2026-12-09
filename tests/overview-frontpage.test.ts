@@ -222,7 +222,7 @@ void test('Action groups follow the Overview lanes, in its order, then the idle 
   // Sorted entries keep their order inside each group; groups follow the Overview.
   const grouping = groupQueueItems([...items].reverse(), 'action', { actionGroups: groups });
   assert.deepEqual(grouping?.groups.map((group) => [group.label, group.count]), [['To reply', 2], ['To review', 1], ['Ready to merge', 1], ['To fix', 1], ['Waiting on others', 1], ['Mergeable, idle or unapproved', 1], ['No action needed', 1]]);
-  assert.deepEqual(grouping?.items.slice(0, 2).map((entry) => entry.subject.members[0].number), [8, 1], 'the sort holds within a group');
+  assert.deepEqual(grouping.items.slice(0, 2).map((entry) => entry.subject.members[0].number), [8, 1], 'the sort holds within a group');
   // Empty groups are hidden: with only Review and Other entries, only those two groups.
   assert.deepEqual(groupQueueItems([items[1], items[6]], 'action', { actionGroups: groups })?.groups.map((group) => group.key), ['action:review', 'action:other']);
   // Before the lanes are known, everything is Other.
@@ -248,11 +248,11 @@ void test('Repository groups go alphabetically, ignoring case, and collapsed gro
   ];
   const grouping = groupQueueItems(entries, 'repository');
   assert.deepEqual(grouping?.groups.map((group) => [group.label, group.count]), [['Acme/web', 1], ['klang/cli', 1], ['klang/engine', 2]]);
-  assert.deepEqual(grouping?.items.map((entry) => entry.subject.members[0].number), [2, 3, 1, 4]);
+  assert.deepEqual(grouping.items.map((entry) => entry.subject.members[0].number), [2, 3, 1, 4]);
   const collapsed = groupQueueItems(entries, 'repository', { collapsed: new Set(['repository:klang/engine']) });
   assert.deepEqual(collapsed?.groups.map((group) => [group.key, group.count, group.collapsed]), [['repository:acme/web', 1, false], ['repository:klang/cli', 1, false], ['repository:klang/engine', 2, true]]);
-  assert.deepEqual(collapsed?.items.map((entry) => entry.subject.members[0].number), [2, 3], 'collapsed entries leave the list, so j/k skip them');
-  assert.equal(collapsed?.groupOf.get(entries[0].subject.id), undefined);
+  assert.deepEqual(collapsed.items.map((entry) => entry.subject.members[0].number), [2, 3], 'collapsed entries leave the list, so j/k skip them');
+  assert.equal(collapsed.groupOf.get(entries[0].subject.id), undefined);
   // A merged stack base does not decide the repository.
   assert.equal(repositoryOf(item([member(5, { repo: 'a/old', merged: true, state: 'closed' }), member(6, { repo: 'a/new' })])), 'a/new');
 });

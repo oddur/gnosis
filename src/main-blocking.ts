@@ -440,9 +440,9 @@ export function instrumentIpc(registry: HandlerRegistry) {
     handle(channel, ((...args: never[]) => {
       nameReply(args[0], channel);
       return mainSpan(`ipc ${channel}`, () => listener(...args));
-    }) as typeof listener);
+    }));
   registry.on = (channel, listener) =>
-    on(channel, ((...args: never[]) => mainSpan(`ipc ${channel}`, () => listener(...args))) as typeof listener);
+    on(channel, ((...args: never[]) => mainSpan(`ipc ${channel}`, () => listener(...args))));
 }
 
 /** Names sends to a window: serializing a large payload for `webContents.send` runs on the main thread. */

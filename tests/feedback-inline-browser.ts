@@ -43,7 +43,6 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: k });
     await wait(`window.__keyups>${before}`);
   };
-  const active = () => js<string | null>("document.querySelector('.feedback-entry[aria-current=true]')?.dataset.feedbackId ?? document.querySelector('.feedback-entry[aria-current=true]')?.dataset.entryType ?? null");
   const entry = (id: string) => `document.querySelector('.feedback-entry[data-feedback-id="${id}"]')`;
   const inView = (id: string) =>
     js<boolean>(`(()=>{const e=${entry(id)},t=document.querySelector('[data-feedback-scroller]');if(!e)return false;const a=e.getBoundingClientRect(),b=t.getBoundingClientRect();return a.top>=b.top-2&&a.top<b.bottom-40})()`);
@@ -392,7 +391,7 @@ void app.whenReady().then(async () => {
     await capture('review', () => js(`${entry('r-maya')}?.scrollIntoView({block:'start'})`));
     // Filters hide the rest: Mentions shows the PR comment that names the reader.
     await js("[...document.querySelectorAll('.feedback-filters button')].find(b=>b.textContent.startsWith('Mentions')).click()");
-    await wait("!!document.querySelector('.feedback-entry[data-feedback-id=\"pc-human\"]') && [...document.querySelectorAll('.feedback-entry')].every(e=>e.dataset.feedbackId==='pc-human'||e.dataset.entryType==='divider'||e.dataset.entryType==='day'||e.getAttribute('aria-current')==='true')").catch(async (e) => { throw Error(String(e).slice(0,200) + JSON.stringify(await js("[document.querySelector('.feedback-filters').textContent,...[...document.querySelectorAll('.feedback-entry')].map(e=>[e.dataset.entryType,e.dataset.feedbackId,e.getAttribute('aria-current')])]"))); });
+    await wait("!!document.querySelector('.feedback-entry[data-feedback-id=\"pc-human\"]') && [...document.querySelectorAll('.feedback-entry')].every(e=>e.dataset.feedbackId==='pc-human'||e.dataset.entryType==='divider'||e.dataset.entryType==='day'||e.getAttribute('aria-current')==='true')").catch(async (e: unknown) => { throw Error(String(e).slice(0,200) + JSON.stringify(await js("[document.querySelector('.feedback-filters').textContent,...[...document.querySelectorAll('.feedback-entry')].map(e=>[e.dataset.entryType,e.dataset.feedbackId,e.getAttribute('aria-current')])]"))); });
     await js("[...document.querySelectorAll('.feedback-filters button')].find(b=>b.textContent.startsWith('All')).click()");
 
     // A PR with hundreds of items: only what is near the view mounts, and moving stays quick.
