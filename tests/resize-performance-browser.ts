@@ -186,7 +186,7 @@ void app.whenReady().then(async () => {
       const members=review.snapshot?.subject?.members??[];
       const prefix=i=>members.length>1?'PR-'+members[i%members.length].repo.replace(/\\//g,'~')+'-'+members[i%members.length].number+'/':'';
       const rows=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('\\n');
-      const file=(path,i,n=40)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,'+n+' +1,'+(n+1)+' @@',content:rows(n,j=>j===n/2?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
+      const file=(path,i)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,40 +1,41 @@',content:rows(40,j=>j===20?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
       const huge={filePath:prefix(0)+'src/generated/huge.ts',hunkHeader:'@@ -0,0 +1,3000 @@',content:rows(3000,j=>'+export const value'+(j+1)+' = '+(j+1)+'; // marker'+(j+1)),language:'typescript',renderedHtml:''};
       const many=(slide)=>Array.from({length:150},(_,i)=>file('src/topic'+slide+'/module'+i+'.ts',slide*1000+i));
       const prose=(n,word)=>Array.from({length:n},(_,i)=>'Paragraph '+i+' explains how '+word+' moves through the layout service and why the wallet keeps its state.').join('\\n\\n');
@@ -196,8 +196,9 @@ void app.whenReady().then(async () => {
         if(n===8)return topic(n,many(8),prose(60,'the sticky column'));
         if(n===9)return topic(n,[...many(9).slice(0,149),huge],prose(3,'the large file'));
         // Short: it never reaches the reading line, so only the bottom-of-page rule reads it.
-        // A two-line diff keeps code in a topic find reaches while it is skipped, and the topic short at 1600x900.
-        if(n===10)return topic(n,[file('src/last.ts',10000,2)],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
+        // Prose only, so it stays short wherever CI lays the window out (at 1008px wide even a two-line diff made it
+        // 334px and it reached the line). Find still reaches skipped code: marker2950, in a skipped slice of topic 9.
+        if(n===10)return topic(n,[],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
         // Prose only, about 1,300px against the 900px estimate a section holds until it renders.
         if(n===3||n===5)return topic(n,[],prose(30,'topic '+n));
         return topic(n,[file('src/small'+n+'a.ts',n*10),file('src/small'+n+'b.ts',n*10+1)],prose(2,'topic '+n));
