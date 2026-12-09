@@ -357,13 +357,10 @@ function TerminalPane({
     let alive = true;
     let snapshotEnd = -1;
     const held: { data: string; end: number }[] = [];
-    let text = '';
-    // The browser checks read what the terminal shows from here: a WebGL screen has no text in the page.
-    const record = (data: string) => {
-      text = (text + data).slice(-200_000);
-      screen.write(data);
-    };
-    Object.assign(element, { gnosisTerminalText: () => text });
+    const record = (data: string) => screen.write(data);
+    // The browser checks read what the terminal shows from here, as its screen has it: a WebGL screen has no text in
+    // the page, and the raw output is full of a line editor's redraws.
+    Object.assign(element, { gnosisTerminalText: () => screen.text() });
     const exitLine = (code: number | null) =>
       `\r\n\x1b[2m[The shell exited${code === null ? '' : ` with code ${code}`}. Close this tab or open a new terminal.]\x1b[0m\r\n`;
     const offOutput = onTerminalOutput(id, (output) => {

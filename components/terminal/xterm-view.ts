@@ -77,6 +77,18 @@ export const createXtermView: CreateTerminalView = (element, { theme, passThroug
       return { cols: term.cols, rows: term.rows };
     },
     focus: () => term.focus(),
+    text() {
+      const buffer = term.buffer.active;
+      const lines: string[] = [];
+      for (let row = 0; row < buffer.length; row++) {
+        const line = buffer.getLine(row);
+        if (!line) continue;
+        const text = line.translateToString(true);
+        if (line.isWrapped && lines.length) lines[lines.length - 1] += text;
+        else lines.push(text);
+      }
+      return lines.join('\n');
+    },
     setTheme(next) {
       term.options.theme = xtermTheme(next);
       term.options.fontFamily = next.fontFamily;

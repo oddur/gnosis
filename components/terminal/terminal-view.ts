@@ -27,6 +27,8 @@ export interface TerminalView {
   /** Fits the grid to the element; the new size, or undefined while the element has no size (hidden). */
   fit(): TerminalSize | undefined;
   focus(): void;
+  /** The text on screen and in the scrollback, a wrapped line joined back into one. */
+  text(): string;
   setTheme(theme: TerminalTheme): void;
   /** Keystrokes and pastes, encoded for the PTY. */
   onInput(listener: (data: string) => void): () => void;

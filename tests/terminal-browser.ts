@@ -165,14 +165,24 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     js(
       "window.dispatchEvent(new KeyboardEvent('keydown',{key:'`',code:'Backquote',ctrlKey:true,bubbles:true,cancelable:true}))"
     );
+  /**
+   * A key pressed and released in the shell. The release matters: after a keydown xterm ignores typed input until the
+   * key comes up, so without it the next command's text never reaches the shell.
+   */
+  const key = (init: string) =>
+    js(
+      `(()=>{const t=document.querySelector('.terminal-drawer .xterm-helper-textarea');for(const type of ['keydown','keyup'])t.dispatchEvent(new KeyboardEvent(type,{${init},bubbles:true,cancelable:true}))})()`
+    );
   /** Types a command into the focused shell as the reader does: text through the input, then Enter as a key. */
   const run = async (command: string) => {
     await js("document.querySelector('.terminal-drawer .xterm-helper-textarea').focus()");
     await win.webContents.insertText(command);
-    await js(
-      "document.querySelector('.terminal-drawer .xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true}))"
-    );
+    await key("key:'Enter',code:'Enter',keyCode:13");
   };
+  // The folder as a shell may print it: as given, and as the system resolves it (Windows short names, /private/var).
+  const folders = [...new Set([folder, fs.realpathSync.native(folder)])].map((value) =>
+    windows ? value.toLowerCase() : value
+  );
   const shots = path.resolve('.impeccable/review/terminal');
   const capture = async (name: string) => {
     if (!screenshotsEnabled()) return settleStill(win);
@@ -218,16 +228,12 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     await wait(`${text}.includes('gnosis-42')`, 'echo output');
     await run(windows ? '(Get-Location).Path' : 'pwd');
     await wait(
-      `${text}.replace(/\\r/g,'').split('\\n').some(line=>line.trim()===${JSON.stringify(folder)})`,
-      'the working folder'
+      `${text}.split('\\n').some(line=>${JSON.stringify(folders)}.includes(${windows ? 'line.trim().toLowerCase()' : 'line.trim()'}))`,
+      `the working folder: ${folders.join(' or ')}`
     );
 
     // Escape is the shell's: the worktree stays open, the drawer stays, and the shell still runs commands after it
     // (Control-C clears the line Escape started, as a reader would).
-    const key = (init: string) =>
-      js(
-        `document.querySelector('.terminal-drawer .xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown',{${init},bubbles:true,cancelable:true}))`
-      );
     await key("key:'Escape',code:'Escape',keyCode:27");
     await key("key:'c',code:'KeyC',keyCode:67,ctrlKey:true");
     await run(windows ? 'Write-Output ("esc-" + (40 + 2))' : 'echo esc-$((40 + 2))');
