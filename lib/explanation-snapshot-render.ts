@@ -19,6 +19,8 @@ import { currentCodeIntelligence } from './use-syntax-contents';
 import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
 import { fileRevisionKey, type PrFileSide } from './pr-changes';
 import { exportSchemaReport } from './schema-report-cache';
+import { publishDiffOutline } from './diff-outlines';
+import { isWorktreeUrl } from './local-url';
 
 /**
  * The app's drawing and highlighting for a snapshot (lib/explanation-snapshot-build.ts): diagrams through the same
@@ -38,7 +40,7 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
       return { name, dark };
     },
     palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER))),
-    diff: (file) => Promise.all(file.hunks.map((hunk) => renderHunk(file, hunk, appearance))),
+    diff: (file) => Promise.all(file.hunks.map((hunk, i) => renderHunk(file, hunk, appearance, file.annotations?.[i]))),
     // Each shown hunk of an excerpt, as the section's hunks are, with the excerpt's own appearance.
     definitions: fileDefinitions,
     excerpt: (excerpt) => Promise.all(excerpt.hunks.map((hunk) => renderHunk(excerpt, hunk, excerptAppearance(appearance)))),
@@ -79,17 +81,23 @@ export function excerptAppearance(appearance: DiffAppearance): DiffAppearance {
  * its two sides read at the revision the section shows, through the cache Changes reads them into, and parsed in the
  * syntax worker under the same keys, so a file the tab already parsed costs nothing. The old side only when a hunk
  * needs it.
+ *
+ * The reader is waiting on the export, so the read is not a background one and the parse waits as a file near the view
+ * does (lib/syntax-parse-queue.ts), never behind the PR's prefetched files: at the prefetch tier, a large PR's files
+ * used to run out the export's budget in the queue, and their hunks were left with the patch's breadcrumbs.
+ * What the file defines is published as the tab's diff publishes it once parsed (lib/diff-outlines.ts), so its names
+ * link in the export as they do in the tab, whichever files the reader opened before.
  */
 async function fileDefinitions(file: SnapshotDefinitionsInput) {
   const contents = await inspectionFiles.read(
     { url: file.url, path: file.path, baseSha: file.baseSha, headSha: file.headSha, ...(file.blobSha ? { expectedBlobSha: file.blobSha } : {}) },
-    true
+    false
   );
   const key = fileRevisionKey(file.url, file.path, file.baseSha, file.headSha);
   const parse = (side: PrFileSide, path: string, which: 'after' | 'before'): Promise<SyntaxDefinition[] | undefined> => {
     const language = syntaxLanguage(path);
     if (!language || side.kind !== 'text') return Promise.resolve(undefined);
-    return readDefinitions({ key: `${key}:${which}`, url: file.url, language, text: side.content, priority: 'prefetch' });
+    return readDefinitions({ key: `${key}:${which}`, url: file.url, language, text: side.content, priority: 'near' });
   };
   const [after, before] = await Promise.all([
     parse(contents.after, file.path, 'after'),
@@ -99,6 +107,19 @@ async function fileDefinitions(file: SnapshotDefinitionsInput) {
   const afterText = contents.after.kind === 'text' ? contents.after.content : undefined;
   // The old text too, for the quiet changes' imports comparison (it is read with the new side either way).
   const beforeText = contents.before.kind === 'text' ? contents.before.content : undefined;
+  // The tab's rule (components/useDiffFileModel.tsx): a worktree's file only with its content hash, and keyed by it.
+  const worktree = isWorktreeUrl(file.url);
+  if (!worktree || file.blobSha)
+    publishDiffOutline(
+      file.url,
+      file.path,
+      file.headSha,
+      {
+        ...(after && afterText !== undefined ? { after, afterText } : {}),
+        ...(before && beforeText !== undefined ? { before, beforeText } : {}),
+      },
+      worktree ? file.blobSha : undefined
+    );
   return {
     ...(after ? { after } : {}),
     ...(before ? { before } : {}),
@@ -125,7 +146,16 @@ export function hunkPatch(file: Pick<SnapshotDiffInput, 'path' | 'status'>, hunk
   ].join('\n');
 }
 
-function renderHunk(file: SnapshotDiffInput, hunk: GapHunk, appearance: DiffAppearance): Promise<string> {
+/**
+ * One hunk through Pierre's renderer, as the tab's diff draws it. Rows an inline explanation goes under are annotated,
+ * as ChangesDiff annotates them, so the note sits in the diff's own annotation row.
+ */
+function renderHunk(
+  file: SnapshotDiffInput,
+  hunk: GapHunk,
+  appearance: DiffAppearance,
+  annotations?: readonly { side: 'after' | 'before'; line: number }[]
+): Promise<string> {
   const fileDiff = processFile(hunkPatch(file, hunk), { throwOnError: true });
   if (!fileDiff) return Promise.resolve('');
   return preloadDiffHTML({
@@ -134,5 +164,8 @@ function renderHunk(file: SnapshotDiffInput, hunk: GapHunk, appearance: DiffAppe
       ...reviewDiffRenderOptions({ theme: file.theme, diffStyle: 'unified', appearance }),
       unsafeCSS: CHANGES_CSS,
     },
+    ...(annotations?.length
+      ? { annotations: annotations.map((at) => ({ side: at.side === 'after' ? ('additions' as const) : ('deletions' as const), lineNumber: at.line, metadata: undefined })) }
+      : {}),
   });
 }
