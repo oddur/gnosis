@@ -66,6 +66,13 @@ const HOVER = 'data-symbol-link-hover';
 const mac = isMac;
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
 
+/** The last uses search, for the browser checks' timeout dumps (`window.__symbolUses`). */
+const usesDebug: { key?: string; asked?: number; painted?: number; cleared?: number; rows?: number; ranges?: number } = {};
+function noteUses(patch: Partial<typeof usesDebug>) {
+  Object.assign(usesDebug, patch);
+  (window as unknown as { __symbolUses?: typeof usesDebug }).__symbolUses = usesDebug;
+}
+
 /** Rows looked at per reveal, per diff (each DiffSymbolLinks): the rest wait for the next scroll. */
 const MAX_REVEAL_ROWS = 400;
 /** Each diff's revealed names; one highlight paints them all, so diffs on screen together do not replace each other. */
@@ -145,24 +152,32 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     const usesRows = new MutationObserver(() => refreshUses());
     const clearUses = () => {
       cancelAnimationFrame(usesFrame);
+      usesFrame = 0;
       uses = undefined;
       usesRows.disconnect();
       clearSymbolUses(self);
+      noteUses({ cleared: (usesDebug.cleared ?? 0) + 1 });
     };
-    /** Tints the uses of the symbol under the pointer among this view's rows on screen, a frame from now. */
+    /**
+     * Tints the uses of the symbol under the pointer among this view's rows on screen, a frame from now. A paint
+     * already waiting stays: it reads the rows when it runs, and rows that change every frame (a large stream still
+     * rendering) would otherwise put it off for good.
+     */
     const paintUses = (key: string) => {
-      cancelAnimationFrame(usesFrame);
+      noteUses({ key, asked: (usesDebug.asked ?? 0) + 1 });
+      if (usesFrame) return;
       usesFrame = requestAnimationFrame(() => {
+        usesFrame = 0;
         const scope = latest.current;
-        if (!scope || uses !== key) return;
+        if (!scope || uses === undefined) return;
         const rows = rowsOnScreen();
         usesRows.disconnect();
         for (const root of new Set(rows.map((row) => row.getRootNode())))
           usesRows.observe(root, { childList: true, subtree: true, characterData: true });
-        paintSymbolUses(
-          self,
-          symbolUses(rows, (row) => namesIn(scope, row).map((one) => ({ key: one.use, range: () => rangeIn(row, one.start, one.end) })), key)
-        );
+        const current = uses;
+        const ranges = symbolUses(rows, (row) => namesIn(scope, row).map((one) => ({ key: one.use, range: () => rangeIn(row, one.start, one.end) })), current);
+        paintSymbolUses(self, ranges);
+        noteUses({ painted: (usesDebug.painted ?? 0) + 1, rows: rows.length, ranges: ranges.length });
       });
     };
     const showUses = (key: string) => {

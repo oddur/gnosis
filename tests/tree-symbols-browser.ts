@@ -687,6 +687,9 @@ void app.whenReady().then(async () => {
         "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0";
     await js(diffHelpers);
     const call = 'new Store().flush()';
+    // What the uses wait saw (lib/symbol-uses.ts, components/DiffSymbolLinks.tsx `window.__symbolUses`): the name under
+    // the pointer, the tint, every search's rows and names, and whether the window paints frames and has focus.
+    const USES_STATE = `({uses:window.diffNames('gnosis-symbol-uses'),count:document.documentElement.dataset.symbolUses??null,search:window.__symbolUses??null,hint:window.diffNames('gnosis-symbol-link-hint'),strong:window.diffNames('gnosis-symbol-link'),hovered:(()=>{const h=CSS.highlights.get('gnosis-symbol-link-hint')??CSS.highlights.get('gnosis-symbol-link');const r=h&&[...h][0];if(!r)return null;const b=r.getBoundingClientRect();return {text:r.toString(),top:Math.round(b.top),left:Math.round(b.left)}})(),lines:window.deepAll('[data-code] [data-line]').length,hosts:[...document.querySelectorAll('diffs-container')].map(h=>{const b=h.getBoundingClientRect();return [Math.round(b.top),Math.round(b.bottom),h.shadowRoot?.querySelectorAll('[data-line]').length??0]}),inner:[innerWidth,innerHeight],dpr:devicePixelRatio,focus:document.hasFocus(),visibility:document.visibilityState})`;
     const USES_FLUSH = `(()=>{const n=window.diffNames('gnosis-symbol-uses');return n.length>0&&n.every(x=>x==='flush')&&document.documentElement.dataset.symbolUses===String(n.length)})()`;
     const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
     const diffArgs = (root: string, text: string, word: string) => [root, text, word].map((a) => JSON.stringify(a)).join(',');
@@ -731,7 +734,7 @@ void app.whenReady().then(async () => {
       `({hint:window.diffNames("gnosis-symbol-link-hint"),strong:window.diffNames("gnosis-symbol-link"),at:window.diffAt(${diffArgs(tasksRow, call, 'flush')}).state})`
     );
     // The name under the pointer tints its uses in the file's rows on screen (lib/symbol-uses.ts): only `flush`.
-    await waitStep(USES_FLUSH, "({uses:window.diffNames('gnosis-symbol-uses'),count:document.documentElement.dataset.symbolUses})");
+    await waitStep(USES_FLUSH, USES_STATE);
     // A name that goes nowhere has none.
     assert.equal(await hover(tasksRow, call, 'Store', false), 'none');
     await wait("!CSS.highlights.has('gnosis-symbol-uses')");
@@ -818,7 +821,7 @@ void app.whenReady().then(async () => {
     const code = '.review-code';
     await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
     // Its uses in the section's code are tinted, as in Changes (diff parity).
-    await waitStep(USES_FLUSH, "({uses:window.diffNames('gnosis-symbol-uses'),count:document.documentElement.dataset.symbolUses})");
+    await waitStep(USES_FLUSH, USES_STATE);
     assert.equal(await hover(code, call, 'Store'), 'none', 'An unchanged class is not underlined in the explanation either');
     await wait("!CSS.highlights.has('gnosis-symbol-uses')");
     assert.equal(await hoverReady(code, 'export function start()', 'start'), 'none', 'Nor a name at its own definition');
