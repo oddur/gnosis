@@ -617,6 +617,10 @@ void app.whenReady().then(async () => {
         throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
       });
     const target = () => js<{ key?: string; id?: string } | undefined>('window.__review.target()');
+    const waitStepLayout = (expression: string, describe: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(await js(describe).catch(() => 'unreadable'))}`);
+      });
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
     await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
     await clickButton('Open PR');
@@ -627,7 +631,7 @@ void app.whenReady().then(async () => {
     // The review thread on store.ts: five names link, the ambiguous `start` does not.
     const comment = '.pr-changes .github-comment-body';
     await waitLinks(comment, 5);
-    const commentCodes = await js<{ text: string; link: string | null; id: string | null; kind: string | null; height: number }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
+    const commentCodes = await js<{ text: string; link: string | null; id: string | null; kind: string | null }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
     console.log('Comment symbol links:', JSON.stringify(commentCodes));
     assert.equal(commentCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code');
     assert.equal(commentCodes.find((c) => c.text === 'flush()')?.link, `Go to function flush in ${TREE_SYMBOLS_FILE}`, 'Call parentheses are dropped; the link names its kind and file');
@@ -636,14 +640,11 @@ void app.whenReady().then(async () => {
     assert.equal(commentCodes.find((c) => c.text === 'flush()')?.kind, 'method', 'A method shows its glyph');
     assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.kind, 'function', 'A function shows its glyph');
     assert.equal(commentCodes.find((c) => c.text === 'start')?.kind, null, 'Plain code has no glyph');
-    // The glyph sizes like the code's text: a linked chip is as tall as a plain one, and the glyph is not selectable,
-    // so a copy of the chip is the name alone.
-    assert.equal(new Set(commentCodes.map((c) => c.height)).size, 1, `Chips keep one height: ${JSON.stringify(commentCodes.map((c) => c.height))}`);
+    // The glyph has no text and is hidden from assistive tech. (Its size is checked below, in the explanation's prose,
+    // which is on screen: the thread may be laid out off screen here, every chip 0 px tall.)
     assert.deepEqual(
-      await js(
-        `(()=>{const i=window.deepAll(${JSON.stringify(`${comment} .symbol-kind-icon`)})[0];const c=getComputedStyle(i);return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,width:Math.round(i.getBoundingClientRect().width)>0}})()`
-      ),
-      { select: 'none', hidden: 'true', text: '', width: true }
+      await js(`(()=>{const i=window.deepAll(${JSON.stringify(`${comment} .symbol-kind-icon`)})[0];return {select:getComputedStyle(i).userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent}})()`),
+      { select: 'none', hidden: 'true', text: '' }
     );
     // A comment's link goes to the symbol in Changes, as its tree row does.
     await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
@@ -674,6 +675,12 @@ void app.whenReady().then(async () => {
     await js(`document.querySelectorAll('.workspace-tab-select')[${own}].click()`);
     await wait(`document.querySelectorAll('.workspace-tab-select')[${own}].getAttribute('aria-selected')==='true'&&!!document.querySelector('.slide-prose')?.checkVisibility()`);
     await waitLinks(prose, 5);
+    // On screen, the glyph sizes like the code's text: it has a width, and a linked chip is as tall as a plain one.
+    // Waited for as a condition: the prose lays out once its tab shows.
+    await waitStepLayout(
+      `(()=>{const c=window.symbolLinks(${JSON.stringify(prose)});const i=window.deepAll(${JSON.stringify(`${prose} .symbol-kind-icon`)})[0];return !!i&&i.getBoundingClientRect().width>0&&c.length>0&&c[0].height>0&&new Set(c.map(x=>x.height)).size===1})()`,
+      `({codes:window.symbolLinks(${JSON.stringify(prose)}),icon:window.deepAll(${JSON.stringify(`${prose} .symbol-kind-icon`)}).map(i=>i.getBoundingClientRect().width)})`
+    );
     await js(`window.clickSymbol(${JSON.stringify(prose)},'added')`);
     await wait("window.deepActiveLine().includes('export function added()')").catch(async (error: unknown) => {
       const state = await js('({line:window.deepActiveLine(),route:window.__review.symbolRoute()})').catch(() => 'unreadable');
