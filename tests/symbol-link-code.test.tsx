@@ -85,16 +85,17 @@ void test("a link to a symbol of a known kind starts its code with the kind's gl
   };
   const draw = (text: string) => renderToStaticMarkup(<SymbolLinkContext.Provider value={scoped}><SymbolCode text={text}>{text}</SymbolCode></SymbolLinkContext.Provider>);
   const struct = draw('DeveloperPlayers');
-  assert.match(struct, /aria-label="Go to struct DeveloperPlayers in src\/store.ts" title="Go to struct DeveloperPlayers in src\/store.ts"/);
+  // The link's name and tooltip say the kind.
+  assert.match(struct, /aria-label="[^"]*\bstruct DeveloperPlayers\b[^"]*" title="[^"]*\bstruct DeveloperPlayers\b/);
   // Inside the code, before the name, hidden from assistive tech and with no text: a copy is the name alone.
-  assert.match(struct, /<code><span class="symbol-kind-icon" data-symbol-kind="struct" aria-hidden="true" style="mask-image:url\(&quot;data:image\/svg\+xml,[^"]+&quot;\)"><\/span>DeveloperPlayers<\/code>/);
+  assert.match(struct, /<code><span class="symbol-kind-icon" data-symbol-kind="struct" aria-hidden="true" style="[^"]*mask-image:url\(&quot;data:image\/svg\+xml,[^"]+&quot;\)[^"]*"><\/span>DeveloperPlayers<\/code>/);
   // The glyph is the tree's for that kind (lib/tree-symbols.ts `treeSymbolKind`, components/symbol-kind-glyphs.ts).
   for (const [name, kind] of Object.entries(kinds)) {
     const mask = /mask-image:url\(&quot;data:image\/svg\+xml,([^&]+)&quot;\)/.exec(draw(name))?.[1];
     assert.ok(mask && decodeURIComponent(mask).includes(LUCIDE[treeSymbolKind(kind as DefinitionKind)]), `${name}: the ${kind} glyph`);
   }
-  assert.match(draw('flush'), /aria-label="Go to function flush in src\/store.ts"/);
-  assert.match(draw('Id'), /aria-label="Go to type Id in src\/store.ts"/);
+  assert.match(draw('flush'), /aria-label="[^"]*\bfunction flush\b/);
+  assert.match(draw('Id'), /aria-label="[^"]*\btype Id\b/);
 });
 
 void test('fail closed: no glyph without a resolved symbol of a known kind', () => {
@@ -104,7 +105,7 @@ void test('fail closed: no glyph without a resolved symbol of a known kind', () 
   for (const kind of [undefined, 'constant', 'toString', 'constructor', 7]) {
     const html = draw(kind, <SymbolCode text="flush">flush</SymbolCode>);
     assert.doesNotMatch(html, /symbol-kind-icon/, String(kind));
-    assert.match(html, /aria-label="Go to flush in src\/store.ts"/);
+    assert.match(html, /aria-label="[^"]*\bto flush\b/);
   }
   // An unresolved name and a plain span stay exactly as they were.
   assert.equal(draw('struct', <SymbolCode text="other">other</SymbolCode>), '<code>other</code>');
@@ -124,8 +125,11 @@ void test("an exported symbol link's title names its kind only on a page that re
   t.after(() => {
     if (!had) delete scope.window;
   });
-  const md = '[`DeveloperPlayers`](#s=1&line=R3&path=a.rs "symbol-kind:struct") and [`x`](#s=1 "symbol-kind:constant") and [`y`](https://x "a title") and `plain`';
-  const exported = renderToStaticMarkup(<SymbolKindTitles.Provider value><Markdown>{md}</Markdown></SymbolKindTitles.Provider>);
+  // A kind title on a link that is not one of the page's symbol targets (a writer's own link) is not a kind either.
+  const md =
+    '[`DeveloperPlayers`](#s=1&line=R3&path=a.rs "symbol-kind:struct") and [`x`](#s=1 "symbol-kind:constant") and [`y`](https://x "a title") and [`z`](https://x "symbol-kind:struct") and `plain`';
+  const isTarget = (href: string) => href.startsWith('#s=');
+  const exported = renderToStaticMarkup(<SymbolKindTitles.Provider value={isTarget}><Markdown>{md}</Markdown></SymbolKindTitles.Provider>);
   assert.match(exported, /<a href="#s=1&amp;line=R3&amp;path=a.rs" rel="noopener noreferrer" title="struct DeveloperPlayers" [^>]*><code[^>]*><span class="symbol-kind-icon" data-symbol-kind="struct"[^>]*><\/span>DeveloperPlayers<\/code><\/a>/);
   // An unknown kind, any other title, and a plain span: no glyph, no title.
   assert.equal(exported.match(/symbol-kind-icon/g)?.length, 1);

@@ -36,6 +36,7 @@ import { snapshotSanitizer } from '../lib/snapshot-sanitize';
 import {
   formatReaderFragment,
   holdsPlace,
+  isSnapshotTarget,
   parseReaderFragment,
   sectionCloser,
   snapshotLineHref,
@@ -513,9 +514,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     },
     [layout]
   );
+  // Only a link to one of its symbol targets, as the validator keeps them, may say a kind.
+  const symbolTarget = useCallback(
+    (href: string) => isSnapshotTarget(href, { sections: snapshot.sections.length, repos: [...new Set([meta.repo, ...meta.prs.map((pr) => pr.repo)])] }),
+    [snapshot.sections.length, meta.repo, meta.prs]
+  );
   return (
     // Its symbol links carry their kind in their titles (lib/explanation-snapshot-symbols.ts): their code shows its glyph.
-    <SymbolKindTitles.Provider value>
+    <SymbolKindTitles.Provider value={symbolTarget}>
     <DiagramSourceContext.Provider value={sources}>
       <SymbolJumpContext.Provider value={jump}>
       <FileIconContext.Provider value={icons}>

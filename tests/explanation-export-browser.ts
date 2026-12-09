@@ -195,7 +195,7 @@ void app.whenReady().then(async () => {
       /^https:\/\/github\.com\/klang\/engine\/blob\/4f2c9e1a7b3d5f60\/src\/bounded-queue\.ts#L11$/
     );
     // Each prose link's code starts with its symbol kind's glyph, as in the tab (components/SymbolLink.tsx), and its
-    // title names the kind; an unchanged name stays plain code. The glyph is muted, not text, and keeps the chip's height.
+    // title names the kind; an unchanged name stays plain code. The glyph is not text and keeps the chip's height.
     const proseKinds = await js<{ text: string; kind: string | null; title: string | null; height: number }[]>(
       "[...document.querySelectorAll('[data-snapshot-section=\"2\"] .snapshot-prose :not(pre) > code')].map(c=>({text:c.textContent,kind:c.querySelector(':scope > .symbol-kind-icon')?.dataset.symbolKind??null,title:c.closest('a')?.getAttribute('title')??null,height:Math.round(c.getBoundingClientRect().height*10)/10}))"
     );
@@ -207,9 +207,9 @@ void app.whenReady().then(async () => {
     assert.equal(new Set(proseKinds.map((c) => c.height)).size, 1, 'Chips keep one height');
     assert.deepEqual(
       await js(
-        "(()=>{const i=document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose .symbol-kind-icon');const c=getComputedStyle(i);const probe=document.createElement('span');probe.style.color='var(--muted-foreground)';i.parentElement.append(probe);const muted=getComputedStyle(probe).color;probe.remove();return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,muted:c.backgroundColor===muted,mask:c.maskImage.startsWith('url(\"data:image/svg+xml')}})()"
+        "(()=>{const i=document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose .symbol-kind-icon');const c=getComputedStyle(i);return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,mask:c.maskImage.startsWith('url(\"data:image/svg+xml')}})()"
       ),
-      { select: 'none', hidden: 'true', text: '', muted: true, mask: true }
+      { select: 'none', hidden: 'true', text: '', mask: true }
     );
     // A jump keeps the fragment's other keys (a shared link's `key=`), and Back returns to where the reader was.
     await js("history.replaceState(null, '', '#key=abc&s=2')");

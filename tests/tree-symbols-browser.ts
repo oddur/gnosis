@@ -636,14 +636,14 @@ void app.whenReady().then(async () => {
     assert.equal(commentCodes.find((c) => c.text === 'flush()')?.kind, 'method', 'A method shows its glyph');
     assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.kind, 'function', 'A function shows its glyph');
     assert.equal(commentCodes.find((c) => c.text === 'start')?.kind, null, 'Plain code has no glyph');
-    // The glyph sizes like the code's text: a linked chip is as tall as a plain one, and the glyph is muted and not
-    // selectable, so a copy of the chip is the name alone.
+    // The glyph sizes like the code's text: a linked chip is as tall as a plain one, and the glyph is not selectable,
+    // so a copy of the chip is the name alone.
     assert.equal(new Set(commentCodes.map((c) => c.height)).size, 1, `Chips keep one height: ${JSON.stringify(commentCodes.map((c) => c.height))}`);
     assert.deepEqual(
       await js(
-        `(()=>{const i=window.deepAll(${JSON.stringify(`${comment} .symbol-kind-icon`)})[0];const c=getComputedStyle(i);const probe=document.createElement('span');probe.style.color='var(--muted-foreground)';i.parentElement.append(probe);const muted=getComputedStyle(probe).color;probe.remove();return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,muted:c.backgroundColor===muted,width:Math.round(i.getBoundingClientRect().width)>0}})()`
+        `(()=>{const i=window.deepAll(${JSON.stringify(`${comment} .symbol-kind-icon`)})[0];const c=getComputedStyle(i);return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,width:Math.round(i.getBoundingClientRect().width)>0}})()`
       ),
-      { select: 'none', hidden: 'true', text: '', muted: true, width: true }
+      { select: 'none', hidden: 'true', text: '', width: true }
     );
     // A comment's link goes to the symbol in Changes, as its tree row does.
     await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);

@@ -105,8 +105,8 @@ function MarkdownCodeBlock({ children }: ComponentProps<'pre'>) {
  * link titled with one shows its kind's glyph in its code and names the kind in its tooltip.
  */
 function MarkdownLink({ href, title, children }: { href?: string; title?: string; children: ReactNode }) {
-  const kindTitles = useContext(SymbolKindTitles);
-  const kind = kindTitles ? symbolLinkKind(title) : undefined;
+  const symbolTarget = useContext(SymbolKindTitles);
+  const kind = href && symbolTarget?.(href) ? symbolLinkKind(title) : undefined;
   return (
     <a
       href={href}

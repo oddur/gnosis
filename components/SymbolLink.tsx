@@ -49,9 +49,10 @@ export const InLinkText = ({ kind, children }: { kind?: DefinitionKind; children
 
 /**
  * Pages whose Markdown links to symbols carry their kind in the link's title (the exported reader,
- * lib/explanation-snapshot-symbols.ts). Elsewhere a link's title is only a title: no glyph comes from text a writer chose.
+ * lib/explanation-snapshot-symbols.ts): which links are symbol targets there. Elsewhere a link's title is only a title:
+ * no glyph comes from text a writer chose.
  */
-export const SymbolKindTitles = createContext(false);
+export const SymbolKindTitles = createContext<((href: string) => boolean) | undefined>(undefined);
 /** A symbol in words, for its link's name and tooltip: "struct DeveloperPlayers", or the name alone without a kind. */
 export const spokenSymbolName = (name: string, kind: DefinitionKind | undefined) => (kind ? `${kindNoun(kind)} ${name}` : name);
 
@@ -72,7 +73,7 @@ function glyphMask(kind: DefinitionKind): string {
  * end; inline, so the line keeps its height (globals.css `.symbol-kind-icon`).
  */
 export const SymbolKindIcon = ({ kind }: { kind: DefinitionKind }) => (
-  <span className="symbol-kind-icon" data-symbol-kind={kind} aria-hidden="true" style={{ maskImage: glyphMask(kind) }} />
+  <span className="symbol-kind-icon" data-symbol-kind={kind} aria-hidden="true" style={{ maskImage: glyphMask(kind), WebkitMaskImage: glyphMask(kind) }} />
 );
 
 /**

@@ -840,6 +840,11 @@ void test("whatever it is given, the builder's snapshot passes the validator, an
   assert.ok(shown.length > MAX_OPEN_POINT_LENGTH);
   assert.deepEqual(shownOpenPoints([shown], true), [shown]);
   assert.notDeepEqual(shownOpenPoints([shown]), [shown]);
+  // A check that fits its 4,000 characters with plain links but not with their kind titles keeps its links, untitled.
+  const many = Array.from({ length: 55 }, () => '`dispatch`').join(' ');
+  const titled = await fixture((review) => (review.slides[1].reviewChecks = [{ text: many }, { text: 'And the rest.' }] as never));
+  const check = titled.sections[1].checks[0];
+  assert.equal(check.split(`[\`dispatch\`](${SHOWN})`).length - 1, 55, 'every name linked, without kind titles');
 
   // Outlines, the Symbols line, gaps (#563) and schema cards (tests/explanation-snapshot-parity.test.ts): long names
   // with hidden characters, kinds the reader does not know and an oversized schema report are clipped or left out.
@@ -908,7 +913,19 @@ void test("a prose link carries its symbol's kind in its title only when the kin
   // No kind, or one the app does not know: the plain link older exports have.
   assert.equal(linkOf(undefined), `[\`dispatch\`](${SHOWN})`);
   assert.equal(linkOf('constant'), `[\`dispatch\`](${SHOWN})`);
-  // The validator reads both.
+  // Kind titles the text already had are dropped, resolver or not: only the linker's own links say a kind.
+  assert.equal(
+    snapshotLinker(review, review.slides, ['klang/engine'], known).prose('[`a`](https://x "symbol-kind:struct") [b](#s=1 \'symbol-kind:enum\') [c](https://x "a title")'),
+    '[`a`](https://x) [b](#s=1) [c](https://x "a title")'
+  );
+  assert.equal(snapshotLinker(review, review.slides, ['klang/engine'], undefined).prose('[`a`](https://x (symbol-kind:class))'), '[`a`](https://x)');
+  // Without kinds: the plain links, for text the titles would make too long.
+  assert.equal(snapshotLinker(review, review.slides, ['klang/engine'], known).prose('`dispatch`', { kinds: false }), `[\`dispatch\`](${SHOWN})`);
+  // A GitHub path with parentheses keeps the link's destination whole.
+  const github = defined(known.resolve('acquire'));
+  const paren = snapshotLinker(review, review.slides, ['klang/engine'], { signature: 'p', resolve: (text) => (text === 'acquire' ? { ...github, path: 'src/a (1)/q.ts' } : undefined) }).prose('`acquire`');
+  assert.match(paren, /\/src\/a%20%281%29\/q\.ts#L11 "symbol-kind:method"\)$/);
+  // The reader reads the title back.
   assert.equal(symbolLinkKind('symbol-kind:struct'), 'struct');
   for (const title of [undefined, '', 'struct', 'symbol-kind:', 'symbol-kind:constant', 'symbol-kind:toString', 'symbol-kind:constructor', 'symbol-kind:struct x']) assert.equal(symbolLinkKind(title), undefined, String(title));
 });

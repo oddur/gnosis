@@ -38,8 +38,12 @@ export interface SnapshotLinker {
   href(target: SymbolLinkTarget): string | undefined;
   /** The ⌘-click names of each row of a file block's shown hunks, with their targets. */
   hunkSymbols(filePath: string, hunks: readonly GapHunk[]): (SnapshotSymbol[] | undefined)[];
-  /** Markdown with each inline code span that names a changed symbol as a link to it (components/SymbolLink.tsx). */
-  prose(markdown: string): string;
+  /**
+   * Markdown with each inline code span that names a changed symbol as a link to it (components/SymbolLink.tsx), the
+   * link titled with the symbol's kind unless `kinds` is false. Kind titles the text already had are dropped: only the
+   * linker's own links say a kind.
+   */
+  prose(markdown: string, options?: { kinds?: boolean }): string;
 }
 
 /** The PR repository a symbol's PR is in, when the export names it. */
@@ -61,7 +65,11 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
     const member = members.find((one) => one.url === url);
     const sha = target.side === 'after' ? target.headSha : (member?.baseSha ?? review.baseSha);
     if (!repo || !sha || !/^[0-9a-f]{7,64}$/i.test(sha)) return undefined;
-    const path = target.path.split('/').map(encodeURIComponent).join('/');
+    // Parentheses too: a Markdown link's destination ends at an unbalanced `)`.
+    const path = target.path
+      .split('/')
+      .map((part) => encodeURIComponent(part).replace(/[()]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`))
+      .join('/');
     const lines = target.end > target.start ? `L${target.start}-L${target.end}` : `L${target.start}`;
     return `https://github.com/${repo}/blob/${sha}/${path}#${lines}`;
   };
@@ -98,8 +106,7 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
         return symbols.length ? symbols.slice(0, MAX_SYMBOLS_PER_HUNK) : undefined;
       });
     },
-    prose(markdown) {
-      if (!resolver) return markdown;
+    prose(markdown, { kinds = true } = {}) {
       let fenced = false;
       return markdown
         .split('\n')
@@ -113,13 +120,15 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           return outsideLinks(line)
             .map(({ text, link: inLink }) =>
               inLink
-                ? text
-                : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
+                ? withoutKindTitle(text)
+                : !resolver
+                  ? text
+                  : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
                     const target = resolver.resolve(code);
                     const to = target && link(target);
                     // The symbol's kind rides in the link's title, for its glyph (components/SymbolLink.tsx
                     // `symbolLinkKind`): a reader without it reads a plain link, as before.
-                    const kind = knownDefinitionKind(target?.kind);
+                    const kind = kinds ? knownDefinitionKind(target?.kind) : undefined;
                     return to ? `[${span}](${to}${kind ? ` "${symbolKindTitle(kind)}"` : ''})` : span;
                   })
             )
@@ -129,6 +138,9 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
     },
   };
 }
+
+/** A Markdown link without a kind title (`"symbol-kind:…"`, in any of Markdown's title quotes): the text's own. */
+export const withoutKindTitle = (link: string) => link.replace(/\s+(?:"symbol-kind:[^"]*"|'symbol-kind:[^']*'|\(symbol-kind:[^()]*\))\s*\)$/, ')');
 
 /**
  * A line cut into Markdown links (`[text](url)`, brackets and parentheses balanced, as Markdown reads them) and the
