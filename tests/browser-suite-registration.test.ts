@@ -72,9 +72,10 @@ void test('the OS-sensitive subset is the sensitive suites, and an unclassified 
 
 // .github/workflows/suite.yml runs one suite by name: its key or its test-workbench.mjs flag. An unknown name is no suite.
 void test('findSuite takes a suite key or its flag, and nothing else', () => {
-  assert.equal(findSuite(suites, 'diff-gaps')?.key, 'diff-gaps');
-  assert.equal(findSuite(suites, '--diff-gaps')?.key, 'diff-gaps');
-  assert.equal(findSuite(suites, 'explainer')?.key, 'explainer');
+  const keyOf = (name: string) => (findSuite(suites, name) as { key: string } | undefined)?.key;
+  assert.equal(keyOf('diff-gaps'), 'diff-gaps');
+  assert.equal(keyOf('--diff-gaps'), 'diff-gaps');
+  assert.equal(keyOf('explainer'), 'explainer');
   assert.equal(findSuite(suites, 'no-such-suite'), undefined);
   assert.equal(findSuite(suites, ''), undefined);
 });
