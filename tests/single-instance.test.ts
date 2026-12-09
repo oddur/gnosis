@@ -41,6 +41,7 @@ void test('the lock is always on when packaged and opt-in in development; only o
   assert.deepEqual(instancePolicy(false, { GNOSIS_DEV_PROTOCOL: '1' }), { lock: true, register: true });
   assert.deepEqual(instancePolicy(false, { GNOSIS_SINGLE_INSTANCE: '1' }), { lock: true, register: false }, 'The smoke test locks without registering');
   assert.deepEqual(instancePolicy(true, { GNOSIS_DEV_PROTOCOL: '0' }), { lock: true, register: true });
+  assert.deepEqual(instancePolicy(true, { GNOSIS_TERMINAL_SMOKE: '/tmp/result.json' }), { lock: true, register: false }, 'The packaged terminal check never takes links');
 });
 
 function fakeApp(options: { packaged?: boolean; lock?: boolean } = {}) {

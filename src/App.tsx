@@ -48,6 +48,7 @@ import { startInteractionMonitor } from '../lib/interaction-latency';
 import { useNotificationToasts } from '../lib/use-notification-toasts';
 import { retainTabPrs } from '../lib/inspection-retention';
 import { forgetDiscussions } from '../lib/review-discussion-cache';
+import { typedInTerminal } from '../lib/terminal-keys';
 
 // Record slow clicks and key presses for the diagnostics export (#345). It only observes; it adds no work to input.
 startInteractionMonitor();
@@ -295,7 +296,7 @@ export function App() {
     };
     const key = (event: KeyboardEvent) => {
       const action = workspaceShortcut(event);
-      if (action === undefined || hasVisibleModal()) return;
+      if (action === undefined || hasVisibleModal() || typedInTerminal(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       perform(action);

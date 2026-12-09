@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import type { SearchDestination } from './command-search';
 import type { LucideIcon } from 'lucide-react';
 import { GlobalCommandPalette } from '../components/GlobalCommandPalette';
+import { typedInTerminal } from './terminal-keys';
 
 export interface AppCommand {
   id: string;
@@ -67,7 +68,8 @@ export function CommandCenter({
         event.repeat ||
         event.altKey ||
         !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== 'k'
+        event.key.toLowerCase() !== 'k' ||
+        typedInTerminal(event)
       )
         return;
       event.preventDefault();
