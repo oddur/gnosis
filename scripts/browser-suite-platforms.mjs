@@ -26,6 +26,7 @@ export const OS_SENSITIVE_SUITES = {
   'multi-selection': 'modifier-click selection; failed on Windows only in recent runs',
   'pr-actions': 'modifier shortcuts through native key events, and focus',
   'open-in-editor': 'modifier shortcuts; failed on Windows only in recent runs',
+  terminal: 'real shells through node-pty: a PTY on macOS and Linux, ConPTY and PowerShell on Windows',
   mermaid: 'native wheel events: a sideways swipe pans, a vertical wheel scrolls; wheel deltas differ per OS',
   // The window size the screen allows (macOS and Windows runners clamp a 1280px window to about 1024px)
   default: 'window sizes and layout at 1280px, which the macOS and Windows screens clamp',
@@ -79,6 +80,8 @@ export const OS_AGNOSTIC_SUITES = [
   // structural. It still runs on macOS and Windows on main.
   'renderer-heap',
   'schema-diff',
+  // Mermaid drawings and a dialog, checked by structure only.
+  'dependency-graph',
   'sidebar',
   'response-filter',
   'feedback-inline',

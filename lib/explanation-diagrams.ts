@@ -62,6 +62,8 @@ export interface ExplanationDiagram {
   status: 'ready' | 'failed';
   /** Mapped from a saved `mermaidDiagram` or `svgIllustration` on read; never saved. */
   legacy?: true;
+  /** Built from the code, not drawn by a model: the dependency graph (lib/dependency-graph.ts). Never saved. */
+  computed?: true;
 }
 
 /** Diagrams: Automatic, On request (Draw buttons for the planned intents), or Off. */
@@ -235,6 +237,7 @@ export function normalizeExplanationDiagram(value: unknown): ExplanationDiagram 
     question: text(value.question, 300),
     takeaway: text(value.takeaway, 400),
     status,
+    ...(value.computed === true ? { computed: true as const } : {}),
   } as const;
   if (status === 'failed') return { ...base };
   const links = linkList(value.links);

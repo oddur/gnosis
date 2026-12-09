@@ -5756,6 +5756,33 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-workspace-tab { display:inline-flex;align-items:center;gap:6px; }
 .local-workspace .pr-changes-tab[hidden] { display:none; }
 .local-workspace-notices { flex-shrink:0;display:flex;flex-direction:column; }
+/* The worktree terminal (docs/terminal.md): a drawer under the tabs. Expanded, it takes the tabs' place. */
+.local-workspace-actions { display:flex;align-items:center;gap:4px;flex-wrap:wrap; }
+.local-workspace[data-terminal-expanded] > .pr-changes-tab,
+.local-workspace[data-terminal-expanded] > .local-workspace-notices,
+.local-workspace[data-terminal-expanded] > .changes-empty { display:none; }
+.terminal-drawer { position:relative;flex-shrink:0;display:flex;flex-direction:column;min-height:120px;border-top:1px solid var(--border);background:var(--terminal-background);color:var(--terminal-foreground); }
+.terminal-drawer[data-expanded] { flex:1;min-height:0; }
+.terminal-drawer-handle { position:absolute;top:-4px;left:0;right:0;height:8px;cursor:ns-resize;z-index:1;touch-action:none; }
+.terminal-drawer-handle:hover,.terminal-drawer-handle:focus-visible { background:linear-gradient(to bottom,transparent 3px,var(--ring) 3px,var(--ring) 5px,transparent 5px);outline:none; }
+.terminal-drawer-bar { display:flex;align-items:center;gap:4px;padding:4px 8px 4px var(--pr-frame-inset);border-bottom:1px solid var(--border);background:var(--background);color:var(--foreground);flex-shrink:0; }
+.terminal-drawer-tabs { display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto; }
+.terminal-drawer-tab { display:flex;align-items:center;border-radius:var(--radius);color:var(--muted-foreground); }
+.terminal-drawer-tab[data-active] { background:var(--secondary);color:var(--foreground); }
+.terminal-drawer-tab > button { display:inline-flex;align-items:center;height:28px;padding:0 8px;border-radius:var(--radius);font-size:var(--type-control);white-space:nowrap; }
+.terminal-drawer-tab > button:hover { color:var(--foreground); }
+.terminal-drawer-tab > button:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
+.terminal-drawer-tab > .terminal-drawer-tab-close { width:24px;padding:0;justify-content:center; }
+.terminal-drawer-exited { color:var(--muted-foreground); }
+.terminal-drawer-spacer { flex:1; }
+.terminal-drawer-panel { position:relative;flex:1;min-height:0;display:flex; }
+.terminal-drawer-screen { flex:1;min-width:0;min-height:0;padding:6px 0 0 var(--pr-frame-inset); }
+.terminal-drawer-screen .xterm { height:100%; }
+.terminal-drawer-screen .xterm-viewport { background-color:var(--terminal-background) !important; }
+.terminal-drawer-message { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px var(--pr-frame-inset);font-size:var(--type-control);color:var(--muted-foreground); }
+.terminal-drawer-message strong { color:var(--foreground); }
+.terminal-drawer-note { margin:0;padding:4px 8px 4px var(--pr-frame-inset);font-size:var(--type-caption);color:var(--destructive);background:var(--background);border-bottom:1px solid var(--border);flex-shrink:0; }
+.open-terminal-app-choices { display:flex;flex-wrap:wrap;gap:8px; }
 .local-on-disk button { display:inline-flex;align-items:center;gap:4px; }
 .local-base-trigger { gap:6px;min-width:0;max-width:280px; }
 .local-base-prefix { color:var(--muted-foreground);font-weight:400; }
@@ -7174,6 +7201,10 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .symbol-link:hover > code, .symbol-link:focus-visible > code, [data-symbol-links-reveal] .symbol-link > code { text-decoration-color:var(--ring); }
 .symbol-link:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 @media (prefers-reduced-motion: reduce) { .symbol-link > code { transition:none; } }
+/* The glyph of a linked symbol's kind, first in its code chip (components/SymbolLink.tsx): an empty inline box the size
+   of the code's text, painted in the muted colour through the glyph's mask. No text, so a copy is the name alone. */
+.symbol-kind-icon { display:inline; padding-inline-start:1em; margin-inline-end:.25em; background-color:var(--muted-foreground); -webkit-mask-repeat:no-repeat; mask-repeat:no-repeat; -webkit-mask-position:left center; mask-position:left center; -webkit-mask-size:.95em .95em; mask-size:.95em .95em; user-select:none; -webkit-user-select:none; }
+@media (forced-colors: active) { .symbol-kind-icon { forced-color-adjust:none; background-color:CanvasText; } }
 .symbol-peek-footer { padding:6px 12px; border-top:1px solid var(--border); font-size:12px; color:var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .symbol-peek { animation:none; transition:none; } }
 .symbol-peek-method h4 { margin:4px 0 2px; font-family:var(--font-mono); font-size:inherit; font-weight:500; }
@@ -7238,6 +7269,20 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 @media (prefers-reduced-motion: reduce) {
   .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
 }
+/* The dependency graph (components/DependencyGraphCard.tsx): the diagram card with a Modules | Calls switch, a legend
+   whose marks are line styles and labels, never colour alone, and what the graph left out. */
+.dependency-graph-bar { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px 0; }
+.dependency-graph-switch button { height:24px;padding:0 8px; }
+.dependency-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;padding:0;list-style:none;color:var(--muted-foreground);font-size:var(--type-caption); }
+.dependency-legend li { display:inline-flex;align-items:center;gap:6px; }
+.dependency-legend svg { flex:none;stroke:var(--muted-foreground); }
+.dependency-legend-chip { padding:0 5px;border:1px solid var(--ring);border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:var(--accent-foreground);background:var(--accent); }
+.dependency-legend-chip[data-kind='changed'] { color:var(--foreground);background:transparent; }
+.dependency-graph-notes { margin:8px 0 0;padding:0 16px 0 32px;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+.dependency-graph-status { display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;color:var(--muted-foreground);font-size:var(--type-control); }
+.dependency-graph-status p { margin:0; }
+.dependency-graph-dialog-body { flex:1;min-height:0;overflow:auto;padding:0 16px 16px; }
+
 @media (forced-colors: active) {
   .explanation-diagram-mermaid :is(.flowchart-link, path[data-id]).dg-hot { stroke:Highlight !important; }
 }

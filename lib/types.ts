@@ -585,6 +585,10 @@ export interface Preferences {
   codeIntelligence?: import('./code-intelligence').CodeIntelligencePreferences;
   /** Settings › Integrations › Editor: what Open in editor launches. See lib/editor-preference.ts. */
   editor?: import('./editor-preference').EditorPreference;
+  /** Open terminal's app (docs/terminal.md), chosen in its picker. See lib/terminal-apps.ts. */
+  terminalApp?: import('./terminal-apps').TerminalAppKind;
+  /** Settings › Integrations › "Refresh Changes while the terminal runs": on unless false. */
+  terminalRefresh?: boolean;
   showInlineExplanations?: boolean;
   /** Settings › Review › "Show changed symbols in the file tree" (Beta): on unless false. See lib/tree-symbols.ts. */
   treeSymbols?: boolean;

@@ -11,6 +11,7 @@ import { setupViews, setupPreferences, type OnboardingState, type SetupDraft } f
 import { checksMocks } from './pr-checks';
 import { markdownBefore, markdownAfter, markdownFiles } from './markdown-review';
 import { schemaDiffContents, schemaDiffFiles, schemaReportFor, withSchemaFixture } from './schema-diff';
+import { dependencyContents, dependencyFiles, dependencyGraphFixture, withDependencyFixture } from './dependency-graph';
 import { prBadgePreview } from '../../lib/pr-badge-preview';
 import { fileFilterMocks, filterFixtureFiles } from './file-filters';
 import { diffGapContents, diffGapFiles, staleDiffFiles } from './diff-gaps';
@@ -224,6 +225,9 @@ if (diagramScenario) Object.assign(review, withDiagramFixtures(review, prefix));
 // Schema diff for Postgres migrations (tests/schema-diff-browser.ts), with `?schema-diff`.
 const schemaScenario = new URLSearchParams(location.search).has('schema-diff');
 if (schemaScenario) Object.assign(review, withSchemaFixture(review, prefix));
+// The dependency graph (tests/dependency-graph-browser.ts), with `?dependency-graph`: the explanation is one PR's.
+const dependencyScenario = new URLSearchParams(location.search).has('dependency-graph');
+if (dependencyScenario) Object.assign(review, withDependencyFixture(members[0]));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];
@@ -1184,11 +1188,15 @@ const mocks = {
   // Only `?schema-diff` has migrations; elsewhere a read fails as a read, never a throw.
   schemaReport: (request: import('../../lib/schema-diff').SchemaReportRequest) =>
     schemaScenario ? Promise.resolve(schemaReportFor(request)) : Promise.reject(new Error('This fixture reads no schema.')),
+  // Only `?dependency-graph` builds a graph; elsewhere a read fails as a read, never a throw.
+  dependencyGraph: () =>
+    dependencyScenario ? Promise.resolve(dependencyGraphFixture()) : Promise.reject(new Error('This fixture builds no dependency graph.')),
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];
     return Promise.resolve({version:1 as const,url,metadata:member,comparisonBase:member.baseSha,fetchedAt:Date.now(),files: new URLSearchParams(location.search).has('markdown-review') ? markdownFiles : new URLSearchParams(location.search).has('file-filters') ? filterFixtureFiles(url) : [
       ...(schemaScenario ? schemaDiffFiles : []),
+      ...(dependencyScenario ? dependencyFiles : []),
       ...(new URLSearchParams(location.search).has('diff-gaps') ? diffGapFiles : []),
       ...(new URLSearchParams(location.search).has('stale-diff') ? staleDiffFiles : []),
       // klanggames/seed#35392: the PR changes two GitHub Actions workflows.
@@ -1228,7 +1236,7 @@ const mocks = {
     return {...snapshot, comparison:selection,comparisonBase:parent,metadata:{...snapshot.metadata,baseSha:parent,headSha:selection.lastSha}};
   },
   getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
-    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
+    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
     if (gapFile) return Promise.resolve(gapFile);
     if (new URLSearchParams(location.search).has('markdown-review')) return Promise.resolve({ before: request.path.endsWith('/new.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownBefore }, after: request.path.endsWith('/removed.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownAfter } });
     if(request.path.endsWith('.svg')) {const image={kind:'image' as const,dataUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="140"><rect width="300" height="140" fill="#5076b8"/><text x="30" y="75" fill="white">Queue flow</text></svg>')};return Promise.resolve({before:image,after:image});}
@@ -1358,6 +1366,22 @@ const mocks = {
   },
   connectLocalClone: () => Promise.resolve([]),
   disconnectLocalClone: () => Promise.resolve([]),
+  // Worktree terminals (docs/terminal.md): none here. tests/terminal-browser.ts swaps in real shells through its own
+  // preload (`window.terminalFixture`), below.
+  openTerminal: () => Promise.reject(new Error('No terminals in this fixture.')),
+  listTerminals: () => Promise.resolve([]),
+  attachTerminal: () => Promise.reject(new Error('No terminals in this fixture.')),
+  writeTerminal: () => {},
+  resizeTerminal: () => {},
+  closeTerminal: () => Promise.resolve(false),
+  onTerminalOutput: () => () => {},
+  onTerminalExit: () => () => {},
+  onTerminalActivity: () => () => {},
+  getTerminalApps: () => Promise.resolve({ apps: [{ kind: 'terminal' as const, name: 'Terminal' }] }),
+  openTerminalApp: (repo: string, path: string, choose?: string) => {
+    ((window as unknown as { fixtureTerminalAppCalls?: unknown[] }).fixtureTerminalAppCalls ??= []).push({ repo, path, choose });
+    return Promise.resolve({ status: 'choose' as const, apps: [{ kind: 'terminal' as const, name: 'Terminal' }] });
+  },
   loadPreferences: () => Promise.resolve(prefs),
   // Main's answer for the predictor, with the Preloading amount and this hour's spend on a 5,000-request token.
   predictionState: () => Promise.resolve(fixturePredictionState()),
@@ -1474,7 +1498,7 @@ const mocks = {
     ...history.filter(entry => !isMutedReview(entry, fixtureMutedUrls())),
     ...(new URLSearchParams(location.search).has('navigation-history') ? [{ ...history[0], id: 'local-history-review', prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined }] : []),
   ]),
-  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : diagramScenario ? { ...review } : review),
+  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : dependencyScenario ? { ...review, snapshot: undefined } : diagramScenario ? { ...review } : review),
   // Draw (`?explanation-diagrams`): the illustration is drawn and saved, the architecture is dropped; the queue then
   // reports the saved explanation changed (`diagramsAt`), as main does.
   drawExplanationDiagram: (_reviewId: string, placeId: string, intentId: string) => {
@@ -1871,6 +1895,24 @@ if (updateScenario) {
     },
   });
 }
+/** What tests/terminal-browser.ts's preload exposes: the app's terminal IPC and Local work reads, on a real worktree. */
+interface TerminalFixtureBridge {
+  folder: string;
+  repo: import('../../lib/local-work').LocalWorkRepo;
+  openTerminal: Window['electronAPI']['openTerminal'];
+  listTerminals: Window['electronAPI']['listTerminals'];
+  attachTerminal: Window['electronAPI']['attachTerminal'];
+  writeTerminal: Window['electronAPI']['writeTerminal'];
+  resizeTerminal: Window['electronAPI']['resizeTerminal'];
+  closeTerminal: Window['electronAPI']['closeTerminal'];
+  onTerminalOutput: Window['electronAPI']['onTerminalOutput'];
+  onTerminalExit: Window['electronAPI']['onTerminalExit'];
+  onTerminalActivity: Window['electronAPI']['onTerminalActivity'];
+  changes: Window['electronAPI']['getLocalWorkChanges'];
+  state: Window['electronAPI']['getLocalWorkState'];
+  bases: Window['electronAPI']['getLocalWorkBases'];
+  file: (request: import('../../lib/pr-changes').PrFileRequest) => Promise<unknown>;
+}
 // Local work (docs/local-work.md): two linked clones with worktrees in every state the sidebar shows.
 if (new URLSearchParams(location.search).has('local-work')) {
   const head = (c: string) => c.repeat(40);
@@ -2025,6 +2067,32 @@ if (new URLSearchParams(location.search).has('local-work')) {
     },
     readLocalViewed: (sha: string) => Promise.resolve(viewedTexts.get(sha)),
   });
+  // tests/terminal-browser.ts: real shells in a synthetic repository, through that suite's preload. Its worktree is
+  // listed beside the fixture's; its terminals, state and Changes come from the suite's main, which runs the app's
+  // terminal service and Local work reader on it.
+  const terminalFixture = (window as unknown as { terminalFixture?: TerminalFixtureBridge }).terminalFixture;
+  if (terminalFixture) {
+    localWork.repos.push({ ...terminalFixture.repo, checkedAt: Date.now(), worktrees: terminalFixture.repo.worktrees.map((worktree) => ({ ...worktree, activity: Date.now() })) });
+    const mine = (path: string) => path === terminalFixture.folder;
+    const { getLocalWorkChanges, getLocalWorkState, getLocalWorkBases, getPrChangeFile } = mocks as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
+    Object.assign(mocks, {
+      openTerminal: terminalFixture.openTerminal,
+      listTerminals: terminalFixture.listTerminals,
+      attachTerminal: terminalFixture.attachTerminal,
+      writeTerminal: terminalFixture.writeTerminal,
+      resizeTerminal: terminalFixture.resizeTerminal,
+      closeTerminal: terminalFixture.closeTerminal,
+      onTerminalOutput: terminalFixture.onTerminalOutput,
+      onTerminalExit: terminalFixture.onTerminalExit,
+      onTerminalActivity: terminalFixture.onTerminalActivity,
+      getLocalWorkChanges: (request: import('../../lib/local-work-base').LocalChangesRequest) =>
+        mine(request.path) ? terminalFixture.changes(request) : getLocalWorkChanges(request as never),
+      getLocalWorkState: (repo: string, path: string) => (mine(path) ? terminalFixture.state(repo, path) : getLocalWorkState(repo as never, path as never)),
+      getLocalWorkBases: (repo: string, path: string) => (mine(path) ? terminalFixture.bases(repo, path) : getLocalWorkBases(repo as never, path as never)),
+      getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest, ...rest: unknown[]) =>
+        request.url === `local:${terminalFixture.folder}#worktree` ? terminalFixture.file(request) : getPrChangeFile(request as never, ...(rest as never[])),
+    });
+  }
   // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
   // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.
   if (new URLSearchParams(location.search).has('local-explained')) {

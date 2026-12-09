@@ -209,7 +209,8 @@ A clone used by agents can have a hundred worktrees. The list is built for that 
   every left-out file with its reason. The overview's "N files left out · M for privacy" note lists them.
 - **Stale banner.** When `getLocalWorkState` differs from the saved state, the tab reads the Branch inventory for the
   explanation's base and counts files whose `changeId` differs, plus files added or gone (a rename once; a file that
-  could not be hashed only when it appears or goes): "N files changed since · Update explanation". It checks on open,
+  could not be hashed only when it appears or goes): "Out of date with your working tree · N files changed", with
+  **Regenerate** (never automatic, also while a terminal runs: docs/terminal.md). It checks on open,
   on focus and every 60 s while shown, and only for the newest explanation: an older one selected shows no count. The
   tab works from the saved explanation, so it renders while Changes loads or fails. Opening a file from it switches
   Changes to the explanation's base; lines and revision go along only when that listing has the same head and base and

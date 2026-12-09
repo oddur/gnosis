@@ -211,6 +211,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('commit-comparison', selection, background),
   renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest): Promise<MarkdownReview> =>
     ipcRenderer.invoke('markdown-review', request),
+  /** The dependency and call-graph diff of a PR, built from the code (src/dependency-graph-service.ts). */
+  dependencyGraph: (request: import('../lib/dependency-graph').DependencyGraphRequest): Promise<import('../lib/dependency-graph').DependencyGraph> =>
+    ipcRenderer.invoke('dependency-graph', request),
   /** Schema diff for a PR's Postgres migrations (src/schema-diff-service.ts). */
   schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest): Promise<import('../lib/schema-diff').SchemaReport> =>
     ipcRenderer.invoke('schema-report', request),
@@ -686,6 +689,48 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('local-work-commits', request),
   getLocalWorkCommit: (request: import('../lib/local-commits').LocalCommitRequest): Promise<import('../lib/pr-changes').PrChanges> =>
     ipcRenderer.invoke('local-work-commit', request),
+  // Worktree terminals (docs/terminal.md): a terminal is asked for by repository and worktree only. Main checks the
+  // folder and picks the shell, its folder and its environment; nothing here can name a command, folder or variable.
+  openTerminal: (repo: string, path: string, size?: { cols: number; rows: number }): Promise<import('../lib/terminal-sessions').TerminalInfo> =>
+    ipcRenderer.invoke('terminal-open', repo, path, size),
+  listTerminals: (repo: string, path: string): Promise<import('../lib/terminal-sessions').TerminalInfo[]> =>
+    ipcRenderer.invoke('terminal-list', repo, path),
+  attachTerminal: (repo: string, path: string, id: string): Promise<import('../lib/terminal-sessions').TerminalAttach> =>
+    ipcRenderer.invoke('terminal-attach', repo, path, id),
+  writeTerminal: (id: string, data: string): void => ipcRenderer.send('terminal-write', id, data),
+  resizeTerminal: (id: string, cols: number, rows: number): void => ipcRenderer.send('terminal-resize', id, cols, rows),
+  closeTerminal: (repo: string, path: string, id: string): Promise<boolean> =>
+    ipcRenderer.invoke('terminal-close', repo, path, id),
+  /** That a worktree's terminal printed something: no output, to every window, for Live Changes refresh. */
+  onTerminalActivity: (callback: (activity: { folder: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, activity: { folder: string }) => callback(activity);
+    ipcRenderer.on('terminal-activity', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal-activity', listener);
+    };
+  },
+  onTerminalOutput: (callback: (output: import('../lib/terminal-sessions').TerminalOutput) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, output: import('../lib/terminal-sessions').TerminalOutput) => callback(output);
+    ipcRenderer.on('terminal-output', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal-output', listener);
+    };
+  },
+  onTerminalExit: (callback: (exit: { id: string; exitCode: number | null }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, exit: { id: string; exitCode: number | null }) => callback(exit);
+    ipcRenderer.on('terminal-exit', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal-exit', listener);
+    };
+  },
+  getTerminalApps: (): Promise<{ apps: import('../lib/terminal-apps').TerminalApp[]; preferred?: import('../lib/terminal-apps').TerminalAppKind }> =>
+    ipcRenderer.invoke('terminal-apps'),
+  /** Open terminal: the saved app, or `choose` (a kind from `getTerminalApps`), which is then saved. */
+  openTerminalApp: (
+    repo: string,
+    path: string,
+    choose?: import('../lib/terminal-apps').TerminalAppKind
+  ): Promise<import('../lib/terminal-apps').OpenTerminalAppResult> => ipcRenderer.invoke('open-terminal-app', repo, path, choose),
   getLocalViewedHistory: (url: string): Promise<import('../lib/local-viewed').LocalViewedListed[]> =>
     ipcRenderer.invoke('local-viewed-history', url),
   saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave): Promise<boolean> =>
