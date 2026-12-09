@@ -11,9 +11,6 @@ name: Suite
 # (every run fails). See "Run one suite" in docs/continuous-integration.md.
 
 on:
-  # TEMPORARY: registers the workflow so it can be dispatched before it is on main. Removed in the next commit.
-  push:
-    branches: [ci-suite-dispatch-macos-main]
   workflow_dispatch:
     inputs:
       ref:
