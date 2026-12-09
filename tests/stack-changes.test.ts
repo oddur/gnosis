@@ -437,7 +437,7 @@ void test('an earlier pair that lacks its parent commits is reported before a la
         headBranch: `b${n}`,
         baseSha: n === 1 ? 'base' : `head${n - 1}`,
         headSha: `head${n}`,
-      }) as ReviewMember
+      })
   );
   const stack: ReviewSubject = {
     ...subject,
@@ -480,7 +480,7 @@ void test('each pair’s merge base is read at the same time as the others', { t
         headBranch: `b${n}`,
         baseSha: n === 1 ? 'base' : `head${n - 1}`,
         headSha: `head${n}`,
-      }) as ReviewMember
+      })
   );
   const stack: ReviewSubject = {
     ...subject,

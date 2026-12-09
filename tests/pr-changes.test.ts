@@ -256,17 +256,17 @@ void test('Viewed is shared by revision, retained only for unchanged content, an
     service = createPrChangesService();
   const first = await service.manifest(client, url);
   const key = (u: string, p: string, h: string) => fileRevisionKey(u, p, 'base', h);
-  markFileViewed(key(url, 'src/new.ts', 'head1'), true);
+  void markFileViewed(key(url, 'src/new.ts', 'head1'), true);
   registerChangeProgress(first);
   f.move('head2');
   f.files[1].patch += 'changed';
   const next = await service.manifest(client, url, true);
-  markFileViewed(key(url, 'src/old.ts', 'head1'), true);
+  void markFileViewed(key(url, 'src/old.ts', 'head1'), true);
   registerChangeProgress(next);
   assert.equal(isFileViewed(key(url, 'src/new.ts', 'head2')), true);
   assert.equal(isFileViewed(key(url, 'src/old.ts', 'head2')), false);
   assert.equal(isFileViewed(key(url + '2', 'src/new.ts', 'head2')), false);
-  markFileViewed(key(url, 'src/new.ts', 'head2'), false);
+  void markFileViewed(key(url, 'src/new.ts', 'head2'), false);
   assert.equal(isFileViewed(key(url, 'src/new.ts', 'head1')), false);
   // The registered patches count as a use of their PR, from when they were registered, so the idle sweep finds a PR
   // that only they still hold (#355).
@@ -297,7 +297,7 @@ void test('cached inventories and opened contents survive a process restart with
       fetch: (async () => {
         reads++;
         throw Error('Offline');
-      }) as typeof fetch,
+      }),
     });
     await flushCaches();
     await restarted.setStorage(path.join(dir, 'github-state.json'));
@@ -537,7 +537,7 @@ void test('a comparison page without a merge base falls back to page 1', async (
     fetch: (() =>
       Promise.resolve(new Response(JSON.stringify({ commits: [] }), {
         headers: { 'content-type': 'application/json', 'cache-control': 'no-cache' },
-      }))) as typeof fetch,
+      }))),
   });
   await assert.rejects(getMergeBase(empty.client('one'), 'o', 'r', 'base', 'head'), /merge base/);
 });

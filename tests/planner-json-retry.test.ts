@@ -12,7 +12,7 @@ void test('the planner retries once with the parse error when it returns invalid
     prompts.push(content);
     return replies.shift()!;
   });
-  const out = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never);
+  const out = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5');
   assert.equal(out.summary, 'S');
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /Your previous response was not valid JSON/);
@@ -21,7 +21,7 @@ void test('the planner retries once with the parse error when it returns invalid
 void test('a second invalid reply fails with the parse error', async (t) => {
   let calls = 0;
   t.mock.method(claudeProvider, 'generate', async () => (calls++, '{"summary": 1 2}'));
-  await assert.rejects(planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never), /Planner JSON parse failed/);
+  await assert.rejects(planReview('index', 'meta', 'claude', 'claude-sonnet-5-5'), /Planner JSON parse failed/);
   assert.equal(calls, 2);
 });
 
@@ -34,7 +34,7 @@ void test('a cancelled run does not retry', async (t) => {
     return '{"summary": 1 2}';
   });
   await assert.rejects(
-    planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never, undefined, false, controller.signal)
+    planReview('index', 'meta', 'claude', 'claude-sonnet-5-5', undefined, false, controller.signal)
   );
   assert.equal(calls, 1);
 });
@@ -46,13 +46,13 @@ void test('a reply without the required fields gets one retry, and a second fail
     prompts.push(content);
     return Promise.resolve(replies.shift() ?? '');
   });
-  const out = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never);
+  const out = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5');
   assert.equal(out.summary, 'S');
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /missing required fields/);
 
   let calls = 0;
   t.mock.method(claudeProvider, 'generate', () => (calls++, Promise.resolve(JSON.stringify({ summary: 'S' }))));
-  await assert.rejects(planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never), /missing required fields/);
+  await assert.rejects(planReview('index', 'meta', 'claude', 'claude-sonnet-5-5'), /missing required fields/);
   assert.equal(calls, 2);
 });

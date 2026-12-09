@@ -54,7 +54,7 @@ function simulate(load: 'none' | 'overview' | 'stress') {
     now: clock.now,
     sleep: clock.sleep,
     fetch: (async (input: string | URL | Request) => {
-      const graphql = new URL(String(input)).pathname === '/graphql';
+      const graphql = new URL(input instanceof Request ? input.url : input).pathname === '/graphql';
       const resource = graphql ? 'graphql' : 'core';
       started[resource]++;
       // A 25-PR status query is slow; a PR read is quick. About 2 GraphQL points per status query.
@@ -69,7 +69,7 @@ function simulate(load: 'none' | 'overview' | 'stress') {
           'x-ratelimit-reset': String(reset),
         },
       });
-    }) as typeof fetch,
+    }),
   });
   const client = pool.client('fixture-token');
   let finished: number | undefined;
@@ -83,7 +83,7 @@ function simulate(load: 'none' | 'overview' | 'stress') {
     }
     finished = clock.now();
   })).promise;
-  let stop = false;
+  const chainsStop = { stop: false };
   let statusReads = 0;
   const statusRead = () => withGitHubPriority('foreground', () => client.graphql('query { rateLimit { cost } p0: repository(owner:"o",name:"r") { id } }'), { automatic: true })
     .then(() => { statusReads++; }, () => { statusReads++; });
@@ -92,9 +92,10 @@ function simulate(load: 'none' | 'overview' | 'stress') {
     // The Overview's sweep: every 30 s, re-read status older than 2 minutes, in 25-PR chunks, one at a time.
     chains.push((async () => {
       let answered = -Infinity;
-      while (!stop) {
+      while (!chainsStop.stop) {
         if (clock.now() - answered >= 120_000) {
-          for (let i = 0; i < PRS && !stop; i += 25) await statusRead();
+          // oxlint-disable-next-line typescript/no-unnecessary-condition -- stop changes while statusRead() awaits; the type narrowing can't see that
+          for (let i = 0; i < PRS && !chainsStop.stop; i += 25) await statusRead();
           answered = clock.now();
         }
         await clock.sleep(30_000);
@@ -102,19 +103,20 @@ function simulate(load: 'none' | 'overview' | 'stress') {
     })());
     // The backend watch's visible signals: one 25-PR batch at a time, each PR again after 2 minutes.
     chains.push((async () => {
-      while (!stop) {
-        for (let i = 0; i < PRS && !stop; i += 25) await statusRead();
+      while (!chainsStop.stop) {
+        // oxlint-disable-next-line typescript/no-unnecessary-condition -- stop changes while statusRead() awaits; the type narrowing can't see that
+        for (let i = 0; i < PRS && !chainsStop.stop; i += 25) await statusRead();
         await clock.sleep(120_000);
       }
     })());
   }
   if (load === 'stress')
     for (let c = 0; c < 4; c++)
-      chains.push((async () => { while (!stop) await statusRead(); })());
+      chains.push((async () => { while (!chainsStop.stop) await statusRead(); })());
   return {
     async run() {
       await clock.run(() => finished !== undefined);
-      stop = true;
+      chainsStop.stop = true;
       await clock.run(() => true);
       void Promise.all(chains);
       await discovery;

@@ -537,7 +537,7 @@ void test('end to end: planned questions, research, checked findings, the writer
         sources: groundingSources,
       },
     ],
-    { model: 'claude-opus-5-5' as GenerateOptions['model'], generate: () => Promise.reject(new Error('no rewrite')) }
+    { model: 'claude-opus-5-5', generate: () => Promise.reject(new Error('no rewrite')) }
   );
   assert.equal(grounded.sections[0].narrative, 'Discounts above 50 now throw. Only `checkout` calls it [F1].');
   assert.equal(grounded.stats.removed, 1);

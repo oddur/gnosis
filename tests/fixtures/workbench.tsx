@@ -64,10 +64,10 @@ import { applyDiagramOutcome } from '../../lib/explanation-diagrams';
 // The browser checks wait on window.__gnosisSettled instead of sleeping (lib/test-settled.ts).
 installSettledRegistry();
 // Saved like the main process: full PRs, with summary rows in each snapshot.
-let fixtureMutes: { member: import('../../lib/workbench').ReviewMember; mutedAt: string }[] = JSON.parse(sessionStorage.getItem('fixture-mutes') ?? '[]');
+let fixtureMutes: { member: import('../../lib/workbench').ReviewMember; mutedAt: string }[] = JSON.parse(sessionStorage.getItem('fixture-mutes') ?? '[]') as { member: import('../../lib/workbench').ReviewMember; mutedAt: string }[];
 const fixtureMutedUrls = () => new Set(fixtureMutes.map(entry => entry.member.url));
 const fixtureSnoozes = createFixtureSnoozes(() => items.flatMap(item => item.subject.members));
-let fixtureStars: import('../../lib/starred-prs').StarredPr[] = JSON.parse(sessionStorage.getItem('fixture-stars') ?? '[]');
+let fixtureStars: import('../../lib/starred-prs').StarredPr[] = JSON.parse(sessionStorage.getItem('fixture-stars') ?? '[]') as import('../../lib/starred-prs').StarredPr[];
 const filterStorageKey = 'fixture-queue-filters' + location.search;
 let queueFilters = normalizeQueueFilters(JSON.parse(sessionStorage.getItem(filterStorageKey) ?? 'null'));
 const viewsStorageKey = 'fixture-views' + location.search;
@@ -926,9 +926,9 @@ let prefs: Preferences = {
   checksView: sessionStorage.getItem('fixture-checks-view') === 'graph' ? 'graph' : 'list',
   ...(sessionStorage.getItem('fixture-predict-navigation') === 'false' ? { predictNavigation: false } : {}),
   ...(JSON.parse(sessionStorage.getItem('fixture-preloading') ?? '{}') as Partial<Preferences>),
-  prInactivityDays: JSON.parse(sessionStorage.getItem('fixture-inactivity-days') ?? '30'),
+  prInactivityDays: JSON.parse(sessionStorage.getItem('fixture-inactivity-days') ?? '30') as Preferences['prInactivityDays'],
   // Diff appearance survives a reload, as preferences.json does (tests/noise-filter-browser.ts).
-  ...(sessionStorage.getItem('fixture-diff-appearance') ? { diffAppearance: JSON.parse(sessionStorage.getItem('fixture-diff-appearance') ?? '{}') } : {}),
+  ...(sessionStorage.getItem('fixture-diff-appearance') ? { diffAppearance: JSON.parse(sessionStorage.getItem('fixture-diff-appearance') ?? '{}') as Preferences['diffAppearance'] } : {}),
   instructions: '',
   provider: 'claude',
   model: DEFAULT_CLAUDE_MODEL,
@@ -1087,7 +1087,7 @@ fixtureNotifications.fixtureNotificationActions = [];
 fixtureNotifications.fixtureNotificationCalls = [];
 let deepLinkSequence = 0;
 const unreadScenario = new URLSearchParams(location.search).has('unread');
-const fixtureReads: Record<string, PrReadState> = unreadScenario ? JSON.parse(sessionStorage.getItem('fixture-read-state') ?? 'null') ?? Object.fromEntries(items.flatMap(item => item.subject.members).map(member => {
+const fixtureReads: Partial<Record<string, PrReadState>> = unreadScenario ? (JSON.parse(sessionStorage.getItem('fixture-read-state') ?? 'null') as Partial<Record<string, PrReadState>> | null) ?? Object.fromEntries(items.flatMap(item => item.subject.members).map(member => {
   const versions = emptyReadVersions();
   const unread = member.number === 121 || member.number === 152 || (queueLayoutScenario && QUEUE_LAYOUT_UNREAD.includes(member.number)) ? ['commits' as const] : [];
   if (unread.length) versions.commits = 1;
@@ -1474,7 +1474,7 @@ const mocks = {
       starredItems: visibleFixtureItems().filter(item=>item.starred),
       filters: queueFilters,
       savedViews: { ...savedViews, counts: Object.fromEntries(savedViews.views.map(view => [view.id, items.filter(item => matchesQueueFilters(item, view.filters, Date.now(), 'oddur')).length])) },
-      items: onboardingScenario && !fixtureStarted && !JSON.parse(sessionStorage.getItem('fixture-onboarding') ?? '{}').completed ? [] : visibleFixtureItems(),
+      items: onboardingScenario && !fixtureStarted && !(JSON.parse(sessionStorage.getItem('fixture-onboarding') ?? '{}') as { completed?: boolean }).completed ? [] : visibleFixtureItems(),
       warnings: [],
       remaining: polishScenario || briefingChipsScenario ? 0 : 7,
       ...(briefingChipsScenario ? { briefingBudget: { limit: 10, used: 10, remaining: 0, resetsAt: date, repositories: {} } } : {}),
@@ -1638,6 +1638,7 @@ if (new URLSearchParams(location.search).has('shell-startup-failure')) {
   const load = mocks.loadPreferences;
   mocks.loadPreferences = () => sessionStorage.getItem('fixture-startup-recovered')
     ? load() : Promise.reject(new Error('Settings temporarily unavailable.'));
+  // oxlint-disable-next-line typescript/unbound-method -- called with .call(this) below
   const read = Storage.prototype.getItem, write = Storage.prototype.setItem;
   Storage.prototype.getItem = function(key) {
     if (key === 'gnosis-queue-selection') throw new Error('Storage unavailable');
@@ -1645,7 +1646,7 @@ if (new URLSearchParams(location.search).has('shell-startup-failure')) {
   };
   Storage.prototype.setItem = function(key, value) {
     if (key === 'gnosis-queue-selection') throw new Error('Storage full');
-    return write.call(this, key, value);
+    write.call(this, key, value);
   };
 }
 if (queueLayoutScenario) {
@@ -1748,7 +1749,7 @@ if (new URLSearchParams(location.search).has('github-sync')) {
 }
 if (new URLSearchParams(location.search).has('saved-view-sync')) {
   const { installSavedViewSync } = await import('./saved-view-sync');
-  installSavedViewSync(mocks as unknown as Record<string, unknown>, items);
+  installSavedViewSync(mocks, items);
 }
 if (new URLSearchParams(location.search).has('github-writes')) {
   const { installGitHubWritesFixture } = await import('./github-writes');
@@ -1768,12 +1769,12 @@ if (new URLSearchParams(location.search).has('optimistic-actions')) {
 }
 if (new URLSearchParams(location.search).has('instant-views')) {
   const { installInstantViews } = await import('./instant-views');
-  installInstantViews(mocks as unknown as Record<string, unknown>);
+  installInstantViews(mocks);
 }
 // ?overview: the Overview suite's day of work (#390).
 if (new URLSearchParams(location.search).has('overview')) {
   const { installOverviewFixture } = await import('./overview');
-  installOverviewFixture(mocks as unknown as Record<string, unknown>, items);
+  installOverviewFixture(mocks, items);
 }
 // Main stamps every snapshot it returns. Stamp here too, after any test override, so revisions
 // always describe what the override returned. Reading saved reviews for the stamp is not counted.
@@ -1929,7 +1930,7 @@ if (new URLSearchParams(location.search).has('local-work')) {
   };
   // Last activity, for the sidebar's order: the most recent five show, detached ones fold.
   const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
-  const activity: Record<string, number> = { 'command-queue': 2, 'agent-7f3a': 5, 'fix-0': 10, 'retry-limits': 60, 'docs-refresh': 2 * 1440, engine: 3 * 1440 };
+  const activity: Partial<Record<string, number>> = { 'command-queue': 2, 'agent-7f3a': 5, 'fix-0': 10, 'retry-limits': 60, 'docs-refresh': 2 * 1440, engine: 3 * 1440 };
   for (const worktree of localWork.repos[0].worktrees) {
     const minutes = activity[worktree.path.split('/').pop() ?? ''];
     if (minutes !== undefined) worktree.activity = minutesAgo(minutes);

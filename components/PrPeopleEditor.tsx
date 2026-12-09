@@ -412,7 +412,7 @@ export function PrPeopleEditor({
       if (!existing) byKey.set(option.key, option);
       else if (existing.kind === 'user' && option.kind === 'user')
         byKey.set(option.key, { ...option, person: { ...existing.person, ...option.person }, hint: existing.hint ?? option.hint });
-      else if (existing.kind !== 'milestone') byKey.set(option.key, { ...existing, ...option } as Option);
+      else if (existing.kind !== 'milestone') byKey.set(option.key, { ...existing, ...option });
     };
     for (const option of initial.options) add(option);
     for (const list of [candidates.base, ...candidates.found]) {

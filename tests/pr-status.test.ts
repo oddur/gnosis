@@ -175,7 +175,7 @@ void test('concurrent status reads share one fetch and an account change discard
   release();
   await third;
   assert.equal(reads, 2);
-  assert.equal(h.cache.get(`pr-status:v1:${url}`, (v): v is unknown => true), undefined);
+  assert.equal(h.cache.get(`pr-status:v1:${url}`, (_v): _v is unknown => true), undefined);
   assert.equal(await status.cached(h.client, url, head), undefined);
 });
 

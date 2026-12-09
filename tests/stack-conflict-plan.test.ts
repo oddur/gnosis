@@ -32,13 +32,13 @@ void test('the plan names the lowest conflicting PR, then moves up once it is re
   subject.members = [c, a, b];
   const plan = stackConflictPlan(subject, lookup([clear(a), conflicted(b), conflicted(c)]));
   assert.equal(plan?.step.kind, 'conflicts');
-  assert.equal(plan?.step.member.number, 102);
-  assert.equal(plan?.step.text, '2 PRs in this stack conflict. Resolve from the bottom up.');
-  assert.deepEqual(plan?.conflicting.map((member) => member.number), [102, 103]);
+  assert.equal(plan.step.member.number, 102);
+  assert.equal(plan.step.text, '2 PRs in this stack conflict. Resolve from the bottom up.');
+  assert.deepEqual(plan.conflicting.map((member) => member.number), [102, 103]);
   // #102 was resolved and pushed: its new head reads clear, and the plan names #103.
   const next = stackConflictPlan(subject, lookup([clear(a), clear(b), conflicted(c)]));
   assert.equal(next?.step.member.number, 103);
-  assert.equal(next?.step.text, '#103 has merge conflicts.');
+  assert.equal(next.step.text, '#103 has merge conflicts.');
   assert.equal(stackConflictPlan(subject, lookup([clear(a), clear(b), clear(c)])), undefined);
   // Status for an older head says nothing about the new one.
   assert.equal(stackConflictPlan(subject, lookup([conflicted({ ...a, headSha: 'old' })])), undefined);
@@ -62,7 +62,7 @@ void test('a PR whose parent merged has to move only while it targets the merged
   // Move first, then resolve: a PR that targets the merged branch and conflicts is a move.
   const plan = stackConflictPlan(subject, lookup([conflicted(child)]));
   assert.equal(plan?.step.kind, 'move');
-  assert.equal(plan?.step.text, '#101 merged. #102 needs to move onto main.');
+  assert.equal(plan.step.text, '#101 merged. #102 needs to move onto main.');
 });
 
 void test('a merged long-lived branch that is still there is not a stack parent; a deleted branch always is (#468)', () => {

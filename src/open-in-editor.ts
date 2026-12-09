@@ -140,6 +140,7 @@ type Spawn = (
  * editor that keeps running is neither tied to Gnosis nor killed for its output. Resolves once the program started and
  * rejects when it cannot start.
  */
+// oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
 export function launchCommand(file: string, args: string[], spawn: Spawn = nodeSpawn as unknown as Spawn, cwd?: string) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(file, args, { shell: false, detached: true, stdio: 'ignore', windowsHide: true, ...(cwd ? { cwd } : {}) });
@@ -149,6 +150,7 @@ export function launchCommand(file: string, args: string[], spawn: Spawn = nodeS
     });
     child.once('error', (error) =>
       reject(
+        // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
         (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
           ? new Error(`Cannot find ${file}. Check the command in Settings › Integrations.`)
           : (error ?? new Error(`Cannot start ${file}.`))

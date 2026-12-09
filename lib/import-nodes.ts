@@ -96,7 +96,7 @@ const aliased = (part: string): [name: string, local: string | undefined] => {
   const [name, local] = part.split(/\s+as\s+/) as [string, string | undefined];
   return [name, local];
 };
-const group = (match: RegExpExecArray, index: number): string | undefined => match[index] as string | undefined;
+const group = (match: RegExpExecArray, index: number): string | undefined => match[index];
 const unquote = (text: string) => /(['"`])([^'"`]*)\1/.exec(text)?.[2] ?? null;
 
 /** Expands Rust `a::{b, c::{d as e}}` into paths with an optional alias. */

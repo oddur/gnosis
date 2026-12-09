@@ -165,7 +165,7 @@ void test('refreshing 25 PR signals does not serialize or synchronously rewrite 
     fetch: (() => Promise.resolve(
       new Response(JSON.stringify({ data: responses }), {
         headers: { 'content-type': 'application/json' },
-      }))) as typeof fetch,
+      }))),
   });
   try {
     await pool.setStorage(path.join(f.dir, 'github-budget.json'));

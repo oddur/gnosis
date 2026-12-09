@@ -542,7 +542,7 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, checked);
       continue;
     }
-    ops.push({ ...checked, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) } as SchemaOp);
+    ops.push({ ...checked, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) });
   }
   for (const wire of (Array.isArray(record.nonSchema) ? record.nonSchema : []) as unknown[]) {
     if (!isRecord(wire)) continue;
@@ -614,7 +614,7 @@ export async function extractWithModel(
       signal: deps.signal,
       systemPrompt: MODEL_EXTRACTION_PROMPT,
       content: numberedSource(path, text),
-      ...(structured ? { jsonSchema: MODEL_EXTRACTION_SCHEMA as unknown as Record<string, unknown> } : {}),
+      ...(structured ? { jsonSchema: MODEL_EXTRACTION_SCHEMA } : {}),
     });
   let raw: string;
   try {

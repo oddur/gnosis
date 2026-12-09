@@ -61,7 +61,7 @@ void test('rate-limited contents wait for GitHub and resume without losing progr
           headers: { 'content-type': 'application/json' },
         })
       );
-    }) as typeof fetch,
+    }),
   });
   const progress: ContentProgress[] = [];
   const client = pool.client('account');

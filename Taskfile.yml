@@ -12,12 +12,12 @@ tasks:
       - npm start
 
   lint:
-    desc: Run ESLint
+    desc: Run oxlint
     cmds:
       - npm run lint
 
   lint:fix:
-    desc: Run ESLint with auto-fix
+    desc: Run oxlint with auto-fix
     cmds:
       - npm run lint:fix
 

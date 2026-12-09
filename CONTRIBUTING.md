@@ -34,8 +34,8 @@ Run `task --list` to see all tasks. Key ones:
 ```
 task setup          # Install npm deps
 task dev            # Start Electron dev server
-task lint           # Run ESLint
-task lint:fix       # Run ESLint with auto-fix
+task lint           # Run oxlint
+task lint:fix       # Run oxlint with auto-fix
 task format         # Format code with Prettier
 task format:check   # Check formatting
 task package        # Package the app
@@ -58,7 +58,7 @@ That's it. Hooks now run automatically on every `git commit`.
 
 ### What the hooks do
 
-- **ESLint** — lints and auto-fixes JS/TS files
+- **oxlint** — lints and auto-fixes JS/TS files, with type-aware rules
 - **Prettier** — formats code on commit
 - **TruffleHog** — blocks commits containing secrets
 - **Trailing whitespace / end-of-file fixer** — enforces clean files
@@ -95,7 +95,7 @@ Set `GNOSIS_DOCKER_PLATFORM=linux/amd64` to match CI's architecture on Apple Sil
 
 ## Code style
 
-- ESLint and Prettier handle formatting — pre-commit fixes it on commit, or run `task format` and `task lint:fix` manually
+- oxlint and Prettier handle formatting — pre-commit fixes it on commit, or run `task format` and `task lint:fix` manually
 
 ## Performance trace
 

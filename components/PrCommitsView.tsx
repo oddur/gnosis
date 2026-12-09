@@ -42,7 +42,7 @@ interface Position {
 function restore(id: string): Position {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(`gnosis-commits:${id}`) ?? '{}');
-    return value && typeof value === 'object' ? (value as Position) : {};
+    return value && typeof value === 'object' ? (value) : {};
   } catch {
     return {};
   }

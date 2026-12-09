@@ -393,10 +393,10 @@ void describe('planner', () => {
     };
     const prompts: string[] = [];
     t.mock.method(claudeProvider, 'generate', ({ content }: { content: string }) => (prompts.push(content), Promise.resolve(JSON.stringify(plan))));
-    const on = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never, undefined, false, undefined, undefined, 'conservative');
+    const on = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5', undefined, false, undefined, undefined, 'conservative');
     assert.deepEqual(on.noise, plan.noise);
     assert.match(prompts[0], /Reduce noise: Conservative/);
-    const off = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never);
+    const off = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5');
     assert.equal(off.noise, undefined);
     assert.doesNotMatch(prompts[1], /NOISE:/);
   });
@@ -421,7 +421,7 @@ void describe('routing', () => {
     hunk(`@@ -${i * 10 + 1},1 +${i * 10 + 1},2 @@`, [` a${i}`, `+b${i}`], i === 3 ? 'src/b.ts' : 'src/a.ts', `hunk-${i}`)
   );
   const topic = (title: string, hunkIds: string[], dependsOn: string[] = []): TopicPlan =>
-    ({ title, hunkIds, dependsOn, order: 1, slideType: 'feature', importance: 'important', narrativeBrief: '' }) as TopicPlan;
+    ({ title, hunkIds, dependsOn, order: 1, slideType: 'feature', importance: 'important', narrativeBrief: '' });
   const seen = new Set(['hunk-0', 'hunk-1', 'hunk-2', 'hunk-3']);
   void test('fail closed: a hunk the planner neither assigns nor lists stays for Other changes', () => {
     const { topics, cut } = applyNoise([topic('Main', ['hunk-0'])], hunks, new Map(), [{ hunkId: 'hunk-1', reason: 'typo' }], 'conservative', seen);

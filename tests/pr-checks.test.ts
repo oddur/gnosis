@@ -341,10 +341,10 @@ void test('a completed job log is read once, so an Eager prediction makes "Job l
   );
   const original = globalThis.fetch;
   let downloads = 0;
-  globalThis.fetch = (() => {
+  globalThis.fetch = () => {
     downloads++;
     return Promise.resolve(new Response('FAIL line 12'));
-  }) as unknown as typeof fetch;
+  };
   try {
     // The check list says the job completed, so its log can no longer change.
     const snapshot = await readPrChecks(h.client, { url, headSha: sha });

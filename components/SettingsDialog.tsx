@@ -420,7 +420,7 @@ export function SettingsDialog({
     const saved = lastSaved.current;
     if (saved) {
       applyTheme(saved.theme);
-      applyCodeFont(saved.codeFont as CodeFont);
+      applyCodeFont(saved.codeFont);
       onThemeChange?.(saved.codeTheme);
     }
     onOpenChange(false);

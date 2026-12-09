@@ -239,7 +239,7 @@ import { checkForUpdate, listReleases, normalizeUpdateChannel, type UpdateChanne
 import { isPrereleaseVersion } from '../lib/version';
 import { upToDateMessage } from '../lib/update-channel';
 import { createUpdateChecks, type UpdateChecks } from './update-checks';
-import type { DiagramPlan, UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
+import type { UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
 import { applyCodeTheme } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
 import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
@@ -288,7 +288,7 @@ import { createNotificationStore } from './notification-store';
 import { createSinceLog } from './since-log-service';
 import { sinceEventsFromNotifications, type SinceEvent } from '../lib/since-log';
 import { isRereviewLines, parseRereviewTargets, rereviewCacheKey, rereviewCompare, rereviewSize, type RereviewLines } from '../lib/rereview-lines';
-import { createNotificationService, type DesktopNotification, type ToastAction } from './notification-service';
+import { createNotificationService, type ToastAction } from './notification-service';
 import { createDeepLinks } from './deep-link-service';
 import { botAllowed, notificationSettings, normalizeNotificationPreferences, NOTIFICATION_EVENT_TYPES, parsePauseRequest, pauseUntil } from '../lib/notification-settings';
 import { commentEvent, withChangeRequest, type CommentCandidate } from '../lib/notification-comments';
@@ -1673,7 +1673,7 @@ function rebuildTrayMenuNow(): void {
       onShowWindow: showOrCreateWindow,
       onNavigateToReview: navigateToReview,
       onOpenExternal: (url: string) => {
-        try { if (new URL(url).protocol === 'https:') void shell.openExternal(url); } catch {}
+        try { if (new URL(url).protocol === 'https:') void shell.openExternal(url); } catch { /* not a URL: nothing to open */ }
       },
       onQuit: () => app.quit(),
     });
@@ -2167,7 +2167,7 @@ handleInteractive('save-pat', async (_event, token: string, prUrl?: string) => {
 });
 
 function handleInteractive(channel: string, listener: Parameters<typeof ipcMain.handle>[1]) {
-  ipcMain.handle(channel, (event, ...args): unknown =>
+  ipcMain.handle(channel, (event, ...args: unknown[]): unknown =>
     withGitHubPriority('interactive', (): unknown => listener(event, ...args)));
 }
 
@@ -3599,7 +3599,7 @@ async function runBackgroundGeneration(
       // Its own instance of the conflict checks' worker (src/conflict-checks.ts), so it never waits behind a conflict
       // check: 10 s for each file. Cancelling the explanation stops it. Fail closed: no answer, no rule cuts.
       const noiseWorker = explanationWorker();
-      const stop = () => noiseWorker.dispose();
+      const stop = () => void noiseWorker.dispose();
       signal.addEventListener('abort', stop, { once: true });
       let answers: Awaited<ReturnType<typeof noiseWorker.noise>>;
       try {
@@ -3607,7 +3607,7 @@ async function runBackgroundGeneration(
       } finally {
         signal.removeEventListener('abort', stop);
         // Focused sections slices with the same worker next.
-        if (!focused) noiseWorker.dispose();
+        if (!focused) void noiseWorker.dispose();
       }
       signal.throwIfAborted();
       ruleCuts = ruleNoise(indexedHunks, fileContents, headFileContents, classifiedNoise(requests, answers), noiseLevel);
@@ -3661,7 +3661,7 @@ async function runBackgroundGeneration(
     if (focused) {
       reportReviewPhase({ reviewId, phase: 'Slicing large hunks' });
       const sliceWorker = explanationWorker();
-      const stop = () => sliceWorker.dispose();
+      const stop = () => void sliceWorker.dispose();
       signal.addEventListener('abort', stop, { once: true });
       try {
         const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
@@ -3671,7 +3671,7 @@ async function runBackgroundGeneration(
         focus = focusIndex(planningHunks, []);
       } finally {
         signal.removeEventListener('abort', stop);
-        sliceWorker.dispose();
+        void sliceWorker.dispose();
       }
       signal.throwIfAborted();
     }
@@ -4063,6 +4063,7 @@ async function runBackgroundGeneration(
       }
       reportReviewPhase({reviewId,phase:'Writing topics',completed:0,total:sortedTopics.length});
 
+      const topicCheckpoint = checkpoint;
       // Fire all writers in parallel — the CLI/API handles its own rate limiting
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
@@ -4072,7 +4073,7 @@ async function runBackgroundGeneration(
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
             const topicId = `slide-${slideNum}`;
-            const saved = checkpoint!.get(topicKey);
+            const saved = topicCheckpoint.get(topicKey);
             if (!saved) explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'writing' });
             const writerOutput = saved ?? await generateSlide({
               topicContext: topicCtx,
@@ -4097,7 +4098,7 @@ async function runBackgroundGeneration(
               throw error;
             });
 
-            await checkpoint!.set(topicKey, writerOutput);
+            await topicCheckpoint.set(topicKey, writerOutput);
             completedSections++;
             const diffHunks = topicHunks[idx];
             const shownIn = ownerSections(topic.hunkIds, owners, idx, keptCount);
@@ -4534,7 +4535,7 @@ async function runBackgroundGeneration(
       snapshot: reviewSnapshot,
     });
 
-    await checkpoint?.clear().catch(error => console.warn('[main] Could not remove generation checkpoint:', error));
+    await checkpoint?.clear().catch((error: unknown) => console.warn('[main] Could not remove generation checkpoint:', error));
     explanationBuilds.event(reviewId, { type: 'finish', status: 'completed' });
     // A dropped diagram leaves no trace in the reader: Activity says which and why.
     activities.finish(`review:${reviewId}`, 'completed', 'Explanation ready', diagramRun?.notes.length ? diagramRun.notes : undefined);
@@ -4570,7 +4571,7 @@ async function runBackgroundGeneration(
   } finally {
     optionalMetadata?.finish();
     symbolNotesStop.abort();
-    treeSitterWorker?.dispose();
+    void treeSitterWorker?.dispose();
     explanationBuilds.clear(reviewId);
     diagramStop.abort();
     activeGenerations.delete(reviewId);
@@ -4780,7 +4781,7 @@ const notifications = createNotificationService({
           if (event === 'reply') notification.on('reply', details => { (listener as unknown as (text: string) => void)(details.reply); });
           else if (event === 'action') notification.on('action', details => { (listener as unknown as (index: number) => void)(details.actionIndex); });
           else notification.on(event as 'show', listener as unknown as () => void);
-        }) as DesktopNotification['on'],
+        }),
         show: () => notification.show(),
         close: () => notification.close(),
       };
@@ -4956,13 +4957,14 @@ async function withFailedCheckNames(events: NotificationEvent[]): Promise<Notifi
   if (!failing.length || !token) return events;
   try {
     const client = getGitHubClient(token);
-    const snapshots = await withGitHubPriority('background', () => readPrChecksBatch(client, failing.map(event => ({ url: event.url!, headSha: event.checks!.headSha }))));
+    const snapshots = await withGitHubPriority('background', () => readPrChecksBatch(client, failing.flatMap(event => (event.url && event.checks ? [{ url: event.url, headSha: event.checks.headSha }] : []))));
     return events.map(event => {
-      const snapshot = event.type === 'checks-failed' && event.checks ? snapshots.find(item => item.url === event.url && item.headSha === event.checks!.headSha) : undefined;
+      const headSha = event.type === 'checks-failed' ? event.checks?.headSha : undefined;
+      const snapshot = headSha === undefined ? undefined : snapshots.find(item => item.url === event.url && item.headSha === headSha);
       if (!snapshot || !event.checks) return event;
       const failed = snapshot.checks.filter(check => checkGroup(check) === 'attention');
       // The click selects the first failing check, when its id is one a link can name.
-      const first = String(failed[0]?.id ?? '');
+      const first = failed[0]?.id ?? '';
       const target = event.target?.kind === 'pr' && /^[1-9]\d{0,19}$/.test(first) ? { target: { ...event.target, check: first } } : {};
       return { ...event, ...target, checks: { ...event.checks, failed: failed.length || event.checks.failed, total: snapshot.checks.length || event.checks.total, names: failed.map(check => check.name) } };
     });
@@ -5425,6 +5427,7 @@ const searchIndex = createSearchIndexer({
 githubClients.onCacheChange(change => searchIndex.cacheChanged(change));
 void startup.all.then(() => setTimeout(() => void searchIndex.start().catch((error: unknown) => console.warn('Could not build the search index:', error)), SEARCH_INDEX_DELAY_MS).unref(), () => {});
 ipcMain.handle('command-search', (_event, query: string, includeBots: boolean, recentIds: string[]) =>
+  // oxlint-disable-next-line typescript/no-unnecessary-boolean-literal-compare -- IPC input: only a real true counts
   searchIndex.search(query, includeBots === true, Array.isArray(recentIds) ? recentIds.filter(id=>typeof id==='string').slice(0,20) : []));
 handleInteractive('command-github-search', async (_event, query: string) => {
   const token = getResolvedToken();
@@ -7076,7 +7079,7 @@ function inspectionPriority<T>(mode: { background?: boolean; predicted?: unknown
 /** File and comparison reads pass `true` for queue preparation, `'view'` for a view read, or `{ predicted }` for a prediction. */
 const inspectionMode = (value: unknown): { background?: boolean; predicted?: string; view?: boolean } =>
   value === true ? { background: true } : value === 'view' ? { view: true } : value && typeof value === 'object' && 'predicted' in value
-    ? { predicted: predictionLabel((value as { predicted: unknown }).predicted) } : {};
+    ? { predicted: predictionLabel((value).predicted) } : {};
 ipcMain.handle('stack-changes', (event, subject: ReviewSubject, refresh: boolean, options: InspectionLoadOptions = {}) =>
   inspectionPriority(options, () => runInspection(event, options, async signal => {
     const client = changesClient();

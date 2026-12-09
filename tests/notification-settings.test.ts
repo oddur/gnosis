@@ -4,7 +4,7 @@ import { notificationSettings, normalizeNotificationPreferences, isPaused } from
 import { planSweep, sweepInterval, syncMode, watchInterval, SWEEP_ACTIVE_MS, SWEEP_SETTLED_MS } from '../lib/notification-cadence';
 import { mine, signals, readySignals, T0 } from './notification-fixtures';
 
-test('defaults: desktop and in-app on, every Phase 1 event on, team requests off, not paused', () => {
+void test('defaults: desktop and in-app on, every Phase 1 event on, team requests off, not paused', () => {
   const settings = notificationSettings({});
   assert.equal(settings.desktop, true);
   assert.equal(settings.inApp, true);
@@ -15,12 +15,12 @@ test('defaults: desktop and in-app on, every Phase 1 event on, team requests off
     assert.equal(settings.events[type], true, type);
 });
 
-test('an old preferences file keeps its desktop choice', () => {
+void test('an old preferences file keeps its desktop choice', () => {
   assert.equal(notificationSettings({ notifications: false }).desktop, false);
   assert.equal(notificationSettings({ notifications: true }).desktop, true);
 });
 
-test('invalid values fall back; the saved form is complete', () => {
+void test('invalid values fall back; the saved form is complete', () => {
   const settings = notificationSettings({ notificationSettings: { inApp: 'no', events: { approved: false, 'checks-failed': 1 }, pausedUntil: -5, introduced: 'yes' } });
   assert.equal(settings.inApp, true);
   assert.equal(settings.events.approved, false);
@@ -31,7 +31,7 @@ test('invalid values fall back; the saved form is complete', () => {
   assert.equal(isPaused({ pausedUntil: T0 + 1 }, T0), true);
 });
 
-test('sweep cadence: 120 s while checks run or mergeability is computing, 5 min otherwise, wider when cost is above 1', () => {
+void test('sweep cadence: 120 s while checks run or mergeability is computing, 5 min otherwise, wider when cost is above 1', () => {
   const pr = mine(1);
   assert.equal(sweepInterval(undefined), SWEEP_ACTIVE_MS);
   assert.equal(sweepInterval(signals(pr, { checks: 'pending' })), SWEEP_ACTIVE_MS);
@@ -45,7 +45,7 @@ test('sweep cadence: 120 s while checks run or mergeability is computing, 5 min 
   assert.equal(sweepInterval(readySignals(pr), 10), 5 * SWEEP_SETTLED_MS);
 });
 
-test('the sweep plans only due PRs, in batches of 25, and counts a fresh visible-row read', () => {
+void test('the sweep plans only due PRs, in batches of 25, and counts a fresh visible-row read', () => {
   const members = Array.from({ length: 60 }, (_, i) => mine(i + 1));
   const batches = planSweep({ members, signals: () => undefined, sweptAt: new Map(), now: T0 });
   assert.deepEqual(batches.map((b) => b.length), [25, 25, 10]);
@@ -57,7 +57,7 @@ test('the sweep plans only due PRs, in batches of 25, and counts a fresh visible
   assert.equal(planSweep({ members: [members[0]], signals: () => old, sweptAt: new Map(), now: T0 }).length, 1);
 });
 
-test('watch mode turns on only when no window is visible and desktop notifications are on', () => {
+void test('watch mode turns on only when no window is visible and desktop notifications are on', () => {
   const base = { signedIn: true, suspended: false, online: true, windowVisible: true, desktopNotifications: true };
   assert.equal(syncMode(base), 'sync');
   assert.equal(syncMode({ ...base, windowVisible: false }), 'watch');

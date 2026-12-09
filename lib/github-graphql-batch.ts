@@ -137,6 +137,7 @@ export async function readBlobs(client: Octokit, requests: readonly BlobRequest[
     );
     for (const [f, { request, index }] of batch.entries()) {
       const r = result?.repoAlias(request.owner, request.repo) ?? '';
+      // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
       const blob = result?.answer.data[r]?.[`f${f}`] as Blob | undefined;
       if (!result || blob === undefined || result.answer.failed(r, `f${f}`)) answers[index] = { kind: 'other', reason: 'failed' };
       else if (blob === null || blob.__typename !== 'Blob') answers[index] = { kind: 'absent' };
@@ -160,6 +161,7 @@ export async function readBlobs(client: Octokit, requests: readonly BlobRequest[
     );
     for (const [d, [key, request]] of batch.entries()) {
       const r = result?.repoAlias(request.owner, request.repo) ?? '';
+      // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
       const dir = result && !result.answer.failed(r, `d${d}`) ? (result.answer.data[r]?.[`d${d}`] as Dir | undefined) : undefined;
       for (const item of unlisted)
         if (dirOf(item) === key) modes.set(item.index, dir?.entries?.find((e) => e.name === nameOf(item.request.path))?.mode);

@@ -37,7 +37,7 @@ const prefs = (level: RepositoryNotificationLevel | undefined, events: Partial<R
     notificationSettings: { events, ...extra },
   });
 
-test('every event × level × global switch: the global switch is the ceiling, a level only narrows it', () => {
+void test('every event × level × global switch: the global switch is the ceiling, a level only narrows it', () => {
   for (const type of NOTIFICATION_EVENT_TYPES) {
     for (const level of REPOSITORY_NOTIFICATION_LEVELS) {
       for (const globalOn of [true, false]) {
@@ -55,7 +55,7 @@ test('every event × level × global switch: the global switch is the ceiling, a
   }
 });
 
-test('"on me" leaves out team review requests, approvals, and own-PR events on other people\'s PRs', () => {
+void test('"on me" leaves out team review requests, approvals, and own-PR events on other people\'s PRs', () => {
   assert.equal(levelAllows('on-me', { type: 'team-review-requested' }), false);
   assert.equal(levelAllows('on-me', { type: 'approved', mine: true }), false);
   assert.equal(levelAllows('on-me', { type: 'checks-failed', mine: false }), false);
@@ -66,7 +66,7 @@ test('"on me" leaves out team review requests, approvals, and own-PR events on o
   assert.equal(levelAllows('on-me', { type: 'reply' }), true);
 });
 
-test('a repository level, then All for watched repositories, then the "Other repositories" default', () => {
+void test('a repository level, then All for watched repositories, then the "Other repositories" default', () => {
   const settings = notificationSettings({
     watchedRepos: ['O/Watched', 'o/quiet'],
     repositorySettings: { 'o/quiet': { notifications: 'none' }, 'x/y': { notifications: 'on-me' } },
@@ -84,7 +84,7 @@ test('a repository level, then All for watched repositories, then the "Other rep
   assert.equal(eventGate({ type: 'explanation-ready', url: 'https://github.com/o/quiet/pull/3' }, settings), 'repository');
 });
 
-test('repository levels are normalized in RepositorySettings, and invalid values are dropped', () => {
+void test('repository levels are normalized in RepositorySettings, and invalid values are dropped', () => {
   assert.deepEqual(normalizeRepositorySettings({ 'O/R': { notifications: 'on-me' }, 'a/b': { notifications: 'some' }, 'c/d': { notifications: 'none', color: 'blue' } }), {
     'o/r': { notifications: 'on-me' },
     'c/d': { color: 'blue', notifications: 'none' },
@@ -96,7 +96,7 @@ test('repository levels are normalized in RepositorySettings, and invalid values
 
 // ── Bots ──
 
-test('bots never notify unless allowed; either login form matches the allow list', () => {
+void test('bots never notify unless allowed; either login form matches the allow list', () => {
   const event = { type: 'changes-requested' as const, repo: 'o/r', mine: true };
   assert.equal(eventGate({ ...event, actor: 'coderabbitai[bot]' }, prefs(undefined)), 'bot');
   assert.equal(eventGate({ ...event, actor: 'github-actions' }, prefs(undefined)), 'bot');
@@ -111,7 +111,7 @@ test('bots never notify unless allowed; either login form matches the allow list
   assert.deepEqual(normalizeBotLogins(['a[bot]', 'A[bot]', ' b ', 'not a login', 3, '-x']), ['a[bot]', 'b']);
 });
 
-test('a review from an App is marked as a bot from the signals, even without the [bot] suffix', () => {
+void test('a review from an App is marked as a bot from the signals, even without the [bot] suffix', () => {
   const pr = mine(1);
   const start = deriveEvents(undefined, { member: pr, signals: signals(pr, { opinions: [] }) }, { login: LOGIN, now: T0, initialized: true }).basis;
   const value = signals(pr, { checkedAt: T0 + 1, opinions: [{ id: '9', author: 'coderabbitai', state: 'CHANGES_REQUESTED' }] });
@@ -139,7 +139,7 @@ function steps(pr: ReviewMember, observations: { at: number; signals: QueueSigna
   return fired;
 }
 
-test('checks failed waits until no checks are pending, and says how many of how many failed', () => {
+void test('checks failed waits until no checks are pending, and says how many of how many failed', () => {
   const pr = mine(1);
   const fired = steps(pr, [
     { at: T0, signals: running(pr, T0, 'pending', 0, 14) },
@@ -151,10 +151,10 @@ test('checks failed waits until no checks are pending, and says how many of how 
   assert.deepEqual(fired.map(({ at, event }) => [at - T0, event.type]), [[180_000, 'checks-failed']]);
   assert.deepEqual(fired[0].event.checks, { failed: 2, total: 14, headSha: pr.headSha });
   assert.equal(eventLine(fired[0].event), '2 of 14 checks failed');
-  assert.equal(eventLine({ ...fired[0].event, checks: { ...fired[0].event.checks!, names: ['test-windows', 'lint'] } }), '2 of 14 checks failed: test-windows, lint');
+  assert.equal(eventLine({ ...fired[0].event, checks: { ...fired[0].event.checks, names: ['test-windows', 'lint'] } }), '2 of 14 checks failed: test-windows, lint');
 });
 
-test('checks failed fires after 20 minutes even while a job is still pending', () => {
+void test('checks failed fires after 20 minutes even while a job is still pending', () => {
   const pr = mine(1);
   const fired = steps(pr, [
     { at: T0, signals: running(pr, T0, 'pending', 0, 14) },
@@ -165,7 +165,7 @@ test('checks failed fires after 20 minutes even while a job is still pending', (
   assert.deepEqual(fired.map(({ at }) => at - T0), [60_000 + CHECKS_SETTLE_CAP_MS]);
 });
 
-test('checks failed fires again only after a new commit', () => {
+void test('checks failed fires again only after a new commit', () => {
   const pr = mine(1);
   const next = { ...pr, headSha: 'head-2' };
   const fired = steps(pr, [
@@ -182,7 +182,7 @@ test('checks failed fires again only after a new commit', () => {
   assert.deepEqual(delivered.map(({ event }) => event.key), [`checks-failed|${pr.url}|head-1`, `checks-failed|${pr.url}|head-2`]);
 });
 
-test('checks text: singular, all failed, and more than three names', () => {
+void test('checks text: singular, all failed, and more than three names', () => {
   assert.equal(checksLine({ failed: 1, total: 1, headSha: 'a' }), '1 check failed');
   assert.equal(checksLine({ failed: 3, total: 3, headSha: 'a', names: ['a', 'b', 'c'] }), '3 checks failed: a, b, c');
   assert.equal(checksLine({ failed: 5, total: 9, headSha: 'a', names: ['a', 'b', 'c', 'd', 'e'] }), '5 of 9 checks failed: a, b, c +2');
@@ -190,7 +190,7 @@ test('checks text: singular, all failed, and more than three names', () => {
 
 // ── Resolved: what the notification asked for is done ──
 
-test('the observation says which requests are handled: review submitted, checks green, merged', () => {
+void test('the observation says which requests are handled: review submitted, checks green, merged', () => {
   const pr = member(1, { requestedReviewers: [LOGIN] });
   const context = { login: LOGIN, now: T0, initialized: true };
   assert.ok(!deriveEvents(undefined, { member: pr }, context).resolved.includes('review-requested'));
@@ -281,7 +281,7 @@ const event = (type: NotificationEventType, n = 1, extra: Partial<NotificationEv
   ...extra,
 });
 
-test('priority order: review requested, changes requested and mention first; comments and approvals last', () => {
+void test('priority order: review requested, changes requested and mention first; comments and approvals last', () => {
   assert.equal(URGENCY['review-requested'], 1);
   assert.equal(URGENCY['changes-requested'], 1);
   assert.equal(URGENCY.mention, 1);
@@ -291,7 +291,7 @@ test('priority order: review requested, changes requested and mention first; com
   assert.equal(URGENCY.approved, 4);
 });
 
-test('a more urgent event closes the PR\'s notification and banners again', () => {
+void test('a more urgent event closes the PR\'s notification and banners again', () => {
   const h = harness();
   h.send(event('ready-to-merge'));
   assert.equal(h.desktop.length, 1);
@@ -307,7 +307,7 @@ test('a more urgent event closes the PR\'s notification and banners again', () =
   assert.equal(h.desktop[2].title, 'Changes requested · PR 1');
 });
 
-test('an equal or less urgent event waits 15 minutes, then one summary replaces the notification', () => {
+void test('an equal or less urgent event waits 15 minutes, then one summary replaces the notification', () => {
   const h = harness();
   h.send(event('checks-failed'));
   assert.equal(h.desktop.length, 1);
@@ -331,7 +331,7 @@ test('an equal or less urgent event waits 15 minutes, then one summary replaces 
   assert.equal(h.desktop[2].title, 'Approved · PR 1');
 });
 
-test('the quiet period is per PR', () => {
+void test('the quiet period is per PR', () => {
   const h = harness();
   h.send(event('reply', 1));
   h.send(event('reply', 2));
@@ -339,7 +339,7 @@ test('the quiet period is per PR', () => {
   assert.equal(h.desktop[0].closed, false);
 });
 
-test('events that waited survive a more urgent banner and are summed up after its quiet period', () => {
+void test('events that waited survive a more urgent banner and are summed up after its quiet period', () => {
   const h = harness();
   h.send(event('checks-failed'));
   h.send(event('approved'));
@@ -353,7 +353,7 @@ test('events that waited survive a more urgent banner and are summed up after it
   assert.equal(h.desktop[2].title, 'Approved · PR 1');
 });
 
-test('in-app toasts follow the same rule', () => {
+void test('in-app toasts follow the same rule', () => {
   const h = harness({ focused: true });
   h.send(event('ready-to-merge'));
   h.send(event('approved'));
@@ -366,7 +366,7 @@ test('in-app toasts follow the same rule', () => {
   assert.equal(h.toasts[2].title, 'Approved · PR 1');
 });
 
-test('quietSummary shows one waiting notification as it is, and several as counts', () => {
+void test('quietSummary shows one waiting notification as it is, and several as counts', () => {
   const one: NotificationDelivery = { id: 'a', kind: 'reply', title: 'New reply', body: 'PR', url: 'u', keys: ['k'], types: ['reply'], prTitle: 'PR' };
   assert.deepEqual(quietSummary([one], 'b', '10:42'), { ...one, id: 'b' });
   const two = quietSummary([one, { ...one, kind: 'mention', types: ['mention'] }], 'c', '10:42');
@@ -377,7 +377,7 @@ test('quietSummary shows one waiting notification as it is, and several as count
 
 // ── Clear when handled ──
 
-test('opening or reading the PR closes its notification, drops what waits and closes its toasts', () => {
+void test('opening or reading the PR closes its notification, drops what waits and closes its toasts', () => {
   const h = harness();
   h.send(event('checks-failed'));
   h.send(event('approved'));
@@ -392,7 +392,7 @@ test('opening or reading the PR closes its notification, drops what waits and cl
   assert.deepEqual(h.service.notifiedUrls(), ['https://github.com/o/r/pull/1']);
 });
 
-test('a resolved request closes only a notification about it', () => {
+void test('a resolved request closes only a notification about it', () => {
   const h = harness();
   h.send(event('checks-failed'));
   h.service.resolved('https://github.com/o/r/pull/1', ['review-requested']);
@@ -402,7 +402,7 @@ test('a resolved request closes only a notification about it', () => {
   assert.deepEqual(h.service.notifiedUrls(), []);
 });
 
-test('the settings gate runs in the service: a repository set to None and a bot are counted, not shown', () => {
+void test('the settings gate runs in the service: a repository set to None and a bot are counted, not shown', () => {
   const h = harness({ extra: { repositorySettings: { 'o/r': { notifications: 'none' } } } });
   h.send(event('review-requested'));
   assert.equal(h.desktop.length, 0);
@@ -416,7 +416,7 @@ test('the settings gate runs in the service: a repository set to None and a bot 
   assert.equal(allowed.desktop.length, 1);
 });
 
-test('"on me" in the service: checks failed on someone else\'s PR is left out, a review request is not', () => {
+void test('"on me" in the service: checks failed on someone else\'s PR is left out, a review request is not', () => {
   const h = harness({ extra: { repositorySettings: { 'o/r': { notifications: 'on-me' } } } });
   h.send(event('checks-failed', 1, { mine: false }));
   h.send(event('team-review-requested', 2, { mine: false }));
@@ -425,7 +425,7 @@ test('"on me" in the service: checks failed on someone else\'s PR is left out, a
   assert.equal(h.desktop.length, 1);
 });
 
-test('the store reports resolved types for every observed PR', async () => {
+void test('the store reports resolved types for every observed PR', async () => {
   const { createNotificationStore } = await import('../src/notification-store');
   const saved = new Map<string, unknown>();
   const storage = {

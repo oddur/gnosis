@@ -291,7 +291,7 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, sele
         onIntent?.(row?.dataset.queueId ?? null);
       }}
       onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
           // Menus are portaled, but their entry must stay mounted while keyboard focus is inside.
           const owner = (event.relatedTarget as HTMLElement | null)?.closest<HTMLElement>('[data-queue-id]');
           setFocused(owner?.dataset.queueId ?? null);
