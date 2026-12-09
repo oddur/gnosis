@@ -408,4 +408,12 @@ void test('a scroller is followed while something noted on it is active, and for
   assert.equal(scrollerFollowed(scroller), false);
   holding = true;
   assert.equal(scrollerFollowed(scroller), false, 'a follower that stopped is forgotten');
+  // Noting another forgets the stopped ones too, though nobody asked about the scroller in between.
+  const busy = {} as Element;
+  let first = true;
+  noteFollower(busy, () => first);
+  first = false;
+  noteFollower(busy, () => false);
+  first = true;
+  assert.equal(scrollerFollowed(busy), false, 'noting a follower forgets the stopped ones');
 });

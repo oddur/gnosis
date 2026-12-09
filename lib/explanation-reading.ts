@@ -92,12 +92,16 @@ export function sizeSections(
   };
   function step() {
     frame = 0;
-    release();
-    if (!scroller.isConnected || !waiting.length) return;
+    // Hidden, the frame laid nothing out: the batch is not sized yet, and goes first when the tab shows.
     if (!scroller.clientHeight) {
-      shown.observe(scroller);
+      for (const section of sizing) section.removeAttribute(SIZING);
+      waiting = [...sizing, ...waiting];
+      sizing = [];
+      if (scroller.isConnected && waiting.length) shown.observe(scroller);
       return;
     }
+    release();
+    if (!scroller.isConnected || !waiting.length) return;
     sizing = waiting.slice(0, BATCH);
     waiting = waiting.slice(BATCH);
     for (const section of sizing) section.setAttribute(SIZING, '');
@@ -127,6 +131,23 @@ export function sizeSections(
     near.disconnect();
     unregister();
   };
+}
+
+/**
+ * What a landing hold scrolls by after a layout (holdLandings): `change` is how far the content above the held section
+ * moved it, `anchored` how far the browser's scroll anchoring scrolled meanwhile. When the reader sees the section's
+ * start (`startShows`: its top within the reading line of the view's top, as a jump to it lands), its start is their
+ * place, and all that anchoring missed or overshot is made up: anchoring can follow growth inside the section, above
+ * the line it anchors to, and move the start away. Inside the section, the browser's anchor is nearer the reader's
+ * line, so only what anchoring fell short of is made up, never more than the change. 0 when nothing is to be made up.
+ */
+export function landingCorrection(change: number, anchored: number, startShows: boolean): number {
+  if (Math.abs(change) < 1) return 0;
+  const missed = change - anchored;
+  if (Math.abs(missed) < 1) return 0;
+  if (startShows) return missed;
+  if (Math.sign(missed) !== Math.sign(change)) return 0;
+  return Math.abs(missed) > Math.abs(change) ? change : missed;
 }
 
 /** How long a landing is held at most, in ms. */
@@ -192,8 +213,10 @@ export function holdLandings(
       return;
     }
     const change = placeOf(hold.anchor) - hold.place;
-    const missed = change - (scroller.scrollTop - hold.scrollTop);
-    if (Math.abs(change) >= 1 && Math.abs(missed) >= 1) {
+    // Where the hold keeps the section's top, against the view's top.
+    const offset = hold.place - hold.scrollTop;
+    const missed = landingCorrection(change, scroller.scrollTop - hold.scrollTop, offset >= -READING_LINE);
+    if (missed) {
       scroller.scrollTop += missed;
       noteLayout({
         kind: 'keep-place',
@@ -228,11 +251,22 @@ export function holdLandings(
     pressedAt = undefined;
     if (Math.abs(scroller.scrollTop - from) > scroller.clientHeight) arm();
   };
+  // A press whose pointerup never comes (a context menu, the window losing focus, a release outside it) ends too.
+  const forget = () => {
+    pressedAt = undefined;
+  };
+  const moved = (event: PointerEvent) => {
+    if (pressedAt !== undefined && event.buttons === 0) letGo();
+  };
   const inputs = ['wheel', 'keydown', 'touchstart'] as const;
   scroller.addEventListener('scroll', scrolled, { passive: true });
   scroller.addEventListener('pointerdown', pressed, { passive: true });
+  scroller.addEventListener('lostpointercapture', letGo, { passive: true });
   window.addEventListener('pointerup', letGo, { passive: true });
   window.addEventListener('pointercancel', letGo, { passive: true });
+  window.addEventListener('pointermove', moved, { passive: true });
+  window.addEventListener('contextmenu', forget, { passive: true });
+  window.addEventListener('blur', forget);
   for (const type of inputs) window.addEventListener(type, release, { capture: true, passive: true });
   return () => {
     release();
@@ -241,6 +275,10 @@ export function holdLandings(
     scroller.removeEventListener('pointerdown', pressed);
     window.removeEventListener('pointerup', letGo);
     window.removeEventListener('pointercancel', letGo);
+    scroller.removeEventListener('lostpointercapture', letGo);
+    window.removeEventListener('pointermove', moved);
+    window.removeEventListener('contextmenu', forget);
+    window.removeEventListener('blur', forget);
     for (const type of inputs) window.removeEventListener(type, release, { capture: true });
   };
 }

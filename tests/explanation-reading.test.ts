@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { READING_LINE, readingSectionPosition } from '../lib/explanation-reading';
+import { landingCorrection, READING_LINE, readingSectionPosition } from '../lib/explanation-reading';
 
 /** A 586px-high document at `top` 100 that scrolls `scrollHeight`, with sections at these tops in the viewport. */
 const page = (scrollTop: number, scrollHeight: number, tops: number[]) => ({
@@ -34,4 +34,22 @@ void test('at the end of the document, a short last section is read once its top
 void test('a document too short to scroll reads by the line alone', () => {
   const { scroller, sections } = page(0, 586, [100, 300, 500]);
   assert.equal(readingSectionPosition(scroller, sections), 0);
+});
+
+void test('a landing hold makes up what scroll anchoring missed, as far as the reader sees', () => {
+  // Inside the held section: content above it grew 90px, and anchoring scrolled 0, 30 or all 90 of it.
+  assert.equal(landingCorrection(90, 0, false), 90);
+  assert.equal(landingCorrection(90, 30, false), 60);
+  assert.equal(landingCorrection(90, 90, false), 0);
+  // Anchoring also followed 40px of growth inside the section, above its anchor near the reader's line: that stays.
+  assert.equal(landingCorrection(90, 130, false), 0);
+  // Anchoring went the other way: never more than the change.
+  assert.equal(landingCorrection(90, -20, false), 90);
+  assert.equal(landingCorrection(-60, -10, false), -50);
+  assert.equal(landingCorrection(-60, 15, false), -60);
+  // The section's start shows, as a jump to it lands: the start is the reader's place, so an overshoot is undone too.
+  assert.equal(landingCorrection(176, 377, true), -201);
+  assert.equal(landingCorrection(90, 30, true), 60);
+  assert.equal(landingCorrection(0.5, 0, true), 0, 'under a pixel is nothing');
+  assert.equal(landingCorrection(0, 80, true), 0, 'no change above, nothing to make up');
 });

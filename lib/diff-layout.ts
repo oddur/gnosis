@@ -8,10 +8,15 @@ export type DiffLayout = Preferences['diffLayout'];
 /** What keeps each scroller's position now: each entry says whether it still does. */
 const followers = new WeakMap<Element, Set<() => boolean>>();
 
-/** Notes that something places `scroller` while `active()` says so (a kept line, a jump, a held target, a restore). */
+/**
+ * Notes that something places `scroller` while `active()` says so (a kept line, a jump, a held target, a restore).
+ * Those that have stopped are forgotten here too, so a scroller nobody asks about keeps only the live ones, not every
+ * stopped follower and the diff it held.
+ */
 export function noteFollower(scroller: Element, active: () => boolean) {
   let set = followers.get(scroller);
   if (!set) followers.set(scroller, (set = new Set()));
+  for (const entry of [...set]) if (!entry()) set.delete(entry);
   set.add(active);
 }
 
@@ -315,7 +320,6 @@ export function scrollToMovingTarget(
   /** A smooth scroll is on its way and has not landed. */
   let scrolling = false;
   const active = () => !stopped && (scrolling || !!hold?.active());
-  noteFollower(scroller, active);
   const detach = () => {
     scrolling = false;
     clearTimeout(timer);
@@ -351,6 +355,8 @@ export function scrollToMovingTarget(
   }
   scroller.scrollTo({ top: destination, behavior: 'smooth' });
   scrolling = true;
+  // Noted once on its way: the hold it lands in notes itself (holdScrollTarget).
+  noteFollower(scroller, active);
   scroller.addEventListener('scrollend', land);
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   timer = setTimeout(stop, limit);

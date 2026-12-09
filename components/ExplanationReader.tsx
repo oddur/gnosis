@@ -120,16 +120,18 @@ export function ExplanationReader({
   const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
   // Sections take their real heights soon after the Explanation opens, and those near the view render ahead, so a
   // scroll past one does not find it at an estimate (lib/explanation-reading.ts). The sections sized so far are kept
-  // across tab switches and new reviews. The section the toolbar reads follows any change of the page's height, such
-  // as the end of the page moving while a section takes its height.
-  const sized = useRef(new WeakSet<Element>());
+  // across tab switches; a new review (a regenerate, a new snapshot) sizes them all again, as a section element can
+  // stay and hold new content. The section the toolbar reads follows any change of the page's height, such as the end
+  // of the page moving while a section takes its height.
+  const sized = useRef({ review, sections: new WeakSet<Element>() });
   const readSectionRef = useRef(() => {});
   const readingNode = reading.node;
   useEffect(() => {
     const element = readingNode.current;
     if (!active || !element) return;
     const sections = [...element.querySelectorAll<HTMLElement>(':scope > section')];
-    const stopSizing = sizeSections(element, sections, sized.current);
+    if (sized.current.review !== review) sized.current = { review, sections: new WeakSet() };
+    const stopSizing = sizeSections(element, sections, sized.current.sections);
     const heights = new ResizeObserver(() => readSectionRef.current());
     for (const section of sections) heights.observe(section);
     // A section jump places the page itself, and holds its section while it renders.
