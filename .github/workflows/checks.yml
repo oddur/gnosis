@@ -36,8 +36,9 @@ jobs:
     # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
     # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main, a
     # manual run and the nightly run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS
-    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request the macOS and
-    # Windows browser jobs run only the OS-sensitive suites (see `native-browser`). The `native-ci` label adds only the
+    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request (full-ci) the
+    # macOS and Windows browser jobs run only the OS-sensitive suites (see `native-browser`), and Check skips macOS
+    # (see `check`). The `native-ci` label adds only the
     # macOS and Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running
     # all jobs after a label change is also enough. If they can't be read, everything runs.
     # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
@@ -179,9 +180,16 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has at most one macOS entry.
       matrix:
-        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: all three run.
-        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: the full set runs.
+        # macOS only on main: a pull request, also with full-ci, runs Check on Linux and Windows only. macOS runners
+        # are scarce (the account runs at most 5 macOS jobs at once; PR runs waited up to 10 minutes for one, and some
+        # were cancelled after 15 minutes without one), and Check's unit tests rarely differ on macOS. On a PR, macOS
+        # runs only what is likely to differ there: the OS-sensitive browser suites (`native-browser`) and Package.
+        # A push to main, the nightly run and a manual run still run Check on macOS. The job name `Check (macos-latest)`
+        # is not a required check (`main` has none), and a PR never showed it without full-ci.
+        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -238,7 +246,8 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
           node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
       # Only when `native-browser` doesn't run in this run. On a PR it runs the OS-sensitive suites, which include every
-      # smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that.
+      # smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that. A PR runs Check on
+      # Windows only, not macOS (see the matrix), so on a PR this step can only run on Windows.
       - name: Browser smoke (PR, macOS / Windows)
         if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
@@ -340,7 +349,7 @@ jobs:
     # scripts/browser-suite-platforms.mjs); every other run runs every suite. The shards are balanced by each platform's
     # measured durations (scripts/browser-suite-durations-<platform>.json); their counts must match NATIVE_SHARDS (every
     # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. The account runs at most 5 macOS
-    # jobs at once, and Check and Package take one each.
+    # jobs at once, and Check (main only) and Package take one each.
     name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
     needs: changes
     # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
@@ -349,10 +358,18 @@ jobs:
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
+      # At most 2 macOS shards start at once, so a run queues its own macOS shards instead of taking every macOS runner
+      # (the account runs at most 5 at once) and starving other runs. max-parallel limits the whole matrix, not one OS,
+      # so the Windows entries come first and the limit is the Windows shard count + 2: every Windows shard starts at
+      # once, then 2 macOS shards. The trade-off: a queued macOS shard takes the next free slot, so when a Windows shard
+      # ends first, a third macOS shard can start. On a pull request (2 macOS shards) the limit changes nothing. With
+      # Check and Package, a push to main starts at most 4 macOS jobs at once; a full-ci PR at most 3.
+      max-parallel: ${{ github.event_name == 'pull_request' && 5 || 7 }}
       matrix:
-        # Pull requests: the OS-sensitive suites, in 2 macOS and 3 Windows shards (NATIVE_PR_SHARDS), so a few PRs at once
-        # fit the 5 macOS runners. Every other run: every suite, in 4 macOS and 5 Windows shards (NATIVE_SHARDS).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"}]') }}
+        # Pull requests: the OS-sensitive suites, in 3 Windows and 2 macOS shards (NATIVE_PR_SHARDS), so a few PRs at once
+        # fit the 5 macOS runners. Every other run: every suite, in 5 Windows and 4 macOS shards (NATIVE_SHARDS).
+        # Windows first: see max-parallel.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -464,6 +481,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has one macOS entry, so a limit of 2 would
+      # not lower macOS use and would only make Windows wait.
       matrix:
         # Match release packaging: the RPM maker needs the older rpmbuild layout.
         os: [ubuntu-24.04, macos-latest, windows-latest]

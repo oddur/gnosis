@@ -149,7 +149,8 @@ void test('checks.yml gates the heavy jobs on the one `heavy` output, and the na
   assert.match(jobs['native-browser'].if ?? '', /needs\.changes\.outputs\.native != 'false'/);
   assert.equal(
     jobs.check.strategy?.matrix?.os,
-    `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}`
+    // macOS only on main: a pull request, also with full-ci, runs Check on Linux and Windows.
+    `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}`
   );
   assert.doesNotMatch(jobs.check.if ?? '', /heavy/, 'Check runs its Linux row in the light set');
   for (const name of ['extension', 'site']) assert.doesNotMatch(jobs[name].if ?? '', /heavy|native/, name);

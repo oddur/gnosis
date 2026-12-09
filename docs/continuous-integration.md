@@ -10,14 +10,19 @@ Pull requests run a light set of checks. The heavy suites run on every push to `
 | Website, Browser extension                            | When they change         | When they change (Website on PRs only)              |
 | Linux browser suites, `Browser (shard n/8)`           | No                       | Yes, every suite                                    |
 | Windows unit tests, `Unit tests (windows-latest n/2)` | No                       | Yes                                                 |
-| `Check` on macOS and Windows                          | No                       | Yes                                                 |
+| `Check` on Windows                                    | No                       | Yes                                                 |
+| `Check` on macOS                                      | No                       | `main`, nightly and manual runs only; not on a PR with `full-ci` |
 | macOS and Windows browser suites                      | Only with `native-ci`    | Yes. PR: the OS-sensitive suites, 2 / 3 shards. Otherwise every suite, 4 / 5 shards |
 
-The table is for a change to the app; see [What each change runs](#what-each-change-runs) for changes that touch only docs, the website or the browser extension. You can start the full set on any branch by hand (Actions, Checks, Run workflow); a manual run also runs every browser suite on macOS and Windows.
+The table is for a change to the app; see [What each change runs](#what-each-change-runs) for changes that touch only docs, the website or the browser extension. You can start the full set on any branch by hand (Actions, Checks, Run workflow); a manual run also runs every browser suite on macOS and Windows. To iterate on one failing suite, run only that suite: see [Run one suite](#run-one-suite).
+
+### macOS runners
+
+macOS runners are the scarce ones. The account runs at most 5 macOS jobs at once, and in 14 runs before 2026-12-09 a macOS job waited 155 s for a runner on average and up to 10 minutes (Linux 17 s, Windows 5 s); some were cancelled after about 15 minutes without one. So on a pull request, also with `full-ci`, macOS runs only what is likely to differ there: the OS-sensitive browser suites (`Browser (macos-latest n/2, OS-sensitive)`) and `Package (macos-latest)`. `Check (macos-latest)` (unit tests on macOS) runs on a push to `main`, the nightly run and a manual run. Linux and Windows run on a PR what they ran before. The macOS browser shards also start at most 2 at a time (`max-parallel` on `native-browser`, with the Windows shards listed first because the limit counts the whole matrix), so one run doesn't take every macOS runner. A push to `main` then starts at most 4 macOS jobs at once, and a `full-ci` PR at most 3.
 
 ### Labels
 
-- **`full-ci`** runs the full set on the PR. Linux runs every browser suite, as on `main`; macOS and Windows run only the OS-sensitive suites ([Browser suites per platform](#browser-suites-per-platform)). Add it to a PR that changes platform code, packaging, the browser suites or CI itself, or when you want the heavy results before the merge.
+- **`full-ci`** runs the full set on the PR. Linux runs every browser suite, as on `main`; macOS and Windows run only the OS-sensitive suites ([Browser suites per platform](#browser-suites-per-platform)), and macOS runs no `Check` ([macOS runners](#macos-runners)). Add it to a PR that changes platform code, packaging, the browser suites or CI itself, or when you want the heavy results before the merge.
 - **`native-ci`** adds only the macOS and Windows browser suites (the OS-sensitive ones) to the light set, and runs every part, also for a docs-only PR. It is kept for older PRs and scripts; prefer `full-ci`.
 
 Adding or removing either label on an open PR starts a new run that replaces the one in progress. Any other label, and any label change on a closed PR, starts a run in which every job skips; it does not cancel the run in progress. The `changes` job reads the labels when it runs, so re-running all jobs after a label change also works. If it can't read them, everything runs.
@@ -60,9 +65,9 @@ It uses the CI shards for this platform, opens the test windows no larger than t
 
 `npm run check:startup-bundle` builds the renderer and fails if the entry chunk, or a chunk it imports, contains `@pierre/diffs`, `@pierre/words`, `shiki`, `react-markdown` or `@xyflow`. These load with the screens that use them. It also fails if the review page loads `@xyflow`, and prints the size of each lazy screen. See [Startup](startup.md).
 
-`npm run test:browser-smoke` runs the explainer sandbox tests, review navigation tests, and command palette tests. These cover playback, isolation, mouse navigation, keyboard navigation, and search in Electron. `Check` on macOS and Windows runs it, and on macOS also the native swipe navigation case, only on a PR whose run doesn't also run the macOS and Windows browser suites. Those suites include both.
+`npm run test:browser-smoke` runs the explainer sandbox tests, review navigation tests, and command palette tests. These cover playback, isolation, mouse navigation, keyboard navigation, and search in Electron. `Check (windows-latest)` runs it only on a PR whose run doesn't also run the macOS and Windows browser suites. Those suites include it, and on macOS the native swipe navigation case. `Check (macos-latest)` doesn't run on a PR.
 
-The `Check (ubuntu-latest)`, `Check (macos-latest)`, and `Check (windows-latest)` names stay stable. Only `Check (ubuntu-latest)` reports on a PR without `full-ci`: `Check (macos-latest)`, `Check (windows-latest)` and every `Package (...)` job don't appear there at all, so don't make them required checks. Separate `Package (...)` jobs report installer-build failures without waiting for the browser suites.
+The `Check (ubuntu-latest)`, `Check (macos-latest)`, and `Check (windows-latest)` names stay stable. Only `Check (ubuntu-latest)` reports on a PR without `full-ci`: `Check (macos-latest)`, `Check (windows-latest)` and every `Package (...)` job don't appear there at all, and `Check (macos-latest)` doesn't appear on any PR, so don't make them required checks. Separate `Package (...)` jobs report installer-build failures without waiting for the browser suites.
 
 ## Browser shards
 
@@ -94,6 +99,25 @@ GNOSIS_SCREENSHOT_DIR=/tmp/shots node scripts/test-workbench.mjs         # suite
 ```
 
 Each suite writes to its own place: `.impeccable/review/<suite>/`, the system temp folder, or `GNOSIS_SCREENSHOT_DIR` for the few that read it. Docker keeps no files, so take screenshots on the host. The review modes that print PNGs to the log (`GNOSIS_CONFLICT_SHOTS`, `GNOSIS_NAV_SHOTS`, `GNOSIS_CHAT_SHOTS` and the like) keep their own switches. The conflict gallery (`test:conflict-gallery`, local only) always takes its screenshots: they are its output. The docs screenshots (`scripts/capture-docs-screenshots.mjs`) use their own capture code and set `GNOSIS_SCREENSHOTS=1`.
+
+## Run one suite
+
+The Suite workflow (`.github/workflows/suite.yml`) runs one browser suite on any branch or commit, on demand, with the setup of the browser jobs in Checks. Use it to iterate on a failing suite: it needs no `full-ci` label and takes minutes, not a full run.
+
+```sh
+gh workflow run suite.yml -f ref=<branch or SHA> -f suite=<suite> -f os=<ubuntu|windows|macos|all>
+gh workflow run suite.yml -f ref=my-branch -f suite=diff-gaps -f os=windows -f repeat=3
+gh run list --workflow suite.yml --limit 3     # find the run, then:
+gh run watch <run-id> --exit-status
+```
+
+- `suite` is a key from `node scripts/run-browser-suites.mjs --list`: a `scripts/test-workbench.mjs` flag with or without its `--` (`diff-gaps`, `--diff-gaps`), `explainer`, or `default` for the workbench suite without a flag. A name that is not a CI suite fails the `Validate suite` job at once, with the list of suites, before a macOS or Windows runner is taken.
+- `os` is `ubuntu` (the default), `windows`, `macos` or `all`. Use `macos` only for a failure seen on macOS: those runners are scarce ([macOS runners](#macos-runners)).
+- `repeat` (1 to 5, default 1) runs the suite that many times, each run on its own and without the automatic rerun (`--no-rerun`). The job summary lists each run. Some runs failing is a flake; every run failing is a failure.
+- `screenshots` (default `true`) sets `GNOSIS_SCREENSHOTS=1` and `GNOSIS_SCREENSHOT_DIR`. Pass `-f screenshots=false` to run the suite exactly as Checks does.
+- On failure, the job uploads `suite-<suite>-<OS>-<attempt>`: each run's log, the screenshots, `.impeccable/review/`, and the images and dumps the suite left in the temp folder. Download it with `gh run download <run-id>`.
+
+`gh workflow run suite.yml` uses the workflow file on the default branch; to try a changed `suite.yml` from a branch, add `--ref <branch>`. Each dispatch of the same suite, ref and OS replaces the one in progress; it never cancels a Checks run, and Checks never cancels it. A ref from before the workflow existed fails the `Validate suite` job: update it from `main`.
 
 ## Hangs and flaky suites
 

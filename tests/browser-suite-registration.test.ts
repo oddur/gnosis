@@ -5,6 +5,7 @@ import { OS_AGNOSTIC_SUITES, OS_SENSITIVE_SUITES, osSensitiveSuites } from '../s
 import {
   LOCAL_SCRIPTS,
   browserSuites,
+  findSuite,
   perfSuites,
   suiteFile,
   usesPerfBudget,
@@ -67,4 +68,13 @@ void test('the OS-sensitive subset is the sensitive suites, and an unclassified 
   );
   const added = { key: 'brand-new', command: 'node scripts/test-workbench.mjs --brand-new' };
   assert.deepEqual(osSensitiveSuites([added, { key: 'sidebar', command: '' }]), [added]);
+});
+
+// .github/workflows/suite.yml runs one suite by name: its key or its test-workbench.mjs flag. An unknown name is no suite.
+void test('findSuite takes a suite key or its flag, and nothing else', () => {
+  assert.equal(findSuite(suites, 'diff-gaps')?.key, 'diff-gaps');
+  assert.equal(findSuite(suites, '--diff-gaps')?.key, 'diff-gaps');
+  assert.equal(findSuite(suites, 'explainer')?.key, 'explainer');
+  assert.equal(findSuite(suites, 'no-such-suite'), undefined);
+  assert.equal(findSuite(suites, ''), undefined);
 });
