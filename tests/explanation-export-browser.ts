@@ -222,7 +222,9 @@ void app.whenReady().then(async () => {
       ['dispatch', 'acquire', 'flush'].map((name) => proseKinds.find((c) => c.text === name)).map((c) => c && { kind: c.kind, title: c.title }),
       [{ kind: 'function', title: 'function dispatch' }, { kind: 'method', title: 'function acquire' }, { kind: null, title: null }]
     );
-    assert.equal(new Set(proseKinds.map((c) => c.height)).size, 1, 'Chips keep one height');
+    // Only the named chips: the fixture's long escaping test string wraps on narrower fonts (Windows, macOS).
+    const named = proseKinds.filter((c) => ['dispatch', 'acquire', 'flush'].includes(c.text));
+    assert.equal(new Set(named.map((c) => c.height)).size, 1, 'Chips keep one height');
     assert.deepEqual(
       await js(
         "(()=>{const i=document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose .symbol-kind-icon');const c=getComputedStyle(i);return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,mask:c.maskImage.startsWith('url(\"data:image/svg+xml')}})()"
