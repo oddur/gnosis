@@ -3,11 +3,12 @@ import { CODE_THEMES } from './constants';
 import { contentHasDiffMarkers } from './diff-lines';
 import type { ReviewGuide } from './types';
 
-let highlighterInstance: Highlighter | null = null;
+/** One highlighter, shared by calls that start before it is built; a failed build isn't kept. */
+let highlighterPromise: Promise<Highlighter> | null = null;
 
-async function getHighlighter(): Promise<Highlighter> {
-  if (!highlighterInstance) {
-    highlighterInstance = await createHighlighter({
+function getHighlighter(): Promise<Highlighter> {
+  if (!highlighterPromise) {
+    const built = createHighlighter({
       themes: CODE_THEMES.map((t) => t.id),
       langs: [
         'typescript',
@@ -38,8 +39,12 @@ async function getHighlighter(): Promise<Highlighter> {
         'php',
       ],
     });
+    highlighterPromise = built;
+    void built.catch(() => {
+      if (highlighterPromise === built) highlighterPromise = null;
+    });
   }
-  return highlighterInstance;
+  return highlighterPromise;
 }
 
 const SUPPORTED_LANGUAGES = new Set([

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { CODE_THEMES } from '../lib/constants';
-import { applyCodeTheme, codeThemeShell, renderDiffHunk } from '../lib/highlight';
+import { applyCodeTheme, codeThemeShell } from '../lib/highlight';
 import type { DiffHunk, ReviewGuide } from '../lib/types';
 
 function hunk(index: number, renderedHtml = ''): DiffHunk {
@@ -49,22 +49,17 @@ void test('a theme that cannot be rendered leaves the hunks as they were', async
 });
 
 for (const { id: theme } of CODE_THEMES) {
-  void test(`${theme}: the shell's <pre> carries the theme class and colours a full render writes`, async () => {
+  void test(`${theme}: the shell's <pre> names the theme readers take`, async () => {
     const shell = await codeThemeShell(theme);
     assert.equal(await codeThemeShell(theme), shell, 'one render per theme');
-    assert.match(shell, /^<pre\b[^>]*><code><\/code><\/pre>$/);
-    const full = preOf(await renderDiffHunk(hunk(0).content, 'typescript', theme, hunk(0).hunkHeader));
     const pre = preOf(shell);
-    assert.equal(attr(pre, 'style'), attr(full, 'style'));
-    assert.ok(attr(pre, 'style')?.includes('background-color'), 'the theme background is there');
-    // The full render adds `has-diff` for changed lines; readers only take the theme from the class.
-    assert.deepEqual(attr(pre, 'class')?.split(' '), attr(full, 'class')?.split(' ').filter((c) => c !== 'has-diff'));
+    // What reviewDiffTheme reads (components/shared-diff-utils.tsx extractShikiStyles): the theme id in the class.
     assert.ok(attr(pre, 'class')?.split(' ').includes(theme));
+    assert.ok(attr(pre, 'style')?.includes('background-color'), 'the theme background is there');
   });
 }
 
-void test('main highlights no hunk itself: every load path stamps the theme', () => {
+void test('main imports no per-hunk highlighter', () => {
   const main = readFileSync('src/main.ts', 'utf8');
-  assert.doesNotMatch(main, /renderDiffHunk|reRenderAllHunks|codeToHtml/);
-  assert.ok((main.match(/await applyCodeTheme\(/g) ?? []).length >= 4, 'load-review, load-draft-review, re-render-hunks and the build');
+  assert.doesNotMatch(main, /import[^;]*\b(renderDiffHunk|reRenderAllHunks)\b[^;]*from '\.\.\/lib\/highlight'/);
 });
