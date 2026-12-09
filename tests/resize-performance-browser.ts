@@ -101,7 +101,8 @@ void app.whenReady().then(async () => {
   const selectedSection = `document.querySelector('[aria-label="Explanation section"]').value`;
   /** Topic 8's top against the document's top: below the topics the reader scrolls through. */
   const topic8 = `(()=>{const c=document.querySelector('.explanation-document');return document.querySelector('[data-explanation-section="8"]').getBoundingClientRect().top-c.getBoundingClientRect().top})()`;
-  const readingState = `JSON.stringify({scrollTop:document.querySelector('.explanation-document').scrollTop,selected:${selectedSection},reading:${readingSection},topic8:${topic8},layout:JSON.parse(${layout})})`;
+  // The layout's tops are the viewport's; the document's own top and height say where the reading line is.
+  const readingState = `JSON.stringify({scrollTop:document.querySelector('.explanation-document').scrollTop,document:(r=>[Math.round(r.top),Math.round(r.height)])(document.querySelector('.explanation-document').getBoundingClientRect()),selected:${selectedSection},reading:${readingSection},topic8:${topic8},layout:JSON.parse(${layout})})`;
   /**
    * The reader wheels up through topics that have not rendered since the Explanation opened, after a scrollbar drag
    * lands below them. Each topic renders as it comes near, a frame after the scroll; when it held an estimate until
@@ -160,6 +161,12 @@ void app.whenReady().then(async () => {
     }
     assert.ok(measured >= 5, `Most wheels are measured: ${measured}`);
     // At the end of the document, the short last topic never reaches the reading line: the toolbar reads it anyway.
+    // Whether it is short depends on the document's height: on Windows and macOS the window's frame and a 1008px-wide
+    // layout (its header wraps) left too little below the header, and the topic reached the line. A taller viewport, at
+    // the same width, makes it short everywhere.
+    const width = await js<number>('innerWidth');
+    await debug.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 1200, deviceScaleFactor: 0, mobile: false });
+    await wait('innerHeight===1200');
     // Code that mounts near the end can grow the document after the scroll: scroll again until the end holds.
     for (let tries = 0; ; tries++) {
       await js("(()=>{const c=document.querySelector('.explanation-document');c.scrollTop=c.scrollHeight})()");
@@ -175,6 +182,9 @@ void app.whenReady().then(async () => {
       `The last topic is short: it stays below the reading line at the end\n${await js<string>(readingState)}`
     );
     await wait(`${selectedSection}==='10'`);
+    await debug.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await wait(`innerWidth===${width}`);
+    await steady('with the window back to its size');
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
