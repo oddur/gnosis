@@ -2256,7 +2256,7 @@ export function createWorkbenchService(deps: Deps) {
       const discovered =
         subject.scope !== 'single'
           ? (load().subjects.find((s) => s.id === subject.id) ??
-            load().subjects.find((s) => s.members.some((m) => m.url === subject.members[0].url)))
+            load().subjects.find((s) => s.members.some((m) => m.url === (subject.members.find((x) => !x.merged) ?? subject.members[0]).url)))
           : undefined;
       if (
         discovered &&

@@ -50,7 +50,7 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
   const live = edges.filter((e) => edges.includes(e) && !retained.includes(e));
   const openGroupOf = (url: string) => {
     const group = closure(url, live);
-    return [...group].some((u) => byUrl.get(u)?.merged === false) ? [...group].sort()[0] : undefined;
+    return [...group].some((u) => byUrl.get(u)?.state === 'open' && !byUrl.get(u)?.merged) ? [...group].sort()[0] : undefined;
   };
   const spanning = new Set(
     [...new Set(retained.filter((e) => edges.includes(e)).map((e) => e.parent))].filter(
@@ -89,15 +89,19 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
       continue;
     }
     // A split stack keeps its identity only in the group with its first PR, while that PR is still here.
+    const anchors = (url: string) => {
+      const group = closure(url, joining);
+      return !!byUrl.get(url)?.merged || group.size > 1 || edges.some((e) => spanning.has(e.parent) && group.has(e.child) && !group.has(e.parent));
+    };
     const keeps = (p: ReviewSubject) =>
-      !p.members.length || native.has(p.members[0].url) || !byUrl.has(p.members[0].url) ||
-      p.members.every((m) => native.has(m.url) || byUrl.get(m.url)?.merged !== false);
+      !p.members.length || native.has(p.members[0].url) || !byUrl.has(p.members[0].url) || !anchors(p.members[0].url) ||
+      p.members.every((m) => native.has(m.url) || !(byUrl.get(m.url)?.state === 'open' && !byUrl.get(m.url)?.merged));
     const old = previous
       .filter((p) => p.kind === 'stack' && !result.some((s) => s.id === p.id) && keeps(p) && p.members.some((m) => component.has(m.url)))
       .sort((a, b) => b.members.filter((m) => component.has(m.url)).length - a.members.filter((m) => component.has(m.url)).length)
       .at(0);
     const start = ordered.find((m) => !extra.has(m.url)) ?? ordered[0];
-    const stack = ordered.length > 1 || (!!old && old.members.filter((m) => byUrl.has(m.url)).length === 1);
+    const stack = ordered.length > 1 || (!!old && old.members.filter((m) => component.has(m.url) || (byUrl.has(m.url) && !byUrl.get(m.url)?.merged)).length === 1);
     const id = stack ? (old?.id ?? `stack:${start.url}`) : start.url;
     const uniqueId = result.some((s) => s.id === id) ? `stack:${start.url}` : id;
     result.push({
@@ -107,8 +111,13 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
       ...(stack && old?.name ? { name: old.name } : {}),
       members: ordered,
       edges: relevant,
-      warnings: ordered.flatMap((m) => warnings.get(m.url) ?? []),
+      warnings: ordered.flatMap((m) => (extra.has(m.url) ? [] : (warnings.get(m.url) ?? []))),
     });
+  }
+  for (const url of spanning) {
+    const m = byUrl.get(url);
+    if (m && !result.some((subject) => subject.members.some((x) => x.url === url)))
+      result.push({ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: warnings.get(m.url) ?? [] });
   }
   return result;
 }
@@ -253,4 +262,27 @@ void test('a child retargeted after its parent merges keeps the parent while it 
   // An answer for another head is not this head's: the parent stays.
   const stale = groupSubjects([merged, moved, grandchild], [], previous, { [moved.url]: { ...left, headSha: 'older' } });
   assert.equal(stale.length, 1);
+});
+
+void test('a stack whose first PR is split off on its own keeps its identity with the rest', () => {
+  const a = member(1, 'main', 'a'), b = member(2, 'a', 'b'), c = member(3, 'b', 'c');
+  const previous = groupSubjects([a, b, c]).map((subject) => ({ ...subject, name: 'Saved name' }));
+  const split = groupSubjects([a, b, c], [{ parent: a.url, child: b.url, action: 'unlink' }], previous);
+  const rest = split.find((subject) => subject.members.some((m) => m.url === b.url));
+  assert.deepEqual(rest?.members.map((m) => m.number), [2, 3]);
+  assert.equal(rest.id, previous[0].id);
+  assert.equal(rest.name, previous[0].name);
+});
+
+void test('a two-PR stack keeps its identity when its child leaves the merged parent', () => {
+  const parent = member(1, 'main', 'p-head'), child = member(2, 'p-head', 'c1');
+  const previous = groupSubjects([parent, child]).map((subject) => ({ ...subject, name: 'Saved name' }));
+  const merged = { ...parent, merged: true, state: 'closed' as const };
+  const moved = { ...child, baseBranch: 'main' };
+  const left: AncestryAnswer = { headSha: moved.headSha, baseBranch: 'main', parentHeadSha: merged.headSha, contains: false };
+  const subjects = groupSubjects([merged, moved], [], previous, { [moved.url]: left });
+  const kept = subjects.find((subject) => subject.members.some((m) => m.url === moved.url));
+  assert.deepEqual(kept?.members.map((m) => m.number), [2]);
+  assert.equal(kept.id, previous[0].id);
+  assert.equal(kept.name, previous[0].name);
 });

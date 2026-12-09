@@ -276,7 +276,7 @@ export function groupSubjects(
   for (const edge of edges) if (!retained.has(edge)) join(edge);
   // A merged parent never joins independent trees: when its retained children's groups and its own hold open PRs
   // in more than one group, it joins none of them and stands at the top of each child's group instead.
-  const open = new Set([...byUrl.values()].filter((m) => !m.merged).map((m) => root(m.url)));
+  const open = new Set([...byUrl.values()].filter(isOpen).map((m) => root(m.url)));
   const retainedByParent = new Map<string, StackEdge[]>();
   for (const edge of edges) if (retained.has(edge)) group(retainedByParent, edge.parent, edge);
   const spanning = new Map<string, StackEdge[]>();
@@ -303,6 +303,8 @@ export function groupSubjects(
         group(componentUrls, key, parent);
       }
     }
+  // Whether a PR heads a group of its own: a stack, or a merged parent that split off its children.
+  const anchors = (url: string) => !!byUrl.get(url)?.merged || (componentUrls.get(root(url))?.length ?? 1) > 1;
   // Earlier stacks by member, in their saved order, so a group keeps its identity and name.
   const stacksByUrl = new Map<string, number[]>();
   for (const [index, subject] of previous.entries())
@@ -367,14 +369,15 @@ export function groupSubjects(
     const indexes = [...new Set([...component].flatMap((url) => stacksByUrl.get(url) ?? []))].sort((a, b) => a - b);
     for (const index of indexes) {
       const candidate = previous[index];
-      if (ids.has(candidate.id) || !keepsIdentity(candidate, own, byUrl)) continue;
+      if (ids.has(candidate.id) || !keepsIdentity(candidate, own, byUrl, anchors)) continue;
       const count = candidate.members.filter((m) => component.has(m.url)).length;
       if (count > shared) {
         shared = count;
         old = candidate;
       }
     }
-    const stack = ordered.length > 1 || !!old && old.members.filter(m => byUrl.has(m.url)).length === 1;
+    // A merged PR outside this group, such as a parent the PR has left, no longer counts toward the earlier stack.
+    const stack = ordered.length > 1 || !!old && old.members.filter(m => component.has(m.url) || (byUrl.has(m.url) && !byUrl.get(m.url)?.merged)).length === 1;
     const id = stack ? (old?.id ?? `stack:${start.url}`) : start.url;
     // A split group cannot retain the same identity as another resulting group.
     const uniqueId = ids.has(id) ? `stack:${start.url}` : id;
@@ -385,8 +388,14 @@ export function groupSubjects(
       ...(stack && old?.name ? { name: old.name } : {}),
       members: ordered,
       edges: relevant,
-      warnings: ordered.flatMap((m) => warnings.get(m.url) ?? []),
+      warnings: ordered.flatMap((m) => (extra?.has(m.url) ? [] : (warnings.get(m.url) ?? []))),
     });
+  }
+  // A shared merged parent whose every child group was a cycle still has a subject of its own.
+  const placed = new Set(result.flatMap((subject) => subject.members.map((m) => m.url)));
+  for (const url of spanning.keys()) {
+    const m = byUrl.get(url);
+    if (m && !placed.has(url)) add({ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: warnings.get(m.url) ?? [] });
   }
   return result;
 }
@@ -399,14 +408,21 @@ function leftParent(child: ReviewMember, parent: ReviewMember, answer: AncestryA
     answer.parentHeadSha === parent.headSha
   );
 }
+const isOpen = (m: ReviewMember | undefined) => m?.state === 'open' && !m.merged;
 /**
  * Whether a group may keep an earlier stack's identity and name. A stack that split into groups with open PRs stays
- * with the group holding the PR it started from; while that PR is still here, the other groups start their own.
+ * with the group holding the PR it started from, while that PR heads a stack or is a merged parent; a first PR left
+ * on its own does not hold it, so the group sharing the most members does.
  */
-function keepsIdentity(old: ReviewSubject, component: ReadonlySet<string>, byUrl: ReadonlyMap<string, ReviewMember>) {
+function keepsIdentity(
+  old: ReviewSubject,
+  component: ReadonlySet<string>,
+  byUrl: ReadonlyMap<string, ReviewMember>,
+  anchors: (url: string) => boolean
+) {
   const first = old.members[0]?.url;
-  if (!first || component.has(first) || !byUrl.has(first)) return true;
-  return old.members.every((m) => component.has(m.url) || byUrl.get(m.url)?.merged !== false);
+  if (!first || component.has(first) || !byUrl.has(first) || !anchors(first)) return true;
+  return old.members.every((m) => component.has(m.url) || !isOpen(byUrl.get(m.url)));
 }
 /** The members a walk over `edges` from `start` reaches, in the order it reaches them, pass after pass. */
 function reachOrder(start: string, edges: readonly StackEdge[]): Set<string> {
