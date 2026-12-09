@@ -341,6 +341,39 @@ void app.whenReady().then(async () => {
     win.setSize(1440, 900);
     await wait('innerWidth>=1400');
 
+    // Inline explanations, as the tab's diff shows them: the worker's symbol notes head their hunks, with the tab's own
+    // note view, and the older line note fills its row's annotation slot. The header's checkbox hides them and closes
+    // their rows.
+    await open(`${parityUrl}#s=2`);
+    const workerFile = `${section2}.querySelector('[data-snapshot-file="src/worker.ts"]')`;
+    await wait(`${workerFile}.querySelectorAll('.diff-symbol-note-lead .diff-symbol-note').length===2`, 'the symbol notes head their hunks');
+    assert.deepEqual(await js(`[...${workerFile}.querySelectorAll('.diff-symbol-note-lead .diff-symbol-note')].map(n=>n.textContent.includes('worker'))`), [true, true]);
+    const lineNote = `${workerFile}.querySelector('[data-snapshot-hunk] > [slot="annotation-additions-2"] .inline-code-explanation')`;
+    await wait(`!!${lineNote}?.parentElement?.parentElement?.assignedSlot&&${lineNote}.getBoundingClientRect().height>0`, 'the line note fills its row');
+    // A name in a note that the export resolves links where the tab's link goes.
+    await js(`${workerFile}.querySelector('.diff-symbol-note .symbol-link').click()`);
+    await wait(`location.hash.startsWith('#s=1&line=R1')&&document.documentElement.dataset.readerSection==='1'`, "a note's symbol link goes to its section");
+    await open(`${parityUrl}#s=2`);
+    const firstHunk = `${workerFile}.querySelector('[data-snapshot-hunk]')`;
+    const withNotes = Number(await js(`${firstHunk}.getBoundingClientRect().height`));
+    await js("document.querySelector('[data-notes-toggle]').click()");
+    await wait(`!${workerFile}.querySelector('.diff-symbol-note, .inline-code-explanation')&&${firstHunk}.getBoundingClientRect().height<${withNotes}`, 'the checkbox hides the notes and their rows');
+    await js("document.querySelector('[data-notes-toggle]').click()");
+    await wait(`!!${workerFile}.querySelector('.diff-symbol-note')&&${firstHunk}.getBoundingClientRect().height===${withNotes}`, 'and shows them again');
+
+    // A linked name under the pointer: its uses in the section are marked, and its peek shows the definition's rows
+    // from section 1, goes there, and lists the sections that change it.
+    await open(`${parityUrl}#s=3`);
+    const dispatchName = `[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-hunk]')].map(h=>h.shadowRoot?.querySelector('[data-symbol-target^="#s=1&"]')).find(Boolean)`;
+    await wait(`!!${dispatchName}`, 'section 3 links dispatch');
+    await js(`(${dispatchName}).dispatchEvent(new PointerEvent('pointerover',{bubbles:true,composed:true,pointerType:'mouse'}))`);
+    await wait("document.documentElement.dataset.symbolUses==='1'&&!!document.querySelector('[data-snapshot-peek] [data-peek-preview]')", 'the peek opens with the definition');
+    assert.equal(await js("document.querySelector('[data-snapshot-peek] .snapshot-peek-code').shadowRoot.querySelector('[data-content] > [data-line]').textContent.trim()"), 'export async function dispatch(command) {');
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-peek-changes] button')].map(b=>b.textContent)"), ['Section 1']);
+    await capture('symbol-peek');
+    await js("document.querySelector('[data-peek-go]').click()");
+    await wait(`location.hash.startsWith('#s=1&line=R1')&&!document.querySelector('[data-snapshot-peek]')`, 'the peek goes to the definition');
+
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
     assert.deepEqual(remote, [], 'no network requests');
