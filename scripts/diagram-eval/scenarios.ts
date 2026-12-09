@@ -7,7 +7,7 @@ import path from 'node:path';
  */
 export const SCENARIO_DIR = path.resolve(__dirname, '../../tests/fixtures/diagram-eval');
 
-export const DIAGRAM_KINDS = ['sequence', 'architecture', 'illustration'] as const;
+export const DIAGRAM_KINDS = ['sequence', 'architecture', 'decision', 'illustration'] as const;
 export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
 export const isDiagramKind = (value: unknown): value is DiagramKind => DIAGRAM_KINDS.includes(value as DiagramKind);
 
@@ -21,7 +21,22 @@ export interface DiagramLabel {
   /** Relationships or messages the diagram must show, in words. The judge checks them. */
   mustShow: string[];
   why: string;
+  /** A decision diagram's expectations (kind "decision" only): its checks in the code's order, and the outcomes "no" leads to. */
+  decision?: DecisionExpectation;
 }
+
+/**
+ * What a decision diagram must show. `checks` is the code's order; each entry is a name the check's diamond must
+ * contain, or several names any one of which will do. `outcomes` runs beside `checks`: what that check's "no" leads
+ * to (a status, an error variant, a return), as a name or several.
+ */
+export interface DecisionExpectation {
+  checks: Array<string | string[]>;
+  outcomes: Array<string | string[]>;
+}
+
+/** One expected check's names, as a list. */
+export const checkNames = (check: string | string[]) => (Array.isArray(check) ? check : [check]);
 
 /** Where diagrams go: the overview, or a topic the planner should find, recognised by its files. */
 export interface PlaceLabel {
@@ -73,6 +88,17 @@ function validateDiagram(diagram: unknown, place: Loose, at: string) {
     throw new Error(`${at}: "mustInclude" must name something`);
   if (!words(diagram.mustShow) || !diagram.mustShow.length) throw new Error(`${at}: "mustShow" must say something`);
   if (!line(diagram.why)) throw new Error(`${at}: each diagram has a one-line "why"`);
+  if (diagram.kind === 'decision' || diagram.decision !== undefined) {
+    const decision = diagram.decision;
+    if (diagram.kind !== 'decision' || !record(decision))
+      throw new Error(`${at}: a "decision" label has a "decision" object with "checks" and "outcomes", and only it does`);
+    const names = (value: unknown) => line(value) || (words(value) && value.length > 0);
+    const checks = Array.isArray(decision.checks) ? decision.checks : [];
+    if (checks.length < 2 || !checks.every(names)) throw new Error(`${at}: "decision.checks" lists at least two checks in the code's order`);
+    const outcomes = Array.isArray(decision.outcomes) ? decision.outcomes : [];
+    if (outcomes.length !== checks.length || !outcomes.every(names))
+      throw new Error(`${at}: "decision.outcomes" names each check's outcome, beside "decision.checks"`);
+  }
   if (kinds(place.alsoAcceptable) && place.alsoAcceptable.includes(diagram.kind))
     throw new Error(`${at}: "alsoAcceptable" repeats an expected kind`);
   return diagram.kind;

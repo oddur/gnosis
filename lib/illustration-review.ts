@@ -147,8 +147,9 @@ Check, in this order:
    - Values: the configured values the code sets (maxAttempts, delays, thresholds) appear where they decide behaviour.
    - Waits: sleeps, waits and backoff are explicit steps, not implied.
    - Before and after: when the PR replaces a call or path, the old one shows as removed.
+   - Decisions: in a decision diagram, the checks run top to bottom in the order the code makes them, each condition is the code's own test as the code reads it, and each exit leads to the outcome the code really returns there. A check drawn out of order, a condition the code does not test, or an outcome the code does not return is "wrong".
    - Names: participants and nodes have concrete names (the route, the class), not "Caller" or "Service".
-4. Kind. The kind fits the question: a sequence for order over time, architecture for structure and boundaries, an illustration only for what those two cannot show.
+4. Kind. The kind fits the question: a sequence for order over time between participants, architecture for structure and boundaries, a decision diagram for an ordered chain of checks and what each refuses with, an illustration only for what those cannot show.
 For an illustration, also apply:
 ${VISUAL_COMPREHENSION_DIRECTIVE}
 Give every finding a severity. "wrong" drops the diagram if one repair does not resolve it, so use it strictly:

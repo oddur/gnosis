@@ -5,8 +5,9 @@ import generated from './illustration-generated.json';
 /**
  * Explanation diagrams for the workbench fixture (`?explanation-diagrams`, tests/explanation-diagrams-browser.ts):
  * an architecture and a sequence under the overview; the first section's architecture (with links into its code and
- * to a file outside it) and sequence; a placeholder, a Draw offer, a failed slot and a chain too wide for the code column in the second; and the third keeps
- * an older saved SVG illustration, shown in the new slot.
+ * to a file outside it) and sequence; a placeholder, a Draw offer, a failed slot, a chain too wide for the code column
+ * and a decision diagram of a guard chain in the second; and the third keeps an older saved SVG illustration, shown in
+ * the new slot.
  */
 export function withDiagramFixtures(review: ReviewGuide, prefix: string): ReviewGuide {
   const queue = `${prefix}src/command-queue.ts`;
@@ -111,6 +112,24 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
   F -->|reports| G[ResultStore]:::added
   G -->|notifies| H[caller callback]:::context`,
   };
+  // A guard chain: the checks in the code's order, each asked as the code reads it and exiting on "yes" to its outcome.
+  const decision: ExplanationDiagram = {
+    id: 't2-decision',
+    kind: 'decision',
+    title: 'Which check refuses a command',
+    question: 'Which check refuses a command first, and with what?',
+    takeaway: 'A closed queue refuses before the size check; only a full queue makes the producer wait.',
+    status: 'ready',
+    mermaid: `flowchart TD
+  E([enqueueCommand]) --> C1
+  C1{queue.closed set?} -->|yes| R1[Err QueueClosed]
+  C1 -->|no| C2{command.size over maxBytes?}
+  C2 -->|yes| R2[Err TooLarge]
+  C2 -->|no| C3{pending at capacity?}:::added
+  C3 -->|yes| R3[wait for a slot]
+  C3 -->|no| S(push and wake worker)
+  N1>no slot taken on any exit above] -.- C3`,
+  };
   const failed: ExplanationDiagram = { id: 't2-failed', kind: 'architecture', title: 'Dropped diagram', question: '', takeaway: '', status: 'failed' };
   const legacy = (generated as { slide: { svgIllustration?: unknown } }[])[0].slide.svgIllustration as ReviewGuide['slides'][number]['svgIllustration'];
   return {
@@ -122,7 +141,7 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
         : index === 1
           ? {
               ...slide,
-              diagrams: [failed, wideChain],
+              diagrams: [failed, wideChain, decision],
               diagramPlan: {
                 intents: [
                   intent('t2-seq', 'sequence', 'How a batch is sized', 'When does the scheduler grow or shrink a batch?'),

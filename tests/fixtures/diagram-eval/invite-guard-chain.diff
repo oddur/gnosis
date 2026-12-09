@@ -1,0 +1,92 @@
+diff --git a/server/routes/invites.ts b/server/routes/invites.ts
+new file mode 100644
+--- /dev/null
++++ b/server/routes/invites.ts
+@@ -0,0 +1,49 @@
++import type { Request, Response } from 'express';
++import { projects } from '../store/projects';
++import { members } from '../store/members';
++import { inviteQuota } from '../invites/quota';
++import { sendInvite } from '../invites/send';
++
++/** Roles that may invite people to a project. */
++const INVITE_ROLES = new Set(['owner', 'admin']);
++
++/**
++ * POST /projects/:projectId/invites. Every check answers before anything is written or sent: the role, the project,
++ * its archive state, the email's domain, an existing membership, then the daily invite quota.
++ */
++export async function createInvite(req: Request, res: Response) {
++  const session = req.session;
++  if (!session || !INVITE_ROLES.has(session.role)) {
++    return res.status(403).json({ error: 'forbidden_role' });
++  }
++  const project = await projects.find(req.params.projectId);
++  if (!project) {
++    return res.status(404).json({ error: 'project_not_found' });
++  }
++  if (project.archivedAt) {
++    return res.status(409).json({ error: 'project_archived' });
++  }
++  const email = String(req.body.email ?? '').trim().toLowerCase();
++  if (!isAllowedDomain(email, project.allowedDomains)) {
++    return res.status(422).json({ error: 'domain_not_allowed' });
++  }
++  if (await members.has(project.id, email)) {
++    return res.status(409).json({ error: 'already_member' });
++  }
++  const remaining = await inviteQuota.remaining(project.id);
++  if (remaining <= 0) {
++    return res.status(429).json({ error: 'invite_quota_exceeded' });
++  }
++  // The quota is spent only once the invite is sent.
++  const invite = await sendInvite(project, email, session.userId);
++  await inviteQuota.spend(project.id);
++  return res.status(201).json({ id: invite.id });
++}
++
++/** An address with a local part, in one of the project's domains; any domain when the project lists none. */
++function isAllowedDomain(email: string, allowedDomains: readonly string[]) {
++  const at = email.lastIndexOf('@');
++  if (at < 1) return false;
++  if (!allowedDomains.length) return true;
++  return allowedDomains.includes(email.slice(at + 1));
++}
+diff --git a/server/invites/quota.ts b/server/invites/quota.ts
+new file mode 100644
+--- /dev/null
++++ b/server/invites/quota.ts
+@@ -0,0 +1,17 @@
++import { counters } from '../store/counters';
++
++/** Invites a project may send per UTC day. */
++export const DAILY_INVITE_LIMIT = 50;
++
++const dayKey = (projectId: string, now = new Date()) => `invites:${projectId}:${now.toISOString().slice(0, 10)}`;
++
++/** The daily invite quota of a project, counted per UTC day. */
++export const inviteQuota = {
++  async remaining(projectId: string): Promise<number> {
++    const used = (await counters.get(dayKey(projectId))) ?? 0;
++    return Math.max(0, DAILY_INVITE_LIMIT - used);
++  },
++  async spend(projectId: string): Promise<void> {
++    await counters.increment(dayKey(projectId), { expiresInSeconds: 26 * 60 * 60 });
++  },
++};
+diff --git a/server/routes/index.ts b/server/routes/index.ts
+--- a/server/routes/index.ts
++++ b/server/routes/index.ts
+@@ -2,6 +2,7 @@
+ import { requireSession } from '../auth/session';
+ import { getProject, listProjects } from './projects';
+ import { listMembers, removeMember } from './members';
++import { createInvite } from './invites';
+ 
+ export const router = Router();
+ 
+@@ -10,3 +11,4 @@
+ router.get('/projects/:projectId', getProject);
+ router.get('/projects/:projectId/members', listMembers);
+ router.delete('/projects/:projectId/members/:memberId', removeMember);
++router.post('/projects/:projectId/invites', createInvite);

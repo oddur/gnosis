@@ -1,7 +1,7 @@
 import type { IndexedHunk } from '../../lib/diff-parse';
 import type { SvgIllustration } from '../../lib/svg-illustration';
 import { fromPipelineOutput, type EvalGenerate, type EvalPipeline } from './pipeline-adapter';
-import type { DiagramLabel, Scenario } from './scenarios';
+import { checkNames, type DiagramLabel, type Scenario } from './scenarios';
 
 /**
  * A pipeline with canned answers, for the unit tests and `--stub`: it plans exactly the labelled diagrams, draws each
@@ -24,7 +24,20 @@ function firstAddedLine(hunks: readonly IndexedHunk[], files: readonly string[] 
 
 const quote = (name: string) => name.replace(/"/g, "'");
 
-export function stubMermaid(label: Pick<DiagramLabel, 'kind' | 'mustInclude'>): string {
+export function stubMermaid(label: Pick<DiagramLabel, 'kind' | 'mustInclude' | 'decision'>): string {
+  if (label.kind === 'decision' && label.decision) {
+    // The label's checks in order, each exiting on "yes" to its outcome, the last "no" to the rounded success action.
+    const { checks, outcomes } = label.decision;
+    // The label's names ride on the success node, so must-include coverage reads them.
+    const lines = ['flowchart TD'];
+    checks.forEach((check, index) => {
+      const name = quote(checkNames(check)[0]);
+      const outcome = quote(checkNames(outcomes[index] ?? 'refused')[0]);
+      lines.push(`  C${index}{"${name} fails?"} -->|yes| R${index}["${outcome}"]`);
+      lines.push(`  C${index} -->|no| ${index + 1 < checks.length ? `C${index + 1}` : `S("${label.mustInclude.map(quote).join('<br/>')}")`}`);
+    });
+    return lines.join('\n');
+  }
   const names = label.mustInclude.slice(0, 7);
   if (label.kind === 'sequence') {
     const lines = ['sequenceDiagram', ...names.map((name, index) => `  participant P${index} as ${quote(name)}`)];

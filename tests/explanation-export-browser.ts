@@ -68,7 +68,7 @@ void app.whenReady().then(async () => {
       assert.equal(await js('document.documentElement.dataset.snapshotError ?? ""'), '', 'the snapshot reads');
     };
     const rendered = (theme: 'light' | 'dark') =>
-      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===5&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
+      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===6&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
 
     await open(fileUrl);
     // Keys scroll the document from the start: it has focus when nothing else does.
@@ -89,10 +89,19 @@ void app.whenReady().then(async () => {
     const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
     const second = first === 'dark' ? 'light' : 'dark';
     await wait(rendered(first), `diagrams draw in ${first}`);
+    // The decision diagram is exported as a flowchart in both themes, with its checks as diamonds, drawn for the theme.
+    const decision = "document.querySelector('[data-diagram-id=t2-decision]')";
+    const decisionDrawn = async (theme: 'light' | 'dark') => {
+      assert.equal(await js(`${decision}.dataset.kind`), 'decision');
+      assert.ok((await js<number>(`${decision}.querySelectorAll('svg g.node polygon').length`)) >= 3, `the checks are diamonds in ${theme}`);
+      assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), theme, `drawn for ${theme}`);
+    };
+    await decisionDrawn(first);
     await capture(`desktop-${first}`);
     await js("document.querySelector('[data-theme-toggle]').click()");
     await wait(`document.documentElement.classList.contains('dark')===${second === 'dark'}`, 'the theme toggles');
     await wait(rendered(second), `diagrams draw in ${second}`);
+    await decisionDrawn(second);
     await capture(`desktop-${second}`);
 
     // The code: two hunks of one file, the unchanged lines between them as a bar, the bidi override as a marker.

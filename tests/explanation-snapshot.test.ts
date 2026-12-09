@@ -60,10 +60,10 @@ const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;
 /** Renderers that record what they were asked for: no Mermaid, no highlighter, no model. */
 function fakeRenderers() {
   const diffs: SnapshotDiffInput[] = [];
-  const mermaid: { source: string; dark: boolean }[] = [];
+  const mermaid: { source: string; dark: boolean; kind: string }[] = [];
   const renderers: SnapshotRenderers = {
-    mermaid: (source, dark) => {
-      mermaid.push({ source, dark });
+    mermaid: (source, dark, kind) => {
+      mermaid.push({ source, dark, kind });
       return Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"><g class="node"></g></svg>`);
     },
     theme: () => 'gnosis-github-dark',
@@ -130,9 +130,16 @@ void test('a snapshot holds what the Explanation tab shows, and nothing it does 
   }
   assert.ok(mermaid.some((call) => call.dark) && mermaid.some((call) => !call.dark));
   // Section 2: the failed diagram, the placeholder being drawn and the On request intents are not there.
-  assert.deepEqual(snapshot.sections[1].diagrams.map((d) => d.id), ['t2-wide']);
+  assert.deepEqual(snapshot.sections[1].diagrams.map((d) => d.id), ['t2-wide', 't2-decision']);
   // A wide architecture diagram also carries its top-to-bottom drawing.
   assert.ok(snapshot.sections[1].diagrams[0].mermaid?.svg.topToBottom);
+  // A decision diagram is a flowchart drawn for both themes; it already runs top to bottom, so it has no second drawing.
+  const decision = snapshot.sections[1].diagrams[1];
+  assert.equal(decision.kind, 'decision');
+  assert.match(decision.mermaid?.svg.light ?? '', /data-theme="light"/);
+  assert.match(decision.mermaid?.svg.dark ?? '', /data-theme="dark"/);
+  assert.equal(decision.mermaid?.svg.topToBottom, undefined);
+  assert.ok(mermaid.some((call) => call.kind === 'architecture' && /C1\{queue\.closed set\?\}/.test(call.source)), 'drawn as a flowchart');
   // Section 3: the illustration already generated, kept for its sandboxed frame.
   assert.equal(snapshot.sections[2].diagrams[0].kind, 'illustration');
   assert.ok(snapshot.sections[2].diagrams[0].illustration);
