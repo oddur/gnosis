@@ -3,6 +3,7 @@ import { assertSavedState } from '../src/app-data-store';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -69,7 +70,11 @@ async function installCompiler(dir: string, tsc?: string) {
   const lib = path.join(dir, 'node_modules', 'typescript', 'lib');
   await fs.mkdir(lib, { recursive: true });
   if (tsc !== undefined) return fs.writeFile(path.join(lib, 'tsc.js'), tsc);
-  const source = path.resolve('node_modules/typescript');
+  // `typescript` here is @typescript/typescript6, the TypeScript 6 API that runs beside TypeScript 7. Its lib/tsc.js
+  // only loads the real TypeScript 6 compiler from its @typescript/old dependency, so copy that one.
+  const source = path.dirname(
+    createRequire(path.resolve('node_modules/typescript/package.json')).resolve('@typescript/old/package.json')
+  );
   await fs.copyFile(path.join(source, 'package.json'), path.join(dir, 'node_modules', 'typescript', 'package.json'));
   for (const name of await fs.readdir(path.join(source, 'lib')))
     if (/^(_?tsc\.js|lib\..*\.d\.ts)$/.test(name)) await fs.copyFile(path.join(source, 'lib', name), path.join(lib, name));

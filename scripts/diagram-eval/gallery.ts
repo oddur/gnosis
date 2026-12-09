@@ -81,6 +81,10 @@ function metricsTable(report: EvalReport): string {
     ['Evidence in scope', (s) => `${percent(s.evidence)} of what was kept; drops unknown`],
     ['Must-include coverage', (s) => percent(s.coverage)],
     [
+      'Decisions: kind chosen / check order / outcomes',
+      (s) => `${percent(s.decision.kindChosen)} / ${percent(s.decision.order)} / ${percent(s.decision.outcomes)}`,
+    ],
+    [
       'Judge accuracy / clarity / model / kind (means)',
       (s) =>
         `${fixed(s.judge.accuracy)} / ${fixed(s.judge.clarity)} / ${fixed(s.judge.mentalModel)} / ${fixed(s.judge.kindFit)}`,
@@ -197,6 +201,7 @@ function diagramCard(record: DiagramRecord): string {
     ...record.limits.problems,
     ...(record.render.lintIssues ?? []).map((issue) => `lint: ${issue}`),
     ...(record.coverage?.missing.length ? [`missing names: ${record.coverage.missing.join(', ')}`] : []),
+    ...(record.decision?.problems ?? []).map((problem) => `decision: ${problem}`),
     ...(record.evidence.total > record.evidence.inScope
       ? [`${record.evidence.total - record.evidence.inScope} of ${record.evidence.total} evidence lines out of scope`]
       : []),

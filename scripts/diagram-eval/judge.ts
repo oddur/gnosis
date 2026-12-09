@@ -14,7 +14,7 @@ export const JUDGE_PROMPT = `You judge one diagram from an AI code-review tool. 
 
 You get:
 - the rendered diagram as images: a Mermaid diagram in light and dark; an illustration as contact sheets of every frame, in light (with transition midpoints) and then in dark, each tile labelled with its frame;
-- the diagram's intent: the reader's question, the takeaway, its kind (sequence, architecture or illustration) and where it sits (the overview or a section);
+- the diagram's intent: the reader's question, the takeaway, its kind (sequence, architecture, decision or illustration) and where it sits (the overview or a section);
 - the source: Mermaid code or the SVG illustration's JSON;
 - a reviewer's label when one exists: the participants it must name and the relationships it must show;
 - the pull request's title, description and diff.
@@ -33,7 +33,7 @@ Score each from 1 (bad) to 5 (excellent):
 - clarity: a reader can find the entry point and follow it in one pass; labels are readable in both themes; no clutter, overlap or tiny text.
 - mentalModel: after looking at it, a reader can answer the question and predict behaviour the takeaway describes, faster than from prose and code alone.
 When frame 1 of an illustration lacks the structure (for example state boxes with no transition arrows), score clarity and mentalModel at most 2, however good the later frames are, and say so in notes.
-- kindFit: the kind suits the question (sequence for order over time, architecture for structure and boundaries, illustration for state over time, a worked example, proportion or before/after), and it does not repeat what another diagram or the prose already shows.
+- kindFit: the kind suits the question (sequence for order over time, architecture for structure and boundaries, a decision diagram for an ordered chain of checks and what each refuses with, illustration for state over time, a worked example, proportion or before/after), and it does not repeat what another diagram or the prose already shows.
 
 Calibration: use the whole scale.
 - 5 = a reader gets the takeaway in one pass, with no ambiguity.

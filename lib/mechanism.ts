@@ -1,3 +1,4 @@
+import { DECISION_NOT_SIMULATION } from './diagram-prompts/shared';
 /** Declarative SVG scenes. Generated content is data, never executable markup. */
 export interface MechanismEvidence {
   filePath: string;
@@ -232,7 +233,7 @@ export function mechanismFrame(events: MechanismEvent[], position: number, reduc
 }
 
 export const MECHANISM_DIRECTIVE = `ANIMATED SVG MECHANISMS
-Alongside optional d2Diagram, you can return mechanism: a declarative animated SVG scene. Choose ONE visual per topic. Use mechanism when ordering, queue contents, ownership, or changing values make the change easier to predict. Use D2 for a static relationship map. Use neither for lists, obvious code, or decorative summaries. Keep the existing teaching contract; focus on how the changed code works, not obligatory before/after.
+Alongside optional d2Diagram, you can return mechanism: a declarative animated SVG scene. Choose ONE visual per topic. Use mechanism when ordering, queue contents, ownership, or changing values make the change easier to predict. Use D2 for a static relationship map. ${DECISION_NOT_SIMULATION} Return mechanism:null for one. Use neither for lists, obvious code, or decorative summaries. Keep the existing teaching contract; focus on how the changed code works, not obligatory before/after.
 Gnosis draws the scene, owns the clock, and validates it. Do not generate HTML, SVG, JavaScript, coordinates, or timers. All labels are plain text. Playback beats are not elapsed milliseconds.
 Schema (mechanism may be null):
 {
