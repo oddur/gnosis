@@ -184,14 +184,55 @@ export function inferLanguage(filePath: string): string {
   return map[ext ?? ''] ?? 'text';
 }
 
-export async function reRenderAllHunks(review: ReviewGuide, theme: string): Promise<void> {
+/** Each theme's `<pre>` shell, rendered once: every hunk in that theme carries the same one. */
+const themeShells = new Map<string, Promise<string>>();
+
+/**
+ * The `<pre>` Shiki writes for `theme` (its `shiki <theme>` class and its background and foreground style), around
+ * empty code. That is all readers take from a hunk's `renderedHtml` (components/shared-diff-utils.tsx
+ * `extractShikiStyles`): the code itself is highlighted in the renderer. Rendering it once per theme rather than every
+ * hunk keeps opening a large review off the main process's clock (a 17 s beachball on v0.43.0-beta.13).
+ */
+export function codeThemeShell(theme: string): Promise<string> {
+  let shell = themeShells.get(theme);
+  if (!shell) {
+    shell = (async () => {
+      const highlighter = await getHighlighter();
+      // Same theme options as renderDiffHunk, so the `<pre>` is the one a full render writes.
+      const html = highlighter.codeToHtml(' ', {
+        lang: 'text',
+        theme,
+        colorReplacements: theme === 'aurora-x' ? { '#546e7a': '#91a7b2' } : undefined,
+      });
+      const open = /<pre\b[^>]*>/.exec(html)?.[0];
+      if (!open) throw new Error(`Shiki wrote no <pre> for ${theme}`);
+      return `${open}<code></code></pre>`;
+    })();
+    // A failed render isn't kept: the next load tries again.
+    void shell.catch(() => themeShells.delete(theme));
+    themeShells.set(theme, shell);
+  }
+  return shell;
+}
+
+/**
+ * Stamps every hunk of a review with the code theme's `<pre>` shell (`codeThemeShell`): one Shiki render per theme,
+ * however many hunks. When the shell can't be rendered, hunks keep the HTML they had; readers fall back to the default
+ * theme, as for a hunk with none.
+ */
+export async function applyCodeTheme(
+  review: ReviewGuide,
+  theme: string,
+  shell: (theme: string) => Promise<string> = codeThemeShell
+): Promise<void> {
+  let html: string;
+  try {
+    html = await shell(theme);
+  } catch (err) {
+    console.warn(`[highlight] Failed to render the ${theme} theme:`, err);
+    return;
+  }
   for (const slide of review.slides) {
-    for (const hunk of slide.diffHunks) {
-      try {
-        hunk.renderedHtml = await renderDiffHunk(hunk.content, hunk.language, theme, hunk.hunkHeader);
-      } catch (err) {
-        console.warn(`[highlight] Failed to re-render hunk for ${hunk.filePath}:`, err);
-      }
-    }
+    for (const hunk of slide.diffHunks) hunk.renderedHtml = html;
   }
 }
