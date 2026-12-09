@@ -66,7 +66,7 @@ void app.whenReady().then(async () => {
     // The call graph, a switch away, shows the moved function where it went.
     await press('Calls', dialog);
     await wait(drawn('dependencies-calls', dialog), 'the call graph');
-    assert.match(await js<string>(`${card('dependencies-calls', dialog)}.querySelector('svg').textContent`), /moved from worker\.ts/);
+    assert.match(await js<string>(`${card('dependencies-calls', dialog)}.querySelector('.explanation-diagram-mermaid svg').textContent`), /moved from worker\.ts/);
     await capture('changes-dependencies-calls');
 
     // A node of a changed file opens it in Changes.
