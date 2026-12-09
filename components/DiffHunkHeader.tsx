@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { revealLabel, spokenChain, type HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionReveal } from '../lib/syntax-scope';
-import type { HunkCounts, HunkRange } from '../lib/diff-gaps';
+import { hiddenTargetText, type DiffGap, type HiddenTarget, type HunkCounts, type HunkRange } from '../lib/diff-gaps';
 
 /**
  * A hunk header's parts (#393, #395): where the hunk is, its lines and what it changes. Changes' diff (ChangesDiff) and
@@ -211,6 +211,94 @@ export function HeaderRow({
             {live && <span className="diff-gap-live-line" aria-hidden="true" />}
           </span>
         </span>
+      )}
+    </>
+  );
+}
+
+// ── Gaps over changes shown elsewhere (#563) ─────────────────────────────────────────────────────────────────────────
+// Shared by the diff's gap bars (components/ChangesDiff.tsx) and the exported reader's (components/ExplanationSnapshotView.tsx).
+
+/** What a gap says about the changes it holds: where they went, or the block of the topic that shows them. */
+export type GapTargets = Pick<DiffGap, 'hiddenIn' | 'elsewhere' | 'elsewhereLine'>;
+
+/** A section's gap over changes it leaves out (#563), as screen readers hear it: what it hides and where it went. */
+export function hiddenLabel(part: { gap: GapTargets; hidden?: number }): string {
+  const targets = (part.gap.hiddenIn ?? []).map(hiddenTargetText).join('; ');
+  return `${part.hidden ? `${lines(part.hidden)} hidden` : 'Changes hidden'}: ${targets}`;
+}
+
+/**
+ * Where the changes a section leaves out here went (#563): "fn supersede, fn adopt: section 3 ↗" jumps to the section
+ * that shows them, and "40 lines left out: open in Changes ↗" opens them in Changes. A change another block of the
+ * same section shows follows, as `elsewhereBody`.
+ */
+export function hiddenBody(
+  gap: GapTargets,
+  onOpenHidden?: (target: HiddenTarget) => (() => void) | undefined,
+  onShowElsewhere?: (run: number, line?: number) => void
+) {
+  const dot = (
+    <span className="diff-gap-dot" aria-hidden="true">
+      ·
+    </span>
+  );
+  return (
+    <>
+      {(gap.hiddenIn ?? []).map((target, index) => {
+        const text = hiddenTargetText(target);
+        const action = target.kind === 'section' ? `go to section ${target.section}` : 'open in Changes';
+        const key = target.kind === 'section' ? `section-${target.section}-${target.filePath ?? ''}` : 'outside';
+        const open = onOpenHidden?.(target);
+        return (
+          <Fragment key={key}>
+            {index > 0 && dot}
+            {open ? (
+              <button
+                type="button"
+                className="diff-context-button diff-gap-text diff-gap-hidden"
+                data-hidden-target={target.kind}
+                data-section={target.kind === 'section' ? target.section : undefined}
+                aria-label={`${text}: ${action}`}
+                title={target.kind === 'section' ? `Shown in section ${target.section}` : 'Open these lines in Changes'}
+                onClick={open}
+              >
+                {target.kind === 'outside' ? `${text}: open in Changes` : text}
+                <span aria-hidden="true"> ↗</span>
+              </button>
+            ) : (
+              <span className="diff-gap-count" data-hidden-target={target.kind}>
+                {text}
+              </span>
+            )}
+          </Fragment>
+        );
+      })}
+      {gap.elsewhere !== undefined && (
+        <>
+          {dot}
+          {elsewhereBody(gap, onShowElsewhere)}
+        </>
+      )}
+    </>
+  );
+}
+export const ELSEWHERE = 'Shown in another part of this topic';
+
+/** A topic's gap over a change another block of the file shows: it says so and offers the way there. */
+export function elsewhereBody(gap: GapTargets, onShowElsewhere?: (run: number, line?: number) => void) {
+  return (
+    <>
+      <span className="diff-gap-count">{ELSEWHERE}</span>
+      {onShowElsewhere && (
+        <>
+          <span className="diff-gap-dot" aria-hidden="true">
+            ·
+          </span>
+          <button type="button" className="diff-context-button diff-gap-text" onClick={() => gap.elsewhere !== undefined && onShowElsewhere(gap.elsewhere, gap.elsewhereLine)}>
+            Go to it
+          </button>
+        </>
       )}
     </>
   );

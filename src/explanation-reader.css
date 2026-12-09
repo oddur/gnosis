@@ -30,6 +30,12 @@
 @source "../components/NarrativeCheckMark.tsx";
 @source "../components/ui/button.tsx";
 @source "../components/ui/dialog.tsx";
+@source "../components/SearchableSelectBase.tsx";
+@source "../components/ui/combobox.tsx";
+@source "../components/DiffOutlineView.tsx";
+@source "../components/SectionSymbols.tsx";
+@source "../components/SchemaDiffCards.tsx";
+@source "../components/SchemaDiagramCard.tsx";
 
 @layer base {
   html,
@@ -133,13 +139,16 @@
   box-shadow: 0 6px 20px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 .snapshot-keys .snapshot-icon-button { border-radius: 999px; }
-.snapshot-position {
-  min-width: 11ch;
-  text-align: center;
-  font-size: var(--type-caption);
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
+/* The tab's section dropdown, between the arrows: a pill like its keys, as wide as the titles allow. */
+.snapshot-keys .snapshot-section-picker {
+  width: clamp(160px, 28vw, 320px);
+  min-height: 28px;
+  padding-block: 3px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
 }
+.snapshot-keys .snapshot-section-picker .selection-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The document and its sections are the tab's (.explanation-document, .explanation-section in globals.css). */
 .snapshot-document { scroll-padding-block: 20px; }
@@ -209,6 +218,7 @@
   .snapshot-title { white-space: normal; }
   .snapshot-header-actions { flex-basis: 100%; justify-content: space-between; }
   .snapshot-keys { bottom: 12px; }
+  .snapshot-keys .snapshot-section-picker { width: min(56vw, 240px); }
 }
 
 @media (max-width: 640px) {

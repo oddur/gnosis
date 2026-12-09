@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SchemaReport, SchemaReportRequest } from './schema-diff';
+import { schemaRequestKey } from './schema-card-groups';
 
 /**
  * The schema diff reports the renderer has read (src/schema-diff-service.ts answers them), shared by Changes and the
@@ -9,21 +10,14 @@ const cached = new Map<string, SchemaReport>();
 const pending = new Map<string, Promise<SchemaReport>>();
 const LIMIT = 16;
 
-export const schemaRequestKey = (request: SchemaReportRequest) =>
-  JSON.stringify([
-    request.url,
-    request.baseRepo ?? '',
-    request.headRepo ?? '',
-    request.baseSha,
-    request.headSha,
-    [...request.files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.previousPath ?? '', file.status]),
-  ]);
+export { schemaRequestKey };
 
 export const peekSchemaReport = (request: SchemaReportRequest) => cached.get(schemaRequestKey(request));
 
 export function clearSchemaReports() {
   cached.clear();
   pending.clear();
+  exportPending.clear();
   consented.clear();
 }
 
@@ -77,6 +71,32 @@ export function loadSchemaReport(request: SchemaReportRequest): Promise<SchemaRe
   pending.set(key, work);
   return work;
 }
+
+/**
+ * The report an export takes (lib/explanation-snapshot-render.ts): the one the tab has read, else a read that makes no
+ * model call, whatever the reader agreed to before: a model's reading comes only from its cache. Export reads are kept
+ * apart from the tab's (`pending`), in both directions.
+ */
+export function exportSchemaReport(request: SchemaReportRequest, budgetMs = EXPORT_READ_BUDGET_MS): Promise<SchemaReport> {
+  const key = schemaRequestKey(request);
+  const value = cached.get(key);
+  if (value) return Promise.resolve(value);
+  // An export's own read, shared only with other exports: never with the tab's reads, which may call a model.
+  const existing = exportPending.get(key);
+  if (existing) return existing;
+  const work = window.electronAPI.schemaReport({ ...request, allowModel: false });
+  exportPending.set(key, work);
+  const forget = () => {
+    if (exportPending.get(key) === work) exportPending.delete(key);
+  };
+  // A read that outlasts the export's budget is let go: a hung read never holds up a later export.
+  const timer = setTimeout(forget, budgetMs);
+  void work.then(forget, forget).finally(() => clearTimeout(timer));
+  return work;
+}
+/** How long an export's read is shared before a later export asks again (lib/explanation-snapshot-build.ts's budget). */
+export const EXPORT_READ_BUDGET_MS = 15_000;
+const exportPending = new Map<string, Promise<SchemaReport>>();
 
 export type SchemaReportState =
   | { status: 'loading' }

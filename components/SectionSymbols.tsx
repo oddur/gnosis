@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Ref } from 'react';
-import { Marker } from './DiffOutline';
+import { Marker } from './DiffOutlineView';
 import {
   foldSymbols,
   onOutlines,
@@ -50,6 +50,27 @@ export function SectionSymbols({
     });
     return { symbols: sectionSymbols(listed), unread: missing.size };
   }, [blocks, version]);
+  const go = useCallback(
+    (symbol: SectionSymbol) => onGo(symbol.filePath, symbol.goTo.line, symbol.goTo.side === 'after' ? 'RIGHT' : 'LEFT'),
+    [onGo]
+  );
+  return <SectionSymbolList symbols={symbols} unread={unread} onGo={go} />;
+}
+
+/**
+ * The Symbols line itself, from the symbols it names: the tab's (SectionSymbols, from its diffs' outlines) and the
+ * exported reader's (components/ExplanationSnapshotView.tsx, from the outlines worked out at export time).
+ */
+export function SectionSymbolList({
+  symbols,
+  unread = 0,
+  onGo,
+}: {
+  symbols: readonly SectionSymbol[];
+  /** Files with a grammar whose outline is not here yet. */
+  unread?: number;
+  onGo: (symbol: SectionSymbol) => void;
+}) {
   const [open, setOpen] = useState(false);
   const firstRest = useRef<HTMLButtonElement>(null);
   const focusRest = useRef(false);
@@ -70,7 +91,7 @@ export function SectionSymbols({
         // The visible name first, then what the marker shows.
         aria-label={`${symbol.name}, ${symbol.change}, in ${symbol.filePath}`}
         title={`${symbol.change[0].toUpperCase()}${symbol.change.slice(1)} · ${symbol.filePath}:${symbol.goTo.line}`}
-        onClick={() => onGo(symbol.filePath, symbol.goTo.line, symbol.goTo.side === 'after' ? 'RIGHT' : 'LEFT')}
+        onClick={() => onGo(symbol)}
       >
         <code>{symbol.name}</code>
       </button>

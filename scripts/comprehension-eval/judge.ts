@@ -181,6 +181,8 @@ export function wrongFactsFound(text: string, patterns: readonly string[] = []):
 export interface ScoredAnswer {
   id: string;
   kind: ComprehensionQuestion['kind'];
+  /** The question needs facts outside the diff (cases.ts `needsContext`). */
+  needsContext?: boolean;
   answer: string;
   passages: string[];
   /** Undefined when the judge failed: the answer is unscored and left out of the metrics. */
@@ -230,6 +232,7 @@ export function scoreAnswers(
     return {
       id: question.id,
       kind: question.kind,
+      ...(question.needsContext ? { needsContext: true } : {}),
       answer: answer.answer,
       passages: answer.passages,
       ...(grade ? { judge: grade } : {}),

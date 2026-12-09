@@ -1,5 +1,6 @@
 import { buildIndexedHunks } from '../../lib/diff-parse';
-import { caseDiff, type ComprehensionCase } from './cases';
+import { caseDiff, weakKeyFact, type ComprehensionCase } from './cases';
+import { namesFact } from './judge';
 
 /**
  * A case's repository for research mode: a base commit and a head commit whose diff is the case's diff. The files the
@@ -94,4 +95,36 @@ export function caseRepoFiles(item: ComprehensionCase): CaseRepoFiles {
     head[file] = text(applyHunks(before, hunks, `${item.id}: ${file}`));
   }
   return { base, head };
+}
+
+/** Plain lowercase words: prose, not an identifier or a value that research could find. */
+const PLAIN_WORDS = /^[a-z]+(?: [a-z]+)*$/;
+
+/**
+ * Why a case's needs-context questions do not need context, or [] when they do. For each such question, every
+ * alternative of every key fact must be:
+ * - an identifier or a value, not a common word or plain lowercase words such as "source" or "permanent errors";
+ * - absent from what the writer and the reader see (the diff, the title, the description and the question itself),
+ *   matched as answers are matched;
+ * - in the case's repository: a base or head file, or its path.
+ * So each fact is there for research to find, and the diff alone cannot give it.
+ */
+export function outsideDiffProblems(item: ComprehensionCase): string[] {
+  const needing = item.questions.filter((entry) => entry.needsContext);
+  if (!needing.length) return [];
+  const { base, head } = caseRepoFiles(item);
+  const repo = [...Object.entries(base), ...Object.entries(head)].flat().join('\n');
+  const problems: string[] = [];
+  for (const question of needing) {
+    const shown = [caseDiff(item), item.title, item.description, question.question].join('\n');
+    const at = `${item.id}/${question.id}`;
+    for (const option of (question.keyFacts ?? []).flat()) {
+      const name = JSON.stringify(option);
+      if (weakKeyFact(option) || PLAIN_WORDS.test(option.trim()))
+        problems.push(`${at}: ${name} is a common word, not an identifier or value from the repository`);
+      if (namesFact(shown, option)) problems.push(`${at}: ${name} is in the diff`);
+      if (!namesFact(repo, option)) problems.push(`${at}: ${name} is not in the base or head files`);
+    }
+  }
+  return problems;
 }

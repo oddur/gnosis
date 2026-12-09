@@ -10,9 +10,10 @@ import { parseModelJson } from '../json-repair';
 import { unsupportedSchemaFlag, type GenerateOptions } from '../provider';
 import type { NonSchemaOperation } from '../schema-diff';
 import type { ColumnSpec, ConstraintSpec, IndexSpec, MigrationOps, SchemaOp } from '../schema-ops';
+import { firstDynamicLine } from './dynamic-sql';
 
-/** Bump when the prompt or schema changes: cached extractions are keyed by it. */
-export const MODEL_EXTRACTION_VERSION = 1;
+/** Bump when the prompt, schema or verification changes: cached (verified) extractions are keyed by it. */
+export const MODEL_EXTRACTION_VERSION = 2;
 
 export const MODEL_EXTRACTION_PROMPT = `You read one SQL migration file and list the schema operations it performs, as JSON.
 
@@ -504,7 +505,9 @@ export interface ModelExtraction {
 /**
  * The model's answer, verified against the file. Every operation, non-schema statement and engine note must cite
  * lines that exist and hold a statement, and every name, type and default it states must be written in those lines.
- * The rest is dropped and listed in `unverified`.
+ * The rest is dropped and listed in `unverified`. Dynamic SQL is decided by code over the whole file, whatever the
+ * model answered (lib/schema-dialects/dynamic-sql.ts): from its first marker on, the whole state is uncertain, and the
+ * model's operations from that line on are not shown as fact.
  */
 export function verifyExtraction(path: string, text: string, answer: unknown): ModelExtraction {
   const lines = text.split('\n');
@@ -576,10 +579,15 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
     }
     engineNotes.push({ line: at.start, message: wire.message.trim().slice(0, 300) });
   }
-  ops.sort((a, b) => a.line - b.line);
+  // From the first dynamic-SQL marker on, the whole state is uncertain: the schema operations that reach that line are
+  // dropped. Statements that change no tables (`run`) and transaction markers stay.
+  const dynamic = firstDynamicLine(text);
+  const shown: SchemaOp[] = dynamic === undefined ? ops : ops.filter((op) => op.op === 'transaction' || op.op === 'run' || (op.endLine ?? op.line) < dynamic);
+  if (dynamic !== undefined) shown.push({ op: 'uncertain', tables: [], reason: 'dynamic SQL', line: dynamic });
+  shown.sort((a, b) => a.line - b.line);
   return {
     dialect: isText(record.dialect) ? record.dialect.trim().toLowerCase().slice(0, 40) : 'unknown',
-    ops: { path, ops, errors: [], ...(engineNotes.length ? { engineNotes } : {}), ...(unverified.length ? { unverified } : {}) },
+    ops: { path, ops: shown, errors: [], ...(engineNotes.length ? { engineNotes } : {}), ...(unverified.length ? { unverified } : {}) },
   };
 }
 

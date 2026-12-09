@@ -6,6 +6,8 @@ import { normalizeD2Diagram } from './diagram-spec';
 import type { D2DiagramSpec } from './types';
 import type { CodePalette } from './code-palette';
 import { showHiddenCharacters } from './visible-characters';
+import type { MigrationReport } from './schema-diff';
+import { validateSnapshotSchema } from './explanation-snapshot-schema';
 
 /**
  * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
@@ -116,10 +118,34 @@ export interface SnapshotSymbol {
   target: string;
 }
 
+/** The reader's fragment for a line of a section's code: `R` for a new-side line, `L` for an old one. */
+export function snapshotLineHref(section: number, path: string, side: 'after' | 'before', line: number): string {
+  return `#s=${section}&line=${side === 'after' ? 'R' : 'L'}${line}&path=${encodeURIComponent(path)}`;
+}
+
 /** An in-page symbol target: a line of a section's code. */
 export const SNAPSHOT_LINE = /^#s=(\d{1,3})&line=[RL]\d{1,7}&path=[^&#\s]{1,2000}$/;
 /** A symbol's lines on GitHub: a blob at a commit, in one of the export's repositories. */
 export const GITHUB_BLOB = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/[0-9a-f]{7,64}\/[^?#\s]+#L\d+(?:-L\d+)?$/;
+
+/**
+ * Where a change a section leaves out went (#563, lib/diff-gaps.ts `HiddenTarget`): another section of this export, by
+ * its number here, with the slices' names and the line to land on; or the code no section shows.
+ */
+export type SnapshotHiddenTarget =
+  | { kind: 'section'; section: number; names: string[]; line?: number; path?: string }
+  | { kind: 'outside'; lines: number; side: 'before' | 'after'; start: number; end: number };
+
+/**
+ * A gap of a section's code that holds changes it does not show (#563, lib/diff-gaps.ts `markHidden`, `markElsewhere`):
+ * where each went, and whether another block of the same file in this section shows one (with its line).
+ */
+export interface SnapshotGap {
+  hiddenIn?: SnapshotHiddenTarget[];
+  elsewhere?: { line?: number };
+  /** It also holds changes a section shows that is not in the export (a draft): hidden, with no place to name. */
+  unnamed?: true;
+}
 
 /** One hunk as the section shows it: its first lines and counts, and Pierre's pre-highlighted HTML. */
 export interface SnapshotHunk {
@@ -134,7 +160,37 @@ export interface SnapshotHunk {
   scope?: SnapshotScope;
   /** Its names that ⌘-click follows. */
   symbols?: SnapshotSymbol[];
+  /** The gap above it, when it holds changes the section shows elsewhere or leaves out. */
+  gap?: SnapshotGap;
   html: string;
+}
+
+/**
+ * An entry of a file's outline of changed symbols (components/DiffOutline.tsx, lib/outline-listing.ts): the definition
+ * as its crumb shows it, the definitions around it, its change and counts, and its first changed line to go to.
+ */
+export interface SnapshotOutlineSymbol {
+  /** Its path of kinds and names (lib/symbol-outline.ts): `@top` for the top level, `…>@body` for a container's body. */
+  id: string;
+  change: 'added' | 'modified' | 'removed';
+  kind: string;
+  name: string;
+  crumb: string;
+  keyword?: string;
+  parents: SnapshotCrumb[];
+  side: 'after' | 'before';
+  line: number;
+  added: number;
+  deleted: number;
+}
+
+/** A symbol of the "Symbols" line under a section's prose (lib/section-symbols.ts `SectionSymbol`). */
+export interface SnapshotSectionSymbol {
+  name: string;
+  change: 'added' | 'modified' | 'removed';
+  path: string;
+  side: 'after' | 'before';
+  line: number;
 }
 
 export interface SnapshotFile {
@@ -145,8 +201,12 @@ export interface SnapshotFile {
   deletions: number;
   /** The file type icon for the dark code-tier header, as an SVG data URL (lib/file-icons.ts). */
   icon?: { name: string; dark: string };
+  /** The file's outline of changed symbols, when the tab has one: the file has a grammar and was parsed. */
+  outline?: SnapshotOutlineSymbol[];
   /** The hunks the section shows, in order; the unchanged lines between them are a gap. */
   hunks: SnapshotHunk[];
+  /** The gap after the last hunk, when it holds changes the section shows elsewhere or leaves out. */
+  trailingGap?: SnapshotGap;
 }
 
 /**
@@ -187,6 +247,13 @@ export interface SnapshotSection {
   files: SnapshotFile[];
   /** Sections (1-based) that show this section's code. */
   shownIn?: number[];
+  /** The symbols its code changes, as the tab's "Symbols" line under the prose lists them. Absent with `code: 'none'`. */
+  symbols?: SnapshotSectionSymbol[];
+  /**
+   * The schema view of its Postgres migrations (components/SchemaDiffCards.tsx), first in its diagram stack: reports
+   * drawn by code, and from the model path only what code verified. Absent with `code: 'none'`.
+   */
+  schema?: MigrationReport[];
 }
 
 export interface ExplanationSnapshot {
@@ -225,6 +292,13 @@ export const SNAPSHOT_LIMITS = {
   /** A place's diagrams (lib/explanation-diagrams.ts keeps 4); a single section also shows the overview's: 4 + 4. */
   diagramsPerPlace: 4,
   diagramsMerged: 8,
+  /** A file's outline entries, the symbols under a section's prose, and where a gap's hidden changes went. */
+  outlinePerFile: 1000,
+  sectionSymbols: 4000,
+  hiddenTargets: 100,
+  sliceNames: 200,
+  /** A section's migrations with a schema view. */
+  schemaReports: 50,
   checks: 30,
   terms: 200,
   prs: 50,
@@ -442,20 +516,12 @@ export interface LinkScope {
 }
 
 const KINDS = new Set(['function', 'method', 'property', 'class', 'interface', 'struct', 'enum', 'impl', 'trait', 'module', 'type', 'macro', 'test', 'key']);
+/** A definition kind a crumb may name (lib/syntax-scope.ts `DefinitionKind`). */
+export const isCrumbKind = (kind: string) => KINDS.has(kind);
 function validateScope(v: unknown): SnapshotScope {
   const scope = object(v, 'hunk scope');
   if (scope.topLevel === true) return { topLevel: true };
-  const crumbs = list(scope.crumbs, 'hunk crumbs', SNAPSHOT_LIMITS.crumbs).map((c) => {
-    const crumb = object(c, 'hunk crumb');
-    const kind = string(crumb.kind, 'crumb kind', 20);
-    if (!KINDS.has(kind)) fail('crumb kind is unknown');
-    return defined({
-      kind,
-      name: string(crumb.name, 'crumb name', CRUMB_TEXT_MAX),
-      crumb: string(crumb.crumb, 'crumb', CRUMB_TEXT_MAX),
-      keyword: optionalString(crumb.keyword, 'crumb keyword', CRUMB_KEYWORD_MAX),
-    });
-  });
+  const crumbs = list(scope.crumbs, 'hunk crumbs', SNAPSHOT_LIMITS.crumbs).map(validateCrumb);
   if (!crumbs.length) fail('hunk scope has no crumbs');
   return defined({ provisional: scope.provisional === true ? true : undefined, crumbs });
 }
@@ -474,6 +540,9 @@ export const SYMBOL_COLUMN_MAX = 10_000;
 /** What a crumb's text may hold. */
 export const CRUMB_TEXT_MAX = 300;
 export const CRUMB_KEYWORD_MAX = 40;
+/** What an outline entry's id may hold (its path of kinds and names), and a section symbol's qualified name. */
+export const OUTLINE_ID_MAX = 2000;
+export const SECTION_SYMBOL_NAME_MAX = 1000;
 /**
  * The longest open point a snapshot holds: the tab's length, each character possibly a hidden-character marker (at
  * most 10 long, `[U+10FFFF]`), and room for symbol link targets.
@@ -516,8 +585,92 @@ function validateHunk(v: unknown, links: LinkScope): SnapshotHunk {
     scope: hunk.scope === undefined ? undefined : validateScope(hunk.scope),
     symbols:
       hunk.symbols === undefined ? undefined : list(hunk.symbols, 'hunk symbols', SNAPSHOT_LIMITS.symbolsPerHunk).map((s) => validateSymbol(s, links)),
+    gap: hunk.gap === undefined ? undefined : validateGap(hunk.gap, links),
     html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
   });
+}
+
+const side = (v: unknown, what: string) => (v === 'after' || v === 'before' ? v : fail(`${what} side is unknown`));
+const line = (v: unknown, what: string) => {
+  const value = count(v, what);
+  return value >= 1 ? value : fail(`${what} is out of range`);
+};
+
+function validateHiddenTarget(v: unknown, links: LinkScope): SnapshotHiddenTarget {
+  const target = object(v, 'hidden change');
+  if (target.kind === 'outside') {
+    const start = line(target.start, 'hidden lines');
+    const end = line(target.end, 'hidden lines');
+    if (end < start) fail('hidden lines are out of order');
+    return { kind: 'outside', lines: line(target.lines, 'hidden line count'), side: side(target.side, 'hidden lines'), start, end };
+  }
+  if (target.kind !== 'section') return fail('hidden change kind is unknown');
+  const section = count(target.section, 'hidden change section');
+  if (section < 1 || section > links.sections) fail('hidden change section is out of range');
+  return defined({
+    kind: 'section' as const,
+    section,
+    names: list(target.names, 'slice names', SNAPSHOT_LIMITS.sliceNames).map((name) => string(name, 'slice name', 300)),
+    line: target.line === undefined ? undefined : line(target.line, 'hidden change line'),
+    path: optionalString(target.path, 'hidden change path', 1000),
+  });
+}
+
+function validateGap(v: unknown, links: LinkScope): SnapshotGap {
+  const gap = object(v, 'gap');
+  const hiddenIn = gap.hiddenIn === undefined ? undefined : list(gap.hiddenIn, 'gap targets', SNAPSHOT_LIMITS.hiddenTargets).map((t) => validateHiddenTarget(t, links));
+  const elsewhere = gap.elsewhere === undefined ? undefined : object(gap.elsewhere, 'gap elsewhere');
+  const unnamed = gap.unnamed === true ? true : undefined;
+  if (!hiddenIn?.length && !elsewhere && !unnamed) fail('gap says nothing');
+  return defined({
+    hiddenIn: hiddenIn?.length ? hiddenIn : undefined,
+    unnamed,
+    elsewhere: elsewhere && defined({ line: elsewhere.line === undefined ? undefined : line(elsewhere.line, 'gap line') }),
+  });
+}
+
+const CHANGES = ['added', 'modified', 'removed'] as const;
+const change = (v: unknown, what: string) => ((CHANGES as readonly unknown[]).includes(v) ? (v as (typeof CHANGES)[number]) : fail(`${what} change is unknown`));
+
+function validateCrumb(v: unknown): SnapshotCrumb {
+  const crumb = object(v, 'crumb');
+  const kind = string(crumb.kind, 'crumb kind', 20);
+  if (!KINDS.has(kind)) fail('crumb kind is unknown');
+  return defined({
+    kind,
+    name: string(crumb.name, 'crumb name', CRUMB_TEXT_MAX),
+    crumb: string(crumb.crumb, 'crumb', CRUMB_TEXT_MAX),
+    keyword: optionalString(crumb.keyword, 'crumb keyword', CRUMB_KEYWORD_MAX),
+  });
+}
+
+function validateOutlineSymbol(v: unknown): SnapshotOutlineSymbol {
+  const symbol = object(v, 'outline symbol');
+  const { kind, name, crumb, keyword } = validateCrumb(symbol);
+  return defined({
+    id: string(symbol.id, 'outline symbol id', OUTLINE_ID_MAX),
+    change: change(symbol.change, 'outline symbol'),
+    kind,
+    name,
+    crumb,
+    keyword,
+    parents: list(symbol.parents, 'outline parents', SNAPSHOT_LIMITS.crumbs).map(validateCrumb),
+    side: side(symbol.side, 'outline symbol'),
+    line: line(symbol.line, 'outline symbol line'),
+    added: count(symbol.added, 'outline symbol additions'),
+    deleted: count(symbol.deleted, 'outline symbol deletions'),
+  });
+}
+
+function validateSectionSymbol(v: unknown): SnapshotSectionSymbol {
+  const symbol = object(v, 'section symbol');
+  return {
+    name: string(symbol.name, 'section symbol name', SECTION_SYMBOL_NAME_MAX),
+    change: change(symbol.change, 'section symbol'),
+    path: string(symbol.path, 'section symbol path', 1000),
+    side: side(symbol.side, 'section symbol'),
+    line: line(symbol.line, 'section symbol line'),
+  };
 }
 
 /** An excerpt's id: what its fence in the prose holds. */
@@ -594,7 +747,9 @@ function validateFile(v: unknown, links: LinkScope): SnapshotFile {
     additions: count(file.additions, 'file additions'),
     deletions: count(file.deletions, 'file deletions'),
     icon: file.icon === undefined ? undefined : validateIcon(file.icon),
+    outline: file.outline === undefined ? undefined : list(file.outline, 'file outline', SNAPSHOT_LIMITS.outlinePerFile).map(validateOutlineSymbol),
     hunks: list(file.hunks, 'file hunks', SNAPSHOT_LIMITS.hunksPerFile).map((h) => validateHunk(h, links)),
+    trailingGap: file.trailingGap === undefined ? undefined : validateGap(file.trailingGap, links),
   });
 }
 
@@ -614,6 +769,10 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
           return value >= 1 && value <= sections ? value : fail('section number is out of range');
         });
   const mechanism = section.mechanism === undefined ? undefined : (normalizeMechanism(section.mechanism) ?? fail('mechanism is malformed'));
+  const symbols = section.symbols === undefined ? undefined : list(section.symbols, 'section symbols', SNAPSHOT_LIMITS.sectionSymbols).map(validateSectionSymbol);
+  if (code === 'none' && symbols?.length) fail('a snapshot without code has section symbols');
+  const schema = section.schema === undefined ? undefined : validateSchema(section.schema);
+  if (code === 'none' && schema?.length) fail('a snapshot without code has schema cards');
   return defined({
     id: string(section.id, 'section id', 200),
     title: string(section.title, 'section title', 1000),
@@ -626,7 +785,19 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
     mechanism: mechanism && code === 'none' ? withoutMechanismEvidence(mechanism) : mechanism,
     files,
     shownIn: shownIn?.length ? shownIn : undefined,
+    symbols: symbols?.length ? symbols : undefined,
+    schema: schema?.length ? schema : undefined,
   });
+}
+
+/** A section's schema reports (lib/explanation-snapshot-schema.ts), its failure a failed snapshot. */
+function validateSchema(v: unknown): MigrationReport[] {
+  const reports = list(v, 'schema reports', SNAPSHOT_LIMITS.schemaReports);
+  try {
+    return validateSnapshotSchema(reports);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : 'schema report is malformed');
+  }
 }
 
 function withoutMechanismEvidence(scene: MechanismScene): MechanismScene {
@@ -758,7 +929,7 @@ const NOT_TEXT = new Set([
  * (lib/visible-characters.ts): titles, prose, paths, diagram text, terms, PR titles. Diagram and D2 sources are text
  * too: the stack's text version reads them.
  */
-function withVisibleCharacters<T>(value: T, key = ''): T {
+export function withVisibleCharacters<T>(value: T, key = ''): T {
   if (typeof value === 'string') return (NOT_TEXT.has(key) ? value : showHiddenCharacters(value)) as T;
   if (Array.isArray(value)) return value.map((item: unknown) => withVisibleCharacters(item, key)) as T;
   if (!value || typeof value !== 'object' || NOT_TEXT.has(key)) return value;

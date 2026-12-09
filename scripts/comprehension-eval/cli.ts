@@ -1,10 +1,11 @@
 import { EFFORT_LEVELS, type Effort } from '../../lib/effort';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../../lib/models';
+import { CASE_SET_NAMES, type CaseSet } from './cases';
 import { BASELINE_VARIANT } from './variants';
 
 /**
- * npm run eval:comprehension -- [--yes] [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
- *                               [--provider claude|codex] [--model <id>] [--effort <level>]
+ * npm run eval:comprehension -- [--yes] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b]
+ *                               [--variant <name|file.json>] [--provider claude|codex] [--model <id>] [--effort <level>]
  * Parsed here, without side effects, so the tests can check it.
  */
 export interface ComprehensionOptions {
@@ -12,7 +13,9 @@ export interface ComprehensionOptions {
   runs: number;
   /** Case × run jobs at a time. */
   parallel: number;
-  /** Case ids to run; every case when unset. */
+  /** The case set (cases.ts `CASE_SETS`): the default nine, or the context cases. */
+  set: CaseSet;
+  /** Case ids to run, from the set; every case in it when unset. */
   cases?: string[];
   variant: string;
   provider: Provider;
@@ -24,15 +27,16 @@ export interface ComprehensionOptions {
 }
 
 export const DEFAULT_PARALLEL = 2;
-const VALUED = new Set(['--runs', '--parallel', '--cases', '--variant', '--provider', '--model', '--effort']);
+const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--variant', '--provider', '--model', '--effort']);
 const FLAGS = new Set(['--yes', '--help', '-h', '--research']);
 
-export const USAGE = `npm run eval:comprehension -- [--yes] [--research] [--runs N] [--parallel N] [--cases a,b] [--variant <name|file.json>]
-                              [--provider claude|codex] [--model <id>] [--effort <level>]
+export const USAGE = `npm run eval:comprehension -- [--yes] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b]
+                              [--variant <name|file.json>] [--provider claude|codex] [--model <id>] [--effort <level>]
   --yes        run without asking (prints the cost first either way)
+  --set        the case set: default (the nine cases) or context (answers outside the diff)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
-  --cases a,b  only these case ids
+  --cases a,b  only these case ids, from the set
   --variant    a directive variant from evals/comprehension-variants/, or a .json path (default baseline)
   --research   research before writing, against a repository made for each case`;
 
@@ -72,12 +76,16 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
     .map((id) => id.trim())
     .filter(Boolean);
   if (cases && !cases.length) throw new Error('--cases needs at least one case id');
+  const set = values.get('--set') ?? 'default';
+  if (!(CASE_SET_NAMES as readonly string[]).includes(set))
+    throw new Error(`--set must be one of ${CASE_SET_NAMES.join(', ')}`);
   return {
     yes: flags.has('--yes'),
     help: flags.has('--help') || flags.has('-h'),
     research: flags.has('--research'),
     runs: values.has('--runs') ? whole('--runs', values.get('--runs') as string) : 1,
     parallel: values.has('--parallel') ? whole('--parallel', values.get('--parallel') as string) : DEFAULT_PARALLEL,
+    set: set as CaseSet,
     ...(cases ? { cases } : {}),
     variant: values.get('--variant') ?? BASELINE_VARIANT,
     provider,

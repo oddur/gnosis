@@ -7,9 +7,9 @@ import type { SymbolLinkTarget, SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
-import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
+import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, snapshotLineHref, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
 import { showHiddenCharacters } from './visible-characters';
-export { GITHUB_BLOB, SNAPSHOT_LINE } from './explanation-snapshot';
+export { GITHUB_BLOB, SNAPSHOT_LINE, snapshotLineHref } from './explanation-snapshot';
 
 /**
  * What the exported reader cannot work out for itself, worked out at export time with the app's own code: each hunk's
@@ -23,10 +23,6 @@ export { GITHUB_BLOB, SNAPSHOT_LINE } from './explanation-snapshot';
  * code, nothing links.
  */
 
-/** The reader's fragment for a line of a section's code: `R` for a new-side line, `L` for an old one. */
-export function snapshotLineHref(section: number, path: string, side: 'after' | 'before', line: number): string {
-  return `#s=${section}&line=${side === 'after' ? 'R' : 'L'}${line}&path=${encodeURIComponent(path)}`;
-}
 
 /** `#s=2&line=R12&path=…` read back; undefined for anything else. */
 export function parseSnapshotLine(line: string | undefined, path: string | undefined): { side: 'after' | 'before'; line: number; path: string } | undefined {

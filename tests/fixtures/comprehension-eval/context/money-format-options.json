@@ -1,0 +1,86 @@
+{
+  "id": "money-format-options",
+  "change": "api",
+  "diffPath": "diffs/money-format-options.diff",
+  "title": "Format amounts with Intl.NumberFormat and an options object",
+  "description": "formatAmount took two arguments and had its own symbol table. It now takes { cents, currency, locale } and formats with Intl.NumberFormat, so amounts read right in the shopper's locale. The cart summary passes the cart's locale.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "formatAmount now takes one options object, FormatAmountOptions { cents, currency, locale }, instead of two arguments, and formats with Intl.NumberFormat in the given locale (en-US by default) instead of its own symbol table.",
+      "keyFacts": [
+        ["options object", "FormatAmountOptions"],
+        ["Intl.NumberFormat", "locale"]
+      ]
+    },
+    {
+      "id": "where-signature",
+      "kind": "where",
+      "question": "Where is the new signature defined?",
+      "expected": "formatAmount and FormatAmountOptions, in packages/money/src/format.ts.",
+      "keyFacts": [["formatAmount", "FormatAmountOptions"]]
+    },
+    {
+      "id": "euro-before-after",
+      "kind": "before-after",
+      "question": "What does formatAmount return for 1999 cents in EUR before and after this change, with the default locale?",
+      "expected": "€19.99 both times: before from the SYMBOLS table and toFixed(2), after from Intl.NumberFormat in en-US. In de-DE it would now be 19,99 €.",
+      "keyFacts": [["€19.99", "19.99"]]
+    },
+    {
+      "id": "old-format",
+      "kind": "old-behaviour",
+      "question": "How did the old formatAmount build its text?",
+      "expected": "It looked the currency up in SYMBOLS (€, $, £), fell back to the code and a space, and appended cents / 100 with toFixed(2).",
+      "keyFacts": ["SYMBOLS", "toFixed"]
+    },
+    {
+      "id": "two-arg-callers",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which callers still pass two arguments and break?",
+      "expected": "renderInvoiceLines in apps/billing/src/invoice-pdf.ts, PriceTag in apps/storefront/src/price-tag.tsx and refundableCents in apps/admin/src/refunds.ts all call formatAmount(cents, currency), which no longer type-checks. The diff updates only cartSummary.",
+      "keyFacts": [
+        ["renderInvoiceLines", "invoice-pdf"],
+        ["PriceTag", "price-tag"]
+      ],
+      "wrongFacts": ["\\b(?:the )?only caller\\b", "\\bno other callers?\\b"]
+    },
+    {
+      "id": "text-parser",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which caller reads formatAmount's text back, and what breaks for it in a locale such as de-DE?",
+      "expected": "refundableCents in apps/admin/src/refunds.ts drops the first character as the symbol and parses the rest with parseFloat. In de-DE the text is 19,99 €: the first character is a digit and the decimal is a comma, so the parsed amount is wrong.",
+      "keyFacts": ["refundableCents"]
+    },
+    {
+      "id": "unknown-currency",
+      "kind": "edge",
+      "question": "What does the new code do for a currency the old SYMBOLS table lacked, such as CHF?",
+      "expected": "Intl.NumberFormat formats it with the locale's symbol or code for that currency (such as CHF 19.99 in en-US); the old code put the code and a space before the number.",
+      "keyFacts": ["Intl.NumberFormat"]
+    },
+    {
+      "id": "other-modules",
+      "kind": "what",
+      "needsContext": true,
+      "question": "Which apps import formatAmount besides the storefront?",
+      "expected": "apps/billing (invoice-pdf.ts) and apps/admin (refunds.ts).",
+      "keyFacts": [["apps/billing"], ["apps/admin"]]
+    }
+  ],
+  "research": {
+    "files": {
+      "packages/money/src/format.ts": "const SYMBOLS: Record<string, string> = { EUR: '€', USD: '$', GBP: '£' };\n\n/** An amount in cents as text, such as €19.99. */\nexport function formatAmount(cents: number, currency: string): string {\n  const symbol = SYMBOLS[currency] ?? `${currency} `;\n  return `${symbol}${(cents / 100).toFixed(2)}`;\n}\n",
+      "apps/storefront/src/cart-summary.ts": "import { formatAmount } from '@shop/money';\nimport type { Cart } from './cart';\n\n/** The line under the cart button, such as \"3 items, €42.00\". */\nexport function cartSummary(cart: Cart): string {\n  return `${cart.items.length} items, ${formatAmount(cart.totalCents, cart.currency)}`;\n}\n"
+    },
+    "context": {
+      "apps/storefront/src/price-tag.tsx": "import { formatAmount } from '@shop/money';\n\n/** The price under a product's photo. The storefront sells in euros only. */\nexport function PriceTag({ cents }: { cents: number }) {\n  return <span className=\"price\">{formatAmount(cents, 'EUR')}</span>;\n}\n",
+      "apps/billing/src/invoice-pdf.ts": "import { formatAmount } from '@shop/money';\nimport type { Invoice } from './invoice';\n\n/** The invoice's line table: one text row per line, description and amount. */\nexport function renderInvoiceLines(invoice: Invoice): string[] {\n  return invoice.lines.map((line) => `${line.description}\\t${formatAmount(line.cents, invoice.currency)}`);\n}\n",
+      "apps/admin/src/refunds.ts": "import { formatAmount } from '@shop/money';\n\n/** The refundable amount, read back from the total as the order page shows it: the text after its symbol, in cents. */\nexport function refundableCents(shownCents: number, currency: string): number {\n  const text = formatAmount(shownCents, currency);\n  return Math.round(parseFloat(text.slice(1)) * 100);\n}\n"
+    }
+  }
+}
