@@ -127,7 +127,10 @@ void app.whenReady().then(async () => {
       }
     );
     const file = 'document.querySelector(\'[data-snapshot-section="1"] .snapshot-file\')';
-    await scroll(`${file}.getBoundingClientRect().top-d.getBoundingClientRect().top+250`);
+    // The second hunk's top just under the document's top, above the line its bar pins at (under the file header):
+    // measured from the hunk, not the file, as the rows above it (the outline, the first hunk) take what height they
+    // take, in the tab as here.
+    await scroll(`${file}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10`);
     await wait(
       `(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect().top;const f=${file};const h=f.querySelector('.changes-file-header');const b=f.querySelectorAll('[data-hunk-header]')[1];return f.getBoundingClientRect().top<d-100&&Math.abs(h.getBoundingClientRect().top-d)<2&&b.hasAttribute('data-stuck')&&b.getBoundingClientRect().top<h.getBoundingClientRect().bottom})()`,
       'the file header and the hunk bar pin'
