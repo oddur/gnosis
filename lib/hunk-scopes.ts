@@ -220,6 +220,8 @@ const NOUNS: Partial<Record<DefinitionKind, string>> = {
 };
 /** The kind of a definition in words: "function", "impl block", "class". */
 export const definitionNoun = (definition: Pick<SyntaxDefinition, 'kind'>) => NOUNS[definition.kind] ?? 'definition';
+/** A kind in words where it names one symbol (a link's accessible name): its noun, else the kind's own word (`type`). */
+export const kindNoun = (kind: DefinitionKind) => NOUNS[kind] ?? kind;
 /** The action's text, such as "Show whole function". */
 export const revealLabel = (scope: Pick<HunkScope, 'definition' | 'reveal'>) =>
   scope.reveal?.kind === 'signature'

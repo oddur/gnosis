@@ -314,3 +314,22 @@ export function reposWithoutClone(watched: readonly string[], linked: readonly {
   const has = new Set(linked.map((entry) => entry.repo.toLowerCase()));
   return watched.filter((repo) => !has.has(repo.toLowerCase()));
 }
+
+/**
+ * The folder of a worktree Local work lists for `repo`, canonical (`resolve`), or a throw: main's `knownWorktree`, which
+ * every request about a worktree goes through. Only listed worktrees that are not prunable pass: a folder Local work
+ * does not list (a conflict or PR-action worktree Gnosis made, any other folder) is refused.
+ */
+export function listedWorktree(
+  snapshot: LocalWorkSnapshot,
+  repo: unknown,
+  folder: unknown,
+  resolve: (value: string) => string
+): string {
+  if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
+  const listed = snapshot.repos
+    .find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
+    ?.worktrees.find((entry) => resolve(entry.path) === resolve(folder) && entry.prunable === undefined);
+  if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
+  return resolve(listed.path);
+}

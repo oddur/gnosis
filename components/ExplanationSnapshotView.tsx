@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
+import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
@@ -42,6 +43,7 @@ import {
   NOTE_SLOT,
   formatReaderFragment,
   holdsPlace,
+  isSnapshotTarget,
   noteSlot,
   parseReaderFragment,
   sectionCloser,
@@ -535,7 +537,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     },
     [layout]
   );
+  // Only a link to one of its symbol targets, as the validator keeps them, may say a kind.
+  const symbolTarget = useCallback(
+    (href: string) => isSnapshotTarget(href, { sections: snapshot.sections.length, repos: [...new Set([meta.repo, ...meta.prs.map((pr) => pr.repo)])] }),
+    [snapshot.sections.length, meta.repo, meta.prs]
+  );
   return (
+    // Its symbol links carry their kind in their titles (lib/explanation-snapshot-symbols.ts): their code shows its glyph.
+    <SymbolKindTitles.Provider value={symbolTarget}>
     <DiagramSourceContext.Provider value={sources}>
       <SymbolJumpContext.Provider value={jump}>
       <NotesContext.Provider value={showNotes}>
@@ -698,6 +707,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       </NotesContext.Provider>
       </SymbolJumpContext.Provider>
     </DiagramSourceContext.Provider>
+    </SymbolKindTitles.Provider>
   );
 }
 
@@ -1441,7 +1451,7 @@ function noteLinkScope(links: readonly SnapshotNoteLink[] | undefined, jump: (ta
       signature: '',
       resolve: (text) => {
         const link = byCode.get(text);
-        return link && { key: link.target, url: '', path: link.path, headSha: '', id: link.target, name: link.name, side: 'after', start: 1, end: 1 };
+        return link && { key: link.target, url: '', path: link.path, headSha: '', id: link.target, name: link.name, ...(link.kind ? { kind: link.kind } : {}), side: 'after', start: 1, end: 1 };
       },
     },
     open: (target) => jump(target.id),

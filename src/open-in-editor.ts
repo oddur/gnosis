@@ -132,7 +132,7 @@ export function editorUrl(
 type Spawn = (
   file: string,
   args: string[],
-  options: { shell: false; detached: true; stdio: 'ignore'; windowsHide: true }
+  options: { shell: false; detached: true; stdio: 'ignore'; windowsHide: true; cwd?: string }
 ) => { once(event: 'spawn' | 'error', listener: (error?: Error) => void): unknown; unref(): void };
 
 /**
@@ -141,9 +141,9 @@ type Spawn = (
  * rejects when it cannot start.
  */
 // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- needed: the type check fails without it (false positive)
-export function launchCommand(file: string, args: string[], spawn: Spawn = nodeSpawn as unknown as Spawn) {
+export function launchCommand(file: string, args: string[], spawn: Spawn = nodeSpawn as unknown as Spawn, cwd?: string) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(file, args, { shell: false, detached: true, stdio: 'ignore', windowsHide: true });
+    const child = spawn(file, args, { shell: false, detached: true, stdio: 'ignore', windowsHide: true, ...(cwd ? { cwd } : {}) });
     child.once('spawn', () => {
       child.unref();
       resolve();

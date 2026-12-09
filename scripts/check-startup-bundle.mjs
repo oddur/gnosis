@@ -14,9 +14,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const forbidden = ['@pierre/diffs', '@pierre/words', 'shiki', 'react-markdown', '@xyflow'];
+const forbidden = ['@pierre/diffs', '@pierre/words', 'shiki', 'react-markdown', '@xyflow', '@xterm'];
 // Libraries that must load after the named lazy screen, with the part of it that uses them.
-const lazyForbidden = { ReviewPage: ['@xyflow'] };
+// xterm.js loads with the worktree terminal's drawer (components/TerminalDrawer.tsx), not with the worktree.
+const lazyForbidden = { ReviewPage: ['@xyflow'], LocalWorkspace: ['@xterm'] };
 // App modules that load only when a chat opens (components/chat-lazy.tsx): never at startup, nor with a PR.
 const chatOnly = [
   'components/ai-elements/',

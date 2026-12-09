@@ -28,7 +28,9 @@ export const linkSchemes = (packaged: boolean): string[] => [packaged ? PACKAGED
 
 export function instancePolicy(packaged: boolean, env: Record<string, string | undefined>): { lock: boolean; register: boolean } {
   const devProtocol = !packaged && env.GNOSIS_DEV_PROTOCOL === '1';
-  return { lock: packaged || devProtocol || env.GNOSIS_SINGLE_INSTANCE === '1', register: packaged || devProtocol };
+  // The packaged terminal check (src/terminal-smoke.ts) runs a freshly built copy: it must not take gnosis:// links.
+  const smoke = !!env.GNOSIS_TERMINAL_SMOKE;
+  return { lock: packaged || devProtocol || env.GNOSIS_SINGLE_INSTANCE === '1', register: (packaged || devProtocol) && !smoke };
 }
 
 /**

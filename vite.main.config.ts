@@ -49,7 +49,8 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       rollupOptions: {
-        external: ['electron', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
+        // node-pty is native: it loads from node_modules at run time, shipped unpacked by forge.config.ts.
+        external: ['electron', 'node-pty', ...builtinModules, ...builtinModules.map((m) => `node:${m}`)],
       },
     },
   };
