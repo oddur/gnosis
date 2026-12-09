@@ -74,12 +74,12 @@ export function dependencyContents(path: string) {
 }
 
 /**
- * The explanation as one PR's, at that PR's revision, so its graph is read from the same file list Changes reads: its
- * overview shows the graph.
+ * The explanation at one PR's revision, so its graph is read from the same file list Changes reads: its overview shows
+ * the graph. The queue keeps the stack's snapshot; the explanation the reader loads drops it (workbench.tsx
+ * `loadReview`), so it reads as one PR's.
  */
 export function withDependencyFixture(member: { url: string; baseSha: string; headSha: string }): Partial<ReviewGuide> {
   return {
-    snapshot: undefined,
     prUrl: member.url,
     baseSha: member.baseSha,
     headSha: member.headSha,

@@ -1661,15 +1661,16 @@ export function PrChangesView({
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
         {graphRequest && (
+          // An icon, as Refresh comments is: the toolbar holds its width at 1280 px without wrapping.
           <Button
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             aria-haspopup="dialog"
+            aria-label="Dependencies"
             title="Dependencies: which modules import which, and which functions call which, before and after"
             onClick={() => setGraphOpen(true)}
           >
             <Network size={14} aria-hidden="true" />
-            <span className="toolbar-label">Dependencies</span>
           </Button>
         )}
         <DiffAppearanceMenu

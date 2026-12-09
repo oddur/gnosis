@@ -23,7 +23,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent,buttons:[...document.querySelectorAll('.changes-toolbar button')].map(b=>b.textContent.trim()),dialog:!!document.querySelector('.dependency-graph-dialog'),status:[...document.querySelectorAll('.dependency-graph-status')].map(e=>e.textContent),cards:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+':'+(c.querySelector('.explanation-diagram-mermaid')?.dataset.rendered??'-')),sections:[...document.querySelectorAll('section[aria-label^=\"src/\"]')].map(s=>s.getAttribute('aria-label'))})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent,error:document.querySelector('details pre')?.textContent,tabs:[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].map(t=>t.textContent+'='+t.dataset.state),buttons:[...document.querySelectorAll('.changes-toolbar button')].map(b=>b.getAttribute('aria-label')||b.textContent.trim()),dialog:!!document.querySelector('.dependency-graph-dialog'),status:[...document.querySelectorAll('.dependency-graph-status')].map(e=>e.textContent),cards:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+':'+(c.querySelector('.explanation-diagram-mermaid')?.dataset.rendered??'-')),sections:[...document.querySelectorAll('section[aria-label^=\"src/\"]')].map(s=>s.getAttribute('aria-label'))})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   /** Presses a visible button by its text, as a pointer does: a Radix tab switches on mousedown. */
   const press = (label: string, within = 'document') =>
@@ -49,8 +49,9 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-description')", 'the PR page');
     await press('Changes');
     await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Changes'", 'the Changes tab');
-    await wait("[...document.querySelectorAll('.changes-toolbar button')].some(b=>b.textContent.trim()==='Dependencies')", 'the Dependencies button');
-    await press('Dependencies', "document.querySelector('.changes-toolbar')");
+    const graphButton = "document.querySelector('.changes-toolbar button[aria-label=Dependencies]')";
+    await wait(`!!${graphButton}`, 'the Dependencies button');
+    await js(`${graphButton}.click()`);
     const dialog = "document.querySelector('.dependency-graph-dialog')";
     await wait(drawn('dependencies-modules', dialog), 'the module graph in the dialog');
     // Built from the code, with its legend, the new cycle named, and new and removed edges marked by more than colour.

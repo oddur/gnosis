@@ -1482,7 +1482,7 @@ const mocks = {
     ...history.filter(entry => !isMutedReview(entry, fixtureMutedUrls())),
     ...(new URLSearchParams(location.search).has('navigation-history') ? [{ ...history[0], id: 'local-history-review', prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined }] : []),
   ]),
-  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : diagramScenario ? { ...review } : review),
+  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : dependencyScenario ? { ...review, snapshot: undefined } : diagramScenario ? { ...review } : review),
   // Draw (`?explanation-diagrams`): the illustration is drawn and saved, the architecture is dropped; the queue then
   // reports the saved explanation changed (`diagramsAt`), as main does.
   drawExplanationDiagram: (_reviewId: string, placeId: string, intentId: string) => {
