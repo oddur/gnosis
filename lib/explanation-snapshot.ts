@@ -138,6 +138,9 @@ export type SnapshotNote = (
       /** Its name with the definitions around it, `Store.save`. */
       name: string;
       change: 'added' | 'modified' | 'deleted';
+      /** Where the symbol starts, on its side (lib/symbol-notes.ts `SymbolNote`): the note view marks it. */
+      side: 'after' | 'before';
+      start: number;
       does: string;
       changed?: string;
     }
@@ -650,6 +653,8 @@ function validateNote(v: unknown, links: LinkScope): SnapshotNote {
     key: string(note.key, 'note key', 200),
     name: string(note.name, 'note name', SECTION_SYMBOL_NAME_MAX),
     change: noteChange,
+    side: side(note.side, 'note symbol'),
+    start: line(note.start, 'note symbol line'),
     does: string(note.does, 'note', NOTE_TEXT_MAX),
     changed: optionalString(note.changed, 'note', NOTE_TEXT_MAX),
     ...common,

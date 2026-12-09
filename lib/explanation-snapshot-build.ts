@@ -552,6 +552,8 @@ export async function buildExplanationSnapshot(
     const shown = showHiddenCharacters(markdown);
     return shown.length <= limit ? markdown : `${shown.slice(0, limit - 1)}…`;
   };
+  // A few files' definitions at a time: the export's parses wait beside the tab's own, which stay ahead of them.
+  const parses = createLimit(DEFINITIONS_AT_ONCE);
   // The sections' schema reads start together, before any section is built.
   const schemas = code === 'diffs' ? sectionSchemas(review, written, renderers) : [];
   for (const [index, slide] of written.entries()) {
@@ -588,7 +590,7 @@ export async function buildExplanationSnapshot(
             (text) => linker.noteLinks(text)
           );
           const input = notes.annotations.some(Boolean) ? { ...shown, annotations: notes.annotations } : shown;
-          const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers)]);
+          const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers, parses)]);
           const html = rendered.map((one) => splitDiffHtml(one, styles));
           // The file's length bounds its gaps only when its text is the code the hunks show (lib/diff-gaps.ts `matchesAfter`).
           const lines = definitions?.afterText === undefined ? undefined : afterLines(definitions.afterText);
@@ -795,7 +797,19 @@ async function snapshotExcerpts(
  * at the revision ReviewDiff reads (lib/review-threads.ts `reviewDiffSource`). Undefined without one, or on failure.
  */
 export const DEFINITIONS_TIMEOUT_MS = 10_000;
-async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: readonly GapHunk[], renderers: SnapshotRenderers) {
+/**
+ * How many definition reads an export runs at once. Each parses at the tab's `near` tier (lib/explanation-snapshot-render.ts),
+ * which serves the newest first: a whole section at once would put the export's parses ahead of the tab's own nearby
+ * files. Each read's budget starts when it does, so a read waiting here is never given up for it.
+ */
+export const DEFINITIONS_AT_ONCE = 2;
+async function fileDefinitions(
+  review: ReviewGuide,
+  filePath: string,
+  hunks: readonly GapHunk[],
+  renderers: SnapshotRenderers,
+  limit: Limit = (work) => work()
+) {
   const source = renderers.definitions && reviewDiffSource(review, filePath);
   const read = renderers.definitions;
   if (!source || !read) return undefined;
@@ -805,8 +819,8 @@ async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: rea
   const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-'));
   // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
   const [after, old] = await Promise.all([
-    withinBudget(() => read({ ...source, before: false }), DEFINITIONS_TIMEOUT_MS),
-    before ? withinBudget(() => read({ ...source, before: true }), DEFINITIONS_TIMEOUT_MS) : Promise.resolve(undefined),
+    limit(() => withinBudget(() => read({ ...source, before: false }), DEFINITIONS_TIMEOUT_MS)),
+    before ? limit(() => withinBudget(() => read({ ...source, before: true }), DEFINITIONS_TIMEOUT_MS)) : Promise.resolve(undefined),
   ]);
   if (!after && !old?.before) return undefined;
   const beforeText = after?.beforeText ?? old?.beforeText;
@@ -857,6 +871,28 @@ async function outlineOf(
         )
       : undefined;
   return snapshotOutline(hunks, definitions, status, { marks: marks ?? undefined, quietLines: blocks ? quietLines(blocks, filter) : undefined });
+}
+
+type Limit = <T>(work: () => Promise<T>) => Promise<T>;
+/** Runs at most `count` pieces of work at once, in the order they were asked for. */
+export function createLimit(count: number): Limit {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return (work) =>
+    new Promise((resolve, reject) => {
+      const start = () => {
+        running++;
+        Promise.resolve()
+          .then(work)
+          .then(resolve, reject)
+          .finally(() => {
+            running--;
+            waiting.shift()?.();
+          });
+      };
+      if (running < count) start();
+      else waiting.push(start);
+    });
 }
 
 /** `work`'s result, or undefined when it fails or takes longer than `ms`. */

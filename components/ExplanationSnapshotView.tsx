@@ -1300,6 +1300,8 @@ function SnapshotHunkView({
     // A name under a mouse marks its other uses and peeks at where it goes (`SymbolPeekLayer`).
     const over = (event: PointerEvent) => {
       const name = named(event);
+      // From one of its own token spans to another: still the same name.
+      if (event.relatedTarget instanceof Node && name?.contains(event.relatedTarget)) return;
       if (name && event.pointerType !== 'touch') hover?.enter(name);
     };
     const out = (event: PointerEvent) => {
@@ -1414,16 +1416,15 @@ function SnapshotNoteView({ note, path }: { note: SnapshotNote; path: string }) 
 
 /** A snapshot's symbol note as the tab's note view takes it (lib/symbol-notes.ts `SymbolNote`). */
 function symbolNoteOf(note: Extract<SnapshotNote, { kind: 'symbol' }>, path: string): SymbolNote {
-  const at = note.at === 'lead' ? { side: 'after' as const, line: 1 } : note.at;
   return {
     key: note.key,
     filePath: path,
     kind: 'function',
     name: note.name,
     change: note.change,
-    side: at.side,
-    start: at.line,
-    end: at.line,
+    side: note.side,
+    start: note.start,
+    end: note.start,
     does: note.does,
     ...(note.changed ? { changed: note.changed } : {}),
   };
@@ -1538,6 +1539,8 @@ interface Peek {
   target: string;
   /** The symbol's review item id, when the export has it: the file outlines that list it. */
   id?: string;
+  /** The name's element and where it was when the peek opened. */
+  anchor: HTMLElement;
   rect: DOMRect;
 }
 
@@ -1551,12 +1554,13 @@ function inPageTarget(target: string): (CodeLine & { section: number }) | undefi
 }
 
 /** A GitHub blob target's file and lines, as its link names them. */
-function githubPlace(target: string): { path: string; lines: string } | undefined {
-  if (!GITHUB_BLOB.test(target)) return undefined;
+function githubPlace(target: string): { repo: string; path: string; lines: string } | undefined {
+  const blob = GITHUB_BLOB.exec(target);
+  if (!blob) return undefined;
   try {
     const url = new URL(target);
     const path = url.pathname.split('/').slice(5).map(decodeURIComponent).join('/');
-    return { path, lines: url.hash.slice(1).replace(/L/g, '').replace('-', '–') };
+    return { repo: blob[1], path, lines: url.hash.slice(1).replace(/L/g, '').replace('-', '–') };
   } catch {
     return undefined;
   }
@@ -1593,18 +1597,9 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
         clearTimeout(timers.current.hide);
         unmark();
         const target = name.dataset.symbolTarget ?? '';
-        const root = name.getRootNode();
-        const host = root instanceof ShadowRoot ? root.host : undefined;
-        const scope = host?.closest('[data-snapshot-section]') ?? document;
-        for (const other of scope.querySelectorAll('[data-snapshot-hunk]'))
-          for (const use of other.shadowRoot?.querySelectorAll<HTMLElement>(`[data-symbol-target="${CSS.escape(target)}"]`) ?? []) {
-            use.setAttribute('data-symbol-same', '');
-            marked.current.push(use);
-          }
-        // For the browser checks: how many uses the name has in its section.
-        document.documentElement.dataset.symbolUses = String(marked.current.length);
+        marked.current = markUses(name, target);
         timers.current.show = window.setTimeout(
-          () => setPeek({ name: name.textContent, target, ...(name.dataset.symbolId ? { id: name.dataset.symbolId } : {}), rect: name.getBoundingClientRect() }),
+          () => setPeek({ name: name.textContent, target, ...(name.dataset.symbolId ? { id: name.dataset.symbolId } : {}), anchor: name, rect: name.getBoundingClientRect() }),
           PEEK_DELAY_MS
         );
       },
@@ -1619,15 +1614,19 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
   useEffect(() => {
     if (!peek) return;
     const key = (event: KeyboardEvent) => event.key === 'Escape' && close();
-    // The peek is placed by the name: a scroll of the document moves the name away from it.
-    const scroll = (event: Event) => {
-      if (!(event.target instanceof Element && event.target.closest('[data-snapshot-peek]'))) close();
+    // The peek is placed by the name: once anything moves the name (the document, or a hunk scrolled sideways in its
+    // shadow root, whose scrolls never reach the document), it closes.
+    let frame = 0;
+    const watch = () => {
+      const rect = peek.anchor.getBoundingClientRect();
+      if (!peek.anchor.isConnected || Math.abs(rect.top - peek.rect.top) > 2 || Math.abs(rect.left - peek.rect.left) > 2) close();
+      else frame = requestAnimationFrame(watch);
     };
+    frame = requestAnimationFrame(watch);
     window.addEventListener('keydown', key);
-    document.addEventListener('scroll', scroll, { capture: true, passive: true });
     return () => {
+      cancelAnimationFrame(frame);
       window.removeEventListener('keydown', key);
-      document.removeEventListener('scroll', scroll, { capture: true });
     };
   }, [peek, close]);
   useEffect(
@@ -1644,6 +1643,7 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
         <SymbolPeekCard
           peek={peek}
           sections={snapshot.sections}
+          repos={[...new Set(snapshot.meta.prs.map((pr) => pr.repo))]}
           styles={styles}
           onStay={() => clearTimeout(timers.current.hide)}
           onLeave={linger}
@@ -1654,9 +1654,29 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
   );
 }
 
+/**
+ * Tints the other uses of a linked name in its section's code: each name with the same target. Export-only for now;
+ * to take it out, remove this function, its call in `SymbolPeekLayer` and HUNK_CSS's `[data-symbol-same]` rule.
+ */
+function markUses(name: HTMLElement, target: string): HTMLElement[] {
+  const root = name.getRootNode();
+  const host = root instanceof ShadowRoot ? root.host : undefined;
+  const scope = host?.closest('[data-snapshot-section]') ?? document;
+  const marked: HTMLElement[] = [];
+  for (const other of scope.querySelectorAll('[data-snapshot-hunk]'))
+    for (const use of other.shadowRoot?.querySelectorAll<HTMLElement>(`[data-symbol-target="${CSS.escape(target)}"]`) ?? []) {
+      use.setAttribute('data-symbol-same', '');
+      marked.push(use);
+    }
+  // For the browser checks: how many uses the name has in its section.
+  document.documentElement.dataset.symbolUses = String(marked.length);
+  return marked;
+}
+
 function SymbolPeekCard({
   peek,
   sections,
+  repos,
   styles,
   onStay,
   onLeave,
@@ -1664,6 +1684,8 @@ function SymbolPeekCard({
 }: {
   peek: Peek;
   sections: readonly SnapshotSection[];
+  /** The export's repositories. */
+  repos: readonly string[];
   styles?: string[];
   onStay: () => void;
   onLeave: () => void;
@@ -1673,7 +1695,15 @@ function SymbolPeekCard({
   const place = inPageTarget(peek.target);
   const github = place ? undefined : githubPlace(peek.target);
   const section = place && sections[place.section - 1];
-  const changes = useMemo(() => symbolChanges(sections, place?.filePath ?? github?.path, peek.id), [sections, place?.filePath, github?.path, peek.id]);
+  const changes = useMemo(
+    () => {
+      // Section files are named by their path in their repository, as in-page targets are. A GitHub target's path is
+      // its repository's: it names a section file only when that is the export's one repository.
+      const path = place ? place.filePath : github && repos.length === 1 && repos[0] === github.repo ? github.path : undefined;
+      return symbolChanges(sections, path, peek.id);
+    },
+    [repos, sections, place, github, peek.id]
+  );
   // Below the name, or above it when the window has no room below; never past the window's sides.
   const width = Math.min(560, window.innerWidth - 24);
   const left = Math.max(12, Math.min(peek.rect.left, window.innerWidth - width - 12));
@@ -1773,7 +1803,7 @@ function previewRows(place: CodeLine & { section: number }): { copy: HTMLElement
       for (let row: Element | null = first; row && rows.length < PEEK_ROWS; row = row.nextElementSibling)
         if (row instanceof HTMLElement && row.dataset.lineIndex !== undefined && row.dataset.lineType !== skip) rows.push(row);
       const numbers = rows.map((row) => gutter.querySelector(`:scope > [data-line-index="${CSS.escape(row.dataset.lineIndex ?? '')}"]`));
-      if (numbers.some((number) => !number)) return undefined;
+      if (numbers.some((number) => !number)) continue;
       const column = (from: HTMLElement, cells: Element[]) => {
         const copy = from.cloneNode(false) as HTMLElement;
         copy.style.gridRow = `span ${cells.length}`;

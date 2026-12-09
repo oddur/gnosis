@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExplanationSnapshot, sectionDiffInputs, sectionLineNotes, splitDiffHtml, type SnapshotDiffInput, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { buildExplanationSnapshot, createLimit, sectionDiffInputs, sectionLineNotes, splitDiffHtml, type SnapshotDiffInput, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
 import { isPlainDiffHtml, noteSlot, symbolChanges, validateExplanationSnapshot, type ExplanationSnapshot, type SnapshotNote } from '../lib/explanation-snapshot';
 import { snapshotNotes } from '../lib/explanation-snapshot-code';
 import { snapshotScopes } from '../lib/explanation-snapshot-symbols';
@@ -200,4 +200,32 @@ void test("a deleted or added file is read as the tab reads it once parsed: its 
   assert.deepEqual(snapshotScopes([deleted], patch, { before: [definition('gone', 1, 3)] }), [undefined]);
   const added: GapHunk = { oldStart: 0, newStart: 1, noEofOld: false, noEofNew: false, rows: ['fn made() {', '}'].map((text) => ({ type: '+' as const, text })) };
   assert.deepEqual(snapshotScopes([added], '@@ -0,0 +1,2 @@\n+fn made() {\n+}', { after: [definition('made', 1, 2)] }, 'added'), [{ topLevel: true }]);
+});
+
+void test("an export's definition reads run a few at a time, in the order asked", async () => {
+  const limit = createLimit(2);
+  const started: number[] = [];
+  const finish = new Map<number, () => void>();
+  const work = (n: number) =>
+    limit(
+      () =>
+        new Promise<number>((resolve) => {
+          started.push(n);
+          finish.set(n, () => resolve(n));
+        })
+    );
+  const all = Promise.all([1, 2, 3, 4].map(work));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(started, [1, 2], 'two at once');
+  finish.get(1)?.();
+  for (let i = 0; i < 4 && started.length < 3; i++) await Promise.resolve();
+  assert.deepEqual(started, [1, 2, 3], 'the next starts when one ends');
+  for (const n of [2, 3]) finish.get(n)?.();
+  for (let i = 0; i < 8 && started.length < 4; i++) await Promise.resolve();
+  finish.get(4)?.();
+  assert.deepEqual(await all, [1, 2, 3, 4]);
+  // A failure frees its place.
+  await assert.rejects(limit(() => Promise.reject(new Error('x'))));
+  assert.equal(await limit(() => Promise.resolve(6)), 6);
 });

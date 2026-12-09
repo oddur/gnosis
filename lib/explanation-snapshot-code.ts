@@ -166,7 +166,7 @@ export function snapshotNotes(
     const text = clip(note.text, NOTE_TEXT_MAX);
     if (seen.has(`${at.side}:${at.line}:${text}`)) continue;
     seen.add(`${at.side}:${at.line}:${text}`);
-    notes[index].push(withLinks({ kind: 'line', text, at }, note.text));
+    notes[index].push(withLinks({ kind: 'line', text, at }, text));
   }
   const parts: GapPart[] = hunks.map((hunk, index) => ({ kind: 'hunk', key: String(index), hunk }));
   for (const [note, place] of symbolNoteLines(parts, symbols)) {
@@ -174,6 +174,9 @@ export function snapshotNotes(
     const at = 'hunk' in place ? ('lead' as const) : { side: place.side, line: place.line };
     const index = at === 'lead' ? Number((place as { hunk: string }).hunk) : owner(at);
     if (!(index >= 0 && index < hunks.length)) continue;
+    // Linked from the text as stored (clipped, hidden characters as markers): what the reader looks its spans up by.
+    const does = clip(note.does, NOTE_TEXT_MAX);
+    const changed = note.changed ? clip(note.changed, NOTE_TEXT_MAX) : undefined;
     notes[index].push(
       withLinks(
         {
@@ -181,11 +184,13 @@ export function snapshotNotes(
           key: clip(note.key, 200),
           name: clip(note.name, SECTION_SYMBOL_NAME_MAX),
           change: note.change,
-          does: clip(note.does, NOTE_TEXT_MAX),
-          ...(note.changed ? { changed: clip(note.changed, NOTE_TEXT_MAX) } : {}),
+          side: note.side,
+          start: note.start,
+          does,
+          ...(changed ? { changed } : {}),
           at,
         },
-        `${note.does} ${note.changed ?? ''}`
+        `${does} ${changed ?? ''}`
       )
     );
   }

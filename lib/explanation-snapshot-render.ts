@@ -20,6 +20,7 @@ import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
 import { fileRevisionKey, type PrFileSide } from './pr-changes';
 import { exportSchemaReport } from './schema-report-cache';
 import { publishDiffOutline } from './diff-outlines';
+import { isWorktreeUrl } from './local-url';
 
 /**
  * The app's drawing and highlighting for a snapshot (lib/explanation-snapshot-build.ts): diagrams through the same
@@ -106,11 +107,19 @@ async function fileDefinitions(file: SnapshotDefinitionsInput) {
   const afterText = contents.after.kind === 'text' ? contents.after.content : undefined;
   // The old text too, for the quiet changes' imports comparison (it is read with the new side either way).
   const beforeText = contents.before.kind === 'text' ? contents.before.content : undefined;
-  if (!file.blobSha)
-    publishDiffOutline(file.url, file.path, file.headSha, {
-      ...(after && afterText !== undefined ? { after, afterText } : {}),
-      ...(before && beforeText !== undefined ? { before, beforeText } : {}),
-    });
+  // The tab's rule (components/useDiffFileModel.tsx): a worktree's file only with its content hash, and keyed by it.
+  const worktree = isWorktreeUrl(file.url);
+  if (!worktree || file.blobSha)
+    publishDiffOutline(
+      file.url,
+      file.path,
+      file.headSha,
+      {
+        ...(after && afterText !== undefined ? { after, afterText } : {}),
+        ...(before && beforeText !== undefined ? { before, beforeText } : {}),
+      },
+      worktree ? file.blobSha : undefined
+    );
   return {
     ...(after ? { after } : {}),
     ...(before ? { before } : {}),
