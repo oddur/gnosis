@@ -13,23 +13,25 @@ ${DIAGRAM_OMIT_RULE}
 EXAMPLE (the form, not facts)
 flowchart TD
   H([submitScore]) --> C1
-  C1{session.role is referee?} -->|no| R1[403 not_referee]
-  C1 -->|yes| C2{matches.find found match?}
-  C2 -->|no| R2[404 match_not_found]
-  C2 -->|yes| C3{match.closedAt unset?}
-  C3 -->|no| R3[409 match_closed]
-  C3 -->|yes| C4{"scores.length === 2?"}:::added
-  C4 -->|no| R4[422 bad_score_count]
-  C4 -->|yes| S[saveScore and broadcast]
-  N1>no write before this point] -.- C4
+  C1{session.role not referee?} -->|yes| R1[403 not_referee]
+  C1 -->|no| C2{"matches.find(id) found none?"}
+  C2 -->|yes| R2[404 match_not_found]
+  C2 -->|no| C3{match.closedAt set?}
+  C3 -->|yes| R3[409 match_closed]
+  C3 -->|no| C4{"scores.length !== 2?"}:::added
+  C4 -->|yes| R4[422 bad_score_count]
+  C4 -->|no| S(saveScore and broadcast)
+  N1>no write on any exit above] -.- C4
 What it shows:
-- "flowchart TD". One diamond per check, {condition?}, in the order the code makes the checks. The condition is the code's own test in at most ${DECISION_LIMITS.conditionWords} words, with the code's names ("session.role is referee?", "quota.remaining > 0?"), never one caller's values.
-- Every diamond has exactly two edges: -->|yes| to the next check, and -->|no| to the outcome the code produces there. Phrase each condition so that "yes" continues the chain: for "if (!user) return 401", the diamond is {user present?}. For a router or a fallback chain that returns early on a match, the diamond asks whether the chain goes on ({path not /health?}, {legacyCheckout flag off?}), and "no" leads to what that match returns.
-- An outcome is a rectangle with the code's real result: the status and its code, the error variant, or the returned value ("403 not_referee", "Err(QuotaExceeded)", "return renderLegacy()"). Only "no" edges lead to an outcome. Two checks may share an outcome node when the code returns the same thing.
-- The last "yes" leads to the success action: the call or return the chain protects ("saveScore and broadcast"). It is what runs after every check passes.
-- A lookup or match that can fail (find, match, get, lookup, a route or handler resolution) is a check with its miss outcome, never the success action. In the example, matches.find is a check with "404 match_not_found". In a router, "const handler = routes.match(...); if (!handler) return 404" is the diamond {routes.match found handler?} with "no" to "404 no_route", and "yes" leads to the success action "handler(req)".
+- "flowchart TD". One diamond per check, {condition?}, in the order the code makes the checks.
+- Each diamond asks the code's own condition, the way the code reads it, in at most ${DECISION_LIMITS.conditionWords} words with the code's names, never one caller's values: "if (req.path === '/healthz') return ok" is {req.path is /healthz?}, "if (!user) return 401" is {user missing?}, "if (match.closedAt) return 409" is {match.closedAt set?}. Never invert or negate a condition to make the chain read one way.
+- Every diamond has exactly two edges, -->|yes| and -->|no|. The answer on which the code exits leads to the outcome the code produces there; the other answer continues to the next check, and after the last check to the success action. Keep the same exit answer down the chain where the code allows: most guards exit on "yes", as in the example.
+- An outcome is a rectangle with the code's real result: the status and its code, the error variant, or the returned value ("403 not_referee", "Err(QuotaExceeded)", "return renderLegacy()"). Only exit edges lead to an outcome. Two checks may share an outcome node when the code returns the same thing.
+- The success action is the one rounded node, S(call): what runs after every check passes ("saveScore and broadcast").
+- A lookup or match that can fail (find, match, get, lookup, a route or handler resolution) is a check with its miss outcome, never the success action. In the example, matches.find is a check with "404 match_not_found". In a router, "const handler = routes.match(...); if (!handler) return 404" is the diamond {routes.match found no handler?} with "yes" to "404 no_route" and "no" to the success action S("handler(req)").
+- Keep a call's arguments when they change the meaning: "experimentBucket(shopperId, 'checkout-v2')", not "experimentBucket()".
 - An optional entry node before the first check, ([functionName]), with one plain arrow into it.
-- Optional notes, at most ${DECISION_LIMITS.notes}, only for a side effect that matters to the order: "no write before this point", "cache forgets the kept sector". A note is N1>text] joined to its check or outcome with a dotted line: N1>text] -.- C3.
+- Optional notes, at most ${DECISION_LIMITS.notes}, only for a side effect that matters to the order: "no write on any exit above", "cache forgets the kept sector". Say exactly which path a note covers: every exit above it, only one outcome, or only the success action. A note is N1>text] joined to its check or outcome with a dotted line: N1>text] -.- C3.
 - A check the PR adds may carry :::added, a check it changes :::changed. No other classes.
 
 SIZE

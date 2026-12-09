@@ -363,7 +363,7 @@ export function checkEvidence(intent: EvalDiagramIntent | undefined, hunks: Diff
 // ── Decision diagrams ───────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface DecisionScore {
-  /** Every expected check is drawn, in the code's order along the yes-path. */
+  /** Every expected check is drawn, in the code's order along the chain. */
   order: boolean;
   /** Each expected check's "no" leads to its expected outcome. */
   outcomes: boolean;
@@ -373,7 +373,7 @@ export interface DecisionScore {
 }
 
 /**
- * A decision diagram against its label: the expected checks must appear along the yes-path in order (other checks
+ * A decision diagram against its label: the expected checks must appear along the chain in order (other checks
  * may sit between them), and each one's "no" must lead to its expected outcome. Names match ignoring case and
  * punctuation, as must-include does.
  */

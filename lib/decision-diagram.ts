@@ -2,10 +2,12 @@ import { MERMAID_LIMITS, mermaidHazards, outlineFlowchart, type FlowNode, type F
 
 /**
  * Decision diagrams (docs/diagrams.md): a Mermaid `flowchart TD` of an ordered chain of checks. Each check is a diamond
- * with a "yes" edge to the next check (the last one's to the success action) and a "no" edge to the outcome the code
- * returns there (a status, an error variant, a return). Optional notes (`>text]`, attached with a dotted `-.-` line)
- * name a side effect that matters. The structure and the order are checked here, without a model: a diagram whose
- * checks are not linked to the code the writer read, or are drawn out of the code's order, is never shown. Pure.
+ * that asks the code's own condition, the way the code reads it. One of its two edges ("yes" or "no", whichever the
+ * code exits on) leads to the outcome the code returns there (a status, an error variant, a return); the other
+ * continues to the next check, and the last one's to the success action, a rounded node `S(call)`. Optional notes
+ * (`>text]`, attached with a dotted `-.-` line) name a side effect that matters. The structure and the order are
+ * checked here, without a model: a diagram whose checks are not linked to the code the writer read, or are drawn out
+ * of the code's order, is never shown. Pure.
  */
 
 /** Hard limits. The prompt states them; validation enforces them. */
@@ -24,25 +26,29 @@ export interface DecisionCheck {
   id: string;
   /** The condition, as drawn. */
   label: string;
-  /** The node its "no" edge leads to. */
+  /** The outcome node its exit edge leads to. */
   refusal?: string;
+  /** Which answer exits to the outcome; the other continues the chain. */
+  exit?: 'yes' | 'no';
 }
 
-/** A decision diagram read from its flowchart: the checks in yes-path order and the nodes around them. */
+/** A decision diagram read from its flowchart: the checks in chain order and the nodes around them. */
 export interface DecisionOutline {
   /** An optional entry node (the handler or function) before the first check. */
   entry?: FlowNode;
-  /** The checks along the yes-path, first to last. */
+  /** The checks along the chain, first to last. */
   checks: DecisionCheck[];
-  /** Where the last "yes" leads. */
+  /** Where the last check continues: the rounded success node. */
   success?: FlowNode;
-  /** The outcomes "no" edges lead to, in the order their checks run. */
+  /** The outcomes exit edges lead to, in the order their checks run. */
   refusals: FlowNode[];
   notes: FlowNode[];
 }
 
 const isDiamond = (node: FlowNode) => node.shape?.[0] === '{' && node.shape[1] === '}';
 const isNote = (node: FlowNode) => node.shape?.[0] === '>';
+/** The success action is a rounded node, `S(saveScore)`: what runs after every check passes. */
+const isSuccess = (node: FlowNode) => node.shape?.[0] === '(' && node.shape[1] === ')';
 const branch = (label: string | undefined): 'yes' | 'no' | undefined => {
   const value = (label ?? '').trim().toLowerCase();
   return value === 'yes' ? 'yes' : value === 'no' ? 'no' : undefined;
@@ -52,7 +58,7 @@ const one = (label: string) => label.replace(/\n/g, ' ');
 
 /**
  * The flowchart as a decision chain, and every structural problem, worded for a fix call. Fail closed: anything that
- * is not one chain of yes/no checks with outcomes is an issue.
+ * is not one chain of yes/no checks, each with one exit to an outcome, is an issue.
  */
 export function readDecision(outline: FlowOutline): { decision: DecisionOutline; issues: string[] } {
   const issues: string[] = [];
@@ -70,6 +76,7 @@ export function readDecision(outline: FlowOutline): { decision: DecisionOutline;
     );
   if (notes.length > DECISION_LIMITS.notes) issues.push(`Too many notes (${notes.length}, limit ${DECISION_LIMITS.notes}).`);
   if (outline.nodes.length > DECISION_LIMITS.nodes) issues.push(`Too many nodes (${outline.nodes.length}, limit ${DECISION_LIMITS.nodes}).`);
+  if (outline.nodes.filter(isSuccess).length > 1) issues.push('Draw one success action as a rounded node, S(call): only it may be rounded.');
   for (const node of diamonds)
     if (words(one(node.label)) > DECISION_LIMITS.conditionWords)
       issues.push(`Condition "${one(node.label).slice(0, 60)}" is longer than ${DECISION_LIMITS.conditionWords} words: use the code's names.`);
@@ -83,73 +90,79 @@ export function readDecision(outline: FlowOutline): { decision: DecisionOutline;
   }
   const flow = outline.edges.filter((edge) => !noteIds.has(edge.from) && !noteIds.has(edge.to) && !edge.dashed);
 
-  const yesOf = new Map<string, string>();
-  const noOf = new Map<string, string>();
+  // Each check: a "yes" and a "no" edge. The one into a check or the success action continues; the other exits.
+  const continueOf = new Map<string, string>();
+  const exitOf = new Map<string, { to: string; branch: 'yes' | 'no' }>();
+  const exitEdges = new Set<string>();
   for (const node of diamonds) {
     const out = flow.filter((edge) => edge.from === node.id);
     const yes = out.filter((edge) => branch(edge.label) === 'yes');
     const no = out.filter((edge) => branch(edge.label) === 'no');
     if (yes.length !== 1 || no.length !== 1 || out.length !== 2) {
-      issues.push(`Check ${node.id} ("${one(node.label)}") needs exactly two edges: one labelled "yes" to the next check and one labelled "no" to its outcome.`);
+      issues.push(`Check ${node.id} ("${one(node.label)}") needs exactly two edges, labelled "yes" and "no": one to its outcome, one to the next check or the success action.`);
       continue;
     }
-    yesOf.set(node.id, yes[0].to);
-    noOf.set(node.id, no[0].to);
+    const continues = (to: string) => {
+      const target = nodes.get(to);
+      return !!target && (isDiamond(target) || isSuccess(target));
+    };
+    const [onward, exit] = continues(yes[0].to) ? [yes[0], no[0]] : [no[0], yes[0]];
+    if (!continues(onward.to) || continues(exit.to)) {
+      issues.push(
+        `Check ${node.id} ("${one(node.label)}") needs exactly one edge to its outcome and one to the next check or the success action (a rounded node, S(call)).`
+      );
+      continue;
+    }
+    continueOf.set(node.id, onward.to);
+    exitOf.set(node.id, { to: exit.to, branch: branch(exit.label) as 'yes' | 'no' });
+    exitEdges.add(`${node.id}\u0000${exit.to}`);
   }
 
-  // Refusals: what "no" leads to. Never a check (the chain continues on "yes"), never reached any other way.
-  const refusalIds = new Set<string>();
-  for (const [from, to] of noOf) {
-    const target = nodes.get(to);
-    if (!target) continue;
-    if (isDiamond(target)) {
-      issues.push(`The "no" edge of ${from} leads to another check (${to}). Phrase each condition so that "yes" continues the chain and "no" leads to the outcome the code returns.`);
-      continue;
-    }
-    refusalIds.add(to);
-  }
+  // Outcomes: what exit edges lead to, never reached any other way, ending the flow.
+  const refusalIds = new Set([...exitOf.values()].map((exit) => exit.to).filter((id) => nodes.has(id)));
   for (const id of refusalIds) {
     const reached = flow.filter((edge) => edge.to === id);
-    if (reached.some((edge) => branch(edge.label) !== 'no' || !nodes.get(edge.from) || !isDiamond(nodes.get(edge.from) as FlowNode)))
-      issues.push(`Outcome ${id} ("${one(nodes.get(id)?.label ?? id)}") must be reached only by "no" edges from checks.`);
+    if (reached.some((edge) => !exitEdges.has(`${edge.from}\u0000${edge.to}`)))
+      issues.push(`Outcome ${id} ("${one(nodes.get(id)?.label ?? id)}") must be reached only by the exit edges of checks.`);
     if (flow.some((edge) => edge.from === id)) issues.push(`Outcome ${id} ends the flow: it has no outgoing edges.`);
   }
 
-  // The chain: one first check, then "yes" from check to check, ending at the success action.
-  const yesTargets = new Set(yesOf.values());
-  const starts = diamonds.filter((node) => !yesTargets.has(node.id));
+  // The chain: one first check, then check to check by the continue edges, ending at the success action.
+  const continueTargets = new Set(continueOf.values());
+  const starts = diamonds.filter((node) => !continueTargets.has(node.id));
   if (diamonds.length && starts.length !== 1)
-    issues.push(`The checks must form one chain joined by "yes" edges, with one first check (found ${starts.length}).`);
+    issues.push(`The checks must form one chain, each continuing to the next, with one first check (found ${starts.length}).`);
   const seen = new Set<string>();
   let looped = false;
   for (let at = starts.length === 1 ? starts[0] : undefined; at; ) {
     if (seen.has(at.id)) {
-      issues.push(`The "yes" edges loop back to ${at.id}: a decision chain runs one way.`);
+      issues.push(`The chain loops back to ${at.id}: a decision chain runs one way.`);
       looped = true;
       break;
     }
     seen.add(at.id);
-    const refusal = noOf.get(at.id);
-    decision.checks.push({ id: at.id, label: at.label, ...(refusal ? { refusal } : {}) });
-    const next = yesOf.get(at.id);
+    const exit = exitOf.get(at.id);
+    decision.checks.push({ id: at.id, label: at.label, ...(exit ? { refusal: exit.to, exit: exit.branch } : {}) });
+    const next = continueOf.get(at.id);
     const target = next === undefined ? undefined : nodes.get(next);
     if (!target) break;
     if (isDiamond(target)) {
       at = target;
       continue;
     }
-    if (refusalIds.has(target.id)) issues.push(`The last "yes" leads to ${target.id}, which is also an outcome of "no": draw the success action as its own node.`);
     decision.success = target;
     break;
   }
   if (seen.size && seen.size < diamonds.length)
-    issues.push(`Every check must be on the "yes" path from the first check; ${diamonds.filter((node) => !seen.has(node.id)).map((node) => node.id).join(', ')} is not.`);
+    issues.push(`Every check must be on the chain from the first check; ${diamonds.filter((node) => !seen.has(node.id)).map((node) => node.id).join(', ')} is not.`);
   if (decision.checks.length && !decision.success && !looped)
-    issues.push('The last check\'s "yes" edge must lead to the success action.');
-  decision.refusals = decision.checks.flatMap((check) => {
-    const node = check.refusal ? nodes.get(check.refusal) : undefined;
-    return node && refusalIds.has(node.id) ? [node] : [];
-  }).filter((node, index, all) => all.indexOf(node) === index);
+    issues.push('The last check must continue to the success action, a rounded node S(call).');
+  decision.refusals = decision.checks
+    .flatMap((check) => {
+      const node = check.refusal ? nodes.get(check.refusal) : undefined;
+      return node && refusalIds.has(node.id) ? [node] : [];
+    })
+    .filter((node, index, all) => all.indexOf(node) === index);
 
   // Anything else is at most one entry node with one plain edge into the first check.
   const known = new Set([...diamonds.map((node) => node.id), ...refusalIds, ...noteIds, ...(decision.success ? [decision.success.id] : [])]);
@@ -353,7 +366,7 @@ export interface DecisionLinkContext {
 /**
  * The deterministic link and order check. Every check links to a line the writer was given; every link of an
  * outcome or the success action does too; checks in the same scope (file and definition) are drawn in the order of
- * their lines along the yes-path. Each problem is worded for a fix call.
+ * their lines along the chain. Each problem is worded for a fix call.
  */
 export function decisionLinkIssues(decision: DecisionOutline, links: readonly DecisionLink[], context: DecisionLinkContext): string[] {
   const issues: string[] = [];
@@ -392,7 +405,7 @@ export function decisionOutlineText(decision: DecisionOutline, outline: FlowOutl
   const label = new Map(outline.nodes.map((node) => [node.id, one(node.label)]));
   const lines = [`Checks in order${decision.entry ? ` in ${one(decision.entry.label)}` : ''}:`];
   decision.checks.forEach((check, index) =>
-    lines.push(`${index + 1}. ${one(check.label)} If not: ${check.refusal ? (label.get(check.refusal) ?? check.refusal) : 'not shown'}.`)
+    lines.push(`${index + 1}. ${one(check.label)} ${check.exit === 'yes' ? 'If yes' : 'If not'}: ${check.refusal ? (label.get(check.refusal) ?? check.refusal) : 'not shown'}.`)
   );
   if (decision.success) lines.push(`All pass: ${one(decision.success.label)}.`);
   for (const note of decision.notes) {

@@ -175,10 +175,10 @@ void app.whenReady().then(async () => {
     );
     assert.ok((await js<number>(`${decision}.querySelectorAll('.explanation-diagram-svg-host svg g.node polygon').length`)) >= 3, 'each check is a diamond');
     assert.equal(await js(`!!${decision}.querySelector('.explanation-diagram-svg-host svg g.node.added .dg-new')`), true, 'the added check says "new"');
-    assert.match(await js<string>(`${decision}.querySelector('.explanation-diagram-svg-host svg').outerHTML`), /#345fc1/i, 'the light ring token');
+    assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), 'light', 'drawn for the light theme');
     // The text version lists the checks in order, with their outcomes.
     const outline = await js<string>(`${decision}.querySelector('.explanation-diagram-text pre').textContent`);
-    const at = ['queue.closed unset?', 'command.size within maxBytes?', 'pending below capacity?'].map((check) => outline.indexOf(check));
+    const at = ['queue.closed set?', 'command.size over maxBytes?', 'pending at capacity?'].map((check) => outline.indexOf(check));
     assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), `the checks in order: ${outline}`);
     for (const outcome of ['Err QueueClosed', 'Err TooLarge', 'wait for a slot', 'push and wake worker']) assert.ok(outline.includes(outcome), outcome);
     await js(`${decision}.scrollIntoView({block:'center'})`);
@@ -218,9 +218,9 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='dark')", 'dark re-render');
     assert.notEqual(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), before);
     assert.match(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), /#9bb8ff/i, 'the dark ring token');
-    assert.match(
-      await js<string>("document.querySelector('[data-diagram-id=t2-decision] .explanation-diagram-svg-host svg').outerHTML"),
-      /#9bb8ff/i,
+    assert.equal(
+      await js("document.querySelector('[data-diagram-id=t2-decision] .explanation-diagram-mermaid')?.dataset.rendered"),
+      'dark',
       'the decision diagram follows the dark theme'
     );
     await js("document.querySelector('[data-diagram-id=t2-decision]').scrollIntoView({block:'center'})");

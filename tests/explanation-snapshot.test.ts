@@ -147,7 +147,7 @@ void test('a snapshot holds what the Explanation tab shows, and nothing it does 
   assert.match(decision.mermaid?.svg.light ?? '', /data-theme="light"/);
   assert.match(decision.mermaid?.svg.dark ?? '', /data-theme="dark"/);
   assert.equal(decision.mermaid?.svg.topToBottom, undefined);
-  assert.ok(mermaid.some((call) => call.kind === 'architecture' && /C1\{queue\.closed unset\?\}/.test(call.source)), 'drawn as a flowchart');
+  assert.ok(mermaid.some((call) => call.kind === 'architecture' && /C1\{queue\.closed set\?\}/.test(call.source)), 'drawn as a flowchart');
   // Section 3: the illustration already generated, kept for its sandboxed frame.
   assert.equal(snapshot.sections[2].diagrams[0].kind, 'illustration');
   assert.ok(snapshot.sections[2].diagrams[0].illustration);
