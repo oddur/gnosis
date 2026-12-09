@@ -18,7 +18,7 @@ import { PrFileInspection, changeFileKey as viewKey, type ChangeFileEntry as Ent
 import { useDiffAppearance } from '../lib/use-diff-appearance';
 import { DiffWorkerPool, diffThemeName } from '../lib/diff-worker-pool';
 import { publishDiffLayout, useBeforeDiffLayoutChange, useDiffLayout, useDiffLayoutTarget } from '../lib/use-diff-layout';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PrHeaderReviewContext } from '../lib/pr-header-review';
 import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
 import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
@@ -43,7 +43,12 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ChevronDown, ChevronRight, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { lazyComponent } from '../lib/lazy-component';
+import type { DependencyGraphRequest } from '../lib/dependency-graph';
+import { snapshotGraphRequest } from '../lib/dependency-graph-cache';
+import type { DiagramLink } from '../lib/explanation-diagrams';
 import { finishVHint, useVHint } from '../lib/review-hint';
 import { ChangesFileTree } from './ChangesFileTree';
 import { ChangesSymbolTree } from './ChangesSymbolTree';
@@ -95,6 +100,8 @@ import { preferencesUpdated } from '../lib/use-repository-settings';
 import { usePrDiscussions } from '../lib/use-pr-discussions';
 import { countRender } from '../lib/render-count';
 import { openDiffComments } from '../lib/response-needed';
+// Changes' Dependencies view, with the diagram card it draws through: loaded when the view first opens.
+const DependencyGraphPanel = lazyComponent(() => import('./DependencyGraphCard').then((module) => module.DependencyGraphPanel));
 
 /**
  * Symbol links' watch (lib/symbol-link-store.ts): more symbols are known once a parse, a comparison or a move lands, as
@@ -1549,6 +1556,26 @@ export function PrChangesView({
         stackComparison: chatEntry.snapshot.stackComparison?.key,
       }
     : null;
+  // The PR's dependency graph (components/DependencyGraphCard.tsx), for one PR's own diff: not a commit, a commit
+  // range or a stack's combined diff, whose revisions the graph is not read at.
+  const [graphOpen, setGraphOpen] = useState(false);
+  const graphSnapshot = !commit && !combined && snapshots.length === 1 && !snapshots[0].comparison && !snapshots[0].stackComparison ? snapshots[0] : undefined;
+  const graphRequest = useMemo<DependencyGraphRequest | undefined>(() => graphSnapshot && snapshotGraphRequest(graphSnapshot), [graphSnapshot]);
+  // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
+  const graphJump = useRef(jumpToLines);
+  graphJump.current = jumpToLines;
+  const graphLinks = useMemo(() => {
+    const entryOf = (link: DiagramLink) => entries.find((e) => e.snapshot === graphSnapshot && e.file.path === link.filePath);
+    return {
+      canShowCode: (link: DiagramLink) => !!entryOf(link),
+      onShowCode: (link: DiagramLink) => {
+        const target = entryOf(link);
+        if (!target) return;
+        setGraphOpen(false);
+        graphJump.current(target, { line: link.startLine, side: 'after' });
+      },
+    };
+  }, [entries, graphSnapshot]);
   return (
     <MoveNavigation.Provider value={openMove}>
     <section
@@ -1633,6 +1660,19 @@ export function PrChangesView({
           tests={[...kinds.values()].filter((k) => k.test.value).length}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
+        {graphRequest && (
+          // An icon, as Refresh comments is: the toolbar holds its width at 1280 px without wrapping.
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-haspopup="dialog"
+            aria-label="Dependencies"
+            title="Dependencies: which modules import which, and which functions call which, before and after"
+            onClick={() => setGraphOpen(true)}
+          >
+            <Network size={14} aria-hidden="true" />
+          </Button>
+        )}
         <DiffAppearanceMenu
           layout={layout}
           onLayoutChange={changeLayout}
@@ -1646,6 +1686,20 @@ export function PrChangesView({
           </Button>
         )}
       </div>
+      {graphRequest && (
+        <Dialog open={graphOpen} onOpenChange={setGraphOpen}>
+          <DialogContent className="mermaid-dialog dependency-graph-dialog" aria-describedby={undefined}>
+            <DialogTitle className="mermaid-dialog-title">Dependencies</DialogTitle>
+            {graphOpen && (
+              <div className="dependency-graph-dialog-body">
+                <Suspense fallback={<div className="dependency-graph-status" aria-busy="true" />}>
+                  <DependencyGraphPanel request={graphRequest} canShowCode={graphLinks.canShowCode} onShowCode={graphLinks.onShowCode} />
+                </Suspense>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      )}
       {!commit && !supplied && (
         <SuggestionBatchBar
           urls={snapshots.map((snapshot) => snapshot.url)}

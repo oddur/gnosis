@@ -77,6 +77,7 @@ declare global {
       getPrCommits: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrCommits>;
       getCommitComparison: (selection: CommitSelection, background?: import('../lib/pr-changes').InspectionMode) => Promise<PrChanges>;
       renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest) => Promise<MarkdownReview>;
+      dependencyGraph: (request: import('../lib/dependency-graph').DependencyGraphRequest) => Promise<import('../lib/dependency-graph').DependencyGraph>;
       schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest) => Promise<import('../lib/schema-diff').SchemaReport>;
       getStackChanges: (subject: ReviewSubject, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;
       getPrChanges: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;

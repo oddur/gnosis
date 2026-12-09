@@ -211,6 +211,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('commit-comparison', selection, background),
   renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest): Promise<MarkdownReview> =>
     ipcRenderer.invoke('markdown-review', request),
+  /** The dependency and call-graph diff of a PR, built from the code (src/dependency-graph-service.ts). */
+  dependencyGraph: (request: import('../lib/dependency-graph').DependencyGraphRequest): Promise<import('../lib/dependency-graph').DependencyGraph> =>
+    ipcRenderer.invoke('dependency-graph', request),
   /** Schema diff for a PR's Postgres migrations (src/schema-diff-service.ts). */
   schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest): Promise<import('../lib/schema-diff').SchemaReport> =>
     ipcRenderer.invoke('schema-report', request),

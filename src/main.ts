@@ -87,6 +87,8 @@ import { createMarkdownReviewService } from './markdown-review-service';
 import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type SchemaModel } from './schema-diff-service';
 import { createExtractionCache } from './schema-extraction-cache';
 import { schemaSourcesFor } from './schema-sources';
+import { createDependencyGraphService, createDependencyGraphWorker } from './dependency-graph-service';
+import { readDependencyGraphRequest } from '../lib/dependency-graph';
 import { extractWithModel } from '../lib/schema-dialects/model';
 import { isMigrationPath, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import type { MarkdownReviewRequest } from '../lib/markdown-review';
@@ -1333,6 +1335,7 @@ function stopBackgroundWork() {
     { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
     { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
     { name: 'schema worker', stop: () => pgSchemaWorker.dispose() },
+    { name: 'dependency graph worker', stop: () => dependencyGraphWorker.dispose() },
     { name: 'child processes', stop: () => childProcesses.stop(), kill: () => childProcesses.kill() },
   ]);
   return stoppingBackgroundWork;
@@ -7151,6 +7154,17 @@ function schemaModel(choice?: { provider: Provider; model: ModelId; effort?: Eff
 ipcMain.handle('schema-report', (_event, raw: unknown) => {
   const request = readSchemaReportRequest(raw);
   return withGitHubPriority('foreground', () => schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: request.allowModel === true }), { automatic: false });
+});
+// The dependency and call-graph diff (lib/dependency-graph.ts): built from the code, no model call. The main process
+// only reads files; parsing and building run in the worker, and each PR's graph is kept per base and head commit.
+const dependencyGraphWorker = createDependencyGraphWorker(path.join(__dirname, 'dependency-graph-worker.js'), treeSitterAssets);
+const dependencyGraphs = createDependencyGraphService({ analyzer: dependencyGraphWorker });
+ipcMain.handle('dependency-graph', (_event, raw: unknown) => {
+  const request = readDependencyGraphRequest(raw);
+  // An Explanation opening reads in the background, on the automatic budget; the Dependencies view is the reader's ask.
+  return withGitHubPriority(request.automatic ? 'background' : 'foreground', () => dependencyGraphs.graph(request, schemaSourcesFor(request, changesClient)), {
+    automatic: request.automatic === true,
+  });
 });
 /**
  * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without

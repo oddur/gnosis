@@ -126,11 +126,16 @@ export interface DiagramStackProps {
    * never by the diagram pipeline. The stack shows for it alone.
    */
   schema?: ReactNode;
+  /**
+   * The PR's dependency graph (components/DependencyGraphCard.tsx), after the schema: built from the code, never by
+   * the diagram pipeline. The stack shows for it alone.
+   */
+  dependencies?: ReactNode;
 }
 
 type PlacedIntent = DiagramIntent & { placeId: string; key: string };
 
-export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema }: DiagramStackProps) {
+export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies }: DiagramStackProps) {
   const collapsed = useDiagramsCollapsed();
   const headingId = useId();
   const [drawing, setDrawing] = useState<Set<string>>(new Set());
@@ -191,7 +196,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
   );
   const pending = [...placeholders, ...drawable.filter((intent) => drawing.has(intent.key))];
   const offered = drawable.filter((intent) => !drawing.has(intent.key));
-  const count = (schema ? 1 : 0) + shown.length + pending.length + offered.length;
+  const count = (schema ? 1 : 0) + (dependencies ? 1 : 0) + shown.length + pending.length + offered.length;
   if (!count && !notice) return null;
   return (
     <section
@@ -211,7 +216,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
         >
           <ChevronDown aria-hidden="true" size={14} className="explanation-diagrams-chevron" />
           <span id={headingId}>{count === 1 ? 'Diagram' : 'Diagrams'}</span>
-          {collapsed && <span className="explanation-diagrams-count">{[...(schema ? ['Schema'] : []), ...shown.map((d) => d.title)].join(' · ') || `${count}`}</span>}
+          {collapsed && <span className="explanation-diagrams-count">{[...(schema ? ['Schema'] : []), ...(dependencies ? ['Dependencies'] : []), ...shown.map((d) => d.title)].join(' · ') || `${count}`}</span>}
         </button>
       </div>
       {notice && (
@@ -222,6 +227,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
       {!collapsed && (
         <div className="explanation-diagrams-list">
           {schema}
+          {dependencies}
           {shown.map((diagram) => (
             <DiagramCard
               key={diagram.id}
@@ -269,16 +275,22 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
 
 // ── One diagram ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-function DiagramCard({
+/**
+ * One diagram: its title, kind and takeaway, the drawing, and its text version. A diagram built from the code
+ * (`computed`, the dependency graph) says so where the kind goes; `children` go under the takeaway (its legend).
+ */
+export function DiagramCard({
   diagram,
   canShowCode,
   onShowCode,
   onOpenInChanges,
+  children,
 }: {
   diagram: ExplanationDiagram;
   canShowCode?: (link: DiagramLink) => boolean;
   onShowCode?: (link: DiagramLink) => void;
   onOpenInChanges?: (link: DiagramLink) => void;
+  children?: ReactNode;
 }) {
   const textId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -301,7 +313,7 @@ function DiagramCard({
     <figure className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
       <header className="explanation-diagram-head">
         <h3 className="explanation-diagram-title">{diagram.title}</h3>
-        <span className="explanation-diagram-kind">{KIND_LABEL[diagram.kind]}</span>
+        <span className="explanation-diagram-kind">{diagram.computed ? 'Built from the code' : KIND_LABEL[diagram.kind]}</span>
         {diagram.mermaid && !diagram.legacy && (
           <Button
             variant="ghost"
@@ -317,6 +329,7 @@ function DiagramCard({
         )}
       </header>
       {diagram.takeaway && <p className="explanation-diagram-takeaway">{diagram.takeaway}</p>}
+      {children}
       {diagram.mermaid && diagram.legacy ? (
         // A saved Mermaid diagram keeps its renderer (DESIGN.md): the author's chart, with pan, zoom and its source.
         <div className="explanation-diagram-art explanation-diagram-legacy">

@@ -122,5 +122,6 @@
   "workspace-tabs": 61,
   "workspace-tabs-hardening": 52,
   "schema-diff": 30,
+  "dependency-graph": 30,
   "terminal": 35
 }
