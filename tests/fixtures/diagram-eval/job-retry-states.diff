@@ -1,0 +1,128 @@
+diff --git a/worker/job-status.ts b/worker/job-status.ts
+--- a/worker/job-status.ts
++++ b/worker/job-status.ts
+@@ -1,12 +1,21 @@
+ /** Where a background job is in its life. Stored as a string column. */
+ export enum JobStatus {
+   Queued = 'queued',
+   Running = 'running',
+   Succeeded = 'succeeded',
+-  Failed = 'failed',
++  /** The last attempt failed and another one is due at `runAt`. */
++  RetryScheduled = 'retry_scheduled',
++  /** Every attempt failed: the job waits for a person in the dead-letter view. */
++  DeadLettered = 'dead_lettered',
+ }
+ 
+-export const FINAL_STATUSES: readonly JobStatus[] = [JobStatus.Succeeded, JobStatus.Failed];
++export const FINAL_STATUSES: readonly JobStatus[] = [JobStatus.Succeeded, JobStatus.DeadLettered];
++
++/** How many times a job runs before it is dead-lettered. */
++export const MAX_ATTEMPTS = 5;
++
++/** The delay before attempt `attempt + 1`: 30 s, doubled each time, at most one hour. */
++export const retryDelayMs = (attempt: number) => Math.min(30_000 * 2 ** (attempt - 1), 3_600_000);
+ 
+ export function isFinal(status: JobStatus): boolean {
+   return FINAL_STATUSES.includes(status);
+diff --git a/worker/runner.ts b/worker/runner.ts
+--- a/worker/runner.ts
++++ b/worker/runner.ts
+@@ -1,18 +1,37 @@
+-import { JobStatus } from './job-status';
++import { JobStatus, MAX_ATTEMPTS, retryDelayMs } from './job-status';
+ import type { Job, JobStore } from './job-store';
+ import { handlers } from './handlers';
++import { log } from './log';
+ 
+ export class JobRunner {
+-  constructor(private readonly store: JobStore) {}
++  constructor(
++    private readonly store: JobStore,
++    private readonly now: () => number = Date.now
++  ) {}
+ 
+   /** Runs one queued job to the end. */
+   async run(job: Job): Promise<void> {
+-    await this.store.update(job.id, { status: JobStatus.Running, startedAt: Date.now() });
++    const attempt = job.attempts + 1;
++    await this.store.update(job.id, { status: JobStatus.Running, startedAt: this.now(), attempts: attempt });
+     try {
+       await handlers[job.type](job.payload);
+-      await this.store.update(job.id, { status: JobStatus.Succeeded, finishedAt: Date.now() });
++      await this.store.update(job.id, { status: JobStatus.Succeeded, finishedAt: this.now() });
+     } catch (error) {
+-      await this.store.update(job.id, { status: JobStatus.Failed, error: String(error) });
++      if (attempt < MAX_ATTEMPTS) await this.scheduleRetry(job, attempt, error);
++      else await this.deadLetter(job, error);
+     }
+   }
++
++  /** Another attempt later: the job waits as RetryScheduled until the scheduler queues it again. */
++  private async scheduleRetry(job: Job, attempt: number, error: unknown): Promise<void> {
++    const runAt = this.now() + retryDelayMs(attempt);
++    await this.store.update(job.id, { status: JobStatus.RetryScheduled, runAt, error: String(error) });
++    log.info('job retry scheduled', { id: job.id, attempt, runAt });
++  }
++
++  /** No attempts left: the job is parked for a person, never retried on its own. */
++  private async deadLetter(job: Job, error: unknown): Promise<void> {
++    await this.store.update(job.id, { status: JobStatus.DeadLettered, finishedAt: this.now(), error: String(error) });
++    log.warn('job dead-lettered', { id: job.id, attempts: MAX_ATTEMPTS });
++  }
+ }
+diff --git a/worker/scheduler.ts b/worker/scheduler.ts
+new file mode 100644
+--- /dev/null
++++ b/worker/scheduler.ts
+@@ -0,0 +1,23 @@
++import { JobStatus } from './job-status';
++import type { JobStore } from './job-store';
++
++/**
++ * Puts retries that are due back in the queue. It runs every 10 seconds; a job keeps its attempt count, so the
++ * runner knows when it is out of attempts.
++ */
++export class RetryScheduler {
++  constructor(
++    private readonly store: JobStore,
++    private readonly now: () => number = Date.now
++  ) {}
++
++  async requeueDue(): Promise<number> {
++    const due = await this.store.find({ status: JobStatus.RetryScheduled, runAtBefore: this.now() });
++    for (const job of due) await this.store.update(job.id, { status: JobStatus.Queued, runAt: undefined });
++    return due.length;
++  }
++
++  start(): NodeJS.Timeout {
++    return setInterval(() => void this.requeueDue(), 10_000);
++  }
++}
+diff --git a/worker/job-store.ts b/worker/job-store.ts
+--- a/worker/job-store.ts
++++ b/worker/job-store.ts
+@@ -3,15 +3,22 @@ import { JobStatus } from './job-status';
+ export interface Job {
+   id: string;
+   type: string;
+   payload: unknown;
+   status: JobStatus;
++  /** Attempts made so far. */
++  attempts: number;
++  /** When a RetryScheduled job is due. */
++  runAt?: number;
+   startedAt?: number;
+   finishedAt?: number;
+   error?: string;
+ }
+ 
+ export interface JobStore {
+-  /** Creates a job as Queued. */
++  /** Creates a job as Queued, with no attempts. */
+   create(type: string, payload: unknown): Promise<Job>;
+   update(id: string, patch: Partial<Job>): Promise<void>;
++  find(query: { status: JobStatus; runAtBefore?: number }): Promise<Job[]>;
+ }
++
++export const newJob = (id: string, type: string, payload: unknown): Job => ({ id, type, payload, status: JobStatus.Queued, attempts: 0 });

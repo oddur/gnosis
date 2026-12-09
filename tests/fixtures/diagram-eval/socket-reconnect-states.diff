@@ -1,0 +1,106 @@
+diff --git a/client/live-socket.ts b/client/live-socket.ts
+--- a/client/live-socket.ts
++++ b/client/live-socket.ts
+@@ -1,38 +1,60 @@
+-export type SocketState = 'idle' | 'connecting' | 'open' | 'closed';
++import { reconnectDelay } from './backoff';
++
++export type SocketState = 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+ 
+ type Listener = (state: SocketState) => void;
+ 
+ /** One live connection to the updates endpoint, shared by every view. */
+ export class LiveSocket {
+   private state: SocketState = 'idle';
+   private socket?: WebSocket;
+   private readonly listeners = new Set<Listener>();
++  private attempt = 0;
++  private timer?: ReturnType<typeof setTimeout>;
++  /** Set by close(): a close the user asked for is never followed by a reconnect. */
++  private closing = false;
+ 
+   constructor(private readonly url: string) {}
+ 
+   connect(): void {
+-    if (this.state !== 'idle') return;
++    if (this.state !== 'idle' && this.state !== 'reconnecting') return;
+     this.setState('connecting');
+     const socket = new WebSocket(this.url);
+-    socket.onopen = () => this.setState('open');
+-    socket.onclose = () => this.setState('closed');
++    socket.onopen = () => {
++      this.attempt = 0;
++      this.setState('open');
++    };
++    socket.onclose = () => this.onClose();
+     this.socket = socket;
+   }
+ 
+   close(): void {
++    this.closing = true;
++    clearTimeout(this.timer);
+     this.socket?.close();
+     this.setState('closed');
+   }
+ 
++  /** An unexpected close waits and connects again; after a close() it stays closed. */
++  private onClose(): void {
++    if (this.closing) {
++      this.setState('closed');
++      return;
++    }
++    this.attempt++;
++    this.setState('reconnecting');
++    this.timer = setTimeout(() => this.connect(), reconnectDelay(this.attempt));
++  }
++
+   subscribe(listener: Listener): () => void {
+     this.listeners.add(listener);
+     listener(this.state);
+     return () => this.listeners.delete(listener);
+   }
+ 
+   private setState(next: SocketState): void {
+     if (next === this.state) return;
+     this.state = next;
+     for (const listener of this.listeners) listener(next);
+   }
+ }
+diff --git a/client/backoff.ts b/client/backoff.ts
+new file mode 100644
+--- /dev/null
++++ b/client/backoff.ts
+@@ -0,0 +1,10 @@
++/** The first reconnect waits 1 s; each one after it doubles, up to 30 s. */
++export const RECONNECT_BASE_MS = 1_000;
++export const RECONNECT_MAX_MS = 30_000;
++
++/** The delay before reconnect attempt `attempt` (from 1), with up to 20% jitter so clients do not reconnect together. */
++export function reconnectDelay(attempt: number, random: () => number = Math.random): number {
++  const delay = Math.min(RECONNECT_BASE_MS * 2 ** (attempt - 1), RECONNECT_MAX_MS);
++  return Math.round(delay * (1 - 0.2 * random()));
++}
++
+diff --git a/client/connection-badge.tsx b/client/connection-badge.tsx
+--- a/client/connection-badge.tsx
++++ b/client/connection-badge.tsx
+@@ -1,15 +1,18 @@
+ import { useEffect, useState } from 'react';
+ import type { LiveSocket, SocketState } from './live-socket';
+ 
+ const LABEL: Record<SocketState, string> = {
+   idle: 'Offline',
+   connecting: 'Connecting…',
+   open: 'Live',
++  reconnecting: 'Reconnecting…',
+   closed: 'Disconnected',
+ };
+ 
+ export function ConnectionBadge({ socket }: { socket: LiveSocket }) {
+   const [state, setState] = useState<SocketState>('idle');
+   useEffect(() => socket.subscribe(setState), [socket]);
+-  return <span className="connection-badge" data-state={state}>{LABEL[state]}</span>;
++  // Reconnecting is a pause, not a failure: it keeps the live colour and only changes the text.
++  const tone = state === 'open' || state === 'reconnecting' ? 'live' : 'quiet';
++  return <span className="connection-badge" data-state={state} data-tone={tone}>{LABEL[state]}</span>;
+ }

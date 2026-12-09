@@ -129,6 +129,14 @@ void test('a snapshot holds what the Explanation tab shows, and nothing it does 
     assert.match(diagram.mermaid?.svg.dark ?? '', /data-theme="dark"/);
   }
   assert.ok(mermaid.some((call) => call.dark) && mermaid.some((call) => !call.dark));
+  // Section 1: its state and class diagrams keep their kinds and are drawn as themselves, for both themes.
+  assert.deepEqual(snapshot.sections[0].diagrams.map((d) => d.kind), ['architecture', 'class', 'state', 'sequence']);
+  for (const kind of ['state', 'class']) {
+    const diagram = snapshot.sections[0].diagrams.find((d) => d.kind === kind);
+    assert.match(diagram?.mermaid?.svg.light ?? '', /data-theme="light"/);
+    assert.match(diagram?.mermaid?.svg.dark ?? '', /data-theme="dark"/);
+    assert.ok(mermaid.some((call) => call.kind === kind && call.source === diagram?.mermaid?.source), `a ${kind} diagram is drawn as one`);
+  }
   // Section 2: the failed diagram, the placeholder being drawn and the On request intents are not there.
   assert.deepEqual(snapshot.sections[1].diagrams.map((d) => d.id), ['t2-wide', 't2-decision']);
   // A wide architecture diagram also carries its top-to-bottom drawing.

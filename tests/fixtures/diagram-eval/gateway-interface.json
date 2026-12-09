@@ -1,0 +1,48 @@
+{
+  "id": "gateway-interface",
+  "change": "An interface extracted from one implementation",
+  "title": "Put payments behind a PaymentGateway interface with a fake for tests",
+  "description": "CheckoutService called StripeGateway directly. A PaymentGateway interface now names charge and refund; StripeGateway implements it, drops capture and gains refund, and a FakeGateway implements it for tests and the demo. CheckoutService holds a PaymentGateway and can cancel an order with a refund.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR is a change to how four types relate; the section with the types shows it.",
+      "diagrams": "none",
+      "alsoAcceptable": ["class", "architecture"]
+    },
+    {
+      "place": "topic",
+      "hint": "the gateway interface and its implementations",
+      "files": ["payments/payment-gateway.ts", "payments/stripe-gateway.ts", "payments/fake-gateway.ts", "checkout/checkout-service.ts"],
+      "why": "Which type implements what, and which one checkout now depends on, is the question a reviewer asks.",
+      "diagrams": [
+        {
+          "kind": "class",
+          "acceptableKinds": ["architecture"],
+          "mustInclude": ["PaymentGateway", "StripeGateway", "FakeGateway", "CheckoutService", "refund"],
+          "mustShow": [
+            "StripeGateway and FakeGateway implement PaymentGateway",
+            "CheckoutService holds a PaymentGateway instead of a StripeGateway",
+            "refund is new and capture is removed"
+          ],
+          "why": "A new interface, two implementations and a field whose type changed are a change to types, not to runtime order.",
+          "types": {
+            "types": ["PaymentGateway", "StripeGateway", "FakeGateway", "CheckoutService"],
+            "relations": [
+              { "from": "StripeGateway", "to": "PaymentGateway", "kinds": ["implements"] },
+              { "from": "FakeGateway", "to": "PaymentGateway", "kinds": ["implements"] },
+              { "from": "CheckoutService", "to": "PaymentGateway", "kinds": ["composition", "aggregation", "association", "dependency"] }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "choosing the gateway at startup",
+      "files": ["server/app.ts"],
+      "why": "One conditional at startup reads faster as code.",
+      "diagrams": "none"
+    }
+  ]
+}

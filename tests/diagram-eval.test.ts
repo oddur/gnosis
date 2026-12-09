@@ -30,7 +30,9 @@ import {
   nameCoverage,
   precision,
   recall,
+  scoreClass,
   scoreDecision,
+  scoreState,
   scoreKindChoice,
   summarize,
   type RunSummary,
@@ -1004,4 +1006,50 @@ void test('decision diagrams are scored for check order and each check outcome; 
     ].join('\n');
   assert.deepEqual(checkLimits({ kind: 'decision', mermaid: checks(8) }).problems, []);
   assert.match(checkLimits({ kind: 'decision', mermaid: checks(11) }).problems.join('\n'), /11 checks/);
+});
+
+void test('state diagrams are scored for their states and transitions, class diagrams for types and relations', () => {
+  const states = {
+    states: [['Queued', 'queued'], 'Running', ['RetryScheduled', 'retry_scheduled'], 'DeadLettered'],
+    transitions: [['Queued', 'Running'], ['Running', 'RetryScheduled'], ['RetryScheduled', 'Queued'], ['Running', 'DeadLettered']] as Array<[string, string]>,
+  };
+  const lifecycle = `stateDiagram-v2
+  [*] --> Queued
+  Queued --> Running : run()
+  Running --> RetryScheduled : scheduleRetry() [new]
+  RetryScheduled --> Queued : requeueDue() [new]
+  Running --> DeadLettered : deadLetter() [new]
+  state "retry_scheduled" as RetryScheduled`;
+  assert.deepEqual(scoreState(lifecycle, states), { states: true, transitions: true, problems: [] }, 'a state matches by its id or its shown name');
+  const reversed = scoreState(lifecycle.replace('RetryScheduled --> Queued', 'Queued --> RetryScheduled'), states);
+  assert.deepEqual([reversed.states, reversed.transitions], [true, false]);
+  assert.match(reversed.problems.join('\n'), /RetryScheduled → Queued is not drawn/);
+  const missing = scoreState(lifecycle.replace(/.*DeadLettered.*\n?/g, ''), states);
+  assert.deepEqual([missing.states, missing.transitions], [false, false]);
+  assert.deepEqual(checkLimits({ kind: 'state', mermaid: lifecycle }).problems, []);
+  const many = ['stateDiagram-v2', ...Array.from({ length: 11 }, (_, i) => `  S${i} --> S${i + 1} : next()`)].join('\n');
+  assert.match(checkLimits({ kind: 'state', mermaid: many }).problems.join('\n'), /12 states/);
+
+  const types = {
+    types: ['PaymentGateway', 'StripeGateway', 'CheckoutService'],
+    relations: [
+      { from: 'StripeGateway', to: 'PaymentGateway', kinds: ['implements'] },
+      { from: 'CheckoutService', to: 'PaymentGateway' },
+    ],
+  };
+  const map = `classDiagram
+  class PaymentGateway:::added
+  class StripeGateway:::changed
+  class CheckoutService:::changed
+  PaymentGateway <|.. StripeGateway
+  CheckoutService *-- PaymentGateway`;
+  assert.deepEqual(scoreClass(map, types), { types: true, relations: true, problems: [] });
+  const inherits = scoreClass(map.replace('<|..', '<|--'), types);
+  assert.deepEqual([inherits.types, inherits.relations], [true, false]);
+  assert.match(inherits.problems.join('\n'), /drawn as inherits, expected implements/);
+  const backwards = scoreClass(map.replace('PaymentGateway <|.. StripeGateway', 'StripeGateway <|.. PaymentGateway'), types);
+  assert.equal(backwards.relations, false, 'the interface does not implement its implementation');
+  assert.deepEqual(checkLimits({ kind: 'class', mermaid: map }).problems, []);
+  const nine = ['classDiagram', ...Array.from({ length: 9 }, (_, i) => `  class T${i}`)].join('\n');
+  assert.match(checkLimits({ kind: 'class', mermaid: nine }).problems.join('\n'), /9 types/);
 });

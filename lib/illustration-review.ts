@@ -149,7 +149,9 @@ Check, in this order:
    - Before and after: when the PR replaces a call or path, the old one shows as removed.
    - Decisions: in a decision diagram, the checks run top to bottom in the order the code makes them, each condition is the code's own test, and each "no" leads to the outcome the code really returns there. A check drawn out of order, a condition the code does not test, or an outcome the code does not return is "wrong".
    - Names: participants and nodes have concrete names (the route, the class), not "Caller" or "Service".
-4. Kind. The kind fits the question: a sequence for order over time between participants, architecture for structure and boundaries, a decision diagram for an ordered chain of checks and what each refuses with, an illustration only for what those cannot show.
+   - States: in a state diagram, every state is one the code names, each transition goes where the code moves the entity, with the code's trigger, and a start or end marker sits only where the code has an initial or terminal state. A state the code does not have, a transition the code never makes or a reversed transition is "wrong".
+   - Types: in a class diagram, every type and member exists in the code, each relation is the one the code shows (implements, extends, holds, uses), and members marked new or removed are the ones the PR adds or removes. A relation the code does not have, or a member on the wrong type, is "wrong".
+4. Kind. The kind fits the question: a sequence for order over time between participants, architecture for structure and boundaries, a decision diagram for an ordered chain of checks and what each refuses with, a state diagram for one entity's lifecycle, a class diagram for how types relate, an illustration only for what those cannot show.
 For an illustration, also apply:
 ${VISUAL_COMPREHENSION_DIRECTIVE}
 Give every finding a severity. "wrong" drops the diagram if one repair does not resolve it, so use it strictly:

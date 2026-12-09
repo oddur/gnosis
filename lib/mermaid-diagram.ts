@@ -7,7 +7,11 @@
  * stripped, and `rect` bands get one canonical colour that the renderer replaces with the theme's (lib/diagram-theme.ts).
  */
 
-export type MermaidKind = 'sequence' | 'architecture';
+/**
+ * How Mermaid draws a diagram: a sequence diagram, a flowchart (architecture and decision diagrams), a
+ * `stateDiagram-v2` (lib/state-diagram.ts) or a `classDiagram` (lib/class-diagram.ts).
+ */
+export type MermaidKind = 'sequence' | 'architecture' | 'state' | 'class';
 /** The architecture roles. The renderer owns how each looks (lib/diagram-theme.ts). */
 export const DIAGRAM_ROLES = ['changed', 'added', 'removed', 'context', 'external'] as const;
 export type DiagramRole = (typeof DIAGRAM_ROLES)[number];
@@ -474,6 +478,17 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
     if (!trimmed) continue;
     if (trimmed.startsWith('%%')) continue;
     if (/^(?:style|classDef|linkStyle|click|callback|themeVariables)\b/.test(trimmed)) continue;
+    if (kind === 'state' || kind === 'class') {
+      // Roles only: the renderer adds the classDefs (lib/diagram-theme.ts). A class diagram's `cssClass`, `link` and
+      // `callback` lines go; `class X` declares a class there, and a state diagram's `class X role` keeps known roles.
+      if (kind === 'class' && /^(?:cssClass|link)\b/.test(trimmed)) continue;
+      const classLine = kind === 'state' ? /^class\s+[\w,\s]+?\s+([\w-]+)$/.exec(trimmed) : null;
+      if (classLine && !isRole(classLine[1])) continue;
+      line = line.replace(/:::([\w-]+)/g, (match, role: string) => (isRole(role) ? match : ''));
+      // Markup other than <br/>, but never a class annotation (<<interface>>).
+      lines.push(line.replace(/(?<!<)<(?!<|br\s*\/?>)\/?[a-z][^>]*>/gi, ''));
+      continue;
+    }
     if (kind === 'architecture') {
       const classLine = /^class\s+[\w,\s]+?\s+([\w-]+)$/.exec(trimmed);
       if (classLine && !isRole(classLine[1])) continue;
