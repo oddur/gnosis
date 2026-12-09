@@ -182,7 +182,7 @@ A pushed tag starts the Release workflow. It releases only a commit whose Checks
 ## Local checks
 
 ```sh
-npx tsc --noEmit
+npm run typecheck
 npm test
 npm run check:startup-bundle
 npm run test:electron-smoke
