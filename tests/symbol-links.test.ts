@@ -95,7 +95,7 @@ void test('unknown names, unchanged names and text that is no name stay plain', 
 });
 
 void test('a type and its impl in one file are one definition; moved-away copies are none', () => {
-  const rust = file('src/bridge.rs', [symbol('struct' as DefinitionKind, 'Bridge', 1, 3), symbol('impl' as DefinitionKind, 'Bridge', 5, 9)]);
+  const rust = file('src/bridge.rs', [symbol('struct', 'Bridge', 1, 3), symbol('impl', 'Bridge', 5, 9)]);
   assert.equal(createSymbolResolver([rust], true).resolve('Bridge')?.start, 1);
   const moved = file('src/old.ts', [symbol('function', 'parse', 1, 3)]);
   ((moved.nodes ?? [])[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };

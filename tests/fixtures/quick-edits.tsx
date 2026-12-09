@@ -89,7 +89,7 @@ const reply = <T,>(make: () => T) =>
       try {
         resolve(make());
       } catch (error) {
-        reject(error as Error);
+        reject(error instanceof Error ? error : new Error(String(error)));
       }
     }, 10);
   });
@@ -171,7 +171,7 @@ const contents = (path: string): PrFileContents => ({
 const lfs: PrFileContents = {
   lfs: true,
   before: { kind: 'absent' },
-  after: { kind: 'lfs', pointer: { oid: '1'.repeat(64), size: 12 } as never },
+  after: { kind: 'lfs', pointer: { oid: '1'.repeat(64), size: 12 } },
 };
 const theme = diffThemeName(undefined);
 

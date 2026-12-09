@@ -58,7 +58,7 @@ void test('image loading respects shared backoff and rejects non-image responses
     fetch: (() => {
       calls++;
       return Promise.resolve(new Response('rate limit', { status: 429, headers: { 'retry-after': '60' } }));
-    }) as typeof fetch,
+    }),
   });
   const load = createPrImageService();
   const client = pool.client('fixture');

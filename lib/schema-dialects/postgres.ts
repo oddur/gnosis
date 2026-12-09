@@ -656,7 +656,7 @@ export function createPostgresDialect(parser: PgParser): SchemaDialect {
       const ops: SchemaOp[] = [];
       for (const statement of parsed.statements) {
         const endLine = statement.line + lineCount(statement.text) - 1;
-        for (const body of statementOps(reader, statement)) ops.push({ ...body, line: statement.line, ...(endLine > statement.line ? { endLine } : {}) } as SchemaOp);
+        for (const body of statementOps(reader, statement)) ops.push({ ...body, line: statement.line, ...(endLine > statement.line ? { endLine } : {}) });
       }
       return { path, ops, errors: parsed.errors };
     },

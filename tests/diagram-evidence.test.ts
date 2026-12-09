@@ -130,7 +130,7 @@ void test('nothing to drop returns the same objects, and malformed saved diagram
     d2Diagram: { source: 'a', steps: [null, { evidence: { filePath: 1, startLine: 'x' } }] },
   } as unknown as Pick<Slide, 'svgIllustration' | 'mechanism' | 'd2Diagram'>;
   const checked = sectionDiagramEvidence(broken, [queue]);
-  const frames = (checked.svgIllustration?.scenarios[2] as unknown as { frames: unknown[] }).frames;
+  const frames = (checked.svgIllustration!.scenarios[2] as unknown as { frames: unknown[] }).frames;
   assert.deepEqual(frames, [null, 4, {}]);
   assert.deepEqual(checked.d2Diagram?.steps, [null, {}]);
   assert.equal(checked.mechanism, broken.mechanism);

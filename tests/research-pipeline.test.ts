@@ -103,7 +103,7 @@ void test('removal takes the sentences with a bad reference and keeps the rest',
 function stub(answers: (string | Error)[]) {
   const calls: GenerateOptions[] = [];
   const options: GroundingPassOptions = {
-    model: 'claude-opus-5-5' as GenerateOptions['model'],
+    model: 'claude-opus-5-5',
     generate: (call) => {
       calls.push(call);
       const answer = answers.shift();

@@ -52,7 +52,7 @@ export function OnboardingRepoSetup({ open, onComplete, onSkip }: Props) {
     }
     setLoading(true);
     const reqId = ++requestIdRef.current;
-    debounceRef.current = setTimeout(async () => {
+    const search = async () => {
       try {
         const results = await window.electronAPI.searchRepos(q.trim());
         if (reqId !== requestIdRef.current) return; // stale
@@ -62,7 +62,8 @@ export function OnboardingRepoSetup({ open, onComplete, onSkip }: Props) {
       } finally {
         if (reqId === requestIdRef.current) setLoading(false);
       }
-    }, 300);
+    };
+    debounceRef.current = setTimeout(() => void search(), 300);
   }, [selectedRepos]);
 
   function addRepo(fullName: string) {

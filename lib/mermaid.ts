@@ -45,8 +45,7 @@ let elkLayouts: Promise<boolean> | undefined;
 const loadElk = (mermaid: typeof import('mermaid').default) =>
   (elkLayouts ??= import('@mermaid-js/layout-elk').then(
     (module) => {
-      // The package types its loaders against its own copy of Mermaid's types; at runtime they are the same API.
-      mermaid.registerLayoutLoaders(module.default as unknown as Parameters<typeof mermaid.registerLayoutLoaders>[0]);
+      mermaid.registerLayoutLoaders(module.default);
       return true;
     },
     (error: unknown) => {

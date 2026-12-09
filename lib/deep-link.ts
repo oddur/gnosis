@@ -262,7 +262,7 @@ function fileLocator(parameters: Parameters, review = false): Result<FileLocator
   if (path !== undefined && !validFilePath(path)) return fail('bad-parameter');
   if (anchor !== undefined && !ANCHOR.test(anchor)) return fail('bad-parameter');
   const lines = line === undefined ? null : LINE.exec(line);
-  const end = lines?.[2] as Maybe;
+  const end = lines?.[2];
   if (line !== undefined && (!lines || (end !== undefined && Number(end) < Number(lines[1])))) return fail('bad-parameter');
   if (side !== undefined && side !== 'before' && side !== 'after') return fail('bad-parameter');
   if (sha !== undefined && sha !== 'latest' && !SHA40.test(sha)) return fail('bad-parameter');

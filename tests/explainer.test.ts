@@ -252,7 +252,7 @@ void test('explainers use the explanation’s model and never fall back to anoth
     createExplainerService({
       reviewsDir: () => dir,
       preferences: () => ({ provider: 'codex', model: 'gpt-6.2-sol', effort: 'high' }) as Preferences,
-      provider: provider as never,
+      provider: provider,
       installed: () => installed,
       validate: () => Promise.resolve(),
     });

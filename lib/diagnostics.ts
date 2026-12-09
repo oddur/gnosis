@@ -160,7 +160,7 @@ async function rendererCaches(): Promise<Record<string, unknown>> {
       const queue = workbenchStore.getQueue();
       return { items: queue.items.length, bytes: approximateBytes(queue) };
     }],
-    ...diagnosticsSources().map(([name, read]): [string, () => Promise<unknown>] => [name, async () => read()]),
+    ...diagnosticsSources().map(([name, read]): [string, () => Promise<unknown>] => [name, () => new Promise<unknown>((resolve) => resolve(read()))]),
   ];
   for (const [name, read] of parts) {
     try {

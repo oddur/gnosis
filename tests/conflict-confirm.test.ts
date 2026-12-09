@@ -144,10 +144,10 @@ void test('a whole-file proposal you used is yours as one file, with every confl
   const byMove = confirmGroups([entry(moved, { merged: false, passed: true, note: '' })], []).decided[0];
   assert.equal(byMove.whole, 'whole-moved');
   assert.equal(
-    wholeNote(byMove.whole!, 2, 'main'),
+    wholeNote(byMove.whole, 2, 'main'),
     'You used the proposal for this file, where one side moved code and the other edited it. It covers 2 conflicts and main’s other lines in it.'
   );
-  assert.doesNotMatch(wholeNote(byMove.whole!, 2, 'main'), /structural merge/);
+  assert.doesNotMatch(wholeNote(byMove.whole, 2, 'main'), /structural merge/);
 });
 
 void test('a file edited by hand is yours, Merged proposals included, and its note says what produced it', () => {

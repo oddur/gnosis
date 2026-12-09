@@ -1,5 +1,6 @@
 import { stageWorkflow, focusWorkflow } from '../src/workflow-stages';
 import { assembleWorkflow } from '../src/workflow-definition';
+import type { WorkflowDefinitionJob, WorkflowJob } from '../lib/workflow-graph';
 import { compactWorkflow } from '../src/workflow-visibility';
 import { layoutWorkflow } from '../src/workflow-layout';
 import type { WorkflowGraph } from '../lib/workflow-graph';
@@ -47,7 +48,7 @@ void app
       const counts = await js<string>(
         "JSON.stringify({renders:window.__renderCounts,counting:window.__countRenders,durations:[...document.querySelectorAll('[data-id] .workflow-job-duration')].map(e=>e.closest('[data-id]').dataset.id+'='+e.textContent)})"
       );
-      throw Error('Timed out: ' + code + '\n' + counts + '\n' + (await js('document.body.innerText')) + '\n' + errors.join('\n'));
+      throw Error('Timed out: ' + code + '\n' + counts + '\n' + String(await js('document.body.innerText')) + '\n' + errors.join('\n'));
     };
     const click = (text: string) =>
       js(
@@ -100,7 +101,7 @@ void app
       );
     };
     try {
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks`);
       // CI desktops can prefer reduced motion; test each preference explicitly.
       win.webContents.debugger.attach('1.3');
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
@@ -282,7 +283,7 @@ void app
       win.focus();
       win.webContents.focus();
       await js('document.querySelector(\'.workflow-job-open[aria-label="TypeScript: Failed"]\').focus()');
-      await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
       win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
       await wait("document.querySelector('.check-detail:not([hidden]) h2')?.textContent.includes('TypeScript')");
@@ -368,7 +369,7 @@ void app
       await wait("document.querySelectorAll('.check-row').length===6");
       win.setContentSize(1280, 800);
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?checks');
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?checks`);
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "document.querySelector('.queue-stack-icon').closest('.queue-item').querySelector('.queue-checks').click()"
@@ -647,7 +648,7 @@ void app
       assert.equal(await js('window.graphNetworkCalls'), 0, 'Stage and dependency navigation must stay local');
       // Many workflows: readable full names, status/count evidence, and local search.
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks`);
       await waitForWorkbenchQueue(win.webContents);
       await js(
         `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()`
@@ -793,7 +794,7 @@ void app
       );
       win.setContentSize(1280, 800);
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks`);
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -835,7 +836,7 @@ void app
       await capture('failure-annotation-compact-dark');
       await wait(`sessionStorage.getItem('fixture-checks-view')==='graph'`);
       for (const expected of ['graph', 'list']) {
-        await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+        await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks`);
         await waitForWorkbenchQueue(win.webContents);
         await js(
           "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -1008,7 +1009,7 @@ void app
       await capture('superseded-runs-graph-dark');
       await js(`document.documentElement.classList.remove('dark')`);
       if (process.env.GNOSIS_WORKFLOW_REPLAY) {
-        const saved = JSON.parse(fs.readFileSync(process.env.GNOSIS_WORKFLOW_REPLAY, 'utf8'));
+        const saved = JSON.parse(fs.readFileSync(process.env.GNOSIS_WORKFLOW_REPLAY, 'utf8')) as { definitions: WorkflowDefinitionJob[]; jobs: WorkflowJob[] };
         const actual = assembleWorkflow(saved.definitions, saved.jobs, []);
         assert.equal(actual.unmatched, 0);
         const focus = actual.nodes.find((n) => !n.expandable && n.jobs.length)?.id ?? actual.nodes[0].id;
@@ -1028,7 +1029,7 @@ void app
     }
   })
   .then(() => app.quit())
-  .catch((error) => {
+  .catch((error: unknown) => {
     console.error(error);
     app.exit(1);
   });

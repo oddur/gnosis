@@ -167,7 +167,7 @@ export function useConflictModel({
               status: outcome.status,
               by: label,
               text: outcome.status === 'question' ? outcome.question : outcome.reason,
-            } as ModelCard);
+            });
           else drop(key);
         },
         () => {

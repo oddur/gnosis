@@ -64,7 +64,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
       signal: callSignal,
       systemPrompt,
       content: symbolNotesPrompt(batch),
-      ...(structured ? { jsonSchema: SYMBOL_NOTES_SCHEMA as unknown as Record<string, unknown> } : {}),
+      ...(structured ? { jsonSchema: SYMBOL_NOTES_SCHEMA } : {}),
     });
     return parseSymbolNotes(parseModelJson(text), batch);
   };

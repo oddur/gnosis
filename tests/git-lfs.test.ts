@@ -58,7 +58,7 @@ function fixture() {
   const lfs = createLfsService((async (url: string | URL | Request, init?: RequestInit) => {
     downloads.push({ url: url instanceof Request ? url.url : url.toString(), init });
     return new Response(body as BodyInit);
-  }) as typeof fetch);
+  }));
   return {
     pool,
     lfs,

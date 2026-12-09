@@ -115,7 +115,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.feedback-entry[data-feedback-id=\"t1\"]')?.textContent.includes('reconnect timer')");
     await wait(`[...${T1}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Reply'&&b.getBoundingClientRect().width>0)`);
     await click('Reply', T1);
-    await type('.feedback-entry[data-feedback-id=\"t1\"] textarea', 'The timer now checks the closed flag.');
+    await type('.feedback-entry[data-feedback-id="t1"] textarea', 'The timer now checks the closed flag.');
     await click('Reply on GitHub', T1);
     await instantly("document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] .github-sending')?.textContent==='Sending…'");
     assert.equal(await pendingComments(), 1);
@@ -134,9 +134,9 @@ void app.whenReady().then(async () => {
 
     // ── A reply GitHub refuses: rolled back, the text kept, Retry sends it ──
     await click('Reply', T1);
-    await type('.feedback-entry[data-feedback-id=\"t1\"] textarea', 'Also covered the shutdown test.');
+    await type('.feedback-entry[data-feedback-id="t1"] textarea', 'Also covered the shutdown test.');
     await click('Reply on GitHub', T1);
-    await instantly(`document.querySelectorAll('.feedback-entry[data-feedback-id=\"t1\"] article[data-sending]').length===1`);
+    await instantly(`document.querySelectorAll('.feedback-entry[data-feedback-id="t1"] article[data-sending]').length===1`);
     await settle('GitHub is unavailable (502). Try again in a moment.');
     await wait("!!document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] [role=alert]')");
     assert.equal(await pendingComments(), 0, 'The sending comment is gone');

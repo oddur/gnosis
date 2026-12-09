@@ -233,7 +233,7 @@ async function checked(file: AuditFile, disabled: SyntaxLanguage[]) {
   let verdict = await check(current);
   const back = withoutUnconfirmed(current, verdict);
   if (back) {
-    current = { ...current, ...back } as AuditFile;
+    current = { ...current, ...back };
     verdict = verdict && current.proposals ? await check(current) : undefined;
   }
   return { file: current, verdict };

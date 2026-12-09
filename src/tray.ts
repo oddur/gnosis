@@ -35,6 +35,7 @@ function buildReviewSubmenu(
   onOpenUrl: (url: string) => void,
 ): Electron.MenuItemConstructorOptions[] {
   const items: Electron.MenuItemConstructorOptions[] = [];
+  const openUrl = (url: string) => () => onOpenUrl(url);
 
   // Actions first
   items.push({ label: 'Open Review', click: onNavigate });
@@ -87,7 +88,7 @@ function buildReviewSubmenu(
         label: `${ciIcon} ${ciLabel} (${failedChecks.length} failed)`,
         submenu: failedChecks.slice(0, 10).map((c) => ({
           label: `  ✗ ${c.name}`,
-          click: c.url ? () => onOpenUrl(c.url!) : undefined,
+          click: c.url ? openUrl(c.url) : undefined,
           enabled: !!c.url,
         })),
       });
@@ -103,7 +104,7 @@ function buildReviewSubmenu(
                 const icon = CI_ICON[c.conclusion ?? c.status] ?? '–';
                 return {
                   label: `${icon} ${c.name}`,
-                  click: c.url ? () => onOpenUrl(c.url!) : undefined,
+                  click: c.url ? openUrl(c.url) : undefined,
                   enabled: !!c.url,
                 };
               })
