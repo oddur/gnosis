@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { dependencyDiagrams, dependencyGraphKey, type DependencyGraph, type DependencyGraphRequest } from './dependency-graph';
+import { dependencyDiagrams, dependencyGraphKey, GRAPH_CAPS, type DependencyGraph, type DependencyGraphRequest } from './dependency-graph';
+import { isGraphLanguage } from './dependency-graph-facts';
+import { syntaxLanguage } from './syntax-scope';
 import type { ExplanationDiagram } from './explanation-diagrams';
 import type { ReviewGuide } from './types';
 import type { InspectionRevision, PrChanges } from './pr-changes';
@@ -50,7 +52,13 @@ export function useDependencyGraph(request: DependencyGraphRequest | undefined, 
   const key = request ? dependencyGraphKey(request) : '';
   const [state, setState] = useState<{ key: string; value: DependencyGraphState }>();
   useEffect(() => {
-    if (!request || cached.has(key)) return;
+    if (!request) return;
+    // A kept graph goes into state too: evicted from the cache later, the view still has it.
+    const saved = cached.get(key);
+    if (saved) {
+      setState({ key, value: { status: 'ready', graph: saved } });
+      return;
+    }
     let cancelled = false;
     // A retry shows its read in progress.
     setState({ key, value: { status: 'loading' } });
@@ -109,7 +117,17 @@ export async function reviewGraphRequest(
   return snapshot && snapshot.metadata.headSha === revision.headSha && !snapshot.comparison && !snapshot.stackComparison ? snapshotGraphRequest(snapshot) : undefined;
 }
 
-/** The graph of an explanation's PR, read once `enabled`; undefined while there is nothing to read. */
+/**
+ * Whether a PR could show its graph in the Explanation's overview: imports changed in 3 or more files, or a definition
+ * moved between files, need at least two changed files the graph reads. With fewer, nothing is read for the overview.
+ */
+export const overviewPossible = (request: Pick<DependencyGraphRequest, 'files'>) =>
+  request.files.filter((file) => isGraphLanguage(syntaxLanguage(file.path))).length >= 2;
+
+/**
+ * The graph of an explanation's PR, read once `enabled`, in the background (`automatic`); undefined while there is
+ * nothing to read, and for a PR whose graph could not show in the overview.
+ */
 export function useReviewDependencyGraph(review: ReviewGuide | undefined, enabled: boolean): DependencyGraphState | undefined {
   const revision = enabled ? reviewRevision(review) : undefined;
   const revisionKey = revision ? `${revision.url}\u0000${revision.baseSha}\u0000${revision.headSha}` : '';
@@ -124,7 +142,8 @@ export function useReviewDependencyGraph(review: ReviewGuide | undefined, enable
       return;
     }
     let cancelled = false;
-    void reviewGraphRequest(review).then((value) => {
+    void reviewGraphRequest(review).then((found) => {
+      const value = found && overviewPossible(found) ? { ...found, automatic: true } : undefined;
       if (value) resolved.set(revisionKey, value);
       if (!cancelled) setRequest({ key: revisionKey, value });
     });
@@ -139,8 +158,8 @@ export function useReviewDependencyGraph(review: ReviewGuide | undefined, enable
 /** Explanations' requests already read, by revision: the comparison base of a revision never changes. */
 const resolved = new Map<string, DependencyGraphRequest>();
 
-/** How long an export waits for a graph it has not read yet. */
-export const EXPORT_GRAPH_BUDGET_MS = 15_000;
+/** How long an export waits for a graph it has not read yet: longer than the graph's own reading budget. */
+export const EXPORT_GRAPH_BUDGET_MS = GRAPH_CAPS.budgetMs + 5_000;
 
 /**
  * The overview's dependency diagrams for an export (lib/explanation-snapshot-build.ts), as the tab shows them: none

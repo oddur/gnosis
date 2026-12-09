@@ -2,7 +2,7 @@ import { structuredPatch } from 'diff';
 import type { createSyntaxEngine } from './syntax-scope';
 import { languageFamily, matchMoves, MOVE_GROUPS, type MoveFile } from './moved-symbols';
 import type { FileFacts, GraphLanguage } from './dependency-graph-facts';
-import { buildDependencyGraph, type ChangedFileFacts, type DependencyGraph, type GraphBuildInput, type GraphMove } from './dependency-graph';
+import { buildDependencyGraph, isNewStatus, type ChangedFileFacts, type DependencyGraph, type GraphBuildInput, type GraphMove } from './dependency-graph';
 import { textHash } from './text-hash';
 
 /**
@@ -90,7 +90,9 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
           cache.set(id, facts);
           if (cache.size > CACHE_FILES) cache.delete(cache.keys().next().value as string);
         }
-        keep(item.key, { text: item.text, facts });
+        // A text that did not parse is never asked for again: its key is not kept.
+        if (facts) keep(item.key, { text: item.text, facts });
+        else byKey.delete(item.key);
         out[item.key] = facts && { imports: facts.imports, ...(facts.errors ? { errors: true } : {}) };
       }
       return out;
@@ -106,7 +108,7 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
           const after = file.after === undefined ? undefined : byKey.get(file.after)?.text;
           const removed = file.status === 'removed' || file.status === 'deleted';
           const input =
-            file.status === 'added' && after !== undefined
+            isNewStatus(file.status) && after !== undefined
               ? ({ mode: 'added', text: after } as const)
               : removed && before !== undefined
                 ? ({ mode: 'deleted', text: before } as const)
@@ -131,11 +133,13 @@ export function createGraphAnalyzer(engine: Engine, now: () => number = () => pe
         }));
     },
     build(input) {
-      const used = new Set<string>();
+      // Every key the build names is let go after it, whether it builds or fails.
+      const used = new Set<string>(
+        [...input.changed.flatMap((file) => [file.before, file.after]), ...input.neighbours.map((file) => file.key)].filter((key): key is string => typeof key === 'string')
+      );
       const facts = (key: string | null | undefined) => {
         if (key === undefined) return undefined;
         if (key === null) return null;
-        used.add(key);
         const kept = byKey.get(key);
         // A key this parser never read (it restarted since): fail, never a graph missing the file.
         if (!kept) throw Error('The dependency graph lost its parsed files. Open it again to read them.');

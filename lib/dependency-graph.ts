@@ -59,6 +59,8 @@ export interface DependencyGraphRequest {
   baseSha: string;
   headSha: string;
   files: DependencyGraphFile[];
+  /** Read without the reader asking (an Explanation opening): background priority and the automatic budget. */
+  automatic?: boolean;
 }
 
 /** A request's identity: one graph per PR and base and head commit. */
@@ -84,7 +86,7 @@ export function readDependencyGraphRequest(raw: unknown): DependencyGraphRequest
   });
   const baseRepo = text(value.baseRepo, 300);
   const headRepo = text(value.headRepo, 300);
-  return { url, baseSha, headSha, files, ...(baseRepo ? { baseRepo } : {}), ...(headRepo ? { headRepo } : {}) };
+  return { url, baseSha, headSha, files, ...(baseRepo ? { baseRepo } : {}), ...(headRepo ? { headRepo } : {}), ...(value.automatic === true ? { automatic: true } : {}) };
 }
 
 // ── Result ──────────────────────────────────────────────────────────────────
@@ -498,8 +500,9 @@ interface SideGraph {
   known: Map<string, { path: string; canonical: string; line: number; label: string }>;
   /** Module nodes: a file to link. */
   moduleFiles: Map<string, string>;
-  ambiguous: number;
-  unresolved: number;
+  /** Calls left out, as (caller, qualifier.name) pairs: one call counts once, whichever sides make it. */
+  ambiguous: Set<string>;
+  unresolved: Set<string>;
 }
 
 interface ModuleScope {
@@ -522,7 +525,7 @@ function addEdge(map: Map<string, Set<string>>, from: string, to: string) {
 }
 
 function buildSide(files: readonly SideFile[], known: SideFiles, goModules: readonly GoModule[], partial: ReadonlySet<string>): SideGraph {
-  const side: SideGraph = { modules: new Map(), calls: new Map(), definitions: new Map(), known: new Map(), moduleFiles: new Map(), ambiguous: 0, unresolved: 0 };
+  const side: SideGraph = { modules: new Map(), calls: new Map(), definitions: new Map(), known: new Map(), moduleFiles: new Map(), ambiguous: new Set(), unresolved: new Set() };
   // Each module's scope: a file's own definitions; a Go package's across its files.
   const scopes = new Map<string, ModuleScope>();
   const scopeOf = (module: string) => {
@@ -623,16 +626,17 @@ function buildSide(files: readonly SideFile[], known: SideFiles, goModules: read
       const found = candidates(call, caller);
       if (found === 'outside') continue;
       const unique = [...new Set(found)];
+      const pair = `${from}\u0000${call.qualifier ?? ''}.${call.name}`;
       if (unique.length !== 1) {
-        if (unique.length > 1) side.ambiguous++;
-        else side.unresolved++;
+        if (unique.length > 1) side.ambiguous.add(pair);
+        else side.unresolved.add(pair);
         continue;
       }
       const target = unique[0];
       const where = scopes.get(moduleOfDefinition(scopes, target))?.where.get(target);
       const to = where && idOf(target, where);
       if (!where || !to) {
-        side.ambiguous++;
+        side.ambiguous.add(pair);
         continue;
       }
       addEdge(side.calls, from, to);
@@ -982,8 +986,8 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
       notes.push(
         `Showing ${view.nodes.length} ${noun} (the cap is ${cap}): the changed part and one hop of context. Left out: ${view.omitted.nodes} ${noun} and ${view.omitted.edges} ${view.omitted.edges === 1 ? 'edge' : 'edges'}.`
       );
-  const ambiguousCalls = headSide.ambiguous + baseSide.ambiguous;
-  const unresolvedCalls = headSide.unresolved + baseSide.unresolved;
+  const ambiguousCalls = new Set([...[...baseSide.ambiguous].map(aliasCall), ...headSide.ambiguous]).size;
+  const unresolvedCalls = new Set([...[...baseSide.unresolved].map(aliasCall), ...headSide.unresolved]).size;
   const labelOf = (id: string) => {
     const node = moduleNodes.get(id);
     return node ? (node.detail && !id.endsWith('/') ? `${node.detail}${node.label}` : node.label) : id;

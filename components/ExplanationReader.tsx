@@ -295,7 +295,11 @@ export function ExplanationReader({
   // The PR's dependency graph, built from the code (lib/dependency-graph.ts): in the overview when imports changed in
   // 3 or more files or a definition moved between files. A single section shows it in its own stack (SlideView).
   const graphState = useReviewDependencyGraph(review, !single);
-  const graphShown = useInsertWithoutShift(graphState?.status === 'ready' && graphState.graph.overview);
+  const graphShown = useInsertWithoutShift(
+    graphState?.status === 'ready' && graphState.graph.overview,
+    () => reading.node.current,
+    `${review.prUrl}\u0000${review.baseSha ?? ''}\u0000${review.headSha ?? ''}`
+  );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (
     <DependencyGraphCard graph={graphState.graph} onOpenInChanges={openOverviewLink} />
   );

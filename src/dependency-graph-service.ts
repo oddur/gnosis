@@ -33,6 +33,7 @@ import { mapLimit, type SchemaSources } from './schema-diff-service';
 export type GraphSources = Pick<SchemaSources, 'key' | 'list' | 'readBase' | 'readHead'>;
 
 const READ_PARALLEL = 6;
+const GO_MOD_DEPTH = 8;
 /** Graphs kept, by PR and commits. */
 const CACHED_GRAPHS = 16;
 const removed = (status: string) => status === 'removed' || status === 'deleted';
@@ -128,8 +129,15 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
       }
       return found;
     };
+    // At most GO_MOD_DEPTH folders up from each changed Go folder; the ones already tried are shared.
+    let goModCut = false;
     for (const start of goDirs) {
-      for (let dir: string | undefined = start; dir !== undefined && tried.size < 16 && !late(); dir = dir ? dirname(dir) : undefined) {
+      let depth = 0;
+      for (let dir: string | undefined = start; dir !== undefined && !late(); dir = dir ? dirname(dir) : undefined) {
+        if (depth++ >= GO_MOD_DEPTH) {
+          goModCut = true;
+          break;
+        }
         const module = await goMod(dir);
         if (module) {
           if (!goModules.some((known) => known.dir === module.dir)) goModules.push(module);
@@ -137,6 +145,7 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
         }
       }
     }
+    if (goModCut) notes.push(`go.mod was looked for at most ${GO_MOD_DEPTH} folders up: Go imports in deeper packages may be left out.`);
 
     // ── The folders imports point into, listed at the base ──
     const folders = new Set<string>();
@@ -183,7 +192,11 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
           for (const target of resolveImport(from, file.language, fact, known[which], goModules)) {
             if (wanted.size - ownPackages >= caps.neighbours) break;
             if (target.module.endsWith('/')) goPackage(target.module === './' ? '' : target.module.slice(0, -1), file.language, false);
-            else if (!changedPaths.has(target.module) && !wanted.has(target.module)) wanted.set(target.module, file.language);
+            else if (!changedPaths.has(target.module) && !wanted.has(target.module)) {
+              // Parsed with its own grammar (a .tsx imported from a .ts); a stylesheet or JSON import is an edge, never parsed.
+              const language = syntaxLanguage(target.module);
+              if (isGraphLanguage(language)) wanted.set(target.module, language);
+            }
           }
       }
     const neighbourList = [...wanted];

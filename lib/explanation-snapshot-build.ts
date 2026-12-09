@@ -529,7 +529,8 @@ export async function buildExplanationSnapshot(
   const owners = sliceOwners(review.slides);
   const single = singleSection(review);
   // The dependency graph, built from the code, where the tab shows it: the overview, or a single section's stack.
-  const computed = renderers.dependencies ? await renderers.dependencies(review).catch(() => []) : [];
+  // Read alongside the rest of the build, and awaited only where its diagrams go.
+  const computedWork: Promise<ExplanationDiagram[]> = renderers.dependencies ? renderers.dependencies(review).catch(() => []) : Promise.resolve([]);
   const terms = normalizeReviewTerms(review.terms);
   const prs = prsOf(review);
   if (!prs.length) throw new Error('Only a GitHub PR’s explanation can be exported.');
@@ -627,7 +628,7 @@ export async function buildExplanationSnapshot(
     const schema = code === 'diffs' ? await schemas[index] : [];
     const own = readExplanationDiagrams(slide);
     // One section has no overview: its diagrams join the section's, as in the tab.
-    const diagrams = single && index === 0 ? withComputed([...readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), ...own], computed, SNAPSHOT_LIMITS.diagramsMerged) : own;
+    const diagrams = single && index === 0 ? withComputed([...readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), ...own], await computedWork, SNAPSHOT_LIMITS.diagramsMerged) : own;
     const d2 = await snapshotD2({ ...slide, d2Diagram: withDisplayPaths(legacy.d2Diagram ?? null, review) }, code, renderers);
     const checks = sectionChecks(slide);
     sections.push({
@@ -651,7 +652,7 @@ export async function buildExplanationSnapshot(
     ? undefined
     : {
         summary: showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(review.summary, review.findings, repos), code))),
-        diagrams: await snapshotDiagrams(review, withComputed(readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), computed, SNAPSHOT_LIMITS.diagramsPerPlace), code, renderers),
+        diagrams: await snapshotDiagrams(review, withComputed(readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), await computedWork, SNAPSHOT_LIMITS.diagramsPerPlace), code, renderers),
       };
   const theme = [...themes][0];
   const found = theme && renderers.palette ? await renderers.palette(theme).catch(() => undefined) : undefined;

@@ -7051,7 +7051,10 @@ const dependencyGraphWorker = createDependencyGraphWorker(path.join(__dirname, '
 const dependencyGraphs = createDependencyGraphService({ analyzer: dependencyGraphWorker });
 ipcMain.handle('dependency-graph', (_event, raw: unknown) => {
   const request = readDependencyGraphRequest(raw);
-  return withGitHubPriority('foreground', () => dependencyGraphs.graph(request, schemaSourcesFor(request, changesClient)), { automatic: false });
+  // An Explanation opening reads in the background, on the automatic budget; the Dependencies view is the reader's ask.
+  return withGitHubPriority(request.automatic ? 'background' : 'foreground', () => dependencyGraphs.graph(request, schemaSourcesFor(request, changesClient)), {
+    automatic: request.automatic === true,
+  });
 });
 /**
  * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without

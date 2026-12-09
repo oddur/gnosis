@@ -854,7 +854,17 @@ function SlideViewContent({
   // diagrams do (components/ExplanationReader.tsx shows it in the overview otherwise).
   const singleReview = review && singleSection(review) ? review : undefined;
   const graphState = useReviewDependencyGraph(singleReview, !!singleReview);
-  const graphShown = useInsertWithoutShift(graphState?.status === 'ready' && graphState.graph.overview);
+  // The section's nearest scrolling ancestor is the Explanation's document.
+  const graphScroller = useCallback(() => {
+    let element = rightPanelRef.current?.parentElement ?? null;
+    while (element && !/(auto|scroll)/.test(getComputedStyle(element).overflowY)) element = element.parentElement;
+    return element;
+  }, []);
+  const graphShown = useInsertWithoutShift(
+    graphState?.status === 'ready' && graphState.graph.overview,
+    graphScroller,
+    `${singleReview?.prUrl ?? ''}\u0000${singleReview?.baseSha ?? ''}\u0000${singleReview?.headSha ?? ''}`
+  );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (
     <DependencyGraphCard graph={graphState.graph} canShowCode={canShowDiagramCode} onShowCode={showDiagramCode} onOpenInChanges={openDiagramInChanges} />
   );

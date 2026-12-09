@@ -49,12 +49,12 @@ export function DependencyGraphCard({
           )}
           <DependencyLegend />
         </div>
-        {(graph.notes.length > 0 || (choice === 'calls' && dropped > 0)) && (
+        {(graph.notes.length > 0 || (diagram.id === 'dependencies-calls' && dropped > 0)) && (
           <ul className="dependency-graph-notes">
             {graph.notes.map((note) => (
               <li key={note}>{note}</li>
             ))}
-            {choice === 'calls' && dropped > 0 && (
+            {diagram.id === 'dependencies-calls' && dropped > 0 && (
               <li>
                 {dropped} {dropped === 1 ? 'call is' : 'calls are'} left out: the name matched more than one definition, or none in the repository.
               </li>
@@ -71,14 +71,25 @@ export function DependencyGraphCard({
  * reading (the reading position, #740, relies on stable heights): ready at the first render, or later while the
  * document is still at its top. Otherwise it waits for the next open, when the graph is cached and ready at once.
  */
-export function useInsertWithoutShift(ready: boolean): boolean {
-  const [allowed, setAllowed] = useState(ready);
+export function useInsertWithoutShift(
+  ready: boolean,
+  /** The element the Explanation scrolls in. */
+  scroller: () => Element | null,
+  /** The review and revision: another one decides afresh. */
+  resetKey: string
+): boolean {
+  const [state, setState] = useState({ key: resetKey, allowed: ready });
+  let current = state;
+  if (state.key !== resetKey) {
+    current = { key: resetKey, allowed: ready };
+    setState(current);
+  }
   useEffect(() => {
-    if (!ready || allowed) return;
-    const document_ = typeof document === 'undefined' ? null : document.querySelector('[aria-label="Explanation document"]');
-    if (!document_ || document_.scrollTop <= 1) setAllowed(true);
-  }, [ready, allowed]);
-  return ready && allowed;
+    if (!ready || current.allowed) return;
+    const element = scroller();
+    if (!element || element.scrollTop <= 1) setState({ key: resetKey, allowed: true });
+  }, [ready, current.allowed, resetKey]);
+  return ready && current.allowed;
 }
 
 /** What the marks mean: each one is a line style or a label, never a colour alone. */

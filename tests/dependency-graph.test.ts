@@ -550,3 +550,52 @@ void test('require() imports are read past the call cap', async () => {
   assert.equal(facts.calls.length, MAX_FILE_CALLS);
   assert.deepEqual(facts.imports.map((fact) => fact.module), ['./b']);
 });
+
+// ── Review round 2 ──────────────────────────────────────────────────────────
+
+void test('a definition moved into a copied file is matched, the copy read as a new file', async () => {
+  const before = `${TS_FORMAT}\nexport function keep(): number {\n  return 1;\n}\n`;
+  const local = createGraphAnalyzer(engine);
+  await local.facts(
+    [
+      { key: 'b0', language: 'typescript', text: before },
+      { key: 'b1', language: 'typescript', text: 'export function keep(): number {\n  return 1;\n}\n' },
+      { key: 'd1', language: 'typescript', text: `export function other(): number {\n  return 2;\n}\n\n${TS_FORMAT}` },
+    ],
+    10_000
+  );
+  const moves = await local.moves([
+    { path: 'src/b.ts', status: 'modified', language: 'typescript', before: 'b0', after: 'b1' },
+    { path: 'src/d.ts', previousPath: 'src/c.ts', status: 'copied', language: 'typescript', after: 'd1' },
+  ]);
+  assert.deepEqual(moves.map((move) => `${move.from.path} -> ${move.to.path}`), ['src/b.ts -> src/d.ts']);
+});
+
+void test('a neighbour is parsed with its own grammar, and a stylesheet import is never parsed', async () => {
+  const asked: string[] = [];
+  const spy: typeof analyzer = {
+    ...analyzer,
+    facts: (items, budgetMs) => {
+      for (const item of items) asked.push(`${item.key.split('\u0000').pop()}:${item.language}`);
+      return analyzer.facts(items, budgetMs);
+    },
+  };
+  const view = 'export function View() {\n  return <div />;\n}\n';
+  const { request, sources } = memoryPr(
+    { 'src/a.ts': 'export function main() {}\n', 'src/view.tsx': view, 'src/style.css': 'a { color: red; }\n' },
+    { 'src/a.ts': `import { View } from './view';\nimport './style.css';\n\nexport function main() {\n  View();\n}\n`, 'src/view.tsx': view, 'src/style.css': 'a { color: red; }\n' }
+  );
+  const graph = await createDependencyGraphService({ analyzer: spy }).graph(request, sources);
+  assert.ok(asked.includes('src/view.tsx:tsx'), asked.join(', '));
+  assert.ok(!asked.some((item) => item.startsWith('src/style.css')), asked.join(', '));
+  assert.deepEqual(edges(graph.calls, 'added'), ['src/a.ts#main -> src/view.tsx#View']);
+});
+
+void test('a call left out counts once, however many times and on however many sides it is made', async () => {
+  const text = `import { helper } from './c';\n\nexport function main() {\n  helper();\n  helper();\n}\n\nfunction helper() {}\n`;
+  const graph = await graphOf(
+    { 'src/a.ts': text, 'src/b.ts': 'export const x = 1;\n', 'src/c.ts': 'export function helper() {}\n' },
+    { 'src/a.ts': `${text}// note\n`, 'src/b.ts': 'export const x = 2;\n', 'src/c.ts': 'export function helper() {}\n' }
+  );
+  assert.equal(graph.stats.ambiguousCalls, 1);
+});
