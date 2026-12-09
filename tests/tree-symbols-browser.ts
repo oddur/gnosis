@@ -693,6 +693,8 @@ void app.whenReady().then(async () => {
     const USES_FLUSH = `(()=>{const n=window.diffNames('gnosis-symbol-uses');return n.length>0&&n.every(x=>x==='flush')&&document.documentElement.dataset.symbolUses===String(n.length)})()`;
     const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
     const diffArgs = (root: string, text: string, word: string) => [root, text, word].map((a) => JSON.stringify(a)).join(',');
+    /** `flush` hovered where it is now, without ⌘, and its uses tinted. */
+    const usesOf = (root: string) => `(window.diffHover(${diffArgs(root, call, 'flush')},false),${USES_FLUSH})`;
     const hover = (root: string, text: string, word: string, meta = true) =>
       js<string>(`window.diffHover(${diffArgs(root, text, word)},${meta})`);
     const waitStep = (expression: string, describe: string) =>
@@ -733,8 +735,10 @@ void app.whenReady().then(async () => {
       `JSON.stringify(window.diffNames("gnosis-symbol-link-hint"))==='["flush"]'`,
       `({hint:window.diffNames("gnosis-symbol-link-hint"),strong:window.diffNames("gnosis-symbol-link"),at:window.diffAt(${diffArgs(tasksRow, call, 'flush')}).state})`
     );
-    // The name under the pointer tints its uses in the file's rows on screen (lib/symbol-uses.ts): only `flush`.
-    await waitStep(USES_FLUSH, USES_STATE);
+    // The name under the pointer tints its uses in the file's rows on screen (lib/symbol-uses.ts): only `flush`. The tint
+    // is the hover's: content that moves the name from under a still pointer ends both, as it ends the underline. So
+    // each look hovers the name again where it is now, as a reader's pointer on it would be.
+    await waitStep(usesOf(tasksRow), USES_STATE);
     // A name that goes nowhere has none.
     assert.equal(await hover(tasksRow, call, 'Store', false), 'none');
     await wait("!CSS.highlights.has('gnosis-symbol-uses')");
@@ -821,7 +825,7 @@ void app.whenReady().then(async () => {
     const code = '.review-code';
     await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
     // Its uses in the section's code are tinted, as in Changes (diff parity).
-    await waitStep(USES_FLUSH, USES_STATE);
+    await waitStep(usesOf(code), USES_STATE);
     assert.equal(await hover(code, call, 'Store'), 'none', 'An unchanged class is not underlined in the explanation either');
     await wait("!CSS.highlights.has('gnosis-symbol-uses')");
     assert.equal(await hoverReady(code, 'export function start()', 'start'), 'none', 'Nor a name at its own definition');
