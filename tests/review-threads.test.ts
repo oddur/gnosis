@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createGitHubClientPool, githubCacheFor } from './cache-test-pool';
 import { withGitHubPriority } from '../lib/github-scheduler';
 import { createReviewThreadService, REVIEW_THREADS_MAX_STALE_MS } from '../src/review-thread-service';
-import { threadPlacementReason, threadSource, type GitHubReviewThread } from '../lib/review-threads';
+import { fileBlockRows, threadPlacementReason, threadSource, type GitHubReviewThread } from '../lib/review-threads';
 import { memberPrefix, type ReviewMember } from '../lib/workbench';
 import { review, slide } from './fixtures/explainer';
 
@@ -223,6 +223,10 @@ void test('stack paths select the owning PR even when two PRs change the same fi
   assert.equal(threadSource(stack, memberPrefix(second) + 'queue.ts')?.headSha, 'head-2');
   assert.equal(threadSource(stack, 'unknown/queue.ts'), null);
   assert.equal(threadSource({ ...review, prUrl: 'local://repo' }, 'queue.ts'), null);
+  // A file block's placeholder counts the rows it shows: the member's PR row in a stack, the comments bar for a PR.
+  assert.deepEqual(fileBlockRows(stack, memberPrefix(first) + 'queue.ts'), { source: true, discussion: true });
+  assert.deepEqual(fileBlockRows(stack, 'unknown/queue.ts'), { source: false, discussion: false });
+  assert.deepEqual(fileBlockRows({ ...review, prUrl: 'local://repo' }, 'queue.ts'), { source: false, discussion: false });
 });
 
 void test('complete discussion snapshots survive restart, expire, and respect explicit refresh and mutations', async () => {

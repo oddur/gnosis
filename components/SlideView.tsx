@@ -73,7 +73,7 @@ import { useNoiseFilter } from '@/lib/use-semantic-noise';
 import { pathEnabled } from '@/lib/code-intelligence';
 import { pathFileKinds } from '@/lib/file-kinds';
 import { syntaxLanguage } from '@/lib/syntax-scope';
-import { reviewDiffSource } from '@/lib/review-threads';
+import { fileBlockRows, reviewDiffSource } from '@/lib/review-threads';
 import { currentCodeIntelligence } from '@/lib/use-syntax-contents';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
 import type { DiffHunk, DiffSide, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
@@ -588,12 +588,20 @@ function SlideViewContent({
   const fileEstimates = useMemo(
     () =>
       new Map(
-        groupedHunks.map(({ key, filePath, hunks }) => [
-          key,
-          estimateFileBlockHeight(hunks, { status: fileMetadataMap?.get(filePath)?.status, contextLines }),
-        ])
+        groupedHunks.map(({ key, filePath, hunks, run }) => {
+          const rows = review ? fileBlockRows(review, filePath) : undefined;
+          return [
+            key,
+            estimateFileBlockHeight(hunks, {
+              status: fileMetadataMap?.get(filePath)?.status,
+              contextLines,
+              source: rows?.source,
+              discussion: run === 0 && rows?.discussion,
+            }),
+          ];
+        })
       ),
-    [groupedHunks, fileMetadataMap, contextLines]
+    [groupedHunks, fileMetadataMap, contextLines, review]
   );
   // With parts (#564), a section is done when every part of its files it owns is seen.
   const allFilesViewed =
