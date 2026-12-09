@@ -37,6 +37,8 @@ import {
 } from '../lib/preload-settings';
 import type { PredictedUsage } from '../lib/github-budget';
 import { EditorSettings } from './EditorSettings';
+import { TerminalSettings } from './TerminalSettings';
+import { terminalAppPreference, terminalRefreshesChanges, type TerminalAppKind } from '../lib/terminal-apps';
 import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
 import { useState, useEffect, useRef } from 'react';
 import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
@@ -224,6 +226,8 @@ export function SettingsDialog({
   const [menubar, setMenubar] = useState<MenubarSettings>(DEFAULT_MENUBAR_SETTINGS);
   const [codeIntelligence, setCodeIntelligence] = useState<CodeIntelligenceSettingsValue>(DEFAULT_CODE_INTELLIGENCE);
   const [editor, setEditor] = useState<EditorPreference>(DEFAULT_EDITOR);
+  const [terminalApp, setTerminalApp] = useState<TerminalAppKind>();
+  const [terminalRefresh, setTerminalRefresh] = useState(true);
   const [predictNavigation, setPredictNavigation] = useState(true);
   const [preloadAmount, setPreloadAmount] = useState<PreloadAmount>('normal');
   const [prepareQueue, setPrepareQueue] = useState(true);
@@ -307,6 +311,8 @@ export function SettingsDialog({
         setMenubar(menubarSettings(prefs));
         setCodeIntelligence(codeIntelligenceSettings(prefs));
         setEditor(editorPreference(prefs));
+        setTerminalApp(terminalAppPreference(prefs));
+        setTerminalRefresh(terminalRefreshesChanges(prefs));
         const preloads = preloadSettings(prefs);
         setPredictNavigation(preloads.predictNavigation);
         setPreloadAmount(preloads.amount);
@@ -1021,6 +1027,18 @@ export function SettingsDialog({
                   setEditor(next);
                   if (save) saveField({ editor: next });
                   else pendingChanges.current = { ...pendingChanges.current, editor: next };
+                }}
+              />
+              <TerminalSettings
+                app={terminalApp}
+                refresh={terminalRefresh}
+                onApp={(next) => {
+                  setTerminalApp(next);
+                  saveField({ terminalApp: next });
+                }}
+                onRefresh={(next) => {
+                  setTerminalRefresh(next);
+                  saveField({ terminalRefresh: next });
                 }}
               />
               <section className="flex flex-col items-start gap-3" aria-labelledby="preloading-title">

@@ -228,6 +228,15 @@
   --code-ring-strong: #c8d8ff;
   /* The "here" band's deep code-tier blue (lib/diff-here.ts), laid under the text at a share of its strength. */
   --code-here: rgb(47 85 212);
+  /* The worktree terminal (components/TerminalDrawer.tsx), on the page's own surface: ANSI inks dark enough to read on
+     paper, the bright ones a step stronger. xterm.js reads these through components/terminal/terminal-view.ts. */
+  --terminal-background: #fcfcfd; --terminal-foreground: #242a35; --terminal-cursor: #284eaf; --terminal-selection: #345fc140;
+  --terminal-black: #242a35; --terminal-red: #b42336; --terminal-green: #216e39; --terminal-yellow: #855900;
+  --terminal-blue: #284eaf; --terminal-magenta: #6941a5; --terminal-cyan: #0f6e7a; --terminal-white: #626b7b;
+  --terminal-bright-black: #626b7b; --terminal-bright-red: #d1263e; --terminal-bright-green: #2a8a48;
+  --terminal-bright-yellow: #a06c00; --terminal-bright-blue: #345fc1; --terminal-bright-magenta: #7f52c4;
+  --terminal-bright-cyan: #137f8c; --terminal-bright-white: #8a93a3;
+  --terminal-font-size: 13px;
 }
 .dark {
   --background: #171a20; --foreground: #e3e7ef; --card: #1d2129; --card-foreground: #e3e7ef;
@@ -243,4 +252,10 @@
   /* The code surface is dark in both themes, so the "here" band keeps the same blue; named here so Dark never
      inherits it by accident. */
   --code-here: rgb(47 85 212);
+  --terminal-background: #171a20; --terminal-foreground: #e3e7ef; --terminal-cursor: #9bb8ff; --terminal-selection: #9bb8ff40;
+  --terminal-black: #343b48; --terminal-red: #ff9ba5; --terminal-green: #85cf99; --terminal-yellow: #e9c46a;
+  --terminal-blue: #9bb8ff; --terminal-magenta: #c7adf5; --terminal-cyan: #7fd3dc; --terminal-white: #c9d0dc;
+  --terminal-bright-black: #a2adbf; --terminal-bright-red: #ffb8bf; --terminal-bright-green: #a6dfb5;
+  --terminal-bright-yellow: #f2d891; --terminal-bright-blue: #c5d7ff; --terminal-bright-magenta: #ddcef9;
+  --terminal-bright-cyan: #a9e5eb; --terminal-bright-white: #f9f7fe;
 }

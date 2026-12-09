@@ -275,6 +275,12 @@ import { createResearchRunner } from './research-runner';
 import { RESEARCH_MCP_FLAG } from './research-mcp-start';
 import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
+import { createTerminalService } from './terminal-service';
+import { runTerminalSmoke } from './terminal-smoke';
+import { quitStopsQuestion, removedWorktreeNotice, removedWorktrees } from '../lib/terminal-sessions';
+import { listedWorktree } from '../lib/local-work';
+import { terminalEnvironment, terminalShell } from '../lib/terminal-env';
+import { TERMINAL_APP_KINDS, TERMINAL_APP_NAMES, terminalAppCandidates, terminalAppLaunch, terminalAppPreference, type OpenTerminalAppResult, type TerminalApp, type TerminalAppKind } from '../lib/terminal-apps';
 import { createCascadePreviews } from './conflict-cascade';
 import { mergeConflictState } from '../lib/merge-conflicts';
 import type { AttentionItem } from '../lib/attention';
@@ -591,16 +597,15 @@ function createWindow() {
   // On macOS, closing the window leaves the app running so reviews complete in the background.
   if (process.platform !== 'darwin') {
     mainWindow.on('close', (event) => {
-      if (quitConfirmed || activeGenerations.size === 0) return;
+      const question = quitQuestion();
+      if (quitConfirmed || !question) return;
       event.preventDefault();
-      const count = activeGenerations.size;
       const response = dialog.showMessageBoxSync(mainWindow, {
         type: 'question',
         buttons: ['Cancel', 'Quit Anyway'],
         defaultId: 0,
         cancelId: 0,
-        message: `Quit while ${count === 1 ? 'a review is' : `${count} reviews are`} generating?`,
-        detail: `${count === 1 ? 'It' : 'They'} will be cancelled if you quit now.`,
+        ...question,
       });
       if (response === 1) {
         quitConfirmed = true;
@@ -1068,6 +1073,15 @@ const rawFileFilters = createFileFilterState(appData);
 void app.whenReady().then(async () => {
   // The instance that lost the lock is already exiting.
   if (!singleInstance.primary) return;
+  // The packaged app's terminal check (src/terminal-smoke.ts): no window, no saved data.
+  const terminalSmoke = process.env.GNOSIS_TERMINAL_SMOKE;
+  if (terminalSmoke) {
+    app.exit(await runTerminalSmoke(path.join(__dirname, 'terminal-host.js'), terminalSmoke).catch((error: unknown) => {
+      console.error('[terminal] Smoke check failed:', error);
+      return 1;
+    }));
+    return;
+  }
   mark('when-ready');
   setupLogging();
   harnessEnvironments = createHarnessEnvironmentStore(path.join(app.getPath('userData'), 'harness-environment.enc'), {
@@ -1212,18 +1226,24 @@ function maintainStorage(): Promise<void> {
 let cacheFlushed = false;
 const rendererFlush = createRendererFlush();
 ipcMain.on('review-state-flushed', (_event, id: unknown) => rendererFlush.acknowledge(id));
-/** Asks before quitting while reviews generate. Returns false if the user wants to keep them. */
+/**
+ * What quitting now would stop, as the question to ask first: reviews generating, and shells running in worktree
+ * terminals (docs/terminal.md). Nothing to ask when neither runs.
+ */
+function quitQuestion(): { message: string; detail: string } | undefined {
+  return quitStopsQuestion(activeGenerations.size, terminals.sessions.running());
+}
+/** Asks before quitting while reviews generate or terminals run. Returns false if the user wants to keep them. */
 function confirmQuitDuringGenerations(): boolean {
-  if (quitConfirmed || activeGenerations.size === 0) return true;
-  const count = activeGenerations.size;
+  const question = quitQuestion();
+  if (quitConfirmed || !question) return true;
   const win = appWindows()[0];
   const response = dialog.showMessageBoxSync(win, {
     type: 'question',
     buttons: ['Cancel', 'Quit Anyway'],
     defaultId: 0,
     cancelId: 0,
-    message: `Quit while ${count === 1 ? 'a review is' : `${count} reviews are`} generating?`,
-    detail: `${count === 1 ? 'It' : 'They'} will be cancelled if you quit now.`,
+    ...question,
   });
   if (response !== 1) return false;
   quitConfirmed = true;
@@ -1305,6 +1325,8 @@ function stopBackgroundWork() {
       },
     },
     { name: 'local work', stop: () => localWork.dispose() },
+    // The PTYs are child processes too, below; this closes the sessions and their host.
+    { name: 'terminals', stop: () => terminals.dispose() },
     { name: 'conflict preparation', stop: () => { conflictPrecompute.dispose(); return cascadePreviews.dispose(); } },
     { name: 'research runs', stop: () => research.dispose() },
     { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
@@ -2732,6 +2754,7 @@ const localWork = createLocalWorkService({
   clones: () => localClones.status().map(({ repo, path, remote }) => ({ repo, path, remote })),
   onChange: (snapshot) => {
     for (const win of appWindows()) if (!win.isDestroyed()) win.webContents.send('local-work-changed', snapshot);
+    closeRemovedWorktreeTerminals(snapshot);
   },
 });
 const localWorkReasons = new Set(['open', 'focus', 'poll', 'manual', 'clones']);
@@ -2754,13 +2777,94 @@ const localChanges = createLocalWorkChanges({
   },
 });
 function knownWorktree(repo: unknown, folder: unknown) {
-  if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
-  const listed = localWork.snapshot().repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
-    ?.worktrees.find((entry) => path.resolve(entry.path) === path.resolve(folder) && entry.prunable === undefined);
-  if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
   // The canonical form read() and worktreeUrl use too (listed paths are resolved already).
-  return path.resolve(listed.path);
+  return listedWorktree(localWork.snapshot(), repo, folder, (value) => path.resolve(value));
 }
+
+// ── Worktree terminals (docs/terminal.md) ──
+// The renderer asks for "a terminal for (repo, worktree)" and nothing else: the folder must be a worktree Local work
+// lists, and main picks the shell and the environment. The PTYs run in a utility process (src/terminal-host.ts).
+const terminals = createTerminalService({
+  script: path.join(__dirname, 'terminal-host.js'),
+  registry: childProcesses,
+  worktree: knownWorktree,
+  shell: () => terminalShell(process.env, { accountShell: accountShell() }),
+  env: () => terminalEnvironment(process.env, { version: app.getVersion() }),
+  refuse: refuseWhileQuitting,
+});
+terminals.register(ipcMain);
+function accountShell() {
+  try {
+    return os.userInfo().shell;
+  } catch {
+    return null;
+  }
+}
+/**
+ * A worktree with terminals is gone from Local work (removed, or prunable; a repository whose listing failed counts
+ * for nothing): its terminals close, and a notification says so. Gnosis does not remove worktrees itself, so this is
+ * the moment the removal shows, and there is nothing left to keep them for: no shell outlives its worktree unseen.
+ */
+function closeRemovedWorktreeTerminals(snapshot: import('../lib/local-work').LocalWorkSnapshot) {
+  const same = (a: string, b: string) => path.resolve(a) === path.resolve(b);
+  for (const folder of removedWorktrees(snapshot, terminals.sessions.places(), same)) {
+    const running = terminals.sessions.runningIn(folder);
+    terminals.sessions.closeFolder(folder);
+    if (running && Notification.isSupported())
+      new Notification({ title: 'Gnosis', body: removedWorktreeNotice(folder, running) }).show();
+  }
+}
+
+// Open terminal: the reader's own terminal app in a worktree, as Open in editor opens their editor. Main finds the
+// installed apps and reads the saved choice; the renderer names a kind from the list at most, when it picks one.
+function installedTerminalApps(): (TerminalApp & { path: string })[] {
+  const exists = (file: string) => {
+    try {
+      // lstat: Windows Terminal's wt.exe is an app execution alias, which stat cannot follow.
+      fs.lstatSync(file);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return terminalAppCandidates(process.platform, { home: os.homedir(), localAppData: process.env.LOCALAPPDATA })
+    .map(({ kind, paths }) => ({ kind, name: TERMINAL_APP_NAMES[kind], path: paths.find(exists) }))
+    .filter((entry): entry is TerminalApp & { path: string } => !!entry.path);
+}
+const terminalAppChoices = (apps: readonly TerminalApp[]): OpenTerminalAppResult => ({
+  status: 'choose',
+  apps: apps.map(({ kind, name }) => ({ kind, name })),
+});
+ipcMain.handle('terminal-apps', () => ({
+  apps: installedTerminalApps().map(({ kind, name }) => ({ kind, name })),
+  preferred: terminalAppPreference(loadPreferences()),
+}));
+ipcMain.handle('open-terminal-app', async (_event, repo: unknown, folder: unknown, choose: unknown): Promise<OpenTerminalAppResult> => {
+  let cwd: string;
+  try {
+    cwd = knownWorktree(repo, folder);
+  } catch (error) {
+    return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+  const apps = installedTerminalApps();
+  if (choose !== undefined && choose !== null) {
+    if (!TERMINAL_APP_KINDS.includes(choose as TerminalAppKind) || !apps.some((entry) => entry.kind === choose)) return terminalAppChoices(apps);
+    savePreferences({ ...loadPreferences(), terminalApp: choose as TerminalAppKind });
+    broadcastToAllWindows('preferences-changed', loadPreferences());
+  }
+  const preferred = terminalAppPreference(loadPreferences());
+  const chosen = apps.find((entry) => entry.kind === preferred);
+  if (!chosen) return terminalAppChoices(apps);
+  const launch = terminalAppLaunch(chosen.kind, chosen.path, cwd, process.platform);
+  try {
+    // An argument list, never a shell string: the folder is one argument, whatever it contains.
+    await launchCommand(launch.file, launch.args, undefined, launch.cwd);
+    return { status: 'opened', app: chosen.name };
+  } catch (error) {
+    return { status: 'failed', message: `Could not open ${chosen.name}: ${error instanceof Error ? error.message : String(error)}` };
+  }
+});
+
 const withKinds = <T extends import('../lib/pr-changes').PrChanges>(snapshot: T): T => ({
   ...snapshot,
   fileKinds: Object.fromEntries(snapshot.files.map((file) => [file.path, pathFileKinds(file.path)])),
@@ -6910,6 +7014,9 @@ ipcMain.handle('clear-github-cache', async () => {
   if (activeGenerations.size || activeForegroundChats || workbench.isGenerating() ||
     activities.list().some(task => task.kind !== 'github' && task.status === 'running'))
     throw new Error('Wait for active AI tasks to finish, then clear the cache again.');
+  // Restarting stops every worktree terminal's shell: as with AI tasks, the reader ends them first.
+  if (terminals.sessions.running())
+    throw new Error('Close the terminals in your worktrees, then clear the cache again. Restarting would stop their shells.');
   requestGitHubCacheClear(app.getPath('userData'));
   // `app.exit` skips before-quit: work is saved and background work stopped here. Kept open, the cache clears next launch.
   if (!(await quitGate.prepare())) throw new Error('Gnosis stayed open. The cache clears the next time it starts.');

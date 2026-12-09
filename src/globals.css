@@ -5756,6 +5756,33 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-workspace-tab { display:inline-flex;align-items:center;gap:6px; }
 .local-workspace .pr-changes-tab[hidden] { display:none; }
 .local-workspace-notices { flex-shrink:0;display:flex;flex-direction:column; }
+/* The worktree terminal (docs/terminal.md): a drawer under the tabs. Expanded, it takes the tabs' place. */
+.local-workspace-actions { display:flex;align-items:center;gap:4px;flex-wrap:wrap; }
+.local-workspace[data-terminal-expanded] > .pr-changes-tab,
+.local-workspace[data-terminal-expanded] > .local-workspace-notices,
+.local-workspace[data-terminal-expanded] > .changes-empty { display:none; }
+.terminal-drawer { position:relative;flex-shrink:0;display:flex;flex-direction:column;min-height:120px;border-top:1px solid var(--border);background:var(--terminal-background);color:var(--terminal-foreground); }
+.terminal-drawer[data-expanded] { flex:1;min-height:0; }
+.terminal-drawer-handle { position:absolute;top:-4px;left:0;right:0;height:8px;cursor:ns-resize;z-index:1;touch-action:none; }
+.terminal-drawer-handle:hover,.terminal-drawer-handle:focus-visible { background:linear-gradient(to bottom,transparent 3px,var(--ring) 3px,var(--ring) 5px,transparent 5px);outline:none; }
+.terminal-drawer-bar { display:flex;align-items:center;gap:4px;padding:4px 8px 4px var(--pr-frame-inset);border-bottom:1px solid var(--border);background:var(--background);color:var(--foreground);flex-shrink:0; }
+.terminal-drawer-tabs { display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto; }
+.terminal-drawer-tab { display:flex;align-items:center;border-radius:var(--radius);color:var(--muted-foreground); }
+.terminal-drawer-tab[data-active] { background:var(--secondary);color:var(--foreground); }
+.terminal-drawer-tab > button { display:inline-flex;align-items:center;height:28px;padding:0 8px;border-radius:var(--radius);font-size:var(--type-control);white-space:nowrap; }
+.terminal-drawer-tab > button:hover { color:var(--foreground); }
+.terminal-drawer-tab > button:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
+.terminal-drawer-tab > .terminal-drawer-tab-close { width:24px;padding:0;justify-content:center; }
+.terminal-drawer-exited { color:var(--muted-foreground); }
+.terminal-drawer-spacer { flex:1; }
+.terminal-drawer-panel { position:relative;flex:1;min-height:0;display:flex; }
+.terminal-drawer-screen { flex:1;min-width:0;min-height:0;padding:6px 0 0 var(--pr-frame-inset); }
+.terminal-drawer-screen .xterm { height:100%; }
+.terminal-drawer-screen .xterm-viewport { background-color:var(--terminal-background) !important; }
+.terminal-drawer-message { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px var(--pr-frame-inset);font-size:var(--type-control);color:var(--muted-foreground); }
+.terminal-drawer-message strong { color:var(--foreground); }
+.terminal-drawer-note { margin:0;padding:4px 8px 4px var(--pr-frame-inset);font-size:var(--type-caption);color:var(--destructive);background:var(--background);border-bottom:1px solid var(--border);flex-shrink:0; }
+.open-terminal-app-choices { display:flex;flex-wrap:wrap;gap:8px; }
 .local-on-disk button { display:inline-flex;align-items:center;gap:4px; }
 .local-base-trigger { gap:6px;min-width:0;max-width:280px; }
 .local-base-prefix { color:var(--muted-foreground);font-weight:400; }

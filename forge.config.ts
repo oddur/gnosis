@@ -11,13 +11,17 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 import path from 'path';
 import fs from 'fs';
 import { publishAsPrerelease } from './lib/release-guard';
+import { copyNodePty, finishNodePty } from './lib/node-pty-packaging';
 
 // The Release workflow writes the tag's version into package.json before it publishes (docs/releasing.md).
 const version = (JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version: string }).version;
 
 const config: ForgeConfig = {
   packagerConfig: {
-    asar: true,
+    // node-pty (the worktree terminal, docs/terminal.md) is native: its .node files and macOS's spawn-helper cannot
+    // load from inside app.asar, so the module is unpacked beside it. osxSign signs every Mach-O file in the bundle,
+    // these included, with the hardened runtime, before notarization.
+    asar: { unpack: '**/node_modules/node-pty/**' },
     executableName: 'gnosis',
     // Pinned to the value Forge used by default. macOS keys notification permission, Focus settings and saved
     // credentials by bundle id: changing it would reset them for every user.
@@ -47,7 +51,20 @@ const config: ForgeConfig = {
         }
       : {}),
   },
-  rebuildConfig: {},
+  // Only node-pty is native, and only Linux compiles it, for this Electron (lib/node-pty-packaging.ts): macOS and
+  // Windows use its N-API prebuilds, so `npm start` there needs no compiler.
+  rebuildConfig: { onlyModules: process.platform === 'linux' ? ['node-pty'] : [] },
+  hooks: {
+    // The Vite plugin ships only .vite/: node-pty is copied in, before Forge's rebuild step runs.
+    packageAfterCopy: (_config, buildPath, _electronVersion, platform, arch) => {
+      copyNodePty(__dirname, buildPath, platform, arch);
+      return Promise.resolve();
+    },
+    packageAfterPrune: (_config, buildPath, _electronVersion, platform, arch) => {
+      finishNodePty(buildPath, platform, arch);
+      return Promise.resolve();
+    },
+  },
   makers: [
     new MakerSquirrel({
       authors: 'Oddur Magnusson',
@@ -80,6 +97,8 @@ const config: ForgeConfig = {
         { entry: 'src/chat-context-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         // The schema diff's Postgres reader (libpg-query), off the main thread (src/schema-diff-service.ts).
         { entry: 'src/pg-schema-worker.ts', config: 'vite.main.config.ts', target: 'main' },
+        // The worktree terminal's PTY host, a utility process that loads node-pty (src/terminal-host.ts).
+        { entry: 'src/terminal-host.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         // The menu bar panel's own small preload (#308), none of the main window's API.
         { entry: 'src/menubar-preload.ts', config: 'vite.preload.config.ts', target: 'preload' },

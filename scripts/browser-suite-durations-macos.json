@@ -121,5 +121,6 @@
   "workflow-graph": 96,
   "workspace-tabs": 65,
   "workspace-tabs-hardening": 44,
-  "schema-diff": 30
+  "schema-diff": 30,
+  "terminal": 30
 }
