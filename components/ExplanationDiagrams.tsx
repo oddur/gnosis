@@ -10,10 +10,13 @@ import { renderDiagramMermaid } from '../lib/mermaid';
 import { looksLikeIdentifier, markBandNotes } from '../lib/diagram-theme';
 import { columnBucket, preferredDirection, svgNaturalSize, topToBottomSource } from '../lib/diagram-direction';
 import { settledObserver } from '../lib/resize-activity';
-import { outlineFlowchart, outlineSequence } from '../lib/mermaid-diagram';
+import { mermaidNodeId, outlineFlowchart, outlineSequence, type MermaidKind } from '../lib/mermaid-diagram';
+import { outlineState } from '../lib/state-diagram';
+import { outlineClass } from '../lib/class-diagram';
 import {
   diagramTextAlternative,
   drawableIntents,
+  mermaidKindOf,
   orderDiagrams,
   type DiagramIntent,
   type DiagramKind,
@@ -33,9 +36,19 @@ import type { DiagramPlan } from '../lib/types';
 /** The smallest scale a diagram is shown at inline; labels stay at least 85% of their 14px. */
 const READABLE_SCALE = 0.85;
 
-const KIND_LABEL: Record<DiagramKind, string> = { architecture: 'Architecture', sequence: 'Sequence', illustration: 'Illustration' };
+const KIND_LABEL: Record<DiagramKind, string> = {
+  architecture: 'Architecture',
+  class: 'Types',
+  decision: 'Decision',
+  state: 'States',
+  sequence: 'Sequence',
+  illustration: 'Illustration',
+};
 const DRAWING_LABEL: Record<DiagramKind, string> = {
   architecture: 'Drawing architecture diagram…',
+  decision: 'Drawing decision diagram…',
+  state: 'Drawing state diagram…',
+  class: 'Drawing type diagram…',
   sequence: 'Drawing sequence diagram…',
   illustration: 'Drawing illustration…',
 };
@@ -387,9 +400,17 @@ function rememberHeight(source: string, height: number) {
   }
 }
 /** The reserve before a drawing renders: its last height, else a rough estimate from its outline. */
-function reservedHeight(source: string, kind: 'sequence' | 'architecture'): number {
+function reservedHeight(source: string, kind: MermaidKind): number {
   const known = storedHeights().get(heightKey(source));
   if (known) return known;
+  if (kind === 'state') {
+    const outline = outlineState(source);
+    return Math.min(900, 90 + 70 * Math.ceil(outline.states.length / (outline.direction === 'LR' ? 3 : 2)));
+  }
+  if (kind === 'class') {
+    const outline = outlineClass(source);
+    return Math.min(900, 120 + 60 * Math.ceil(outline.types.length / 3) + 18 * Math.max(0, ...outline.types.map((type) => type.members.length)));
+  }
   if (kind === 'sequence') {
     const outline = outlineSequence(source);
     return Math.min(1200, 110 + 46 * outline.messages.length + 24 * outline.blocks.length + 30 * outline.notes.length);
@@ -414,20 +435,20 @@ function remember<T>(map: Map<string, T>, key: string, value: T): T {
   while (map.size > CACHE_LIMIT) map.delete(map.keys().next().value as string);
   return value;
 }
-type MermaidRender = (source: string, dark: boolean, kind: 'sequence' | 'architecture') => Promise<string>;
+type MermaidRender = (source: string, dark: boolean, kind: MermaidKind) => Promise<string>;
 const appMermaid: MermaidRender = (source, dark, kind) => renderDiagramMermaid(source, dark, kind);
-function renderTopToBottom(source: string, dark: boolean, render: MermaidRender = appMermaid): Promise<string | undefined> {
+function renderTopToBottom(source: string, dark: boolean, kind: MermaidKind, render: MermaidRender = appMermaid): Promise<string | undefined> {
   const turned = topToBottomSource(source);
   if (!turned) return Promise.resolve(undefined);
   // An exported reader draws from its snapshot (lib/diagram-sources.ts), never from this page's renders.
-  if (render !== appMermaid) return render(turned, dark, 'architecture').catch(() => undefined);
+  if (render !== appMermaid) return render(turned, dark, kind).catch(() => undefined);
   const key = `${dark ? 'dark' : 'light'}\u0000${source}`;
   return (
     topToBottomRenders.get(key) ??
     remember(
       topToBottomRenders,
       key,
-      appMermaid(turned, dark, 'architecture').catch(() => undefined)
+      appMermaid(turned, dark, kind).catch(() => undefined)
     )
   );
 }
@@ -451,11 +472,8 @@ function useColumnBucket(ref: RefObject<HTMLElement | null>, enabled: boolean) {
 
 type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
 
-/** A node id from Mermaid's markup: `data-id` is the id, or "flowchart-<id>-<n>" in some layouts. */
-const nodeIdOf = (element: Element) => {
-  const raw = element.getAttribute('data-id') ?? element.id;
-  return /^(?:.*-)?flowchart-(.+)-\d+$/.exec(raw)?.[1] ?? raw;
-};
+/** A node id from Mermaid's markup (lib/mermaid-diagram.ts mermaidNodeId). */
+const nodeIdOf = (element: Element, kind: MermaidKind) => mermaidNodeId(element.getAttribute('data-id') ?? element.id, kind);
 
 function MermaidArt({
   diagram,
@@ -472,7 +490,9 @@ function MermaidArt({
   const render = useContext(DiagramSourceContext).mermaid ?? appMermaid;
   const host = useRef<HTMLDivElement>(null);
   const art = useRef<HTMLDivElement>(null);
-  const kind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
+  const kind = mermaidKindOf(diagram.kind);
+  // Flowcharts, state and class diagrams are turned top to bottom when too wide for the column; sequences never are.
+  const turnable = kind !== 'sequence';
   const source = diagram.mermaid ?? '';
   const [result, setResult] = useState<{ key: string; svg?: string; failed?: boolean }>();
   const key = `${dark ? 'dark' : 'light'}\u0000${source}`;
@@ -502,14 +522,14 @@ function MermaidArt({
   useEffect(() => () => trackRendering(trackId, false), [trackId]);
   // Inline, an architecture diagram too wide for its column is drawn top to bottom when that reads better. Until the
   // choice for this theme and width is ready, the drawing shown before stays, so nothing below it moves.
-  const column = useColumnBucket(art, kind === 'architecture');
+  const column = useColumnBucket(art, turnable);
   const [inline, setInline] = useState<InlineChoice & { key: string }>();
   const inlineKey = `${key}\u0000${column}`;
   const inlineCurrent = inline?.key === inlineKey ? inline : undefined;
   const directionTrackId = `${trackId}-direction`;
   const originalSvg = current?.svg;
   useLayoutEffect(() => {
-    if (kind !== 'architecture' || !originalSvg) return;
+    if (!turnable || !originalSvg) return;
     const choose = (choice: InlineChoice) => {
       remember(inlineChoices, inlineKey, choice);
       setInline((shown) => (shown?.key === inlineKey && shown.svg === choice.svg ? shown : { key: inlineKey, ...choice }));
@@ -526,7 +546,7 @@ function MermaidArt({
     }
     let cancelled = false;
     trackRendering(directionTrackId, true);
-    void renderTopToBottom(source, dark, render).then((turned) => {
+    void renderTopToBottom(source, dark, kind, render).then((turned) => {
       if (cancelled) return;
       const turnedSize = turned ? svgNaturalSize(turned) : undefined;
       choose(
@@ -540,11 +560,11 @@ function MermaidArt({
       cancelled = true;
       trackRendering(directionTrackId, false);
     };
-  }, [kind, inlineKey, originalSvg, column, source, dark, directionTrackId, render]);
+  }, [kind, turnable, inlineKey, originalSvg, column, source, dark, directionTrackId, render]);
   useEffect(() => () => trackRendering(directionTrackId, false), [directionTrackId]);
   // Sequences show the drawing as rendered; an architecture diagram shows its inline choice, once there is one.
-  const inlineSvg = kind === 'architecture' ? (current?.failed ? undefined : inline?.svg) : display?.svg;
-  const settled = kind === 'architecture' ? !!inlineCurrent : !!current?.svg;
+  const inlineSvg = turnable ? (current?.failed ? undefined : inline?.svg) : display?.svg;
+  const settled = turnable ? !!inlineCurrent : !!current?.svg;
   // Linked nodes and participants become keyboard-reachable buttons; hovering a node lights its edges.
   useEffect(() => {
     const svg = host.current?.querySelector('svg');
@@ -565,11 +585,18 @@ function MermaidArt({
     svg.setAttribute('aria-label', diagram.title);
     svg.removeAttribute('aria-roledescription');
     const cleanups: (() => void)[] = [];
-    const outline = kind === 'architecture' ? outlineFlowchart(source) : outlineSequence(source);
-    const edges = outline.kind === 'architecture' ? outline.edges : [];
-    const names = new Map(
-      (outline.kind === 'architecture' ? outline.nodes : outline.participants).map((n) => [n.id, n.label.replace(/\n/g, ', ')])
-    );
+    const outline = kind === 'architecture' ? outlineFlowchart(source) : kind === 'sequence' ? outlineSequence(source) : undefined;
+    const edges = outline?.kind === 'architecture' ? outline.edges : [];
+    // Each linkable thing's name, for its button label: nodes, participants, states or types.
+    const named =
+      kind === 'state'
+        ? outlineState(source).states
+        : kind === 'class'
+          ? outlineClass(source).types.map((type) => ({ id: type.id, label: type.id }))
+          : outline?.kind === 'architecture'
+            ? outline.nodes
+            : (outline?.participants ?? []);
+    const names = new Map(named.map((n) => [n.id, n.label.replace(/\n/g, ', ')]));
     // Mermaid draws edges in the order they are defined, with ids "L_<from>_<to>_<n>". Ids may hold "_", so an edge
     // is matched by its place in that order, and its id only confirms the match.
     const edgeElements = [...svg.querySelectorAll<SVGElement>('path[data-edge]')];
@@ -584,8 +611,8 @@ function MermaidArt({
     });
     const edgeEnds = (element: Element) => ends.get(element);
     const targets =
-      kind === 'architecture'
-        ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element) }))
+      kind !== 'sequence'
+        ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element, kind) }))
         : [...svg.querySelectorAll<SVGElement>('rect.actor[name], g[name]')].map((element) => ({
             element: (element.tagName.toLowerCase() === 'rect' ? element.parentElement : element) as unknown as SVGElement,
             node: element.getAttribute('name') ?? '',

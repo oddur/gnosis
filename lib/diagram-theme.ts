@@ -1,4 +1,6 @@
-import { CANONICAL_BAND, outlineFlowchart, type MermaidKind } from './mermaid-diagram';
+import { CANONICAL_BAND, outlineFlowchart, type DiagramRole, type MermaidKind } from './mermaid-diagram';
+import { outlineState } from './state-diagram';
+import { outlineClass } from './class-diagram';
 
 /**
  * The fixed visual language of explanation diagrams (docs/diagrams.md), from the app's tokens (src/tokens.css). The
@@ -149,6 +151,19 @@ export function mermaidThemeVariables(tokens: DiagramTokens, dark: boolean): Rec
     activationBkgColor: tokens.accent,
     activationBorderColor: tokens.ring,
     sequenceNumberColor: tokens.card,
+    // State and class diagrams: states and class boxes on the card, transitions in the edge colour, start and end
+    // markers in ink.
+    stateBkg: tokens.card,
+    stateLabelColor: tokens.foreground,
+    stateBorder: tokens.input,
+    transitionColor: tokens.mutedForeground,
+    transitionLabelColor: tokens.foreground,
+    labelBackgroundColor: tokens.card,
+    specialStateColor: tokens.foreground,
+    innerEndBackground: tokens.card,
+    compositeBackground: tokens.card,
+    altBackground: tokens.secondary,
+    classText: tokens.foreground,
   };
 }
 
@@ -217,10 +232,10 @@ export const ELK_OPTIONS = {
 
 /**
  * Renders with ELK for an architecture diagram when it loads, and falls back to dagre when ELK can't load or its
- * layout fails. Sequences never use ELK. `render` draws with the given layout.
+ * layout fails. Sequence, state and class diagrams use dagre. `render` draws with the given layout.
  */
 export async function withLayoutFallback(
-  kind: 'sequence' | 'architecture',
+  kind: MermaidKind,
   loadElk: () => Promise<boolean>,
   render: (layout: DiagramLayout) => Promise<string>
 ): Promise<string> {
@@ -299,6 +314,8 @@ const escapeLabel = (text: string) =>
  * added nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
  */
 export function prepareMermaid(source: string, kind: MermaidKind, tokens: DiagramTokens, dark: boolean): string {
+  if (kind === 'state') return prepareState(source, tokens);
+  if (kind === 'class') return prepareClass(source, tokens);
   if (kind === 'sequence') {
     const band = bandColor(tokens, dark);
     return source
@@ -329,6 +346,45 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
         prepared.replace(new RegExp(`(^|[^\\w])${node.id}(?![\\w\\[({>])`, 'm'), `$1${node.id}${open}${label}${close}`);
   }
   return `${prepared}\n${roleClassDefs(tokens)}`;
+}
+
+/** The words a marked state or type shows, so colour is never the only signal (the flowchart's "new" chip). */
+const ROLE_WORD: Partial<Record<DiagramRole, string>> = { added: 'new', changed: 'changed', removed: 'removed' };
+
+/**
+ * A state diagram as the renderer draws it (lib/state-diagram.ts): each marked state as a `class X role` line (Mermaid
+ * applies those, not a `state X:::role` statement), its name with the role's word ("Refunded (new)"), and our
+ * classDefs. Transitions keep their [new], [changed] or [removed] tag as text.
+ */
+function prepareState(source: string, tokens: DiagramTokens): string {
+  const outline = outlineState(source);
+  const lines = source.split('\n').map((line) => line.replace(/:::([\w-]+)/g, ''));
+  for (const node of outline.states) {
+    if (!node.role) continue;
+    lines.push(`  class ${node.id} ${node.role}`);
+    const word = ROLE_WORD[node.role];
+    if (!word) continue;
+    // A second `state "…" as Id` for an aliased state draws a titled box: its own alias line is rewritten instead.
+    const named = `state "${node.label.replace(/["#;]/g, '')} (${word})" as ${node.id}`;
+    const alias = new RegExp(String.raw`^(\s*)state\s+"[^"]*"\s+as\s+${node.id}\s*$`);
+    const at = lines.findIndex((line) => alias.test(line));
+    if (at >= 0) lines[at] = lines[at].replace(alias, `$1${named}`);
+    else lines.push(`  ${named}`);
+  }
+  return `${lines.join('\n')}\n${roleClassDefs(tokens)}`;
+}
+
+/**
+ * A class diagram as the renderer draws it (lib/class-diagram.ts): an added or removed type without an annotation gets
+ * <<new>> or <<removed>> above its name, and our classDefs style the roles. Members keep their [new], [changed] or
+ * [removed] tag as text.
+ */
+function prepareClass(source: string, tokens: DiagramTokens): string {
+  const outline = outlineClass(source);
+  const lines = [source];
+  for (const node of outline.types)
+    if ((node.role === 'added' || node.role === 'removed') && !node.annotation) lines.push(`  <<${ROLE_WORD[node.role]}>> ${node.id}`);
+  return `${lines.join('\n')}\n${roleClassDefs(tokens)}`;
 }
 
 /** The source with the first labelled definition of `id` given a new label, in place, so it stays in its subgraph. */

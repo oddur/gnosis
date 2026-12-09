@@ -6,7 +6,8 @@ import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique, type DiagramCritique, type
 import { parseModelJson } from './json-repair';
 import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
-import { mermaidWithinLimits, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+import { mermaidWithinLimits, outlineFlowchart, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+import { contextNewSideLines, decisionFallbackIssues, decisionLinkIssues, decisionWithinLimits, readDecision } from './decision-diagram';
 import type { IndexedHunk } from './diff-parse';
 import { buildTopicContext } from './context-builder';
 import { extractDiagramIntents } from './diagram-intents';
@@ -16,6 +17,7 @@ import {
   diagramFormat,
   diagramTextAlternative,
   draftDiagram,
+  mermaidKindOf,
   type DiagramEvidence,
   type DiagramIntent,
   type ExplanationDiagram,
@@ -23,6 +25,12 @@ import {
 import { SEQUENCE_DIAGRAM_PROMPT } from './diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from './diagram-prompts/architecture';
 import { ILLUSTRATION_DIAGRAM_PROMPT } from './diagram-prompts/illustration';
+import { DECISION_DIAGRAM_PROMPT } from './diagram-prompts/decision';
+import { STATE_DIAGRAM_PROMPT } from './diagram-prompts/state';
+import { CLASS_DIAGRAM_PROMPT } from './diagram-prompts/class';
+import { readContextSource, type ContextSource, type DefinitionsIn } from './diagram-context-source';
+import { outlineState, stateLinkIssues, stateWithinLimits } from './state-diagram';
+import { classLinkIssues, classWithinLimits, outlineClass } from './class-diagram';
 
 /**
  * The diagram pipeline (docs/diagrams.md): one dedicated model call per intent, the free checks (Mermaid's parser and
@@ -46,6 +54,16 @@ export interface DiagramPlace {
    */
   inScope?: (evidence: DiagramEvidence) => boolean;
   linkable?: (evidence: DiagramEvidence) => boolean;
+  /**
+   * The definition a new-side line sits in, as a key (the explanation's outlines), for the decision diagram's order
+   * check (lib/decision-diagram.ts). Unset or undefined: the file is the scope.
+   */
+  definitionOf?: (evidence: DiagramEvidence) => string | undefined;
+  /**
+   * A file's new-side definitions from the explanation's outlines (tree-sitter), for the state and class checks: the
+   * functions that set a state, and where a type is defined. Unset or undefined: those checks read the code's lines.
+   */
+  definitionsIn?: DefinitionsIn;
 }
 
 export interface MermaidRender {
@@ -165,6 +183,9 @@ export function capDiagramContext(context: string, budget = DIAGRAM_CONTEXT_BUDG
 
 function promptFor(intent: DiagramIntent): string {
   if (diagramFormat(intent) === 'svg') return ILLUSTRATION_DIAGRAM_PROMPT;
+  if (intent.kind === 'decision') return DECISION_DIAGRAM_PROMPT;
+  if (intent.kind === 'state') return STATE_DIAGRAM_PROMPT;
+  if (intent.kind === 'class') return CLASS_DIAGRAM_PROMPT;
   return intent.kind === 'sequence' ? SEQUENCE_DIAGRAM_PROMPT : ARCHITECTURE_DIAGRAM_PROMPT;
 }
 
@@ -217,7 +238,7 @@ const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string):
 
 /** Draw one diagram: generate, free checks with one fix, review with at most one repair, then at most one fallback. */
 export async function drawDiagram(
-  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable'>,
+  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf' | 'definitionsIn'>,
   intent: DiagramIntent,
   deps: DiagramPipelineDeps
 ): Promise<DiagramOutcome> {
@@ -285,7 +306,7 @@ const ORDER_FINDING =
 
 /** The repair call's content: every finding, and the order findings again, verbatim, as restructuring instructions. */
 export function repairRequest(base: string, diagram: ExplanationDiagram, findings: DiagramFinding[], kind: DiagramIntent['kind']): string {
-  const order = kind === 'sequence' ? findings.filter((finding) => finding.severity === 'wrong' && ORDER_FINDING.test(finding.text)) : [];
+  const order = kind === 'sequence' || kind === 'decision' ? findings.filter((finding) => finding.severity === 'wrong' && ORDER_FINDING.test(finding.text)) : [];
   return `${base}\n\n${previousBlock(diagram)}\n\nA reviewer looked at the rendered diagram. Repair all of these findings and keep what works:\n${findings
     .map((finding) => `- [${finding.severity}] ${finding.text}`)
     .join('\n')}${
@@ -300,9 +321,14 @@ export function repairRequest(base: string, diagram: ExplanationDiagram, finding
 /** The overview's architecture diagram: its fallback is a high-level map. */
 export const isOverviewMap = (placeId: string, intent: Pick<DiagramIntent, 'kind'>) => placeId === 'overview' && intent.kind === 'architecture';
 
-/** What the one fallback asks for: a smaller diagram without the disputed part, or the overview as a high-level map. */
-export function fallbackRequest(findings: string[], highLevel: boolean): string {
+/**
+ * What the one fallback asks for: a smaller diagram without the disputed part, or the overview as a high-level map. A
+ * decision diagram keeps every check (lib/decision-diagram.ts `decisionFallbackIssues` enforces it).
+ */
+export function fallbackRequest(findings: string[], highLevel: boolean, kind?: DiagramIntent['kind']): string {
   const disputed = findings.map((finding) => `- ${finding}`).join('\n');
+  if (kind === 'decision')
+    return `A reviewer found these parts of the decision diagram wrong, and one repair did not fix them:\n${disputed}\n\nRedraw it with EVERY check the code makes, in the code's order. Fix the disputed conditions or outcomes from the code. You may group adjacent checks into one diamond that says how many it stands for ("body fields valid (3 checks)?"), or draw only the first checks and end the title with "(first N checks)". Never leave out a check from the middle of the chain. If you cannot draw it faithfully, omit it.`;
   return highLevel
     ? `The full map could not be shown. Why:\n${disputed}\n\nDraw instead a HIGH-LEVEL map of this change for the overview: components, modules, files or processes, not functions or methods. 4 to 6 nodes and the few edges between them that the code shows; stack it top to bottom (flowchart TB) when a chain is longer than three nodes. Mark the changed and added parts. Leave out anything the reasons above dispute. Keep the intent's question and answer it at this level.`
     : `A reviewer found these parts of the diagram wrong, and one repair did not fix them:\n${disputed}\n\nDraw a SMALLER diagram of the same kind that shows only what the code verifiably supports. Leave the disputed steps, messages, edges or participants out entirely rather than guess at them, and do not draw anything the findings dispute. Use fewer participants, messages or nodes than the previous diagram. It must still answer part of the intent's question; if nothing faithful is left, omit it.`;
@@ -320,7 +346,7 @@ interface Candidate {
  * counts on `outcome.calls` and stops with the run's signal and the grace (`deps.stop`).
  */
 function diagramSession(
-  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable'>,
+  place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf' | 'definitionsIn'>,
   intent: DiagramIntent,
   deps: DiagramPipelineDeps,
   outcome: DiagramOutcome
@@ -328,8 +354,37 @@ function diagramSession(
   const signals = [deps.signal, deps.stop].filter((s): s is AbortSignal => !!s);
   const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
   const system = promptFor(intent);
-  const mermaidKind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
+  const mermaidKind: MermaidKind = mermaidKindOf(intent.kind);
   const base = `${intentBlock(intent)}\n\n${place.context}`;
+  // The lines the writer was given, read once: a decision diagram's checks must link to them (lib/decision-diagram.ts).
+  let given: Map<string, Set<number>> | undefined;
+  /**
+   * The decision diagram's deterministic check, after out-of-scope links are dropped: every check links to a line the
+   * writer read, and checks in one function are drawn in the order of their lines. Fail closed: its issues go to the
+   * one fix like any free check's, and a diagram that still fails is dropped, never shown.
+   */
+  const decisionIssues = (diagram: ExplanationDiagram): string[] => {
+    if (intent.kind !== 'decision' || !diagram.mermaid) return [];
+    given ??= contextNewSideLines(place.context);
+    const { decision } = readDecision(outlineFlowchart(diagram.mermaid));
+    return decisionLinkIssues(decision, diagram.links ?? [], { lines: given, definitionOf: place.definitionOf });
+  };
+  // The code the writer was given, with its text, read once: state and class diagrams are checked against it.
+  let source: ContextSource | undefined;
+  /**
+   * The state and class diagrams' deterministic checks, after out-of-scope links are dropped (lib/state-diagram.ts,
+   * lib/class-diagram.ts): every state, transition, type and relation links to a line the writer read that shows it,
+   * and every name drawn is in that code. Fail closed, like the decision check: the issues go to the one fix, and a
+   * diagram that still fails is dropped with the reason.
+   */
+  const lifecycleIssues = (diagram: ExplanationDiagram): string[] => {
+    if ((intent.kind !== 'state' && intent.kind !== 'class') || !diagram.mermaid) return [];
+    source ??= readContextSource(place.context);
+    const context = { source, definitionsIn: place.definitionsIn };
+    return intent.kind === 'state'
+      ? stateLinkIssues(outlineState(diagram.mermaid), diagram.links ?? [], context)
+      : classLinkIssues(outlineClass(diagram.mermaid), diagram.links ?? [], context);
+  };
   const call = async (content: string, images?: GenerationImage[]) => {
     signal?.throwIfAborted();
     outcome.calls++;
@@ -420,9 +475,17 @@ function diagramSession(
       return { issues: draft.issues, images: [], attempt };
     }
     const diagram = scoped(draft.diagram);
-    if (diagram.mermaid) attempt.withinLimits = mermaidWithinLimits(outlineMermaid(diagram.mermaid, mermaidKind));
+    if (diagram.mermaid)
+      attempt.withinLimits =
+        intent.kind === 'decision'
+          ? decisionWithinLimits(outlineFlowchart(diagram.mermaid))
+          : intent.kind === 'state'
+            ? stateWithinLimits(outlineState(diagram.mermaid))
+            : intent.kind === 'class'
+              ? classWithinLimits(outlineClass(diagram.mermaid))
+              : mermaidWithinLimits(outlineMermaid(diagram.mermaid, mermaidKind));
     const rendered = await render(diagram, attempt);
-    attempt.issues = [...draft.issues, ...rendered.issues];
+    attempt.issues = [...new Set([...draft.issues, ...decisionIssues(diagram), ...lifecycleIssues(diagram), ...rendered.issues])];
     return { diagram, issues: attempt.issues, images: rendered.images, attempt };
   };
   /**
@@ -537,8 +600,11 @@ function diagramSession(
     const highLevel = isOverviewMap(place.placeId, intent);
     let failure: string;
     try {
-      const checked = await respond('fallback', `${base}\n\n${previous ? `${previousBlock(previous)}\n\n` : ''}${fallbackRequest(why, highLevel)}`);
+      const checked = await respond('fallback', `${base}\n\n${previous ? `${previousBlock(previous)}\n\n` : ''}${fallbackRequest(why, highLevel, intent.kind)}`);
+      // A decision fallback never drops a check silently: it keeps every one, groups them, or says the chain is cut.
+      const dropsChecks = intent.kind === 'decision' && previous && checked.diagram ? decisionFallbackIssues(previous, checked.diagram) : [];
       if (checked.issues.length || !checked.diagram) failure = `it failed its checks: ${checked.issues.slice(0, 2).join('; ') || 'no diagram'}`;
+      else if (dropsChecks.length) failure = dropsChecks[0];
       else {
         const verdict = await review(checked);
         const wrong = wrongOf(verdict.critique);

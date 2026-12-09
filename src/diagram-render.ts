@@ -88,7 +88,7 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
           })()`)) as { svg?: string; error?: string };
         // Inline, a diagram too wide for the code column is drawn top to bottom (lib/diagram-direction.ts): the reviewer
         // sees the drawing the reader sees at a typical column width. Decided once, on the first theme.
-        const turned = kind === 'architecture' ? topToBottomSource(source) : undefined;
+        const turned = kind !== 'sequence' ? topToBottomSource(source) : undefined;
         let topToBottom: boolean | undefined;
         for (const theme of options.themes ?? ['light', 'dark']) {
           options.signal?.throwIfAborted();

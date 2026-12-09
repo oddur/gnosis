@@ -18,7 +18,8 @@ import { createStubPipeline, stubJudge } from './diagram-eval/stub-pipeline';
  * npm run eval:diagrams-v2 -- --yes        Runs without asking. Without a terminal and without --yes it calls nothing.
  * Options: --provider claude|codex, --model <id>, --effort <level>, --concurrency N (diagram calls at a time),
  *          --only <id>[,<id>], --runs N (pooled into one verdict; --runs 3 can finish the tuning),
- *          --parallel N (scenario × run jobs at a time, 3 by default), --stub (canned diagrams, no model calls).
+ *          --parallel N (scenario × run jobs at a time, 3 by default), --stub (canned diagrams, no model calls),
+ *          --dry-run (lists the scenarios and the call estimate, calls nothing), --help.
  * Ctrl-C starts no more scenarios, stops the ones in flight, and still writes the summary and the gallery.
  * See docs/diagram-evals.md.
  */
@@ -30,6 +31,25 @@ const option = (name: string) => {
 
 /** About how many calls a scenario takes: the plan, then per diagram a generation, a review, a repair now and then, and the judge. */
 export const CALLS_PER_SCENARIO = 12.5;
+
+const HELP = `npm run eval:diagrams-v2 -- [options]
+
+Runs the diagram eval scenarios (tests/fixtures/diagram-eval) through the explanation diagram pipeline, renders each
+diagram in light and dark, asks a judge about each shown one, and writes .impeccable/diagram-eval/<timestamp>/.
+It makes real model calls and asks first. See docs/diagram-evals.md.
+
+Options:
+  --only <id>[,<id>]      Only these scenarios.
+  --runs N                Runs, pooled into one verdict (--runs 3 can finish the tuning). 1 by default.
+  --parallel N            Scenario × run jobs at a time. ${DEFAULT_PARALLEL} by default.
+  --concurrency N         Diagram calls at a time inside the pipeline.
+  --provider claude|codex The provider. claude by default.
+  --model <id>            The model. The provider's default by default.
+  --effort <level>        The reasoning effort.
+  --yes                   Run without asking.
+  --dry-run               List the scenarios and the estimated calls. Calls nothing.
+  --stub                  Canned diagrams and judge: checks the renderer and gallery, no model calls.
+  --help                  This text.`;
 
 async function confirm(calls: number, provider: string, model: string): Promise<boolean> {
   console.log(
@@ -47,6 +67,10 @@ async function confirm(calls: number, provider: string, model: string): Promise<
 }
 
 async function main() {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(HELP);
+    return;
+  }
   const stub = args.includes('--stub');
   const providerName = option('--provider') ?? 'claude';
   if (providerName !== 'claude' && providerName !== 'codex') throw new Error('--provider must be claude or codex');
@@ -69,6 +93,18 @@ async function main() {
   if (unknown.length)
     throw new Error(`No scenario ${unknown.join(', ')}. Scenarios: ${all.map((scenario) => scenario.id).join(', ')}`);
   const scenarios = only ? all.filter((scenario) => only.includes(scenario.id)) : all;
+  if (args.includes('--dry-run')) {
+    for (const scenario of scenarios)
+      console.log(
+        `${scenario.id}: ${scenario.places
+          .flatMap((place) => (place.diagrams === 'none' ? [] : place.diagrams.map((diagram) => diagram.kind)))
+          .join(', ') || 'none'}`
+      );
+    console.log(
+      `Dry run: ${scenarios.length} scenarios × ${runs} runs, about ${Math.round(scenarios.length * runs * CALLS_PER_SCENARIO)} model calls with ${provider} ${model}. Nothing was called.`
+    );
+    return;
+  }
 
   const pipeline = stub ? createStubPipeline(scenarios) : await loadPipeline();
   if (!pipeline) {

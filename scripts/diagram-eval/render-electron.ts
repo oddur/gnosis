@@ -24,7 +24,7 @@ const MAX_HEIGHT = 2400;
 
 interface Request {
   id: number;
-  kind: 'sequence' | 'architecture' | 'illustration';
+  kind: 'sequence' | 'architecture' | 'decision' | 'state' | 'class' | 'illustration';
   mermaid?: string;
   svgIllustration?: SvgIllustration;
 }
@@ -244,7 +244,12 @@ async function handle(request: Request) {
       return await renderIllustration(request.svgIllustration);
     }
     if (!request.mermaid) return { error: 'No Mermaid source' };
-    return await renderMermaid(request.mermaid, request.kind);
+    // A decision diagram is a flowchart, drawn as the app draws architecture flowcharts; state and class diagrams are
+    // drawn as themselves (lib/explanation-diagrams.ts mermaidKindOf).
+    return await renderMermaid(
+      request.mermaid,
+      request.kind === 'sequence' || request.kind === 'state' || request.kind === 'class' ? request.kind : 'architecture'
+    );
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

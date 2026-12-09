@@ -65,10 +65,11 @@ void app.whenReady().then(async () => {
 
     // A section: the stack is at the top of its code column, above the first file, architecture first.
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
-    await wait(`${section(1)}.querySelectorAll('.review-code .explanation-diagram-svg-host svg').length===2`, 'section diagrams render');
+    await wait(`${section(1)}.querySelectorAll('.review-code .explanation-diagram-svg-host svg').length===4`, 'section diagrams render');
     assert.deepEqual(
       await js(`[...${section(1)}.querySelectorAll('.review-code .explanation-diagram-card')].map(c=>c.dataset.diagramId)`),
-      ['t1-arch', 't1-seq']
+      ['t1-arch', 't1-class', 't1-state', 't1-seq'],
+      'architecture first, then class, state and sequence'
     );
     assert.equal(
       await js(
@@ -103,6 +104,42 @@ void app.whenReady().then(async () => {
       'the linked line is marked in the code'
     );
 
+    // A state diagram of a lifecycle: its states as nodes, the new and changed states named so as well as tinted, a
+    // linked state as a button, and a text version with the transitions and their triggers.
+    const states = `${section(1)}.querySelector('[data-diagram-id=t1-state]')`;
+    assert.equal(await js(`${states}.dataset.kind`), 'state');
+    assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-kind').textContent`), /States/);
+    assert.ok((await js<number>(`${states}.querySelectorAll('.explanation-diagram-svg-host svg g.node').length`)) >= 4, 'each state is a node');
+    const stateText = await js<string>(`${states}.querySelector('.explanation-diagram-svg-host svg').textContent`);
+    // The aliased new state keeps its alias and gains the word once: one box, not a second titled one.
+    assert.equal(stateText.split('waiting_for_slot').length - 1, 1, 'the aliased state is drawn once');
+    assert.match(stateText, /waiting_for_slot \(new\)/);
+    assert.match(stateText, /Held \(changed\)/);
+    assert.match(stateText, /\[new\]/, 'a new transition says so');
+    await wait(`!!${states}.querySelector('.dg-linked[data-node=Held]')`, 'a linked state is a button');
+    assert.match(await js<string>(`${states}.querySelector('.dg-linked[data-node=Held]').getAttribute('aria-label')`), /line 2/);
+    const stateAlt = await js<string>(`${states}.querySelector('.explanation-diagram-text pre').textContent`);
+    for (const part of ['Held (changed)', 'waiting_for_slot (new)', 'Free', 'acquire()'])
+      assert.ok(stateAlt.includes(part), `the text version names ${part}`);
+    await js(`${states}.scrollIntoView({block:'center'})`);
+    await capture('state');
+    // A class diagram of the types: an added type carries «new», an interface its annotation, and the text version
+    // lists the relations.
+    const types = `${section(1)}.querySelector('[data-diagram-id=t1-class]')`;
+    assert.equal(await js(`${types}.dataset.kind`), 'class');
+    assert.match(await js<string>(`${types}.querySelector('.explanation-diagram-kind').textContent`), /Types/);
+    assert.ok((await js<number>(`${types}.querySelectorAll('.explanation-diagram-svg-host svg g.node').length`)) >= 5, 'each type is a node');
+    const typeText = await js<string>(`${types}.querySelector('.explanation-diagram-svg-host svg').textContent`);
+    assert.match(typeText, /interface/);
+    assert.match(typeText, /new/);
+    assert.match(typeText, /\[removed\]/, 'a removed member says so');
+    await wait(`!!${types}.querySelector('.dg-linked[data-node=CommandQueue]')`, 'a linked type is a button');
+    const typeAlt = await js<string>(`${types}.querySelector('.explanation-diagram-text pre').textContent`);
+    for (const part of ['AdaptiveScheduler', 'implements', 'BatchScheduler', 'CommandQueue', 'Slot', '(removed)'])
+      assert.ok(typeAlt.includes(part), `the text version names ${part}`);
+    await js(`${types}.scrollIntoView({block:'center'})`);
+    await capture('class');
+
     // A diagram being drawn holds its place; a failed one leaves no slot; a planned one offers Draw.
     await js(`window.selectOption('[aria-label="Explanation section"]', '2')`);
     await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-seq]')`);
@@ -125,6 +162,27 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await wait("!document.querySelector('.mermaid-dialog')", 'the expanded view closes');
+    // A decision diagram of a guard chain: a themed flowchart after the architecture map, its checks as diamonds, and a
+    // text version that lists the checks in order with their outcomes.
+    const decision = `${section(2)}.querySelector('[data-diagram-id=t2-decision]')`;
+    await wait(`!!${decision}?.querySelector('.explanation-diagram-svg-host svg')`, 'the decision diagram renders');
+    assert.equal(await js(`${decision}.dataset.kind`), 'decision');
+    assert.match(await js<string>(`${decision}.querySelector('.explanation-diagram-kind').textContent`), /Decision/);
+    assert.deepEqual(
+      await js(`[...${section(2)}.querySelectorAll('.review-code .explanation-diagram-card:not(.explanation-diagram-placeholder)')].map(c=>c.dataset.diagramId).filter(id=>id==='t2-wide'||id==='t2-decision')`),
+      ['t2-wide', 't2-decision'],
+      'architecture first, then decision'
+    );
+    assert.ok((await js<number>(`${decision}.querySelectorAll('.explanation-diagram-svg-host svg g.node polygon').length`)) >= 3, 'each check is a diamond');
+    assert.equal(await js(`!!${decision}.querySelector('.explanation-diagram-svg-host svg g.node.added .dg-new')`), true, 'the added check says "new"');
+    assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), 'light', 'drawn for the light theme');
+    // The text version lists the checks in order, with their outcomes.
+    const outline = await js<string>(`${decision}.querySelector('.explanation-diagram-text pre').textContent`);
+    const at = ['queue.closed set?', 'command.size over maxBytes?', 'pending at capacity?'].map((check) => outline.indexOf(check));
+    assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), `the checks in order: ${outline}`);
+    for (const outcome of ['Err QueueClosed', 'Err TooLarge', 'wait for a slot', 'push and wake worker']) assert.ok(outline.includes(outcome), outcome);
+    await js(`${decision}.scrollIntoView({block:'center'})`);
+    await capture('decision');
     // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;
     // the fixture's Draw saves it the same way). The fixture's answer is held until the placeholder is checked.
     await js(
@@ -160,8 +218,21 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='dark')", 'dark re-render');
     assert.notEqual(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), before);
     assert.match(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), /#9bb8ff/i, 'the dark ring token');
+    assert.equal(
+      await js("document.querySelector('[data-diagram-id=t2-decision] .explanation-diagram-mermaid')?.dataset.rendered"),
+      'dark',
+      'the decision diagram follows the dark theme'
+    );
+    await js("document.querySelector('[data-diagram-id=t2-decision]').scrollIntoView({block:'center'})");
+    await capture('decision-dark');
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await capture('dark');
+    for (const id of ['t1-state', 't1-class'])
+      assert.equal(await js(`document.querySelector('[data-diagram-id=${id}] .explanation-diagram-mermaid').dataset.rendered`), 'dark', `${id} follows the dark theme`);
+    await js("document.querySelector('[data-diagram-id=t1-state]').scrollIntoView({block:'center'})");
+    await capture('state-dark');
+    await js("document.querySelector('[data-diagram-id=t1-class]').scrollIntoView({block:'center'})");
+    await capture('class-dark');
     await js("document.documentElement.classList.remove('dark')");
     await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='light')");
 

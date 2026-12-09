@@ -1,6 +1,6 @@
 # Diagram evals
 
-`npm run eval:diagrams-v2` runs fourteen synthetic pull requests through the explanation diagram pipeline, renders every diagram in light and dark, asks a judge model about each shown diagram, and checks the result against the quality bar. It writes a gallery for a person to review. The design it measures is the explanation diagrams design (§7 evals, §8.7 bar); docs/diagrams.md covers the pipeline itself.
+`npm run eval:diagrams-v2` runs twenty-one synthetic pull requests through the explanation diagram pipeline, renders every diagram in light and dark, asks a judge model about each shown diagram, and checks the result against the quality bar. It writes a gallery for a person to review. The design it measures is the explanation diagrams design (§7 evals, §8.7 bar); docs/diagrams.md covers the pipeline itself.
 
 ## Run it
 
@@ -13,6 +13,8 @@ npm run eval:diagrams-v2 -- --parallel 3          # scenario × run jobs at a ti
 npm run eval:diagrams-v2 -- --provider codex --model <id> --effort <level>
 npm run eval:diagrams-v2 -- --concurrency 3              # diagram calls at a time inside the pipeline
 npm run eval:diagrams-v2 -- --stub                # canned diagrams and judge: checks the renderer and gallery, no model calls
+npm run eval:diagrams-v2 -- --dry-run             # lists the scenarios and the call estimate, calls nothing
+npm run eval:diagrams-v2 -- --help                # the options
 ```
 
 Without a terminal and without `--yes` it prints the estimate and calls nothing.
@@ -23,7 +25,7 @@ Rendering runs Electron with hidden windows on this machine, through the app's o
 
 ## What it costs
 
-About 175 model calls a run with all fourteen scenarios: one planner call per scenario, then per diagram a generation, a review, a repair now and then (and, after a repair that stays wrong, one smaller fallback with its review), and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs. A `--runs 3` check costs about 525.
+About 263 model calls a run with all twenty-one scenarios (the script estimates 12.5 a scenario): one planner call per scenario, then per diagram a generation, a review, a repair now and then (and, after a repair that stays wrong, one smaller fallback with its review), and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs. A `--runs 3` check costs about 525.
 
 ## Read the results
 
@@ -45,11 +47,13 @@ Read the dark renders as carefully as the light ones: a diagram that only works 
 
 ## How it scores
 
-- **Kind choice** compares the planner's intents to the labels, place by place. It scores intents, so a diagram the pipeline later dropped still counts for the plan; the drop rate scores the drop. A planned section belongs to the labelled topic that shares the most files with it; a section that shares none lands in "other sections", which should have no diagram. A single-section explanation has no separate overview, so all its places and labels are pooled. An intent of the label's kind is a hit; one of the label's `acceptableKinds` also counts. An intent of a place's `alsoAcceptable` kind is neutral. Anything else is a false positive, including a second diagram of the same kind. Precision and recall are summed over all scenarios.
+- **Kind choice** compares the planner's intents to the labels, place by place. It scores intents, so a diagram the pipeline later dropped still counts for the plan; the drop rate scores the drop. A planned section belongs to the labelled topic that shares the most files with it; a section that shares none lands in "other sections", which should have no diagram. A single-section explanation has no separate overview, so all its places and labels are pooled. An intent of the label's kind is a hit; one of the label's `acceptableKinds` also counts. An intent of a place's `alsoAcceptable` kind is neutral, unless a label of that kind elsewhere is still unmatched: then it is that label's hit (a class diagram drawn in the overview instead of the section, right kind in an accepted place). Anything else is a false positive, including a second diagram of the same kind. Precision and recall are summed over all scenarios.
 - **"None" respected**: both "none" scenarios must get no unexpected intent.
 - **Valid** means the shown diagram rendered in both themes, Mermaid parsed and the SVG passed its layout lint.
 - **Limits** are counted independently from the Mermaid source (design §6): 7 participants and 14 messages for sequences; 10 nodes, 3 subgraphs and edge labels of at most 3 words for flowcharts. **Caps** are design §8.1's: two per place, one per kind per place, six per explanation.
 - **Evidence in scope** re-checks the evidence each intent kept against the place's hunks with `lib/diagram-evidence.ts`. The pipeline doesn't report how much it dropped, so that part is unknown.
+- **Decisions** (guard chains): `invite-guard-chain`, `flag-fallback-chain` and `router-early-returns` label a `decision` diagram with `decision.checks` (the code's order, each a name or a list of names any one of which will do) and `decision.outcomes` (beside each check, what its exit leads to). Three measures are reported, not part of the bar: kind chosen (decision labels the plan answered with a decision intent), check order (shown decision diagrams whose chain holds every expected check in order) and outcomes (each expected check's exit leads to its expected outcome). To run only them: `npm run eval:diagrams-v2 -- --only invite-guard-chain,flag-fallback-chain,router-early-returns`, about 38 calls.
+- **States and types**: `job-retry-states`, `socket-reconnect-states` and `state-machine` label a `state` diagram with `states.states` (each a name or a list of names, such as an enum variant and its status string) and `states.transitions` (`[from, to]` pairs). `gateway-interface` and `blob-store-trait` label a `class` diagram with `types.types` and `types.relations` (`{from, to, kinds}`, from the type that implements, extends, holds or uses). Three measures each, not part of the bar: kind chosen; states (every expected state drawn) and transitions (every expected transition drawn, from and to the right states); types (every expected type drawn) and relations (every expected relation drawn the right way round, of an accepted kind). To run only the four new scenarios: `npm run eval:diagrams-v2 -- --only job-retry-states,socket-reconnect-states,gateway-interface,blob-store-trait`, about 50 calls (`--dry-run` lists them and the estimate and calls nothing).
 - **Must-include coverage** looks for each labelled name in the diagram's text, ignoring case and punctuation.
 - **The judge** (`scripts/diagram-eval/judge.ts`) sees the rendered PNGs, the intent, the source, the label and the diff. It sees every frame of an illustration, as light and dark contact sheets. It scores accuracy, clarity, mental-model value and kind fit from 1 to 5, and says whether the diagram is wrong. An illustration whose first frame lacks its structure (states without transitions, components without links) gets at most 2 for clarity and mental model. Two worded anchors calibrate clarity: 5 means the takeaway lands in one pass with no ambiguity, 4 means clear with minor polish possible, 3 means something is genuinely ambiguous or needs re-reading, and a diagram with no real problems gets 5, not 4.
 

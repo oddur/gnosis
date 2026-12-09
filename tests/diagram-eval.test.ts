@@ -30,6 +30,9 @@ import {
   nameCoverage,
   precision,
   recall,
+  scoreClass,
+  scoreDecision,
+  scoreState,
   scoreKindChoice,
   summarize,
   type RunSummary,
@@ -123,6 +126,45 @@ void test('an acceptable kind matches a label, and a missed label is a false neg
   assert.deepEqual(score.missed, [{ group: 'overview', kind: 'architecture' }]);
   assert.equal(precision(0, 0), 1, 'no diagram planned: nothing wrong');
   assert.equal(recall(0, 0), 1, 'no diagram expected: nothing missed');
+});
+
+void test('a label met in another place that accepts its kind is a hit: a class diagram in the overview, a state in its table section', () => {
+  const scenarios = loadScenarios();
+  const byId = (id: string) => scenarios.find((scenario) => scenario.id === id) as (typeof scenarios)[number];
+  const blob = scoreKindChoice(
+    groupPlaces(byId('blob-store-trait'), {
+      places: [
+        place('overview', [], intent('o', 'class')),
+        place('s1', ['src/storage/mod.rs', 'src/upload.rs']),
+        place('s2', ['src/storage/disk.rs']),
+      ],
+    })
+  );
+  assert.deepEqual([blob.tp, blob.fp, blob.fn, blob.neutral], [1, 0, 0, 0]);
+  assert.equal(blob.intents.get('overview::o')?.result, 'hit');
+  assert.equal(blob.intents.get('overview::o')?.label?.kind, 'class', 'the label is scored against the drawing');
+  const tickets = scoreKindChoice(
+    groupPlaces(byId('state-machine'), {
+      places: [
+        place('overview', []),
+        place('s1', ['src/tickets/ticket-lifecycle.ts'], intent('t', 'state')),
+        place('s2', ['src/tickets/ticket-service.ts']),
+      ],
+    })
+  );
+  assert.deepEqual([tickets.tp, tickets.fp, tickets.fn], [1, 0, 0]);
+  // Drawn in both places: the label's own place is the hit, the other one stays neutral.
+  const both = scoreKindChoice(
+    groupPlaces(byId('blob-store-trait'), {
+      places: [
+        place('overview', [], intent('o', 'class')),
+        place('s1', ['src/storage/mod.rs', 'src/upload.rs'], intent('t', 'class')),
+        place('s2', ['src/storage/disk.rs']),
+      ],
+    })
+  );
+  assert.deepEqual([both.tp, both.fp, both.fn, both.neutral], [1, 0, 0, 1]);
+  assert.equal(both.intents.get('s1::t')?.result, 'hit');
 });
 
 void test('a single-section explanation pools the overview and the section', () => {
@@ -970,4 +1012,83 @@ void test('validity reads the shown attempt, not a later repair that failed and 
     false,
     'without the mark, the last attempt counts'
   );
+});
+
+void test('decision diagrams are scored for check order and each check outcome; their limits are their own', () => {
+  const expected = {
+    checks: [['INVITE_ROLES', 'role'], 'archivedAt', ['inviteQuota', 'quota']],
+    outcomes: [['403', 'forbidden_role'], 'project_archived', ['429']],
+  };
+  const outcome = (check: string) => (check === 'archivedAt unset?' ? '409 project_archived' : '429 invite_quota_exceeded');
+  const chain = (first: string, second: string) => `flowchart TD
+  C1{INVITE_ROLES has role?} -->|no| R1[403 forbidden_role]
+  C1 -->|yes| C2{${first}}
+  C2 -->|no| R2[${outcome(first)}]
+  C2 -->|yes| C3{${second}}
+  C3 -->|no| R3[${outcome(second)}]
+  C3 -->|yes| S(sendInvite)`;
+  const right = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?'), expected);
+  assert.deepEqual([right.order, right.outcomes, right.problems], [true, true, []]);
+  assert.deepEqual(right.drawn, ['INVITE_ROLES has role?', 'archivedAt unset?', 'inviteQuota left?']);
+  const swapped = scoreDecision(chain('inviteQuota left?', 'archivedAt unset?'), expected);
+  assert.equal(swapped.order, false);
+  assert.ok(swapped.problems.some((problem) => problem.includes('inviteQuota')), 'the misplaced check is named');
+  const wrongOutcome = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?').replace('403 forbidden_role', '401 login'), expected);
+  assert.deepEqual([wrongOutcome.order, wrongOutcome.outcomes], [true, false]);
+  assert.equal(wrongOutcome.problems.length, 1);
+  assert.ok(['forbidden_role', '401 login'].every((label) => wrongOutcome.problems[0].includes(label)), 'the expected and drawn outcomes');
+  // A chain of 11 checks is over the decision limit; 8 is within it, though an architecture map caps at 10 nodes.
+  const checks = (n: number) =>
+    [
+      'flowchart TD',
+      ...Array.from({ length: n }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < n - 1 ? `C${i + 1}` : 'S(done)'}`),
+    ].join('\n');
+  assert.deepEqual(checkLimits({ kind: 'decision', mermaid: checks(8) }).problems, []);
+  assert.match(checkLimits({ kind: 'decision', mermaid: checks(11) }).problems.join('\n'), /11 checks/);
+});
+
+void test('state diagrams are scored for their states and transitions, class diagrams for types and relations', () => {
+  const states = {
+    states: [['Queued', 'queued'], 'Running', ['RetryScheduled', 'retry_scheduled'], 'DeadLettered'],
+    transitions: [['Queued', 'Running'], ['Running', 'RetryScheduled'], ['RetryScheduled', 'Queued'], ['Running', 'DeadLettered']] as Array<[string, string]>,
+  };
+  const lifecycle = `stateDiagram-v2
+  [*] --> Queued
+  Queued --> Running : run()
+  Running --> RetryScheduled : scheduleRetry() [new]
+  RetryScheduled --> Queued : requeueDue() [new]
+  Running --> DeadLettered : deadLetter() [new]
+  state "retry_scheduled" as RetryScheduled`;
+  assert.deepEqual(scoreState(lifecycle, states), { states: true, transitions: true, problems: [] }, 'a state matches by its id or its shown name');
+  const reversed = scoreState(lifecycle.replace('RetryScheduled --> Queued', 'Queued --> RetryScheduled'), states);
+  assert.deepEqual([reversed.states, reversed.transitions], [true, false]);
+  assert.match(reversed.problems.join('\n'), /RetryScheduled → Queued is not drawn/);
+  const missing = scoreState(lifecycle.replace(/.*DeadLettered.*\n?/g, ''), states);
+  assert.deepEqual([missing.states, missing.transitions], [false, false]);
+  assert.deepEqual(checkLimits({ kind: 'state', mermaid: lifecycle }).problems, []);
+  const many = ['stateDiagram-v2', ...Array.from({ length: 11 }, (_, i) => `  S${i} --> S${i + 1} : next()`)].join('\n');
+  assert.match(checkLimits({ kind: 'state', mermaid: many }).problems.join('\n'), /12 states/);
+
+  const types = {
+    types: ['PaymentGateway', 'StripeGateway', 'CheckoutService'],
+    relations: [
+      { from: 'StripeGateway', to: 'PaymentGateway', kinds: ['implements'] },
+      { from: 'CheckoutService', to: 'PaymentGateway' },
+    ],
+  };
+  const map = `classDiagram
+  class PaymentGateway:::added
+  class StripeGateway:::changed
+  class CheckoutService:::changed
+  PaymentGateway <|.. StripeGateway
+  CheckoutService *-- PaymentGateway`;
+  assert.deepEqual(scoreClass(map, types), { types: true, relations: true, problems: [] });
+  const inherits = scoreClass(map.replace('<|..', '<|--'), types);
+  assert.deepEqual([inherits.types, inherits.relations], [true, false]);
+  assert.match(inherits.problems.join('\n'), /drawn as inherits, expected implements/);
+  const backwards = scoreClass(map.replace('PaymentGateway <|.. StripeGateway', 'StripeGateway <|.. PaymentGateway'), types);
+  assert.equal(backwards.relations, false, 'the interface does not implement its implementation');
+  assert.deepEqual(checkLimits({ kind: 'class', mermaid: map }).problems, []);
+  const nine = ['classDiagram', ...Array.from({ length: 9 }, (_, i) => `  class T${i}`)].join('\n');
+  assert.match(checkLimits({ kind: 'class', mermaid: nine }).problems.join('\n'), /9 types/);
 });

@@ -5,8 +5,9 @@ import generated from './illustration-generated.json';
 /**
  * Explanation diagrams for the workbench fixture (`?explanation-diagrams`, tests/explanation-diagrams-browser.ts):
  * an architecture and a sequence under the overview; the first section's architecture (with links into its code and
- * to a file outside it) and sequence; a placeholder, a Draw offer, a failed slot and a chain too wide for the code column in the second; and the third keeps
- * an older saved SVG illustration, shown in the new slot.
+ * to a file outside it), sequence, state diagram and class diagram; a placeholder, a Draw offer, a failed slot, a chain too wide for the code column
+ * and a decision diagram of a guard chain in the second; and the third keeps an older saved SVG illustration, shown in
+ * the new slot.
  */
 export function withDiagramFixtures(review: ReviewGuide, prefix: string): ReviewGuide {
   const queue = `${prefix}src/command-queue.ts`;
@@ -84,6 +85,59 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
     ],
   };
   const sectionSeq: ExplanationDiagram = { ...overviewSeq, id: 't1-seq', title: 'Who waits for the slot' };
+  // A lifecycle: a queue slot's states, the new waiting state and the release in finally marked, linked to its code.
+  const slotStates: ExplanationDiagram = {
+    id: 't1-state',
+    kind: 'state',
+    title: 'A slot from acquire to release',
+    question: 'Which states does a queue slot have, and what moves it between them?',
+    takeaway: 'A producer waits only while every slot is held; release() in finally frees the slot even when the worker fails.',
+    status: 'ready',
+    mermaid: `stateDiagram-v2
+  [*] --> Free : new CommandQueue()
+  Free --> Held : acquire()
+  Held --> Free : release() in finally [new]
+  Free --> Waiting : acquire() when full [new]
+  Waiting --> Held : release() wakes waiter
+  state "waiting_for_slot" as Waiting
+  class Waiting added
+  class Held changed`,
+    links: [
+      { node: 'Held', filePath: queue, startLine: 2 },
+      { node: 'Free->Held', filePath: queue, startLine: 1 },
+    ],
+  };
+  // Types: the queue a dispatcher now holds, its slot, and the scheduler interface the adaptive scheduler implements.
+  const queueTypes: ExplanationDiagram = {
+    id: 't1-class',
+    kind: 'class',
+    title: 'The queue types',
+    question: 'Which type now owns the slots, and what implements the scheduler?',
+    takeaway: 'CommandQueue owns the slots; dispatch holds the queue instead of an unbounded buffer.',
+    status: 'ready',
+    mermaid: `classDiagram
+  class BatchScheduler {
+    <<interface>>
+    +nextBatchSize() number [changed]
+  }
+  class AdaptiveScheduler:::added
+  class CommandQueue:::added {
+    +acquire() Slot [new]
+    +release(slot) [new]
+  }
+  class Slot:::added
+  class Dispatcher:::changed {
+    -queue: CommandQueue [new]
+    -buffer: unboundedBuffer [removed]
+  }
+  BatchScheduler <|.. AdaptiveScheduler
+  CommandQueue *-- Slot
+  Dispatcher --> CommandQueue`,
+    links: [
+      { node: 'CommandQueue', filePath: queue, startLine: 2 },
+      { node: 'Dispatcher->CommandQueue', filePath: queue, startLine: 1 },
+    ],
+  };
   const intent = (id: string, kind: DiagramIntent['kind'], title: string, question: string): DiagramIntent => ({
     id,
     kind,
@@ -111,6 +165,24 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
   F -->|reports| G[ResultStore]:::added
   G -->|notifies| H[caller callback]:::context`,
   };
+  // A guard chain: the checks in the code's order, each asked as the code reads it and exiting on "yes" to its outcome.
+  const decision: ExplanationDiagram = {
+    id: 't2-decision',
+    kind: 'decision',
+    title: 'Which check refuses a command',
+    question: 'Which check refuses a command first, and with what?',
+    takeaway: 'A closed queue refuses before the size check; only a full queue makes the producer wait.',
+    status: 'ready',
+    mermaid: `flowchart TD
+  E([enqueueCommand]) --> C1
+  C1{queue.closed set?} -->|yes| R1[Err QueueClosed]
+  C1 -->|no| C2{command.size over maxBytes?}
+  C2 -->|yes| R2[Err TooLarge]
+  C2 -->|no| C3{pending at capacity?}:::added
+  C3 -->|yes| R3[wait for a slot]
+  C3 -->|no| S(push and wake worker)
+  N1>no slot taken on any exit above] -.- C3`,
+  };
   const failed: ExplanationDiagram = { id: 't2-failed', kind: 'architecture', title: 'Dropped diagram', question: '', takeaway: '', status: 'failed' };
   const legacy = (generated as { slide: { svgIllustration?: unknown } }[])[0].slide.svgIllustration as ReviewGuide['slides'][number]['svgIllustration'];
   return {
@@ -118,11 +190,11 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
     overviewDiagrams: [overviewArch, overviewSeq],
     slides: review.slides.map((slide, index) =>
       index === 0
-        ? { ...slide, diagrams: [sectionSeq, sectionArch] }
+        ? { ...slide, diagrams: [sectionSeq, sectionArch, slotStates, queueTypes] }
         : index === 1
           ? {
               ...slide,
-              diagrams: [failed, wideChain],
+              diagrams: [failed, wideChain, decision],
               diagramPlan: {
                 intents: [
                   intent('t2-seq', 'sequence', 'How a batch is sized', 'When does the scheduler grow or shrink a batch?'),

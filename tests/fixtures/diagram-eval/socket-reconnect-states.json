@@ -1,0 +1,49 @@
+{
+  "id": "socket-reconnect-states",
+  "change": "A connection gains a reconnecting state",
+  "title": "Reconnect the live socket with backoff after an unexpected close",
+  "description": "An unexpected close used to leave the live socket closed until a reload. LiveSocket now goes to reconnecting, waits reconnectDelay(attempt) and connects again; only close() makes it closed. The badge shows Reconnecting… in the live tone.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR is one class's lifecycle; the section with the class shows it beside the code.",
+      "diagrams": "none",
+      "alsoAcceptable": ["state"]
+    },
+    {
+      "place": "topic",
+      "hint": "the socket's states and reconnects",
+      "files": ["client/live-socket.ts", "client/backoff.ts"],
+      "why": "Which states the socket has and which close leads where is the question a reviewer asks of onClose.",
+      "diagrams": [
+        {
+          "kind": "state",
+          "mustInclude": ["idle", "connecting", "open", "reconnecting", "closed"],
+          "mustShow": [
+            "connect() moves idle to connecting, and onopen moves connecting to open",
+            "an unexpected close moves open to reconnecting, and the timer calls connect() again",
+            "close() moves the socket to closed, and it stays there"
+          ],
+          "why": "Five states with a new one and its triggers are a lifecycle, not a sequence between participants.",
+          "states": {
+            "states": ["idle", "connecting", "open", "reconnecting", "closed"],
+            "transitions": [
+              ["idle", "connecting"],
+              ["connecting", "open"],
+              ["open", "reconnecting"],
+              ["reconnecting", "connecting"],
+              ["open", "closed"]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the connection badge",
+      "files": ["client/connection-badge.tsx"],
+      "why": "One label and one tone read faster as code.",
+      "diagrams": "none"
+    }
+  ]
+}

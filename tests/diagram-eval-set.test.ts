@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { parseUnifiedDiff } from '../lib/diff-parse';
 import {
+  checkNames,
   DIAGRAM_KINDS,
   diffFiles,
   isNoneScenario,
@@ -124,6 +125,88 @@ void test('scenario validation rejects malformed labels', () => {
     variant((copy) => ((copy.places[1].diagrams as Array<Record<string, unknown>>)[0].acceptableKinds = ['sequence'])),
     /acceptableKinds/
   );
+});
+
+void test('guard chains: at least three scenarios expect a decision diagram, with a grounded check order and outcomes', () => {
+  const decisions = scenarios.flatMap((scenario) =>
+    scenario.places.flatMap((place) =>
+      place.diagrams === 'none'
+        ? []
+        : place.diagrams.filter((diagram) => diagram.kind === 'decision').map((diagram) => ({ scenario, diagram }))
+    )
+  );
+  assert.ok(new Set(decisions.map(({ scenario }) => scenario.id)).size >= 3, 'three guard-chain scenarios');
+  for (const { scenario, diagram } of decisions) {
+    const expected = diagram.decision;
+    assert.ok(expected, `${scenario.id}: a decision label has its expected checks`);
+    const text = normalize(scenario.diff);
+    // Each check and outcome names something in the diff (one of its names is enough).
+    for (const names of [...expected.checks, ...expected.outcomes].map(checkNames))
+      assert.ok(names.some((name) => text.includes(normalize(name))), `${scenario.id}: one of ${names.join(', ')} appears in the diff`);
+    // The checks appear in the diff in the order the label gives.
+    let at = -1;
+    for (const names of expected.checks.map(checkNames)) {
+      const found = Math.min(...names.map((name) => text.indexOf(normalize(name), at + 1)).filter((index) => index > at));
+      assert.ok(Number.isFinite(found), `${scenario.id}: ${names.join(' / ')} comes after the check before it in the diff`);
+      at = found;
+    }
+  }
+  const good = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/router-early-returns.json`, 'utf8')) as {
+    places: Array<{ diagrams: Array<Record<string, unknown>> | 'none' }>;
+  };
+  const label = () => (good.places[1].diagrams as Array<Record<string, unknown>>)[0];
+  assert.doesNotThrow(() => validateScenario(good, 'good'));
+  const copy = structuredClone(good);
+  delete (copy.places[1].diagrams as Array<Record<string, unknown>>)[0].decision;
+  assert.throws(() => validateScenario(copy, 'no expectations'), /"decision" object/);
+  const uneven = structuredClone(good);
+  (uneven.places[1].diagrams as Array<Record<string, { outcomes: unknown[] }>>)[0].decision.outcomes.pop();
+  assert.throws(() => validateScenario(uneven, 'uneven'), /beside "decision.checks"/);
+  assert.equal(label().kind, 'decision');
+});
+
+void test('lifecycles and types: two or more scenarios each expect a state and a class diagram, with grounded states, types and relations', () => {
+  const labelled = (kind: 'state' | 'class') =>
+    scenarios.flatMap((scenario) =>
+      scenario.places.flatMap((place) =>
+        place.diagrams === 'none' ? [] : place.diagrams.filter((diagram) => diagram.kind === kind).map((diagram) => ({ scenario, diagram }))
+      )
+    );
+  const states = labelled('state');
+  const classes = labelled('class');
+  assert.ok(new Set(states.map(({ scenario }) => scenario.id)).size >= 2, 'two lifecycle scenarios');
+  assert.ok(new Set(classes.map(({ scenario }) => scenario.id)).size >= 2, 'two type scenarios');
+  for (const { scenario, diagram } of states) {
+    assert.ok(diagram.states, `${scenario.id}: a state label has its expected states`);
+    const text = normalize(scenario.diff);
+    for (const names of diagram.states.states.map(checkNames))
+      assert.ok(names.some((name) => text.includes(normalize(name))), `${scenario.id}: one of ${names.join(', ')} appears in the diff`);
+  }
+  for (const { scenario, diagram } of classes) {
+    assert.ok(diagram.types, `${scenario.id}: a class label has its expected types`);
+    for (const type of diagram.types.types) assert.match(scenario.diff, new RegExp(`\\b${type}\\b`), `${scenario.id}: ${type} appears in the diff`);
+    // Each expected relation is on one line of the diff, or a member of the first type names the second.
+    for (const relation of diagram.types.relations)
+      assert.ok(
+        scenario.diff.split('\n').some((line) => line.includes(relation.from) && line.includes(relation.to)) ||
+          new RegExp(`\\b${relation.from}\\b[\\s\\S]{0,400}\\b\\w+:\\s*[\\w<> ]*\\b${relation.to}\\b`).test(scenario.diff),
+        `${scenario.id}: ${relation.from} → ${relation.to} is shown by the diff`
+      );
+  }
+  const good = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/gateway-interface.json`, 'utf8')) as {
+    places: Array<{ diagrams: Array<Record<string, unknown>> | 'none' }>;
+  };
+  assert.doesNotThrow(() => validateScenario(good, 'good'));
+  const noTypes = structuredClone(good);
+  delete (noTypes.places[1].diagrams as Array<Record<string, unknown>>)[0].types;
+  assert.throws(() => validateScenario(noTypes, 'no expectations'), /"types" object/);
+  const unknownType = structuredClone(good);
+  ((unknownType.places[1].diagrams as Array<Record<string, { relations: Array<{ to: string }> }>>)[0].types.relations[0].to = 'Ledger');
+  assert.throws(() => validateScenario(unknownType, 'unknown type'), /between the listed types/);
+  const lifecycle = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/socket-reconnect-states.json`, 'utf8')) as typeof good;
+  const badPair = structuredClone(lifecycle);
+  ((badPair.places[1].diagrams as Array<Record<string, { transitions: string[][] }>>)[0].states.transitions[0] = ['idle', 'gone']);
+  assert.throws(() => validateScenario(badPair, 'bad pair'), /pairs of the listed states/);
 });
 
 void test('the scenario set has nothing that looks like a secret or a real address', () => {
