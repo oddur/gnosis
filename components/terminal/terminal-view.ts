@@ -23,7 +23,8 @@ export interface TerminalSize {
 export interface TerminalView {
   /** Which renderer drew it: WebGL, or the DOM when WebGL is unavailable or its context was lost. */
   readonly renderer: 'webgl' | 'dom';
-  write(data: string): void;
+  /** Draws output; `done` runs once it is parsed, and any reply the terminal sent to it has gone out. */
+  write(data: string, done?: () => void): void;
   /** Fits the grid to the element; the new size, or undefined while the element has no size (hidden). */
   fit(): TerminalSize | undefined;
   focus(): void;

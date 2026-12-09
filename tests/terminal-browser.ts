@@ -270,10 +270,19 @@ contextBridge.exposeInMainWorld('terminalFixture',{
         ? "Set-Content -Path src/added.ts -Value 'export const added = 1;'"
         : "printf 'export const added = 1;\\n' > src/added.ts"
     );
-    await wait(
-      "document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 2 files viewed'",
-      'Changes to list src/added.ts'
-    );
+    try {
+      await wait(
+        "document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 2 files viewed'",
+        'Changes to list src/added.ts'
+      );
+    } catch (error) {
+      // What the worktree holds, beside what the page shows: was the file written, and did Changes miss it?
+      const status = execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], {
+        cwd: folder,
+        encoding: 'utf8',
+      });
+      throw new Error(`${String(error)}\ngit status in ${folder}:\n${status || '(clean)'}`);
+    }
     assert.equal(await js("!!document.querySelector('.local-on-disk')"), false, 'refreshed, not offered');
     await capture('refreshed');
 
@@ -293,10 +302,11 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     process.exitCode = 1;
   } finally {
     win.destroy();
-    void terminals.dispose();
+    // The shells end before their folder goes: on Windows a shell's working folder cannot be removed while it runs.
+    await Promise.all([terminals.dispose(), registry.stop()]);
     registry.kill();
-    fs.rmSync(root, { recursive: true, force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
     app.exit(process.exitCode ? 1 : 0);
   }
 });

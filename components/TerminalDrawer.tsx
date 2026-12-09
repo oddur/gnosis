@@ -373,7 +373,12 @@ function TerminalPane({
       record(exitLine(code));
       onExit(id, code);
     });
-    const offInput = screen.onInput((data) => writeTerminal(id, data));
+    // Replayed output is history: the shell's old queries in it (ConPTY asks for the device attributes when it starts)
+    // must not be answered again, or the answer lands in the shell's input as typed text ("^[[?1;2c").
+    let replaying = true;
+    const offInput = screen.onInput((data) => {
+      if (!replaying) writeTerminal(id, data);
+    });
     // Main takes a size only once this window owns the terminal: sizes wait for the attach.
     const sizes = createSizeSender((cols, rows) => window.electronAPI.resizeTerminal(id, cols, rows));
     const sendSize = () => sizes.update(screen.fit());
@@ -381,7 +386,9 @@ function TerminalPane({
       .attachTerminal(repo, folder, id)
       .then((snapshot) => {
         if (!alive) return;
-        record(snapshot.data);
+        // A first attach answers what the shell asked; a later one only redraws it.
+        if (!snapshot.replay) replaying = false;
+        screen.write(snapshot.data, () => (replaying = false));
         snapshotEnd = snapshot.end;
         for (const output of held.splice(0)) if (output.end > snapshotEnd) record(output.data);
         if (snapshot.exited) {

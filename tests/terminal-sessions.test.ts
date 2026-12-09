@@ -164,7 +164,9 @@ void test('output is batched to the owner, kept in the ring, and replayed to the
   // A window reopened: it takes over, and its snapshot already holds what was pending for the old one.
   sessions.events.data(id, 'pending');
   const attach = sessions.attach(2, 'klang/engine', '/src/engine', id);
-  assert.deepEqual(attach, { data: 'hello world\r\npending', end: 20, exited: false });
+  assert.deepEqual(attach, { data: 'hello world\r\npending', end: 20, replay: false, exited: false });
+  // A later attach replays output a screen already answered: its queries must not be answered again.
+  assert.equal(sessions.attach(2, 'klang/engine', '/src/engine', id).replay, true);
   flush();
   assert.equal(sent.length, 1, 'the pending batch is not sent twice');
   sessions.events.data(id, '$ ');

@@ -70,7 +70,7 @@ export const createXtermView: CreateTerminalView = (element, { theme, passThroug
     get renderer() {
       return renderer;
     },
-    write: (data) => term.write(data),
+    write: (data, done) => term.write(data, done),
     fit() {
       if (!element.clientWidth || !element.clientHeight) return undefined;
       fit.fit();

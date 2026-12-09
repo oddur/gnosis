@@ -52,6 +52,11 @@ export interface TerminalAttach {
   data: string;
   /** Live output whose `end` is not past this is already in `data`. */
   end: number;
+  /**
+   * A screen showed this output before: its queries (device attributes, cursor position) were answered then and must
+   * not be answered again. False on the first attach, when they still wait for their answer.
+   */
+  replay: boolean;
   exited: boolean;
   exitCode?: number | null;
 }
@@ -72,6 +77,8 @@ interface Session {
   pending: string;
   flush?: unknown;
   pid?: number;
+  /** A screen has attached: later attaches replay output it already answered. */
+  shown: boolean;
   exited: boolean;
   exitCode?: number | null;
 }
@@ -188,6 +195,7 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
         owner,
         ring: createOutputRing(),
         pending: '',
+        shown: false,
         exited: false,
       };
       sessions.set(session.id, session);
@@ -222,8 +230,11 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
       session.flush = undefined;
       session.pending = '';
       session.owner = owner;
+      const replay = session.shown;
+      session.shown = true;
       return {
         ...session.ring.snapshot(),
+        replay,
         exited: session.exited,
         ...(session.exited ? { exitCode: session.exitCode ?? null } : {}),
       };
