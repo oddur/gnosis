@@ -207,7 +207,12 @@ export function holdLandings(
     };
   };
   const resized = new ResizeObserver(() => {
-    if (!hold) return;
+    // Scroll anchoring moves the scroll as it lays out a height change, before this runs and before the scroll event:
+    // counted here, that move is not taken for a jump the reader made.
+    if (!hold) {
+      last = scroller.scrollTop;
+      return;
+    }
     if (busy() || !hold.anchor.isConnected || !scroller.clientHeight || scroller.clientWidth !== hold.width) {
       release();
       return;

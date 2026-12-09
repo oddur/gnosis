@@ -296,8 +296,8 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   for (const child of scroller.children) observer.observe(child);
   scroller.addEventListener('scroll', check, { passive: true });
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
-  /** Whether the hold still corrects the position. */
   noteFollower(scroller, () => !stopped);
+  /** Whether the hold still corrects the position. */
   return Object.assign(stop, { active: () => !stopped });
 }
 

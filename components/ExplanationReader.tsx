@@ -20,6 +20,7 @@ import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
+import { isResizing, RESIZE_SETTLE_MS } from '../lib/resize-activity';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
@@ -118,25 +119,53 @@ export function ExplanationReader({
   }, [review]);
   const navigating = useRef(false);
   const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
+  /** The toolbar shows the section a jump chose, until the reader scrolls on their own. */
+  const jumped = useRef(false);
   // Sections take their real heights soon after the Explanation opens, and those near the view render ahead, so a
   // scroll past one does not find it at an estimate (lib/explanation-reading.ts). The sections sized so far are kept
   // across tab switches; a new review (a regenerate, a new snapshot) sizes them all again, as a section element can
   // stay and hold new content. The section the toolbar reads follows any change of the page's height, such as the end
   // of the page moving while a section takes its height.
-  const sized = useRef({ review, sections: new WeakSet<Element>() });
+  // Heights taken at one width are wrong at another: once the document's width settles at a new value, the pass runs
+  // again.
+  const sized = useRef({ review, width: 0, sections: new WeakSet<Element>() });
   const readSectionRef = useRef(() => {});
   const readingNode = reading.node;
   useEffect(() => {
     const element = readingNode.current;
     if (!active || !element) return;
     const sections = [...element.querySelectorAll<HTMLElement>(':scope > section')];
-    if (sized.current.review !== review) sized.current = { review, sections: new WeakSet() };
-    const stopSizing = sizeSections(element, sections, sized.current.sections);
-    const heights = new ResizeObserver(() => readSectionRef.current());
+    const fresh = () => ({ review, width: element.clientWidth, sections: new WeakSet<Element>() });
+    if (sized.current.review !== review || sized.current.width !== element.clientWidth) sized.current = fresh();
+    let stopSizing = sizeSections(element, sections, sized.current.sections);
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const resizeSettled = () => {
+      settle = undefined;
+      if (!element.clientWidth || element.clientWidth === sized.current.width) return;
+      if (isResizing() || window.document.documentElement.hasAttribute('data-panel-resizing')) {
+        settle = setTimeout(resizeSettled, RESIZE_SETTLE_MS);
+        return;
+      }
+      stopSizing();
+      sized.current = fresh();
+      stopSizing = sizeSections(element, sections, sized.current.sections);
+    };
+    const widths = new ResizeObserver(() => {
+      if (!element.clientWidth || element.clientWidth === sized.current.width) return;
+      clearTimeout(settle);
+      settle = setTimeout(resizeSettled, RESIZE_SETTLE_MS);
+    });
+    widths.observe(element);
+    // A section a jump chose stays the toolbar's until the reader scrolls (readSection).
+    const heights = new ResizeObserver(() => {
+      if (!jumped.current && !stopFollowing.current.active?.()) readSectionRef.current();
+    });
     for (const section of sections) heights.observe(section);
     // A section jump places the page itself, and holds its section while it renders.
     const stopHolding = holdLandings(element, sections, () => navigating.current || !!stopFollowing.current.active?.());
     return () => {
+      clearTimeout(settle);
+      widths.disconnect();
       stopSizing();
       heights.disconnect();
       stopHolding();
@@ -318,6 +347,7 @@ export function ExplanationReader({
       if (window.document.activeElement === origin || window.document.activeElement === window.document.body)
         heading.focus({ preventScroll: true });
       lastSection.current = index;
+      jumped.current = true;
       setSection(index);
       onReadingSection(index);
       reading.onScroll();
@@ -366,12 +396,15 @@ export function ExplanationReader({
       onScroll={trackReading}
       onWheelCapture={() => {
         navigating.current = false;
+        jumped.current = false;
       }}
       onPointerDownCapture={() => {
         navigating.current = false;
+        jumped.current = false;
       }}
       onKeyDownCapture={() => {
         navigating.current = false;
+        jumped.current = false;
       }}
       aria-label="Explanation document"
       tabIndex={0}
