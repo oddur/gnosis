@@ -23,6 +23,10 @@ export interface DiffHunk {
   hunkHeader: string;
   content: string;
   language: string;
+  /**
+   * The code theme's Shiki `<pre>` (lib/highlight.ts `codeThemeShell`), which readers take the theme from. Main sets it
+   * on load; files saved before then hold the full highlighted hunk, which reads the same.
+   */
   renderedHtml: string;
   /**
    * Focused sections (#562): the slice of the hunk this entry shows, as ranges of indexes into `content` lines. Unset

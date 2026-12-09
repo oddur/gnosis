@@ -240,7 +240,7 @@ import { isPrereleaseVersion } from '../lib/version';
 import { upToDateMessage } from '../lib/update-channel';
 import { createUpdateChecks, type UpdateChecks } from './update-checks';
 import type { DiagramPlan, UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
-import { renderDiffHunk, reRenderAllHunks } from '../lib/highlight';
+import { applyCodeTheme } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
 import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
 import { getProvider, type GenerateOptions } from '../lib/provider';
@@ -2305,7 +2305,7 @@ ipcMain.handle('load-review', async (_event, id: string) => {
   const prefs = loadPreferences();
   // A Draw's code stays in main, which reads the saved file; the reader only needs to know it can draw.
   withoutDrawContext(review);
-  await reRenderAllHunks(review, prefs.codeTheme);
+  await applyCodeTheme(review, prefs.codeTheme);
   return review;
 });
 
@@ -2411,7 +2411,7 @@ ipcMain.handle('load-draft-review', async (_event, id: unknown) => {
     slide.fileSummaries = normalizeFileSummaries(slide.fileSummaries, slide.diffHunks);
     slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, review.changedFiles);
   }
-  await reRenderAllHunks(review, loadPreferences().codeTheme);
+  await applyCodeTheme(review, loadPreferences().codeTheme);
   return review;
 });
 
@@ -2424,7 +2424,7 @@ handleInteractive('load-review-images', (_event, reviewId: string, filePath: str
 
 ipcMain.handle('re-render-hunks', async (_event, review: ReviewGuide) => {
   const prefs = loadPreferences();
-  await reRenderAllHunks(review, prefs.codeTheme);
+  await applyCodeTheme(review, prefs.codeTheme);
   return review;
 });
 
@@ -4410,18 +4410,8 @@ async function runBackgroundGeneration(
     includeImageChanges(reviewGuide);
     reportReviewPhase( { reviewId, phase: 'Rendering' });
 
-    // Render syntax-highlighted HTML for each hunk
-    const codeTheme = loadPreferences().codeTheme;
-    for (const slide of reviewGuide.slides) {
-      for (const hunk of slide.diffHunks) {
-        try {
-          hunk.renderedHtml = await renderDiffHunk(hunk.content, hunk.language, codeTheme, hunk.hunkHeader);
-        } catch (err) {
-          console.warn(`[main] Failed to render hunk for ${hunk.filePath}:`, err);
-          hunk.renderedHtml = `<pre class="diff-block">${hunk.content}</pre>`;
-        }
-      }
-    }
+    // The code theme's `<pre>` on each hunk; the renderer highlights the code itself.
+    await applyCodeTheme(reviewGuide, loadPreferences().codeTheme);
 
     // Save review JSON and update history entry to completed
     for (const slide of reviewGuide.slides) {
