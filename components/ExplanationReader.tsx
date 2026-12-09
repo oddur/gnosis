@@ -19,7 +19,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
-import { NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
+import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
@@ -132,9 +132,12 @@ export function ExplanationReader({
     const stopSizing = sizeSections(element, sections, sized.current);
     const heights = new ResizeObserver(() => readSectionRef.current());
     for (const section of sections) heights.observe(section);
+    // A section jump places the page itself, and holds its section while it renders.
+    const stopHolding = holdLandings(element, sections, () => navigating.current || !!stopFollowing.current.active?.());
     return () => {
       stopSizing();
       heights.disconnect();
+      stopHolding();
     };
   }, [review, active, readingNode]);
   useEffect(() => {

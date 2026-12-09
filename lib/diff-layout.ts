@@ -5,6 +5,27 @@ import { noteLayout } from './test-settled';
 
 export type DiffLayout = Preferences['diffLayout'];
 
+/** What keeps each scroller's position now: each entry says whether it still does. */
+const followers = new WeakMap<Element, Set<() => boolean>>();
+
+/** Notes that something places `scroller` while `active()` says so (a kept line, a jump, a held target, a restore). */
+export function noteFollower(scroller: Element, active: () => boolean) {
+  let set = followers.get(scroller);
+  if (!set) followers.set(scroller, (set = new Set()));
+  set.add(active);
+}
+
+/** Whether something noted with noteFollower places `scroller` now. One that has stopped is forgotten. */
+export function scrollerFollowed(scroller: Element): boolean {
+  const set = followers.get(scroller);
+  if (!set) return false;
+  for (const active of [...set]) {
+    if (active()) return true;
+    set.delete(active);
+  }
+  return false;
+}
+
 /** `d` switches between split and unified diffs. `u` and `s` choose one directly. */
 export const DIFF_LAYOUT_KEYS = { toggle: 'd', unified: 'u', split: 's' } as const;
 
@@ -225,7 +246,9 @@ export function followScrollAnchor(
     for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   });
   frame = requestAnimationFrame(step);
-  return Object.assign(stop, { active: () => !stopped && performance.now() <= until && scroller.isConnected });
+  const active = () => !stopped && performance.now() <= until && scroller.isConnected;
+  noteFollower(scroller, active);
+  return Object.assign(stop, { active });
 }
 
 /** Hold a scroll target in place for `duration` ms while content around it renders. Corrections run in a
@@ -269,6 +292,7 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   scroller.addEventListener('scroll', check, { passive: true });
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   /** Whether the hold still corrects the position. */
+  noteFollower(scroller, () => !stopped);
   return Object.assign(stop, { active: () => !stopped });
 }
 
@@ -291,6 +315,7 @@ export function scrollToMovingTarget(
   /** A smooth scroll is on its way and has not landed. */
   let scrolling = false;
   const active = () => !stopped && (scrolling || !!hold?.active());
+  noteFollower(scroller, active);
   const detach = () => {
     scrolling = false;
     clearTimeout(timer);

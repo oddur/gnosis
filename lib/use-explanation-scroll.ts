@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { readReviewState, scheduleReviewStateWrite, writeReviewState } from './renderer-review-state';
-import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from './diff-layout';
+import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor, noteFollower } from './diff-layout';
 import { registerSettled } from './test-settled';
 
 export function explanationPositionKey(id: string, pane: string) {
@@ -183,6 +183,7 @@ export function useExplanationScroll(key: string, active = true) {
       element.addEventListener(type, stop, { passive: true });
     stopRestore.current = stop;
     moving.current = () => stopRestore.current === stop;
+    noteFollower(element, () => stopRestore.current === stop);
     frame = requestAnimationFrame(step);
   }, []);
   /** Keep the reader's place while code changes height in place, as when diffs switch layout. In a long code

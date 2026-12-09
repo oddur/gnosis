@@ -115,15 +115,15 @@ void app.whenReady().then(async () => {
     );
     assert.ok(['5', '6', '7'].every((n) => skipped.includes(n)), `Topics 5 to 7 are not rendered yet: ${skipped.join(', ')}`);
     // A scrollbar drag lands with topic 8 at the top. The topics above it mount their code as it lands and grow past
-    // their code estimates (about 90px for two files), and scroll anchoring does not follow: measured 170 to 200px,
-    // where an unsized topic can move it further. The toolbar must still read the page.
+    // their code estimates (about 90px for two files), and scroll anchoring does not follow; the landing is held
+    // (lib/explanation-reading.ts holdLandings). Without the hold it moved 170 to 200px.
     const landed = await js<number>(
       `(()=>{const c=document.querySelector('.explanation-document');c.scrollTop+=${topic8};return ${topic8}})()`
     );
     await steady('after a scrollbar drag');
     await waitSettled(win.webContents, 'explanation-sections');
     const settled = await js<number>(topic8);
-    assert.ok(Math.abs(settled - landed) <= 250, `The content stays near where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}`);
+    assert.ok(Math.abs(settled - landed) <= 10, `The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}`);
     await wait(`${selectedSection}===${readingSection}`);
     if (!debug.isAttached()) debug.attach('1.3');
     const at = await js<{ x: number; y: number }>(

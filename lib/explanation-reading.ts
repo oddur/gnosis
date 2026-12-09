@@ -1,5 +1,8 @@
 import { atScrollEnd, readingPosition } from './reader-navigation';
-import { registerSettled } from './test-settled';
+import { scrollerFollowed } from './diff-layout';
+import { isResizing } from './resize-activity';
+import { noteLayout, registerSettled } from './test-settled';
+import { jumpOnItsWay } from './tree-symbol-sync';
 
 /** How far below the document's top, in pixels, the reading line sits: a section is read once its top passes it. */
 export const READING_LINE = 80;
@@ -123,5 +126,121 @@ export function sizeSections(
     sizing = [];
     near.disconnect();
     unregister();
+  };
+}
+
+/** How long a landing is held at most, in ms. */
+const LANDING_HOLD = 800;
+
+/**
+ * Holds the reader's place right after a jump lands (a scrollbar drag let go, Home or End, find, a script), for up to
+ * LANDING_HOLD ms. The sections above the landing then mount their code (ExplanationReader's PairedSection), which
+ * grows them past the estimate their size was taken with, and scroll anchoring does not always follow, so the content
+ * moved by up to 200px.
+ *
+ * A jump is a scroll that moves more than the view's height in one step without the pointer down, or a pointer drag
+ * that ends more than that from where it began. While held, the section at the top of the view keeps its place: as a
+ * height change is laid out (ResizeObserver, before the frame paints), what moved it that the browser's anchoring did
+ * not make up for is made up. Nothing is held, and a hold ends, while `blocked()` (a section jump on its way), while
+ * something else places the scroller (lib/diff-layout.ts scrollerFollowed, a jump in Changes on its way), while a
+ * panel is resized, or when the scroller's width changes. The reader's wheel, key, pointer or touch, or any scroll
+ * this did not expect, ends it at once. Returns the cleanup.
+ */
+export function holdLandings(
+  scroller: HTMLElement,
+  sections: readonly HTMLElement[],
+  blocked: () => boolean
+): () => void {
+  const busy = () =>
+    blocked() ||
+    scrollerFollowed(scroller) ||
+    jumpOnItsWay() ||
+    isResizing() ||
+    document.documentElement.hasAttribute('data-panel-resizing');
+  let last = scroller.scrollTop;
+  let pressedAt: number | undefined;
+  /** The held section, its place in the document's content, the scroll position then, and the width. */
+  let hold:
+    | { anchor: HTMLElement; place: number; scrollTop: number; width: number; timer: ReturnType<typeof setTimeout> }
+    | undefined;
+  const placeOf = (section: HTMLElement) =>
+    section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+  const release = () => {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold = undefined;
+  };
+  const arm = () => {
+    release();
+    if (busy() || !scroller.clientHeight) return;
+    const top = scroller.getBoundingClientRect().top;
+    const position = readingPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, top);
+    const anchor = sections.at(Math.max(0, position));
+    if (!anchor) return;
+    hold = {
+      anchor,
+      place: placeOf(anchor),
+      scrollTop: scroller.scrollTop,
+      width: scroller.clientWidth,
+      timer: setTimeout(release, LANDING_HOLD),
+    };
+  };
+  const resized = new ResizeObserver(() => {
+    if (!hold) return;
+    if (busy() || !hold.anchor.isConnected || !scroller.clientHeight || scroller.clientWidth !== hold.width) {
+      release();
+      return;
+    }
+    const change = placeOf(hold.anchor) - hold.place;
+    const missed = change - (scroller.scrollTop - hold.scrollTop);
+    if (Math.abs(change) >= 1 && Math.abs(missed) >= 1) {
+      scroller.scrollTop += missed;
+      noteLayout({
+        kind: 'keep-place',
+        where: 'explanation',
+        scrollTop: Math.round(scroller.scrollTop),
+        detail: `shift ${Math.round(missed)}`,
+      });
+    }
+    hold.place = placeOf(hold.anchor);
+    hold.scrollTop = scroller.scrollTop;
+    last = scroller.scrollTop;
+  });
+  for (const section of sections) resized.observe(section);
+  const scrolled = () => {
+    const top = scroller.scrollTop;
+    const moved = top - last;
+    last = top;
+    // Held, the scroll stays where the hold left it; anything else moved it, and wins.
+    if (hold) {
+      if (Math.abs(top - hold.scrollTop) > 1) release();
+      return;
+    }
+    if (pressedAt === undefined && Math.abs(moved) > scroller.clientHeight) arm();
+  };
+  const pressed = () => {
+    release();
+    pressedAt = scroller.scrollTop;
+  };
+  const letGo = () => {
+    if (pressedAt === undefined) return;
+    const from = pressedAt;
+    pressedAt = undefined;
+    if (Math.abs(scroller.scrollTop - from) > scroller.clientHeight) arm();
+  };
+  const inputs = ['wheel', 'keydown', 'touchstart'] as const;
+  scroller.addEventListener('scroll', scrolled, { passive: true });
+  scroller.addEventListener('pointerdown', pressed, { passive: true });
+  window.addEventListener('pointerup', letGo, { passive: true });
+  window.addEventListener('pointercancel', letGo, { passive: true });
+  for (const type of inputs) window.addEventListener(type, release, { capture: true, passive: true });
+  return () => {
+    release();
+    resized.disconnect();
+    scroller.removeEventListener('scroll', scrolled);
+    scroller.removeEventListener('pointerdown', pressed);
+    window.removeEventListener('pointerup', letGo);
+    window.removeEventListener('pointercancel', letGo);
+    for (const type of inputs) window.removeEventListener(type, release, { capture: true });
   };
 }

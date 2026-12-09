@@ -394,3 +394,18 @@ void test('keepDiffLineInView gives way to a jump: none while one is on its way,
     page.restore();
   }
 });
+
+void test('a scroller is followed while something noted on it is active, and forgets what has stopped', async () => {
+  const { noteFollower, scrollerFollowed } = await import('../lib/diff-layout');
+  const scroller = {} as Element;
+  const other = {} as Element;
+  assert.equal(scrollerFollowed(scroller), false);
+  let holding = true;
+  noteFollower(scroller, () => holding);
+  assert.equal(scrollerFollowed(scroller), true);
+  assert.equal(scrollerFollowed(other), false, 'only the scroller it was noted on');
+  holding = false;
+  assert.equal(scrollerFollowed(scroller), false);
+  holding = true;
+  assert.equal(scrollerFollowed(scroller), false, 'a follower that stopped is forgotten');
+});
