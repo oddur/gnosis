@@ -116,7 +116,49 @@ export interface SnapshotSymbol {
   start: number;
   end: number;
   target: string;
+  /**
+   * The symbol's review item id (`class:Store>method:flush`, lib/symbol-links.ts `SymbolLinkTarget`), as the file
+   * outlines name their entries: the reader's peek lists the sections whose outline changes it. Absent in older files.
+   */
+  id?: string;
 }
+
+/**
+ * A note in a hunk, as the tab's diff shows it when "Inline explanations" is on: a symbol's note (lib/symbol-notes.ts,
+ * components/SymbolNoteView.tsx) or, in an explanation written before symbol notes, a line's note
+ * (lib/inline-explanations.ts, components/InlineCodeExplanation.tsx). `at` is where it goes: above the hunk's first row
+ * (`lead`, a symbol note only), or under a row, by its line on its side; the hunk's HTML holds that row's annotation
+ * slot (`data-annotation-slot`), and a note without one shows nothing. Absent in older files.
+ */
+export type SnapshotNote = (
+  | {
+      kind: 'symbol';
+      /** The note's content key (lib/symbol-notes.ts `symbolNoteKey`): what its collapsed state is kept by. */
+      key: string;
+      /** Its name with the definitions around it, `Store.save`. */
+      name: string;
+      change: 'added' | 'modified' | 'deleted';
+      does: string;
+      changed?: string;
+    }
+  | { kind: 'line'; text: string }
+) & {
+  at: 'lead' | { side: 'after' | 'before'; line: number };
+  /** Its inline code spans that name a changed symbol, as the tab links them (components/SymbolLink.tsx). */
+  links?: SnapshotNoteLink[];
+};
+
+/** A code span of a note that names a changed symbol: where it goes (a symbol target), and the name and file it says. */
+export interface SnapshotNoteLink {
+  code: string;
+  target: string;
+  name: string;
+  path: string;
+}
+
+/** The annotation slot a note under a row fills (Pierre's `getLineAnnotationName`), as the hunk's HTML marks it. */
+export const noteSlot = (at: { side: 'after' | 'before'; line: number }) => `annotation-${at.side === 'after' ? 'additions' : 'deletions'}-${at.line}`;
+export const NOTE_SLOT = /^annotation-(?:additions|deletions)-\d{1,7}$/;
 
 /** The reader's fragment for a line of a section's code: `R` for a new-side line, `L` for an old one. */
 export function snapshotLineHref(section: number, path: string, side: 'after' | 'before', line: number): string {
@@ -162,6 +204,8 @@ export interface SnapshotHunk {
   symbols?: SnapshotSymbol[];
   /** The gap above it, when it holds changes the section shows elsewhere or leaves out. */
   gap?: SnapshotGap;
+  /** Its inline explanations, in the order the tab stacks them. */
+  notes?: SnapshotNote[];
   html: string;
 }
 
@@ -299,6 +343,9 @@ export const SNAPSHOT_LIMITS = {
   sliceNames: 200,
   /** A section's migrations with a schema view. */
   schemaReports: 50,
+  /** A hunk's inline explanations, and the linked code spans of one (lib/symbol-notes.ts keeps 120 per explanation). */
+  notesPerHunk: 50,
+  noteLinks: 20,
   checks: 30,
   terms: 200,
   prs: 50,
@@ -562,7 +609,51 @@ function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
   const start = count(symbol.start, 'symbol start');
   const end = count(symbol.end, 'symbol end');
   if (line < 1 || end <= start || end > SYMBOL_COLUMN_MAX) fail('symbol columns are out of range');
-  return { line, side, start, end, target: symbolTarget(symbol.target, links) };
+  return defined({ line, side, start, end, target: symbolTarget(symbol.target, links), id: optionalString(symbol.id, 'symbol id', OUTLINE_ID_MAX) });
+}
+
+/** What a note's text may hold: a symbol note's sentences are capped at 320 characters, a line note's too. */
+export const NOTE_TEXT_MAX = 2000;
+const NOTE_CHANGES = ['added', 'modified', 'deleted'] as const;
+
+function validateNote(v: unknown, links: LinkScope): SnapshotNote {
+  const note = object(v, 'note');
+  const at: SnapshotNote['at'] =
+    note.at === 'lead'
+      ? ('lead' as const)
+      : (() => {
+          const place = object(note.at, 'note place');
+          return { side: side(place.side, 'note'), line: line(place.line, 'note line') };
+        })();
+  const noteLinks =
+    note.links === undefined
+      ? undefined
+      : list(note.links, 'note links', SNAPSHOT_LIMITS.noteLinks).map((l) => {
+          const link = object(l, 'note link');
+          return {
+            code: string(link.code, 'note link code', 300),
+            target: symbolTarget(link.target, links),
+            name: string(link.name, 'note link name', 300),
+            path: string(link.path, 'note link path', 1000),
+          };
+        });
+  const common = defined({ at, links: noteLinks?.length ? noteLinks : undefined });
+  if (note.kind === 'line') {
+    // A line's note goes under its own line.
+    if (at === 'lead') fail('a line note has no line');
+    return { kind: 'line', text: string(note.text, 'note', NOTE_TEXT_MAX), ...common };
+  }
+  if (note.kind !== 'symbol') return fail('note kind is unknown');
+  const noteChange = (NOTE_CHANGES as readonly unknown[]).includes(note.change) ? (note.change as (typeof NOTE_CHANGES)[number]) : fail('note change is unknown');
+  return defined({
+    kind: 'symbol' as const,
+    key: string(note.key, 'note key', 200),
+    name: string(note.name, 'note name', SECTION_SYMBOL_NAME_MAX),
+    change: noteChange,
+    does: string(note.does, 'note', NOTE_TEXT_MAX),
+    changed: optionalString(note.changed, 'note', NOTE_TEXT_MAX),
+    ...common,
+  });
 }
 
 function validateHunk(v: unknown, links: LinkScope): SnapshotHunk {
@@ -586,6 +677,10 @@ function validateHunk(v: unknown, links: LinkScope): SnapshotHunk {
     symbols:
       hunk.symbols === undefined ? undefined : list(hunk.symbols, 'hunk symbols', SNAPSHOT_LIMITS.symbolsPerHunk).map((s) => validateSymbol(s, links)),
     gap: hunk.gap === undefined ? undefined : validateGap(hunk.gap, links),
+    notes: (() => {
+      const notes = hunk.notes === undefined ? undefined : list(hunk.notes, 'hunk notes', SNAPSHOT_LIMITS.notesPerHunk).map((n) => validateNote(n, links));
+      return notes?.length ? notes : undefined;
+    })(),
     html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
   });
 }
@@ -1012,6 +1107,27 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
               : `This file describes changes in ${repo}. Anyone with the file can read it.`,
           ]
   );
+}
+
+/**
+ * The sections whose code changes a symbol: each file block of its path whose outline lists its id (the tab's outline,
+ * lib/symbol-outline.ts), at the entry's first changed line. Without an id, or outlines, none: a guess by name could
+ * name another symbol.
+ */
+export function symbolChanges(
+  sections: readonly Pick<SnapshotSection, 'files'>[],
+  path: string | undefined,
+  id: string | undefined
+): { section: number; path: string; side: 'after' | 'before'; line: number }[] {
+  if (!path || !id) return [];
+  return sections.flatMap((section, index) => {
+    for (const file of section.files) {
+      if (file.path !== path) continue;
+      const entry = file.outline?.find((symbol) => symbol.id === id);
+      if (entry) return [{ section: index + 1, path, side: entry.side, line: entry.line }];
+    }
+    return [];
+  });
 }
 
 /**

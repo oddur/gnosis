@@ -1,4 +1,6 @@
-import type { DiffHunk, ReviewGuide, Slide } from './types';
+import type { DiffHunk, InlineExplanation, ReviewGuide, Slide } from './types';
+import { normalizeInlineExplanations } from './inline-explanations';
+import { shownSymbolNotes } from './symbol-notes';
 import { afterLines, hunkCounts, matchesAfter, type ElsewhereChange, type GapHunk, type HiddenChange, type HiddenTarget } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
@@ -17,7 +19,7 @@ import type { MoveMark } from './moved-symbols-core';
 import { noiseFilterOn, patchHunks, quietLines, type NoiseBlock } from './semantic-noise';
 import { syntaxLanguage } from './syntax-scope';
 import { pathFileKinds } from './file-kinds';
-import { snapshotGaps, snapshotOutline, snapshotSectionSymbols, type BlockOutline } from './explanation-snapshot-code';
+import { snapshotGaps, snapshotNotes, snapshotOutline, snapshotSectionSymbols, type BlockOutline } from './explanation-snapshot-code';
 import { reviewGapHunks } from './review-gap-hunks';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, reviewFileStatus, type DiffAppearance } from './review-diff';
 import { topToBottomSource } from './diagram-direction';
@@ -111,6 +113,11 @@ export interface SnapshotDiffInput {
   theme: string;
   /** The hunks the section shows (lib/review-gap-hunks.ts), the same ones ReviewDiff hands to ChangesDiff. */
   hunks: GapHunk[];
+  /**
+   * Each hunk's rows that an inline explanation goes under, as the tab's diff annotates them: the rendered hunk holds an
+   * annotation slot there (`splitDiffHtml` keeps it as `data-annotation-slot`).
+   */
+  annotations?: ({ side: 'after' | 'before'; line: number }[] | undefined)[];
 }
 
 /**
@@ -174,14 +181,19 @@ export function sectionDiffInputs(
     return { ...group, hunks: ranged.hunks, hidden: ranged.hidden };
   });
   const elsewhere = elsewhereChanges(groups, (filePath) => metadata.get(filePath)?.status);
+  const lineNotes = sectionLineNotes(review, slide);
   return groups.flatMap((group) => {
     if (imageMimeType(group.filePath)) return [];
     const known = metadata.get(group.filePath);
     const status = reviewFileStatus(known?.status, group.hunks);
-    // Review checks stay in view with context around them, as in the tab (components/SlideView.tsx `pinnedLines`).
-    const pins = (slide.reviewChecks ?? [])
-      .filter((check) => check.filePath === group.filePath && check.startLine != null)
-      .map((check) => ({ line: check.startLine as number }));
+    // Review checks stay in view with context around them, as in the tab (components/SlideView.tsx `pinnedLines`), and
+    // so do the lines of an older explanation's line notes (ReviewDiff's pins), shown as Inline explanations are by default.
+    const pins = [
+      ...(slide.reviewChecks ?? [])
+        .filter((check) => check.filePath === group.filePath && check.startLine != null)
+        .map((check) => ({ line: check.startLine as number })),
+      ...lineNotes.filter((note) => note.filePath === group.filePath).map((note) => ({ line: note.line, side: note.side })),
+    ];
     const shown = reviewGapHunks(group.hunks, { status, context, pins });
     if (!shown.hunks.length) return [];
     return [
@@ -219,6 +231,14 @@ export type SectionDiffInput = SnapshotDiffInput & {
   elsewhere?: ElsewhereChange[];
   expandable: boolean;
 };
+
+/**
+ * An older explanation's line notes on a section (lib/inline-explanations.ts), checked against its saved hunks as the
+ * tab checks them (components/SlideView.tsx): a note whose code no longer matches its line is never shown.
+ */
+export function sectionLineNotes(review: Pick<ReviewGuide, 'changedFiles'>, slide: Pick<Slide, 'inlineExplanations' | 'diffHunks'>): InlineExplanation[] {
+  return normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, review.changedFiles);
+}
 
 const isStatus = (value: unknown): value is SnapshotFile['status'] =>
   value === 'added' || value === 'deleted' || value === 'modified' || value === 'renamed';
@@ -556,18 +576,32 @@ export async function buildExplanationSnapshot(
     const outlines: BlockOutline[] = [];
     if (code === 'diffs') {
       const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance);
+      const lineNotes = sectionLineNotes(review, slide);
       files = await Promise.all(
-        inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...input }, block) => {
-          themes.add(input.theme);
+        inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
+          themes.add(shown.theme);
+          // The inline explanations on this block, placed as the tab's diff places them; the rows they go under are
+          // annotated in the highlighted hunks, as the tab's are.
+          const notes = snapshotNotes(
+            gapHunks,
+            { symbols: shownSymbolNotes(review.symbolNotes, filePath), lines: lineNotes.filter((note) => note.filePath === filePath) },
+            (text) => linker.noteLinks(text)
+          );
+          const input = notes.annotations.some(Boolean) ? { ...shown, annotations: notes.annotations } : shown;
           const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers)]);
           const html = rendered.map((one) => splitDiffHtml(one, styles));
           // The file's length bounds its gaps only when its text is the code the hunks show (lib/diff-gaps.ts `matchesAfter`).
           const lines = definitions?.afterText === undefined ? undefined : afterLines(definitions.afterText);
           const fileLength = lines && matchesAfter(input.hunks, lines) ? lines.length : undefined;
-          const scopes = snapshotScopes(input.hunks, patch, definitions && {
-            ...definitions,
-            ...(fileLength !== undefined ? { afterLines: fileLength } : {}),
-          });
+          const scopes = snapshotScopes(
+            input.hunks,
+            patch,
+            definitions && {
+              ...definitions,
+              ...(fileLength !== undefined ? { afterLines: fileLength } : {}),
+            },
+            input.status
+          );
           const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
@@ -596,6 +630,7 @@ export async function buildExplanationSnapshot(
               ...(scopes[i] ? { scope: scopes[i] } : {}),
               ...(symbols[i] ? { symbols: symbols[i] } : {}),
               ...(gaps.hunks[i] ? { gap: gaps.hunks[i] } : {}),
+              ...(notes.notes[i] ? { notes: notes.notes[i] } : {}),
               html: html[i] ?? '',
             })),
             ...(gaps.trailing ? { trailingGap: gaps.trailing } : {}),
@@ -864,6 +899,9 @@ function stripMechanism(scene: NonNullable<ReturnType<typeof normalizeMechanism>
 export function splitDiffHtml(html: string, styles: Set<string>): string {
   return html
     .replace(/^\s*<svg data-icon-sprite[\s\S]*?<\/svg>/, '')
+    // An inline explanation's annotation slot, as a plain mark the reader turns back into the slot (a <slot> is not
+    // plain highlighted code: lib/explanation-snapshot.ts `isPlainDiffHtml`).
+    .replace(/<slot name="(annotation-(?:additions|deletions)-\d{1,7})"><\/slot>/g, '<span data-annotation-slot="$1"></span>')
     .replace(/<style[^>]*>([\s\S]*?)<\/style>/g, (_match, css: string) => {
       styles.add(css);
       return '';

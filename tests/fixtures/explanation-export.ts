@@ -292,8 +292,46 @@ export function exportParityFixtureReview(): ReviewGuide {
   second.affectedFiles = [worker, migration];
   third.diffHunks = [...third.diffHunks, slice(9, 12, 'fn stop', 'w-stop')];
   third.affectedFiles = [...third.affectedFiles, worker];
+  // Inline explanations: symbol notes on the worker's `start` (above its hunk's first row) and `pause` (under the row
+  // before it), one naming a changed symbol; and an older explanation's line note on `start`'s new line.
+  review.symbolNotes = [
+    { ...WORKER_NOTES[0], filePath: worker },
+    { ...WORKER_NOTES[1], filePath: worker },
+    // A note on a symbol no section changes: never shown.
+    { key: 'note-idle', filePath: worker, kind: 'function', name: 'idle', change: 'modified', side: 'after', start: 30, end: 34, does: 'Never placed.' },
+  ];
+  second.inlineExplanations = [{ filePath: worker, line: 2, side: 'RIGHT', code: 'return begin();', text: WORKER_LINE_NOTE }];
   return review;
 }
+
+/** The parity fixture's symbol notes on the worker (lib/symbol-notes.ts), without their file. */
+export const WORKER_NOTES = [
+  {
+    key: 'note-start',
+    kind: 'function' as const,
+    name: 'start',
+    change: 'modified' as const,
+    side: 'after' as const,
+    start: 1,
+    end: 3,
+    old: { start: 1, end: 3 },
+    does: 'Starts the worker and hands it to `dispatch`.',
+    changed: 'Now begins through the queue instead of returning 0.',
+  },
+  {
+    key: 'note-pause',
+    kind: 'function' as const,
+    name: 'pause',
+    change: 'modified' as const,
+    side: 'after' as const,
+    start: 5,
+    end: 7,
+    old: { start: 4, end: 6 },
+    does: 'Pauses the worker until its queue drains.',
+    changed: 'Waits for the drain instead of returning at once.',
+  },
+];
+export const WORKER_LINE_NOTE = 'Begins the worker before it takes a command.';
 
 /** The definitions the parity fixture's files have, by path in the repository, as the export reads them. */
 export function exportParityDefinitions(path: string): { after?: SyntaxDefinition[]; before?: SyntaxDefinition[] } | undefined {

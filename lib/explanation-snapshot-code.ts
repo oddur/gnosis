@@ -1,4 +1,6 @@
-import { diffGaps, markElsewhere, markHidden, sealedGaps, type DiffGap, type ElsewhereChange, type GapHunk, type HiddenChange, type HiddenTarget } from './diff-gaps';
+import { diffGaps, markElsewhere, markHidden, sealedGaps, type DiffGap, type ElsewhereChange, type GapHunk, type GapPart, type HiddenChange, type HiddenTarget } from './diff-gaps';
+import { symbolNoteLines, type SymbolNote } from './symbol-notes';
+import type { InlineExplanation } from './types';
 import { outlineListing, type OutlineListing } from './outline-listing';
 import { outlineEntries, sectionSymbols } from './section-symbols';
 import { TOP_LEVEL_ID, type ChangedSymbol } from './symbol-outline';
@@ -7,6 +9,7 @@ import type { MoveMark } from './moved-symbols-core';
 import {
   CRUMB_KEYWORD_MAX,
   CRUMB_TEXT_MAX,
+  NOTE_TEXT_MAX,
   OUTLINE_ID_MAX,
   SECTION_SYMBOL_NAME_MAX,
   SNAPSHOT_LIMITS,
@@ -14,6 +17,8 @@ import {
   type SnapshotCrumb,
   type SnapshotGap,
   type SnapshotHiddenTarget,
+  type SnapshotNote,
+  type SnapshotNoteLink,
   type SnapshotOutlineSymbol,
   type SnapshotSectionSymbol,
 } from './explanation-snapshot';
@@ -116,6 +121,82 @@ export function snapshotSectionSymbols(blocks: readonly BlockOutline[]): Snapsho
       side: symbol.goTo.side,
       line: symbol.goTo.line,
     }));
+}
+
+/** A line note as the tab's diff takes it (lib/inline-explanations.ts), already checked against the section's hunks. */
+type LineNote = Pick<InlineExplanation, 'side' | 'line' | 'text'>;
+
+/** The lines each shown hunk has, by side: `after:12`, `before:9`. */
+function hunkLines(hunk: GapHunk): Set<string> {
+  const lines = new Set<string>();
+  let oldLine = hunk.oldStart,
+    newLine = hunk.newStart;
+  for (const row of hunk.rows) {
+    if (row.type !== '+') lines.add(`before:${oldLine++}`);
+    if (row.type !== '-') lines.add(`after:${newLine++}`);
+  }
+  return lines;
+}
+
+/**
+ * A file block's inline explanations, as the tab's diff places them (components/ChangesDiff.tsx, ReviewDiff): each
+ * symbol note right above its symbol where a shown hunk changes it (lib/symbol-notes.ts `symbolNoteLines`), above the
+ * hunk's first row or under the row before the symbol; each line note under its own line, where a hunk shows it. A
+ * note with no place in the shown hunks is left out, as the tab shows none. Per hunk: its notes, in the tab's order
+ * (line notes, then symbol notes under a row), and the rows its HTML needs an annotation slot under.
+ */
+export function snapshotNotes(
+  hunks: readonly GapHunk[],
+  { symbols, lines }: { symbols: readonly SymbolNote[]; lines: readonly LineNote[] },
+  links: (text: string) => SnapshotNoteLink[] = () => []
+): { notes: (SnapshotNote[] | undefined)[]; annotations: ({ side: 'after' | 'before'; line: number }[] | undefined)[] } {
+  const notes: SnapshotNote[][] = hunks.map(() => []);
+  const shown = hunks.map(hunkLines);
+  const owner = (at: { side: 'after' | 'before'; line: number }) => shown.findIndex((set) => set.has(`${at.side}:${at.line}`));
+  const withLinks = <T extends SnapshotNote>(note: T, text: string): T => {
+    const found = links(text).slice(0, SNAPSHOT_LIMITS.noteLinks);
+    return found.length ? { ...note, links: found } : note;
+  };
+  // Line notes first: on a row, the tab stacks a row's own notes above a symbol's note under it.
+  const seen = new Set<string>();
+  for (const note of lines) {
+    const at = { side: note.side === 'LEFT' ? ('before' as const) : ('after' as const), line: note.line };
+    const index = owner(at);
+    if (index < 0) continue;
+    const text = clip(note.text, NOTE_TEXT_MAX);
+    if (seen.has(`${at.side}:${at.line}:${text}`)) continue;
+    seen.add(`${at.side}:${at.line}:${text}`);
+    notes[index].push(withLinks({ kind: 'line', text, at }, note.text));
+  }
+  const parts: GapPart[] = hunks.map((hunk, index) => ({ kind: 'hunk', key: String(index), hunk }));
+  for (const [note, place] of symbolNoteLines(parts, symbols)) {
+    if (!note.does) continue;
+    const at = 'hunk' in place ? ('lead' as const) : { side: place.side, line: place.line };
+    const index = at === 'lead' ? Number((place as { hunk: string }).hunk) : owner(at);
+    if (!(index >= 0 && index < hunks.length)) continue;
+    notes[index].push(
+      withLinks(
+        {
+          kind: 'symbol',
+          key: clip(note.key, 200),
+          name: clip(note.name, SECTION_SYMBOL_NAME_MAX),
+          change: note.change,
+          does: clip(note.does, NOTE_TEXT_MAX),
+          ...(note.changed ? { changed: clip(note.changed, NOTE_TEXT_MAX) } : {}),
+          at,
+        },
+        `${note.does} ${note.changed ?? ''}`
+      )
+    );
+  }
+  return {
+    notes: notes.map((list) => (list.length ? list.slice(0, SNAPSHOT_LIMITS.notesPerHunk) : undefined)),
+    annotations: notes.map((list) => {
+      const rows = new Map<string, { side: 'after' | 'before'; line: number }>();
+      for (const note of list.slice(0, SNAPSHOT_LIMITS.notesPerHunk)) if (note.at !== 'lead') rows.set(`${note.at.side}:${note.at.line}`, note.at);
+      return rows.size ? [...rows.values()] : undefined;
+    }),
+  };
 }
 
 /**

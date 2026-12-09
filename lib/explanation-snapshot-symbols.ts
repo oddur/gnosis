@@ -7,8 +7,19 @@ import type { SymbolLinkTarget, SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
-import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, snapshotLineHref, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
+import {
+  CRUMB_KEYWORD_MAX,
+  CRUMB_TEXT_MAX,
+  OUTLINE_ID_MAX,
+  SYMBOL_COLUMN_MAX,
+  isSnapshotTarget,
+  snapshotLineHref,
+  type SnapshotNoteLink,
+  type SnapshotScope,
+  type SnapshotSymbol,
+} from './explanation-snapshot';
 import { showHiddenCharacters } from './visible-characters';
+import { outlineDefinitions } from './explanation-snapshot-code';
 export { GITHUB_BLOB, SNAPSHOT_LINE, snapshotLineHref } from './explanation-snapshot';
 
 /**
@@ -39,6 +50,8 @@ export interface SnapshotLinker {
   hunkSymbols(filePath: string, hunks: readonly GapHunk[]): (SnapshotSymbol[] | undefined)[];
   /** Markdown with each inline code span that names a changed symbol as a link to it (components/SymbolLink.tsx). */
   prose(markdown: string): string;
+  /** The inline code spans of a note's text that name a changed symbol, with where each goes (components/SymbolLink.tsx). */
+  noteLinks(text: string): SnapshotNoteLink[];
 }
 
 /** The PR repository a symbol's PR is in, when the export names it. */
@@ -89,13 +102,26 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
           const line = side === 'before' ? oldLine : newLine;
           for (const span of resolvableIn(resolver, row.text, { ...place, side, line })) {
             const target = link(span.target);
-            if (target && span.end <= SYMBOL_COLUMN_MAX) symbols.push({ line, side, start: span.start, end: span.end, target });
+            if (target && span.end <= SYMBOL_COLUMN_MAX)
+              symbols.push({ line, side, start: span.start, end: span.end, target, ...(span.target.id.length <= OUTLINE_ID_MAX ? { id: span.target.id } : {}) });
           }
           if (row.type !== '+') oldLine++;
           if (row.type !== '-') newLine++;
         }
         return symbols.length ? symbols.slice(0, MAX_SYMBOLS_PER_HUNK) : undefined;
       });
+    },
+    noteLinks(text) {
+      if (!resolver) return [];
+      const found = new Map<string, SnapshotNoteLink>();
+      // Inline Markdown, as the note draws it: each single-backtick span that resolves, once.
+      for (const [, code] of text.matchAll(/(?<!`)`([^`\n]+)`(?!`)/g)) {
+        if (found.has(code) || code.length > 300) continue;
+        const target = resolver.resolve(code);
+        const to = target && link(target);
+        if (target && to) found.set(code, { code, target: to, name: clip(target.name, 300), path: clip(target.path, 1000) });
+      }
+      return [...found.values()];
     },
     prose(markdown) {
       if (!resolver) return markdown;
@@ -215,16 +241,24 @@ const clip = (text: string, limit: number) => {
 export function snapshotScopes(
   hunks: GapHunk[],
   patch: string | undefined,
-  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number }
+  definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number },
+  status?: string
 ): (SnapshotScope | undefined)[] {
   // With the file's length, the gaps end where the file does, as the tab's do once it has the after side.
   const keysOf = (parts: GapPart[]) => parts.flatMap((part) => (part.kind === 'hunk' ? [part.key] : []));
-  const exact = definitions?.after ? diffGaps(hunks, definitions.afterLines, { partial: true }) : undefined;
-  if (definitions?.after && exact) {
-    const parts = revealedParts(hunks, exact, {});
+  // An added file has no old side and a deleted file no new one: the tab reads the side it has as the whole file
+  // (components/useDiffFileModel.tsx `fileDefinitions`), so a deleted file's hunks are named by its old definitions, and
+  // such a file is one block with no gaps.
+  const whole = status === 'added' || status === 'deleted';
+  const sides = definitions && { ...outlineDefinitions(definitions, status), afterLines: definitions.afterLines };
+  const gaps = sides?.after ? diffGaps(hunks, sides.afterLines, { partial: true }) : undefined;
+  const exact = gaps ?? (sides?.after && whole ? [] : undefined);
+  if (sides?.after && exact) {
+    // Without gaps, the hunks as they are, as the tab takes them (components/useDiffFileModel.tsx `parts`).
+    const parts: GapPart[] = gaps ? revealedParts(hunks, gaps, {}) : hunks.map((hunk, index) => ({ kind: 'hunk', key: `h${index}`, hunk }));
     const keys = keysOf(parts);
     if (keys.length === hunks.length) {
-      const scopes = hunkScopes(parts, exact, definitions, shownLines(parts).after);
+      const scopes = hunkScopes(parts, exact, sides, shownLines(parts).after);
       return keys.map((key) => snapshotScope(scopes.get(key), true));
     }
   }

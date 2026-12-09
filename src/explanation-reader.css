@@ -36,6 +36,8 @@
 @source "../components/SectionSymbols.tsx";
 @source "../components/SchemaDiffCards.tsx";
 @source "../components/SchemaDiagramCard.tsx";
+@source "../components/SymbolNoteView.tsx";
+@source "../components/InlineCodeExplanation.tsx";
 
 @layer base {
   html,
@@ -263,6 +265,7 @@
 @media print {
   .snapshot-header { position: static; }
   .snapshot-keys,
+  .snapshot-peek,
   .explanation-split-handle { display: none; }
   .snapshot-reader { height: auto; }
   .snapshot-reader .explanation-split,
@@ -271,3 +274,53 @@
   .snapshot-reader .review-file-group > .changes-file-header { position: static; }
   .snapshot-reader .diff-hunk > .diff-gap[data-hunk-header] { position: static; box-shadow: none; }
 }
+
+/* "Inline explanations", the tab's checkbox (.inline-explanations-toggle), among the header's actions. */
+.snapshot-notes-toggle { min-height: 32px; padding: 0 4px; white-space: nowrap; }
+.snapshot-notes-toggle:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+@media (max-width: 640px) {
+  .snapshot-notes-toggle { margin-right: auto; }
+}
+
+/* A linked name's peek: where it is defined, its first rows, and the sections that change it. */
+.snapshot-peek {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(420px, calc(100vh - 24px));
+  padding: 10px 12px 12px;
+  overflow: auto;
+  font-size: var(--type-control);
+  line-height: 1.5;
+  color: var(--popover-foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px -12px color-mix(in srgb, var(--foreground) 35%, transparent);
+}
+.snapshot-peek-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; min-width: 0; }
+.snapshot-peek-name { font-family: var(--font-mono); font-weight: 600; color: var(--foreground); }
+.snapshot-peek-where { min-width: 0; overflow-wrap: anywhere; font-size: var(--type-caption); color: var(--muted-foreground); }
+/* Pierre's own rows and background, as the section's code draws them. */
+.snapshot-peek-code { flex: none; overflow: hidden; border-radius: var(--radius-sm); }
+.snapshot-peek-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.snapshot-peek-go {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 0;
+  font-weight: 500;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border);
+  text-underline-offset: 3px;
+}
+.snapshot-peek-go:hover { text-decoration-color: var(--ring); }
+.snapshot-peek-meta { font-weight: 400; font-size: var(--type-caption); color: var(--muted-foreground); text-decoration: none; }
+.snapshot-peek-changes { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: var(--type-caption); color: var(--muted-foreground); }
+.snapshot-peek-changes button { padding: 0; color: var(--foreground); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.snapshot-peek-changes button:hover { text-decoration-color: var(--ring); }
+:is(.snapshot-peek-go, .snapshot-peek-changes button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
