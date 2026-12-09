@@ -687,6 +687,7 @@ void app.whenReady().then(async () => {
         "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0";
     await js(diffHelpers);
     const call = 'new Store().flush()';
+    const USES_FLUSH = `(()=>{const n=window.diffNames('gnosis-symbol-uses');return n.length>0&&n.every(x=>x==='flush')&&document.documentElement.dataset.symbolUses===String(n.length)})()`;
     const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
     const diffArgs = (root: string, text: string, word: string) => [root, text, word].map((a) => JSON.stringify(a)).join(',');
     const hover = (root: string, text: string, word: string, meta = true) =>
@@ -729,6 +730,11 @@ void app.whenReady().then(async () => {
       `JSON.stringify(window.diffNames("gnosis-symbol-link-hint"))==='["flush"]'`,
       `({hint:window.diffNames("gnosis-symbol-link-hint"),strong:window.diffNames("gnosis-symbol-link"),at:window.diffAt(${diffArgs(tasksRow, call, 'flush')}).state})`
     );
+    // The name under the pointer tints its uses in the file's rows on screen (lib/symbol-uses.ts): only `flush`.
+    await waitStep(USES_FLUSH, "({uses:window.diffNames('gnosis-symbol-uses'),count:document.documentElement.dataset.symbolUses})");
+    // A name that goes nowhere has none.
+    assert.equal(await hover(tasksRow, call, 'Store', false), 'none');
+    await wait("!CSS.highlights.has('gnosis-symbol-uses')");
     // ⌘ held on its own: every linking name in the rows on screen underlines, and so does every link in review text.
     await js("window.symbolKey('keydown','Meta')");
     await waitStep(
@@ -811,7 +817,10 @@ void app.whenReady().then(async () => {
     await clickButton('Explanation');
     const code = '.review-code';
     await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
+    // Its uses in the section's code are tinted, as in Changes (diff parity).
+    await waitStep(USES_FLUSH, "({uses:window.diffNames('gnosis-symbol-uses'),count:document.documentElement.dataset.symbolUses})");
     assert.equal(await hover(code, call, 'Store'), 'none', 'An unchanged class is not underlined in the explanation either');
+    await wait("!CSS.highlights.has('gnosis-symbol-uses')");
     assert.equal(await hoverReady(code, 'export function start()', 'start'), 'none', 'Nor a name at its own definition');
     await js("window.symbolKey('keydown','Meta')");
     await waitStep("window.diffNames('gnosis-symbol-link-all').includes('flush')", "window.diffNames('gnosis-symbol-link-all')");

@@ -16,6 +16,7 @@ import { SymbolNoteView } from './SymbolNoteView';
 import { InlineCodeExplanation } from './InlineCodeExplanation';
 import { SymbolLinkContext, type SymbolLinkScope } from './SymbolLink';
 import type { SymbolNote } from '../lib/symbol-notes';
+import { clearSymbolUses, paintSymbolUses, symbolUses } from '../lib/symbol-uses';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { SectionSymbol } from '../lib/section-symbols';
 import type { HiddenTarget } from '../lib/diff-gaps';
@@ -1471,7 +1472,6 @@ function hunkScope(scope: SnapshotScope): HunkScope | undefined {
  */
 const HUNK_CSS = `[data-symbol-target] { border-radius: 2px; }
 [data-symbol-target]:hover { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; }
-[data-symbol-same] { background: color-mix(in srgb, var(--ring, currentColor) 22%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ring, currentColor) 35%, transparent); }
 :host([data-symbol-reveal]) [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; cursor: pointer; }
 :host([data-symbol-reveal]) [data-symbol-target]:hover { text-decoration: underline solid 1px var(--ring, currentColor); }
 :host([data-notes-off]) [data-line-annotation], :host([data-notes-off]) [data-gutter-buffer="annotation"] { display: none; }
@@ -1575,12 +1575,9 @@ function githubPlace(target: string): { repo: string; path: string; lines: strin
 function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: ExplanationSnapshot; styles?: string[]; children: ReactNode }) {
   const [peek, setPeek] = useState<Peek>();
   const timers = useRef<{ show?: number; hide?: number }>({});
-  const marked = useRef<HTMLElement[]>([]);
-  const unmark = useCallback(() => {
-    for (const use of marked.current) use.removeAttribute('data-symbol-same');
-    marked.current = [];
-    delete document.documentElement.dataset.symbolUses;
-  }, []);
+  // This layer's tint of a name's uses (lib/symbol-uses.ts).
+  const [owner] = useState(() => ({}));
+  const unmark = useCallback(() => clearSymbolUses(owner), [owner]);
   const close = useCallback(() => {
     clearTimeout(timers.current.show);
     clearTimeout(timers.current.hide);
@@ -1595,9 +1592,8 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
       enter: (name) => {
         clearTimeout(timers.current.show);
         clearTimeout(timers.current.hide);
-        unmark();
         const target = name.dataset.symbolTarget ?? '';
-        marked.current = markUses(name, target);
+        paintSymbolUses(owner, sectionUses(name, target));
         timers.current.show = window.setTimeout(
           () => setPeek({ name: name.textContent, target, ...(name.dataset.symbolId ? { id: name.dataset.symbolId } : {}), anchor: name, rect: name.getBoundingClientRect() }),
           PEEK_DELAY_MS
@@ -1609,7 +1605,7 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
         linger();
       },
     }),
-    [unmark, linger]
+    [owner, unmark, linger]
   );
   useEffect(() => {
     if (!peek) return;
@@ -1655,22 +1651,28 @@ function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: Explanation
 }
 
 /**
- * Tints the other uses of a linked name in its section's code: each name with the same target. Export-only for now;
- * to take it out, remove this function, its call in `SymbolPeekLayer` and HUNK_CSS's `[data-symbol-same]` rule.
+ * The uses of a linked name in its section's code, as the tab's diffs find them (lib/symbol-uses.ts): each name with the
+ * same target, at most MAX_SYMBOL_USES. Found once per hover, from the names the export already marked.
  */
-function markUses(name: HTMLElement, target: string): HTMLElement[] {
+function sectionUses(name: HTMLElement, target: string): Range[] {
   const root = name.getRootNode();
   const host = root instanceof ShadowRoot ? root.host : undefined;
   const scope = host?.closest('[data-snapshot-section]') ?? document;
-  const marked: HTMLElement[] = [];
-  for (const other of scope.querySelectorAll('[data-snapshot-hunk]'))
-    for (const use of other.shadowRoot?.querySelectorAll<HTMLElement>(`[data-symbol-target="${CSS.escape(target)}"]`) ?? []) {
-      use.setAttribute('data-symbol-same', '');
-      marked.push(use);
-    }
-  // For the browser checks: how many uses the name has in its section.
-  document.documentElement.dataset.symbolUses = String(marked.length);
-  return marked;
+  const names = [...scope.querySelectorAll('[data-snapshot-hunk]')].flatMap((hunk) => [...(hunk.shadowRoot?.querySelectorAll<HTMLElement>('[data-symbol-target]') ?? [])]);
+  return symbolUses(
+    names,
+    (use) => [
+      {
+        key: use.dataset.symbolTarget ?? '',
+        range: () => {
+          const range = document.createRange();
+          range.selectNodeContents(use);
+          return range;
+        },
+      },
+    ],
+    target
+  );
 }
 
 function SymbolPeekCard({
@@ -1814,8 +1816,7 @@ function previewRows(place: CodeLine & { section: number }): { copy: HTMLElement
       codeCopy.append(column(gutter, numbers as Element[]), column(content, rows));
       const copy = pre.cloneNode(false) as HTMLElement;
       copy.append(codeCopy);
-      for (const mark of copy.querySelectorAll('[data-symbol-same], [data-here]')) {
-        mark.removeAttribute('data-symbol-same');
+      for (const mark of copy.querySelectorAll('[data-here]')) {
         mark.removeAttribute('data-here');
         mark.removeAttribute('data-here-part');
       }

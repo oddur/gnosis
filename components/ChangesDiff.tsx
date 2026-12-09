@@ -54,6 +54,7 @@ import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
 import { SinceRemovedNote } from './SinceRemovedNote';
 import { SymbolNoteView } from './SymbolNoteView';
 import { symbolNoteLines, type SymbolNote } from '../lib/symbol-notes';
+import { SYMBOL_USES_CSS } from '../lib/symbol-uses';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
 export type GapStatus =
@@ -125,7 +126,9 @@ ${FLAT_TOKEN_CSS}
    held a solid one in the link colour and a hand for the pointer; ⌘ held on its own underlines every one on screen. */
 ::highlight(gnosis-symbol-link), ::highlight(gnosis-symbol-link-all) { text-decoration: underline 1px var(--ring, currentColor); text-underline-offset: 3px; }
 ::highlight(gnosis-symbol-link-hint) { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; }
-:host([data-symbol-link-hover]) [data-line] { cursor: pointer; }`;
+:host([data-symbol-link-hover]) [data-line] { cursor: pointer; }
+/* The other uses of the name under the pointer (lib/symbol-uses.ts). */
+${SYMBOL_USES_CSS}`;
 const NO_ANNOTATIONS: never[] = [];
 const NO_RAILS: readonly ScopeRail[] = [];
 const lines = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'line' : 'lines'}`;
