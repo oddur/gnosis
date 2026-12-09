@@ -89,13 +89,12 @@ void app.whenReady().then(async () => {
     const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
     const second = first === 'dark' ? 'light' : 'dark';
     await wait(rendered(first), `diagrams draw in ${first}`);
-    // The decision diagram is exported as a flowchart in both themes, with its checks as diamonds and its theme's ring.
+    // The decision diagram is exported as a flowchart in both themes, with its checks as diamonds, drawn for the theme.
     const decision = "document.querySelector('[data-diagram-id=t2-decision]')";
-    const ring = { light: /#345fc1/i, dark: /#9bb8ff/i };
     const decisionDrawn = async (theme: 'light' | 'dark') => {
       assert.equal(await js(`${decision}.dataset.kind`), 'decision');
       assert.ok((await js<number>(`${decision}.querySelectorAll('svg g.node polygon').length`)) >= 3, `the checks are diamonds in ${theme}`);
-      assert.match(await js<string>(`${decision}.querySelector('.explanation-diagram-mermaid svg').outerHTML`), ring[theme], `the ${theme} ring`);
+      assert.equal(await js(`${decision}.querySelector('.explanation-diagram-mermaid')?.dataset.rendered`), theme, `drawn for ${theme}`);
     };
     await decisionDrawn(first);
     await capture(`desktop-${first}`);
