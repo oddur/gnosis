@@ -11,6 +11,7 @@ import { setupViews, setupPreferences, type OnboardingState, type SetupDraft } f
 import { checksMocks } from './pr-checks';
 import { markdownBefore, markdownAfter, markdownFiles } from './markdown-review';
 import { schemaDiffContents, schemaDiffFiles, schemaReportFor, withSchemaFixture } from './schema-diff';
+import { dependencyContents, dependencyFiles, dependencyGraphFixture, withDependencyFixture } from './dependency-graph';
 import { prBadgePreview } from '../../lib/pr-badge-preview';
 import { fileFilterMocks, filterFixtureFiles } from './file-filters';
 import { diffGapContents, diffGapFiles, staleDiffFiles } from './diff-gaps';
@@ -224,6 +225,9 @@ if (diagramScenario) Object.assign(review, withDiagramFixtures(review, prefix));
 // Schema diff for Postgres migrations (tests/schema-diff-browser.ts), with `?schema-diff`.
 const schemaScenario = new URLSearchParams(location.search).has('schema-diff');
 if (schemaScenario) Object.assign(review, withSchemaFixture(review, prefix));
+// The dependency graph (tests/dependency-graph-browser.ts), with `?dependency-graph`: the explanation is one PR's.
+const dependencyScenario = new URLSearchParams(location.search).has('dependency-graph');
+if (dependencyScenario) Object.assign(review, withDependencyFixture(members[0]));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];
@@ -1184,11 +1188,15 @@ const mocks = {
   // Only `?schema-diff` has migrations; elsewhere a read fails as a read, never a throw.
   schemaReport: (request: import('../../lib/schema-diff').SchemaReportRequest) =>
     schemaScenario ? Promise.resolve(schemaReportFor(request)) : Promise.reject(new Error('This fixture reads no schema.')),
+  // Only `?dependency-graph` builds a graph; elsewhere a read fails as a read, never a throw.
+  dependencyGraph: () =>
+    dependencyScenario ? Promise.resolve(dependencyGraphFixture()) : Promise.reject(new Error('This fixture builds no dependency graph.')),
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];
     return Promise.resolve({version:1 as const,url,metadata:member,comparisonBase:member.baseSha,fetchedAt:Date.now(),files: new URLSearchParams(location.search).has('markdown-review') ? markdownFiles : new URLSearchParams(location.search).has('file-filters') ? filterFixtureFiles(url) : [
       ...(schemaScenario ? schemaDiffFiles : []),
+      ...(dependencyScenario ? dependencyFiles : []),
       ...(new URLSearchParams(location.search).has('diff-gaps') ? diffGapFiles : []),
       ...(new URLSearchParams(location.search).has('stale-diff') ? staleDiffFiles : []),
       // klanggames/seed#35392: the PR changes two GitHub Actions workflows.
@@ -1228,7 +1236,7 @@ const mocks = {
     return {...snapshot, comparison:selection,comparisonBase:parent,metadata:{...snapshot.metadata,baseSha:parent,headSha:selection.lastSha}};
   },
   getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
-    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
+    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
     if (gapFile) return Promise.resolve(gapFile);
     if (new URLSearchParams(location.search).has('markdown-review')) return Promise.resolve({ before: request.path.endsWith('/new.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownBefore }, after: request.path.endsWith('/removed.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownAfter } });
     if(request.path.endsWith('.svg')) {const image={kind:'image' as const,dataUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="140"><rect width="300" height="140" fill="#5076b8"/><text x="30" y="75" fill="white">Queue flow</text></svg>')};return Promise.resolve({before:image,after:image});}

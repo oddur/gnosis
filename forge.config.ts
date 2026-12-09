@@ -78,6 +78,8 @@ const config: ForgeConfig = {
         { entry: 'src/conflict-check-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         // Tree-sitter definitions for chat's PR-wide context (src/chat-context-definitions.ts).
         { entry: 'src/chat-context-worker.ts', config: 'vite.main.config.ts', target: 'main' },
+        // The dependency graph's parsing and building, off the main thread (src/dependency-graph-service.ts).
+        { entry: 'src/dependency-graph-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         // The schema diff's Postgres reader (libpg-query), off the main thread (src/schema-diff-service.ts).
         { entry: 'src/pg-schema-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },

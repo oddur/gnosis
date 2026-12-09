@@ -230,6 +230,7 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
     ...(diagram.mermaid ? { mermaid: diagram.mermaid.source } : {}),
     ...(diagram.illustration ? { svgIllustration: diagram.illustration } : {}),
     ...(diagram.links ? { links: diagram.links } : {}),
+    ...(diagram.computed ? { computed: true as const } : {}),
   }));
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
