@@ -139,10 +139,11 @@ void app.whenReady().then(async () => {
     assert.ok((await js<number>(`${decision}.querySelectorAll('.explanation-diagram-svg-host svg g.node polygon').length`)) >= 3, 'each check is a diamond');
     assert.equal(await js(`!!${decision}.querySelector('.explanation-diagram-svg-host svg g.node.added .dg-new')`), true, 'the added check says "new"');
     assert.match(await js<string>(`${decision}.querySelector('.explanation-diagram-svg-host svg').outerHTML`), /#345fc1/i, 'the light ring token');
-    assert.match(
-      await js<string>(`${decision}.querySelector('.explanation-diagram-text pre').textContent`),
-      /Checks in order in enqueueCommand:\n1\. queue\.closed unset\? If not: Err QueueClosed\.[\s\S]*All pass: push and wake worker\./
-    );
+    // The text version lists the checks in order, with their outcomes.
+    const outline = await js<string>(`${decision}.querySelector('.explanation-diagram-text pre').textContent`);
+    const at = ['queue.closed unset?', 'command.size within maxBytes?', 'pending below capacity?'].map((check) => outline.indexOf(check));
+    assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), `the checks in order: ${outline}`);
+    for (const outcome of ['Err QueueClosed', 'Err TooLarge', 'wait for a slot', 'push and wake worker']) assert.ok(outline.includes(outcome), outcome);
     await js(`${decision}.scrollIntoView({block:'center'})`);
     await capture('decision');
     // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;

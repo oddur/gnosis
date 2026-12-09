@@ -11,11 +11,13 @@ Suggest at most one focused simulation per slide. Ordinary config, dependency, c
 `;
 
 /**
- * A section whose plan has a decision diagram (a fixed chain of checks, lib/decision-diagram.ts) gets no interactive
- * explainer: the static diagram answers its question, and a simulation of fixed checks only adds Play and Step.
+ * A section that shows a decision diagram (a fixed chain of checks, lib/decision-diagram.ts) gets no interactive
+ * explainer: the static diagram answers its question, and a simulation of fixed checks only adds Play and Step. Only
+ * diagrams actually shown count: a planned decision diagram that is dropped, not drawn in time or left for a Draw
+ * keeps the idea.
  */
-export function explainerIdeaBeside(idea: ExplainerIdea | null, plannedKinds: readonly string[]): ExplainerIdea | null {
-  return plannedKinds.includes('decision') ? null : idea;
+export function explainerIdeaBeside<T extends ExplainerIdea | null | undefined>(idea: T, shownKinds: readonly string[]): T | null {
+  return shownKinds.includes('decision') ? null : idea;
 }
 
 export function normalizeExplainerIdea(value: unknown): ExplainerIdea | null {

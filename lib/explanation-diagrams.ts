@@ -1,6 +1,7 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
 import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineFlowchart, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
 import { decisionOutlineText, lintDecision, readDecision } from './decision-diagram';
+import { explainerIdeaBeside } from './explainer';
 import type { DiagramPlan, ReviewGuide } from './types';
 
 /**
@@ -484,6 +485,9 @@ export function applyDiagramOutcome(
   if (outcome.diagram && outcome.diagram.id !== intentId) return false;
   const diagram = outcome.status === 'ready' ? outcome.diagram : undefined;
   if (diagram) place.setDiagrams(orderDiagrams([...place.diagrams().filter((d) => d.id !== diagram.id), diagram]));
+  // A decision diagram drawn later replaces the section's Explore simulation, once it is shown (lib/explainer.ts).
+  const slide = diagram && placeId !== 'overview' ? review.slides.find((s) => s.id === placeId) : undefined;
+  if (slide && diagram) slide.explainerIdea = explainerIdeaBeside(slide.explainerIdea, [diagram.kind]);
   const dropped = outcome.status === 'dropped' ? [...new Set([...(plan.dropped ?? []), intentId])] : (plan.dropped ?? []);
   const next: DiagramPlan = { ...plan, ...(dropped.length ? { dropped } : {}) };
   place.setPlan(drawableIntents(next, place.diagrams()).length ? next : undefined);

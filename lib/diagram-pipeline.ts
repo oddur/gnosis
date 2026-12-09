@@ -7,7 +7,7 @@ import { parseModelJson } from './json-repair';
 import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
 import { mermaidWithinLimits, outlineFlowchart, outlineMermaid, type MermaidKind } from './mermaid-diagram';
-import { contextNewSideLines, decisionLinkIssues, decisionWithinLimits, readDecision } from './decision-diagram';
+import { contextNewSideLines, decisionFallbackIssues, decisionLinkIssues, decisionWithinLimits, readDecision } from './decision-diagram';
 import type { IndexedHunk } from './diff-parse';
 import { buildTopicContext } from './context-builder';
 import { extractDiagramIntents } from './diagram-intents';
@@ -309,9 +309,14 @@ export function repairRequest(base: string, diagram: ExplanationDiagram, finding
 /** The overview's architecture diagram: its fallback is a high-level map. */
 export const isOverviewMap = (placeId: string, intent: Pick<DiagramIntent, 'kind'>) => placeId === 'overview' && intent.kind === 'architecture';
 
-/** What the one fallback asks for: a smaller diagram without the disputed part, or the overview as a high-level map. */
-export function fallbackRequest(findings: string[], highLevel: boolean): string {
+/**
+ * What the one fallback asks for: a smaller diagram without the disputed part, or the overview as a high-level map. A
+ * decision diagram keeps every check (lib/decision-diagram.ts `decisionFallbackIssues` enforces it).
+ */
+export function fallbackRequest(findings: string[], highLevel: boolean, kind?: DiagramIntent['kind']): string {
   const disputed = findings.map((finding) => `- ${finding}`).join('\n');
+  if (kind === 'decision')
+    return `A reviewer found these parts of the decision diagram wrong, and one repair did not fix them:\n${disputed}\n\nRedraw it with EVERY check the code makes, in the code's order. Fix the disputed conditions or outcomes from the code. You may group adjacent checks into one diamond that says how many it stands for ("body fields valid (3 checks)?"), or draw only the first checks and end the title with "(first N checks)". Never leave out a check from the middle of the chain. If you cannot draw it faithfully, omit it.`;
   return highLevel
     ? `The full map could not be shown. Why:\n${disputed}\n\nDraw instead a HIGH-LEVEL map of this change for the overview: components, modules, files or processes, not functions or methods. 4 to 6 nodes and the few edges between them that the code shows; stack it top to bottom (flowchart TB) when a chain is longer than three nodes. Mark the changed and added parts. Leave out anything the reasons above dispute. Keep the intent's question and answer it at this level.`
     : `A reviewer found these parts of the diagram wrong, and one repair did not fix them:\n${disputed}\n\nDraw a SMALLER diagram of the same kind that shows only what the code verifiably supports. Leave the disputed steps, messages, edges or participants out entirely rather than guess at them, and do not draw anything the findings dispute. Use fewer participants, messages or nodes than the previous diagram. It must still answer part of the intent's question; if nothing faithful is left, omit it.`;
@@ -561,8 +566,11 @@ function diagramSession(
     const highLevel = isOverviewMap(place.placeId, intent);
     let failure: string;
     try {
-      const checked = await respond('fallback', `${base}\n\n${previous ? `${previousBlock(previous)}\n\n` : ''}${fallbackRequest(why, highLevel)}`);
+      const checked = await respond('fallback', `${base}\n\n${previous ? `${previousBlock(previous)}\n\n` : ''}${fallbackRequest(why, highLevel, intent.kind)}`);
+      // A decision fallback never drops a check silently: it keeps every one, groups them, or says the chain is cut.
+      const dropsChecks = intent.kind === 'decision' && previous && checked.diagram ? decisionFallbackIssues(previous, checked.diagram) : [];
       if (checked.issues.length || !checked.diagram) failure = `it failed its checks: ${checked.issues.slice(0, 2).join('; ') || 'no diagram'}`;
+      else if (dropsChecks.length) failure = dropsChecks[0];
       else {
         const verdict = await review(checked);
         const wrong = wrongOf(verdict.critique);

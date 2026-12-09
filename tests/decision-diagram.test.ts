@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   contextNewSideLines,
+  decisionFallbackIssues,
   decisionLinkIssues,
   decisionWithinLimits,
   definitionKey,
@@ -11,6 +12,7 @@ import {
 } from '../lib/decision-diagram';
 import { outlineFlowchart } from '../lib/mermaid-diagram';
 import {
+  applyDiagramOutcome,
   diagramTextAlternative,
   draftDiagram,
   normalizeDiagramIntent,
@@ -19,7 +21,7 @@ import {
   readExplanationDiagrams,
   type DiagramIntent,
 } from '../lib/explanation-diagrams';
-import { drawDiagram, type DiagramPipelineDeps } from '../lib/diagram-pipeline';
+import { drawDiagram, fallbackRequest, type DiagramPipelineDeps } from '../lib/diagram-pipeline';
 import { DIAGRAM_CRITIC_PROMPT } from '../lib/illustration-review';
 import { DECISION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/decision';
 import { DIAGRAM_INTENT_PROMPT, DIAGRAM_INTENT_SCHEMA } from '../lib/diagram-prompts/intents';
@@ -28,6 +30,8 @@ import { EXPLAINER_IDEA_DIRECTIVE, explainerIdeaBeside } from '../lib/explainer'
 import { MECHANISM_DIRECTIVE } from '../lib/mechanism';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import type { GenerateOptions } from '../lib/provider';
+import type { ReviewGuide, Slide } from '../lib/types';
+import { placeDiagramResults } from '../src/explanation-diagram-runs';
 
 // A synthetic handler: three checks in one function, then the write.
 const CHAIN = `flowchart TD
@@ -211,7 +215,12 @@ void test('a drawn decision diagram: its own lint (no role marks needed), links 
   const drawn = draftDiagram(decisionIntent, { title: 'Invite checks', mermaid: CHAIN.replace(':::added', ''), links: links({ C1: 2, C2: 6, C3: 9, Z: 1 }) });
   assert.deepEqual(drawn.issues, []);
   assert.deepEqual(drawn.diagram?.links?.map((link) => link.node), ['C1', 'C2', 'C3']);
-  assert.match(diagramTextAlternative(drawn.diagram), /Checks in order in createInvite:\n1\. INVITE_ROLES has role\? If not: 403 forbidden_role\.\n2\. project found\?[\s\S]*All pass: sendInvite\.\nNote at archivedAt unset\?: no write before this point\./);
+  // The text version: the checks in order, and every outcome.
+  const text = diagramTextAlternative(drawn.diagram);
+  const at = ['INVITE_ROLES has role?', 'project found?', 'archivedAt unset?'].map((check) => text.indexOf(check));
+  assert.ok(at.every((index, i) => index >= 0 && (i === 0 || index > at[i - 1])), text);
+  for (const label of ['403 forbidden_role', '404 project_not_found', '409 project_archived', 'sendInvite', 'no write before this point'])
+    assert.ok(text.includes(label), label);
   const bad = draftDiagram(decisionIntent, { mermaid: 'flowchart TD\n  A[one] --> B[two]' });
   assert.ok(bad.issues.some((issue) => /at least 2 checks/.test(issue)));
 });
@@ -267,4 +276,116 @@ void test('the pipeline: a decision diagram in code order is shown; one still ou
   const unlinked = await run([answer({ C1: 2, C3: 9 }), answer({ C1: 2, C3: 9 })]);
   assert.equal(unlinked.outcome.status, 'dropped');
   assert.match(unlinked.outcome.reason ?? '', /has no link/);
+});
+
+void test('the writer\'s lines: a cut <file> block credits what was read, a whole file is plain however its lines look', () => {
+  // Cut at the end of the context, at a truncation marker, and by the next section tag.
+  assert.deepEqual([...(contextNewSideLines('<file_contents_after>\n  <file path="cut.ts">\nconst a = 1;\nconst b = 2;').get('cut.ts') ?? [])], [1, 2]);
+  const marker = contextNewSideLines('<neighbor_files>\n  <file path="n.ts">\nx\ny\n... [truncated after 200 lines]\n  </file>\n</neighbor_files>');
+  assert.deepEqual([...(marker.get('n.ts') ?? [])], [1, 2]);
+  const tag = contextNewSideLines('<file_contents_after>\n  <file path="t.ts">\nx\ny\nz\n</file_contents_after>\n<neighbor_files>');
+  assert.deepEqual([...(tag.get('t.ts') ?? [])], [1, 2, 3]);
+  // A whole file with a line that looks numbered is still plain; a numbered excerpt counts only its numbers.
+  assert.deepEqual([...(contextNewSideLines('  <file path="w.ts">\nconst x = {\n12: 1,\n};\n  </file>').get('w.ts') ?? [])], [1, 2, 3]);
+  assert.deepEqual([...(contextNewSideLines('  <file path="e.ts">\nSource near this section\'s code only (original line numbers):\n7: a\n8: b\n  </file>').get('e.ts') ?? [])], [7, 8]);
+});
+
+void test('the writer\'s lines: hunk headers only where the builder writes them; a moved definition\'s patch is not file lines', () => {
+  // A removed line that looks like a header with an [id] stays a removed line of its hunk.
+  const sql = contextNewSideLines('--- db/a.sql (modified) [h1]\n@@ -1,2 +1,2 @@\n--- see [ABC-12]\n+select 2;\n select 1;');
+  assert.deepEqual([...(sql.get('db/a.sql') ?? [])], [1, 2]);
+  assert.equal(sql.get('see'), undefined);
+  // A path with spaces.
+  assert.deepEqual([...(contextNewSideLines('--- docs/my file.md (modified) [h3]\n@@ -3,1 +3,2 @@\n a\n+b').get('docs/my file.md') ?? [])], [3, 4]);
+  // A read-only hunk without a status is not credited, and its lines do not land in the file before it.
+  const readOnly = contextNewSideLines('--- a.ts (added) [h1]\n@@ -0,0 +1,1 @@\n+x\n\n--- b.ts [h2] (shown in section 1)\n@@ -0,0 +50,2 @@\n+y\n+z');
+  assert.deepEqual([...(readOnly.get('a.ts') ?? [])], [1]);
+  assert.equal(readOnly.get('b.ts'), undefined);
+  // A moved and edited definition: its patch is numbered from the extracted body, so only the unit's lines count.
+  const moved = contextNewSideLines(
+    '--- src/new.ts (added) [u1]\n@@ -0,0 +40,3 @@\n+function f() {\n+  return 2;\n+}\nMoved from src/old.ts (old lines 1-3). Explain it as a move, on this new copy; the old copy is not shown. It was edited during the move; the edits against the old body:\n@@ -1,3 +1,3 @@\n function f() {\n-  return 1;\n+  return 2;\n }\n'
+  );
+  assert.deepEqual([...(moved.get('src/new.ts') ?? [])], [40, 41, 42]);
+  // A focused unit's "Definitions:" lines sit between its header and its hunk.
+  const focused = contextNewSideLines('--- src/a.ts (modified) [u2] lines 10-11\nDefinitions:\n- f(): `function f() {`\n@@ -10,1 +10,2 @@\n a\n+b');
+  assert.deepEqual([...(focused.get('src/a.ts') ?? [])], [10, 11]);
+});
+
+void test('the order message names its scope: the function with outlines, the file without', () => {
+  const decision = decisionOf(CHAIN);
+  assert.match(decisionLinkIssues(decision, links({ C1: 2, C2: 9, C3: 6 }), { lines }).join('\n'), /same file/);
+  const definitionOf = () => '1-12';
+  assert.match(decisionLinkIssues(decision, links({ C1: 2, C2: 9, C3: 6 }), { lines, definitionOf }).join('\n'), /same function/);
+});
+
+void test('a decision fallback keeps every check: grouped or a cut end said in the title passes, a missing middle check does not', () => {
+  const previous = { mermaid: CHAIN, links: links({ C1: 2, C2: 6, C3: 9 }) };
+  const two = (first: string, second: string, map: Record<string, number>, title: string) => ({
+    mermaid: `flowchart TD\n  C1{${first}} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C2{${second}}\n  C2 -->|no| R2[409 project_archived]\n  C2 -->|yes| S[sendInvite]`,
+    links: links(map),
+    title,
+  });
+  assert.deepEqual(decisionFallbackIssues(previous, { ...previous, title: 'Invite checks' }), []);
+  // The lookup dropped from the middle.
+  assert.equal(decisionFallbackIssues(previous, two('INVITE_ROLES has role?', 'archivedAt unset?', { C1: 2, C2: 9 }, 'Invite checks')).length, 1);
+  // Grouped, and says so.
+  assert.deepEqual(decisionFallbackIssues(previous, two('INVITE_ROLES has role?', 'project ok (2 checks)?', { C1: 2, C2: 6 }, 'Invite checks')), []);
+  // The end cut: only with a title that says so.
+  assert.equal(decisionFallbackIssues(previous, two('INVITE_ROLES has role?', 'project found?', { C1: 2, C2: 6 }, 'Invite checks')).length, 1);
+  assert.deepEqual(decisionFallbackIssues(previous, two('INVITE_ROLES has role?', 'project found?', { C1: 2, C2: 6 }, 'Invite checks (first 2 checks)')), []);
+  // The fallback request for a decision asks to keep every check.
+  assert.notEqual(fallbackRequest(['x'], false, 'decision'), fallbackRequest(['x'], false));
+});
+
+void test('the pipeline: a decision fallback that drops a middle check is not shown', async () => {
+  const image = { mediaType: 'image/png' as const, base64: 'png' };
+  const full = JSON.stringify({ title: 'Invite checks', mermaid: CHAIN, links: links({ C1: 2, C2: 6, C3: 9 }) });
+  const shorter = JSON.stringify({
+    title: 'Invite checks',
+    mermaid: 'flowchart TD\n  C1{INVITE_ROLES has role?} -->|no| R1[403 forbidden_role]\n  C1 -->|yes| C3{archivedAt unset?}\n  C3 -->|no| R3[409 project_archived]\n  C3 -->|yes| S[sendInvite]',
+    links: links({ C1: 2, C3: 9 }),
+  });
+  const wrong = JSON.stringify({ verdict: 'repair', findings: [{ severity: 'wrong', text: 'The lookup returns 404, not 410.' }] });
+  const draws = [full, full, shorter];
+  const reviews = [wrong, wrong, JSON.stringify({ verdict: 'accept', findings: [] })];
+  const generate = (options: GenerateOptions) => {
+    const next = options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? reviews.shift() : draws.shift();
+    return next === undefined ? Promise.reject(new Error('unexpected call')) : Promise.resolve(next);
+  };
+  const outcome = await drawDiagram({ placeId: 'slide-1', context: CONTEXT }, decisionIntent, {
+    generate,
+    model: DEFAULT_CODEX_MODEL,
+    renderMermaid: () => Promise.resolve({ issues: [], images: [image] }),
+  });
+  assert.equal(outcome.fallback, true);
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /project found/);
+  assert.equal(reviews.length, 1, 'the fallback that drops a check is never reviewed');
+});
+
+void test('the Explore idea goes only once a decision diagram is shown: on placement and on a later Draw', () => {
+  const idea = { title: 'Step through the checks', description: 'Change the role and see which check refuses.' };
+  const decisionDiagram = { id: 's1-decision', kind: 'decision' as const, title: 'Checks', question: 'q', takeaway: 't', mermaid: CHAIN, status: 'ready' as const };
+  const slide = (id: string) => ({ id, title: id, narrative: '', diffHunks: [], explainerIdea: idea }) as unknown as Slide;
+  const shown = slide('slide-1');
+  const dropped = slide('slide-2');
+  placeDiagramResults({
+    slides: [shown, dropped],
+    places: [
+      { placeId: 'slide-1', title: 's1', intents: [decisionIntent], context: '' },
+      { placeId: 'slide-2', title: 's2', intents: [{ ...decisionIntent, id: 's2-decision' }], context: '' },
+    ],
+    run: { ready: new Map([['slide-1', [decisionDiagram]]]), dropped: new Map([['slide-2', ['s2-decision']]]), skipped: new Map(), notes: [] },
+    mode: 'automatic',
+    written: [shown, dropped],
+  });
+  assert.equal(shown.explainerIdea, null);
+  assert.deepEqual(dropped.explainerIdea, idea, 'a dropped decision diagram keeps the idea');
+  // On request: the plan alone keeps it; the Draw that shows the diagram removes it.
+  const later = slide('slide-1');
+  placeDiagramResults({ slides: [later], places: [{ placeId: 'slide-1', title: 's1', intents: [decisionIntent], context: 'code' }], mode: 'on-request', written: [later] });
+  assert.deepEqual(later.explainerIdea, idea);
+  const review = { slides: [later] } as unknown as ReviewGuide;
+  assert.ok(applyDiagramOutcome(review, 'slide-1', decisionIntent.id, { status: 'ready', diagram: { ...decisionDiagram, id: decisionIntent.id } }));
+  assert.equal(later.explainerIdea, null);
 });

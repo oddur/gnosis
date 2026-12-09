@@ -121,9 +121,11 @@ export function readDecision(outline: FlowOutline): { decision: DecisionOutline;
   if (diamonds.length && starts.length !== 1)
     issues.push(`The checks must form one chain joined by "yes" edges, with one first check (found ${starts.length}).`);
   const seen = new Set<string>();
+  let looped = false;
   for (let at = starts.length === 1 ? starts[0] : undefined; at; ) {
     if (seen.has(at.id)) {
       issues.push(`The "yes" edges loop back to ${at.id}: a decision chain runs one way.`);
+      looped = true;
       break;
     }
     seen.add(at.id);
@@ -142,7 +144,7 @@ export function readDecision(outline: FlowOutline): { decision: DecisionOutline;
   }
   if (seen.size && seen.size < diamonds.length)
     issues.push(`Every check must be on the "yes" path from the first check; ${diamonds.filter((node) => !seen.has(node.id)).map((node) => node.id).join(', ')} is not.`);
-  if (decision.checks.length && !decision.success && !issues.some((issue) => issue.includes('loop')))
+  if (decision.checks.length && !decision.success && !looped)
     issues.push('The last check\'s "yes" edge must lead to the success action.');
   decision.refusals = decision.checks.flatMap((check) => {
     const node = check.refusal ? nodes.get(check.refusal) : undefined;
@@ -202,11 +204,26 @@ export interface DecisionLink {
   startLine: number;
 }
 
+/** Headings the context builder puts before numbered source in a `<file>` block (lib/context-builder.ts). */
+const NUMBERED_HEADING = /^(?:Source excerpts near|Source near this section|The whole definitions around)/;
+/** Tags that open or close a section of the context: a `<file>` block cut before its `</file>` ends there. */
+const SECTION_TAG =
+  /^<\/?(?:file_contents_before|file_contents_after|neighbor_files|diff_hunks|shown_in_other_sections|left_out_hunks|affected_symbols|truncated)\b|^<file path="/;
+/** A truncation marker inside a file's content: the lines read so far count, the rest is not there. */
+const TRUNCATED = /^(?:\.\.\. \[truncated after \d+ lines\]|\[Further surrounding source omitted)/;
+/**
+ * A hunk's file as the context builder writes it: `--- path (status) [id]`, optionally followed by a slice label.
+ * Paths may hold spaces; the status group is required, so read-only hunks (`--- path [id] (shown in …)`) and removed
+ * lines inside a hunk are never headers.
+ */
+const HUNK_FILE = /^--- (.+?) \([a-z]+\) \[[^\]]+\]/;
+
 /**
  * The new-side lines the diagram's writer was given, by file: from the context's hunks (`@@ … +c,d @@` and their
  * lines), numbered source (`12: code`) and whole files under `<file_contents_after>` or `<neighbor_files>`. Old-side
- * source (`<file_contents_before>`) and removed lines are not new-side lines. Lenient where the context is loose: a
- * blank line inside a hunk counts as context.
+ * source (`<file_contents_before>`) and removed lines are not new-side lines. Fails closed where the context is loose:
+ * an `@@` header counts only right after a hunk's `--- path (status) [id]` header (or the hunk part before it), so a
+ * moved definition's patch, numbered from its own body, never counts; a blank line ends a hunk.
  */
 export function contextNewSideLines(context: string): Map<string, Set<number>> {
   const lines = new Map<string, Set<number>>();
@@ -218,10 +235,38 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
   };
   let before = false;
   let file: string | undefined;
+  /** After a hunk's file header, until text that is not part of its hunks. */
+  let armed = false;
   let hunkLine: number | undefined;
-  let inFile: { path: string; plain: string[]; numbered: number[] } | undefined;
+  let inFile: { path: string; numbered?: boolean; plain: number; lines: number[] } | undefined;
+  /** Credits a `<file>` block's lines: its numbered lines, or each line read so far of a file sent whole. */
+  const closeFile = () => {
+    if (!inFile) return;
+    if (inFile.numbered) for (const line of inFile.lines) add(inFile.path, line);
+    else for (let line = 1; line <= inFile.plain; line++) add(inFile.path, line);
+    inFile = undefined;
+  };
   for (const row of context.split('\n')) {
     const trimmed = row.trim();
+    if (inFile) {
+      if (trimmed === '</file>') {
+        closeFile();
+        continue;
+      }
+      if (TRUNCATED.test(trimmed)) {
+        closeFile();
+        continue;
+      }
+      if (SECTION_TAG.test(trimmed)) closeFile();
+      else {
+        // The block's first line decides: a builder heading or a numbered line means numbered source.
+        inFile.numbered ??= NUMBERED_HEADING.test(trimmed) || /^\d+: /.test(row);
+        const numbered = /^(\d+): /.exec(row);
+        if (inFile.numbered && numbered) inFile.lines.push(Number(numbered[1]));
+        inFile.plain++;
+        continue;
+      }
+    }
     if (/^<file_contents_before>/.test(trimmed)) before = true;
     if (/^<\/file_contents_before>/.test(trimmed)) {
       before = false;
@@ -230,45 +275,44 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
     if (before) continue;
     const open = /^<file path="([^"]+)">$/.exec(trimmed);
     if (open) {
-      inFile = { path: open[1], plain: [], numbered: [] };
+      inFile = { path: open[1], plain: 0, lines: [] };
       hunkLine = undefined;
+      armed = false;
       continue;
     }
-    if (inFile) {
-      if (trimmed === '</file>') {
-        // Numbered excerpts or definitions say their lines; a file sent whole is numbered from 1.
-        if (inFile.numbered.length) for (const line of inFile.numbered) add(inFile.path, line);
-        else inFile.plain.forEach((_, index) => add(inFile?.path, index + 1));
-        inFile = undefined;
+    if (/^<truncated>/.test(trimmed)) break;
+    if (hunkLine !== undefined) {
+      // Inside a hunk's body: its lines, the next part of the same hunk, or the end of it.
+      if (row.startsWith('-') || row.startsWith('\\')) continue;
+      if (row.startsWith('+') || row.startsWith(' ')) {
+        add(file, hunkLine);
+        hunkLine++;
         continue;
       }
-      const numbered = /^(\d+): /.exec(row);
-      if (numbered) inFile.numbered.push(Number(numbered[1]));
-      inFile.plain.push(row);
-      continue;
+      const next = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
+      if (next && armed) {
+        hunkLine = Number(next[1]);
+        continue;
+      }
+      hunkLine = undefined;
+      armed = false;
+      if (!row) continue;
     }
-    // A hunk's file: `--- path (status) [id]` or `--- path [id] …`. A removed line ("--- x") has no [id].
-    const header = /^--- (\S+)(?: \([^)]*\))? \[[^\]]+\]/.exec(row);
+    const header = HUNK_FILE.exec(row);
     if (header) {
       file = header[1];
-      hunkLine = undefined;
+      armed = true;
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(row);
     if (hunk) {
-      hunkLine = Number(hunk[1]);
+      if (armed) hunkLine = Number(hunk[1]);
       continue;
     }
-    if (hunkLine === undefined) continue;
-    if (row.startsWith('-')) continue;
-    if (row.startsWith('\\')) continue;
-    if (row.startsWith('+') || row.startsWith(' ') || row === '') {
-      add(file, hunkLine);
-      hunkLine++;
-      continue;
-    }
-    hunkLine = undefined;
+    // Text between a header and its hunk ("Definitions:" and their lines) keeps it armed; a blank line does not.
+    if (!row) armed = false;
   }
+  closeFile();
   return lines;
 }
 
@@ -307,11 +351,12 @@ export function decisionLinkIssues(decision: DecisionOutline, links: readonly De
   for (const check of decision.checks) {
     const link = linkOf.get(check.id);
     if (!link || !given(link)) continue;
-    const scope = `${link.filePath}\u0000${context.definitionOf?.(link) ?? ''}`;
+    const definition = context.definitionOf?.(link);
+    const scope = `${link.filePath}\u0000${definition ?? ''}`;
     const previous = last.get(scope);
     if (previous && link.startLine < previous.line)
       issues.push(
-        `Checks ${previous.id} (line ${previous.line}) and ${check.id} (line ${link.startLine}) are in the same function, but drawn out of the code's order. Draw the checks in the order the code makes them.`
+        `Checks ${previous.id} (line ${previous.line}) and ${check.id} (line ${link.startLine}) are in ${definition === undefined ? `the same file (${link.filePath})` : 'the same function'}, but drawn out of the code's order. Draw the checks in the order the code makes them.`
       );
     last.set(scope, { id: check.id, line: link.startLine });
   }
@@ -347,4 +392,43 @@ export function definitionKey(
     if (definition.start <= link.startLine && definition.end >= link.startLine && (!best || definition.end - definition.start < best.end - best.start))
       best = definition;
   return best ? `${best.start}-${best.end}` : undefined;
+}
+
+/** A diamond that stands for several checks says so: "body fields valid (3 checks)?". */
+const GROUPED = /\b\d+\s+checks?\b/i;
+/** A title that says the chain is cut: "Invite checks (first 6 checks)". */
+const TRUNCATED_TITLE = /\bfirst \d+ checks?\b/i;
+
+/**
+ * A decision diagram's smaller fallback may never drop a check silently. Against the drawing it replaces (by each
+ * check's link, or its label when it has none): every check is kept; or a diamond groups several and says so
+ * ("3 checks"); or the end of the chain is cut and the title says "first N checks". A check missing from the middle,
+ * or a cut end the title does not admit, is an issue, and the fallback is not shown.
+ */
+export function decisionFallbackIssues(
+  previous: { mermaid?: string; links?: readonly DecisionLink[] },
+  next: { mermaid?: string; links?: readonly DecisionLink[]; title: string }
+): string[] {
+  if (!previous.mermaid || !next.mermaid) return [];
+  const keys = (diagram: { mermaid?: string; links?: readonly DecisionLink[] }) => {
+    const linkOf = new Map((diagram.links ?? []).map((link) => [link.node, link]));
+    return readDecision(outlineFlowchart(diagram.mermaid ?? '')).decision.checks.map((check) => {
+      const link = linkOf.get(check.id);
+      return { key: link ? `${link.filePath}:${link.startLine}` : one(check.label).toLowerCase(), label: one(check.label) };
+    });
+  };
+  const before = keys(previous);
+  const after = keys(next);
+  const kept = new Set(after.map((check) => check.key));
+  if (before.every((check) => kept.has(check.key))) return [];
+  if (after.some((check) => GROUPED.test(check.label))) return [];
+  const last = before.reduce((at, check, index) => (kept.has(check.key) ? index : at), -1);
+  const issues: string[] = [];
+  const middle = before.filter((check, index) => index < last && !kept.has(check.key));
+  if (middle.length)
+    issues.push(`The fallback leaves out ${middle.map((check) => `"${check.label}"`).join(', ')} from the middle of the chain.`);
+  const tail = before.filter((check, index) => index > last);
+  if (tail.length && !TRUNCATED_TITLE.test(next.title))
+    issues.push(`The fallback cuts the end of the chain (${tail.map((check) => `"${check.label}"`).join(', ')}) without saying so in the title.`);
+  return issues;
 }

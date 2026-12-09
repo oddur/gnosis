@@ -233,7 +233,7 @@ import { loadElkScript, loadMermaidScript } from './mermaid-script';
 import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
-import { captureExplainerContext, explainerIdeaBeside, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
+import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
 import { checkForUpdate, listReleases, normalizeUpdateChannel, type UpdateChannel } from '../lib/updater';
@@ -4020,8 +4020,7 @@ async function runBackgroundGeneration(
               d2Diagram: writerOutput.d2Diagram,
               mechanism: writerOutput.mechanism,
               svgIllustration: writerOutput.svgIllustration,
-              // A guard chain gets its static decision diagram, not a simulation (lib/explainer.ts).
-              explainerIdea: explainerIdeaBeside(normalizeExplainerIdea(writerOutput.explainerIdea), (plannedPlaces[idx + 1]?.diagrams ?? []).map((d) => d.kind)),
+              explainerIdea: normalizeExplainerIdea(writerOutput.explainerIdea),
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
               importance: topic.importance,

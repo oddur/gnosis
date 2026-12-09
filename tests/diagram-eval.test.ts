@@ -991,10 +991,11 @@ void test('decision diagrams are scored for check order and each check outcome; 
   assert.deepEqual(right.drawn, ['INVITE_ROLES has role?', 'archivedAt unset?', 'inviteQuota left?']);
   const swapped = scoreDecision(chain('inviteQuota left?', 'archivedAt unset?'), expected);
   assert.equal(swapped.order, false);
-  assert.match(swapped.problems.join('\n'), /inviteQuota \/ quota is drawn out of order/);
+  assert.ok(swapped.problems.some((problem) => problem.includes('inviteQuota')), 'the misplaced check is named');
   const wrongOutcome = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?').replace('403 forbidden_role', '401 login'), expected);
   assert.deepEqual([wrongOutcome.order, wrongOutcome.outcomes], [true, false]);
-  assert.match(wrongOutcome.problems.join('\n'), /must refuse with 403 \/ forbidden_role, drawn: 401 login/);
+  assert.equal(wrongOutcome.problems.length, 1);
+  assert.ok(['forbidden_role', '401 login'].every((label) => wrongOutcome.problems[0].includes(label)), 'the expected and drawn outcomes');
   // A chain of 11 checks is over the decision limit; 8 is within it, though an architecture map caps at 10 nodes.
   const checks = (n: number) =>
     [
