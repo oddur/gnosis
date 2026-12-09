@@ -859,18 +859,15 @@ void app.whenReady().then(async () => {
     console.log('Explanation symbol notes:', JSON.stringify(explanationNotes));
     assert.deepEqual(explanationNotes.map((n) => n.name), ['Note on resolvePaths'], 'A skipped symbol has no note');
     const [explanationNote] = explanationNotes;
-    assert.equal(explanationNote.text, 'resolvePathsJoins each name onto root and returns the paths sorted.Changed: Trims each name before joining it.');
+    assert.equal(explanationNote.text, 'Joins each name onto root and returns the paths sorted.Changed: Trims each name before joining it.');
     assert.ok(explanationNote.aboveChange && explanationNote.aboveSignature, 'The note sits above resolvePaths, before its code');
     assert.equal(await js(`window.deepAll('.diff-symbol-note [data-line]',document.querySelector(${JSON.stringify(noteTopic)})).length`), 0, 'A note adds no diff lines');
     // An explanation saved before symbol notes keeps its line notes: this one still shows below its line.
     await wait(`[...document.querySelectorAll(${JSON.stringify(noteTopic)}+' .inline-code-explanation')].some(e=>e.textContent.includes('Doubling only the 30th step'))`);
     await js(`(()=>{const s=document.querySelector('.explanation-document');const n=window.deepAll('.diff-symbol-note',document.querySelector(${JSON.stringify(noteTopic)}))[0];s.scrollTop+=n.getBoundingClientRect().top-s.getBoundingClientRect().top-120})()`);
     await capture('explanation-symbol-note', region('.explanation-document', 0, 360));
-    // A note collapses to its symbol's name, and opens again.
-    await js(`window.deepAll('.diff-symbol-note-toggle',document.querySelector(${JSON.stringify(noteTopic)}))[0].click()`);
-    await wait(`window.deepAll('.diff-symbol-note-toggle[aria-expanded=false]',document.querySelector(${JSON.stringify(noteTopic)})).length===1&&!window.deepAll('.diff-symbol-note-body',document.querySelector(${JSON.stringify(noteTopic)})).length`);
-    await js(`window.deepAll('.diff-symbol-note-toggle',document.querySelector(${JSON.stringify(noteTopic)}))[0].click()`);
-    await wait(`window.deepAll('.diff-symbol-note-body',document.querySelector(${JSON.stringify(noteTopic)})).length===1`);
+    // A note is only its text: no icon, no name, no collapse toggle.
+    assert.equal(await js(`window.deepAll('.diff-symbol-note [aria-expanded]',document.querySelector(${JSON.stringify(noteTopic)})).length`), 0, 'A note has no collapse toggle');
     // Inline explanations hides every note, and shows them again.
     await js("document.querySelector('.inline-explanations-toggle input').click()");
     await wait(`${topicNotes}.length===0&&!document.querySelector(${JSON.stringify(noteTopic)}+' .inline-code-explanation')`).catch(notesDump(noteTopic));

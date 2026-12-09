@@ -168,6 +168,12 @@ const headerText = (header: string) => /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@(.*)$
 
 /** The code-tier file header (DiffFileHeader) and the topic file's frame. */
 export const FILE_HEADER = 46;
+/** The stack member's PR row above a file's header in a stack's topic (`.review-file-group > .changes-file-context`):
+ * a 24px PR badge, 6px padding above and below, and its rule. */
+export const FILE_SOURCE_ROW = 37;
+/** The GitHub comments bar above a PR file's first block (`.github-discussion-toolbar`): a caption line, 5px padding
+ * above and below, and its rule. */
+export const DISCUSSION_BAR = 30;
 /** The code's surface above each hunk header and under the trailing bar (`--diff-hunk-air` in src/tokens.css). */
 export const HUNK_AIR = 8;
 /** A hunk header: 1.5 code lines, its rule, and the air above it (globals.css `.diff-hunk > .diff-gap[data-hunk-header]`). */
@@ -188,11 +194,23 @@ export function estimateFileBlockHeight(
     expanded = true,
     contextLines = 3,
     lineHeight = CODE_LINE_HEIGHT,
-  }: { status?: FileMetadata['status']; expanded?: boolean; contextLines?: number; lineHeight?: number } = {}
+    source = false,
+    discussion = false,
+  }: {
+    status?: FileMetadata['status'];
+    expanded?: boolean;
+    contextLines?: number;
+    lineHeight?: number;
+    /** It shows its stack member's PR row above the header (FILE_SOURCE_ROW). */
+    source?: boolean;
+    /** It shows the GitHub comments bar above its code (DISCUSSION_BAR). */
+    discussion?: boolean;
+  } = {}
 ) {
-  if (!expanded) return FILE_HEADER;
+  const header = FILE_HEADER + (source ? FILE_SOURCE_ROW : 0);
+  if (!expanded) return header;
   const topic = reviewGapHunks(hunks, { status, context: contextLines });
-  let height = FILE_HEADER;
+  let height = header + (discussion ? DISCUSSION_BAR : 0);
   for (const hunk of topic.hunks) {
     const rows = hunk.rows.length;
     if (rows <= HUNK_SLICE_LIMIT) height += estimateSliceHeight(rows, lineHeight);
@@ -212,13 +230,27 @@ export function estimateCodeColumnHeight(
   {
     status,
     viewed,
-  }: { status?: (filePath: string) => FileMetadata['status'] | undefined; viewed?: (filePath: string) => boolean } = {}
+    rows,
+  }: {
+    status?: (filePath: string) => FileMetadata['status'] | undefined;
+    viewed?: (filePath: string) => boolean;
+    /** The rows a file's blocks show around their code (fileBlockRows in lib/review-threads.ts). */
+    rows?: (filePath: string) => { source: boolean; discussion: boolean };
+  } = {}
 ) {
   let height = 80;
   // One block per run of a file, as SlideView renders the reading order; slices show only their ranges (#563).
-  for (const { filePath, hunks: fileHunks } of groupSlideHunks(hunks))
+  for (const { filePath, run, hunks: fileHunks } of groupSlideHunks(hunks)) {
+    const shown = rows?.(filePath);
     height +=
       20 +
-      estimateFileBlockHeight(rangeBlockHunks(fileHunks).hunks, { status: status?.(filePath), expanded: !viewed?.(filePath) });
+      estimateFileBlockHeight(rangeBlockHunks(fileHunks).hunks, {
+        status: status?.(filePath),
+        expanded: !viewed?.(filePath),
+        source: shown?.source,
+        // Only a file's first block has the bar (SlideView's firstBlock).
+        discussion: run === 0 && shown?.discussion,
+      });
+  }
   return Math.round(height);
 }
