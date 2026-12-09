@@ -552,6 +552,10 @@ function MermaidArt({
   // Sequences show the drawing as rendered; an architecture diagram shows its inline choice, once there is one.
   const inlineSvg = turnable ? (current?.failed ? undefined : inline?.svg) : display?.svg;
   const settled = turnable ? !!inlineCurrent : !!current?.svg;
+  // One object per drawing: React 19 sets innerHTML again whenever the object changes, even to the same markup, and
+  // that drops the wiring below (data-node, dg-linked, listeners) without running it again. A re-render (a jump to
+  // code, say) then left every diagram's nodes inert.
+  const inlineHtml = useMemo(() => (inlineSvg ? { __html: inlineSvg } : undefined), [inlineSvg]);
   // Linked nodes and participants become keyboard-reachable buttons; hovering a node lights its edges.
   useEffect(() => {
     const svg = host.current?.querySelector('svg');
@@ -666,8 +670,8 @@ function MermaidArt({
         data-rendered={current?.svg && settled ? (dark ? 'dark' : 'light') : undefined}
         data-direction={inlineCurrent?.direction}
       >
-        {inlineSvg ? (
-          <div ref={host} className="explanation-diagram-svg-host" dangerouslySetInnerHTML={{ __html: inlineSvg }} />
+        {inlineHtml ? (
+          <div ref={host} className="explanation-diagram-svg-host" dangerouslySetInnerHTML={inlineHtml} />
         ) : current?.failed ? (
           <p className="explanation-diagram-error">This diagram could not be drawn. Its text version is below.</p>
         ) : (

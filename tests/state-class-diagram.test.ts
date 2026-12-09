@@ -631,6 +631,25 @@ ${STATE_CONTEXT}`;
   );
 });
 
+// Captured from Mermaid 11.12.3 in Electron, rendering the browser fixture's diagrams with the app's config: the g.node
+// elements have no data-id, and their ids carry the kind's prefix, the node id and a counter.
+const RENDERED = {
+  state:
+    '<g class="node default" id="state-root_start-0" transform="translate(171.08984375, 15)"><circle class="state-start" r="7"></circle></g>' +
+    '<g class="node  statediagram-state" id="state-Free-3"></g><g class="node changed statediagram-state" id="state-Held-5"></g><g class="node added added statediagram-state" id="state-Waiting-5"></g>',
+  class:
+    '<g class="node default" id="classId-BatchScheduler-0" transform="translate(168.705078125, 78.5)"><g class="basic label-container"></g></g>' +
+    '<g class="node default added" id="classId-CommandQueue-2"></g><g class="node default changed" id="classId-Dispatcher-4"></g>',
+  architecture: '<g class="node default" id="flowchart-app-state-store-0"></g><g class="node default" id="flowchart-B-1"></g>',
+} as const;
+const renderedIds = (fragment: string) => [...fragment.matchAll(/<g class="node[^"]*" id="([^"]+)"/g)].map((match) => match[1]);
+
+void test('node ids as Mermaid 11.12 renders them map back to the diagram ids that links name', () => {
+  assert.deepEqual(renderedIds(RENDERED.state).map((id) => mermaidNodeId(id, 'state')), ['root_start', 'Free', 'Held', 'Waiting']);
+  assert.deepEqual(renderedIds(RENDERED.class).map((id) => mermaidNodeId(id, 'class')), ['BatchScheduler', 'CommandQueue', 'Dispatcher']);
+  assert.deepEqual(renderedIds(RENDERED.architecture).map((id) => mermaidNodeId(id, 'architecture')), ['app-state-store', 'B']);
+});
+
 void test('a node id loses only its own kind prefix: a flowchart node may be called app-state-store', () => {
   assert.equal(mermaidNodeId('gnosis-diagram-3-flowchart-app-state-store-4', 'architecture'), 'app-state-store');
   assert.equal(mermaidNodeId('flowchart-classId-cache-1', 'architecture'), 'classId-cache');

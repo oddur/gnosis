@@ -25,6 +25,10 @@ void app.whenReady().then(async () => {
   const dump =
     "({stacks:[...document.querySelectorAll('.explanation-diagrams')].map(s=>s.dataset.diagramPlace+':'+[...s.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+'/'+c.className).join(',')),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),settled:window.__gnosisSettled?.settled('explanation-diagrams'),dark:document.documentElement.classList.contains('dark'),collapsed:localStorage.getItem('gnosis-explanation-diagrams-collapsed')})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
+  // A diagram's drawn nodes on a timeout: each node's id, data-node, classes and role, the linked count, and the drawing.
+  const nodesDump = (card: string) =>
+    `(()=>{const c=${card};if(!c)return 'no card';const m=c.querySelector('.explanation-diagram-mermaid');return {nodes:[...c.querySelectorAll('g.node')].map(g=>[g.id,g.getAttribute('data-id'),g.dataset.node,g.getAttribute('class'),g.getAttribute('role')].join('|')),linked:c.querySelectorAll('.dg-linked').length,rendered:m?.dataset.rendered,direction:m?.dataset.direction,svgs:c.querySelectorAll('svg').length}})()`;
+  const waitNodes = (card: string, expression: string, label: string) => waitFor(win.webContents, expression, { label, dump: `({card:${nodesDump(card)},page:${dump}})` });
   const shots = path.resolve('.impeccable/review/explanation-diagrams');
   const capture = async (name: string) => {
     if (!screenshotsEnabled()) return settleStill(win);
@@ -116,7 +120,7 @@ void app.whenReady().then(async () => {
     assert.match(stateText, /waiting_for_slot \(new\)/);
     assert.match(stateText, /Held \(changed\)/);
     assert.match(stateText, /\[new\]/, 'a new transition says so');
-    await wait(`!!${states}.querySelector('.dg-linked[data-node=Held]')`, 'a linked state is a button');
+    await waitNodes(states, `!!${states}.querySelector('.dg-linked[data-node=Held]')`, 'a linked state is a button');
     assert.match(await js<string>(`${states}.querySelector('.dg-linked[data-node=Held]').getAttribute('aria-label')`), /line 2/);
     const stateAlt = await js<string>(`${states}.querySelector('.explanation-diagram-text pre').textContent`);
     for (const part of ['Held (changed)', 'waiting_for_slot (new)', 'Free', 'acquire()'])
@@ -133,7 +137,7 @@ void app.whenReady().then(async () => {
     assert.match(typeText, /interface/);
     assert.match(typeText, /new/);
     assert.match(typeText, /\[removed\]/, 'a removed member says so');
-    await wait(`!!${types}.querySelector('.dg-linked[data-node=CommandQueue]')`, 'a linked type is a button');
+    await waitNodes(types, `!!${types}.querySelector('.dg-linked[data-node=CommandQueue]')`, 'a linked type is a button');
     const typeAlt = await js<string>(`${types}.querySelector('.explanation-diagram-text pre').textContent`);
     for (const part of ['AdaptiveScheduler', 'implements', 'BatchScheduler', 'CommandQueue', 'Slot', '(removed)'])
       assert.ok(typeAlt.includes(part), `the text version names ${part}`);
