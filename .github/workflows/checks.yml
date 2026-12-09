@@ -36,8 +36,9 @@ jobs:
     # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
     # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main, a
     # manual run and the nightly run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS
-    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request the macOS and
-    # Windows browser jobs run only the OS-sensitive suites (see `native-browser`). The `native-ci` label adds only the
+    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request (full-ci) the
+    # macOS and Windows browser jobs run only the OS-sensitive suites (see `native-browser-macos`), and Check skips macOS
+    # (see `check`). The `native-ci` label adds only the
     # macOS and Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running
     # all jobs after a label change is also enough. If they can't be read, everything runs.
     # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
@@ -179,9 +180,17 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has at most one macOS entry.
       matrix:
-        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: all three run.
-        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: the full set runs.
+        # macOS only on main: a pull request, also with full-ci, runs Check on Linux and Windows only. macOS runners
+        # are scarce (the account runs at most 5 macOS jobs at once; PR runs waited up to 10 minutes for one, and some
+        # were cancelled after 15 minutes without one), and Check's unit tests rarely differ on macOS. On a PR, macOS
+        # runs only what is likely to differ there: the OS-sensitive browser suites (`native-browser-macos`) and Package,
+        # which also runs the macOS Electron smoke on a PR.
+        # A push to main, the nightly run and a manual run still run Check on macOS. The job name `Check (macos-latest)`
+        # is not a required check (`main` has none), and a PR never showed it without full-ci.
+        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -237,8 +246,10 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 2 --os-sensitive --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
           node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
-      # Only when `native-browser` doesn't run in this run. On a PR it runs the OS-sensitive suites, which include every
-      # smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that.
+      # Only when the native browser jobs don't run in this run. On a PR they run the OS-sensitive suites, which include
+      # every smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that. As the gates
+      # stand, this step never runs: a PR runs Check on macOS never and on Windows only with full-ci, which also runs the
+      # native browser jobs (`native` follows `heavy`). It is kept for a change to those gates.
       - name: Browser smoke (PR, macOS / Windows)
         if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
@@ -333,14 +344,74 @@ jobs:
       - name: Unit tests
         run: node scripts/run-unit-tests.mjs --shard ${{ matrix.shard }}/2
 
-  native-browser:
-    # The browser suites on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs, the
-    # nightly run and pull requests with the full-ci label), and for a pull request with the native-ci label (see
-    # `changes`). A pull request runs only the OS-sensitive suites here (`suites: os-sensitive`,
-    # scripts/browser-suite-platforms.mjs); every other run runs every suite. The shards are balanced by each platform's
-    # measured durations (scripts/browser-suite-durations-<platform>.json); their counts must match NATIVE_SHARDS (every
-    # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. The account runs at most 5 macOS
-    # jobs at once, and Check and Package take one each.
+  # The browser suites on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs, the
+  # nightly run and pull requests with the full-ci label), and for a pull request with the native-ci label (see
+  # `changes`). A pull request runs only the OS-sensitive suites here (`suites: os-sensitive`,
+  # scripts/browser-suite-platforms.mjs); every other run runs every suite. The shards are balanced by each platform's
+  # measured durations (scripts/browser-suite-durations-<platform>.json); their counts must match NATIVE_SHARDS (every
+  # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. macOS and Windows are two jobs with the
+  # same steps (keep them in step), so the macOS job can have its own max-parallel: it limits a whole matrix, not one OS.
+  native-browser-macos:
+    # At most 2 macOS shards run at once, so a run queues its own macOS shards instead of taking every macOS runner (the
+    # account runs at most 5 at once) and starving other runs. With Check (main only) and Package, a push to main runs at
+    # most 4 macOS jobs at once, and a full-ci PR at most 3.
+    name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
+    needs: changes
+    # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.native != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # Pull requests: the OS-sensitive suites in 2 shards (NATIVE_PR_SHARDS). Every other run: every suite in 4
+        # shards (NATIVE_SHARDS).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Browser suites
+        # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts. Hosted macOS runners
+        # vary much more from run to run, so they get more room; the Linux shards (full set) report the closest numbers.
+        env:
+          GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
+        run: >-
+          node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/${{ matrix.shards }}
+          ${{ matrix.suites == 'os-sensitive' && '--os-sensitive' || '' }}
+          --weights scripts/browser-suite-durations-${{ matrix.platform }}.json
+          --durations browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+      - name: Upload suite durations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}
+          path: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+
+  native-browser-windows:
+    # Same steps as native-browser-macos. No max-parallel: Windows runners are not scarce.
     name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
     needs: changes
     # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
@@ -350,9 +421,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests: the OS-sensitive suites, in 2 macOS and 3 Windows shards (NATIVE_PR_SHARDS), so a few PRs at once
-        # fit the 5 macOS runners. Every other run: every suite, in 4 macOS and 5 Windows shards (NATIVE_SHARDS).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"}]') }}
+        # Pull requests: the OS-sensitive suites in 3 shards (NATIVE_PR_SHARDS). Every other run: every suite in 5
+        # shards (NATIVE_SHARDS).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -464,6 +535,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has one macOS entry, so a limit of 2 would
+      # not lower macOS use and would only make Windows wait.
       matrix:
         # Match release packaging: the RPM maker needs the older rpmbuild layout.
         os: [ubuntu-24.04, macos-latest, windows-latest]
@@ -514,3 +587,8 @@ jobs:
           path: out/make/**
           if-no-files-found: error
           retention-days: 7
+      # A pull request runs no Check on macOS (see `check`), so the macOS Electron smoke runs here instead, after the
+      # build is uploaded. On main, Check (macos-latest) runs it.
+      - name: Electron integration smoke (macOS, PR)
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: npm run test:electron-smoke

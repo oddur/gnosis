@@ -7,7 +7,8 @@ import type { ReviewGuide } from '../../lib/types';
  * A synthetic PR's dependency graph (lib/dependency-graph.ts), built by the pure builder from hand-written facts, for
  * the workbench fixture's `?dependency-graph` scenario (tests/dependency-graph-browser.ts), the export page and the
  * unit tests. Three files change their imports (worker.ts, dispatch.ts and the new batch.ts), dispatch.ts and batch.ts
- * import each other (a new cycle), and `sizeBatch` moves from worker.ts to batch.ts. An import written `./batch:drain`
+ * import each other (a new cycle), and `sizeBatch` moves from worker.ts to batch.ts. The files sit in `deps/`: the
+ * workbench's PRs already change a `src/worker.ts`, and one PR's file list never holds a path twice. An import written `./batch:drain`
  * imports `drain` from ./batch.
  */
 const facts = (imports: string[], definitions: [name: string, start: number, end: number][] = [], calls: [line: number, name: string][] = []): FileFacts => ({
@@ -19,47 +20,47 @@ const facts = (imports: string[], definitions: [name: string, start: number, end
   calls: calls.map(([line, name]) => ({ line, name })),
 });
 
-export const DEPENDENCY_FIXTURE_FILES = ['src/queue.ts', 'src/worker.ts', 'src/dispatch.ts', 'src/batch.ts'];
+export const DEPENDENCY_FIXTURE_FILES = ['deps/queue.ts', 'deps/worker.ts', 'deps/dispatch.ts', 'deps/batch.ts'];
 
 export function dependencyGraphFixture(prefix = ''): DependencyGraph {
   const p = (path: string) => prefix + path;
-  const all = [...DEPENDENCY_FIXTURE_FILES, 'src/log.ts'].map(p);
+  const all = [...DEPENDENCY_FIXTURE_FILES, 'deps/log.ts'].map(p);
   return buildDependencyGraph({
     changed: [
-      { path: p('src/queue.ts'), status: 'modified', language: 'typescript', before: facts(['./log'], [['enqueue', 1, 4]]), after: facts(['./log'], [['enqueue', 1, 5]]) },
+      { path: p('deps/queue.ts'), status: 'modified', language: 'typescript', before: facts(['./log'], [['enqueue', 1, 4]]), after: facts(['./log'], [['enqueue', 1, 5]]) },
       {
-        path: p('src/worker.ts'),
+        path: p('deps/worker.ts'),
         status: 'modified',
         language: 'typescript',
         before: facts(['./queue'], [['work', 1, 4], ['sizeBatch', 6, 12]], [[2, 'sizeBatch']]),
         after: facts(['./queue', './batch:sizeBatch'], [['work', 1, 4]], [[2, 'sizeBatch']]),
       },
       {
-        path: p('src/dispatch.ts'),
+        path: p('deps/dispatch.ts'),
         status: 'modified',
         language: 'typescript',
         before: facts(['./worker:work'], [['dispatch', 1, 6]], [[2, 'work']]),
         after: facts(['./batch:drain'], [['dispatch', 1, 6]], [[2, 'drain']]),
       },
       {
-        path: p('src/batch.ts'),
+        path: p('deps/batch.ts'),
         status: 'added',
         language: 'typescript',
         after: facts(['./dispatch:dispatch'], [['sizeBatch', 1, 7], ['drain', 9, 14]], [[10, 'sizeBatch'], [11, 'dispatch']]),
       },
     ],
-    neighbours: [{ path: p('src/log.ts'), language: 'typescript', facts: facts([], [['log', 1, 3]]) }],
+    neighbours: [{ path: p('deps/log.ts'), language: 'typescript', facts: facts([], [['log', 1, 3]]) }],
     files: { base: all.filter((path) => !path.endsWith('batch.ts')), head: all },
-    moves: [{ from: { path: p('src/worker.ts'), label: 'sizeBatch()', name: 'sizeBatch' }, to: { path: p('src/batch.ts'), label: 'sizeBatch()', name: 'sizeBatch' } }],
+    moves: [{ from: { path: p('deps/worker.ts'), label: 'sizeBatch()', name: 'sizeBatch' }, to: { path: p('deps/batch.ts'), label: 'sizeBatch()', name: 'sizeBatch' } }],
   });
 }
 
 /** The fixture PR's files in Changes (`?dependency-graph`): a node in the Dependencies view opens one of them. */
 const SOURCES: Record<string, string> = {
-  'src/queue.ts': "import { log } from './log';\n\nexport function enqueue(item: string) {\n  log(item);\n}\n",
-  'src/worker.ts': "import { enqueue } from './queue';\nimport { sizeBatch } from './batch';\n\nexport function work() {\n  return sizeBatch([]);\n}\n",
-  'src/dispatch.ts': "import { drain } from './batch';\n\nexport function dispatch() {\n  return drain();\n}\n",
-  'src/batch.ts': "import { dispatch } from './dispatch';\n\nexport function sizeBatch(items: string[]) {\n  return items.length;\n}\n\nexport function drain() {\n  return dispatch();\n}\n",
+  'deps/queue.ts': "import { log } from './log';\n\nexport function enqueue(item: string) {\n  log(item);\n}\n",
+  'deps/worker.ts': "import { enqueue } from './queue';\nimport { sizeBatch } from './batch';\n\nexport function work() {\n  return sizeBatch([]);\n}\n",
+  'deps/dispatch.ts': "import { drain } from './batch';\n\nexport function dispatch() {\n  return drain();\n}\n",
+  'deps/batch.ts': "import { dispatch } from './dispatch';\n\nexport function sizeBatch(items: string[]) {\n  return items.length;\n}\n\nexport function drain() {\n  return dispatch();\n}\n",
 };
 export const dependencyFiles: PrChangeFile[] = DEPENDENCY_FIXTURE_FILES.map((path) => ({
   path,

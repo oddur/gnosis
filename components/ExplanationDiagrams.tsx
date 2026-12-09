@@ -33,9 +33,10 @@ import type { DiagramPlan } from '../lib/types';
 /** The smallest scale a diagram is shown at inline; labels stay at least 85% of their 14px. */
 const READABLE_SCALE = 0.85;
 
-const KIND_LABEL: Record<DiagramKind, string> = { architecture: 'Architecture', sequence: 'Sequence', illustration: 'Illustration' };
+const KIND_LABEL: Record<DiagramKind, string> = { architecture: 'Architecture', decision: 'Decision', sequence: 'Sequence', illustration: 'Illustration' };
 const DRAWING_LABEL: Record<DiagramKind, string> = {
   architecture: 'Drawing architecture diagram…',
+  decision: 'Drawing decision diagram…',
   sequence: 'Drawing sequence diagram…',
   illustration: 'Drawing illustration…',
 };

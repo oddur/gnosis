@@ -1,0 +1,84 @@
+diff --git a/web/checkout/choose-flow.ts b/web/checkout/choose-flow.ts
+new file mode 100644
+--- /dev/null
++++ b/web/checkout/choose-flow.ts
+@@ -0,0 +1,31 @@
++import type { CheckoutContext } from './context';
++import { experimentBucket, type FlagReader } from './flags';
++
++/** Regions the new checkout can take payments in. */
++export const SUPPORTED_REGIONS = new Set(['eu', 'uk', 'us']);
++
++export type CheckoutFlow = { kind: 'v2' } | { kind: 'legacy'; reason: LegacyReason };
++export type LegacyReason = 'kill_switch' | 'region_unsupported' | 'subscriptions_off' | 'not_in_rollout';
++
++const legacyFlow = (reason: LegacyReason): CheckoutFlow => ({ kind: 'legacy', reason });
++
++/**
++ * Which checkout a shopper gets. The new flow is the last resort of a chain of fallbacks: the kill switch, the
++ * shopper's region, subscription support, then the percentage rollout. Each fallback names its reason for the logs.
++ */
++export function chooseCheckoutFlow(ctx: CheckoutContext, flags: FlagReader): CheckoutFlow {
++  if (flags.isOn('checkout.killSwitch')) {
++    return legacyFlow('kill_switch');
++  }
++  if (!SUPPORTED_REGIONS.has(ctx.region)) {
++    return legacyFlow('region_unsupported');
++  }
++  if (ctx.cart.hasSubscription && !flags.isOn('checkout.subscriptions')) {
++    return legacyFlow('subscriptions_off');
++  }
++  const bucket = experimentBucket(ctx.shopperId, 'checkout-v2');
++  if (bucket >= flags.percent('checkout.v2Rollout')) {
++    return legacyFlow('not_in_rollout');
++  }
++  return { kind: 'v2' };
++}
+diff --git a/web/checkout/flags.ts b/web/checkout/flags.ts
+--- a/web/checkout/flags.ts
++++ b/web/checkout/flags.ts
+@@ -1,7 +1,22 @@
+ export interface FlagReader {
+   isOn(flag: string): boolean;
++  /** A rollout flag's share, 0 to 100. A flag that is not set is 0. */
++  percent(flag: string): number;
+ }
+ 
+-export function flagReader(values: Record<string, boolean>): FlagReader {
+-  return { isOn: (flag) => values[flag] === true };
++export function flagReader(values: Record<string, boolean | number>): FlagReader {
++  return {
++    isOn: (flag) => values[flag] === true,
++    percent: (flag) => (typeof values[flag] === 'number' ? Math.min(100, Math.max(0, values[flag] as number)) : 0),
++  };
+ }
++
++/** A stable bucket from 0 to 99 for a shopper in an experiment: the same shopper always lands in the same bucket. */
++export function experimentBucket(shopperId: string, experiment: string): number {
++  let hash = 2166136261;
++  for (const char of `${experiment}:${shopperId}`) {
++    hash ^= char.charCodeAt(0);
++    hash = Math.imul(hash, 16777619);
++  }
++  return (hash >>> 0) % 100;
++}
+diff --git a/web/checkout/page.tsx b/web/checkout/page.tsx
+--- a/web/checkout/page.tsx
++++ b/web/checkout/page.tsx
+@@ -1,12 +1,14 @@
+ import { flagReader } from './flags';
+ import { loadCheckoutContext } from './context';
+ import { renderLegacyCheckout } from './legacy';
++import { chooseCheckoutFlow } from './choose-flow';
+ 
+ export async function checkoutPage(request: Request): Promise<Response> {
+   const ctx = await loadCheckoutContext(request);
+-  const flags = flagReader(ctx.flags);
+-  if (flags.isOn('checkout.v2')) {
++  const flow = chooseCheckoutFlow(ctx, flagReader(ctx.flags));
++  if (flow.kind === 'v2') {
+     return renderCheckoutV2(ctx);
+   }
++  console.info('checkout: legacy flow', { shopperId: ctx.shopperId, reason: flow.reason });
+   return renderLegacyCheckout(ctx);
+ }

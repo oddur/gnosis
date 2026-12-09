@@ -1,5 +1,7 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
-import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
+import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineFlowchart, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
+import { decisionOutlineText, lintDecision, readDecision } from './decision-diagram';
+import { explainerIdeaBeside } from './explainer';
 import type { DiagramPlan, ReviewGuide } from './types';
 
 /**
@@ -7,7 +9,7 @@ import type { DiagramPlan, ReviewGuide } from './types';
  * (`DiagramIntent`), one dedicated model call draws each, and the reader shows the ones that pass validation and
  * review (`ExplanationDiagram`) above the code. Pure: the main process, the renderer and the eval share it.
  */
-export const DIAGRAM_KINDS = ['sequence', 'architecture', 'illustration'] as const;
+export const DIAGRAM_KINDS = ['sequence', 'architecture', 'decision', 'illustration'] as const;
 export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
 export const DIAGRAM_NEEDS = ['motion', 'concrete-state', 'proportion', 'before-after', 'timeline', 'interactive'] as const;
 export type DiagramNeed = (typeof DIAGRAM_NEEDS)[number];
@@ -49,7 +51,7 @@ export interface ExplanationDiagram {
   title: string;
   question: string;
   takeaway: string;
-  /** Sequence or architecture. */
+  /** Sequence, architecture or decision. */
   mermaid?: string;
   /** Illustration, or an architecture whose intent needs `interactive` (an explorable map). */
   svgIllustration?: SvgIllustration;
@@ -77,7 +79,10 @@ export const DIAGRAMS_PER_PLACE = 2;
 export const DIAGRAMS_PER_EXPLANATION = 6;
 export const FOCUS_LIMIT = 8;
 /** The order a place shows its diagrams in: architecture first. */
-export const KIND_ORDER: Record<DiagramKind, number> = { architecture: 0, sequence: 1, illustration: 2 };
+export const KIND_ORDER: Record<DiagramKind, number> = { architecture: 0, decision: 1, sequence: 2, illustration: 3 };
+
+/** How Mermaid draws a kind: a sequence diagram, or a flowchart (architecture and decision, themed alike). */
+export const mermaidKindOf = (kind: DiagramKind): MermaidKind => (kind === 'sequence' ? 'sequence' : 'architecture');
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, limit: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, limit) : '');
@@ -178,7 +183,7 @@ export function capDiagramIntents<T extends { diagrams: DiagramIntent[] }>(place
   });
 }
 
-/** Which prompt draws an intent: Mermaid for sequence and architecture, SVG for illustrations and explorable maps. */
+/** Which prompt draws an intent: Mermaid for sequence, architecture and decision, SVG for illustrations and explorable maps. */
 export function diagramFormat(intent: Pick<DiagramIntent, 'kind' | 'needs'>): 'mermaid' | 'svg' {
   if (intent.kind === 'illustration') return 'svg';
   if (intent.kind === 'architecture' && intent.needs?.includes('interactive')) return 'svg';
@@ -221,7 +226,7 @@ export function normalizeExplanationDiagram(value: unknown): ExplanationDiagram 
     if (value.mermaid.length > 12000) return null;
     // Saved and imported explanations can carry anything: kept as drawing allows, and never shown when it could
     // configure the renderer or make it fetch (lib/mermaid-diagram.ts mermaidHazards).
-    const mermaid = sanitizeMermaid(value.mermaid, value.kind === 'sequence' ? 'sequence' : 'architecture');
+    const mermaid = sanitizeMermaid(value.mermaid, mermaidKindOf(value.kind));
     if (mermaidHazards(mermaid).length) return null;
     return { ...base, mermaid, ...(links.length ? { links } : {}) };
   }
@@ -285,7 +290,7 @@ export function readExplanationDiagrams(place: {
   return [];
 }
 
-/** The order the stack shows: architecture first, then sequence, then illustration. */
+/** The order the stack shows: architecture first, then decision, sequence and illustration. */
 export const orderDiagrams = <T extends { kind: DiagramKind }>(diagrams: readonly T[]): T[] =>
   [...diagrams].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
 
@@ -296,9 +301,11 @@ export const orderDiagrams = <T extends { kind: DiagramKind }>(diagrams: readonl
 export function diagramTextAlternative(diagram: ExplanationDiagram): string {
   const head = [diagram.title, diagram.takeaway].filter(Boolean).join('. ');
   let body = '';
-  if (diagram.mermaid) {
-    const kind: MermaidKind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
-    body = mermaidOutlineText(outlineMermaid(diagram.mermaid, kind));
+  if (diagram.mermaid && diagram.kind === 'decision') {
+    const outline = outlineFlowchart(diagram.mermaid);
+    body = decisionOutlineText(readDecision(outline).decision, outline);
+  } else if (diagram.mermaid) {
+    body = mermaidOutlineText(outlineMermaid(diagram.mermaid, mermaidKindOf(diagram.kind)));
   } else if (diagram.svgIllustration) {
     const svg = diagram.svgIllustration;
     const lines: string[] = [];
@@ -341,8 +348,16 @@ export function draftDiagram(
   const base = { id: intent.id, kind: intent.kind, title, question: intent.question, takeaway: intent.takeaway, status: 'ready' as const };
   if (diagramFormat(intent) === 'mermaid') {
     if (typeof value.mermaid !== 'string' || !value.mermaid.trim()) return { issues: ['"mermaid" must be the diagram source.'] };
-    const kind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
-    const checked = checkMermaid(value.mermaid, kind, { title });
+    const kind = mermaidKindOf(intent.kind);
+    // A decision diagram is a flowchart with its own rules (lib/decision-diagram.ts): no role marks required.
+    const checked =
+      intent.kind === 'decision'
+        ? (() => {
+            const source = sanitizeMermaid(value.mermaid, kind);
+            const lint = lintDecision(source);
+            return { source, outline: lint.outline, issues: lint.issues };
+          })()
+        : checkMermaid(value.mermaid, kind, { title });
     const known = new Set(
       checked.outline.kind === 'sequence' ? checked.outline.participants.map((p) => p.id) : checked.outline.nodes.map((n) => n.id)
     );
@@ -473,6 +488,9 @@ export function applyDiagramOutcome(
   if (outcome.diagram && outcome.diagram.id !== intentId) return false;
   const diagram = outcome.status === 'ready' ? outcome.diagram : undefined;
   if (diagram) place.setDiagrams(orderDiagrams([...place.diagrams().filter((d) => d.id !== diagram.id), diagram]));
+  // A decision diagram drawn later replaces the section's Explore simulation, once it is shown (lib/explainer.ts).
+  const slide = diagram && placeId !== 'overview' ? review.slides.find((s) => s.id === placeId) : undefined;
+  if (slide && diagram) slide.explainerIdea = explainerIdeaBeside(slide.explainerIdea, [diagram.kind]);
   const dropped = outcome.status === 'dropped' ? [...new Set([...(plan.dropped ?? []), intentId])] : (plan.dropped ?? []);
   const next: DiagramPlan = { ...plan, ...(dropped.length ? { dropped } : {}) };
   place.setPlan(drawableIntents(next, place.diagrams()).length ? next : undefined);

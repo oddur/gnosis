@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
@@ -12,6 +12,11 @@ import { SectionSymbolList } from './SectionSymbols';
 import { SearchableSelectBase } from './SearchableSelectBase';
 import { SchemaDiffCards } from './SchemaDiffCards';
 import { SchemaDiagramFrame } from './SchemaDiagramCard';
+import { SymbolNoteView } from './SymbolNoteView';
+import { InlineCodeExplanation } from './InlineCodeExplanation';
+import { SymbolLinkContext, type SymbolLinkScope } from './SymbolLink';
+import type { SymbolNote } from '../lib/symbol-notes';
+import { SYMBOL_USES_CSS, clearSymbolUses, highlightsSupported, paintSymbolUses, symbolUses } from '../lib/symbol-uses';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { SectionSymbol } from '../lib/section-symbols';
 import type { HiddenTarget } from '../lib/diff-gaps';
@@ -33,11 +38,15 @@ import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
 import {
+  GITHUB_BLOB,
+  NOTE_SLOT,
   formatReaderFragment,
   holdsPlace,
+  noteSlot,
   parseReaderFragment,
   sectionCloser,
   snapshotLineHref,
+  symbolChanges,
   type ExplanationSnapshot,
   type SnapshotCrumb,
   type SnapshotDiagram,
@@ -45,6 +54,8 @@ import {
   type SnapshotFile,
   type SnapshotGap,
   type SnapshotHunk,
+  type SnapshotNote,
+  type SnapshotNoteLink,
   type SnapshotOutlineSymbol,
   type SnapshotScope,
   type SnapshotSection,
@@ -77,6 +88,14 @@ interface CodeLine {
 type CodeLineShow = (line: CodeLine, instant?: boolean) => (() => HTMLElement | undefined) | undefined;
 /** Follows a symbol's target: an in-page fragment, or its lines on GitHub in a new tab. */
 const SymbolJumpContext = createContext<(target: string) => void>(() => {});
+/** Whether the diffs show their inline explanations: the tab's "Inline explanations" checkbox, on by default. */
+const NotesContext = createContext(true);
+/** A linked name in the code under the pointer, for the uses it marks and its peek (`SymbolPeekLayer`). */
+interface SymbolHover {
+  enter: (name: HTMLElement) => void;
+  leave: () => void;
+}
+const SymbolHoverContext = createContext<SymbolHover | undefined>(undefined);
 
 /** The page's fragment with a link's section and line: its other keys (a shared link's `key=`) stay. */
 function mergedFragment(current: string, target: string): string {
@@ -500,6 +519,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     () => [...(snapshot.overview ? [{ value: '0', label: 'Change overview' }] : []), ...sections.map((section, i) => ({ value: String(i + 1), label: section.title }))],
     [snapshot.overview, sections]
   );
+  // The tab's "Inline explanations" checkbox, when any diff has one: on, as the tab's is by default.
+  const hasNotes = useMemo(() => sections.some((section) => section.files.some((file) => file.hunks.some((hunk) => hunk.notes?.length))), [sections]);
+  const [showNotes, setShowNotes] = useState(true);
   const palette = snapshot.codeTheme?.palette ? codePaletteCSS(snapshot.codeTheme.name, snapshot.codeTheme.palette) : '';
   const discuss = meta.prs[0]?.url;
   const generated = meta.generatedAt ?? meta.exportedAt;
@@ -516,6 +538,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   return (
     <DiagramSourceContext.Provider value={sources}>
       <SymbolJumpContext.Provider value={jump}>
+      <NotesContext.Provider value={showNotes}>
+      <SymbolPeekLayer snapshot={snapshot} styles={snapshot.codeTheme?.styles}>
       <FileIconContext.Provider value={icons}>
       <TermContext.Provider value={termSource}>
         {palette && <style>{palette}</style>}
@@ -539,6 +563,13 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <h1 className="snapshot-title">{meta.title}</h1>
             </div>
             <div className="snapshot-header-actions">
+              {hasNotes && (
+                // The tab's checkbox (src/pages/ReviewPage.tsx): every diff's symbol and line notes, shown or not.
+                <label className="inline-explanations-toggle snapshot-notes-toggle">
+                  <input type="checkbox" checked={showNotes} onChange={(event) => setShowNotes(event.target.checked)} data-notes-toggle="" />
+                  Inline explanations
+                </label>
+              )}
               {discuss && (
                 <a className="snapshot-discuss" href={discuss} target="_blank" rel="noopener noreferrer">
                   Discuss on the PR <span aria-hidden="true">→</span>
@@ -663,6 +694,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         </div>
       </TermContext.Provider>
       </FileIconContext.Provider>
+      </SymbolPeekLayer>
+      </NotesContext.Provider>
       </SymbolJumpContext.Provider>
     </DiagramSourceContext.Provider>
   );
@@ -923,7 +956,8 @@ function SnapshotFileView({
           return (
             <div key={i} className="diff-hunk snapshot-hunk">
               <HunkHeader hunk={hunk} hidden={skipped} file={file.path} actions={gapActions} />
-              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} symbols={hunk.symbols} />
+              <LeadNotes notes={hunk.notes} path={file.path} />
+              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} symbols={hunk.symbols} notes={hunk.notes} path={file.path} />
             </div>
           );
         })}
@@ -1220,16 +1254,37 @@ function useStyleSheets(styles: string[] | undefined): CSSStyleSheet[] {
   );
 }
 
-/** A hunk's sanitized HTML in its own shadow root: Pierre's markup with Pierre's styles, as the tab draws it. */
-function SnapshotHunkView({ html, sheets, width, symbols }: { html: string; sheets: CSSStyleSheet[]; width: string; symbols?: SnapshotSymbol[] }) {
+/**
+ * A hunk's sanitized HTML in its own shadow root: Pierre's markup with Pierre's styles, as the tab draws it. Its inline
+ * explanations under a row fill the row's annotation slot, as the tab's diff fills them (Pierre's slots, drawn in the
+ * page's light DOM with the tab's own note components and styles).
+ */
+function SnapshotHunkView({
+  html,
+  sheets,
+  width,
+  symbols,
+  notes,
+  path,
+}: {
+  html: string;
+  sheets: CSSStyleSheet[];
+  width: string;
+  symbols?: SnapshotSymbol[];
+  notes?: SnapshotNote[];
+  path?: string;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const jump = useContext(SymbolJumpContext);
+  const hover = useContext(SymbolHoverContext);
+  const showNotes = useContext(NotesContext);
   useLayoutEffect(() => {
     const element = host.current;
     if (!element) return;
     const root = element.shadowRoot ?? element.attachShadow({ mode: 'open' });
-    root.adoptedStyleSheets = symbols?.length ? [...sheets, symbolSheet()] : sheets;
+    root.adoptedStyleSheets = [...sheets, hunkSheet()];
     root.innerHTML = snapshotSanitizer().diff(html);
+    placeSlots(root);
     if (!symbols?.length) return;
     markSymbols(root, symbols);
     // ⌘ or Ctrl and a click follows a name, as in the tab (components/DiffSymbolLinks.tsx); a tap on a touch screen too.
@@ -1237,20 +1292,160 @@ function SnapshotHunkView({ html, sheets, width, symbols }: { html: string; shee
     const pointer = (event: PointerEvent) => {
       touch = event.pointerType === 'touch';
     };
+    const named = (event: Event) => (event.target instanceof Element ? event.target.closest<HTMLElement>('[data-symbol-target]') : null);
     const click = (event: MouseEvent) => {
-      const name = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-symbol-target]') : null;
+      const name = named(event);
       if (!name || !(event.metaKey || event.ctrlKey || touch)) return;
       event.preventDefault();
       jump(name.dataset.symbolTarget ?? '');
     };
+    // A name under a mouse marks its other uses and peeks at where it goes (`SymbolPeekLayer`).
+    const over = (event: PointerEvent) => {
+      const name = named(event);
+      // From one of its own token spans to another: still the same name.
+      if (event.relatedTarget instanceof Node && name?.contains(event.relatedTarget)) return;
+      if (name && event.pointerType !== 'touch') hover?.enter(name);
+    };
+    const out = (event: PointerEvent) => {
+      const name = named(event);
+      if (name && !(event.relatedTarget instanceof Node && name.contains(event.relatedTarget))) hover?.leave();
+    };
     root.addEventListener('pointerdown', pointer as EventListener);
     root.addEventListener('click', click as EventListener);
+    root.addEventListener('pointerover', over as EventListener);
+    root.addEventListener('pointerout', out as EventListener);
     return () => {
       root.removeEventListener('pointerdown', pointer as EventListener);
       root.removeEventListener('click', click as EventListener);
+      root.removeEventListener('pointerover', over as EventListener);
+      root.removeEventListener('pointerout', out as EventListener);
     };
-  }, [html, sheets, symbols, jump]);
-  return <div ref={host} data-snapshot-hunk="" style={{ ...DIFF_HOST_STYLE, '--diffs-min-number-column-width': width } as CSSProperties} />;
+  }, [html, sheets, symbols, jump, hover]);
+  // Each row's notes, as the tab's annotations stack them: its line notes in one block, then each symbol note.
+  const rows = useMemo(() => {
+    const out: { slot: string; key: string; body: ReactNode }[] = [];
+    if (!notes?.length || path === undefined) return out;
+    const lines = new Map<string, SnapshotNote[]>();
+    for (const note of notes) if (note.at !== 'lead' && note.kind === 'line') lines.set(noteSlot(note.at), [...(lines.get(noteSlot(note.at)) ?? []), note]);
+    for (const [slot, list] of lines)
+      out.push({
+        slot,
+        key: `lines:${slot}`,
+        body: (
+          // ReviewDiff's annotation block (components/ReviewDiff.tsx `renderAnnotation`).
+          <div className="font-sans text-foreground text-sm">
+            {list.map((note, i) => (
+              <SnapshotNoteView key={i} note={note} path={path} />
+            ))}
+          </div>
+        ),
+      });
+    notes.forEach((note, i) => {
+      if (note.at === 'lead' || note.kind !== 'symbol') return;
+      out.push({ slot: noteSlot(note.at), key: `symbol:${i}`, body: <SnapshotNoteView note={note} path={path} /> });
+    });
+    return out;
+  }, [notes, path]);
+  return (
+    <div
+      ref={host}
+      data-snapshot-hunk=""
+      data-notes-off={!showNotes || undefined}
+      style={{ ...DIFF_HOST_STYLE, '--diffs-min-number-column-width': width } as CSSProperties}
+    >
+      {showNotes &&
+        rows.map((row) => (
+          // Pierre's annotation wrapper (createAnnotationWrapperNode): a note a row has no slot for shows nothing.
+          <div key={row.key} slot={row.slot} data-annotation-slot="" style={{ whiteSpace: 'normal' }}>
+            {row.body}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/** Each annotation slot the builder marked (lib/explanation-snapshot-build.ts `splitDiffHtml`), a slot again. */
+function placeSlots(root: ShadowRoot) {
+  for (const mark of root.querySelectorAll<HTMLElement>('span[data-annotation-slot]')) {
+    const name = mark.dataset.annotationSlot ?? '';
+    if (!NOTE_SLOT.test(name)) {
+      mark.remove();
+      continue;
+    }
+    const slot = document.createElement('slot');
+    slot.name = name;
+    mark.replaceWith(slot);
+  }
+}
+
+/** The notes above a hunk's first row, the full width of the diff, as the tab heads a hunk with them (ChangesDiff). */
+function LeadNotes({ notes, path }: { notes?: SnapshotNote[]; path: string }) {
+  const show = useContext(NotesContext);
+  const leads = notes?.filter((note) => note.at === 'lead' && note.kind === 'symbol');
+  if (!show || !leads?.length) return null;
+  return (
+    <div className="diff-move-lead diff-symbol-note-lead">
+      {leads.map((note, i) => (
+        <SnapshotNoteView key={i} note={note} path={path} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A note drawn by the tab's own component: a symbol's (SymbolNoteView, with its Bot icon and collapse) or a line's
+ * (InlineCodeExplanation). Its code spans that name a changed symbol link as the tab's do, to where the export has them.
+ */
+function SnapshotNoteView({ note, path }: { note: SnapshotNote; path: string }) {
+  const jump = useContext(SymbolJumpContext);
+  const scope = useMemo(() => noteLinkScope(note.links, jump), [note.links, jump]);
+  const body =
+    note.kind === 'symbol' ? (
+      <SymbolNoteView note={symbolNoteOf(note, path)} />
+    ) : (
+      <InlineCodeExplanation
+        explanation={{
+          filePath: path,
+          line: note.at === 'lead' ? 0 : note.at.line,
+          side: note.at !== 'lead' && note.at.side === 'before' ? 'LEFT' : 'RIGHT',
+          code: '',
+          text: note.text,
+        }}
+      />
+    );
+  return scope ? <SymbolLinkContext.Provider value={scope}>{body}</SymbolLinkContext.Provider> : body;
+}
+
+/** A snapshot's symbol note as the tab's note view takes it (lib/symbol-notes.ts `SymbolNote`). */
+function symbolNoteOf(note: Extract<SnapshotNote, { kind: 'symbol' }>, path: string): SymbolNote {
+  return {
+    key: note.key,
+    filePath: path,
+    kind: 'function',
+    name: note.name,
+    change: note.change,
+    side: note.side,
+    start: note.start,
+    end: note.start,
+    does: note.does,
+    ...(note.changed ? { changed: note.changed } : {}),
+  };
+}
+
+/** The tab's symbol link scope for a note's code spans: only the spans the export resolved, each to its target. */
+function noteLinkScope(links: readonly SnapshotNoteLink[] | undefined, jump: (target: string) => void): SymbolLinkScope | undefined {
+  if (!links?.length) return undefined;
+  const byCode = new Map(links.map((link) => [link.code, link]));
+  return {
+    resolver: {
+      signature: '',
+      resolve: (text) => {
+        const link = byCode.get(text);
+        return link && { key: link.target, url: '', path: link.path, headSha: '', id: link.target, name: link.name, side: 'after', start: 1, end: 1 };
+      },
+    },
+    open: (target) => jump(target.id),
+  };
 }
 
 /** A scope as the tab's breadcrumb takes it (lib/hunk-scopes.ts `HunkScope`): the crumbs, nothing to reveal. */
@@ -1271,20 +1466,25 @@ function hunkScope(scope: SnapshotScope): HunkScope | undefined {
 }
 
 /**
- * The tab's symbol link marks in a diff (components/ChangesDiff.tsx `SYMBOL_LINK_CSS`): ⌘ or Ctrl held underlines every
- * name that goes somewhere, dotted, and the one under the pointer solid.
+ * The tab's symbol link marks in a diff (components/ChangesDiff.tsx `SYMBOL_LINK_CSS`): a name under the pointer that
+ * goes somewhere has a dotted underline; ⌘ or Ctrl held underlines every such name, dotted, and the one under the
+ * pointer solid. The other uses of the name under the pointer are tinted (`SymbolPeekLayer`). With "Inline
+ * explanations" off, the rows the notes fill close.
  */
-const SYMBOL_CSS = `[data-symbol-target] { border-radius: 2px; }
+const HUNK_CSS = `[data-symbol-target] { border-radius: 2px; }
+[data-symbol-target]:hover { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; }
 :host([data-symbol-reveal]) [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; cursor: pointer; }
 :host([data-symbol-reveal]) [data-symbol-target]:hover { text-decoration: underline solid 1px var(--ring, currentColor); }
+:host([data-notes-off]) [data-line-annotation], :host([data-notes-off]) [data-gutter-buffer="annotation"] { display: none; }
+${SYMBOL_USES_CSS}
 @media (pointer: coarse) { [data-symbol-target] { text-decoration: underline dotted 1px color-mix(in srgb, currentColor 50%, transparent); text-underline-offset: 3px; } }`;
-let symbolSheetCache: CSSStyleSheet | undefined;
-function symbolSheet(): CSSStyleSheet {
-  if (!symbolSheetCache) {
-    symbolSheetCache = new CSSStyleSheet();
-    symbolSheetCache.replaceSync(SYMBOL_CSS);
+let hunkSheetCache: CSSStyleSheet | undefined;
+function hunkSheet(): CSSStyleSheet {
+  if (!hunkSheetCache) {
+    hunkSheetCache = new CSSStyleSheet();
+    hunkSheetCache.replaceSync(HUNK_CSS);
   }
-  return symbolSheetCache;
+  return hunkSheetCache;
 }
 
 /** Wraps each linked name in its row's text in a span that carries its target; a name whose row is not there is left. */
@@ -1300,6 +1500,7 @@ function markSymbols(root: ShadowRoot, symbols: readonly SnapshotSymbol[]) {
     if (!range) continue;
     const span = document.createElement('span');
     span.dataset.symbolTarget = symbol.target;
+    if (symbol.id) span.dataset.symbolId = symbol.id;
     span.appendChild(range.extractContents());
     range.insertNode(span);
   }
@@ -1323,5 +1524,305 @@ function textRange(element: HTMLElement, start: number, end: number): Range | un
     }
     offset += length;
   }
+  return undefined;
+}
+
+// ── Symbol peek: a linked name's uses, where it is defined, and the sections that change it ─────────────────────────
+
+/** How long a name is under the pointer before its peek opens, and how long the peek stays once the pointer leaves. */
+const PEEK_DELAY_MS = 350;
+const PEEK_LINGER_MS = 250;
+/** The definition's rows a peek shows. */
+const PEEK_ROWS = 8;
+
+interface Peek {
+  /** The name as the code writes it. */
+  name: string;
+  target: string;
+  /** The symbol's review item id, when the export has it: the file outlines that list it. */
+  id?: string;
+  /** The name's element and where it was when the peek opened. */
+  anchor: HTMLElement;
+  rect: DOMRect;
+}
+
+/** Where an in-page symbol target goes: its section and line; undefined for its lines on GitHub. */
+function inPageTarget(target: string): (CodeLine & { section: number }) | undefined {
+  if (!target.startsWith('#')) return undefined;
+  const pairs = parseReaderFragment(target);
+  const section = Number(pairs.get('s'));
+  const line = fragmentLine(pairs);
+  return Number.isSafeInteger(section) && section >= 1 && line ? { ...line, section } : undefined;
+}
+
+/** A GitHub blob target's file and lines, as its link names them. */
+function githubPlace(target: string): { repo: string; path: string; lines: string } | undefined {
+  const blob = GITHUB_BLOB.exec(target);
+  if (!blob) return undefined;
+  try {
+    const url = new URL(target);
+    const path = url.pathname.split('/').slice(5).map(decodeURIComponent).join('/');
+    return { repo: blob[1], path, lines: url.hash.slice(1).replace(/L/g, '').replace('-', '–') };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A linked name in the code under the pointer (components/DiffSymbolLinks.tsx underlines it in the tab): its other uses
+ * in the section's code are tinted, and after a moment a peek opens beside it with its definition's first rows (when
+ * this page shows them), the way to go there, and the sections that change it. ⌘-click and a tap still go straight
+ * there. The peek stays while the pointer is on it; Escape or a scroll closes it.
+ */
+function SymbolPeekLayer({ snapshot, styles, children }: { snapshot: ExplanationSnapshot; styles?: string[]; children: ReactNode }) {
+  const [peek, setPeek] = useState<Peek>();
+  const timers = useRef<{ show?: number; hide?: number }>({});
+  // This layer's tint of a name's uses (lib/symbol-uses.ts).
+  const [owner] = useState(() => ({}));
+  const unmark = useCallback(() => clearSymbolUses(owner), [owner]);
+  const close = useCallback(() => {
+    clearTimeout(timers.current.show);
+    clearTimeout(timers.current.hide);
+    setPeek(undefined);
+  }, []);
+  const linger = useCallback(() => {
+    clearTimeout(timers.current.hide);
+    timers.current.hide = window.setTimeout(() => setPeek(undefined), PEEK_LINGER_MS);
+  }, []);
+  const hover = useMemo<SymbolHover>(
+    () => ({
+      enter: (name) => {
+        clearTimeout(timers.current.show);
+        clearTimeout(timers.current.hide);
+        const target = name.dataset.symbolTarget ?? '';
+        // The peek first: the tint is an extra, and a browser without highlights has none.
+        timers.current.show = window.setTimeout(
+          () => setPeek({ name: name.textContent, target, ...(name.dataset.symbolId ? { id: name.dataset.symbolId } : {}), anchor: name, rect: name.getBoundingClientRect() }),
+          PEEK_DELAY_MS
+        );
+        if (highlightsSupported()) paintSymbolUses(owner, sectionUses(name, target));
+      },
+      leave: () => {
+        clearTimeout(timers.current.show);
+        unmark();
+        linger();
+      },
+    }),
+    [owner, unmark, linger]
+  );
+  useEffect(() => {
+    if (!peek) return;
+    const key = (event: KeyboardEvent) => event.key === 'Escape' && close();
+    // The peek is placed by the name: once anything moves the name (the document, or a hunk scrolled sideways in its
+    // shadow root, whose scrolls never reach the document), it closes.
+    let frame = 0;
+    const watch = () => {
+      const rect = peek.anchor.getBoundingClientRect();
+      if (!peek.anchor.isConnected || Math.abs(rect.top - peek.rect.top) > 2 || Math.abs(rect.left - peek.rect.left) > 2) close();
+      else frame = requestAnimationFrame(watch);
+    };
+    frame = requestAnimationFrame(watch);
+    window.addEventListener('keydown', key);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('keydown', key);
+    };
+  }, [peek, close]);
+  useEffect(
+    () => () => {
+      clearTimeout(timers.current.show);
+      clearTimeout(timers.current.hide);
+    },
+    []
+  );
+  return (
+    <SymbolHoverContext.Provider value={hover}>
+      {children}
+      {peek && (
+        <SymbolPeekCard
+          peek={peek}
+          sections={snapshot.sections}
+          repos={[...new Set(snapshot.meta.prs.map((pr) => pr.repo))]}
+          styles={styles}
+          onStay={() => clearTimeout(timers.current.hide)}
+          onLeave={linger}
+          onClose={close}
+        />
+      )}
+    </SymbolHoverContext.Provider>
+  );
+}
+
+/**
+ * The uses of a linked name in its section's code, as the tab's diffs find them (lib/symbol-uses.ts): each name with the
+ * same target, at most MAX_SYMBOL_USES. Found once per hover, from the names the export already marked.
+ */
+function sectionUses(name: HTMLElement, target: string): Range[] {
+  const root = name.getRootNode();
+  const host = root instanceof ShadowRoot ? root.host : undefined;
+  const scope = host?.closest('[data-snapshot-section]') ?? document;
+  // Hunk by hunk: the search stops at the limit, however many names the section has.
+  return symbolUses(
+    scope.querySelectorAll('[data-snapshot-hunk]'),
+    (hunk) =>
+      [...(hunk.shadowRoot?.querySelectorAll<HTMLElement>('[data-symbol-target]') ?? [])].map((use) => ({
+        key: use.dataset.symbolTarget ?? '',
+        range: () => {
+          const range = document.createRange();
+          range.selectNodeContents(use);
+          return range;
+        },
+      })),
+    target
+  );
+}
+
+function SymbolPeekCard({
+  peek,
+  sections,
+  repos,
+  styles,
+  onStay,
+  onLeave,
+  onClose,
+}: {
+  peek: Peek;
+  sections: readonly SnapshotSection[];
+  /** The export's repositories. */
+  repos: readonly string[];
+  styles?: string[];
+  onStay: () => void;
+  onLeave: () => void;
+  onClose: () => void;
+}) {
+  const jump = useContext(SymbolJumpContext);
+  const place = inPageTarget(peek.target);
+  const github = place ? undefined : githubPlace(peek.target);
+  const section = place && sections[place.section - 1];
+  const changes = useMemo(
+    () => {
+      // Section files are named by their path in their repository, as in-page targets are. A GitHub target's path is
+      // its repository's: it names a section file only when that is the export's one repository.
+      const path = place ? place.filePath : github && repos.length === 1 && repos[0] === github.repo ? github.path : undefined;
+      return symbolChanges(sections, path, peek.id);
+    },
+    [repos, sections, place, github, peek.id]
+  );
+  // Below the name, or above it when the window has no room below; never past the window's sides.
+  const width = Math.min(560, window.innerWidth - 24);
+  const left = Math.max(12, Math.min(peek.rect.left, window.innerWidth - width - 12));
+  const below = window.innerHeight - peek.rect.bottom > 300 || peek.rect.top < 300;
+  const position: CSSProperties = below ? { top: peek.rect.bottom + 6, left, width } : { bottom: window.innerHeight - peek.rect.top + 6, left, width };
+  const go = (target: string) => {
+    onClose();
+    jump(target);
+  };
+  return (
+    <aside
+      className="snapshot-peek"
+      style={position}
+      aria-label={`Definition of ${peek.name}`}
+      data-snapshot-peek=""
+      onPointerEnter={onStay}
+      onPointerLeave={onLeave}
+    >
+      <div className="snapshot-peek-heading">
+        <code className="snapshot-peek-name">{peek.name}</code>
+        <span className="snapshot-peek-where">
+          {place ? `${place.filePath}:${place.startLine}` : github ? `${github.path}:${github.lines}` : ''}
+        </span>
+      </div>
+      {place && <PeekPreview place={place} styles={styles} />}
+      <div className="snapshot-peek-actions">
+        {place ? (
+          <button type="button" className="snapshot-peek-go" onClick={() => go(peek.target)} data-peek-go="">
+            Go to definition
+            <span className="snapshot-peek-meta">
+              Section {place.section}
+              {section ? ` · ${section.title}` : ''}
+            </span>
+          </button>
+        ) : (
+          <a className="snapshot-peek-go" href={peek.target} target="_blank" rel="noopener noreferrer" data-peek-go="">
+            Open on GitHub <ExternalLink size={12} aria-hidden="true" />
+            <span className="snapshot-peek-meta">Not in this explanation</span>
+          </a>
+        )}
+        {changes.length > 0 && (
+          <span className="snapshot-peek-changes" data-peek-changes="">
+            Changed in
+            {changes.map((change) => (
+              <button key={change.section} type="button" onClick={() => go(snapshotLineHref(change.section, change.path, change.side, change.line))}>
+                Section {change.section}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * The definition's first rows as the page draws them: copied from the hunk that shows them, with its gutter, into a
+ * shadow root with the same stylesheets. Nothing when the page does not show the line.
+ */
+function PeekPreview({ place, styles }: { place: CodeLine & { section: number }; styles?: string[] }) {
+  const sheets = useStyleSheets(styles);
+  const host = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const found = previewRows(place);
+    const root = element.shadowRoot ?? element.attachShadow({ mode: 'open' });
+    root.adoptedStyleSheets = [...sheets, hunkSheet()];
+    root.replaceChildren(...(found ? [found.copy] : []));
+    if (found) element.setAttribute('style', found.style);
+    setShown(!!found);
+  }, [place.section, place.filePath, place.side, place.startLine, sheets]);
+  return <div ref={host} className="snapshot-peek-code" hidden={!shown} data-peek-preview={shown || undefined} />;
+}
+
+function previewRows(place: CodeLine & { section: number }): { copy: HTMLElement; style: string } | undefined {
+  const selector =
+    place.side === 'before'
+      ? `[data-line="${place.startLine}"][data-line-type=change-deletion], [data-alt-line="${place.startLine}"][data-line-type=context]`
+      : `[data-line="${place.startLine}"]:not([data-line-type=change-deletion])`;
+  const files = [...document.querySelectorAll<HTMLElement>(`[data-snapshot-section="${place.section}"] [data-snapshot-file]`)].filter(
+    (file) => file.dataset.snapshotFile === place.filePath
+  );
+  for (const file of files)
+    for (const host of file.querySelectorAll<HTMLElement>('[data-snapshot-hunk]')) {
+      const root = host.shadowRoot;
+      const first = root?.querySelector<HTMLElement>(selector);
+      const pre = root?.querySelector('pre');
+      const code = pre?.querySelector('code');
+      const gutter = code?.querySelector<HTMLElement>(':scope > [data-gutter]');
+      const content = code?.querySelector<HTMLElement>(':scope > [data-content]');
+      if (!first || !pre || !code || !gutter || !content) continue;
+      // The definition's own side: an old line's rows skip what was added, a new line's what was removed.
+      const skip = place.side === 'before' ? 'change-addition' : 'change-deletion';
+      const rows: HTMLElement[] = [];
+      for (let row: Element | null = first; row && rows.length < PEEK_ROWS; row = row.nextElementSibling)
+        if (row instanceof HTMLElement && row.dataset.lineIndex !== undefined && row.dataset.lineType !== skip) rows.push(row);
+      const numbers = rows.map((row) => gutter.querySelector(`:scope > [data-line-index="${CSS.escape(row.dataset.lineIndex ?? '')}"]`));
+      if (numbers.some((number) => !number)) continue;
+      const column = (from: HTMLElement, cells: Element[]) => {
+        const copy = from.cloneNode(false) as HTMLElement;
+        copy.style.gridRow = `span ${cells.length}`;
+        copy.append(...cells.map((cell) => cell.cloneNode(true)));
+        return copy;
+      };
+      const codeCopy = code.cloneNode(false) as HTMLElement;
+      codeCopy.append(column(gutter, numbers as Element[]), column(content, rows));
+      const copy = pre.cloneNode(false) as HTMLElement;
+      copy.append(codeCopy);
+      for (const mark of copy.querySelectorAll('[data-here]')) {
+        mark.removeAttribute('data-here');
+        mark.removeAttribute('data-here-part');
+      }
+      return { copy, style: host.getAttribute('style') ?? '' };
+    }
   return undefined;
 }

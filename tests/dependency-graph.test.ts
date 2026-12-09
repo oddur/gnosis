@@ -420,13 +420,13 @@ void test('the fixture PR: three files change their imports, a new cycle and a m
   const graph = dependencyGraphFixture();
   assert.equal(graph.stats.importFiles, 3);
   assert.equal(graph.overview, true);
-  assert.deepEqual(graph.cycles, [['src/batch.ts', 'src/dispatch.ts', 'src/batch.ts']]);
-  assert.equal(node(graph.calls, 'src/batch.ts#sizeBatch')?.status, 'moved');
-  assert.equal(node(graph.calls, 'src/batch.ts#drain')?.status, 'added');
-  assert.deepEqual(edges(graph.calls, 'removed'), ['src/dispatch.ts#dispatch -> src/worker.ts#work']);
+  assert.deepEqual(graph.cycles, [['deps/batch.ts', 'deps/dispatch.ts', 'deps/batch.ts']]);
+  assert.equal(node(graph.calls, 'deps/batch.ts#sizeBatch')?.status, 'moved');
+  assert.equal(node(graph.calls, 'deps/batch.ts#drain')?.status, 'added');
+  assert.deepEqual(edges(graph.calls, 'removed'), ['deps/dispatch.ts#dispatch -> deps/worker.ts#work']);
   // One hop of context: worker.ts's unchanged import of queue.ts; queue.ts's own import of log.ts is two hops out.
-  assert.ok(graph.modules.edges.some((edge) => edge.from === 'src/worker.ts' && edge.to === 'src/queue.ts' && edge.status === 'unchanged'));
-  assert.equal(node(graph.modules, 'src/log.ts'), undefined);
+  assert.ok(graph.modules.edges.some((edge) => edge.from === 'deps/worker.ts' && edge.to === 'deps/queue.ts' && edge.status === 'unchanged'));
+  assert.equal(node(graph.modules, 'deps/log.ts'), undefined);
 });
 
 void test('an export carries the overview graph in both themes, marked built from the code', async () => {

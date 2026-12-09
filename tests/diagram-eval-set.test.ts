@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import { parseUnifiedDiff } from '../lib/diff-parse';
 import {
+  checkNames,
   DIAGRAM_KINDS,
   diffFiles,
   isNoneScenario,
@@ -124,6 +125,44 @@ void test('scenario validation rejects malformed labels', () => {
     variant((copy) => ((copy.places[1].diagrams as Array<Record<string, unknown>>)[0].acceptableKinds = ['sequence'])),
     /acceptableKinds/
   );
+});
+
+void test('guard chains: at least three scenarios expect a decision diagram, with a grounded check order and outcomes', () => {
+  const decisions = scenarios.flatMap((scenario) =>
+    scenario.places.flatMap((place) =>
+      place.diagrams === 'none'
+        ? []
+        : place.diagrams.filter((diagram) => diagram.kind === 'decision').map((diagram) => ({ scenario, diagram }))
+    )
+  );
+  assert.ok(new Set(decisions.map(({ scenario }) => scenario.id)).size >= 3, 'three guard-chain scenarios');
+  for (const { scenario, diagram } of decisions) {
+    const expected = diagram.decision;
+    assert.ok(expected, `${scenario.id}: a decision label has its expected checks`);
+    const text = normalize(scenario.diff);
+    // Each check and outcome names something in the diff (one of its names is enough).
+    for (const names of [...expected.checks, ...expected.outcomes].map(checkNames))
+      assert.ok(names.some((name) => text.includes(normalize(name))), `${scenario.id}: one of ${names.join(', ')} appears in the diff`);
+    // The checks appear in the diff in the order the label gives.
+    let at = -1;
+    for (const names of expected.checks.map(checkNames)) {
+      const found = Math.min(...names.map((name) => text.indexOf(normalize(name), at + 1)).filter((index) => index > at));
+      assert.ok(Number.isFinite(found), `${scenario.id}: ${names.join(' / ')} comes after the check before it in the diff`);
+      at = found;
+    }
+  }
+  const good = JSON.parse(fs.readFileSync(`${SCENARIO_DIR}/router-early-returns.json`, 'utf8')) as {
+    places: Array<{ diagrams: Array<Record<string, unknown>> | 'none' }>;
+  };
+  const label = () => (good.places[1].diagrams as Array<Record<string, unknown>>)[0];
+  assert.doesNotThrow(() => validateScenario(good, 'good'));
+  const copy = structuredClone(good);
+  delete (copy.places[1].diagrams as Array<Record<string, unknown>>)[0].decision;
+  assert.throws(() => validateScenario(copy, 'no expectations'), /"decision" object/);
+  const uneven = structuredClone(good);
+  (uneven.places[1].diagrams as Array<Record<string, { outcomes: unknown[] }>>)[0].decision.outcomes.pop();
+  assert.throws(() => validateScenario(uneven, 'uneven'), /beside "decision.checks"/);
+  assert.equal(label().kind, 'decision');
 });
 
 void test('the scenario set has nothing that looks like a secret or a real address', () => {

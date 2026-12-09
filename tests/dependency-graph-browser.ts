@@ -74,7 +74,7 @@ void app.whenReady().then(async () => {
     await wait(drawn('dependencies-modules', dialog), 'the module graph again');
     await js(`[...${dialog}.querySelectorAll('g.node.dg-linked')].find(e=>e.getAttribute('aria-label').startsWith('batch.ts')).dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
     await wait(`!${dialog}`, 'the dialog to close');
-    await wait("!!document.querySelector('section[aria-label=\"src/batch.ts\"]')", 'the file the node opened');
+    await wait("!!document.querySelector('section[aria-label=\"deps/batch.ts\"]')", 'the file the node opened');
 
     // ── Explanation: the overview's graph ──
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph&theme=light`);

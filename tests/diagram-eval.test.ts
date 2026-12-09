@@ -30,6 +30,7 @@ import {
   nameCoverage,
   precision,
   recall,
+  scoreDecision,
   scoreKindChoice,
   summarize,
   type RunSummary,
@@ -970,4 +971,37 @@ void test('validity reads the shown attempt, not a later repair that failed and 
     false,
     'without the mark, the last attempt counts'
   );
+});
+
+void test('decision diagrams are scored for check order and each check outcome; their limits are their own', () => {
+  const expected = {
+    checks: [['INVITE_ROLES', 'role'], 'archivedAt', ['inviteQuota', 'quota']],
+    outcomes: [['403', 'forbidden_role'], 'project_archived', ['429']],
+  };
+  const outcome = (check: string) => (check === 'archivedAt unset?' ? '409 project_archived' : '429 invite_quota_exceeded');
+  const chain = (first: string, second: string) => `flowchart TD
+  C1{INVITE_ROLES has role?} -->|no| R1[403 forbidden_role]
+  C1 -->|yes| C2{${first}}
+  C2 -->|no| R2[${outcome(first)}]
+  C2 -->|yes| C3{${second}}
+  C3 -->|no| R3[${outcome(second)}]
+  C3 -->|yes| S(sendInvite)`;
+  const right = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?'), expected);
+  assert.deepEqual([right.order, right.outcomes, right.problems], [true, true, []]);
+  assert.deepEqual(right.drawn, ['INVITE_ROLES has role?', 'archivedAt unset?', 'inviteQuota left?']);
+  const swapped = scoreDecision(chain('inviteQuota left?', 'archivedAt unset?'), expected);
+  assert.equal(swapped.order, false);
+  assert.ok(swapped.problems.some((problem) => problem.includes('inviteQuota')), 'the misplaced check is named');
+  const wrongOutcome = scoreDecision(chain('archivedAt unset?', 'inviteQuota left?').replace('403 forbidden_role', '401 login'), expected);
+  assert.deepEqual([wrongOutcome.order, wrongOutcome.outcomes], [true, false]);
+  assert.equal(wrongOutcome.problems.length, 1);
+  assert.ok(['forbidden_role', '401 login'].every((label) => wrongOutcome.problems[0].includes(label)), 'the expected and drawn outcomes');
+  // A chain of 11 checks is over the decision limit; 8 is within it, though an architecture map caps at 10 nodes.
+  const checks = (n: number) =>
+    [
+      'flowchart TD',
+      ...Array.from({ length: n }, (_, i) => `  C${i}{c${i}?} -->|no| R${i}[e${i}]\n  C${i} -->|yes| ${i < n - 1 ? `C${i + 1}` : 'S(done)'}`),
+    ].join('\n');
+  assert.deepEqual(checkLimits({ kind: 'decision', mermaid: checks(8) }).problems, []);
+  assert.match(checkLimits({ kind: 'decision', mermaid: checks(11) }).problems.join('\n'), /11 checks/);
 });
