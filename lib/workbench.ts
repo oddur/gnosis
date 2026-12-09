@@ -274,15 +274,29 @@ export function groupSubjects(
     if (a !== b) parents.set(b, a);
   };
   for (const edge of edges) if (!retained.has(edge)) join(edge);
-  // A merged parent never joins independent trees: when its retained children's groups and its own hold open PRs
-  // in more than one group, it joins none of them and stands at the top of each child's group instead.
+  // Merged parents never join independent trees. Merged parents linked by retained edges, such as a stack merged
+  // from the bottom up, count together: when their own groups and their children's hold open PRs in more than one
+  // group, none of their retained edges join, and each open child group shows its nearest merged parent instead.
   const open = new Set([...byUrl.values()].filter(isOpen).map((m) => root(m.url)));
   const retainedByParent = new Map<string, StackEdge[]>();
   for (const edge of edges) if (retained.has(edge)) group(retainedByParent, edge.parent, edge);
+  const chains = new Map<string, string>([...retainedByParent.keys()].map((url) => [url, url]));
+  const chain = (url: string): string => {
+    const next = chains.get(url) ?? url;
+    return next === url ? url : chain(next);
+  };
+  for (const edge of edges)
+    if (retained.has(edge) && chains.has(edge.child)) {
+      const a = chain(edge.parent), b = chain(edge.child);
+      if (a !== b) chains.set(b, a);
+    }
+  const chainParents = new Map<string, string[]>();
+  for (const parent of retainedByParent.keys()) group(chainParents, chain(parent), parent);
   const spanning = new Map<string, StackEdge[]>();
-  for (const [parent, list] of retainedByParent) {
-    const groups = new Set([parent, ...list.map((edge) => edge.child)].map(root).filter((key) => open.has(key)));
-    if (groups.size > 1) spanning.set(parent, list);
+  for (const list of chainParents.values()) {
+    const reached = list.flatMap((parent) => [parent, ...(retainedByParent.get(parent) ?? []).map((edge) => edge.child)]);
+    if (new Set(reached.map(root).filter((key) => open.has(key))).size > 1)
+      for (const parent of list) spanning.set(parent, retainedByParent.get(parent) ?? []);
   }
   for (const [parent, list] of retainedByParent) if (!spanning.has(parent)) list.forEach(join);
   // Each component's edges in edge order, and its members.
@@ -295,7 +309,7 @@ export function groupSubjects(
   for (const [parent, list] of spanning)
     for (const edge of list) {
       const key = root(edge.child);
-      if (key === root(parent)) continue;
+      if (key === root(parent) || !open.has(key)) continue;
       let set = extras.get(key);
       if (!set) extras.set(key, (set = new Set()));
       if (!set.has(parent)) {
@@ -320,7 +334,8 @@ export function groupSubjects(
     const key = root(member.url);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (spanning.has(member.url) && componentUrls.get(key)?.length === 1) continue;
+    // A group of merged PRs only that holds a shared merged parent is context, shown above each open group.
+    if (!open.has(key) && componentUrls.get(key)?.some((url) => spanning.has(url))) continue;
     const component = new Set(componentUrls.get(key) ?? [member.url]);
     const extra = extras.get(key);
     const relevant = componentEdges.get(key) ?? [];
@@ -420,6 +435,9 @@ function keepsIdentity(
   byUrl: ReadonlyMap<string, ReviewMember>,
   anchors: (url: string) => boolean
 ) {
+  // A group of merged PRs only is context: it never keeps a stack that still has open PRs elsewhere.
+  const held = [...component].some((url) => isOpen(byUrl.get(url)));
+  if (!held && old.members.some((m) => !component.has(m.url) && isOpen(byUrl.get(m.url)))) return false;
   const first = old.members[0]?.url;
   if (!first || component.has(first) || !byUrl.has(first) || !anchors(first)) return true;
   return old.members.every((m) => component.has(m.url) || !isOpen(byUrl.get(m.url)));

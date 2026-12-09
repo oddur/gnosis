@@ -52,11 +52,16 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
     const group = closure(url, live);
     return [...group].some((u) => byUrl.get(u)?.state === 'open' && !byUrl.get(u)?.merged) ? [...group].sort()[0] : undefined;
   };
+  // Merged parents linked by retained edges count together.
+  const kept = retained.filter((e) => edges.includes(e));
+  const retainedParents = new Set(kept.map((e) => e.parent));
+  const chainLinks = kept.filter((e) => retainedParents.has(e.child));
   const spanning = new Set(
-    [...new Set(retained.filter((e) => edges.includes(e)).map((e) => e.parent))].filter(
-      (parent) =>
-        new Set([parent, ...retained.filter((e) => edges.includes(e) && e.parent === parent).map((e) => e.child)].map(openGroupOf).filter(Boolean)).size > 1
-    )
+    [...retainedParents].filter((parent) => {
+      const chained = [...closure(parent, chainLinks)];
+      const reached = [...chained, ...kept.filter((e) => chained.includes(e.parent)).map((e) => e.child)];
+      return new Set(reached.map(openGroupOf).filter(Boolean)).size > 1;
+    })
   );
   const joining = edges.filter((e) => !(retained.includes(e) && spanning.has(e.parent)));
   const result: ReviewSubject[] = [];
@@ -65,8 +70,9 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
     if (seen.has(member.url)) continue;
     const native = closure(member.url, joining);
     for (const url of native) seen.add(url);
-    const extra = new Set(edges.filter((e) => spanning.has(e.parent) && native.has(e.child) && !native.has(e.parent)).map((e) => e.parent));
-    if (spanning.has(member.url) && native.size === 1) continue;
+    const nativeOpen = [...native].some((u) => byUrl.get(u)?.state === 'open' && !byUrl.get(u)?.merged);
+    const extra = new Set(edges.filter((e) => nativeOpen && spanning.has(e.parent) && native.has(e.child) && !native.has(e.parent)).map((e) => e.parent));
+    if (!nativeOpen && [...native].some((u) => spanning.has(u))) continue;
     const component = new Set([...native, ...extra]);
     const relevant = edges.filter((e) => native.has(e.child));
     const ordered: ReviewMember[] = [];
@@ -91,11 +97,14 @@ function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOver
     // A split stack keeps its identity only in the group with its first PR, while that PR is still here.
     const anchors = (url: string) => {
       const group = closure(url, joining);
-      return !!byUrl.get(url)?.merged || group.size > 1 || edges.some((e) => spanning.has(e.parent) && group.has(e.child) && !group.has(e.parent));
+      const groupOpen = [...group].some((u) => byUrl.get(u)?.state === 'open' && !byUrl.get(u)?.merged);
+      return !!byUrl.get(url)?.merged || group.size > 1 || (groupOpen && edges.some((e) => spanning.has(e.parent) && group.has(e.child) && !group.has(e.parent)));
     };
+    const isOpenUrl = (u: string) => byUrl.get(u)?.state === 'open' && !byUrl.get(u)?.merged;
     const keeps = (p: ReviewSubject) =>
-      !p.members.length || native.has(p.members[0].url) || !byUrl.has(p.members[0].url) || !anchors(p.members[0].url) ||
-      p.members.every((m) => native.has(m.url) || !(byUrl.get(m.url)?.state === 'open' && !byUrl.get(m.url)?.merged));
+      !(![...native].some(isOpenUrl) && p.members.some((m) => !native.has(m.url) && isOpenUrl(m.url))) &&
+      (!p.members.length || native.has(p.members[0].url) || !byUrl.has(p.members[0].url) || !anchors(p.members[0].url) ||
+      p.members.every((m) => native.has(m.url) || !(byUrl.get(m.url)?.state === 'open' && !byUrl.get(m.url)?.merged)));
     const old = previous
       .filter((p) => p.kind === 'stack' && !result.some((s) => s.id === p.id) && keeps(p) && p.members.some((m) => component.has(m.url)))
       .sort((a, b) => b.members.filter((m) => component.has(m.url)).length - a.members.filter((m) => component.has(m.url)).length)
@@ -285,4 +294,30 @@ void test('a two-PR stack keeps its identity when its child leaves the merged pa
   assert.deepEqual(kept?.members.map((m) => m.number), [2]);
   assert.equal(kept.id, previous[0].id);
   assert.equal(kept.name, previous[0].name);
+});
+
+void test('merged parents merged from the bottom up do not join the trees retargeted off them', () => {
+  // main ← P ← Q ← B1, with A1 on P. P merges, then Q, and each child is moved onto main.
+  const p = member(1, 'main', 'p'), q = member(2, 'p', 'q'), a1 = member(3, 'p', 'a1'), b1 = member(4, 'q', 'b1');
+  const previous = groupSubjects([p, q, a1, b1]).map((subject) => ({ ...subject, name: 'Saved name' }));
+  const done = (m: ReviewMember): ReviewMember => ({ ...m, baseBranch: 'main', merged: true, state: 'closed' });
+  const subjects = groupSubjects([done(p), done(q), { ...a1, baseBranch: 'main' }, { ...b1, baseBranch: 'main' }], [], previous);
+  assert.deepEqual(subjects.map((subject) => subject.members.map((m) => m.number)), [[1, 3], [2, 4]]);
+  for (const subject of subjects) {
+    assert.notEqual(subject.id, previous[0].id);
+    assert.equal(subject.name, undefined);
+  }
+});
+
+void test('a group of merged PRs only does not keep the stack its open PRs left', () => {
+  // main ← Q ← P, with A and B on P. Q and P merge; A and B move onto main, P still targets Q.
+  const q = member(1, 'main', 'q'), p = member(2, 'q', 'p'), a = member(3, 'p', 'a'), b = member(4, 'p', 'b');
+  const previous = groupSubjects([q, p, a, b]).map((subject) => ({ ...subject, name: 'Feature' }));
+  const done = (m: ReviewMember): ReviewMember => ({ ...m, merged: true, state: 'closed' });
+  const subjects = groupSubjects([done(q), done(p), { ...a, baseBranch: 'main' }, { ...b, baseBranch: 'main' }], [], previous);
+  assert.equal(subjects.filter((subject) => subject.members.some((m) => !m.merged)).length, 2);
+  for (const subject of subjects) {
+    assert.notEqual(subject.id, previous[0].id);
+    assert.equal(subject.name, undefined);
+  }
 });
