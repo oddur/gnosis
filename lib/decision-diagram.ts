@@ -212,11 +212,12 @@ const SECTION_TAG =
 /** A truncation marker inside a file's content: the lines read so far count, the rest is not there. */
 const TRUNCATED = /^(?:\.\.\. \[truncated after \d+ lines\]|\[Further surrounding source omitted)/;
 /**
- * A hunk's file as the context builder writes it: `--- path (status) [id]`, optionally followed by a slice label.
- * Paths may hold spaces; the status group is required, so read-only hunks (`--- path [id] (shown in …)`) and removed
- * lines inside a hunk are never headers.
+ * A hunk's file in the exact shapes the context builder writes (lib/context-builder.ts, lib/explanation-focus.ts):
+ * `--- path (status) [id]` with an optional slice label, and the read-only hunks it also gives the model,
+ * `--- path [id] (shown in section N)` (a slice label may sit before it) and `--- path [id]` (left out as noise).
+ * Paths may hold spaces. Matched only outside hunk bodies, so a removed line is never a header.
  */
-const HUNK_FILE = /^--- (.+?) \([a-z]+\) \[[^\]]+\]/;
+const HUNK_FILE = /^--- (.+?) \([a-z]+\) \[[^\]]+\]|^--- (.+?) \[[^\]]+\](?: .*)? \(shown in section \d+\)$|^--- (.+?) \[[^\]]+\]$/;
 
 /**
  * The new-side lines the diagram's writer was given, by file: from the context's hunks (`@@ … +c,d @@` and their
@@ -300,7 +301,7 @@ export function contextNewSideLines(context: string): Map<string, Set<number>> {
     }
     const header = HUNK_FILE.exec(row);
     if (header) {
-      file = header[1];
+      file = header[1] ?? header[2] ?? header[3];
       armed = true;
       continue;
     }

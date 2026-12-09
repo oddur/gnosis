@@ -297,10 +297,14 @@ void test('the writer\'s lines: hunk headers only where the builder writes them;
   assert.equal(sql.get('see'), undefined);
   // A path with spaces.
   assert.deepEqual([...(contextNewSideLines('--- docs/my file.md (modified) [h3]\n@@ -3,1 +3,2 @@\n a\n+b').get('docs/my file.md') ?? [])], [3, 4]);
-  // A read-only hunk without a status is not credited, and its lines do not land in the file before it.
-  const readOnly = contextNewSideLines('--- a.ts (added) [h1]\n@@ -0,0 +1,1 @@\n+x\n\n--- b.ts [h2] (shown in section 1)\n@@ -0,0 +50,2 @@\n+y\n+z');
+  // Read-only hunks the model was also given: shown in another section (with or without a slice label), or left out.
+  const readOnly = contextNewSideLines(
+    '--- a.ts (added) [h1]\n@@ -0,0 +1,1 @@\n+x\n\n<shown_in_other_sections>\n--- b c.ts [h2] (shown in section 1)\n@@ -0,0 +50,2 @@\n+y\n+z\n\n--- d.ts [u3] lines 4-5 (shown in section 2)\n@@ -4,1 +4,2 @@\n a\n+b\n\n</shown_in_other_sections>\n<left_out_hunks>\n--- e.ts [h4]\n@@ -9,1 +9,1 @@\n-old\n+new\n\n</left_out_hunks>'
+  );
   assert.deepEqual([...(readOnly.get('a.ts') ?? [])], [1]);
-  assert.equal(readOnly.get('b.ts'), undefined);
+  assert.deepEqual([...(readOnly.get('b c.ts') ?? [])], [50, 51]);
+  assert.deepEqual([...(readOnly.get('d.ts') ?? [])], [4, 5]);
+  assert.deepEqual([...(readOnly.get('e.ts') ?? [])], [9]);
   // A moved and edited definition: its patch is numbered from the extracted body, so only the unit's lines count.
   const moved = contextNewSideLines(
     '--- src/new.ts (added) [u1]\n@@ -0,0 +40,3 @@\n+function f() {\n+  return 2;\n+}\nMoved from src/old.ts (old lines 1-3). Explain it as a move, on this new copy; the old copy is not shown. It was edited during the move; the edits against the old body:\n@@ -1,3 +1,3 @@\n function f() {\n-  return 1;\n+  return 2;\n }\n'
