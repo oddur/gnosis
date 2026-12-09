@@ -1,4 +1,4 @@
-import type { TerminalOutput } from './terminal-sessions';
+import type { TerminalInfo, TerminalOutput } from './terminal-sessions';
 import { TERMINAL_WRITE_LIMIT } from './terminal-sessions';
 
 /**
@@ -12,19 +12,19 @@ type ExitListener = (exitCode: number | null) => void;
 
 const outputListeners = new Map<string, Set<OutputListener>>();
 const exitListeners = new Map<string, Set<ExitListener>>();
-/** Which worktree folder each terminal runs in, for the activity listeners. */
-const terminalFolders = new Map<string, string>();
 const activityListeners = new Map<string, Set<() => void>>();
 let subscribed = false;
 
 function subscribe() {
   if (subscribed) return;
   subscribed = true;
-  window.electronAPI.onTerminalOutput((output) => {
-    outputListeners.get(output.id)?.forEach((listener) => listener(output));
-    const folder = terminalFolders.get(output.id);
-    if (folder) activityListeners.get(folder)?.forEach((listener) => listener());
-  });
+  window.electronAPI.onTerminalOutput((output) =>
+    outputListeners.get(output.id)?.forEach((listener) => listener(output))
+  );
+  // Main tells every window, attached or not, when a worktree's terminal printed something.
+  window.electronAPI.onTerminalActivity(({ folder }) =>
+    activityListeners.get(folder)?.forEach((listener) => listener())
+  );
   window.electronAPI.onTerminalExit(({ id, exitCode }) =>
     exitListeners.get(id)?.forEach((listener) => listener(exitCode))
   );
@@ -44,14 +44,47 @@ const add = <T>(map: Map<string, Set<T>>, key: string, value: T) => {
 /** Live output of one terminal. */
 export const onTerminalOutput = (id: string, listener: OutputListener) => add(outputListeners, id, listener);
 export const onTerminalExit = (id: string, listener: ExitListener) => add(exitListeners, id, listener);
-/** Any output from a worktree's terminals: Live Changes refresh's signal that something ran. */
+/** Any output from a worktree's terminals, in any window: Live Changes refresh's signal that something ran. */
 export const onWorktreeActivity = (folder: string, listener: () => void) => add(activityListeners, folder, listener);
-/** Notes which worktree a terminal runs in, as main listed it. */
-export function rememberTerminal(id: string, folder: string) {
-  subscribe();
-  terminalFolders.set(id, folder);
+
+/**
+ * The tab list once `id` closed, from the current list (never a stale copy), and the tab to show next: the same one,
+ * or, when the closed tab was shown, its neighbour.
+ */
+export function withoutTerminal(
+  list: readonly TerminalInfo[] | undefined,
+  id: string,
+  active: string | undefined
+): { rest: TerminalInfo[]; next: string | undefined } {
+  const all = list ?? [];
+  const index = all.findIndex((terminal) => terminal.id === id);
+  const rest = all.filter((terminal) => terminal.id !== id);
+  if (active !== id) return { rest, next: active };
+  return { rest, next: rest[Math.min(Math.max(index, 0), rest.length - 1)]?.id };
 }
-export const forgetTerminal = (id: string) => terminalFolders.delete(id);
+
+/**
+ * Sends a terminal's size to main when it changes. Main refuses a resize before the window owns the terminal, so
+ * nothing is sent, or remembered as sent, until `attached()`; then the current size goes at once.
+ */
+export function createSizeSender(send: (cols: number, rows: number) => void) {
+  let attached = false;
+  let last = '';
+  const sender = {
+    update(size: { cols: number; rows: number } | undefined) {
+      if (!attached || !size) return;
+      const key = `${size.cols}x${size.rows}`;
+      if (key === last) return;
+      last = key;
+      send(size.cols, size.rows);
+    },
+    attached(size: { cols: number; rows: number } | undefined) {
+      attached = true;
+      sender.update(size);
+    },
+  };
+  return sender;
+}
 
 /**
  * Sends keystrokes or a paste. Main refuses a write over 64 KiB, so a larger paste goes in pieces, split between

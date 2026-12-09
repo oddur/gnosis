@@ -377,7 +377,8 @@ declare global {
       attachTerminal: (repo: string, path: string, id: string) => Promise<import('../lib/terminal-sessions').TerminalAttach>;
       writeTerminal: (id: string, data: string) => void;
       resizeTerminal: (id: string, cols: number, rows: number) => void;
-      closeTerminal: (id: string) => Promise<boolean>;
+      closeTerminal: (repo: string, path: string, id: string) => Promise<boolean>;
+      onTerminalActivity: (callback: (activity: { folder: string }) => void) => () => void;
       onTerminalOutput: (callback: (output: import('../lib/terminal-sessions').TerminalOutput) => void) => () => void;
       onTerminalExit: (callback: (exit: { id: string; exitCode: number | null }) => void) => () => void;
       getTerminalApps: () => Promise<{ apps: import('../lib/terminal-apps').TerminalApp[]; preferred?: import('../lib/terminal-apps').TerminalAppKind }>;

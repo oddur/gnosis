@@ -696,7 +696,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('terminal-attach', repo, path, id),
   writeTerminal: (id: string, data: string): void => ipcRenderer.send('terminal-write', id, data),
   resizeTerminal: (id: string, cols: number, rows: number): void => ipcRenderer.send('terminal-resize', id, cols, rows),
-  closeTerminal: (id: string): Promise<boolean> => ipcRenderer.invoke('terminal-close', id),
+  closeTerminal: (repo: string, path: string, id: string): Promise<boolean> =>
+    ipcRenderer.invoke('terminal-close', repo, path, id),
+  /** That a worktree's terminal printed something: no output, to every window, for Live Changes refresh. */
+  onTerminalActivity: (callback: (activity: { folder: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, activity: { folder: string }) => callback(activity);
+    ipcRenderer.on('terminal-activity', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal-activity', listener);
+    };
+  },
   onTerminalOutput: (callback: (output: import('../lib/terminal-sessions').TerminalOutput) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, output: import('../lib/terminal-sessions').TerminalOutput) => callback(output);
     ipcRenderer.on('terminal-output', listener);

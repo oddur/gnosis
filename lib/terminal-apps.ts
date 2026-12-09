@@ -72,7 +72,8 @@ export function terminalAppLaunch(
   platform: NodeJS.Platform
 ): { file: string; args: string[]; cwd?: string } {
   if (platform === 'darwin') return { file: '/usr/bin/open', args: ['-a', appPath, folder] };
-  if (kind === 'windows-terminal') return { file: appPath, args: ['-d', folder] };
+  // wt.exe splits its own command line on `;` (one command per tab): `\;` keeps a `;` in the folder.
+  if (kind === 'windows-terminal') return { file: appPath, args: ['-d', folder.replaceAll(';', '\\;')] };
   if (kind === 'ghostty') return { file: appPath, args: [`--working-directory=${folder}`], cwd: folder };
   return { file: appPath, args: [], cwd: folder };
 }

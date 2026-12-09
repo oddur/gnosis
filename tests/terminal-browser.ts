@@ -128,7 +128,8 @@ contextBridge.exposeInMainWorld('terminalFixture',{
   attachTerminal:(r,p,id)=>ipcRenderer.invoke('terminal-attach',r,p,id),
   writeTerminal:(id,d)=>ipcRenderer.send('terminal-write',id,d),
   resizeTerminal:(id,c,r)=>ipcRenderer.send('terminal-resize',id,c,r),
-  closeTerminal:(id)=>ipcRenderer.invoke('terminal-close',id),
+  closeTerminal:(r,p,id)=>ipcRenderer.invoke('terminal-close',r,p,id),
+  onTerminalActivity:on('terminal-activity'),
   onTerminalOutput:on('terminal-output'),
   onTerminalExit:on('terminal-exit'),
   changes:(r)=>ipcRenderer.invoke('fixture-local-changes',r),
@@ -286,7 +287,7 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     process.exitCode = 1;
   } finally {
     win.destroy();
-    terminals.dispose();
+    void terminals.dispose();
     registry.kill();
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(dir, { recursive: true, force: true });

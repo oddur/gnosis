@@ -122,7 +122,7 @@ void test('at most four terminals per worktree, numbered by the lowest free numb
     'Terminal 1',
     'another worktree counts apart'
   );
-  sessions.close(1, ids[1]);
+  sessions.close('klang/engine', '/src/engine', ids[1]);
   assert.equal(sessions.open(1, 'klang/engine', '/src/engine').title, 'Terminal 2');
 });
 
@@ -146,8 +146,9 @@ void test('writes: from the owning window only, at most 64 KiB, and never to an 
   assert.deepEqual(resizes, [{ id, cols: 1000, rows: 1 }]);
   sessions.events.exit(id, 0);
   assert.equal(sessions.write(7, id, 'ls\r'), false);
-  assert.equal(sessions.close(8, id), false, 'another window cannot close it');
-  assert.equal(sessions.close(7, id), true);
+  assert.equal(sessions.close('klang/engine', '/src/engine-wt/feature', id), false, 'only in its own worktree');
+  assert.throws(() => sessions.close('klang/engine', '/tmp/elsewhere', id), /not listed/);
+  assert.equal(sessions.close('klang/engine', '/src/engine', id), true, 'any window may close it');
   assert.deepEqual(kills, [], 'an exited shell is not killed again');
 });
 
@@ -193,15 +194,67 @@ void test('every shell is tracked until it exits, so quitting stops it; closing 
   sessions.events.exit(a, 0);
   await started[0].exited;
   assert.equal(sessions.runningIn('/src/engine-wt/feature'), 1);
+  let gone = false;
+  void started[1].exited.then(() => (gone = true));
   sessions.closeFolder('/src/engine-wt/feature');
-  await started[1].exited;
   assert.deepEqual(kills, [b]);
+  await Promise.resolve();
+  assert.equal(gone, false, 'closed is not exited: still tracked, so the deadline can still kill it');
+  sessions.events.exit(b, null);
+  await started[1].exited;
   assert.deepEqual(sessions.places(), [{ repo: 'klang/engine', folder: '/src/engine' }]);
   // The host died: every shell it ran is reported ended.
   const c = sessions.open(1, 'klang/engine', '/src/engine-wt/feature').id;
   sessions.hostExited();
   assert.equal(sessions.list('klang/engine', '/src/engine-wt/feature')[0].exitCode, null);
   assert.equal(sessions.write(1, c, 'ls'), false);
+});
+
+void test('a shell closed before it started is still tracked and killed; dispose settles on the real exits', async () => {
+  const { sessions, started, kills } = setup();
+  const a = sessions.open(1, 'klang/engine', '/src/engine').id;
+  const b = sessions.open(1, 'klang/engine', '/src/engine').id;
+  sessions.events.spawned(b, 202);
+  sessions.close('klang/engine', '/src/engine', a);
+  sessions.events.spawned(a, 201);
+  assert.deepEqual(
+    started.map((entry) => entry.pid),
+    [202, 201],
+    'the late spawn is tracked'
+  );
+  assert.deepEqual(kills, [a, a], 'and asked to end again');
+  let disposed = false;
+  const disposing = sessions.dispose().then(() => (disposed = true));
+  assert.deepEqual(kills, [a, a, b]);
+  sessions.events.exit(a, null);
+  await Promise.resolve();
+  assert.equal(disposed, false, 'b has not exited');
+  // The host itself ended: whatever it ran is gone.
+  sessions.hostExited();
+  await disposing;
+});
+
+void test('every window hears a busy worktree and an exit, without the output; batches never copy the ring', () => {
+  const broadcasts: { channel: string; payload: unknown }[] = [];
+  const pending: (() => void)[] = [];
+  const sessions = createTerminalSessions({
+    host: { spawn: () => {}, write: () => {}, resize: () => {}, kill: () => {} },
+    worktree: known,
+    shell: () => ({ file: '/bin/sh', args: [] }),
+    env: () => ({}),
+    send: () => {},
+    broadcast: (channel: string, payload: unknown) => broadcasts.push({ channel, payload }),
+    newId: () => 't1',
+    timers: { set: (callback) => pending.push(callback), clear: () => {} },
+  });
+  sessions.open(1, 'klang/engine', '/src/engine');
+  sessions.events.data('t1', 'secret output');
+  pending.splice(0).forEach((callback) => callback());
+  sessions.events.exit('t1', 0);
+  assert.deepEqual(broadcasts, [
+    { channel: 'terminal-activity', payload: { folder: '/src/engine' } },
+    { channel: 'terminal-exit', payload: { id: 't1', exitCode: 0 } },
+  ]);
 });
 
 void test('a worktree counts as removed only when its repository listed cleanly without it', () => {

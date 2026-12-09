@@ -34,4 +34,5 @@ void test('the default ring holds 512 KB', () => {
   assert.equal(TERMINAL_RING_BYTES, 512 * 1024);
   assert.equal(ring.bytes(), 512 * 1024);
   assert.equal(ring.snapshot().end, 600 * 1024, 'end counts everything ever pushed');
+  assert.equal(ring.end(), ring.snapshot().end, 'end() reads it without copying the output');
 });

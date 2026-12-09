@@ -49,6 +49,8 @@ export function createOutputRing(limit = TERMINAL_RING_BYTES) {
     snapshot(): { data: string; end: number } {
       return { data: chunks.map((chunk) => chunk.text).join(''), end };
     },
+    /** `snapshot().end` without copying the output: for each batch sent. */
+    end: () => end,
     bytes: () => bytes,
   };
 }

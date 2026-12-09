@@ -7031,6 +7031,9 @@ ipcMain.handle('clear-github-cache', async () => {
   if (activeGenerations.size || activeForegroundChats || workbench.isGenerating() ||
     activities.list().some(task => task.kind !== 'github' && task.status === 'running'))
     throw new Error('Wait for active AI tasks to finish, then clear the cache again.');
+  // Restarting stops every worktree terminal's shell: as with AI tasks, the reader ends them first.
+  if (terminals.sessions.running())
+    throw new Error('Close the terminals in your worktrees, then clear the cache again. Restarting would stop their shells.');
   requestGitHubCacheClear(app.getPath('userData'));
   // `app.exit` skips before-quit: work is saved and background work stopped here. Kept open, the cache clears next launch.
   if (!(await quitGate.prepare())) throw new Error('Gnosis stayed open. The cache clears the next time it starts.');

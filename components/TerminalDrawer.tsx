@@ -6,12 +6,12 @@ import { TERMINALS_PER_WORKTREE } from '../lib/terminal-sessions';
 import {
   DRAWER_MIN_HEIGHT,
   drawerState,
-  forgetTerminal,
   isTerminalToggle,
   onTerminalExit,
   onTerminalOutput,
-  rememberTerminal,
   setDrawerState,
+  createSizeSender,
+  withoutTerminal,
   writeTerminal,
 } from '../lib/terminal-client';
 import { registerSettled } from '../lib/test-settled';
@@ -73,7 +73,6 @@ export default function TerminalDrawer({
     setError('');
     try {
       const opened = await window.electronAPI.openTerminal(repo, folder);
-      rememberTerminal(opened.id, folder);
       setTerminals((list) => [...(list ?? []), opened]);
       focusNext.current = true;
       show(opened.id);
@@ -91,7 +90,6 @@ export default function TerminalDrawer({
       .listTerminals(repo, folder)
       .then((list) => {
         if (!alive) return;
-        for (const terminal of list) rememberTerminal(terminal.id, folder);
         setTerminals(list);
         if (!list.length) void openNew();
         else if (!list.some((terminal) => terminal.id === drawerState(folder).active)) show(list.at(-1)?.id);
@@ -104,15 +102,21 @@ export default function TerminalDrawer({
     };
   }, [repo, folder, retry]);
 
+  // The list and tab as they are now, for a close that resolves after other changes (a tab opened meanwhile).
+  const latest = useRef({ terminals, active });
+  latest.current = { terminals, active };
   const close = async (id: string) => {
-    const index = terminals?.findIndex((terminal) => terminal.id === id) ?? -1;
-    await window.electronAPI.closeTerminal(id).catch(() => false);
-    forgetTerminal(id);
-    const rest = (terminals ?? []).filter((terminal) => terminal.id !== id);
-    setTerminals(rest);
-    if (active === id) {
+    const closed = await window.electronAPI.closeTerminal(repo, folder, id).catch(() => false);
+    // Main did not close it: the tab stays, so its shell never runs on unseen.
+    if (!closed) {
+      setError('Couldn’t close the terminal. Its shell is still running.');
+      return;
+    }
+    const { rest, next } = withoutTerminal(latest.current.terminals, id, latest.current.active);
+    setTerminals((list) => withoutTerminal(list, id, undefined).rest);
+    if (next !== latest.current.active) {
       focusNext.current = true;
-      show(rest[Math.min(index, rest.length - 1)]?.id);
+      show(next);
     }
     // The last one closed: the drawer goes with it.
     if (!rest.length) onClose();
@@ -341,20 +345,16 @@ function TerminalPane({
       if (snapshotEnd < 0) held.push(output);
       else if (output.end > snapshotEnd) record(output.data);
     });
+    // An exit while attaching is in the snapshot's answer: it is shown once, from there.
     const offExit = onTerminalExit(id, (code) => {
+      if (snapshotEnd < 0) return;
       record(exitLine(code));
       onExit(id, code);
     });
     const offInput = screen.onInput((data) => writeTerminal(id, data));
-    let last = '';
-    const sendSize = () => {
-      const size = screen.fit();
-      if (!size) return;
-      const key = `${size.cols}x${size.rows}`;
-      if (key === last) return;
-      last = key;
-      window.electronAPI.resizeTerminal(id, size.cols, size.rows);
-    };
+    // Main takes a size only once this window owns the terminal: sizes wait for the attach.
+    const sizes = createSizeSender((cols, rows) => window.electronAPI.resizeTerminal(id, cols, rows));
+    const sendSize = () => sizes.update(screen.fit());
     void window.electronAPI
       .attachTerminal(repo, folder, id)
       .then((snapshot) => {
@@ -366,7 +366,7 @@ function TerminalPane({
           record(exitLine(snapshot.exitCode ?? null));
           onExit(id, snapshot.exitCode ?? null);
         }
-        sendSize();
+        sizes.attached(screen.fit());
         setAttached(true);
         if (focus.current) {
           focus.current = false;

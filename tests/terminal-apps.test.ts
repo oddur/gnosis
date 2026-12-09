@@ -10,7 +10,7 @@ import {
   terminalRefreshesChanges,
 } from '../lib/terminal-apps';
 import { TERMINAL_WRITE_LIMIT } from '../lib/terminal-sessions';
-import { isTerminalToggle, writeTerminal } from '../lib/terminal-client';
+import { createSizeSender, isTerminalToggle, withoutTerminal, writeTerminal } from '../lib/terminal-client';
 import { copyNodePty, finishNodePty } from '../lib/node-pty-packaging';
 
 void test('Open terminal starts the app with an argument list: the folder is one argument, whatever it holds', () => {
@@ -23,12 +23,12 @@ void test('Open terminal starts the app with an argument list: the folder is one
     terminalAppLaunch(
       'windows-terminal',
       'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe',
-      'C:\\src\\wt',
+      'C:\\src\\a;b',
       'win32'
     ),
     {
       file: 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe',
-      args: ['-d', 'C:\\src\\wt'],
+      args: ['-d', 'C:\\src\\a\\;b'],
     }
   );
   assert.deepEqual(terminalAppLaunch('x-terminal-emulator', '/usr/bin/x-terminal-emulator', folder, 'linux'), {
@@ -72,6 +72,29 @@ void test('a paste over 64 KiB goes in pieces main accepts, never splitting a ch
   assert.ok(!/[\ud800-\udbff]$/.test(sent[0]), 'no piece ends on half an emoji');
   writeTerminal('t1', '', (_id, data) => sent.push(data));
   assert.equal(sent.length, 2, 'nothing to write, nothing sent');
+});
+
+void test('closing a tab works from the current list: a tab opened meanwhile stays, and the shown tab moves next door', () => {
+  const tab = (id: string) => ({ id, title: id });
+  const current = [tab('a'), tab('b'), tab('c'), tab('d')];
+  assert.deepEqual(withoutTerminal(current, 'b', 'b'), { rest: [tab('a'), tab('c'), tab('d')], next: 'c' });
+  assert.equal(withoutTerminal(current, 'd', 'd').next, 'c', 'the last tab: the one before it');
+  assert.equal(withoutTerminal(current, 'a', 'c').next, 'c', 'another tab shown: it stays');
+  assert.deepEqual(withoutTerminal([tab('a')], 'a', 'a'), { rest: [], next: undefined });
+  assert.deepEqual(withoutTerminal(undefined, 'a', undefined), { rest: [], next: undefined });
+});
+
+void test('a terminal sends its size only once attached, then at once, and only when it changes', () => {
+  const sent: string[] = [];
+  const sizes = createSizeSender((cols, rows) => sent.push(`${cols}x${rows}`));
+  sizes.update({ cols: 100, rows: 30 });
+  assert.deepEqual(sent, [], 'main would refuse it before the attach');
+  sizes.attached({ cols: 100, rows: 30 });
+  assert.deepEqual(sent, ['100x30'], 'the same size goes once attached: it was never recorded as sent');
+  sizes.update({ cols: 100, rows: 30 });
+  sizes.update(undefined);
+  sizes.update({ cols: 120, rows: 30 });
+  assert.deepEqual(sent, ['100x30', '120x30']);
 });
 
 void test('⌃` is the drawer toggle; ⌘` and plain ` are not', () => {

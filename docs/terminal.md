@@ -66,8 +66,11 @@ node-pty is Gnosis's first native runtime module (`lib/node-pty-packaging.ts`, `
 - `asar.unpack` puts the module beside app.asar. `osxSign` signs every Mach-O file in the bundle, these included, with
   the hardened runtime and the app's entitlements, before notarization.
 - `npm run make` ends with `scripts/check-packaged-terminal.mjs` (`postmake`): it starts the packaged app with
-  `GNOSIS_TERMINAL_SMOKE`, which opens a PTY, runs `echo` and `pwd`, and exits before any window opens. On a signed
-  macOS build it also checks the node-pty binaries' signatures. CI's Package job runs it on every OS.
+  `GNOSIS_TERMINAL_SMOKE`, which opens a PTY, runs `echo` and `pwd`, and exits before any window opens. CI's Package
+  job runs it on every OS, on unsigned builds. The release builds (`npm run publish`) do not run it, so nothing checks
+  a signed build yet: when the script runs on a signed macOS app it also verifies the node-pty binaries' signatures,
+  and an optional `release.yml` step that runs it after Publish is kept outside the repository as
+  `terminal-ci.patch` (a token with the workflow scope applies it).
 
 ## Tests
 

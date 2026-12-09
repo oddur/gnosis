@@ -1368,6 +1368,7 @@ const mocks = {
   closeTerminal: () => Promise.resolve(false),
   onTerminalOutput: () => () => {},
   onTerminalExit: () => () => {},
+  onTerminalActivity: () => () => {},
   getTerminalApps: () => Promise.resolve({ apps: [{ kind: 'terminal' as const, name: 'Terminal' }] }),
   openTerminalApp: (repo: string, path: string, choose?: string) => {
     ((window as unknown as { fixtureTerminalAppCalls?: unknown[] }).fixtureTerminalAppCalls ??= []).push({ repo, path, choose });
@@ -1897,6 +1898,7 @@ interface TerminalFixtureBridge {
   closeTerminal: Window['electronAPI']['closeTerminal'];
   onTerminalOutput: Window['electronAPI']['onTerminalOutput'];
   onTerminalExit: Window['electronAPI']['onTerminalExit'];
+  onTerminalActivity: Window['electronAPI']['onTerminalActivity'];
   changes: Window['electronAPI']['getLocalWorkChanges'];
   state: Window['electronAPI']['getLocalWorkState'];
   bases: Window['electronAPI']['getLocalWorkBases'];
@@ -2073,6 +2075,7 @@ if (new URLSearchParams(location.search).has('local-work')) {
       closeTerminal: terminalFixture.closeTerminal,
       onTerminalOutput: terminalFixture.onTerminalOutput,
       onTerminalExit: terminalFixture.onTerminalExit,
+      onTerminalActivity: terminalFixture.onTerminalActivity,
       getLocalWorkChanges: (request: import('../../lib/local-work-base').LocalChangesRequest) =>
         mine(request.path) ? terminalFixture.changes(request) : getLocalWorkChanges(request as never),
       getLocalWorkState: (repo: string, path: string) => (mine(path) ? terminalFixture.state(repo, path) : getLocalWorkState(repo as never, path as never)),

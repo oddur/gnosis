@@ -85,6 +85,12 @@ export interface TerminalSessionsOptions {
   /** Sends to a window by its webContents id; a closed window is skipped. */
   send(owner: number, channel: 'terminal-output', payload: TerminalOutput): void;
   send(owner: number, channel: 'terminal-exit', payload: { id: string; exitCode: number | null }): void;
+  /**
+   * To every window: that a worktree's terminal printed something (no bytes, once per batch), for each window's Live
+   * Changes refresh, and that a shell exited.
+   */
+  broadcast?(channel: 'terminal-activity', payload: { folder: string }): void;
+  broadcast?(channel: 'terminal-exit', payload: { id: string; exitCode: number | null }): void;
   /** A PTY started: main tracks it so quitting stops it (lib/child-processes.ts). `exited` settles when it ends. */
   started?(pid: number, exited: Promise<void>): void;
   /** Ids for new sessions. */
@@ -97,7 +103,15 @@ const intIn = (value: unknown, { min, max }: { min: number; max: number }, fallb
 
 export function createTerminalSessions(options: TerminalSessionsOptions) {
   const sessions = new Map<string, Session>();
-  const exits = new Map<string, () => void>();
+  /** A tracked shell's exit, settled only when the host reports it or the host itself ends: never on a mere close. */
+  const exits = new Map<string, { done: Promise<void>; resolve: () => void }>();
+  /** Shells closed before they exited: a late `spawned` is still tracked, and killed. */
+  const closing = new Set<string>();
+  const exited = (id: string) => {
+    exits.get(id)?.resolve();
+    exits.delete(id);
+    closing.delete(id);
+  };
   const timers = options.timers ?? {
     set: (callback: () => void, ms: number) => setTimeout(callback, ms),
     clear: (timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -114,7 +128,8 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
     if (!session.pending) return;
     const data = session.pending;
     session.pending = '';
-    options.send(session.owner, 'terminal-output', { id: session.id, data, end: session.ring.snapshot().end });
+    options.send(session.owner, 'terminal-output', { id: session.id, data, end: session.ring.end() });
+    options.broadcast?.('terminal-activity', { folder: session.folder });
   };
   const info = (session: Session): TerminalInfo => ({
     id: session.id,
@@ -126,9 +141,14 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
   const events: TerminalHostEvents = {
     spawned(id, pid) {
       const session = sessions.get(id);
-      if (!session || session.exited) return;
-      session.pid = pid;
-      options.started?.(pid, new Promise<void>((resolve) => exits.set(id, resolve)));
+      if (!closing.has(id) && (!session || session.exited)) return;
+      if (session) session.pid = pid;
+      let resolve = () => {};
+      const done = new Promise<void>((settle) => (resolve = settle));
+      exits.set(id, { done, resolve });
+      options.started?.(pid, done);
+      // Closed while it started: it is tracked now, and asked to end again.
+      if (closing.has(id)) options.host.kill(id);
     },
     data(id, data) {
       const session = sessions.get(id);
@@ -139,14 +159,14 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
     },
     exit(id, code) {
       const session = sessions.get(id);
-      exits.get(id)?.();
-      exits.delete(id);
+      exited(id);
       if (!session || session.exited) return;
       if (session.flush !== undefined) timers.clear(session.flush);
       flush(session);
       session.exited = true;
       session.exitCode = code;
-      options.send(session.owner, 'terminal-exit', { id, exitCode: code });
+      if (options.broadcast) options.broadcast('terminal-exit', { id, exitCode: code });
+      else options.send(session.owner, 'terminal-exit', { id, exitCode: code });
     },
   };
 
@@ -223,10 +243,14 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
       options.host.resize(session.id, intIn(cols, TERMINAL_COLS, 80), intIn(rows, TERMINAL_ROWS, 24));
       return true;
     },
-    /** Ends a terminal and forgets it. */
-    close(owner: number, id: unknown): boolean {
-      const session = owned(owner, id);
-      if (!session) return false;
+    /**
+     * Ends a terminal and forgets it. Any window may close a terminal of a listed worktree, so a tab never disappears
+     * while its shell runs on unseen.
+     */
+    close(repo: unknown, folder: unknown, id: unknown): boolean {
+      const cwd = options.worktree(repo, folder);
+      const session = typeof id === 'string' ? sessions.get(id) : undefined;
+      if (!session || session.folder !== cwd) return false;
       end(session);
       return true;
     },
@@ -244,21 +268,25 @@ export function createTerminalSessions(options: TerminalSessionsOptions) {
     closeFolder(folder: string) {
       for (const session of inFolder(folder)) end(session);
     },
-    /** The host process ended: every shell it ran is gone. */
+    /** The host process ended: every shell it ran is gone, closed ones too. */
     hostExited() {
       for (const session of sessions.values()) events.exit(session.id, null);
+      for (const id of [...exits.keys()]) exited(id);
     },
-    dispose() {
+    /** Ends every terminal. Settles once the host reported each tracked shell's exit (or itself ended). */
+    dispose(): Promise<void> {
       for (const session of [...sessions.values()]) end(session);
+      return Promise.all([...exits.values()].map((exit) => exit.done)).then(() => {});
     },
   };
 
   function end(session: Session) {
     if (session.flush !== undefined) timers.clear(session.flush);
     sessions.delete(session.id);
-    exits.get(session.id)?.();
-    exits.delete(session.id);
-    if (!session.exited) options.host.kill(session.id);
+    if (session.exited) return;
+    // Still tracked until the host says it exited: quitting's SIGKILL at the deadline reaches what ignores the kill.
+    closing.add(session.id);
+    options.host.kill(session.id);
   }
 }
 export type TerminalSessions = ReturnType<typeof createTerminalSessions>;
