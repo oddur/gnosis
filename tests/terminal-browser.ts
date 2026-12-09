@@ -1,0 +1,295 @@
+import {
+  loadWorkbenchPage,
+  waitFor,
+  waitForWorkbenchQueue,
+  waitSettled,
+  screenshotsEnabled,
+  captureStill,
+  settleStill,
+} from './workbench-ready';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { createChildProcessRegistry } from '../lib/child-processes';
+import { createTerminalService } from '../src/terminal-service';
+import { createLocalWorkChanges } from '../src/local-work-changes';
+import { pathFileKinds } from '../lib/file-kinds';
+import { terminalEnvironment } from '../lib/terminal-env';
+import type { LocalWorkRepo } from '../lib/local-work';
+import type { LocalChangesRequest } from '../lib/local-work-base';
+import type { PrFileRequest } from '../lib/pr-changes';
+
+/**
+ * The worktree terminal (docs/terminal.md), with real shells: the app's terminal service and its node-pty host
+ * (src/terminal-host.ts, built beside this suite) run in this main process, on a synthetic repository with a linked
+ * worktree. The fixture page reaches them through a small preload, as the app's preload does. Covers: the drawer opens
+ * with ⌃` and focuses the shell; `echo` prints; the shell runs in the worktree; Escape stays in the shell; closing and
+ * opening the drawer keeps the output; a command that writes a file refreshes Changes; Open in terminal asks which app.
+ */
+const REPO = 'klang/terminal-lab';
+const windows = process.platform === 'win32';
+
+function syntheticRepository() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-terminal-suite-')));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'Gnosis Test',
+    GIT_AUTHOR_EMAIL: 'test@example.com',
+    GIT_COMMITTER_NAME: 'Gnosis Test',
+    GIT_COMMITTER_EMAIL: 'test@example.com',
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  git(root, 'init', '--bare', '-b', 'main', 'origin.git');
+  git(root, 'clone', '-q', path.join(root, 'origin.git'), 'clone');
+  const clone = path.join(root, 'clone');
+  fs.mkdirSync(path.join(clone, 'src'));
+  fs.writeFileSync(path.join(clone, 'src', 'app.ts'), 'export const answer = 41;\n');
+  git(clone, 'add', '.');
+  git(clone, 'commit', '-q', '-m', 'Start');
+  git(clone, 'push', '-q', 'origin', 'HEAD:main');
+  git(clone, 'remote', 'set-head', 'origin', 'main');
+  const folder = path.join(root, 'work');
+  git(clone, 'worktree', 'add', '-q', '-b', 'terminal-work', folder);
+  // One change on the branch, so Changes has a file before the shell writes another.
+  fs.writeFileSync(path.join(folder, 'src', 'app.ts'), 'export const answer = 42;\n');
+  return { root, clone, folder };
+}
+
+void app.whenReady().then(async () => {
+  const { root, clone, folder } = syntheticRepository();
+  const registry = createChildProcessRegistry();
+  const known = (repo: unknown, value: unknown) => {
+    if (repo === REPO && typeof value === 'string' && path.resolve(value) === folder) return folder;
+    throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
+  };
+  // A plain shell, so the prompt and its profile are the same on every runner.
+  const terminals = createTerminalService({
+    script: path.join(__dirname, 'terminal-host.cjs'),
+    ptyModule: path.resolve('node_modules/node-pty'),
+    registry,
+    worktree: known,
+    shell: () =>
+      windows ? { file: 'powershell.exe', args: ['-NoLogo', '-NoProfile'] } : { file: '/bin/sh', args: [] },
+    env: () => ({ ...terminalEnvironment(process.env), PS1: '$ ' }),
+  });
+  terminals.register(ipcMain);
+  const localChanges = createLocalWorkChanges({
+    listed: (repo, value) => repo === REPO && path.resolve(value) === folder,
+  });
+  ipcMain.handle('fixture-local-changes', async (_event, request: LocalChangesRequest) => {
+    const changes = await localChanges.read({ ...request, path: known(request.repo, request.path) });
+    return {
+      ...changes,
+      fileKinds: Object.fromEntries(changes.files.map((file) => [file.path, pathFileKinds(file.path)])),
+    };
+  });
+  ipcMain.handle(
+    'fixture-local-state',
+    async (_event, repo: string, value: string) => (await localChanges.fingerprint(known(repo, value))).state
+  );
+  ipcMain.handle('fixture-local-bases', (_event, repo: string, value: string) =>
+    localChanges.bases(known(repo, value))
+  );
+  ipcMain.handle('fixture-local-file', (_event, request: PrFileRequest) =>
+    localChanges.file({ ...request, afterOnly: false })
+  );
+
+  const repo: LocalWorkRepo = {
+    repo: REPO,
+    clonePath: clone,
+    remote: 'origin',
+    defaultBranch: 'origin/main',
+    worktrees: [
+      { path: clone, branch: 'main', main: true, detached: false },
+      {
+        path: folder,
+        branch: 'terminal-work',
+        main: false,
+        detached: false,
+        status: { oid: '', branch: 'terminal-work', changed: 1, untracked: 0, conflicted: 0 },
+      },
+    ],
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-terminal-preload-'));
+  const preload = path.join(dir, 'terminal-preload.cjs');
+  fs.writeFileSync(
+    preload,
+    `const {contextBridge,ipcRenderer}=require('electron');
+const on=(channel)=>(callback)=>{const listener=(_e,value)=>callback(value);ipcRenderer.on(channel,listener);return()=>{ipcRenderer.removeListener(channel,listener)}};
+contextBridge.exposeInMainWorld('terminalFixture',{
+  folder:${JSON.stringify(folder)},
+  repo:${JSON.stringify(repo)},
+  openTerminal:(r,p,s)=>ipcRenderer.invoke('terminal-open',r,p,s),
+  listTerminals:(r,p)=>ipcRenderer.invoke('terminal-list',r,p),
+  attachTerminal:(r,p,id)=>ipcRenderer.invoke('terminal-attach',r,p,id),
+  writeTerminal:(id,d)=>ipcRenderer.send('terminal-write',id,d),
+  resizeTerminal:(id,c,r)=>ipcRenderer.send('terminal-resize',id,c,r),
+  closeTerminal:(id)=>ipcRenderer.invoke('terminal-close',id),
+  onTerminalOutput:on('terminal-output'),
+  onTerminalExit:on('terminal-exit'),
+  changes:(r)=>ipcRenderer.invoke('fixture-local-changes',r),
+  state:(r,p)=>ipcRenderer.invoke('fixture-local-state',r,p),
+  bases:(r,p)=>ipcRenderer.invoke('fixture-local-bases',r,p),
+  file:(r)=>ipcRenderer.invoke('fixture-local-file',r),
+});`
+  );
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 900,
+    show: true,
+    webPreferences: {
+      preload,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  const js = <T = unknown>(code: string) =>
+    win.webContents.executeJavaScript(code).catch((error: unknown) => {
+      throw new Error(code.slice(0, 200) + ': ' + String(error));
+    }) as Promise<T>;
+  const drawerDump = `({drawer:!!document.querySelector('[data-terminal-drawer]'),panel:document.querySelector('.terminal-drawer-panel')?.textContent?.slice(0,300),
+    tabs:[...document.querySelectorAll('[data-terminal-tab]')].map(t=>t.textContent),text:document.querySelector('[data-terminal-id]')?.gnosisTerminalText?.().slice(-1500),
+    active:document.activeElement?.className,progress:document.querySelector('.local-workspace .changes-progress')?.textContent,
+    notices:document.querySelector('.local-workspace-notices')?.textContent})`;
+  const wait = (expression: string, label?: string) =>
+    waitFor(win.webContents, expression, { label, dump: drawerDump, timeoutMs: 30_000 });
+  const text = `(document.querySelector('[data-terminal-id]')?.gnosisTerminalText?.()??'')`;
+  const toggle = () =>
+    js(
+      "window.dispatchEvent(new KeyboardEvent('keydown',{key:'`',code:'Backquote',ctrlKey:true,bubbles:true,cancelable:true}))"
+    );
+  /** Types a command into the focused shell as the reader does: text through the input, then Enter as a key. */
+  const run = async (command: string) => {
+    await js("document.querySelector('.terminal-drawer .xterm-helper-textarea').focus()");
+    await win.webContents.insertText(command);
+    await js(
+      "document.querySelector('.terminal-drawer .xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true}))"
+    );
+  };
+  const shots = path.resolve('.impeccable/review/terminal');
+  const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.mkdirSync(shots, { recursive: true });
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+  };
+  try {
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?local-work`);
+    await waitForWorkbenchQueue(win.webContents);
+    const row = `[data-local-worktree=${JSON.stringify(folder)}]`;
+    await wait(`!!document.querySelector(${JSON.stringify(row)})`, 'the synthetic worktree in Local work');
+    await js(`document.querySelector(${JSON.stringify(row)}).click()`);
+    await wait(`document.querySelector('[data-local-workspace]')?.dataset.localWorkspace===${JSON.stringify(folder)}`);
+    await wait(
+      "document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 1 file viewed'",
+      'Changes lists src/app.ts'
+    );
+
+    // Open in terminal: no app is saved in the fixture, so it asks which one, and launches nothing yet.
+    await js("document.querySelector('[data-open-terminal-app]').click()");
+    await wait('!!document.querySelector(\'.open-terminal-app-dialog [data-terminal-app="terminal"]\')');
+    assert.equal(
+      await js('JSON.stringify(window.fixtureTerminalAppCalls.at(-1))'),
+      JSON.stringify({ repo: REPO, path: folder })
+    );
+    await js(
+      "[...document.querySelectorAll('.open-terminal-app-dialog button')].find(b=>b.textContent==='Cancel').click()"
+    );
+    await wait("!document.querySelector('.open-terminal-app-dialog')");
+
+    // ⌃` opens the drawer with one shell, and the shell has focus.
+    await js("document.querySelector('.local-workspace h1').focus()");
+    await toggle();
+    await wait("!!document.querySelector('[data-terminal-id][data-attached]')", 'the first terminal to attach');
+    await waitSettled(win.webContents, 'terminal');
+    assert.deepEqual(await js("[...document.querySelectorAll('[data-terminal-tab]')].map(t=>t.textContent)"), [
+      'Terminal 1',
+    ]);
+    await wait("document.activeElement?.classList.contains('xterm-helper-textarea')", 'the shell to take focus');
+
+    // echo prints, and the shell runs in the worktree.
+    await run(windows ? 'Write-Output ("gnosis-" + 6*7)' : 'echo gnosis-$((6*7))');
+    await wait(`${text}.includes('gnosis-42')`, 'echo output');
+    await run(windows ? '(Get-Location).Path' : 'pwd');
+    await wait(
+      `${text}.replace(/\\r/g,'').split('\\n').some(line=>line.trim()===${JSON.stringify(folder)})`,
+      'the working folder'
+    );
+
+    // Escape is the shell's: the worktree stays open, the drawer stays, and the shell still runs commands after it
+    // (Control-C clears the line Escape started, as a reader would).
+    const key = (init: string) =>
+      js(
+        `document.querySelector('.terminal-drawer .xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown',{${init},bubbles:true,cancelable:true}))`
+      );
+    await key("key:'Escape',code:'Escape',keyCode:27");
+    await key("key:'c',code:'KeyC',keyCode:67,ctrlKey:true");
+    await run(windows ? 'Write-Output ("esc-" + (40 + 2))' : 'echo esc-$((40 + 2))');
+    await wait(`${text}.includes('esc-42')`, 'output after Escape');
+    assert.equal(
+      await js(
+        '!!document.querySelector("[data-local-workspace]") && !!document.querySelector("[data-terminal-drawer]")'
+      ),
+      true
+    );
+    await capture('drawer');
+
+    // Closed, the shell keeps running; opened again, its output is back, and focus went back to the page.
+    await toggle();
+    await wait("!document.querySelector('[data-terminal-drawer]')");
+    assert.equal(
+      await js("document.activeElement===document.querySelector('.local-workspace h1')"),
+      true,
+      'focus returns where it was'
+    );
+    assert.equal(terminals.sessions.running(), 1, 'closing the drawer stops nothing');
+    await js("document.querySelector('[data-terminal-toggle]').click()");
+    await wait("!!document.querySelector('[data-terminal-id][data-attached]')");
+    await wait(`${text}.includes('gnosis-42')`, 'the buffered output after reopening');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('[data-terminal-tab]')].map(t=>t.textContent)"),
+      ['Terminal 1'],
+      'the same shell, not a new one'
+    );
+
+    // A command that writes a file: once the shell is quiet, Changes reads the worktree again by itself.
+    await run(
+      windows
+        ? "Set-Content -Path src/added.ts -Value 'export const added = 1;'"
+        : "printf 'export const added = 1;\\n' > src/added.ts"
+    );
+    await wait(
+      "document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 2 files viewed'",
+      'Changes to list src/added.ts'
+    );
+    assert.equal(await js("!!document.querySelector('.local-on-disk')"), false, 'refreshed, not offered');
+    await capture('refreshed');
+
+    // A second terminal is its own shell, in the same worktree.
+    await js(
+      "[...document.querySelectorAll('.terminal-drawer button')].find(b=>b.textContent.trim()==='New terminal').click()"
+    );
+    await wait(
+      "[...document.querySelectorAll('[data-terminal-tab]')].map(t=>t.textContent).join()==='Terminal 1,Terminal 2'"
+    );
+    await wait("!!document.querySelector('[data-terminal-id][data-attached]')");
+    assert.equal(terminals.sessions.running(), 2);
+    console.log('Terminal browser checks passed.');
+  } catch (error) {
+    console.error(error);
+    await capture('failure').catch(() => {});
+    process.exitCode = 1;
+  } finally {
+    win.destroy();
+    terminals.dispose();
+    registry.kill();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+    app.exit(process.exitCode ? 1 : 0);
+  }
+});

@@ -371,6 +371,21 @@ declare global {
       saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave) => Promise<boolean>;
       readLocalViewed: (sha: string) => Promise<string | undefined>;
       onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void) => () => void;
+      /** Worktree terminals (docs/terminal.md): asked for by repository and worktree only. */
+      openTerminal: (repo: string, path: string, size?: { cols: number; rows: number }) => Promise<import('../lib/terminal-sessions').TerminalInfo>;
+      listTerminals: (repo: string, path: string) => Promise<import('../lib/terminal-sessions').TerminalInfo[]>;
+      attachTerminal: (repo: string, path: string, id: string) => Promise<import('../lib/terminal-sessions').TerminalAttach>;
+      writeTerminal: (id: string, data: string) => void;
+      resizeTerminal: (id: string, cols: number, rows: number) => void;
+      closeTerminal: (id: string) => Promise<boolean>;
+      onTerminalOutput: (callback: (output: import('../lib/terminal-sessions').TerminalOutput) => void) => () => void;
+      onTerminalExit: (callback: (exit: { id: string; exitCode: number | null }) => void) => () => void;
+      getTerminalApps: () => Promise<{ apps: import('../lib/terminal-apps').TerminalApp[]; preferred?: import('../lib/terminal-apps').TerminalAppKind }>;
+      openTerminalApp: (
+        repo: string,
+        path: string,
+        choose?: import('../lib/terminal-apps').TerminalAppKind
+      ) => Promise<import('../lib/terminal-apps').OpenTerminalAppResult>;
       listRepoRefs: (
         repoPath: string,
       ) => Promise<{

@@ -120,5 +120,6 @@
   "update-banner": 43,
   "workflow-graph": 83,
   "workspace-tabs": 45,
-  "workspace-tabs-hardening": 33
+  "workspace-tabs-hardening": 33,
+  "terminal": 25
 }

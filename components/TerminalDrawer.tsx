@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Maximize2, Minimize2, PanelBottomClose, Plus, X } from 'lucide-react';
+import { Button } from './ui/button';
+import type { TerminalInfo } from '../lib/terminal-sessions';
+import { TERMINALS_PER_WORKTREE } from '../lib/terminal-sessions';
+import {
+  DRAWER_MIN_HEIGHT,
+  drawerState,
+  forgetTerminal,
+  isTerminalToggle,
+  onTerminalExit,
+  onTerminalOutput,
+  rememberTerminal,
+  setDrawerState,
+  writeTerminal,
+} from '../lib/terminal-client';
+import { registerSettled } from '../lib/test-settled';
+import { createXtermView } from './terminal/xterm-view';
+import { terminalTheme, type TerminalView } from './terminal/terminal-view';
+
+const message = (reason: unknown) =>
+  (reason instanceof Error ? reason.message : String(reason)).replace(
+    /^Error invoking remote method '[^']+': (Error: )?/,
+    ''
+  );
+/** Resizes reach the shell once the drawer stops moving, so it does not redraw its prompt on every drag step. */
+const RESIZE_DEBOUNCE_MS = 80;
+
+/**
+ * The worktree terminal's drawer at the bottom of a Local work worktree (docs/terminal.md): up to four login shells in
+ * the worktree, as tabs. The shells live in main, so closing the drawer, switching tabs or closing the window leaves
+ * them running; opening it again shows their last 512 KB of output. Loaded only when the drawer first opens, with
+ * xterm.js.
+ */
+export default function TerminalDrawer({
+  repo,
+  folder,
+  height,
+  expanded,
+  autoFocus,
+  onHeight,
+  onExpand,
+  onClose,
+}: {
+  repo: string;
+  folder: string;
+  height: number;
+  expanded: boolean;
+  /** Opened by the reader just now: the shell takes focus. */
+  autoFocus: boolean;
+  /** `commit`: the drag or key press ended, so the height is kept. */
+  onHeight: (height: number, commit: boolean) => void;
+  onExpand: (expanded: boolean) => void;
+  onClose: () => void;
+}) {
+  const [terminals, setTerminals] = useState<TerminalInfo[]>();
+  const [active, setActive] = useState<string | undefined>(() => drawerState(folder).active);
+  const [error, setError] = useState('');
+  const [opening, setOpening] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const focusNext = useRef(autoFocus);
+  const drawer = useRef<HTMLElement>(null);
+
+  const show = useCallback(
+    (id: string | undefined) => {
+      setActive(id);
+      setDrawerState(folder, { open: true, active: id });
+    },
+    [folder]
+  );
+  const openNew = useCallback(async () => {
+    setOpening(true);
+    setError('');
+    try {
+      const opened = await window.electronAPI.openTerminal(repo, folder);
+      rememberTerminal(opened.id, folder);
+      setTerminals((list) => [...(list ?? []), opened]);
+      focusNext.current = true;
+      show(opened.id);
+    } catch (reason) {
+      setError(message(reason));
+    } finally {
+      setOpening(false);
+    }
+  }, [repo, folder, show]);
+
+  // The worktree's terminals as main has them; the first opens when there is none.
+  useEffect(() => {
+    let alive = true;
+    void window.electronAPI
+      .listTerminals(repo, folder)
+      .then((list) => {
+        if (!alive) return;
+        for (const terminal of list) rememberTerminal(terminal.id, folder);
+        setTerminals(list);
+        if (!list.length) void openNew();
+        else if (!list.some((terminal) => terminal.id === drawerState(folder).active)) show(list.at(-1)?.id);
+      })
+      .catch((reason: unknown) => {
+        if (alive) setError(message(reason));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [repo, folder, retry]);
+
+  const close = async (id: string) => {
+    const index = terminals?.findIndex((terminal) => terminal.id === id) ?? -1;
+    await window.electronAPI.closeTerminal(id).catch(() => false);
+    forgetTerminal(id);
+    const rest = (terminals ?? []).filter((terminal) => terminal.id !== id);
+    setTerminals(rest);
+    if (active === id) {
+      focusNext.current = true;
+      show(rest[Math.min(index, rest.length - 1)]?.id);
+    }
+    // The last one closed: the drawer goes with it.
+    if (!rest.length) onClose();
+  };
+  const exited = useCallback((id: string, exitCode: number | null) => {
+    setTerminals((list) => list?.map((terminal) => (terminal.id === id ? { ...terminal, exitCode } : terminal)));
+  }, []);
+
+  // The tab strip moves with the arrow keys, as a tab list does.
+  const tabKey = (event: ReactKeyboardEvent, index: number) => {
+    if (!terminals?.length || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    event.preventDefault();
+    const next = terminals[(index + (event.key === 'ArrowRight' ? 1 : terminals.length - 1)) % terminals.length];
+    show(next.id);
+    drawer.current?.querySelector<HTMLElement>(`[data-terminal-tab="${next.id}"]`)?.focus();
+  };
+
+  // Resizing: drag the top edge, or use the arrow keys on it.
+  const drag = useRef<{ start: number; height: number }>(undefined);
+  const limit = (value: number) => {
+    const room = (drawer.current?.parentElement?.clientHeight ?? window.innerHeight) - DRAWER_MIN_HEIGHT;
+    return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(Math.max(DRAWER_MIN_HEIGHT, room), value)));
+  };
+
+  const atLimit = (terminals?.length ?? 0) >= TERMINALS_PER_WORKTREE;
+  return (
+    <section
+      ref={drawer}
+      className="terminal-drawer"
+      data-terminal-drawer={folder}
+      data-expanded={expanded || undefined}
+      aria-label="Terminal"
+      style={expanded ? undefined : { height }}
+      onKeyDown={(event) => {
+        // Keys typed in a shell are the shell's: Escape and single-key shortcuts must not reach the page. The drawer
+        // toggle is the page's, and goes on.
+        if (!isTerminalToggle(event.nativeEvent)) event.stopPropagation();
+      }}
+    >
+      {!expanded && (
+        <div
+          className="terminal-drawer-handle"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Terminal height"
+          aria-valuemin={DRAWER_MIN_HEIGHT}
+          aria-valuenow={height}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            drag.current = { start: event.clientY, height };
+          }}
+          onPointerMove={(event) => {
+            if (drag.current) onHeight(limit(drag.current.height + drag.current.start - event.clientY), false);
+          }}
+          onPointerUp={(event) => {
+            if (!drag.current) return;
+            onHeight(limit(drag.current.height + drag.current.start - event.clientY), true);
+            drag.current = undefined;
+          }}
+          onPointerCancel={() => (drag.current = undefined)}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 64 : 16;
+            if (event.key === 'ArrowUp') onHeight(limit(height + step), true);
+            else if (event.key === 'ArrowDown') onHeight(limit(height - step), true);
+            else return;
+            event.preventDefault();
+          }}
+        />
+      )}
+      <div className="terminal-drawer-bar">
+        <div className="terminal-drawer-tabs" role="tablist" aria-label="Terminals">
+          {terminals?.map((terminal, index) => (
+            <div key={terminal.id} className="terminal-drawer-tab" data-active={terminal.id === active || undefined}>
+              <button
+                type="button"
+                role="tab"
+                id={`terminal-tab-${terminal.id}`}
+                data-terminal-tab={terminal.id}
+                aria-selected={terminal.id === active}
+                aria-controls="terminal-drawer-panel"
+                tabIndex={terminal.id === active ? 0 : -1}
+                onClick={() => {
+                  focusNext.current = true;
+                  show(terminal.id);
+                }}
+                onKeyDown={(event) => tabKey(event, index)}
+              >
+                {terminal.title}
+                {terminal.exitCode !== undefined && <span className="terminal-drawer-exited"> · exited</span>}
+              </button>
+              <button
+                type="button"
+                className="terminal-drawer-tab-close"
+                aria-label={`Close ${terminal.title}`}
+                title={
+                  terminal.exitCode !== undefined
+                    ? `Close ${terminal.title}`
+                    : `Close ${terminal.title} and stop its shell`
+                }
+                onClick={() => void close(terminal.id)}
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="terminal-drawer-new"
+          disabled={atLimit || opening}
+          title={
+            atLimit
+              ? `A worktree can have ${TERMINALS_PER_WORKTREE} terminals. Close one to open another.`
+              : 'Open another shell in this worktree'
+          }
+          onClick={() => void openNew()}
+        >
+          <Plus size={14} aria-hidden="true" />
+          New terminal
+        </Button>
+        <span className="terminal-drawer-spacer" />
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={expanded ? 'Restore terminal size' : 'Expand terminal'}
+          aria-pressed={expanded}
+          title={expanded ? 'Restore terminal size' : 'Expand terminal to fill the view'}
+          onClick={() => {
+            focusNext.current = true;
+            onExpand(!expanded);
+          }}
+        >
+          {expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Hide terminal"
+          aria-keyshortcuts="Control+`"
+          title="Hide terminal (⌃`). Its shells keep running."
+          onClick={onClose}
+        >
+          <PanelBottomClose size={14} aria-hidden="true" />
+        </Button>
+      </div>
+      <div
+        className="terminal-drawer-panel"
+        id="terminal-drawer-panel"
+        role="tabpanel"
+        aria-labelledby={active ? `terminal-tab-${active}` : undefined}
+      >
+        {error ? (
+          <div className="terminal-drawer-message" role="alert">
+            <strong>Couldn’t open a terminal</strong> {error}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => (terminals?.length ? void openNew() : setRetry((n) => n + 1))}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : active && terminals?.some((terminal) => terminal.id === active) ? (
+          <TerminalPane
+            key={active}
+            repo={repo}
+            folder={folder}
+            id={active}
+            focus={focusNext}
+            onExit={exited}
+            expanded={expanded}
+          />
+        ) : (
+          <div className="terminal-drawer-message" role="status">
+            Starting a shell…
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * One terminal on screen. It attaches to main's session: the buffered output first, then live output newer than it.
+ * Output that arrives while it attaches is held, and only what the snapshot does not have is shown.
+ */
+function TerminalPane({
+  repo,
+  folder,
+  id,
+  focus,
+  expanded,
+  onExit,
+}: {
+  repo: string;
+  folder: string;
+  id: string;
+  focus: { current: boolean };
+  expanded: boolean;
+  onExit: (id: string, exitCode: number | null) => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const view = useRef<TerminalView>(undefined);
+  const [attached, setAttached] = useState(false);
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    const screen = createXtermView(element, { theme: terminalTheme(element), passThrough: isTerminalToggle });
+    view.current = screen;
+    let alive = true;
+    let snapshotEnd = -1;
+    const held: { data: string; end: number }[] = [];
+    let text = '';
+    // The browser checks read what the terminal shows from here: a WebGL screen has no text in the page.
+    const record = (data: string) => {
+      text = (text + data).slice(-200_000);
+      screen.write(data);
+    };
+    Object.assign(element, { gnosisTerminalText: () => text });
+    const exitLine = (code: number | null) =>
+      `\r\n\x1b[2m[The shell exited${code === null ? '' : ` with code ${code}`}. Close this tab or open a new terminal.]\x1b[0m\r\n`;
+    const offOutput = onTerminalOutput(id, (output) => {
+      if (snapshotEnd < 0) held.push(output);
+      else if (output.end > snapshotEnd) record(output.data);
+    });
+    const offExit = onTerminalExit(id, (code) => {
+      record(exitLine(code));
+      onExit(id, code);
+    });
+    const offInput = screen.onInput((data) => writeTerminal(id, data));
+    let last = '';
+    const sendSize = () => {
+      const size = screen.fit();
+      if (!size) return;
+      const key = `${size.cols}x${size.rows}`;
+      if (key === last) return;
+      last = key;
+      window.electronAPI.resizeTerminal(id, size.cols, size.rows);
+    };
+    void window.electronAPI
+      .attachTerminal(repo, folder, id)
+      .then((snapshot) => {
+        if (!alive) return;
+        record(snapshot.data);
+        snapshotEnd = snapshot.end;
+        for (const output of held.splice(0)) if (output.end > snapshotEnd) record(output.data);
+        if (snapshot.exited) {
+          record(exitLine(snapshot.exitCode ?? null));
+          onExit(id, snapshot.exitCode ?? null);
+        }
+        sendSize();
+        setAttached(true);
+        if (focus.current) {
+          focus.current = false;
+          screen.focus();
+        }
+      })
+      .catch((reason: unknown) => {
+        if (alive) record(`\r\n[${message(reason)}]\r\n`);
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(sendSize, RESIZE_DEBOUNCE_MS);
+    });
+    observer.observe(element);
+    // The theme follows the app's light and dark switch.
+    const themes = new MutationObserver(() => screen.setTheme(terminalTheme(element)));
+    themes.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      observer.disconnect();
+      themes.disconnect();
+      offOutput();
+      offExit();
+      offInput();
+      screen.dispose();
+      view.current = undefined;
+    };
+  }, [repo, folder, id]);
+  // Expanding or restoring keeps the shell focused.
+  useEffect(() => {
+    if (focus.current && attached) {
+      focus.current = false;
+      view.current?.focus();
+    }
+  }, [expanded, attached]);
+  useEffect(() => registerSettled('terminal', () => (attached ? true : `terminal ${id} is attaching`)), [attached, id]);
+  return (
+    <div ref={host} className="terminal-drawer-screen" data-terminal-id={id} data-attached={attached || undefined} />
+  );
+}

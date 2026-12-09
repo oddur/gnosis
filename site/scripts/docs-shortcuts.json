@@ -2,6 +2,12 @@
   "note": "Shortcuts that live only in inline key handlers, so check-docs.mjs can't read them from the ? cheatsheet. Each entry names its source file and a piece of code that must still be there. Write macOS keys. Remove an entry when its shortcut is removed, and add one when a handler gets a new key.",
   "shortcuts": [
     {
+      "keys": "⌃ `",
+      "label": "Show or hide a worktree's terminal",
+      "source": "lib/terminal-client.ts",
+      "evidence": "(event.code === 'Backquote' || event.key === '`')"
+    },
+    {
       "keys": "⌘",
       "label": "Hold to underline every symbol link on screen",
       "source": "lib/symbol-reveal.ts",

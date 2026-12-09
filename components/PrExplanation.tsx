@@ -491,7 +491,9 @@ export function PrExplanation({
               ) : newer ? (
                 'Updated explanation ready.'
               ) : local ? (
-                `${local.changedFiles.toLocaleString()} ${local.changedFiles === 1 ? 'file' : 'files'} changed since`
+                // A worktree's explanation is never rewritten by itself, even while a terminal changes files: it says
+                // so, and Regenerate is the reader's choice (docs/terminal.md).
+                `Out of date with your working tree · ${local.changedFiles.toLocaleString()} ${local.changedFiles === 1 ? 'file' : 'files'} changed`
               ) : (
                 'This explanation covers an earlier version of the PR.'
               ))}
@@ -526,7 +528,7 @@ export function PrExplanation({
             </Button>
           ) : (
             <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
-              {failed || error ? 'Retry generation' : 'Update explanation'}
+              {failed || error ? 'Retry generation' : local ? 'Regenerate' : 'Update explanation'}
             </Button>
           )}
           {error && onGitHubAuth && /GitHub|token|access/i.test(error) && (

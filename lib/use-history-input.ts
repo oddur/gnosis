@@ -2,6 +2,7 @@ import { hasVisibleModal } from './workspace-navigation';
 import { useEffect, useRef } from 'react';
 import { historyKeyDirection, type HistoryDirection } from './navigation-history';
 import { isMac, rendererPlatform } from './platform';
+import { typedInTerminal } from './terminal-keys';
 
 /** Extra mouse buttons on macOS; native app commands on Windows/Linux; driver keyboard mappings. */
 export function useHistoryInput(navigate: (direction: HistoryDirection) => void) {
@@ -23,7 +24,7 @@ export function useHistoryInput(navigate: (direction: HistoryDirection) => void)
     };
     const key = (event: KeyboardEvent) => {
       const direction = historyKeyDirection(event, rendererPlatform());
-      if (!direction || event.isComposing) return;
+      if (!direction || event.isComposing || typedInTerminal(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) move(direction);

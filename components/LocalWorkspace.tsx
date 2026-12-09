@@ -1,6 +1,6 @@
 import type { ExplanationSetupFocus } from './ExplanationSetupDialog';
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw, SquareTerminal } from 'lucide-react';
 import { Button } from './ui/button';
 import {
   DropdownMenu,
@@ -51,6 +51,24 @@ import { loadLocalViewed } from '../lib/local-viewed';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { fileRevisionKey } from '../lib/pr-changes';
 import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
+import { lazyComponent } from '../lib/lazy-component';
+import { OpenTerminalAppButton } from './OpenTerminalApp';
+import { reviewCodeSelection } from './ReviewDiff';
+import { createQuietRefresh } from '../lib/terminal-refresh';
+import { terminalRefreshesChanges } from '../lib/terminal-apps';
+import {
+  drawerState,
+  isTerminalToggle,
+  onWorktreeActivity,
+  readDrawerLayout,
+  setDrawerState,
+  writeDrawerLayout,
+} from '../lib/terminal-client';
+
+/** The worktree terminal's drawer (docs/terminal.md), with xterm.js: loaded when it first opens. */
+const TerminalDrawer = lazyComponent(() => import('./TerminalDrawer').then((module) => module.default));
+/** While the reader scrolled Changes this recently, a refresh from the terminal waits. */
+const READER_SCROLL_MS = 1_000;
 
 /** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
 export type LocalExplainRequest = (
@@ -261,6 +279,114 @@ export function LocalWorkspace({
       window.removeEventListener('focus', check);
     };
   }, [state, target.repo, target.path]);
+
+  // Live Changes refresh (docs/terminal.md): once this worktree's terminals go quiet, the cheap state check runs, at
+  // most every 5 s. A real change re-reads Changes, which keeps the reader's place; while the reader scrolls, selects
+  // or types in Changes, it waits and shows "Changes on disk" instead. The Explanation only recounts; it never
+  // regenerates by itself.
+  const changesPanel = useRef<HTMLDivElement>(null);
+  const readerActivity = useRef({ scrolled: -Infinity, pressed: false });
+  useEffect(() => {
+    const panel = changesPanel.current;
+    if (!panel) return;
+    const scrolled = () => (readerActivity.current.scrolled = performance.now());
+    const down = () => (readerActivity.current.pressed = true);
+    const up = () => (readerActivity.current.pressed = false);
+    panel.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    panel.addEventListener('wheel', scrolled, { passive: true });
+    panel.addEventListener('pointerdown', down);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      panel.removeEventListener('scroll', scrolled, { capture: true });
+      panel.removeEventListener('wheel', scrolled);
+      panel.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+  }, []);
+  const readerBusy = () => {
+    const panel = changesPanel.current;
+    if (!panel || panel.hidden) return false;
+    if (readerActivity.current.pressed || performance.now() - readerActivity.current.scrolled < READER_SCROLL_MS) return true;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      panel.contains(focused) &&
+      focused.matches('textarea, input, select, [contenteditable]:not([contenteditable="false"])')
+    )
+      return true;
+    // A selection in a diff (its shadow root) or in the page, inside Changes.
+    const selection = reviewCodeSelection(panel);
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+    return selection !== window.getSelection() || panel.contains(selection.getRangeAt(0).commonAncestorContainer);
+  };
+  const terminalRefresh = useRef(() => {});
+  terminalRefresh.current = () => {
+    if (!state || !terminalRefreshesChanges(preferences)) return;
+    void window.electronAPI
+      .getLocalWorkState(target.repo, target.path)
+      .then((now) => {
+        if (now === state) return;
+        setStaleCheck((n) => n + 1);
+        if (loading) return;
+        if (readerBusy()) setOnDisk(true);
+        else void load();
+      })
+      .catch(() => {});
+  };
+  useEffect(() => {
+    if (embedded) return;
+    const refresh = createQuietRefresh(() => terminalRefresh.current());
+    const off = onWorktreeActivity(target.path, () => refresh.output());
+    return () => {
+      off();
+      refresh.dispose();
+    };
+  }, [target.path, !!embedded]);
+
+  // The terminal drawer (docs/terminal.md): ⌃` toggles it. Its shells live in main, so closing it stops nothing.
+  const page = useRef<HTMLElement>(null);
+  const terminalButton = useRef<HTMLButtonElement>(null);
+  const [terminalOpen, setTerminalOpen] = useState(() => drawerState(target.path).open);
+  const [terminalLayout, setTerminalLayout] = useState(readDrawerLayout);
+  const terminalFocus = useRef<{ opened: boolean; back?: HTMLElement | null; restore: boolean }>({
+    opened: false,
+    restore: false,
+  });
+  const showTerminal = (open: boolean) => {
+    if (open) terminalFocus.current = { opened: true, back: document.activeElement as HTMLElement | null, restore: false };
+    else terminalFocus.current = { ...terminalFocus.current, opened: false, restore: true };
+    setTerminalOpen(open);
+    setDrawerState(target.path, { ...drawerState(target.path), open });
+  };
+  const toggleTerminal = useRef(() => {});
+  toggleTerminal.current = () => showTerminal(!terminalOpen);
+  useEffect(() => {
+    if (embedded) return;
+    const key = (event: KeyboardEvent) => {
+      if (!isTerminalToggle(event) || event.repeat) return;
+      // Only the worktree on screen, and not under a dialog.
+      if (!page.current?.checkVisibility() || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      toggleTerminal.current();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [!!embedded]);
+  // Closed: focus goes back where it was before the drawer opened, or to the Terminal button.
+  useEffect(() => {
+    if (terminalOpen || !terminalFocus.current.restore) return;
+    const back = terminalFocus.current.back;
+    terminalFocus.current = { opened: false, restore: false };
+    (back?.isConnected && back !== document.body ? back : terminalButton.current)?.focus({ preventScroll: true });
+  }, [terminalOpen]);
+  const terminalHeight = (height: number, commit: boolean) => {
+    const next = { ...terminalLayout, height };
+    setTerminalLayout(next);
+    if (commit) writeDrawerLayout(next);
+  };
 
   // Only a list read for the current scope and base is shown.
   const shown = loadedKey === requestKey ? changes : undefined;
@@ -527,6 +653,7 @@ export function LocalWorkspace({
     ) : null;
   const toolbar = (
     <>
+      {embedded && <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />}
       {scopeSwitch}
       {baseMenu}
       {suggestParent && (
@@ -598,6 +725,7 @@ export function LocalWorkspace({
   );
   const body = (
     <div
+      ref={changesPanel}
       className="pr-changes-tab local-workspace-changes"
       {...(embedded
         ? {}
@@ -650,7 +778,12 @@ export function LocalWorkspace({
 
   return (
     <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
-    <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
+    <main
+      ref={page}
+      className="pr-summary-page showing-changes local-workspace"
+      data-local-workspace={target.path}
+      data-terminal-expanded={(terminalOpen && terminalLayout.expanded) || undefined}
+    >
       <div className="pr-summary-toolbar">
         <div className="pr-summary-toolbar-inner">
           <Button variant="ghost" size="sm" className="local-workspace-back" onClick={onBack}>
@@ -679,6 +812,22 @@ export function LocalWorkspace({
               </span>
               <span>{[summary || 'Up to date', ...states].join(' · ')}</span>
             </span>
+          </div>
+          <div className="local-workspace-actions">
+            <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />
+            <Button
+              ref={terminalButton}
+              variant={terminalOpen ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={terminalOpen}
+              aria-keyshortcuts="Control+`"
+              title={terminalOpen ? 'Hide the terminal (⌃`). Its shells keep running.' : 'A shell in this worktree (⌃`)'}
+              data-terminal-toggle=""
+              onClick={() => showTerminal(!terminalOpen)}
+            >
+              <SquareTerminal size={14} aria-hidden="true" />
+              Terminal
+            </Button>
           </div>
         </div>
       </header>
@@ -810,6 +959,24 @@ export function LocalWorkspace({
         </div>
       )}
       {body}
+      {terminalOpen && (
+        <Suspense fallback={<LoadingState title="Opening the terminal…" />}>
+          <TerminalDrawer
+            repo={target.repo}
+            folder={target.path}
+            height={terminalLayout.height}
+            expanded={terminalLayout.expanded}
+            autoFocus={terminalFocus.current.opened}
+            onHeight={terminalHeight}
+            onExpand={(expanded) => {
+              const next = { ...terminalLayout, expanded };
+              setTerminalLayout(next);
+              writeDrawerLayout(next);
+            }}
+            onClose={() => showTerminal(false)}
+          />
+        </Suspense>
+      )}
     </main>
     </SymbolLinkProvider>
   );

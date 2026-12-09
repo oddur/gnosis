@@ -1358,6 +1358,21 @@ const mocks = {
   },
   connectLocalClone: () => Promise.resolve([]),
   disconnectLocalClone: () => Promise.resolve([]),
+  // Worktree terminals (docs/terminal.md): none here. tests/terminal-browser.ts swaps in real shells through its own
+  // preload (`window.terminalFixture`), below.
+  openTerminal: () => Promise.reject(new Error('No terminals in this fixture.')),
+  listTerminals: () => Promise.resolve([]),
+  attachTerminal: () => Promise.reject(new Error('No terminals in this fixture.')),
+  writeTerminal: () => {},
+  resizeTerminal: () => {},
+  closeTerminal: () => Promise.resolve(false),
+  onTerminalOutput: () => () => {},
+  onTerminalExit: () => () => {},
+  getTerminalApps: () => Promise.resolve({ apps: [{ kind: 'terminal' as const, name: 'Terminal' }] }),
+  openTerminalApp: (repo: string, path: string, choose?: string) => {
+    ((window as unknown as { fixtureTerminalAppCalls?: unknown[] }).fixtureTerminalAppCalls ??= []).push({ repo, path, choose });
+    return Promise.resolve({ status: 'choose' as const, apps: [{ kind: 'terminal' as const, name: 'Terminal' }] });
+  },
   loadPreferences: () => Promise.resolve(prefs),
   // Main's answer for the predictor, with the Preloading amount and this hour's spend on a 5,000-request token.
   predictionState: () => Promise.resolve(fixturePredictionState()),
@@ -1870,6 +1885,23 @@ if (updateScenario) {
     },
   });
 }
+/** What tests/terminal-browser.ts's preload exposes: the app's terminal IPC and Local work reads, on a real worktree. */
+interface TerminalFixtureBridge {
+  folder: string;
+  repo: import('../../lib/local-work').LocalWorkRepo;
+  openTerminal: Window['electronAPI']['openTerminal'];
+  listTerminals: Window['electronAPI']['listTerminals'];
+  attachTerminal: Window['electronAPI']['attachTerminal'];
+  writeTerminal: Window['electronAPI']['writeTerminal'];
+  resizeTerminal: Window['electronAPI']['resizeTerminal'];
+  closeTerminal: Window['electronAPI']['closeTerminal'];
+  onTerminalOutput: Window['electronAPI']['onTerminalOutput'];
+  onTerminalExit: Window['electronAPI']['onTerminalExit'];
+  changes: Window['electronAPI']['getLocalWorkChanges'];
+  state: Window['electronAPI']['getLocalWorkState'];
+  bases: Window['electronAPI']['getLocalWorkBases'];
+  file: (request: import('../../lib/pr-changes').PrFileRequest) => Promise<unknown>;
+}
 // Local work (docs/local-work.md): two linked clones with worktrees in every state the sidebar shows.
 if (new URLSearchParams(location.search).has('local-work')) {
   const head = (c: string) => c.repeat(40);
@@ -2024,6 +2056,31 @@ if (new URLSearchParams(location.search).has('local-work')) {
     },
     readLocalViewed: (sha: string) => Promise.resolve(viewedTexts.get(sha)),
   });
+  // tests/terminal-browser.ts: real shells in a synthetic repository, through that suite's preload. Its worktree is
+  // listed beside the fixture's; its terminals, state and Changes come from the suite's main, which runs the app's
+  // terminal service and Local work reader on it.
+  const terminalFixture = (window as unknown as { terminalFixture?: TerminalFixtureBridge }).terminalFixture;
+  if (terminalFixture) {
+    localWork.repos.push({ ...terminalFixture.repo, checkedAt: Date.now(), worktrees: terminalFixture.repo.worktrees.map((worktree) => ({ ...worktree, activity: Date.now() })) });
+    const mine = (path: string) => path === terminalFixture.folder;
+    const { getLocalWorkChanges, getLocalWorkState, getLocalWorkBases, getPrChangeFile } = mocks as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
+    Object.assign(mocks, {
+      openTerminal: terminalFixture.openTerminal,
+      listTerminals: terminalFixture.listTerminals,
+      attachTerminal: terminalFixture.attachTerminal,
+      writeTerminal: terminalFixture.writeTerminal,
+      resizeTerminal: terminalFixture.resizeTerminal,
+      closeTerminal: terminalFixture.closeTerminal,
+      onTerminalOutput: terminalFixture.onTerminalOutput,
+      onTerminalExit: terminalFixture.onTerminalExit,
+      getLocalWorkChanges: (request: import('../../lib/local-work-base').LocalChangesRequest) =>
+        mine(request.path) ? terminalFixture.changes(request) : getLocalWorkChanges(request as never),
+      getLocalWorkState: (repo: string, path: string) => (mine(path) ? terminalFixture.state(repo, path) : getLocalWorkState(repo as never, path as never)),
+      getLocalWorkBases: (repo: string, path: string) => (mine(path) ? terminalFixture.bases(repo, path) : getLocalWorkBases(repo as never, path as never)),
+      getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest, ...rest: unknown[]) =>
+        request.url === `local:${terminalFixture.folder}#worktree` ? terminalFixture.file(request) : getPrChangeFile(request as never, ...(rest as never[])),
+    });
+  }
   // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
   // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.
   if (new URLSearchParams(location.search).has('local-explained')) {
