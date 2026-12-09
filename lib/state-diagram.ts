@@ -1,5 +1,5 @@
 import { DIAGRAM_ROLES, MERMAID_LIMITS, labelText, mermaidHazards, type DiagramRole } from './mermaid-diagram';
-import { mentions, nameTokens, windowText, type ContextSource, type DefinitionsIn } from './diagram-context-source';
+import { mentions, windowText, type ContextSource, type DefinitionsIn } from './diagram-context-source';
 
 /**
  * State diagrams (docs/diagrams.md): a Mermaid `stateDiagram-v2` of one entity's lifecycle. States are named as the
@@ -280,14 +280,16 @@ export function stateSetters(name: string, context: StateLinkContext): Set<strin
  * - every transition, the start and end markers included, links to a given new-side line, and that line or one within
  *   TRANSITION_RADIUS names the target state (for an end marker, the state that ends) or calls a function that sets it.
  *   So a start or end marker is drawn only where a line of code shows the initial or terminal state.
- * Something the PR removes is not on the new side: its name must be on a removed line instead, and its link only has
+ * Something the PR removes (a state, a transition, or a transition into or out of a removed state) is not on the new
+ * side: its name must be on a removed line instead, and its link only has
  * to be a given line (where it was removed).
  */
 export function stateLinkIssues(outline: StateOutline, links: readonly DiagramNodeLink[], context: StateLinkContext): string[] {
   const issues: string[] = [];
   const linkOf = new Map(links.map((link) => [link.node, link]));
   const given = (link: DiagramNodeLink) => !!context.source.lines.get(link.filePath)?.has(link.startLine);
-  const all = nameTokens(context.source.all);
+  // The raw text, so a state named by a phrase ("payment failed") is found too (mentions).
+  const all = context.source.all;
   const removedText = (filePath?: string) =>
     filePath ? (context.source.removed.get(filePath) ?? []).join('\n') : [...context.source.removed.values()].flat().join('\n');
   const label = new Map(outline.states.map((node) => [node.id, node.label]));
@@ -332,9 +334,13 @@ export function stateLinkIssues(outline: StateOutline, links: readonly DiagramNo
     // The end marker's "target" is the state that ends.
     const targetId = transition.to === STATE_MARKER ? transition.from : transition.to;
     const target = label.get(targetId) ?? targetId;
-    if (transition.role === 'removed') {
-      if (!mentions(removedText(link.filePath), target) && !mentions(removedText(), target))
-        issues.push(`Transition ${shown} is marked removed, but no removed line names "${target}".`);
+    // A removed transition, or one into or out of a removed state, has no new-side line that shows it: the removed
+    // state (or the target) must be named on a removed line, and any given line may be its link.
+    const removedEnd = outline.states.find((node) => node.role === 'removed' && (node.id === transition.from || node.id === transition.to));
+    if (transition.role === 'removed' || removedEnd) {
+      const name = removedEnd?.label ?? target;
+      if (!mentions(removedText(link.filePath), name) && !mentions(removedText(), name))
+        issues.push(`Transition ${shown} is ${removedEnd ? `to or from the removed state "${name}"` : 'marked removed'}, but no removed line names "${name}".`);
       continue;
     }
     const window = windowText(context.source, link.filePath, link.startLine, TRANSITION_RADIUS);

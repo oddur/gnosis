@@ -363,7 +363,13 @@ function prepareState(source: string, tokens: DiagramTokens): string {
     if (!node.role) continue;
     lines.push(`  class ${node.id} ${node.role}`);
     const word = ROLE_WORD[node.role];
-    if (word) lines.push(`  state "${node.label.replace(/["#;]/g, '')} (${word})" as ${node.id}`);
+    if (!word) continue;
+    // A second `state "…" as Id` for an aliased state draws a titled box: its own alias line is rewritten instead.
+    const named = `state "${node.label.replace(/["#;]/g, '')} (${word})" as ${node.id}`;
+    const alias = new RegExp(String.raw`^(\s*)state\s+"[^"]*"\s+as\s+${node.id}\s*$`);
+    const at = lines.findIndex((line) => alias.test(line));
+    if (at >= 0) lines[at] = lines[at].replace(alias, `$1${named}`);
+    else lines.push(`  ${named}`);
   }
   return `${lines.join('\n')}\n${roleClassDefs(tokens)}`;
 }

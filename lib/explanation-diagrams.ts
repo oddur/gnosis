@@ -1,7 +1,7 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
 import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineFlowchart, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
 import { decisionOutlineText, lintDecision, readDecision } from './decision-diagram';
-import { lintState, outlineState, stateLinkTargets, stateOutlineText } from './state-diagram';
+import { STATE_LIMITS, lintState, outlineState, stateLinkTargets, stateOutlineText } from './state-diagram';
 import { classLinkTargets, classOutlineText, lintClass, outlineClass } from './class-diagram';
 import { explainerIdeaBeside } from './explainer';
 import type { DiagramPlan, ReviewGuide } from './types';
@@ -191,16 +191,23 @@ export function diagramFormat(intent: Pick<DiagramIntent, 'kind' | 'needs'>): 'm
   return 'mermaid';
 }
 
-function linkList(value: unknown): DiagramLink[] {
+/**
+ * The most links a diagram keeps: a state diagram needs one for each of its 10 states and 16 transitions
+ * (lib/state-diagram.ts STATE_LIMITS), more than any other kind.
+ */
+export const LINK_LIMIT = STATE_LIMITS.states + STATE_LIMITS.transitions;
+
+/** A diagram's links, without duplicates; with `known`, only links to its nodes count toward the limit. */
+function linkList(value: unknown, known?: ReadonlySet<string>): DiagramLink[] {
   if (!Array.isArray(value)) return [];
   const out: DiagramLink[] = [];
   for (const item of value) {
     if (!object(item)) continue;
     const node = text(item.node, 80);
     const evidence = evidenceList([item]).at(0);
-    if (!node || !evidence || out.some((link) => link.node === node)) continue;
+    if (!node || !evidence || (known && !known.has(node)) || out.some((link) => link.node === node)) continue;
     out.push({ node, ...evidence });
-    if (out.length >= 24) break;
+    if (out.length >= LINK_LIMIT) break;
   }
   return out;
 }
@@ -348,7 +355,6 @@ export function draftDiagram(
 ): { diagram?: ExplanationDiagram; issues: string[] } {
   if (!object(value)) return { issues: ['Return a JSON object.'] };
   const title = text(value.title, 80) || intent.title;
-  const links = linkList(value.links);
   const base = { id: intent.id, kind: intent.kind, title, question: intent.question, takeaway: intent.takeaway, status: 'ready' as const };
   if (diagramFormat(intent) === 'mermaid') {
     if (typeof value.mermaid !== 'string' || !value.mermaid.trim()) return { issues: ['"mermaid" must be the diagram source.'] };
@@ -373,7 +379,8 @@ export function draftDiagram(
               })();
     const known = new Set(checked.known);
     const issues = [...checked.issues];
-    const kept = links.filter((link) => known.has(link.node));
+    // Unknown nodes go before the limit is applied, so they never crowd out real links.
+    const kept = linkList(value.links, known);
     return { diagram: { ...base, mermaid: checked.source, ...(kept.length ? { links: kept } : {}) }, issues };
   }
   const svg = normalizeSvgIllustration(withoutHostAttributes(value.svgIllustration));

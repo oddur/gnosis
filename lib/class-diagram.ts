@@ -252,9 +252,13 @@ export interface ClassLinkContext {
 /** Definitions that declare a type, by the outlines' kinds. */
 const TYPE_KINDS = new Set(['class', 'interface', 'struct', 'enum', 'impl', 'trait', 'type', 'module']);
 /** A line that declares a type, in the languages Gnosis reads; an import (`import type { X }`, `use`) never does. */
-const DECLARES_TYPE = /\b(?:class|struct|interface|trait|enum|type|record|impl|protocol|object|union)\b/;
 const IMPORT = /^\s*(?:(?:import|use|from)\b|export\s+(?:type\s+)?\{)/;
-const declares = (text: string) => DECLARES_TYPE.test(text) && !IMPORT.test(text);
+/**
+ * A line that starts a type's declaration: modifiers, then the keyword and a name (`export class Order`, `pub struct
+ * S3Store`, `impl<T> Store for Disk`, `type Id struct`). A field named `type` or `object` (`type: string`) is not.
+ */
+const DECLARATION_START =
+  /^\s*(?:(?:export|default|public|private|protected|internal|abstract|final|sealed|static|partial|data|pub(?:\([^)]*\))?)\s+)*(?:class|struct|interface|trait|enum|type|record|impl(?:<[^>]*>)?|protocol|object|union)\s+[A-Za-z_]/;
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -274,13 +278,17 @@ export const RELATION_RADIUS = 1;
 /** How far back a field's line may be from its type's declaration when there is no outline. */
 const DECLARATION_REACH = 80;
 
+/** The type a definition declares: an impl block's type after " for " (before its generics), else its name. */
+const ownerName = (definition: { kind: string; name: string }) =>
+  definition.kind === 'impl' ? definition.name.replace(/^.* for /, '').replace(/<.*$/, '').trim() : definition.name;
+
 /**
- * The definitions that declare `name` in a file, from the outlines (`impl Display for Order` counts for Order);
- * empty without outlines or without one.
+ * The definitions that declare `name` in a file, from the outlines (`impl Display for Order` counts for Order, never
+ * for Display); empty without outlines or without one.
  */
 function declarationsOf(context: ClassLinkContext, filePath: string, name: string) {
   return (context.definitionsIn?.(filePath) ?? []).filter(
-    (definition) => TYPE_KINDS.has(definition.kind) && (normalName(definition.name) === normalName(name) || mentions(definition.name, name))
+    (definition) => TYPE_KINDS.has(definition.kind) && normalName(ownerName(definition)) === normalName(name)
   );
 }
 
@@ -296,7 +304,7 @@ function insideType(context: ClassLinkContext, filePath: string, line: number, o
   if (definitions.length) return within(definitions, line);
   for (let at = line; at >= Math.max(1, line - DECLARATION_REACH); at--) {
     const text = context.source.text(filePath, at);
-    if (text === undefined || !declares(text)) continue;
+    if (text === undefined || !DECLARATION_START.test(text)) continue;
     return declaresName(text, owner);
   }
   return false;

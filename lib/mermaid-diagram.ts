@@ -485,6 +485,13 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
       const classLine = kind === 'state' ? /^class\s+[\w,\s]+?\s+([\w-]+)$/.exec(trimmed) : null;
       if (classLine && !isRole(classLine[1])) continue;
       line = line.replace(/:::([\w-]+)/g, (match, role: string) => (isRole(role) ? match : ''));
+      // A class diagram writes generics with tildes: `Arc<dyn BlobStore>` would lose its type to the markup strip
+      // below, so it becomes `Arc~dyn BlobStore~`, innermost first.
+      if (kind === 'class')
+        for (let previous = ''; previous !== line; ) {
+          previous = line;
+          line = line.replace(/([A-Za-z_]\w*)<(?!br\s*\/?>|[-.|*])([^<>\n]+)>/g, '$1~$2~');
+        }
       // Markup other than <br/>, but never a class annotation (<<interface>>).
       lines.push(line.replace(/(?<!<)<(?!<|br\s*\/?>)\/?[a-z][^>]*>/gi, ''));
       continue;

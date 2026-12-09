@@ -99,6 +99,7 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
   Held --> Free : release() in finally [new]
   Free --> Waiting : acquire() when full [new]
   Waiting --> Held : release() wakes waiter
+  state "waiting_for_slot" as Waiting
   class Waiting added
   class Held changed`,
     links: [

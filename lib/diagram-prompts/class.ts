@@ -32,7 +32,7 @@ links: {"node": "StripeGateway", …its declaration}, {"node": "PaymentGateway->
 What it shows:
 - "classDiagram". Only the types this change touches, plus their direct neighbours as context. Type names are the code's names, exactly.
 - Each type touched carries :::added, :::changed or :::removed. A neighbour that is only there for context carries :::context. Annotate an interface, trait or abstract type with <<interface>>, <<trait>> or <<abstract>> as the first line of its body.
-- Members: only the fields and methods the change adds, removes or changes, plus the one or two that explain them. A member the PR adds ends with [new], one it removes with [removed], one it changes with [changed]. Keep parameters short: names, not full types.
+- Members: only the fields and methods the change adds, removes or changes, plus the one or two that explain them. A member the PR adds ends with [new], one it removes with [removed], one it changes with [changed]. Keep parameters short: names, not full types. Write generics with tildes, as Mermaid does: Arc~dyn BlobStore~, List~Order~.
 - Relations, one per pair of types: A <|-- B (B extends A), A <|.. B (B implements A), A *-- B (A holds B as a field), A o-- B (A has a reference to B), A --> B (A uses B), A ..> B (A depends on B). A label is optional, in at most ${CLASS_LIMITS.relationWords} words.
 - Not for the order of calls at runtime (that is a sequence diagram), and not for database tables (the schema cards show them).
 - No namespaces, notes, cssClass or click lines. No other classes.

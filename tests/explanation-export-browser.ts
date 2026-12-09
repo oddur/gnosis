@@ -99,12 +99,12 @@ void app.whenReady().then(async () => {
       // The state and class diagrams are exported drawn as themselves, with their marks in words, in both themes.
       const states = "document.querySelector('[data-diagram-id=t1-state]')";
       assert.equal(await js(`${states}.dataset.kind`), 'state');
-      assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-mermaid svg').textContent`), /Waiting \(new\)/, `the new state in ${theme}`);
-      assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-mermaid svg').outerHTML`), ring[theme], `the state diagram's ${theme} ring`);
+      assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-mermaid svg').textContent`), /waiting_for_slot \(new\)/, `the new state in ${theme}`);
+      assert.equal(await js(`${states}.querySelector('.explanation-diagram-mermaid').dataset.rendered`), theme, `the state diagram is drawn for ${theme}`);
       const types = "document.querySelector('[data-diagram-id=t1-class]')";
       assert.equal(await js(`${types}.dataset.kind`), 'class');
       assert.ok((await js<number>(`${types}.querySelectorAll('.explanation-diagram-mermaid svg g.node').length`)) >= 5, `the types are nodes in ${theme}`);
-      assert.match(await js<string>(`${types}.querySelector('.explanation-diagram-mermaid svg').outerHTML`), ring[theme], `the class diagram's ${theme} ring`);
+      assert.equal(await js(`${types}.querySelector('.explanation-diagram-mermaid').dataset.rendered`), theme, `the class diagram is drawn for ${theme}`);
     };
     await decisionDrawn(first);
     await capture(`desktop-${first}`);

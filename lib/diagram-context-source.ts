@@ -59,11 +59,18 @@ export function nameTokens(text: string): Set<string> {
 
 /**
  * Whether a text names `name`: each part of a qualified name (`OrderStatus.Paid`, `fmt::Display`) is one of its tokens.
- * A name with spaces is a phrase, not a code name, and is never found.
+ * A name with spaces ("payment failed") is a phrase: found when its words appear in order in the raw text, joined by
+ * nothing or anything but letters and digits ("payment failed", "payment_failed", "PaymentFailed"). Tokens alone cannot say
+ * that, so a phrase is never found in a token set.
  */
 export function mentions(text: string | Set<string>, name: string): boolean {
   const trimmed = name.trim().replace(/\(\)$/, '');
-  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (!trimmed) return false;
+  if (/\s/.test(trimmed)) {
+    if (typeof text !== 'string') return false;
+    const words = trimmed.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return new RegExp(String.raw`(?<![A-Za-z0-9])${words.join(String.raw`[^A-Za-z0-9]*`)}(?![A-Za-z0-9])`, 'i').test(text);
+  }
   const tokens = typeof text === 'string' ? nameTokens(text) : text;
   const parts = trimmed.split(/\.|::|#/).map(normalName).filter(Boolean);
   return parts.length > 0 && parts.every((part) => tokens.has(part));

@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lintState, outlineState, stateLinkIssues, stateWithinLimits, type DiagramNodeLink } from '../lib/state-diagram';
 import { classLinkIssues, classWithinLimits, lintClass, outlineClass } from '../lib/class-diagram';
-import { readContextSource } from '../lib/diagram-context-source';
+import { mentions, readContextSource } from '../lib/diagram-context-source';
 import {
   diagramTextAlternative,
   draftDiagram,
+  LINK_LIMIT,
   mermaidKindOf,
   normalizeDiagramIntent,
   normalizeDiagramIntents,
@@ -426,4 +427,106 @@ void test('the pipeline: a grounded state diagram is shown; one whose transition
   const typesDropped = await run(intentOf('class'), CLASS_CONTEXT, [unlinked, unlinked]);
   assert.equal(typesDropped.outcome.status, 'dropped');
   assert.match(typesDropped.outcome.reason ?? '', /has no link/);
+});
+
+// ── Review round 1 ───────────────────────────────────────────────────────────────────────────────────────────────
+
+void test('a full state diagram keeps every link: unknown nodes go before the limit', () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `S${i}`);
+  const pairs: Array<[number, number]> = [...ids.slice(1).map((_, i) => [i, i + 1] as [number, number]), [9, 0], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7]];
+  const source = ['stateDiagram-v2', ...pairs.map(([a, b]) => `  S${a} --> S${b} : step${a}() [new]`)].join('\n');
+  const real = [...ids, ...pairs.map(([a, b]) => `S${a}->S${b}`)].map((node, i) => ({ node, filePath: STATUS, startLine: i + 1 }));
+  assert.equal(real.length, LINK_LIMIT, 'ten states and sixteen transitions');
+  const junk = Array.from({ length: 6 }, (_, i) => ({ node: `Nowhere${i}`, filePath: STATUS, startLine: 1 }));
+  const drawn = draftDiagram(intentOf('state'), { title: 'All states', mermaid: source, links: [...junk, ...real] });
+  assert.equal(drawn.diagram?.links?.length, LINK_LIMIT);
+});
+
+void test('a state named by a phrase is found in the code, by its words in order', () => {
+  assert.ok(mentions("status = 'payment_failed'", 'payment failed'));
+  assert.ok(mentions('OrderStatus.PaymentFailed', 'payment failed'));
+  assert.ok(!mentions('the payment was not failed', 'payment failed'));
+  assert.ok(!mentions(new Set(['payment', 'failed']), 'payment failed'), 'a token set cannot place words in order');
+  const phrased = LIFECYCLE.replace('class Refunded', 'state "payment failed" as PaymentFailed\n  class Refunded');
+  assert.deepEqual(stateIssues(phrased, STATE_LINKS), []);
+});
+
+void test('an aliased new state is renamed in place, never declared twice', () => {
+  const prepared = prepareMermaid(`${LIFECYCLE}\n  state "payment_failed" as PaymentFailed`, 'state', DIAGRAM_TOKENS.light, false);
+  const declarations = prepared.split('\n').filter((line) => /as PaymentFailed\s*$/.test(line));
+  assert.deepEqual(declarations, ['  state "payment_failed (new)" as PaymentFailed']);
+  assert.match(prepared, /state "Refunded \(new\)" as Refunded/, 'a state without an alias gets one declaration');
+});
+
+void test('with outlines, an impl block belongs to its type: a trait never links to impl Trait for Type', () => {
+  const MOD = 'src/storage/mod.rs';
+  const S3 = 'src/storage/s3.rs';
+  const context = `<diff_hunks>
+--- ${MOD} (modified) [h1]
+@@ -1,1 +1,4 @@
+ pub use s3::S3Store;
++pub trait BlobStore {
++    fn put(&self, key: &str) -> io::Result<()>;
++}
+
+--- ${S3} (modified) [h2]
+@@ -1,3 +1,5 @@
+ pub struct S3Store {
+     bucket: String,
+ }
++impl BlobStore for S3Store {
++}
+</diff_hunks>`;
+  const diagram = `classDiagram\n  class BlobStore:::added\n  class S3Store:::changed\n  BlobStore <|.. S3Store`;
+  const definitionsIn = (file: string) =>
+    file === MOD
+      ? [{ kind: 'trait', name: 'BlobStore', start: 2, end: 4 }]
+      : file === S3
+        ? [
+            { kind: 'struct', name: 'S3Store', start: 1, end: 3 },
+            { kind: 'impl', name: 'BlobStore for S3Store', start: 4, end: 5 },
+          ]
+        : undefined;
+  const links = [...at(MOD, { BlobStore: 2 }), ...at(S3, { S3Store: 4, 'BlobStore->S3Store': 4 })];
+  const check = (map: DiagramNodeLink[]) => classLinkIssues(outlineClass(diagram), map, { source: readContextSource(context), definitionsIn }).join('\n');
+  assert.equal(check(links), '', 'S3Store may link to its impl block');
+  assert.match(check(replaceLink(links, 'BlobStore', { filePath: S3, startLine: 4 })), /BlobStore links to .*s3\.rs:4, which is not its definition/);
+});
+
+void test('without outlines, a field named type does not end the search for its type declaration', () => {
+  const FILE = 'src/upload.ts';
+  const context = `<diff_hunks>
+--- ${FILE} (modified) [h1]
+@@ -1,4 +1,6 @@
+ export class Uploader {
+   kind: string;
+   type: string;
++  store: BlobStore;
+ }
++export interface BlobStore {}
+</diff_hunks>`;
+  const diagram = `classDiagram\n  class Uploader:::changed\n  class BlobStore:::added\n  Uploader *-- BlobStore`;
+  const links = at(FILE, { Uploader: 1, BlobStore: 6, 'Uploader->BlobStore': 4 });
+  assert.equal(classLinkIssues(outlineClass(diagram), links, { source: readContextSource(context) }).join('\n'), '');
+});
+
+void test('a transition into or out of a removed state is checked against the removed lines', () => {
+  const lost = `${LIFECYCLE}\n  Shipped --> Lost : lose()\n  class Lost removed`;
+  const links = [...STATE_LINKS, ...at(STATUS, { Shipped: 5, Lost: 6, 'Shipped->Lost': 5 })];
+  assert.deepEqual(stateIssues(lost, links), [], 'Lost is on a removed line, so any given line may link it');
+  const paid = `${LIFECYCLE}\n  class Paid removed`;
+  assert.match(stateIssues(paid, STATE_LINKS).join('\n'), /to or from the removed state "Paid", but no removed line names "Paid"/);
+});
+
+void test('class diagram generics keep their types as Mermaid tildes', () => {
+  const saved = normalizeExplanationDiagram({
+    id: 'c',
+    kind: 'class',
+    title: 'Generics',
+    mermaid: `${TYPES}\n  Uploader : -store: Arc<dyn BlobStore>\n  Uploader : -index: Map<string, List<Order>>`,
+    status: 'ready',
+  });
+  assert.match(saved?.mermaid ?? '', /-store: Arc~dyn BlobStore~/);
+  assert.match(saved?.mermaid ?? '', /-index: Map~string, List~Order~~/);
+  assert.match(saved?.mermaid ?? '', /PaymentGateway <\|\.\. StripeGateway/, 'relation arrows are not generics');
 });

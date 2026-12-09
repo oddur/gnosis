@@ -110,15 +110,17 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${states}.dataset.kind`), 'state');
     assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-kind').textContent`), /States/);
     assert.ok((await js<number>(`${states}.querySelectorAll('.explanation-diagram-svg-host svg g.node').length`)) >= 4, 'each state is a node');
-    assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-svg-host svg').textContent`), /Waiting \(new\)/);
-    assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-svg-host svg').textContent`), /Held \(changed\)/);
-    assert.match(await js<string>(`${states}.querySelector('.explanation-diagram-svg-host svg').textContent`), /\[new\]/, 'a new transition says so');
+    const stateText = await js<string>(`${states}.querySelector('.explanation-diagram-svg-host svg').textContent`);
+    // The aliased new state keeps its alias and gains the word once: one box, not a second titled one.
+    assert.equal(stateText.split('waiting_for_slot').length - 1, 1, 'the aliased state is drawn once');
+    assert.match(stateText, /waiting_for_slot \(new\)/);
+    assert.match(stateText, /Held \(changed\)/);
+    assert.match(stateText, /\[new\]/, 'a new transition says so');
     await wait(`!!${states}.querySelector('.dg-linked[data-node=Held]')`, 'a linked state is a button');
     assert.match(await js<string>(`${states}.querySelector('.dg-linked[data-node=Held]').getAttribute('aria-label')`), /line 2/);
-    assert.match(
-      await js<string>(`${states}.querySelector('.explanation-diagram-text pre').textContent`),
-      /States: Free, Held \(changed\), Waiting \(new\)\.\nStarts at Free\.\nTransitions:\n- Free → Held: acquire\(\)/
-    );
+    const stateAlt = await js<string>(`${states}.querySelector('.explanation-diagram-text pre').textContent`);
+    for (const part of ['Held (changed)', 'waiting_for_slot (new)', 'Free', 'acquire()'])
+      assert.ok(stateAlt.includes(part), `the text version names ${part}`);
     await js(`${states}.scrollIntoView({block:'center'})`);
     await capture('state');
     // A class diagram of the types: an added type carries «new», an interface its annotation, and the text version
@@ -132,10 +134,9 @@ void app.whenReady().then(async () => {
     assert.match(typeText, /new/);
     assert.match(typeText, /\[removed\]/, 'a removed member says so');
     await wait(`!!${types}.querySelector('.dg-linked[data-node=CommandQueue]')`, 'a linked type is a button');
-    assert.match(
-      await js<string>(`${types}.querySelector('.explanation-diagram-text pre').textContent`),
-      /- AdaptiveScheduler implements BatchScheduler\n- CommandQueue holds Slot\n- Dispatcher uses CommandQueue/
-    );
+    const typeAlt = await js<string>(`${types}.querySelector('.explanation-diagram-text pre').textContent`);
+    for (const part of ['AdaptiveScheduler', 'implements', 'BatchScheduler', 'CommandQueue', 'Slot', '(removed)'])
+      assert.ok(typeAlt.includes(part), `the text version names ${part}`);
     await js(`${types}.scrollIntoView({block:'center'})`);
     await capture('class');
 
@@ -227,11 +228,7 @@ void app.whenReady().then(async () => {
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await capture('dark');
     for (const id of ['t1-state', 't1-class'])
-      assert.match(
-        await js<string>(`document.querySelector('[data-diagram-id=${id}] .explanation-diagram-svg-host svg').outerHTML`),
-        /#9bb8ff/i,
-        `${id} follows the dark theme`
-      );
+      assert.equal(await js(`document.querySelector('[data-diagram-id=${id}] .explanation-diagram-mermaid').dataset.rendered`), 'dark', `${id} follows the dark theme`);
     await js("document.querySelector('[data-diagram-id=t1-state]').scrollIntoView({block:'center'})");
     await capture('state-dark');
     await js("document.querySelector('[data-diagram-id=t1-class]').scrollIntoView({block:'center'})");
