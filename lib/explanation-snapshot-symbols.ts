@@ -3,12 +3,13 @@ import { diffGaps, revealedParts, shownLines, type GapPart } from './diff-gaps';
 import { hunkScopes, provisionalScopes, type HunkScope } from './hunk-scopes';
 import { resolvableIn } from './diff-symbol-jump';
 import { explanationDiffPlace, explanationSection } from './symbol-link-sections';
-import type { SymbolLinkTarget, SymbolResolver } from './symbol-links';
+import { symbolKindTitle, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import type { ReviewGuide, Slide } from './types';
 import { sourceForPath } from './workbench';
 import { CRUMB_KEYWORD_MAX, CRUMB_TEXT_MAX, SYMBOL_COLUMN_MAX, isSnapshotTarget, snapshotLineHref, type SnapshotScope, type SnapshotSymbol } from './explanation-snapshot';
 import { showHiddenCharacters } from './visible-characters';
+import { knownDefinitionKind } from './tree-symbols';
 export { GITHUB_BLOB, SNAPSHOT_LINE, snapshotLineHref } from './explanation-snapshot';
 
 /**
@@ -116,7 +117,10 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
                 : text.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (span, code: string) => {
                     const target = resolver.resolve(code);
                     const to = target && link(target);
-                    return to ? `[${span}](${to})` : span;
+                    // The symbol's kind rides in the link's title, for its glyph (components/SymbolLink.tsx
+                    // `symbolLinkKind`): a reader without it reads a plain link, as before.
+                    const kind = knownDefinitionKind(target?.kind);
+                    return to ? `[${span}](${to}${kind ? ` "${symbolKindTitle(kind)}"` : ''})` : span;
                   })
             )
             .join('');

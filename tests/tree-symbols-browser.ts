@@ -607,7 +607,7 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await install();
     const linkHelpers =
-      "window.symbolLinks=root=>window.deepAll(root+' code').map(c=>({text:c.textContent,link:c.parentElement?.matches('.symbol-link')?c.parentElement.getAttribute('aria-label'):null,id:c.parentElement?.getAttribute('data-symbol-link')??null}));" +
+      "window.symbolLinks=root=>window.deepAll(root+' code').map(c=>({text:c.textContent,link:c.parentElement?.matches('.symbol-link')?c.parentElement.getAttribute('aria-label'):null,id:c.parentElement?.getAttribute('data-symbol-link')??null,kind:c.querySelector(':scope > .symbol-kind-icon')?.dataset.symbolKind??null,height:Math.round(c.getBoundingClientRect().height*10)/10}));" +
         "window.clickSymbol=(root,text)=>{const b=window.deepAll(root+' .symbol-link').find(b=>b.textContent===text);if(!b)throw Error('No link '+text);b.click()};" +
         "window.deepActiveLine=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.closest?.('[data-line]')?.textContent??''};void 0";
     await js(linkHelpers);
@@ -627,11 +627,24 @@ void app.whenReady().then(async () => {
     // The review thread on store.ts: five names link, the ambiguous `start` does not.
     const comment = '.pr-changes .github-comment-body';
     await waitLinks(comment, 5);
-    const commentCodes = await js<{ text: string; link: string | null; id: string | null }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
+    const commentCodes = await js<{ text: string; link: string | null; id: string | null; kind: string | null; height: number }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
     console.log('Comment symbol links:', JSON.stringify(commentCodes));
     assert.equal(commentCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code');
-    assert.equal(commentCodes.find((c) => c.text === 'flush()')?.link, `Go to flush in ${TREE_SYMBOLS_FILE}`, 'Call parentheses are dropped; the link names its file');
-    assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.link, `Go to start in ${TREE_SYMBOLS_NEXT_FILE}`, 'A qualified name links');
+    assert.equal(commentCodes.find((c) => c.text === 'flush()')?.link, `Go to function flush in ${TREE_SYMBOLS_FILE}`, 'Call parentheses are dropped; the link names its kind and file');
+    assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.link, `Go to function start in ${TREE_SYMBOLS_NEXT_FILE}`, 'A qualified name links');
+    // Each link's code starts with its kind's glyph, the tree's (components/SymbolLink.tsx); the ambiguous name has none.
+    assert.equal(commentCodes.find((c) => c.text === 'flush()')?.kind, 'method', 'A method shows its glyph');
+    assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.kind, 'function', 'A function shows its glyph');
+    assert.equal(commentCodes.find((c) => c.text === 'start')?.kind, null, 'Plain code has no glyph');
+    // The glyph sizes like the code's text: a linked chip is as tall as a plain one, and the glyph is muted and not
+    // selectable, so a copy of the chip is the name alone.
+    assert.equal(new Set(commentCodes.map((c) => c.height)).size, 1, `Chips keep one height: ${JSON.stringify(commentCodes.map((c) => c.height))}`);
+    assert.deepEqual(
+      await js(
+        `(()=>{const i=window.deepAll(${JSON.stringify(`${comment} .symbol-kind-icon`)})[0];const c=getComputedStyle(i);const probe=document.createElement('span');probe.style.color='var(--muted-foreground)';i.parentElement.append(probe);const muted=getComputedStyle(probe).color;probe.remove();return {select:c.userSelect,hidden:i.getAttribute('aria-hidden'),text:i.textContent,muted:c.backgroundColor===muted,width:Math.round(i.getBoundingClientRect().width)>0}})()`
+      ),
+      { select: 'none', hidden: 'true', text: '', muted: true, width: true }
+    );
     // A comment's link goes to the symbol in Changes, as its tree row does.
     await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
     await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`).catch(async (error: unknown) => {
@@ -648,8 +661,10 @@ void app.whenReady().then(async () => {
     await clickButton('Explanation');
     const prose = '.slide-prose';
     await waitLinks(prose, 5);
-    const proseCodes = await js<{ text: string; link: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
+    const proseCodes = await js<{ text: string; link: string | null; kind: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
     assert.equal(proseCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code in the explanation too');
+    assert.equal(proseCodes.find((c) => c.text === 'start')?.kind, null, 'and shows no glyph');
+    assert.equal(proseCodes.find((c) => c.text === 'added')?.kind, 'function', "The explanation's links show their glyph too");
     // Another app tab hides this PR view in its <Activity>, and its effects clean up; back on it, the links come back,
     // though Changes is still hidden in its own tab and publishes nothing.
     const tabs = await js<number>('document.querySelectorAll(".workspace-tab").length');

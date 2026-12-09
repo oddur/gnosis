@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
+import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
@@ -513,6 +514,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     [layout]
   );
   return (
+    // Its symbol links carry their kind in their titles (lib/explanation-snapshot-symbols.ts): their code shows its glyph.
+    <SymbolKindTitles.Provider value>
     <DiagramSourceContext.Provider value={sources}>
       <SymbolJumpContext.Provider value={jump}>
       <FileIconContext.Provider value={icons}>
@@ -664,6 +667,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       </FileIconContext.Provider>
       </SymbolJumpContext.Provider>
     </DiagramSourceContext.Provider>
+    </SymbolKindTitles.Provider>
   );
 }
 
