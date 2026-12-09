@@ -36,6 +36,8 @@ import { explanationMarkdown } from '../lib/finding-chips';
 import { readSavedFindings } from '../lib/research-findings';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
+import { DependencyGraphCard } from './DependencyGraphCard';
+import { reviewGraphRequest, useDependencyGraph } from '../lib/dependency-graph-cache';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
@@ -289,9 +291,17 @@ export function ExplanationReader({
     () => [{ placeId: 'overview', diagrams: overviewDiagrams, plan: review.overviewDiagramPlan }],
     [overviewDiagrams, review.overviewDiagramPlan]
   );
-  const overviewStack = (overviewDiagrams.length > 0 || !!review.overviewDiagramPlan) && (
+  // The PR's dependency graph, built from the code (lib/dependency-graph.ts): in the overview when imports changed in
+  // 3 or more files or a definition moved between files. A single section shows it in its own stack (SlideView).
+  const graphRequest = useMemo(() => reviewGraphRequest(review), [review.prUrl, review.baseSha, review.headSha, review.changedFiles, review.snapshot]);
+  const graphState = useDependencyGraph(single ? undefined : graphRequest);
+  const dependencyCard = graphState?.status === 'ready' && graphState.graph.overview && (
+    <DependencyGraphCard graph={graphState.graph} onOpenInChanges={openOverviewLink} />
+  );
+  const overviewStack = (overviewDiagrams.length > 0 || !!review.overviewDiagramPlan || !!dependencyCard) && (
     <div className="explanation-overview-diagrams">
       <DiagramStack
+        dependencies={dependencyCard || undefined}
         places={overviewPlaces}
         reviewId={review.draft ? undefined : review.reviewId}
         variant="overview"

@@ -83,6 +83,8 @@ export interface SnapshotDiagram {
   illustration?: SvgIllustration;
   /** Node → code in this page. Absent with `code: 'none'`. */
   links?: DiagramLink[];
+  /** Built from the code, not drawn by a model: the dependency graph (lib/dependency-graph.ts). */
+  computed?: true;
 }
 
 /** A walkthrough or map drawn with D2 in an older explanation, pre-rendered. */
@@ -427,6 +429,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     ...(mermaid ? { mermaid: mermaid.source } : {}),
     ...(value.illustration !== undefined ? { svgIllustration: value.illustration } : {}),
     ...(code === 'diffs' && value.links !== undefined ? { links: value.links } : {}),
+    ...(value.computed === true ? { computed: true } : {}),
   });
   if (!checked) return fail('diagram is malformed');
   if (mermaid && !checked.mermaid) fail('diagram drawing is malformed');
@@ -441,6 +444,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     mermaid: checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
     illustration: checked.svgIllustration && (code === 'none' ? withoutEvidence(checked.svgIllustration) : checked.svgIllustration),
     links: code === 'diffs' && checked.links?.length ? checked.links : undefined,
+    computed: checked.computed,
   });
 }
 

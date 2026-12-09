@@ -7238,6 +7238,20 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 @media (prefers-reduced-motion: reduce) {
   .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
 }
+/* The dependency graph (components/DependencyGraphCard.tsx): the diagram card with a Modules | Calls switch, a legend
+   whose marks are line styles and labels, never colour alone, and what the graph left out. */
+.dependency-graph-bar { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px 0; }
+.dependency-graph-switch button { height:24px;padding:0 8px; }
+.dependency-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;padding:0;list-style:none;color:var(--muted-foreground);font-size:var(--type-caption); }
+.dependency-legend li { display:inline-flex;align-items:center;gap:6px; }
+.dependency-legend svg { flex:none;stroke:var(--muted-foreground); }
+.dependency-legend-chip { padding:0 5px;border:1px solid var(--ring);border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:var(--accent-foreground);background:var(--accent); }
+.dependency-legend-chip[data-kind='changed'] { color:var(--foreground);background:transparent; }
+.dependency-graph-notes { margin:8px 0 0;padding:0 16px 0 32px;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+.dependency-graph-status { display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;color:var(--muted-foreground);font-size:var(--type-control); }
+.dependency-graph-status p { margin:0; }
+.dependency-graph-dialog-body { flex:1;min-height:0;overflow:auto;padding:0 16px 16px; }
+
 @media (forced-colors: active) {
   .explanation-diagram-mermaid :is(.flowchart-link, path[data-id]).dg-hot { stroke:Highlight !important; }
 }
