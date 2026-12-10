@@ -36,6 +36,7 @@ import { markHere } from '../lib/diff-here';
 import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
+import { dependencyMermaid, exportFoldable, type DependencyDiagramData } from '../lib/dependency-graph-display';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
@@ -54,6 +55,7 @@ import {
   type ExplanationSnapshot,
   type SnapshotCrumb,
   type SnapshotDiagram,
+  type SnapshotDependency,
   type SnapshotExcerpt,
   type SnapshotFile,
   type SnapshotGap,
@@ -202,6 +204,21 @@ function snapshotSources(snapshot: ExplanationSnapshot): DiagramSources {
       mermaid.set(`light\u0000${turned}`, svg.topToBottom.light);
       mermaid.set(`dark\u0000${turned}`, svg.topToBottom.dark);
     }
+    // A dependency graph draws its picture again from its view (components/DependencyChange.tsx): the same drawing
+    // under that source, and each combination of folds the export drew under its own.
+    if (diagram.dependency) {
+      const drawings = [{ open: [] as string[], svg }, ...(diagram.dependency.variants ?? [])];
+      for (const drawing of drawings) {
+        const drawn = dependencyMermaid(diagram.dependency, new Set(drawing.open)).source;
+        mermaid.set(`light\u0000${drawn}`, drawing.svg.light);
+        mermaid.set(`dark\u0000${drawn}`, drawing.svg.dark);
+        const across = drawing.svg.topToBottom && topToBottomSource(drawn);
+        if (drawing.svg.topToBottom && across) {
+          mermaid.set(`light\u0000${across}`, drawing.svg.topToBottom.light);
+          mermaid.set(`dark\u0000${across}`, drawing.svg.topToBottom.dark);
+        }
+      }
+    }
   }
   for (const section of snapshot.sections)
     if (section.d2) {
@@ -235,7 +252,13 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
     ...(diagram.illustration ? { svgIllustration: diagram.illustration } : {}),
     ...(diagram.links ? { links: diagram.links } : {}),
     ...(diagram.computed ? { computed: true as const } : {}),
+    ...(diagram.dependency ? { dependency: exportedDependency(diagram.dependency) } : {}),
   }));
+
+/** A dependency graph view as the card reads it: its folds open only when the export drew every combination. */
+function exportedDependency({ variants, ...view }: SnapshotDependency): DependencyDiagramData {
+  return exportFoldable(view, variants) ? view : { ...view, foldable: false };
+}
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
 /** An outline row's note, as the tab's says it without viewed files: its files, where its code is, or no code. */
@@ -555,6 +578,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     () => asDiagrams((snapshot.overview?.diagrams ?? []).filter((diagram) => diagram.kind === 'architecture')),
     [snapshot.overview]
   );
+  // One copy of the overview's diagrams: a dependency graph's view (exportedDependency) keeps its identity across renders.
+  const overviewPlaces = useMemo(() => [{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview?.diagrams ?? []) }], [snapshot.overview]);
   const termSource = useMemo<TermSource>(() => {
     const byId = new Map(sections.map((section, index) => [section.id, { index: index + 1, title: section.title }]));
     return { terms: snapshot.terms ?? {}, section: (id) => byId.get(id), openSection: (index) => go(index) };
@@ -690,14 +715,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   {snapshot.overview.diagrams.length > 0 && (
                     <div className="explanation-overview-diagrams">
                       {desktop ? (
-                        <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
+                        <DiagramStack places={overviewPlaces} variant="overview" />
                       ) : (
                         <details className="snapshot-fold">
                           <summary>
                             Show {snapshot.overview.diagrams.length} {snapshot.overview.diagrams.length === 1 ? 'diagram' : 'diagrams'}
                           </summary>
                           <div className="snapshot-aside">
-                            <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
+                            <DiagramStack places={overviewPlaces} variant="overview" />
                           </div>
                         </details>
                       )}

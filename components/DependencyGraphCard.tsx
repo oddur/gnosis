@@ -8,8 +8,8 @@ import type { DiagramLink } from '../lib/explanation-diagrams';
 
 /**
  * The PR's dependency and call-graph diff (lib/dependency-graph.ts), built from the code: the module graph, and the
- * call graph a switch away, through the Explanation's own diagram card (components/ExplanationDiagrams.tsx), with a
- * legend and what the graph left out. The Explanation's overview shows it when imports changed in 3 or more files or a
+ * call graph a switch away, through the Explanation's own diagram card (components/ExplanationDiagrams.tsx), which adds
+ * the legend, the summary line, the folds and the list (components/DependencyChange.tsx), and what the graph left out. The Explanation's overview shows it when imports changed in 3 or more files or a
  * definition moved between files; Changes shows it for any PR in its Dependencies view.
  */
 export function DependencyGraphCard({
@@ -34,8 +34,8 @@ export function DependencyGraphCard({
   return (
     <div className="dependency-graph">
       <DiagramCard diagram={diagram} canShowCode={canShowCode} onShowCode={onShowCode} onOpenInChanges={onOpenInChanges}>
-        <div className="dependency-graph-bar">
-          {diagrams.length > 1 && (
+        {diagrams.length > 1 && (
+          <div className="dependency-graph-bar">
             <div className="markdown-view-switch dependency-graph-switch" role="group" aria-label="Graph">
               {diagrams.map((d) => {
                 const id = d.id === 'dependencies-calls' ? 'calls' : 'modules';
@@ -46,9 +46,8 @@ export function DependencyGraphCard({
                 );
               })}
             </div>
-          )}
-          <DependencyLegend />
-        </div>
+          </div>
+        )}
         {(graph.notes.length > 0 || (diagram.id === 'dependencies-calls' && dropped > 0)) && (
           <ul className="dependency-graph-notes">
             {graph.notes.map((note) => (
@@ -90,39 +89,6 @@ export function useInsertWithoutShift(
     if (!element || element.scrollTop <= 1) setState({ key: resetKey, allowed: true });
   }, [ready, current.allowed, resetKey]);
   return ready && current.allowed;
-}
-
-/** What the marks mean: each one is a line style or a label, never a colour alone. */
-function DependencyLegend() {
-  return (
-    <ul className="dependency-legend" aria-label="Legend">
-      <li>
-        <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8">
-          <line x1="1" y1="4" x2="27" y2="4" strokeWidth="3" />
-        </svg>
-        New
-      </li>
-      <li>
-        <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8">
-          <line x1="1" y1="4" x2="27" y2="4" strokeWidth="1.5" strokeDasharray="3 3" />
-        </svg>
-        Removed
-      </li>
-      <li>
-        <svg aria-hidden="true" width="28" height="8" viewBox="0 0 28 8">
-          <line x1="1" y1="4" x2="27" y2="4" strokeWidth="1.5" />
-        </svg>
-        Unchanged
-      </li>
-      <li>
-        <span className="dependency-legend-chip">new</span>
-        <span className="dependency-legend-chip" data-kind="changed">
-          changed
-        </span>
-        Added or changed, with “moved from” under a moved one
-      </li>
-    </ul>
-  );
 }
 
 /**

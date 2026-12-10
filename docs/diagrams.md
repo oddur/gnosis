@@ -83,7 +83,7 @@ The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
 | --- | --- |
 | changed | accent outline, thicker border |
 | added | accent tint and a "new" marker |
-| removed | muted, dashed, struck label |
+| removed | muted, dashed, struck label and a "removed" marker |
 | context | normal ink, thin neutral border, no fill |
 | external | dashed, no fill |
 
@@ -91,6 +91,7 @@ The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
 - Labels use the sans font; identifiers use the code font.
 - Mermaid renders again when the theme switches.
 - Status colours are never used, and colour is never the only signal.
+- The dependency graph, built from the code (`lib/dependency-graph-display.ts`), names every node's change in a chip (Added, Removed, Changed, Moved, Old place) and reserves that row on unchanged nodes, so the marks never move the layout. A summary line, a list view and folds for 10 or more siblings added or removed together sit around it (`components/DependencyChange.tsx`).
 
 Chat reads each diagram's text version. Exports include the saved Mermaid source or SVG.
 

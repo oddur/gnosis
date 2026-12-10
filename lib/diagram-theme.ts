@@ -9,7 +9,7 @@ import { outlineClass } from './class-diagram';
  *
  * - changed: accent outline, thicker border, a "changed" marker.
  * - added: accent tint, a "new" marker.
- * - removed: muted, dashed, struck label.
+ * - removed: muted, dashed, struck label, a "removed" marker.
  * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
  * - external: dashed outline, no fill.
  * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
@@ -189,7 +189,15 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.dg-ident{font-family:${tokens.fontMono};font-size:.92em;font-weight:500;letter-spacing:0;background:none;padding:0;}`,
     `.dg-changed{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.foreground};background:transparent;}`,
     `.dg-new{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.accentForeground};}`,
+    `.dg-removed{display:inline-block;margin-top:3px;padding:0 5px;border:1px dashed ${tokens.mutedForeground};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.mutedForeground};text-decoration:none;}`,
     `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
+    // The dependency graph's change words: a chip in the role's own colour, never struck with a removed name.
+    `.dg-status{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;font-family:${tokens.fontSans};text-decoration:none;}`,
+    `.dg-status-added{color:${tokens.accentForeground};}`,
+    `.dg-status-changed{color:${tokens.foreground};}`,
+    `.dg-status-removed,.dg-status-old{color:${tokens.mutedForeground};border-color:${tokens.mutedForeground};border-style:dashed;}`,
+    `.dg-status-none{visibility:hidden;}`,
+    `.dg-fold-label{display:inline-block;text-decoration:none;}`,
     `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
     `.node.changed .nodeLabel{font-weight:600;}`,
     `.edgeLabel,.edgeLabel p{color:${tokens.mutedForeground};font-size:12px;}`,
@@ -310,8 +318,8 @@ const escapeLabel = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '#quot;');
 
 /**
- * The saved source as the renderer draws it: our classDefs added, identifiers in the code font, a "new" marker on
- * added nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
+ * The saved source as the renderer draws it: our classDefs added, identifiers in the code font, a "new", "changed" or
+ * "removed" marker on marked nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
  */
 export function prepareMermaid(source: string, kind: MermaidKind, tokens: DiagramTokens, dark: boolean): string {
   if (kind === 'state') return prepareState(source, tokens);
@@ -324,11 +332,14 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
       .join('\n');
   }
   const outline = outlineFlowchart(source);
+  // The dependency graph (lib/dependency-graph-display.ts) names every node's change in words, and reserves that row
+  // on an unchanged node too, so the marks never change a node's size or the layout.
+  const graph = isDependencyGraph(source);
   let prepared = source;
   for (const node of outline.nodes) {
     const lines = node.label.split('\n');
     const identifier = looksLikeIdentifier(lines[0]);
-    if (!identifier && node.role !== 'added' && node.role !== 'changed') continue;
+    if (!graph && !identifier && node.role !== 'added' && node.role !== 'changed' && node.role !== 'removed') continue;
     const [open, close] = node.shape ?? ['[', ']'];
     const parts = lines.map((line, index) =>
       index === 0 && identifier
@@ -337,8 +348,12 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
           ? escapeLabel(line)
           : `<span class='dg-role'>${escapeLabel(line)}</span>`
     );
-    if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
-    if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
+    // A fold's label is a count, not a name: it is never struck (an inline block takes no decoration from its node).
+    if (graph && /^f[0-9a-z]+$/.test(node.id)) parts.forEach((part, index) => (parts[index] = `<span class='dg-fold-label'>${part}</span>`));
+    if (graph) parts.push(graphStatus(node.id, node.role));
+    else if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
+    else if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
+    else if (node.role === 'removed') parts.push(`<span class='dg-removed'>removed</span>`);
     const label = `"${parts.join('<br/>')}"`;
     prepared = node.shape
       ? replaceNodeLabel(prepared, node.id, open, close, label)
@@ -346,6 +361,22 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
         prepared.replace(new RegExp(`(^|[^\\w])${node.id}(?![\\w\\[({>])`, 'm'), `$1${node.id}${open}${label}${close}`);
   }
   return `${prepared}\n${roleClassDefs(tokens)}`;
+}
+
+/** A dependency graph's source (lib/dependency-graph-display.ts `DEPENDENCY_GRAPH_MARK`). */
+const isDependencyGraph = (source: string) => /^\s*%% dependency-graph\s*$/m.test(source);
+
+/**
+ * A dependency graph node's change, in words: "Added", "Removed", "Changed", "Moved" on a moved node (its `m` id), and
+ * "Old place" where it was (its `g` id). An unchanged node gets the same row, hidden, so every node keeps the same height.
+ */
+function graphStatus(id: string, role: DiagramRole | undefined): string {
+  if (/^g[0-9a-z]+$/.test(id)) return `<span class='dg-status dg-status-old'>Old place</span>`;
+  if (/^m[0-9a-z]+$/.test(id)) return `<span class='dg-status dg-status-changed'>Moved</span>`;
+  if (role === 'added') return `<span class='dg-status dg-status-added'>Added</span>`;
+  if (role === 'removed') return `<span class='dg-status dg-status-removed'>Removed</span>`;
+  if (role === 'changed') return `<span class='dg-status dg-status-changed'>Changed</span>`;
+  return `<span class='dg-status dg-status-none'>Old place</span>`;
 }
 
 /** The words a marked state or type shows, so colour is never the only signal (the flowchart's "new" chip). */

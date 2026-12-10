@@ -1199,7 +1199,7 @@ const mocks = {
     schemaScenario ? Promise.resolve(schemaReportFor(request)) : Promise.reject(new Error('This fixture reads no schema.')),
   // Only `?dependency-graph` builds a graph; elsewhere a read fails as a read, never a throw.
   dependencyGraph: () =>
-    dependencyScenario ? Promise.resolve(dependencyGraphFixture()) : Promise.reject(new Error('This fixture builds no dependency graph.')),
+    dependencyScenario ? Promise.resolve(dependencyGraphFixture('', { legacy: true })) : Promise.reject(new Error('This fixture builds no dependency graph.')),
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];

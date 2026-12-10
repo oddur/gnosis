@@ -10,7 +10,6 @@ import {
   dependencyDiagrams,
   dependencyGraphKey,
   dirname,
-  graphMermaid,
   newCycles,
   readDependencyGraphRequest,
   type DependencyGraph,
@@ -25,6 +24,7 @@ import { SNAPSHOT_LIMITS, validateExplanationSnapshot } from '../lib/explanation
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { dependencyGraphFixture } from './fixtures/dependency-graph';
 import { reviewGraphRequest, snapshotGraphRequest } from '../lib/dependency-graph-cache';
+import { dependencyMermaid } from '../lib/dependency-graph-display';
 import { MAX_FILE_CALLS } from '../lib/dependency-graph-facts';
 import type { PrChanges } from '../lib/pr-changes';
 import type { ReviewGuide } from '../lib/types';
@@ -378,9 +378,9 @@ void test('the Mermaid source marks new and removed edges without colour, and li
     { 'src/a.ts': `import { b } from './b';\nexport function main() {\n  b();\n}\n`, 'src/b.ts': 'export function b() {}\n', 'src/c.ts': 'export function c() {}\n' },
     { 'src/a.ts': `import { c } from './c';\nexport function main() {\n  c();\n}\n`, 'src/b.ts': 'export function b() {}\n', 'src/c.ts': 'export function c() {}\n' }
   );
-  const { source, links } = graphMermaid(graph.modules);
+  const { source, links } = dependencyMermaid({ view: 'modules', nodes: graph.modules.nodes, edges: graph.modules.edges });
   assert.match(source, /^flowchart LR/);
-  assert.match(source, /==>\|new\|/);
+  assert.match(source, /==>\|added\|/);
   assert.match(source, /-\.->\|removed\|/);
   assert.match(source, /:::changed/);
   assert.match(source, /:::context/);

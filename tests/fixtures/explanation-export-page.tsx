@@ -38,7 +38,7 @@ const build = (code: SnapshotCode) =>
       definitions: (file) =>
         Promise.resolve(parity ? exportParityDefinitions(file.path) : file.path.endsWith('src/command-queue.ts') ? { after: QUEUE_DEFINITIONS } : undefined),
       schema: () => (parity ? Promise.resolve(exportSchemaReport()) : Promise.reject(new Error('No schema service in this page.'))),
-      dependencies: () => Promise.resolve(params.get('fixture') === 'dependencies' ? dependencyDiagrams(dependencyGraphFixture()) : []),
+      dependencies: () => Promise.resolve(params.get('fixture') === 'dependencies' ? dependencyDiagrams(dependencyGraphFixture('', { legacy: true })) : []),
     }
   );
 const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };

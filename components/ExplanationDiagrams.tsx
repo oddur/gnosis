@@ -24,6 +24,8 @@ import {
   type ExplanationDiagram,
 } from '../lib/explanation-diagrams';
 import { registerSettled } from '../lib/test-settled';
+import { DependencyChangeBar, DependencyChangeFooter, DependencyList, foldNodeLabel, useDependencyView } from './DependencyChange';
+import type { FoldGroup } from '../lib/dependency-graph-display';
 import { DiagramSourceContext } from '../lib/diagram-sources';
 import type { DiagramPlan } from '../lib/types';
 
@@ -32,6 +34,9 @@ import type { DiagramPlan } from '../lib/types';
  * overview. Each diagram has its title and takeaway, a text version, an expanded view, and click-to-code on linked
  * nodes. While a diagram is drawn, a placeholder holds its height; a dropped one leaves no slot.
  */
+
+/** How long a fold's counterpart may take to be drawn before its focus is dropped. */
+const FOLD_FOCUS_MS = 5000;
 
 /** The smallest scale a diagram is shown at inline; labels stay at least 85% of their 14px. */
 const READABLE_SCALE = 0.85;
@@ -306,10 +311,43 @@ export function DiagramCard({
 }) {
   const textId = useId();
   const [expanded, setExpanded] = useState(false);
-  const text = useMemo(() => diagramTextAlternative(diagram), [diagram]);
-  // A linked node opens its code: here when the section shows it, else in Changes.
+  // A dependency graph (lib/dependency-graph-display.ts) draws the picture for its open folds, and can show a list.
+  const dependency = useDependencyView(diagram);
+  const drawn = dependency?.diagram ?? diagram;
+  const text = useMemo(() => dependency?.text ?? diagramTextAlternative(drawn), [drawn, dependency?.text]);
+  // After a fold opens or closes, its counterpart takes focus once it is drawn (components/DependencyChange.tsx).
+  const figure = useRef<HTMLElement>(null);
+  const pendingFocus = dependency?.focus;
+  const focused = dependency?.focused;
+  useEffect(() => {
+    const root = figure.current;
+    if (!pendingFocus || !root) return;
+    const attempt = () => {
+      const target = [...root.querySelectorAll<HTMLElement | SVGElement>('[data-fold-focus]')].find((element) => element.dataset.foldFocus === pendingFocus);
+      if (!target) return false;
+      target.focus();
+      focused?.();
+      return true;
+    };
+    if (attempt()) return;
+    const observer = new MutationObserver(() => {
+      if (attempt()) stop();
+    });
+    // A target that never comes (the drawing failed) gives up soon, rather than taking focus much later.
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      focused?.();
+    }, FOLD_FOCUS_MS);
+    const stop = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-fold-focus'] });
+    return stop;
+  }, [pendingFocus, focused]);
+  // A linked node opens its code: here when the section shows it, else in Changes. A closed fold opens in place.
   const activate = useMemo(() => {
-    const links = new Map((diagram.links ?? []).map((link) => [link.node, link]));
+    const links = new Map((drawn.links ?? []).map((link) => [link.node, link]));
     const act = (node: string) => {
       const link = links.get(node);
       if (!link) return;
@@ -319,14 +357,15 @@ export function DiagramCard({
     const reachable = new Set(
       [...links.values()].filter((link) => canShowCode?.(link) || !!onOpenInChanges).map((link) => link.node)
     );
-    return { act, reachable, links };
-  }, [diagram.links, canShowCode, onShowCode, onOpenInChanges]);
+    const folds = dependency?.foldable ? dependency.foldNodes : undefined;
+    return { act, reachable, links, ...(folds?.size ? { folds, toggle: dependency?.toggle } : {}) };
+  }, [drawn.links, canShowCode, onShowCode, onOpenInChanges, dependency?.foldNodes, dependency?.foldable, dependency?.toggle]);
   return (
-    <figure className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
+    <figure ref={figure} className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
       <header className="explanation-diagram-head">
         <h3 className="explanation-diagram-title">{diagram.title}</h3>
         <span className="explanation-diagram-kind">{diagram.computed ? 'Built from the code' : KIND_LABEL[diagram.kind]}</span>
-        {diagram.mermaid && !diagram.legacy && (
+        {diagram.mermaid && !diagram.legacy && !dependency?.asList && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -342,13 +381,16 @@ export function DiagramCard({
       </header>
       {diagram.takeaway && <p className="explanation-diagram-takeaway">{diagram.takeaway}</p>}
       {children}
-      {diagram.mermaid && diagram.legacy ? (
+      {dependency && <DependencyChangeBar view={dependency} />}
+      {dependency?.asList ? (
+        <DependencyList view={dependency} />
+      ) : diagram.mermaid && diagram.legacy ? (
         // A saved Mermaid diagram keeps its renderer (DESIGN.md): the author's chart, with pan, zoom and its source.
         <div className="explanation-diagram-art explanation-diagram-legacy">
           <MermaidDiagram chart={diagram.mermaid} title={diagram.title} />
         </div>
       ) : diagram.mermaid ? (
-        <MermaidArt diagram={diagram} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
+        <MermaidArt diagram={drawn} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
       ) : diagram.svgIllustration ? (
         <div className="explanation-diagram-art explanation-diagram-svg">
           <SvgIllustration
@@ -358,6 +400,7 @@ export function DiagramCard({
           />
         </div>
       ) : null}
+      {dependency && <DependencyChangeFooter view={dependency} />}
       <details className="explanation-diagram-text">
         <summary>Text version</summary>
         <pre id={textId}>{text}</pre>
@@ -470,7 +513,20 @@ function useColumnBucket(ref: RefObject<HTMLElement | null>, enabled: boolean) {
   return bucket;
 }
 
-type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
+type Activation = {
+  act: (node: string) => void;
+  reachable: Set<string>;
+  links: Map<string, DiagramLink>;
+  /** A dependency graph's closed folds, by node: each opens in place. */
+  folds?: Map<string, FoldGroup>;
+  toggle?: (fold: string) => void;
+};
+
+/** A node as Mermaid drew it: the button wiring removed, so a drawing still shown never keeps a stale action. */
+function unwire(element: SVGElement) {
+  element.classList.remove('dg-linked', 'dg-fold');
+  for (const name of ['tabindex', 'role', 'aria-expanded', 'aria-label', 'data-fold-focus']) element.removeAttribute(name);
+}
 
 /** A node id from Mermaid's markup (lib/mermaid-diagram.ts mermaidNodeId). */
 const nodeIdOf = (element: Element, kind: MermaidKind) => mermaidNodeId(element.getAttribute('data-id') ?? element.id, kind);
@@ -651,6 +707,30 @@ function MermaidArt({
           element.removeEventListener('blur', leave);
         });
       }
+      const fold = activate.folds?.get(node);
+      if (fold && activate.toggle) {
+        const toggle = activate.toggle;
+        element.classList.add('dg-linked', 'dg-fold');
+        element.setAttribute('tabindex', '0');
+        element.setAttribute('role', 'button');
+        element.setAttribute('aria-expanded', 'false');
+        element.setAttribute('aria-label', foldNodeLabel(fold));
+        element.dataset.foldFocus = `show:${fold.id}`;
+        const open = () => toggle(fold.id);
+        const key = (event: KeyboardEvent) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          open();
+        };
+        element.addEventListener('click', open);
+        element.addEventListener('keydown', key);
+        cleanups.push(() => {
+          element.removeEventListener('click', open);
+          element.removeEventListener('keydown', key);
+          unwire(element);
+        });
+        continue;
+      }
       const link = activate.links.get(node);
       if (!link || !activate.reachable.has(node)) continue;
       element.classList.add('dg-linked');
@@ -668,6 +748,7 @@ function MermaidArt({
       cleanups.push(() => {
         element.removeEventListener('click', click);
         element.removeEventListener('keydown', key);
+        unwire(element);
       });
     }
     // Remember the drawing's height, so the next mount reserves it and nothing below moves (lib/diagram-heights).

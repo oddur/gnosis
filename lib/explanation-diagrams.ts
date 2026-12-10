@@ -1,4 +1,5 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
+import type { DependencyDiagramData } from './dependency-graph-display';
 import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineFlowchart, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
 import { decisionOutlineText, lintDecision, readDecision } from './decision-diagram';
 import { STATE_LIMITS, lintState, outlineState, stateLinkTargets, stateOutlineText } from './state-diagram';
@@ -64,6 +65,8 @@ export interface ExplanationDiagram {
   legacy?: true;
   /** Built from the code, not drawn by a model: the dependency graph (lib/dependency-graph.ts). Never saved. */
   computed?: true;
+  /** The dependency graph's view it draws (lib/dependency-graph-display.ts): the summary, folds and list come from it. */
+  dependency?: DependencyDiagramData;
 }
 
 /** Diagrams: Automatic, On request (Draw buttons for the planned intents), or Off. */

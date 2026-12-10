@@ -11,6 +11,7 @@
 @source "../components/Markdown.tsx";
 @source "../components/MarkdownHeadings.tsx";
 @source "../components/ExplanationDiagrams.tsx";
+@source "../components/DependencyChange.tsx";
 @source "../components/D2Diagram.tsx";
 @source "../components/MechanismDiagram.tsx";
 @source "../components/SvgIllustration.tsx";

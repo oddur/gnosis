@@ -1,7 +1,7 @@
 import type { CallFact, DefinitionFact, FileFacts, GraphLanguage, ImportFact } from './dependency-graph-facts';
 import { TS_EXTENSIONS } from './import-paths';
-import { escapeLabelEntities } from './mermaid-diagram';
-import type { DiagramLink, ExplanationDiagram } from './explanation-diagrams';
+import type { ExplanationDiagram } from './explanation-diagrams';
+import { dependencyMermaid, type DependencyDiagramData } from './dependency-graph-display';
 
 /**
  * The dependency and call-graph diff of a PR (docs: Dependencies), built only from the code: no model call.
@@ -1020,45 +1020,6 @@ function diffEdges(base: ReadonlyMap<string, ReadonlySet<string>>, head: Readonl
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
 
-/** A label Mermaid reads as written: its specials as entity codes. */
-const labelPart = (text: string) =>
-  escapeLabelEntities(text.replace(/[\r\n]+/g, ' ').slice(0, 80))
-    .replace(/"/g, '#quot;')
-    .replace(/</g, '#60;')
-    .replace(/>/g, '#62;')
-    .replace(/[|`]/g, ' ');
-
-const ROLE: Record<GraphNodeStatus, string> = { added: 'added', removed: 'removed', moved: 'changed', changed: 'changed', context: 'context' };
-
-/**
- * A view as a Mermaid flowchart (lib/diagram-theme.ts styles the roles): new nodes `:::added`, removed `:::removed`,
- * moved and changed `:::changed`; new edges thick and labelled "new", removed ones dotted and labelled "removed", so
- * neither depends on colour. Each node that still exists links to its file and line.
- */
-export function graphMermaid(view: GraphView): { source: string; links: DiagramLink[] } {
-  const ids = new Map(view.nodes.map((node, index) => [node.id, `n${index}`]));
-  const lines = ['flowchart LR'];
-  const links: DiagramLink[] = [];
-  // Changed nodes link first: an export keeps the first 24 links.
-  const ordered = [...view.nodes].sort((a, b) => Number(a.status === 'context') - Number(b.status === 'context'));
-  for (const node of ordered) {
-    const id = ids.get(node.id) as string;
-    const second = node.movedFrom ? `${node.renamed ? 'renamed from' : 'moved from'} ${node.movedFrom}` : node.detail;
-    const label = second ? `${labelPart(node.label)}<br/>${labelPart(second)}` : labelPart(node.label);
-    lines.push(`  ${id}["${label}"]:::${ROLE[node.status]}`);
-    if (node.path && node.line) links.push({ node: id, filePath: node.path, startLine: node.line });
-  }
-  for (const edge of view.edges) {
-    const from = ids.get(edge.from),
-      to = ids.get(edge.to);
-    if (!from || !to) continue;
-    if (edge.status === 'added') lines.push(`  ${from} ==>|${edge.cycle ? 'new, cycle' : 'new'}| ${to}`);
-    else if (edge.status === 'removed') lines.push(`  ${from} -.->|removed| ${to}`);
-    else lines.push(`  ${from} -->${edge.cycle ? '|cycle|' : ''} ${to}`);
-  }
-  return { source: lines.join('\n'), links };
-}
-
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** What a view changed, in a sentence: "3 new imports, 1 removed." */
@@ -1079,9 +1040,10 @@ export function dependencyDiagrams(
 ): ExplanationDiagram[] {
   const out: ExplanationDiagram[] = [];
   const cycles = graph.cycles.length ? ` New import ${graph.cycles.length === 1 ? 'cycle' : 'cycles'}: ${graph.cycles.map((cycle) => cycle.join(' → ')).join('; ')}.` : '';
-  const legend = ' Thick arrows are new, dotted ones removed.';
+  const legend = ' Thick arrows are added, dotted ones removed.';
   if (graph.modules.edges.length) {
-    const { source, links } = graphMermaid(graph.modules);
+    const dependency: DependencyDiagramData = { view: 'modules', nodes: graph.modules.nodes, edges: graph.modules.edges, ...(graph.cycles.length ? { cycles: graph.cycles.length } : {}) };
+    const { source, links } = dependencyMermaid(dependency);
     out.push({
       id: 'dependencies-modules',
       kind: 'architecture',
@@ -1092,11 +1054,13 @@ export function dependencyDiagrams(
       ...(links.length ? { links } : {}),
       status: 'ready',
       computed: true,
+      dependency,
     });
   }
   const moved = graph.calls.nodes.some((node) => node.status === 'moved');
   if (graph.calls.edges.length && (graph.calls.added || graph.calls.removed || moved || options.allCalls)) {
-    const { source, links } = graphMermaid(graph.calls);
+    const dependency: DependencyDiagramData = { view: 'calls', nodes: graph.calls.nodes, edges: graph.calls.edges };
+    const { source, links } = dependencyMermaid(dependency);
     const movedCount = graph.calls.nodes.filter((node) => node.status === 'moved').length;
     out.push({
       id: 'dependencies-calls',
@@ -1108,6 +1072,7 @@ export function dependencyDiagrams(
       ...(links.length ? { links } : {}),
       status: 'ready',
       computed: true,
+      dependency,
     });
   }
   return out;
