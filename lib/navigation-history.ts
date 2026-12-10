@@ -3,7 +3,7 @@ import type { QueueItem } from './workbench';
 
 export type HistoryDirection = -1 | 1;
 /** `conflicts` is the Conflicts view (#445 item 8): a PR's tab only while Resolve conflicts is open. */
-export type WorkspaceTab = 'summary' | 'changes' | 'commits' | 'explanation' | 'checks' | 'brief' | 'feedback' | 'conflicts';
+export type WorkspaceTab = 'summary' | 'changes' | 'commits' | 'explanation' | 'checks' | 'brief' | 'feedback' | 'conflicts' | 'worktree';
 /**
  * Feedback became part of the Conversation page (`summary`, #418). Saved tabs, history, deep links and notifications
  * may still name `feedback`; they open Conversation, with their thread or filter carried separately.

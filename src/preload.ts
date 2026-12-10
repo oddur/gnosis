@@ -744,6 +744,47 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('local-work-changed', listener);
     };
   },
+  // Open in worktree (docs/local-work.md): main runs the Git work; the renderer names a PR or a listed worktree.
+  openPrWorktree: (request: { pr: import('../lib/pr-worktree').WorktreePr; remote?: string }): Promise<import('../lib/pr-worktree').OpenWorktreeResult> =>
+    ipcRenderer.invoke('pr-worktree-open', request),
+  cancelPrWorktree: (): Promise<void> => ipcRenderer.invoke('pr-worktree-cancel'),
+  onWorktreeProgress: (callback: (progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => callback(progress);
+    ipcRenderer.on('pr-worktree-progress', listener);
+    return () => {
+      ipcRenderer.removeListener('pr-worktree-progress', listener);
+    };
+  },
+  getWorktreeRemoval: (repo: string, path: string, prHeadSha?: string): Promise<import('../lib/pr-worktree').WorktreeRemoval> =>
+    ipcRenderer.invoke('pr-worktree-removal', repo, path, prHeadSha),
+  removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string; prHeadSha?: string }): Promise<import('../lib/pr-worktree').WorktreeRemoveResult> =>
+    ipcRenderer.invoke('pr-worktree-remove', repo, path, request),
+  deleteWorktreeBranch: (repo: string, branch: string, prHeadSha?: string): Promise<{ status: 'deleted' } | { status: 'kept'; message: string }> =>
+    ipcRenderer.invoke('pr-worktree-delete-branch', repo, branch, prHeadSha),
+  getWorktreeSync: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, reason: 'open' | 'focus' | 'poll' | 'manual'): Promise<import('../lib/pr-worktree').WorktreeSync> =>
+    ipcRenderer.invoke('pr-worktree-sync', repo, path, pr, reason),
+  pullWorktree: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, target: string): Promise<import('../lib/pr-worktree').WorktreeSync> =>
+    ipcRenderer.invoke('pr-worktree-pull', repo, path, pr, target),
+  addWorktreeForkRemote: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr): Promise<{ remote: string }> =>
+    ipcRenderer.invoke('pr-worktree-add-fork-remote', repo, path, pr),
+  getWorktreeSetup: (repo: string): Promise<{ suggestion?: string }> => ipcRenderer.invoke('pr-worktree-setup', repo),
+  saveWorktreeSetup: (repo: string, setup: import('../lib/pr-worktree').WorktreeSetup): Promise<import('../lib/local-clone').LocalCloneStatus[]> =>
+    ipcRenderer.invoke('pr-worktree-save-setup', repo, setup),
+  runWorktreeSetup: (repo: string, path: string): Promise<import('../lib/terminal-sessions').TerminalInfo | undefined> =>
+    ipcRenderer.invoke('pr-worktree-run-setup', repo, path),
+  openWorktreeInEditor: (repo: string, path: string): Promise<import('../lib/editor-preference').OpenInEditorResult> =>
+    ipcRenderer.invoke('pr-worktree-open-editor', repo, path),
+  pickWorktreeFolder: (): Promise<string | null> => ipcRenderer.invoke('pick-worktree-folder'),
+  cloneForWorktree: (repo: string): Promise<{ status: 'cloned'; path: string } | { status: 'cancelled' } | { status: 'failed'; message: string }> =>
+    ipcRenderer.invoke('pr-worktree-clone', repo),
+  cancelCloneForWorktree: (): Promise<void> => ipcRenderer.invoke('pr-worktree-clone-cancel'),
+  onCloneProgress: (callback: (progress: { repo: string; text: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: { repo: string; text: string }) => callback(progress);
+    ipcRenderer.on('pr-worktree-clone-progress', listener);
+    return () => {
+      ipcRenderer.removeListener('pr-worktree-clone-progress', listener);
+    };
+  },
   listRepoRefs: (
     repoPath: string
   ): Promise<{

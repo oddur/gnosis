@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from 'react';
 import { FolderGit2 } from 'lucide-react';
 import { Button } from './ui/button';
 import type { LocalCloneStatus } from '../lib/local-clone';
+import { WorktreeSettings } from './WorktreeSettings';
 
 const message = (reason: unknown) =>
   (reason instanceof Error ? reason.message : String(reason)).replace(
@@ -144,8 +145,10 @@ export function LocalCloneSettings({ repo }: { repo: string }) {
       </div>
       <p className="settings-description">
         Clone changes apply immediately, on this computer only. Gnosis fetches missing commits without changing your
-        branches or working files. Disconnecting keeps the folder.
+        branches or working files. Only Open in worktree adds worktrees and branches, when you ask. Disconnecting keeps
+        the folder.
       </p>
+      {clone && <WorktreeSettings clone={clone} onSaved={setClones} />}
       {error && (
         <p role="alert" className="text-sm text-[var(--color-danger)] break-words">
           {error}

@@ -28,6 +28,8 @@ export const workspaceSections = {
   brief: { label: 'Local notes', icon: NotebookPen },
   // Resolve conflicts (#445 item 8): GitMergeConflict, as every Resolve conflicts… action.
   conflicts: { label: 'Conflicts', icon: GitMergeConflict },
+  // Open in worktree: the PR's linked worktree, with its local changes and terminal.
+  worktree: { label: 'Worktree', icon: FolderGit2 },
 } satisfies Record<WorkspaceTab, { label: string; icon: LucideIcon }>;
 
 /** Shared choices for features appearing in menus, search and toolbars. */

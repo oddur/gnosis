@@ -8,12 +8,19 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 - **Open in terminal** (every worktree Gnosis lists, standalone and inside its PR): opens the reader's terminal app in
   the worktree's folder. The first click shows a picker of the installed apps (Ghostty, iTerm, Terminal, Warp, Windows
   Terminal, `x-terminal-emulator`); the choice is kept and can be changed in Settings › Integrations › Terminal.
-- **The drawer** (standalone worktrees only): ⌃\` or the **Terminal** button. Up to 4 login shells per worktree, as tabs.
+- **The drawer** (a worktree's own page, and a linked PR's Worktree tab): ⌃\` or the **Terminal** button. The same
+  shells show in both places. Up to 4 login shells per worktree, as tabs.
   It can be resized (drag or arrow keys on its top edge), keeps its height, and can expand to fill the view.
 - **Lifetime.** Shells live in main. Switching tabs, closing the drawer and closing the window (while Gnosis runs in
   the tray) leave them running; opening again replays the last 512 KB of output. Nothing is kept across restarts.
   Quitting asks first when shells run, then stops them. When Local work stops listing a worktree (removed, or
   prunable), Gnosis closes its terminals and says so in a notification. A repository whose listing failed counts for nothing.
+  Open in worktree's **Remove worktree…** closes the worktree's terminals before it removes the folder, with the same
+  notification.
+- **Open terminal drawer** (Open in worktree's notice, and the PR link when a branch diverged or Pull is off): the
+  PR's Worktree tab, or the worktree's own page when it has no PR, with the drawer open.
+- **Setup command** (Settings › Repositories › Worktrees): after Open in worktree creates a worktree, main opens a
+  terminal in it and types the saved command, so it runs where the reader can watch it.
 - **Live Changes refresh** (Settings › Integrations › "Refresh Changes while the terminal runs", on by default): once a
   worktree's terminals have been quiet for 1.5 s, at most every 5 s, Gnosis runs the cheap state check (`git status`,
   HEAD and file stats). Only a real change re-reads Changes, through the same path as **Refresh**, which keeps the
@@ -23,7 +30,8 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 ## Security model
 
 - The renderer asks for "a terminal for (repository, worktree)" and nothing else. It never sends a command, a folder or
-  an environment variable. Writes are refused above 64 KiB (the renderer splits larger pastes) and accepted only from
+  an environment variable. The one command main types itself is a worktree's saved setup command: read from the saved
+  settings in main, never from the renderer, and confirmed once per command in a dialog main shows. Writes are refused above 64 KiB (the renderer splits larger pastes) and accepted only from
   the window that attached last. Resizes are clamped.
 - Main checks the folder with `knownWorktree()` (`listedWorktree` in `lib/local-work.ts`): a worktree Local work lists,
   not prunable. Conflict and PR-action worktrees, and any other folder, are refused.

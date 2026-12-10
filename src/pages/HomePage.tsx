@@ -75,9 +75,16 @@ import { LocalWorkspace, PrSummary, SettingsDialog, prefetchScreens } from '../l
 import { publishQueueSignals } from '../../lib/use-queue-signals';
 import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar';
 import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
+import { stackTopMember, worktreePrFor, type WorktreePr } from '../../lib/pr-worktree';
+import { requestPrWorktree } from '../../lib/pr-worktree-flow';
+import { isLocalUrl } from '../../lib/local-url';
+import { drawerState, setDrawerState } from '../../lib/terminal-client';
+import { isShortcut, shortcutLabel } from '../../components/PrActions';
+import { typedInTerminal } from '../../lib/terminal-keys';
+import { isShortcutSuppressed } from '../../lib/use-keyboard-shortcuts';
 import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
 import { linkPrWorktrees, linkedPrForWorktree, shownScope, type PrScope } from '../../lib/local-pr-link';
-import { LocalPrLinksContext, type LocalPrLinks } from '../../components/LocalPrBadge';
+import { LocalPrLinksContext, LocalPrLinksRefContext, type LocalPrLinks } from '../../components/LocalPrBadge';
 import { SavedViewsNav, SaveViewControls } from '../../components/SavedQueueViews';
 import type { QueueViewAction } from '../../lib/saved-views';
 import { Popover } from 'radix-ui';
@@ -721,7 +728,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const prLinks = useMemo(() => linkPrWorktrees(localWork, workspaceMembers), [localWork, workspaceMembers]);
   const summaryLink = summaryItem?.subject.kind === 'pr' && summaryItem.subject.members.length === 1 ? prLinks.get(summaryItem.subject.members[0].url) : undefined;
   const summaryScope = shownScope(prScope, summaryItem?.subject.id, !!summaryLink);
-  /** Opens a linked PR's Changes in a local scope: its row's badge, or its worktree in the sidebar. */
+  /**
+   * Opens a linked PR on its Worktree tab (Open in worktree): its row's badge, its worktree in the sidebar, Go to
+   * worktree, and the end of Open in worktree. The PR's Changes tab stays the PR as GitHub has it.
+   */
   const openLocalPr = (url: string, scope: PrScope = 'branch') => {
     const parent = workspaceItems.find((item) => item.subject.members.some((member) => member.url === url));
     const member = parent?.subject.members.find((m) => m.url === url);
@@ -730,13 +740,74 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setError(''); setFeedbackRequest(undefined); setWorktree(null);
     setSelected(parent.subject.id);
     setOpenedItem(item);
-    setOverviewTab('changes');
+    setOverviewTab('worktree');
     setPrScope({ subjectId: item.subject.id, scope });
     return true;
   };
   const openLocalPrRef = useRef(openLocalPr);
   openLocalPrRef.current = openLocalPr;
   const localPrLinks = useMemo<LocalPrLinks>(() => ({ links: prLinks, open: (url) => void openLocalPrRef.current(url) }), [prLinks]);
+  const localPrLinksRef = useRef(localPrLinks);
+  localPrLinksRef.current = localPrLinks;
+  // Open in worktree (docs/local-work.md): only the tab on screen answers, so one request opens one thing.
+  const worktreeTabShown = useTitlebarActive();
+  /**
+   * A worktree with its terminal drawer open: its PR's Worktree tab when it has a PR, else its own page. The shells are
+   * the worktree's, so the same ones show in either place.
+   */
+  const openWorktreeTerminal = (target: LocalWorkTarget) => {
+    setDrawerState(target.path, { ...drawerState(target.path), open: true });
+    const url = linkedPrForWorktree(prLinks, target.repo, target.path);
+    if (url && openLocalPr(url)) return;
+    if (worktree?.path === target.path && !summaryItem) return;
+    queueMounted.current = true;
+    setError(''); setFeedbackRequest(undefined);
+    setOpenedItem(null);
+    setWorktree(target);
+  };
+  /** A worktree Open in worktree just made or found: the PR's Worktree tab once Local work lists it. */
+  const [pendingWorktree, setPendingWorktree] = useState<{ url: string; repo: string; path: string }>();
+  useEffect(() => {
+    if (!pendingWorktree || !localWork) return;
+    if (prLinks.has(pendingWorktree.url) && openLocalPr(pendingWorktree.url, 'branch')) {
+      setPendingWorktree(undefined);
+      return;
+    }
+    // Listed but not linked (a PR the workbench does not hold): the worktree on its own page.
+    const listed = localWork.repos.some((repo) => repo.worktrees.some((entry) => entry.path === pendingWorktree.path));
+    if (listed) {
+      setPendingWorktree(undefined);
+      closeSubject();
+      setWorktree({ repo: pendingWorktree.repo, path: pendingWorktree.path });
+    }
+  }, [pendingWorktree, prLinks, localWork]);
+  const worktreeEvents = useRef({ openWorktreeTerminal, setPendingWorktree, openLocalPr, prLinks, shown: worktreeTabShown });
+  worktreeEvents.current = { openWorktreeTerminal, setPendingWorktree, openLocalPr, prLinks, shown: worktreeTabShown };
+  useEffect(() => {
+    const go = (event: Event) => {
+      const current = worktreeEvents.current;
+      const pr = (event as CustomEvent<WorktreePr>).detail;
+      // Go to worktree: the PR has one, and this tab shows the PR's Worktree tab.
+      if (current.shown && pr && current.prLinks.has(pr.url) && current.openLocalPr(pr.url, 'branch')) event.preventDefault();
+    };
+    const opened = (event: Event) => {
+      const detail = (event as CustomEvent<{ url: string; repo: string; path: string }>).detail;
+      if (worktreeEvents.current.shown && detail) worktreeEvents.current.setPendingWorktree(detail);
+    };
+    const terminal = (event: Event) => {
+      const detail = (event as CustomEvent<{ repo?: unknown; path?: unknown }>).detail;
+      if (worktreeEvents.current.shown && typeof detail?.repo === 'string' && typeof detail.path === 'string')
+        worktreeEvents.current.openWorktreeTerminal({ repo: detail.repo, path: detail.path });
+    };
+    window.addEventListener('gnosis-go-to-worktree', go);
+    window.addEventListener('gnosis-pr-worktree-opened', opened);
+    window.addEventListener('gnosis-worktree-terminal', terminal);
+    return () => {
+      window.removeEventListener('gnosis-go-to-worktree', go);
+      window.removeEventListener('gnosis-pr-worktree-opened', opened);
+      window.removeEventListener('gnosis-worktree-terminal', terminal);
+    };
+  }, []);
   if (!summaryItem && !deferQueue) queueMounted.current = true;
   // A deferred queue renders while it is the page on screen; behind a PR or another page only once kept.
   const queueRendered = queueMounted.current || (!summaryItem && !(deferQueue && hidden));
@@ -1693,7 +1764,41 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     }
   }, [commandDestination, prefs, loading, onboarding.ready]);
   const commandItem = summaryItem ?? selectedItem;
+  // Open in worktree (docs/local-work.md): the PR, or a stack's top PR. Open PRs only.
+  const worktreeMember = (() => {
+    const subject = commandItem?.subject;
+    if (!subject || subject.kind === 'local') return undefined;
+    const member = subject.kind === 'stack' ? stackTopMember(subject.members, subject.edges) : subject.members[0];
+    return member && member.state === 'open' && !member.merged && !isLocalUrl(member.url) ? member : undefined;
+  })();
+  const worktreeShortcut = useRef(worktreeMember);
+  worktreeShortcut.current = worktreeMember;
+  // ⌘⇧W (Ctrl+Shift+W): Open in worktree, or Go to worktree, for the PR on screen or selected.
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (!isShortcut(event, 'w') || event.repeat || !worktreeEvents.current.shown) return;
+      if (isShortcutSuppressed(event) || typedInTerminal(event)) return;
+      const member = worktreeShortcut.current;
+      if (!member) return;
+      event.preventDefault();
+      requestPrWorktree(worktreePrFor(member));
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, []);
   useCommandScope('home', [
+    ...(worktreeMember && commandItem
+      ? [
+          {
+            id: 'context:worktree',
+            icon: FolderGit2,
+            label: `${prLinks.has(worktreeMember.url) ? 'Go to worktree' : 'Open in worktree'} · ${commandItem.subject.kind === 'stack' ? `#${worktreeMember.number} ` : ''}${commandItem.subject.title}`,
+            keywords: 'worktree checkout local clone branch work run test',
+            hint: shortcutLabel('W'),
+            perform: () => requestPrWorktree(worktreePrFor(worktreeMember)),
+          },
+        ]
+      : []),
     ...(commandItem && queue.items.some((item) => item.subject.id === commandItem.subject.id)
       ? [
           {
@@ -1973,7 +2078,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       const { tabs: navigation, entryActions: actionsFor } = latest.current;
       return [
         ...(navigation ? [[{ label: 'Open in new tab', dismissBeforeRun: true, icon: <Plus size={15} />, run: () => navigation.open({ kind: 'home', subject: item }) }]] : []),
-        ...prEntryActionGroups(actionsFor(item.subject.members)),
+        ...prEntryActionGroups({
+          ...actionsFor(item.subject.members),
+          // Open in worktree: the row's PR, or a stack's top PR; read when the menu opens.
+          worktreeLink: (url) => localPrLinksRef.current.links.get(url),
+          edges: item.subject.edges,
+        }),
       ];
     },
     memberMenu: member => ({ ...latest.current.entryActions([member]), onBeforeOpen: () => latest.current.selection.clear() }),
@@ -2102,6 +2212,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   return (
     <PrReadContext.Provider value={readContext}>
     <LocalPrLinksContext.Provider value={localPrLinks}>
+    <LocalPrLinksRefContext.Provider value={localPrLinksRef}>
     <div className="workbench-home" ref={homeRoot}>
       {workspaceMenu}
       <UpdateBanner />
@@ -2133,13 +2244,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               open={worktree?.path}
               onOpen={(target) => {
                 keepQueue();
-                // A branch with an open PR is one subject with it: the PR, in the local branch scope.
+                // A branch with an open PR is one subject with it: the PR, on its Worktree tab.
                 const url = linkedPrForWorktree(prLinks, target.repo, target.path);
                 if (url && openLocalPr(url)) return;
                 closeSubject();
                 setWorktree(target);
               }}
               onLinkClone={() => openSettings('repositories')}
+              knownPrs={workspaceMembers}
             />
           )}
           reviews={
@@ -3213,6 +3325,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         }}
       />
     </div>
+    </LocalPrLinksRefContext.Provider>
     </LocalPrLinksContext.Provider>
     </PrReadContext.Provider>
   );

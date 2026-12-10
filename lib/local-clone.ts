@@ -5,6 +5,7 @@ import os from 'node:os';
 import { childProcesses } from './child-processes';
 import { githubPriority, githubReadSignal } from './github-scheduler';
 import type { PrCommit } from './pr-commits';
+import { normalizeWorktreeSetup } from './pr-worktree';
 
 export interface LocalCloneEntry {
   /** GitHub `owner/name` this clone can answer for. */
@@ -16,6 +17,10 @@ export interface LocalCloneEntry {
    * unless set; choosing another folder turns it off again.
    */
   typeCheck?: boolean;
+  /** Open in worktree (lib/pr-worktree.ts): where new worktrees go, files to copy and a setup command. */
+  worktreeFolder?: string;
+  setupFiles?: string[];
+  setupCommand?: string;
 }
 export interface LocalCloneStatus extends LocalCloneEntry {
   reads: number;
@@ -245,7 +250,7 @@ export class LocalClone {
   private completeUntil = 0;
 
   constructor(
-    readonly entry: LocalCloneEntry,
+    public entry: LocalCloneEntry,
     private readonly options: { interactiveFetchWaitMs?: number; now?: () => number } = {}
   ) {}
 
@@ -545,7 +550,13 @@ export function normalizeLocalClones(value: unknown): LocalCloneEntry[] {
     if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) continue;
     if (typeof directory !== 'string' || !path.isAbsolute(directory)) continue;
     if (typeof remote !== 'string' || !/^[\w./-]+$/.test(remote) || remote.startsWith('-')) continue;
-    entries.set(repo.toLowerCase(), { repo, path: directory, remote, ...(typeCheck === true ? { typeCheck } : {}) });
+    entries.set(repo.toLowerCase(), {
+      repo,
+      path: directory,
+      remote,
+      ...(typeCheck === true ? { typeCheck } : {}),
+      ...normalizeWorktreeSetup(item, (value) => path.isAbsolute(value)),
+    });
   }
   return [...entries.values()];
 }
@@ -590,7 +601,8 @@ export function createLocalClones(options: { interactiveFetchWaitMs?: number; no
             existing.clone.entry.path === entry.path &&
             existing.clone.entry.remote === entry.remote &&
             existing.clone.entry.typeCheck === entry.typeCheck
-            ? existing
+            ? // The worktree settings change nothing about reads: the clone keeps its state and takes the new entry.
+              { ...existing, clone: Object.assign(existing.clone, { entry }) }
             : { clone: new LocalClone(entry, options), reads: 0, fallbacks: 0 }
         );
       }
