@@ -890,7 +890,7 @@ export function OverviewPage(props: OverviewPageProps) {
   const sessionIdentity = (step: SessionStep): ReactNode => (
     <span className="guided-step-id">
       <PrIcon member={step.member} />
-      <span>{repositoryLabel(repoNames, step.member.repo)}</span>
+      <span className="guided-step-repo">{repositoryLabel(repoNames, step.member.repo)}</span>
       <span className="guided-step-number">#{step.member.number}</span>
     </span>
   );

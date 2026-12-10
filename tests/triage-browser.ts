@@ -312,6 +312,63 @@ void app.whenReady().then(async () => {
     await wait(`!document.querySelector('[data-triage-popover]')`);
     await capture('triage-narrow');
 
+    step = 'long values';
+    // A PR with every long value at once (`triage-long`): a long repository and author, a six-digit number, a big change,
+    // files of every kind. Nothing in the card's head overlaps or leaves the card, at the usual widths and narrow.
+    win.setSize(1440, 900);
+    await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
+    await js('sessionStorage.clear();localStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&triage-long`);
+    await wait(`!!document.querySelector('${P} [data-triage-start]')`, 600);
+    await js(`document.querySelector('${P} [data-triage-start]').click()`);
+    await wait(`!!document.querySelector('${STEP}')`);
+    const LONG = '|#104857';
+    if (await js(`!!document.querySelector('${TRIAGE} [data-triage-strip]')`)) {
+      await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').click()`);
+      await wait(`!!document.querySelector('[data-triage-popover] [data-triage-row$="${LONG}"]')`);
+      await js(`document.querySelector('[data-triage-popover] [data-triage-row$="${LONG}"]').click()`);
+    } else {
+      await wait(`!!document.querySelector('${ROWS}[data-triage-row$="${LONG}"]')`);
+      await js(`(() => { const row = document.querySelector('${ROWS}[data-triage-row$="${LONG}"]'); (row.querySelector('button') ?? row).click(); })()`);
+    }
+    await wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('${LONG}') && !document.querySelector('[data-triage-popover]')`);
+    await wait(`document.querySelectorAll('${STEP} [data-session-mix] > span').length === 6 && !!document.querySelector('${STEP} [data-session-facts] [data-fact=files]')`);
+    // Geometry only: what overlaps, leaves the card, or is cut where it should not be.
+    const LAYOUT = `(() => {
+      const step = document.querySelector('${STEP}');
+      const card = step.getBoundingClientRect();
+      const name = (el) => el.dataset.fact ?? (typeof el.className === 'string' && el.className ? el.className : el.tagName);
+      const shown = (el) => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
+      const problems = [];
+      for (const el of step.querySelectorAll('.guided-step-identity, .guided-step-identity *')) {
+        if (shown(el) && el.getBoundingClientRect().right > card.right + 0.5) problems.push('leaves the card: ' + name(el));
+      }
+      for (const el of step.querySelectorAll('.guided-step-ref, [data-session-mix], [data-session-facts]')) {
+        if (el.scrollWidth > el.clientWidth + 1) problems.push('overflows: ' + name(el));
+      }
+      // Items on one line sit side by side: their boxes are disjoint on the x axis.
+      const disjoint = (selector) => {
+        const boxes = [...step.querySelectorAll(selector)].filter(shown).map((el) => [name(el), el.getBoundingClientRect()]);
+        const middles = new Set(boxes.map(([, r]) => Math.round(r.top + r.height / 2)));
+        if (middles.size > 1) problems.push('not one line: ' + selector);
+        boxes.sort((a, b) => a[1].left - b[1].left);
+        for (let i = 1; i < boxes.length; i++) if (boxes[i][1].left < boxes[i - 1][1].right - 0.5) problems.push('overlap: ' + boxes[i - 1][0] + ' / ' + boxes[i][0]);
+      };
+      disjoint('.guided-step-ref .morning-icon, .guided-step-repo, .guided-step-number, .guided-step-author, .guided-step-size');
+      disjoint('[data-session-facts] > li');
+      // The reviewers are not cut short to make room for the paths: the paths give way first.
+      const reviews = step.querySelector('[data-session-facts] [data-fact=reviews]');
+      if (reviews && reviews.scrollWidth > reviews.clientWidth + 1) problems.push('reviewers cut short');
+      return problems;
+    })()`;
+    for (const width of [1440, 1100, 760]) {
+      win.setSize(width, 900);
+      await wait(`Math.abs(window.innerWidth - ${width}) < 40 || window.innerWidth < ${width}`);
+      await wait(`${LAYOUT}.length === 0`, 40).catch(() => undefined);
+      assert.deepEqual(await js<string[]>(LAYOUT), [], `The long PR's card at ${width}px`);
+      await capture(`triage-long-${width}`);
+    }
+
     win.destroy();
     app.exit(0);
   } catch (error) {

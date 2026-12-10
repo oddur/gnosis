@@ -247,7 +247,7 @@ function KeptCard({ kept, outcome, note, onOpen }: { kept: KeptStep; outcome: St
       <div className="guided-step-identity">
         <p className="guided-step-ref">
           <span className="guided-step-id">
-            <span>{kept.repo}</span>
+            <span className="guided-step-repo">{kept.repo}</span>
             <span className="guided-step-number">#{kept.number}</span>
           </span>
         </p>
@@ -443,14 +443,16 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         <p className="guided-step-ref">
           {renderIdentity(step)}
           <span className="guided-step-by">
-            {own ? 'your PR' : step.member.author} · <span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span>
+            <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
+            <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
           </span>
-          {mix && (
-            <span className="guided-step-mix" data-session-mix title="Changed files by kind of work">
-              {mix}
-            </span>
-          )}
         </p>
+        {/* Its own line under the ref, wrapping between kinds of work, never inside one: a long mix stays in the card. */}
+        {mix && (
+          <p className="guided-step-mix" data-session-mix title={`Changed files by kind of work: ${mix}`}>
+            {mix.split(' · ').map((part) => <span key={part}>{part}</span>)}
+          </p>
+        )}
         <h2 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h2>
         {summary && (
           <p className="guided-step-about" data-generated={summary.generated || undefined}>
