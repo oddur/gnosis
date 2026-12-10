@@ -5,8 +5,62 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from './ui/toast';
 import { LoadingIndicator } from './LoadingState';
 import { useTerminalAppOpener } from './OpenTerminalApp';
-import { requestWorktreeTerminal, type OpenWorktreeResult, type WorktreePr } from '../lib/pr-worktree';
-import { publishFlow, setFlowOpened, startPrWorktree, useFlowState, flowMessage as message } from '../lib/pr-worktree-flow';
+import { Check, CircleX, LoaderCircle } from 'lucide-react';
+import { requestWorktreeTerminal, type WorktreePhase, type WorktreePr } from '../lib/pr-worktree';
+import {
+  publishFlow,
+  setFlowOpened,
+  startPrWorktree,
+  useFlowState,
+  flowMessage as message,
+  type OpenedWorktree,
+} from '../lib/pr-worktree-flow';
+
+const PHASE_LABELS: Record<WorktreePhase, (pr: WorktreePr) => string> = {
+  fetching: (pr) => `Fetching ${pr.headBranch}`,
+  creating: () => 'Creating worktree',
+  copying: () => 'Copying setup files',
+  setup: () => 'Starting setup',
+};
+
+/** Seconds since a step started, shown once a step runs long (a slow fetch). Display only: nothing waits on it. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  const seconds = Math.floor((now - since) / 1000);
+  return seconds >= 3 ? <span className="pr-worktree-elapsed">{seconds} s</span> : null;
+}
+
+/** The steps so far: done, the one running (or the one that failed), in order. */
+function PhaseSteps({ pr, phases, current, failed }: { pr: WorktreePr; phases: WorktreePhase[]; current?: { since: number }; failed?: WorktreePhase }) {
+  return (
+    <ol className="pr-worktree-steps" aria-label="Steps">
+      {phases.map((phase, index) => {
+        const last = index === phases.length - 1;
+        const stepState = failed === phase ? 'failed' : last && current ? 'current' : 'done';
+        return (
+          <li key={phase} data-pr-worktree-step={phase} data-state={stepState} aria-current={stepState === 'current' ? 'step' : undefined}>
+            {stepState === 'done' ? (
+              <Check size={14} aria-hidden="true" />
+            ) : stepState === 'failed' ? (
+              <CircleX size={14} aria-hidden="true" />
+            ) : (
+              <LoaderCircle size={14} aria-hidden="true" className="animate-spin" />
+            )}
+            <span>
+              {PHASE_LABELS[phase](pr)}
+              {stepState === 'current' ? '…' : ''}
+            </span>
+            {stepState === 'current' && current && <Elapsed since={current.since} />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 /**
  * Open in worktree's dialogs and notice (docs/local-work.md): progress while main checks out the branch, "Link an existing
@@ -16,8 +70,8 @@ import { publishFlow, setFlowOpened, startPrWorktree, useFlowState, flowMessage 
 export function PrWorktreeFlow({
   onOpened,
 }: {
-  /** The worktree is listed: switch the PR's Changes to Local branch. */
-  onOpened: (result: Extract<OpenWorktreeResult, { status: 'opened' }>, pr: WorktreePr) => void;
+  /** The worktree is ready: the tab on screen opens its page. */
+  onOpened: (result: OpenedWorktree, pr: WorktreePr) => void;
 }) {
   const current = useFlowState();
   const terminalApp = useTerminalAppOpener();
@@ -25,7 +79,7 @@ export function PrWorktreeFlow({
   useEffect(() => {
     return setFlowOpened((result, pr) => {
       onOpened(result, pr);
-      void notice(result, pr);
+      notice(result, pr);
     });
   });
   useEffect(() => {
@@ -36,18 +90,9 @@ export function PrWorktreeFlow({
     return typeof off === 'function' ? (off as () => void) : undefined;
   }, [current?.kind]);
 
-  async function notice(result: Extract<OpenWorktreeResult, { status: 'opened' }>, pr: WorktreePr) {
+  function notice(result: OpenedWorktree, pr: WorktreePr) {
     const target = { repo: result.repo, path: result.path };
-    // The saved setup command runs in the worktree's terminal, visibly, never before it was saved (and confirmed).
-    let setup = '';
-    if (result.created && result.setupCommand) {
-      try {
-        const terminal = await window.electronAPI.runWorktreeSetup(result.repo, result.path);
-        if (terminal) setup = `Running ${result.setupCommand} in the terminal drawer.`;
-      } catch (error) {
-        setup = `Setup did not start: ${message(error)}`;
-      }
-    }
+    const setup = result.setup;
     const copied = result.copied.length ? `Copied ${result.copied.join(', ')}.` : '';
     const skipped = result.skipped.length
       ? `Not copied: ${result.skipped.map((entry) => `${entry.path} (${entry.reason})`).join(', ')}.`
@@ -78,7 +123,7 @@ export function PrWorktreeFlow({
   }
 
   const close = () => publishFlow(undefined);
-  const busy = current?.kind === 'working' || current?.kind === 'cloning' || linking;
+  const busy = current?.kind === 'cloning' || linking || (current?.kind === 'working' && current.phases.at(-1) !== 'fetching');
   return (
     <>
       {terminalApp.chooser}
@@ -90,7 +135,48 @@ export function PrWorktreeFlow({
                 <DialogTitle>Open PR #{current.pr.number} in a worktree</DialogTitle>
                 <DialogDescription>Gnosis fetches the PR’s branch and checks it out in a new folder. Nothing is pushed.</DialogDescription>
               </DialogHeader>
-              <LoadingIndicator>{current.text}</LoadingIndicator>
+              {current.phases.length ? (
+                <PhaseSteps pr={current.pr} phases={current.phases} current={{ since: current.since }} />
+              ) : (
+                <LoadingIndicator>Checking the clone…</LoadingIndicator>
+              )}
+              {current.phases.at(-1) === 'fetching' && (
+                <DialogFooter>
+                  <Button variant="ghost" data-pr-worktree-cancel="" onClick={() => void window.electronAPI.cancelPrWorktree()}>
+                    Cancel
+                  </Button>
+                </DialogFooter>
+              )}
+            </>
+          )}
+          {current?.kind === 'failed' && (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {current.cancelled ? 'Cancelled' : 'Could not open'} PR #{current.pr.number} in a worktree
+                </DialogTitle>
+                <DialogDescription>
+                  {current.cancelled
+                    ? 'Nothing was checked out.'
+                    : current.phase
+                      ? `${PHASE_LABELS[current.phase](current.pr)} failed.`
+                      : 'Gnosis could not start.'}
+                </DialogDescription>
+              </DialogHeader>
+              {current.phases.length > 0 && <PhaseSteps pr={current.pr} phases={current.phases} failed={current.phase} />}
+              {!current.cancelled && (
+                <p role="alert" className="pr-worktree-error">
+                  {current.message}
+                </p>
+              )}
+              <DialogFooter>
+                <Button variant="ghost" onClick={close}>
+                  Close
+                </Button>
+                <Button autoFocus onClick={() => void startPrWorktree(current.pr)}>
+                  Try again
+                </Button>
+              </DialogFooter>
             </>
           )}
           {current?.kind === 'no-clone' && (

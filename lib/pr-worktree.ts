@@ -23,6 +23,10 @@ export interface WorktreePr {
   headRepoUnknown?: true;
 }
 
+/** The steps of Open in worktree, as main reports them (and `setup`, which the renderer starts). */
+export type WorktreePhase = 'fetching' | 'creating' | 'copying' | 'setup';
+export const WORKTREE_PHASES: readonly WorktreePhase[] = ['fetching', 'creating', 'copying', 'setup'];
+
 export type OpenWorktreeResult =
   | {
       status: 'opened';
@@ -42,7 +46,8 @@ export type OpenWorktreeResult =
   | { status: 'no-clone'; repo: string }
   /** No remote of the clone points at the repository the PR's branch is in: the reader picks one. */
   | { status: 'choose-remote'; repo: string; remotes: { name: string; url: string }[] }
-  | { status: 'failed'; message: string };
+  /** `phase`: the step it failed in. `cancelled`: the reader chose Cancel. */
+  | { status: 'failed'; message: string; phase?: WorktreePhase; cancelled?: true };
 
 /** What removing a worktree would lose (main's `removalCheck`). */
 export interface WorktreeRemoval {

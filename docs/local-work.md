@@ -336,6 +336,10 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
 - **The folder.** `<parent>/<clone>.worktrees/<slug>`, the slug being the branch with `/` turned into `-`, or the
   folder in Settings › Repositories › Worktrees. A folder that exists, or that Git has registered, gets `-2`, `-3` and
   on. Nothing is overwritten.
+- **Progress.** Main sends each step as it starts (`pr-worktree-progress`): Fetching `<branch>`, Creating worktree,
+  Copying setup files; the renderer adds Starting setup. The dialog lists the steps, marks the running one, shows the
+  seconds once a step runs past 3 s, and offers **Cancel** while it fetches (main aborts the fetch; nothing is checked
+  out). A failure keeps the dialog open on the step it happened in, with Git's message and Try again.
 
 ### After it's created
 

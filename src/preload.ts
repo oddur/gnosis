@@ -747,6 +747,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Open in worktree (docs/local-work.md): main runs the Git work; the renderer names a PR or a listed worktree.
   openPrWorktree: (request: { pr: import('../lib/pr-worktree').WorktreePr; remote?: string }): Promise<import('../lib/pr-worktree').OpenWorktreeResult> =>
     ipcRenderer.invoke('pr-worktree-open', request),
+  cancelPrWorktree: (): Promise<void> => ipcRenderer.invoke('pr-worktree-cancel'),
+  onWorktreeProgress: (callback: (progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => callback(progress);
+    ipcRenderer.on('pr-worktree-progress', listener);
+    return () => {
+      ipcRenderer.removeListener('pr-worktree-progress', listener);
+    };
+  },
   getWorktreeRemoval: (repo: string, path: string, prHeadSha?: string): Promise<import('../lib/pr-worktree').WorktreeRemoval> =>
     ipcRenderer.invoke('pr-worktree-removal', repo, path, prHeadSha),
   removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string; prHeadSha?: string }): Promise<import('../lib/pr-worktree').WorktreeRemoveResult> =>

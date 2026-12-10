@@ -2887,9 +2887,13 @@ const prWorktrees = createPrWorktreeService({
     return running;
   },
 });
-ipcMain.handle('pr-worktree-open', (_event, request: unknown) =>
-  prWorktrees.open(request && typeof request === 'object' ? request : {})
+// Each step is sent to the window that asked as it starts, so the reader sees what runs (and where it failed).
+ipcMain.handle('pr-worktree-open', (event, request: unknown) =>
+  prWorktrees.open(request && typeof request === 'object' ? request : {}, (phase) => {
+    if (!event.sender.isDestroyed()) event.sender.send('pr-worktree-progress', { phase });
+  })
 );
+ipcMain.handle('pr-worktree-cancel', () => prWorktrees.cancelOpen());
 ipcMain.handle('pr-worktree-removal', (_event, repo: unknown, folder: unknown, prHeadSha: unknown) =>
   prWorktrees.removalCheck(repo, folder, prHeadSha)
 );

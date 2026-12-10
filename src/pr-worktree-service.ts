@@ -23,6 +23,7 @@ import {
   type WorktreePr,
   type WorktreeRemoval,
   type WorktreeRemoveResult,
+  type WorktreePhase,
   type WorktreeSync,
 } from '../lib/pr-worktree';
 
@@ -239,17 +240,29 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
   let refreshes = 0;
   const fetchErrors = new Map<string, string>();
 
-  const run = (cwd: string, args: string[], extra: { timeout?: number; okCodes?: number[]; batchSsh?: { sshCommand?: string } } = {}) =>
-    git(cwd, args, { timeout: extra.timeout ?? SHORT_TIMEOUT_MS, ...(extra.okCodes ? { okCodes: extra.okCodes } : {}), ...(extra.batchSsh ? { batchSsh: extra.batchSsh } : {}) });
+  const run = (
+    cwd: string,
+    args: string[],
+    extra: { timeout?: number; okCodes?: number[]; batchSsh?: { sshCommand?: string }; signal?: AbortSignal } = {}
+  ) =>
+    git(cwd, args, {
+      timeout: extra.timeout ?? SHORT_TIMEOUT_MS,
+      ...(extra.okCodes ? { okCodes: extra.okCodes } : {}),
+      ...(extra.batchSsh ? { batchSsh: extra.batchSsh } : {}),
+      ...(extra.signal ? { signal: extra.signal } : {}),
+    });
   const remotesOf = async (cwd: string) =>
     parseRemotes(await run(cwd, ['config', '--get-regexp', '^remote\\..*\\.url$'], { okCodes: [1] }));
   const sshCommand = async (cwd: string) => (await run(cwd, ['config', '--get', 'core.sshCommand'], { okCodes: [1] }).catch(() => '')).trim();
   /** A network fetch in the reader's repository: no gc or maintenance after it, SSH in batch mode. */
-  const fetch = async (cwd: string, remote: string, refspec: string) =>
+  const fetch = async (cwd: string, remote: string, refspec: string, signal?: AbortSignal) =>
     run(cwd, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-tags', '--recurse-submodules=no', remote, refspec], {
       timeout: FETCH_TIMEOUT_MS,
       batchSsh: { sshCommand: await sshCommand(cwd) },
+      ...(signal ? { signal } : {}),
     });
+  /** The Open in worktree in progress, which Cancel stops (while it fetches; a checkout that started finishes). */
+  let opening: AbortController | undefined;
   const listWorktrees = async (cwd: string) => {
     const output = await run(cwd, ['worktree', 'list', '--porcelain', '-z']).catch(() => run(cwd, ['worktree', 'list', '--porcelain']));
     return parseWorktreeList(output);
@@ -313,12 +326,27 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     return found.toLowerCase() === sha.toLowerCase() ? [found] : [];
   }
 
-  async function open(request: { pr?: unknown; remote?: unknown }): Promise<OpenWorktreeResult> {
+  /**
+   * Opens the PR in a worktree. `onPhase` hears each step as it starts (fetching, creating, copying), for the progress
+   * the reader sees; a failure names the step it happened in.
+   */
+  async function open(
+    request: { pr?: unknown; remote?: unknown },
+    onPhase: (phase: WorktreePhase) => void = () => {}
+  ): Promise<OpenWorktreeResult> {
     const pr = validWorktreePr(request?.pr);
     if (!pr) return { status: 'failed', message: 'This PR has no branch Gnosis can check out.' };
     const entry = cloneFor(pr);
     if (!entry) return { status: 'no-clone', repo: pr.repo };
     const cwd = entry.path;
+    opening?.abort();
+    const controller = new AbortController();
+    opening = controller;
+    let phase: WorktreePhase | undefined;
+    const step = (next: WorktreePhase) => {
+      phase = next;
+      onPhase(next);
+    };
     try {
       const [remotes, worktrees, ...owned] = await Promise.all([
         remotesOf(cwd),
@@ -338,9 +366,13 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
         await options.refresh();
         return { status: 'opened', ...opened, path: path.resolve(plan.path), branch: plan.branch, created: false };
       }
-      // Fetch first: a branch that is not on the remote fails here, before any folder exists.
-      if (choice.tracking) await fetch(cwd, choice.remote, `+refs/heads/${pr.headBranch}:refs/remotes/${choice.remote}/${pr.headBranch}`);
-      else await fetch(cwd, choice.remote, `+refs/pull/${pr.number}/head:${forkPrRef(pr.number)}`);
+      // Fetch first: a branch that is not on the remote fails here, before any folder exists. Cancel stops it.
+      step('fetching');
+      if (choice.tracking)
+        await fetch(cwd, choice.remote, `+refs/heads/${pr.headBranch}:refs/remotes/${choice.remote}/${pr.headBranch}`, controller.signal);
+      else await fetch(cwd, choice.remote, `+refs/pull/${pr.number}/head:${forkPrRef(pr.number)}`, controller.signal);
+      controller.signal.throwIfAborted();
+      step('creating');
       const parent = worktreeParent(cwd, entry.worktreeFolder, path);
       await fs.promises.mkdir(parent, { recursive: true });
       const registered = new Set(worktrees.map((worktree) => path.resolve(worktree.path)));
@@ -361,6 +393,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       fetchedAt.set(path.resolve(folder), now());
       fetchedIn.set(path.resolve(folder), refreshes);
       // The worktree exists now: a copy that fails is a skipped file, never a failed open.
+      if (entry.setupFiles?.length) step('copying');
       const copies = entry.setupFiles?.length
         ? await copySetupFiles(cwd, folder, entry.setupFiles).catch(() => ({
             copied: [] as string[],
@@ -378,7 +411,10 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
         ...(entry.setupCommand ? { setupCommand: entry.setupCommand } : {}),
       };
     } catch (error) {
-      return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+      if (controller.signal.aborted) return { status: 'failed', message: 'Cancelled.', cancelled: true, ...(phase ? { phase } : {}) };
+      return { status: 'failed', message: error instanceof Error ? error.message : String(error), ...(phase ? { phase } : {}) };
+    } finally {
+      if (opening === controller) opening = undefined;
     }
   }
 
@@ -613,6 +649,10 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
 
   return {
     open,
+    /** Cancel: stops the fetch of the Open in worktree in progress. */
+    cancelOpen() {
+      opening?.abort();
+    },
     removalCheck,
     remove,
     deleteBranch,

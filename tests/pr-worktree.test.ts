@@ -34,6 +34,7 @@ import {
 } from '../src/pr-worktree-service';
 import { createLocalWorkService } from '../src/local-work-service';
 import type { LocalCloneEntry } from '../lib/local-clone';
+import { runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -307,7 +308,7 @@ void test('a fork PR’s worktree links to its PR through the branch marker', ()
 // ── Real Git: the service on a synthetic origin and clone ──
 
 /** origin with main, feature/login and pull/8/head (a fork's PR); a clone; the service over a real Local work pass. */
-function setup(options: { setupFiles?: string[]; setupCommand?: string; worktreeFolder?: string } = {}) {
+function setup(options: { setupFiles?: string[]; setupCommand?: string; worktreeFolder?: string } = {}, runner?: LocalGitRunner) {
   const root = tmp('repo');
   const origin = path.join(root, 'origin.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', origin);
@@ -354,6 +355,7 @@ function setup(options: { setupFiles?: string[]; setupCommand?: string; worktree
       return 0;
     },
     fetchIntervalMs: 0,
+    ...(runner ? { git: runner } : {}),
   });
   return { root, origin, clone, entry, localWork, service, closed };
 }
@@ -641,5 +643,37 @@ void test('a setup file never makes folders through a symlink the branch committ
     assert.equal(fs.existsSync(path.join(outside, 'deep')), false, 'no folder was made outside the worktree');
   } finally {
     for (const dir of [from, to, outside]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('open reports each step as it starts, and Cancel stops the fetch and names the step', async () => {
+  // A fetch that waits until it is cancelled, as a slow network would.
+  let holdFetch = true;
+  const runner: LocalGitRunner = (cwd, args, options) =>
+    holdFetch && args.includes('fetch')
+      ? new Promise((_, reject) => {
+          if (options?.signal?.aborted) reject(new Error('aborted'));
+          else options?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        })
+      : runLocalGit(cwd, args, options);
+  const { root, service, localWork } = setup({ setupFiles: ['.env'] }, runner);
+  try {
+    const phases: string[] = [];
+    const pending = service.open({ pr: PR }, (phase) => {
+      phases.push(phase);
+      if (phase === 'fetching') service.cancelOpen();
+    });
+    const cancelled = await pending;
+    assert.deepEqual(cancelled, { status: 'failed', message: 'Cancelled.', cancelled: true, phase: 'fetching' });
+    assert.deepEqual(phases, ['fetching']);
+    assert.equal(fs.existsSync(path.join(root, 'app.worktrees', 'feature-login')), false, 'nothing was checked out');
+    holdFetch = false;
+    const seen: string[] = [];
+    const opened = await service.open({ pr: PR }, (phase) => seen.push(phase));
+    assert.equal(opened.status, 'opened');
+    assert.deepEqual(seen, ['fetching', 'creating', 'copying']);
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -390,6 +390,8 @@ declare global {
       ) => Promise<import('../lib/terminal-apps').OpenTerminalAppResult>;
       /** Open in worktree (docs/local-work.md). */
       openPrWorktree: (request: { pr: import('../lib/pr-worktree').WorktreePr; remote?: string }) => Promise<import('../lib/pr-worktree').OpenWorktreeResult>;
+      cancelPrWorktree: () => Promise<void>;
+      onWorktreeProgress: (callback: (progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => void) => () => void;
       getWorktreeRemoval: (repo: string, path: string, prHeadSha?: string) => Promise<import('../lib/pr-worktree').WorktreeRemoval>;
       removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string; prHeadSha?: string }) => Promise<import('../lib/pr-worktree').WorktreeRemoveResult>;
       deleteWorktreeBranch: (repo: string, branch: string, prHeadSha?: string) => Promise<{ status: 'deleted' } | { status: 'kept'; message: string }>;
