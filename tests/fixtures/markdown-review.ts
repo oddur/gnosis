@@ -23,6 +23,7 @@ Record connection failures separately.
 - Retry transient connection errors.
 - Stop after three attempts.
 - Keep the request ID between attempts.
+- Log \`retry_exhausted\` when every attempt fails, then move the request to the dead letter queue for manual review.
 
 | Setting | Value | Purpose |
 | --- | --- | --- |
@@ -69,6 +70,7 @@ Record connection failures separately.
 - Retry transient connection errors.
 - Stop after five attempts.
 - Keep the request ID between attempts.
+- Emit a \`retry.giveup\` metric once the budget runs out, so dashboards can alert the on-call engineer early.
 - Cancel the retry when the caller disconnects.
 
 | Setting | Value | Purpose |
@@ -94,7 +96,7 @@ A failed request stays in the queue until the next connection.
 > Cancellation stops future attempts. It does not undo a request that already reached the server.
 `;
 export const markdownFiles = [
-  { path: 'docs/retry.md', status: 'modified' as const, additions: 10, deletions: 6, changeId: 'markdown-review-v1' },
+  { path: 'docs/retry.md', status: 'modified' as const, additions: 11, deletions: 7, changeId: 'markdown-review-v1' },
   { path: 'docs/new.md', status: 'added' as const, additions: 5, deletions: 0, changeId: 'markdown-new-v1' },
   { path: 'docs/removed.md', status: 'deleted' as const, additions: 0, deletions: 5, changeId: 'markdown-removed-v1' },
 ];

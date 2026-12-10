@@ -194,7 +194,7 @@ export function PrFileInspection({
   // Unmounted (scrolled far away, or the view closed): the reader has left it, and it shows collapsed when it returns.
   useEffect(() => () => releaseHeld({ only: activeKey }), [activeKey]);
   const headerRef = useRef<HTMLElement>(null);
-  const [markdownResult, setMarkdownResult] = useState<{ key: string; value: MarkdownReview }>();
+  const [markdownResult, setMarkdownResult] = useState<{ key: string; file: string; value: MarkdownReview }>();
   const [markdownError, setMarkdownError] = useState<{ key: string; message: string }>();
   const [markdownAttempt, setMarkdownAttempt] = useState(0);
   const [revealedMove, setRevealedMove] = useState<string>();
@@ -328,9 +328,12 @@ export function PrFileInspection({
   const { parts, gaps, shown, lineCount } = model;
   const revealLines = model.revealLines;
   const wantsPreview = !compactMove && markdown && markdownView.mode === 'preview' && sourceOverride !== activeKey;
-  const markdownKey = contentKey + (contents?.lfs ? ':lfs' : '');
+  const markdownFile = contentKey + (contents?.lfs ? ':lfs' : '');
+  const markdownKey = markdownFile + ':' + markdownView.diffStyle;
+  // While another edit style renders, the file's last rendering stays in place rather than a loading line.
   const renderedMarkdown =
-    peekMarkdownReview(markdownKey) ?? (markdownResult?.key === markdownKey ? markdownResult.value : undefined);
+    peekMarkdownReview(markdownKey) ??
+    (markdownResult?.file === markdownFile ? markdownResult.value : undefined);
   const showingPreview = wantsPreview && !!renderedMarkdown;
   // A Postgres migration (lib/schema-diff.ts): Diff | Schema, with the same cards as the Explanation's.
   const migration = isMigrationPath(entry.file.path) && !compactMove;
@@ -439,9 +442,10 @@ export function PrFileInspection({
         ref: entry.snapshot.metadata.headSha,
         path: entry.file.path,
       },
-    })
+      diffStyle: markdownView.diffStyle,
+    }, markdownFile)
       .then((value) => {
-        if (!cancelled) setMarkdownResult({ key: markdownKey, value });
+        if (!cancelled) setMarkdownResult({ key: markdownKey, file: markdownFile, value });
       })
       .catch((error: unknown) => {
         if (!cancelled)
@@ -450,7 +454,7 @@ export function PrFileInspection({
     return () => {
       cancelled = true;
     };
-  }, [markdownKey, contents, collapsed, markdownAttempt, compactMove]);
+  }, [markdownKey, markdownFile, contents, collapsed, markdownAttempt, compactMove, markdownView.diffStyle]);
   useEffect(() => {
     setSourceLocation(undefined);
     sourceJump.current = undefined;
@@ -1251,7 +1255,8 @@ export function PrFileInspection({
               this resource.
             </p>
           )}
-          {wantsPreview && !renderedMarkdown && !lfsSides.length && (
+          {/* Also when another edit style's rendering stays shown: its failure needs a visible error and Retry. */}
+          {wantsPreview && (!renderedMarkdown || markdownError?.key === markdownKey) && !lfsSides.length && (
             <div className="markdown-preview-status" role={markdownError?.key === markdownKey ? 'alert' : 'status'}>
               <span>
                 {markdownError?.key === markdownKey
@@ -1299,11 +1304,13 @@ export function PrFileInspection({
           )}
           {showingPreview && (
             <MarkdownReviewPreview
-              key={markdownKey}
+              key={markdownFile}
               review={renderedMarkdown}
               revealLocation={previewJump.current}
               showChanges={markdownView.changes}
               onChanges={(changes) => changeMarkdownView({ changes })}
+              diffStyle={markdownView.diffStyle}
+              onDiffStyle={(diffStyle) => changeMarkdownView({ diffStyle })}
               onSource={openMarkdownSource}
               onAsk={ask}
               canComment={!commit && comments.canComment && !contents?.lfs}

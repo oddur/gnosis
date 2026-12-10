@@ -5,6 +5,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import type { Root } from 'hast';
 import { ArrowDown, ArrowUp, ArrowRightLeft, Minus, Plus, Code2, MessageSquare, UnfoldVertical } from 'lucide-react';
 import type { MarkdownLocation, MarkdownReview } from '../lib/markdown-review';
+import { isMarkdownDiffStyle, type MarkdownDiffStyle } from '../lib/markdown-block-diff';
 import { markdownAnchorBlock, markdownBlockAt, markdownReviewContext } from '../lib/markdown-review-context';
 import { MarkdownImage, GitHubCodeBlock } from './Markdown';
 import { Button } from './ui/button';
@@ -47,6 +48,8 @@ export function MarkdownReviewPreview({
   review,
   showChanges,
   onChanges,
+  diffStyle,
+  onDiffStyle,
   onSource,
   onAsk,
   annotations,
@@ -56,6 +59,8 @@ export function MarkdownReviewPreview({
   review: MarkdownReview;
   showChanges: boolean;
   onChanges: (value: boolean) => void;
+  diffStyle: MarkdownDiffStyle;
+  onDiffStyle: (value: MarkdownDiffStyle) => void;
   onSource: (location?: MarkdownLocation) => void;
   onAsk?: (text: string) => void;
   annotations: Annotation[];
@@ -115,6 +120,17 @@ export function MarkdownReviewPreview({
       first?.focus({ preventScroll: true });
       first?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
     });
+  }
+  /** A draft comment would be lost when the preview changes: keep it, and say why nothing happened. */
+  function keepDraft() {
+    const draft = ref.current?.querySelector('textarea');
+    if (!draft) {
+      setDraftNotice('');
+      return false;
+    }
+    draft.focus();
+    setDraftNotice('Finish or cancel your comment before changing the preview.');
+    return true;
   }
   function navigate(delta: number) {
     const next = Math.max(0, Math.min(changes.length - 1, changeIndex + delta));
@@ -178,19 +194,31 @@ export function MarkdownReviewPreview({
             type="checkbox"
             checked={showChanges}
             onChange={(e) => {
-              const draft = ref.current?.querySelector('textarea');
-              if (draft) {
-                draft.focus();
-                setDraftNotice('Finish or cancel your comment before changing the preview.');
-                return;
-              }
-              setDraftNotice('');
+              if (keepDraft()) return;
               onChanges(e.target.checked);
               setSelected(undefined);
             }}
           />{' '}
           Show changes
         </label>
+        {showChanges && (
+          <label className="markdown-diff-style">
+            Edits
+            <select
+              aria-label="Show edits as"
+              value={diffStyle}
+              onChange={(e) => {
+                if (keepDraft() || !isMarkdownDiffStyle(e.target.value)) return;
+                onDiffStyle(e.target.value);
+                setSelected(undefined);
+              }}
+            >
+              <option value="auto">Automatic</option>
+              <option value="words">Word changes</option>
+              <option value="blocks">Whole blocks</option>
+            </select>
+          </label>
+        )}
         {showChanges && (
           <div className="markdown-review-navigation">
             <span aria-live="polite">

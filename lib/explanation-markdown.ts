@@ -10,6 +10,7 @@ export interface ExplanationMarkdownRequest {
   fileStatus?: FileMetadata['status'];
   beforeSource: MarkdownReviewRequest['beforeSource'];
   afterSource: MarkdownReviewRequest['afterSource'];
+  diffStyle?: MarkdownReviewRequest['diffStyle'];
 }
 
 /** Compare only saved topic sections. No moving-branch reads or invented lines between hunks. */
@@ -65,6 +66,7 @@ export async function buildExplanationMarkdown(request: ExplanationMarkdownReque
       after: content(group.after),
       beforeSource: request.beforeSource,
       afterSource: request.afterSource,
+      diffStyle: request.diffStyle,
     });
     const offset = (node: Root | RootContent) => {
       if (node.type === 'element') {

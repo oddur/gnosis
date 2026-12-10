@@ -10,6 +10,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import { diffArrays, diffWordsWithSpace, diffLines } from 'diff';
 import type { Root, RootContent, Element } from 'hast';
 import { githubMarkdownUrl } from './github-markdown';
+import { isMarkdownDiffStyle, prefersWholeBlock, wordChangeStats } from './markdown-block-diff';
 import type { MarkdownReview, MarkdownReviewBlock, MarkdownReviewRequest, MarkdownSide } from './markdown-review';
 
 const processor = unified()
@@ -21,7 +22,31 @@ const processor = unified()
 const root = (children: RootContent[]): Root => ({ type: 'root', children });
 const structural = new Set(['ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'blockquote']);
 const atomic = new Set(['pre', 'img', 'hr', 'input']);
+/** Blocks that may show as a whole old block, then a whole new one, when heavily rewritten (lib/markdown-block-diff.ts). */
+const wholeBlocks = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'tr', 'dt', 'dd']);
+/** Children that end a list item's own text: a nested list, a loose item's paragraphs, code. */
+const blockChildren = new Set([
+  'p',
+  'ul',
+  'ol',
+  'pre',
+  'blockquote',
+  'table',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'div',
+  'dl',
+]);
 const text = (value: string): RootContent => ({ type: 'text', value });
+const all = (node: RootContent): RootContent[] => [
+  node,
+  ...(node.type === 'element' ? node.children.flatMap(all) : []),
+];
 const element = (tagName: string, children: RootContent[], properties: Element['properties'] = {}): Element => ({
   type: 'element',
   tagName,
@@ -65,6 +90,7 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
   };
   const before = await parse(request.before),
     after = await parse(request.after);
+  const diffStyle = isMarkdownDiffStyle(request.diffStyle) ? request.diffStyle : 'auto';
   const signatures = new WeakMap<object, string>();
   const signature = (node: RootContent, preserve = false): string => {
     const cached = !preserve && signatures.get(node);
@@ -122,6 +148,73 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
     }
     return element(change === 'added' ? 'ins' : 'del', [copy], { 'data-md-change': change });
   };
+  const label = (side: MarkdownSide) =>
+    element('span', [text(side === 'before' ? 'Before' : 'After')], { className: ['md-whole-label'] });
+  /** The whole block, labelled, in the removed or added style. A row's label goes in its first cell. */
+  const whole = (node: Element, side: MarkdownSide): Element => {
+    const copy = prepare(node, side) as Element;
+    // The new block keeps the anchors (headings, footnotes); the old copy must not repeat them.
+    if (side === 'before') for (const n of all(copy)) if (n.type === 'element') delete n.properties.id;
+    Object.assign(copy.properties, {
+      'data-md-change': side === 'before' ? 'removed' : 'added',
+      'data-md-whole': side,
+    });
+    const host =
+      copy.tagName === 'tr'
+        ? copy.children.find((n): n is Element => n.type === 'element' && (n.tagName === 'td' || n.tagName === 'th'))
+        : copy;
+    // A task item's checkbox stays first, before the label.
+    const first = host?.children[0];
+    host?.children.splice(first?.type === 'element' && first.tagName === 'input' ? 1 : 0, 0, label(side));
+    return copy;
+  };
+  // Cells and line breaks separate words that sit side by side in the tree.
+  const plain = (nodes: RootContent[]): string =>
+    nodes
+      .map((n) =>
+        n.type === 'text'
+          ? n.value
+          : n.type === 'element'
+            ? plain(n.children) + (['td', 'th', 'br'].includes(n.tagName) ? ' ' : '')
+            : ''
+      )
+      .join('');
+  /**
+   * A heavily rewritten paragraph, heading, list item or table row: the whole old block, then the whole new one, rather
+   * than interleaved words. A list item's nested list or paragraphs still compare item by item below its own text.
+   */
+  const wholeBlock = (a: Element, b: Element): RootContent[] | undefined => {
+    const split = (node: Element) => {
+      const index = node.children.findIndex((n) => n.type === 'element' && blockChildren.has(n.tagName));
+      return index < 0 || node.tagName !== 'li'
+        ? { own: node.children, rest: [] }
+        : { own: node.children.slice(0, index), rest: node.children.slice(index) };
+    };
+    if (diffStyle === 'words') return;
+    const old = split(a),
+      next = split(b);
+    const oldText = plain(old.own),
+      newText = plain(next.own);
+    // A loose list item has only paragraphs: they decide for themselves.
+    if (!oldText.trim() && !newText.trim()) return;
+    const words = (value: string) => value.trim().split(/\s+/).join(' ');
+    if (
+      diffStyle === 'blocks'
+        ? words(oldText) === words(newText)
+        : !prefersWholeBlock(wordChangeStats(oldText, newText), diffStyle)
+    )
+      return;
+    if (!old.rest.length && !next.rest.length) return [whole(a, 'before'), whole(b, 'after')];
+    const part = (nodes: RootContent[], side: MarkdownSide) =>
+      plain(nodes).trim() ? [whole(element('div', nodes), side)] : [];
+    const copy = prepare(b, 'after') as Element;
+    copy.children = [
+      ...part(old.own, 'before'),
+      ...part(next.own, 'after'),
+      ...sequence(old.rest, next.rest),
+    ] as Element['children'];
+    return [copy];
+  };
   const sequence = (oldNodes: RootContent[], newNodes: RootContent[]): RootContent[] => {
     const parts = diffArrays(oldNodes, newNodes, { comparator: equal, timeout: 150, maxEditLength: 1500 });
     if (!parts)
@@ -132,13 +225,50 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
       if (part.removed && parts[i + 1]?.added) {
         const additions = parts[++i].value;
         const count = Math.max(part.value.length, additions.length);
+        // Rewritten items next to each other read as the old items, then the new ones (a rewritten list or table).
+        let olds: RootContent[] = [],
+          news: RootContent[] = [],
+          wholeGroup = false;
+        // One visible Before and After per group; later items keep theirs for screen readers.
+        const repeat = (node: RootContent) => {
+          const found = all(node).find(
+            (n) => n.type === 'element' && n.properties.className?.toString() === 'md-whole-label'
+          );
+          if (found?.type === 'element') found.properties.className = ['md-whole-label', 'md-whole-label-repeat'];
+        };
+        const flush = () => {
+          if (wholeGroup) [...olds.slice(1), ...news.slice(1)].forEach(repeat);
+          result.push(...olds, ...news);
+          olds = [];
+          news = [];
+          wholeGroup = false;
+        };
+        const lone = (node: RootContent, side: MarkdownSide) =>
+          wholeGroup && node.type === 'element' && wholeBlocks.has(node.tagName)
+            ? whole(node, side)
+            : mark(node, side === 'before' ? 'removed' : 'added', side);
         for (let j = 0; j < count; j++) {
           const a = part.value.at(j),
             b = additions.at(j);
-          result.push(
-            ...(a && b ? compare(a, b) : a ? [mark(a, 'removed', 'before')] : b ? [mark(b, 'added', 'after')] : [])
-          );
+          const pair = a && b ? compare(a, b) : undefined;
+          const replaced =
+            pair?.length === 2 &&
+            pair[0].type === 'element' &&
+            pair[0].properties['data-md-whole'] === 'before' &&
+            pair[1].type === 'element' &&
+            pair[1].properties['data-md-whole'] === 'after';
+          if (pair && !replaced) {
+            flush();
+            result.push(...pair);
+          } else if (pair) {
+            // Pairs come first, so items left over on one side join the whole-block group that precedes them.
+            wholeGroup = true;
+            olds.push(pair[0]);
+            news.push(pair[1]);
+          } else if (a) olds.push(lone(a, 'before'));
+          else if (b) news.push(lone(b, 'after'));
         }
+        flush();
       } else
         result.push(
           ...part.value.map((n) =>
@@ -147,6 +277,32 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
         );
     }
     return result;
+  };
+  /**
+   * Whole old items add list items to an ordered list: give each its own number, so an old item keeps its old ordinal
+   * and the items after it keep theirs.
+   */
+  const number = (list: Element) => {
+    const items = list.children.filter((n): n is Element => n.type === 'element' && n.tagName === 'li');
+    if (!items.some((li) => li.properties['data-md-whole'])) return;
+    const start = typeof list.properties.start === 'number' ? list.properties.start : 1;
+    let old = start,
+      next = start;
+    for (const li of items) {
+      const before = li.properties['data-md-whole'] === 'before' || li.properties['data-md-change'] === 'removed';
+      const after = li.properties['data-md-whole'] === 'after' || li.properties['data-md-change'] === 'added';
+      li.properties.value = String(before ? old : next);
+      if (!after) old++;
+      if (!before) next++;
+    }
+  };
+  // A heading's anchor follows its text, so an edited heading compares like a paragraph and links to its new anchor.
+  const sameProperties = (a: Element, b: Element) => {
+    const { id: oldId, ...old } = a.properties;
+    const { id: newId, ...next } = b.properties;
+    return /^h[1-6]$/.test(a.tagName)
+      ? JSON.stringify(old) === JSON.stringify(next)
+      : oldId === newId && JSON.stringify(old) === JSON.stringify(next);
   };
   const compare = (a: RootContent, b: RootContent): RootContent[] => {
     if (equal(a, b)) return [prepare(b, 'after')];
@@ -218,10 +374,13 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
       b.type === 'element' &&
       a.tagName === b.tagName &&
       !atomic.has(b.tagName) &&
-      JSON.stringify(a.properties) === JSON.stringify(b.properties)
+      sameProperties(a, b)
     ) {
+      const replaced = wholeBlocks.has(a.tagName) ? wholeBlock(a, b) : undefined;
+      if (replaced) return replaced;
       const copy = prepare(b, 'after') as Element;
       copy.children = sequence(a.children, b.children) as Element['children'];
+      if (copy.tagName === 'ol') number(copy);
       return [copy];
     }
     // Surface invisible destination changes as well as changed link text.

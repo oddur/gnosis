@@ -130,6 +130,24 @@ void app.whenReady().then(async () => {
     );
     assert.ok(await within("return [...root.querySelectorAll('del')].some(n=>n.textContent==='three')"));
     assert.ok(await within("return [...root.querySelectorAll('ins')].some(n=>n.textContent==='five')"));
+    // A heavily rewritten bullet shows the whole old item, then the whole new one, in the same list, each with its
+    // inline code and a visible label; the lightly edited paragraph keeps the word view.
+    const wholeItems = `const old=root.querySelector('li[data-md-whole=before]');const next=old?.parentElement.querySelector('li[data-md-whole=after]');return !!next&&!!(old.compareDocumentPosition(next)&Node.DOCUMENT_POSITION_FOLLOWING)&&!!old.querySelector('code')&&!!next.querySelector('code')&&!old.querySelector('del,ins')&&!next.querySelector('del,ins')&&old.querySelector('.md-whole-label').checkVisibility()&&next.querySelector('.md-whole-label').checkVisibility()`;
+    assert.ok(await within(wholeItems), 'Rewritten bullet renders as an old block and a new block');
+    assert.ok(
+      await within("const del=[...root.querySelectorAll('p del')].find(n=>n.textContent==='three');return !!del&&!del.closest('[data-md-whole]')"),
+      'Lightly edited paragraph stays word-level'
+    );
+    // The edit style choice overrides the threshold, both ways, and Automatic restores it.
+    const editStyle = (value: string) =>
+      within(`const s=root.querySelector('select[aria-label="Show edits as"]');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}))`);
+    await editStyle('words');
+    await wait(`!document.querySelector('${target} [data-md-whole]')&&[...document.querySelectorAll('${target} li')].some(li=>!!li.querySelector('del')&&li.textContent.includes('retry_exhausted')&&li.textContent.includes('dashboards'))`);
+    await editStyle('blocks');
+    await wait(`!!document.querySelector('${target} p[data-md-whole=before]')`);
+    await editStyle('auto');
+    await wait(`(()=>{const root=document.querySelector('${target}');${wholeItems}})()`);
+    await wait("localStorage.getItem('gnosis-markdown-view:v1')?.includes('\"diffStyle\":\"auto\"')");
     assert.ok(await within("return root.querySelectorAll('.markdown-context-gap').length > 0"));
     assert.ok(
       await within("return !root.querySelector('.markdown-review-document').textContent.includes('Keep credentials')")

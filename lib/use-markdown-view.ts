@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { readReviewState, writeReviewState } from './renderer-review-state';
+import { isMarkdownDiffStyle, type MarkdownDiffStyle } from './markdown-block-diff';
 interface MarkdownView {
   mode: 'source' | 'preview';
   changes: boolean;
+  /** Word changes, whole blocks, or chosen per block (lib/markdown-block-diff.ts). */
+  diffStyle: MarkdownDiffStyle;
 }
 const key = 'gnosis-markdown-view:v1';
 let value: MarkdownView | undefined;
@@ -15,7 +18,11 @@ function load(): MarkdownView {
     } catch {
       /* Default before storage is ready. */
     }
-    value = { mode: saved?.mode === 'source' ? 'source' : 'preview', changes: saved?.changes !== false };
+    value = {
+      mode: saved?.mode === 'source' ? 'source' : 'preview',
+      changes: saved?.changes !== false,
+      diffStyle: isMarkdownDiffStyle(saved?.diffStyle) ? saved.diffStyle : 'auto',
+    };
   }
   return value;
 }
