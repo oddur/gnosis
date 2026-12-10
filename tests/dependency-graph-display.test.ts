@@ -79,14 +79,29 @@ function pictureShape(data: DependencyDiagramData, open: ReadonlySet<string>) {
   return { nodes: nodes.sort(), edges: edges.sort() };
 }
 
+const parts = (data: DependencyDiagramData) => changeSummary(data).map((part) => [part.kind, part.count, part.added, part.removed]);
+
 void test('the summary line: each kind present with its signed change, then moves and new cycles', () => {
-  const modules = changeSummary(modulesOf());
-  assert.equal(summaryText(modules), '5 modules +1 −12 · 5 imports +3 −13 · 1 new cycle');
-  assert.equal(summaryPartWords(modules[1]), '5 imports, 3 added, 13 removed');
-  assert.equal(summaryText(changeSummary(callsOf())), '4 definitions +1 · 4 calls +3 −1 · 1 moved');
-  // Only the kinds present: no moves, no cycles, no +0.
+  assert.deepEqual(parts(modulesOf()), [
+    ['modules', 5, 1, 12],
+    ['imports', 5, 3, 13],
+    ['cycles', 1, 0, 0],
+  ]);
+  assert.deepEqual(parts(callsOf()), [
+    ['definitions', 4, 1, 0],
+    ['calls', 4, 3, 1],
+    ['moved', 1, 0, 0],
+  ]);
+  // The line shows a + only with an addition and a − only with a removal, and says both in words.
+  const line = summaryText(changeSummary(modulesOf()));
+  assert.ok(line.includes('+1') && line.includes('−12') && !line.includes('+0') && !line.includes('−0'));
+  assert.ok(summaryPartWords(changeSummary(modulesOf())[1]).includes('13 removed'));
+  // Only the kinds present: no moves, no cycles.
   const plain: DependencyDiagramData = { view: 'modules', nodes: [node('a.ts', 'changed'), node('b.ts', 'context')], edges: [edge('a.ts', 'b.ts', 'unchanged')] };
-  assert.equal(summaryText(changeSummary(plain)), '2 modules · 1 import');
+  assert.deepEqual(parts(plain), [
+    ['modules', 2, 0, 0],
+    ['imports', 1, 0, 0],
+  ]);
   assert.deepEqual(changeSummary({ view: 'calls', nodes: [], edges: [] }), []);
 });
 
@@ -110,7 +125,11 @@ void test('a moved node: its old place is drawn, the edges it had there removed 
   assert.match(source, /-\.->\|before the move\|/);
   assert.match(source, /==>\|after the move\|/);
   // A move is counted as a move, not as an added and a removed call.
-  assert.equal(summaryText(changeSummary(data)), '2 definitions · 1 call · 1 moved');
+  assert.deepEqual(parts(data), [
+    ['definitions', 2, 0, 0],
+    ['calls', 1, 0, 0],
+    ['moved', 1, 0, 0],
+  ]);
 });
 
 void test('folds: 10 or more siblings added or removed together, by folder, deterministic', () => {
@@ -133,6 +152,13 @@ void test('folds: 10 or more siblings added or removed together, by folder, dete
   const open = displayGraph(data, new Set(['fold:removed:old']));
   assert.equal(open.nodes.length, data.nodes.length);
   assert.equal(open.edges.length, data.edges.length);
+  // Files and packages in one folder fold on their own, each with its own kind.
+  const packages = Array.from({ length: FOLD_MIN }, (_, i) => node(`old/p${i}/`, 'removed'));
+  const both = foldGroups({ ...data, nodes: [...data.nodes, ...packages] });
+  assert.deepEqual(both.map((fold) => [fold.id, fold.noun, fold.members.length]), [
+    ['fold:removed:old', 'files', FOLD_MIN],
+    ['fold:removed:packages:old', 'packages', FOLD_MIN],
+  ]);
   // Mixed statuses or a moved node's old place never fold together.
   assert.deepEqual(foldGroups({ ...data, nodes: data.nodes.map((item, i) => (i === 3 ? { ...item, status: 'context' } : item)) }), []);
 });
@@ -205,6 +231,8 @@ void test('the picture names each change in words and reserves the row on unchan
   assert.match(prepared, /n2\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
   const removed = prepareMermaid(dependencyMermaid(modulesOf()).source, 'architecture', DIAGRAM_TOKENS.dark, true);
   assert.match(removed, /f0\[".*<span class='dg-status dg-status-removed'>Removed<\/span>"\]:::removed/);
+  // A fold's label is a count, not a name: it sits in an inline block, so the removed strike-through skips it.
+  assert.match(removed, /f0\["<span class='dg-fold-label'>12 files removed<\/span><br\/><span class='dg-fold-label'>/);
   // Other diagrams keep their own marks.
   assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
   // A removed node in any flowchart says so in words too, not only struck and dashed.
@@ -231,7 +259,7 @@ void test('an export carries each view with its folds drawn open, and reads it b
     assert.ok(modules?.dependency, 'the module view');
     assert.equal(modules.dependency.nodes.length, modulesOf().nodes.length);
     assert.deepEqual(modules.dependency.variants?.map((variant) => variant.open), [['fold:removed:deps/legacy']]);
-    assert.equal(summaryText(changeSummary(modules.dependency)), '5 modules +1 −12 · 5 imports +3 −13 · 1 new cycle');
+    assert.deepEqual(parts(modules.dependency), parts(modulesOf()));
     assert.ok(sources.includes(dependencyMermaid(modulesOf(), new Set(['fold:removed:deps/legacy'])).source), 'the open fold is drawn');
     // Without code, nodes name no file or line.
     if (code === 'none') assert.ok(modules.dependency.nodes.every((item) => item.path === undefined && item.line === undefined));

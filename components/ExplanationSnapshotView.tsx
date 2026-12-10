@@ -583,6 +583,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     () => asDiagrams((snapshot.overview?.diagrams ?? []).filter((diagram) => diagram.kind === 'architecture')),
     [snapshot.overview]
   );
+  // One copy of the overview's diagrams: a dependency graph's view (exportedDependency) keeps its identity across renders.
+  const overviewPlaces = useMemo(() => [{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview?.diagrams ?? []) }], [snapshot.overview]);
   const termSource = useMemo<TermSource>(() => {
     const byId = new Map(sections.map((section, index) => [section.id, { index: index + 1, title: section.title }]));
     return { terms: snapshot.terms ?? {}, section: (id) => byId.get(id), openSection: (index) => go(index) };
@@ -718,14 +720,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   {snapshot.overview.diagrams.length > 0 && (
                     <div className="explanation-overview-diagrams">
                       {desktop ? (
-                        <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
+                        <DiagramStack places={overviewPlaces} variant="overview" />
                       ) : (
                         <details className="snapshot-fold">
                           <summary>
                             Show {snapshot.overview.diagrams.length} {snapshot.overview.diagrams.length === 1 ? 'diagram' : 'diagrams'}
                           </summary>
                           <div className="snapshot-aside">
-                            <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
+                            <DiagramStack places={overviewPlaces} variant="overview" />
                           </div>
                         </details>
                       )}

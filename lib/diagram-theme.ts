@@ -197,6 +197,7 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.dg-status-changed{color:${tokens.foreground};}`,
     `.dg-status-removed,.dg-status-old{color:${tokens.mutedForeground};border-color:${tokens.mutedForeground};border-style:dashed;}`,
     `.dg-status-none{visibility:hidden;}`,
+    `.dg-fold-label{display:inline-block;text-decoration:none;}`,
     `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
     `.node.changed .nodeLabel{font-weight:600;}`,
     `.edgeLabel,.edgeLabel p{color:${tokens.mutedForeground};font-size:12px;}`,
@@ -347,6 +348,8 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
           ? escapeLabel(line)
           : `<span class='dg-role'>${escapeLabel(line)}</span>`
     );
+    // A fold's label is a count, not a name: it is never struck (an inline block takes no decoration from its node).
+    if (graph && /^f\d+$/.test(node.id)) parts.forEach((part, index) => (parts[index] = `<span class='dg-fold-label'>${part}</span>`));
     if (graph) parts.push(graphStatus(node.id, node.role));
     else if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
     else if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);

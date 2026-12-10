@@ -454,9 +454,11 @@ void app.whenReady().then(async () => {
     const graph = "document.querySelector('[data-diagram-id=dependencies-modules]')";
     const graphDrawn = `!!${graph}?.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`;
     await wait(graphDrawn, 'the exported dependency graph');
-    const summary = await js<string>(`${graph}.querySelector('.dependency-summary')?.textContent ?? ''`);
-    assert.match(summary, /modules \+1 −12/, `the summary line: ${summary}`);
-    assert.match(summary, /imports \+3 −13/, `the summary line: ${summary}`);
+    const summary = await js<string[][]>(`[...${graph}.querySelectorAll('.dependency-summary-part')].map(p=>[p.dataset.kind,p.dataset.count,p.dataset.added,p.dataset.removed])`);
+    assert.deepEqual(summary.slice(0, 2), [
+      ['modules', '5', '1', '12'],
+      ['imports', '5', '3', '13'],
+    ], 'the summary line');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
     await js(`${graph}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);

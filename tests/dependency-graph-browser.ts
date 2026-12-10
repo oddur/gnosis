@@ -64,9 +64,14 @@ void app.whenReady().then(async () => {
     assert.ok(labels.includes('removed'), `a removed edge: ${labels.join(', ')}`);
     // The summary line under the picture: each kind with its signed change, said in words too.
     const modules = card('dependencies-modules', dialog);
-    const summary = await js<string>(`${modules}.querySelector('.dependency-summary').textContent`);
-    assert.match(summary, /5 modules \+1 −12/, `the summary line: ${summary}`);
-    assert.match(summary, /5 imports, 3 added, 13 removed/, `the summary in words: ${summary}`);
+    const summary = await js<string[][]>(
+      `[...${modules}.querySelectorAll('.dependency-summary-part')].map(p=>[p.dataset.kind,p.dataset.count,p.dataset.added,p.dataset.removed,String(!!p.querySelector('.sr-only')?.textContent)])`
+    );
+    assert.deepEqual(summary, [
+      ['modules', '5', '1', '12', 'true'],
+      ['imports', '5', '3', '13', 'true'],
+      ['cycles', '1', '0', '0', 'true'],
+    ], 'the summary line, each part with its words');
     // Changes named in words on the nodes: Added, Removed (struck, dashed), and the reserved row on unchanged ones.
     const words = await js<Record<string, string>>(
       `Object.fromEntries([...${modules}.querySelectorAll('svg g.node')].map(n=>[n.querySelector('.nodeLabel')?.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].trim(),n.querySelector('.dg-status')?.textContent+(n.querySelector('.dg-status-none')?':hidden':'')]))`
@@ -74,7 +79,8 @@ void app.whenReady().then(async () => {
     assert.equal(words['batch.tsdeps/'], 'Added', JSON.stringify(words));
     assert.equal(words['12 files removeddeps/legacy/'], 'Removed', JSON.stringify(words));
     assert.equal(words['log.tsdeps/'], 'Old place:hidden', JSON.stringify(words));
-    assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.removed .nodeLabel')).textDecorationLine`), 'line-through', 'a removed name is struck');
+    assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.removed .nodeLabel')).textDecorationLine`), 'line-through', 'a removed node is struck');
+    assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.dg-fold .dg-fold-label')).display`), 'inline-block', "a fold's count label takes no strike-through");
     await capture('changes-dependencies-modules');
 
     // The fold: one node for the 12 removed files, opened in place, closed again with Hide.
@@ -82,9 +88,12 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${modules}.querySelector('svg g.node.dg-fold').getAttribute('aria-expanded')`), 'false');
     await js(`${modules}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
     await wait(`${drawnModules}&&!${modules}.querySelector('svg g.node.dg-fold')&&${modules}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens');
+    // Focus moves to the counterpart: the Hide button, then back to the fold's node.
+    await wait(`document.activeElement?.textContent==='Hide 12 files removed'`, 'focus on Hide');
     await capture('changes-dependencies-fold-open');
     await press('Hide 12 files removed', modules);
     await wait(`${drawnModules}&&!!${modules}.querySelector('svg g.node.dg-fold')`, 'Hide closes the fold');
+    await wait(`document.activeElement?.matches?.('svg g.node.dg-fold')`, 'focus on the fold node');
 
     // Show as list: the same graph, a group per module drawn and a row per import drawn, glyphs with words.
     const pictureNodes = await js<string[]>(`[...${modules}.querySelectorAll('svg g.node .nodeLabel')].map(l=>l.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].replace(/\\s+/g,''))`);
@@ -99,8 +108,12 @@ void app.whenReady().then(async () => {
     // The fold opens in the list too, and closes again.
     await press('Show 12 files', modules);
     await wait(`${modules}.querySelectorAll('.dependency-list-group').length===${pictureNodes.length - 1 + 12}`, 'the fold opens in the list');
+    await wait(`document.activeElement?.textContent==='Hide 12 files removed'`, 'focus on the list Hide');
     await press('Hide 12 files removed', modules);
     await wait(`${modules}.querySelectorAll('.dependency-list-group').length===${pictureNodes.length}`, 'and closes');
+    await wait(`document.activeElement?.textContent==='Show 12 files'`, 'focus on Show');
+    // Expand has nothing to show for a list.
+    assert.equal(await js(`!!${modules}.querySelector('.explanation-diagram-expand')`), false, 'no Expand in list mode');
     await capture('changes-dependencies-list');
     await js(`${modules}.querySelector('.dependency-list-switch').click()`);
     await wait(drawnModules, 'the picture again');

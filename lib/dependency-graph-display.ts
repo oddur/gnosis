@@ -103,16 +103,10 @@ export function foldGroups(data: DependencyDiagramData): FoldGroup[] {
   for (const node of [...data.nodes].sort((a, b) => a.id.localeCompare(b.id))) {
     if (node.status !== 'added' && node.status !== 'removed') continue;
     const parent = parentOf(node, data.view);
-    const id = `fold:${node.status}:${parent}`;
-    const group = groups.get(id) ?? {
-      id,
-      status: node.status,
-      parent,
-      members: [],
-      noun: data.view === 'calls' ? 'definitions' : node.id.endsWith('/') ? 'packages' : 'files',
-    };
-    // Files and packages in one folder are counted apart: a fold names one kind.
-    if (data.view === 'modules' && group.members.length && group.noun !== (node.id.endsWith('/') ? 'packages' : 'files')) continue;
+    // Files and packages in one folder fold apart: a fold names one kind.
+    const noun = data.view === 'calls' ? 'definitions' : node.id.endsWith('/') ? 'packages' : 'files';
+    const id = noun === 'packages' ? `fold:${node.status}:packages:${parent}` : `fold:${node.status}:${parent}`;
+    const group = groups.get(id) ?? { id, status: node.status, parent, members: [], noun };
     group.members.push(node.id);
     groups.set(id, group);
   }
@@ -394,7 +388,7 @@ export function changeList(data: DependencyDiagramData, open: ReadonlySet<string
   return [...groups.values()];
 }
 
-/** The list as plain text, one row a line with its glyph: what Copy and the text version read. */
+/** The list as plain text, one row a line with its glyph: what the diagram card's Text version reads. */
 export function listText(groups: readonly ListGroup[]): string {
   const lines: string[] = [];
   for (const group of groups) {

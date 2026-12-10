@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import {
   LEGEND_LIMIT,
@@ -10,7 +10,9 @@ import {
   displayGraph,
   foldLabel,
   legendMarks,
+  listText,
   summaryPartWords,
+  summaryText,
   type ChangeMark,
   type DependencyDiagramData,
   type FoldGroup,
@@ -40,6 +42,11 @@ export interface DependencyView {
   setAsList: (on: boolean) => void;
   /** A fold can open: false in an export that has no drawing for it. */
   foldable: boolean;
+  /** What a fold toggle left to focus (`hide:<fold>` or `show:<fold>`), until `focused`. */
+  focus?: string;
+  focused: () => void;
+  /** The Text version of the picture. */
+  text: string;
 }
 
 /** The dependency view state of a diagram card, or undefined for any other diagram. */
@@ -47,15 +54,18 @@ export function useDependencyView(diagram: ExplanationDiagram): DependencyView |
   const data = diagram.dependency;
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [asList, setAsList] = useState(false);
-  const toggle = useCallback(
-    (fold: string) =>
-      setOpen((current) => {
-        const next = new Set(current);
-        if (!next.delete(fold)) next.add(fold);
-        return next;
-      }),
-    []
-  );
+  // After a fold opens or closes, focus goes to its counterpart: the Hide button, or the fold's node or Show button.
+  const [focus, setFocus] = useState<string>();
+  const openRef = useRef(open);
+  openRef.current = open;
+  const toggle = useCallback((fold: string) => {
+    const next = new Set(openRef.current);
+    const closing = next.delete(fold);
+    if (!closing) next.add(fold);
+    setOpen(next);
+    setFocus(`${closing ? 'show' : 'hide'}:${fold}`);
+  }, []);
+  const focused = useCallback(() => setFocus(undefined), []);
   const drawn = useMemo(() => {
     if (!data) return undefined;
     const { source, links, folds } = dependencyMermaid(data, open);
@@ -63,10 +73,12 @@ export function useDependencyView(diagram: ExplanationDiagram): DependencyView |
       diagram: { ...diagram, mermaid: source, ...(links.length ? { links } : {}) },
       foldNodes: new Map(folds.map(({ node, fold }) => [node, fold])),
       folds: displayGraph(data, open).folds,
+      // The Text version: the summary line, then the list as text, glyphs and all.
+      text: [summaryText(changeSummary(data)), listText(changeList(data, open))].filter(Boolean).join('\n\n'),
     };
   }, [data, diagram, open]);
   if (!data || !drawn) return undefined;
-  return { data, ...drawn, open, toggle, asList, setAsList, foldable: data.foldable !== false };
+  return { data, ...drawn, open, toggle, asList, setAsList, foldable: data.foldable !== false, focus, focused };
 }
 
 /** Above the picture: the Show as list switch and the legend. */
@@ -87,7 +99,7 @@ export function DependencyChangeBar({ view }: { view: DependencyView }) {
         </span>
         Show as list
       </button>
-      <DependencyLegend marks={marks} view={view.data.view} />
+      <DependencyLegend marks={marks} view={view.data.view} foldable={view.foldable} />
     </div>
   );
 }
@@ -102,7 +114,7 @@ export function DependencyChangeFooter({ view }: { view: DependencyView }) {
       {!view.asList && opened.length > 0 && (
         <div className="dependency-fold-controls">
           {opened.map((fold) => (
-            <Button key={fold.id} variant="outline" size="sm" aria-expanded="true" onClick={() => view.toggle(fold.id)}>
+            <Button key={fold.id} variant="outline" size="sm" aria-expanded="true" data-fold-focus={`hide:${fold.id}`} onClick={() => view.toggle(fold.id)}>
               Hide {foldLabel(fold)}
             </Button>
           ))}
@@ -118,7 +130,7 @@ export function DependencySummary({ parts }: { parts: readonly SummaryPart[] }) 
   return (
     <p className="dependency-summary" data-testid="dependency-summary">
       {parts.map((part, index) => (
-        <span key={part.kind} className="dependency-summary-part" data-kind={part.kind}>
+        <span key={part.kind} className="dependency-summary-part" data-kind={part.kind} data-count={part.count} data-added={part.added} data-removed={part.removed}>
           {index > 0 && (
             <span className="dependency-summary-sep" aria-hidden="true">
               {' · '}
@@ -173,7 +185,7 @@ function DependencyListGroup({ group, view, openedHere }: { group: ListGroup; vi
   return (
     <li className="dependency-list-group" data-group={group.id} data-mark={group.mark} aria-labelledby={headingId}>
       {openedHere && (
-        <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="true" onClick={() => view.toggle(openedHere.id)}>
+        <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="true" data-fold-focus={`hide:${openedHere.id}`} onClick={() => view.toggle(openedHere.id)}>
           Hide {foldLabel(openedHere)}
         </Button>
       )}
@@ -184,7 +196,7 @@ function DependencyListGroup({ group, view, openedHere }: { group: ListGroup; vi
         </span>
         {group.detail && <span className="dependency-list-note">{group.detail}</span>}
         {view.data.view === 'modules' && group.fold && view.foldable && (
-          <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="false" onClick={() => view.toggle((group.fold as FoldGroup).id)}>
+          <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="false" data-fold-focus={`show:${group.fold.id}`} onClick={() => view.toggle((group.fold as FoldGroup).id)}>
             Show {group.fold.members.length} {group.fold.noun}
           </Button>
         )}
@@ -199,7 +211,7 @@ function DependencyListGroup({ group, view, openedHere }: { group: ListGroup; vi
               </span>
               {row.note && <span className="dependency-list-note">{row.note}</span>}
               {row.fold && view.foldable && (
-                <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="false" onClick={() => view.toggle((row.fold as FoldGroup).id)}>
+                <Button variant="outline" size="sm" className="dependency-list-fold" aria-expanded="false" data-fold-focus={`show:${row.fold.id}`} onClick={() => view.toggle((row.fold as FoldGroup).id)}>
                   Show {row.fold.members.length} {row.fold.noun}
                 </Button>
               )}
@@ -218,7 +230,7 @@ const EDGE = (dash?: string, width = 1.5) => (
 );
 
 /** What each mark means, in words: a line style or a labelled chip, never a colour alone. */
-function legendItem(mark: LegendMark, view: DependencyDiagramData['view']) {
+function legendItem(mark: LegendMark, view: DependencyDiagramData['view'], foldable: boolean) {
   const edge = view === 'modules' ? 'import' : 'call';
   switch (mark) {
     case 'edge-added':
@@ -281,14 +293,14 @@ function legendItem(mark: LegendMark, view: DependencyDiagramData['view']) {
         </>
       );
     case 'fold':
-      return <>A folded group of 10 or more: select it to show them</>;
+      return foldable ? <>A folded group of 10 or more: select it to show them</> : <>A folded group of 10 or more</>;
     case 'cycle':
       return <>“cycle”: an edge on a new import cycle</>;
   }
 }
 
 /** The legend: the marks the picture draws, the first few shown and the rest behind "N more". */
-export function DependencyLegend({ marks, view }: { marks: readonly LegendMark[]; view: DependencyDiagramData['view'] }) {
+export function DependencyLegend({ marks, view, foldable = true }: { marks: readonly LegendMark[]; view: DependencyDiagramData['view']; foldable?: boolean }) {
   const [all, setAll] = useState(false);
   const shown = all ? marks : marks.slice(0, LEGEND_LIMIT);
   const more = marks.length - shown.length;
@@ -296,7 +308,7 @@ export function DependencyLegend({ marks, view }: { marks: readonly LegendMark[]
     <ul className="dependency-legend" aria-label="Legend">
       {shown.map((mark) => (
         <li key={mark} data-mark={mark}>
-          {legendItem(mark, view)}
+          {legendItem(mark, view, foldable)}
         </li>
       ))}
       {(more > 0 || (all && marks.length > LEGEND_LIMIT)) && (

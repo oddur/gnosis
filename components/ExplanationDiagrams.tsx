@@ -311,7 +311,28 @@ export function DiagramCard({
   // A dependency graph (lib/dependency-graph-display.ts) draws the picture for its open folds, and can show a list.
   const dependency = useDependencyView(diagram);
   const drawn = dependency?.diagram ?? diagram;
-  const text = useMemo(() => diagramTextAlternative(drawn), [drawn]);
+  const text = useMemo(() => dependency?.text ?? diagramTextAlternative(drawn), [drawn, dependency?.text]);
+  // After a fold opens or closes, its counterpart takes focus once it is drawn (components/DependencyChange.tsx).
+  const figure = useRef<HTMLElement>(null);
+  const pendingFocus = dependency?.focus;
+  const focused = dependency?.focused;
+  useEffect(() => {
+    const root = figure.current;
+    if (!pendingFocus || !root) return;
+    const attempt = () => {
+      const target = [...root.querySelectorAll<HTMLElement | SVGElement>('[data-fold-focus]')].find((element) => element.dataset.foldFocus === pendingFocus);
+      if (!target) return false;
+      target.focus();
+      focused?.();
+      return true;
+    };
+    if (attempt()) return;
+    const observer = new MutationObserver(() => {
+      if (attempt()) observer.disconnect();
+    });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-fold-focus'] });
+    return () => observer.disconnect();
+  }, [pendingFocus, focused]);
   // A linked node opens its code: here when the section shows it, else in Changes. A closed fold opens in place.
   const activate = useMemo(() => {
     const links = new Map((drawn.links ?? []).map((link) => [link.node, link]));
@@ -328,11 +349,11 @@ export function DiagramCard({
     return { act, reachable, links, ...(folds?.size ? { folds, toggle: dependency?.toggle } : {}) };
   }, [drawn.links, canShowCode, onShowCode, onOpenInChanges, dependency?.foldNodes, dependency?.foldable, dependency?.toggle]);
   return (
-    <figure className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
+    <figure ref={figure} className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
       <header className="explanation-diagram-head">
         <h3 className="explanation-diagram-title">{diagram.title}</h3>
         <span className="explanation-diagram-kind">{diagram.computed ? 'Built from the code' : KIND_LABEL[diagram.kind]}</span>
-        {diagram.mermaid && !diagram.legacy && (
+        {diagram.mermaid && !diagram.legacy && !dependency?.asList && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -676,6 +697,7 @@ function MermaidArt({
         element.setAttribute('role', 'button');
         element.setAttribute('aria-expanded', 'false');
         element.setAttribute('aria-label', foldNodeLabel(fold));
+        element.dataset.foldFocus = `show:${fold.id}`;
         const open = () => toggle(fold.id);
         const key = (event: KeyboardEvent) => {
           if (event.key !== 'Enter' && event.key !== ' ') return;
