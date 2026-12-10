@@ -431,13 +431,13 @@ void app.whenReady().then(async () => {
       "(()=>{const d=document.querySelector('.snapshot-document');const top=d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(top>0&&d.scrollTop>=d.scrollHeight-d.clientHeight-1)})()",
       'the jump to section 2 lands'
     );
-    const fullTop = await js<number>("document.querySelector('.snapshot-document').scrollTop");
-    assert.ok(fullTop > 0, 'section 2 is scrolled to');
+    const sectionTwoAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
+    const fullOffset = await js<number>(sectionTwoAt);
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
     // Full again with the toggle: where Full was, at section 2.
     await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(document.querySelector('.snapshot-document').scrollTop-${fullTop})<=1`, 'Full keeps its place across the Brief');
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, 'Full keeps its place across the Brief');
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
     // A link to a section opens on Full, whatever view the file was exported from.

@@ -288,7 +288,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   /** A section asked for while the Brief shows, with the caller's options: it goes there once Full shows. */
   const pendingSection = useRef<{ index: number; options: { focus?: boolean; updateUrl?: boolean; instant?: boolean } } | undefined>(undefined);
   /** Where Full was when the toggle showed the Brief: the toggle back to Full returns there. */
-  const fullPlace = useRef<{ top: number; pageTop: number; nav: ReaderNav } | undefined>(undefined);
+  const fullPlace = useRef<{ index: number; offset: number; nav: ReaderNav } | undefined>(undefined);
   const go = useCallback(
     (
       requested: number,
@@ -545,14 +545,41 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     const place = fullPlace.current;
     if (view !== 'full' || !place) return;
     fullPlace.current = undefined;
-    if (main.current) main.current.scrollTop = place.top;
-    if (document.scrollingElement) document.scrollingElement.scrollTop = place.pageTop;
+    const page = main.current;
+    if (!page) return;
+    // By the section and the reader's offset into it, not by pixels: diagrams above take their height again as the
+    // document shows. The place is held while they do, until the reader moves or a few seconds pass, as `open` holds.
+    const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
+    let held: number | undefined;
+    const put = () => {
+      const target = sectionElement(place.index);
+      if (!target) return;
+      const top = scroller === page ? page.getBoundingClientRect().top : 0;
+      scroller.scrollTop += target.getBoundingClientRect().top - top - place.offset;
+      held = scroller.scrollTop;
+    };
+    put();
     setNav(place.nav);
+    const observer = new ResizeObserver(() => (held === undefined || holdsPlace(held, scroller.scrollTop) ? put() : stop()));
+    const stop = () => {
+      observer.disconnect();
+      for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.removeEventListener(event, stop);
+      clearTimeout(timer);
+    };
+    const timer = setTimeout(stop, 3000);
+    for (const child of page.children) observer.observe(child);
+    for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.addEventListener(event, stop, { passive: true });
+    return stop;
   }, [view, setNav]);
   const changeView = useCallback(
     (next: ExplanationView) => {
-      if (next === 'brief' && viewRef.current === 'full')
-        fullPlace.current = { top: main.current?.scrollTop ?? 0, pageTop: document.scrollingElement?.scrollTop ?? 0, nav: nav.current };
+      const page = main.current;
+      const at = page && sectionElement(nav.current.index);
+      if (next === 'brief' && viewRef.current === 'full' && page && at) {
+        const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
+        const top = scroller === page ? page.getBoundingClientRect().top : 0;
+        fullPlace.current = { index: nav.current.index, offset: top - at.getBoundingClientRect().top, nav: nav.current };
+      }
       setView(next);
     },
     []
