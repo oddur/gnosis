@@ -227,6 +227,9 @@ import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, 
 import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
+import { wantsBrief, briefActivityNote } from '../lib/explanation-brief';
+import { writeExplanationBrief } from '../lib/explanation-brief-pass';
+import { normalizeExplanationViews } from '../lib/explanation-view';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { definitionKey } from '../lib/decision-diagram';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
@@ -1951,6 +1954,7 @@ function readPreferencesFile(): Preferences {
     if (!('autoBriefings' in stored)) stored.autoBriefings = stored.proactiveMode === true;
     stored.repositorySettings = normalizeRepositorySettings(stored.repositorySettings);
     stored.localExplanationPreferences = normalizeLocalExplanationPreferences(stored.localExplanationPreferences);
+    if (stored.explanationViews !== undefined) stored.explanationViews = normalizeExplanationViews(stored.explanationViews);
     stored.repositoryBriefingDailyLimit = normalizeBriefingLimit(stored.repositoryBriefingDailyLimit);
     stored.githubCacheSizeMB = normalizeGitHubCacheMB(stored.githubCacheSizeMB);
     stored.prInactivityDays = normalizePrInactivityDays(stored.prInactivityDays);
@@ -1980,7 +1984,7 @@ function savePreferences(prefs: Preferences): void {
 function savePreferencesFile(prefs: Preferences): void {
   const file = getPreferencesPath(), temporary = file + '.tmp';
   try {
-  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), editor: editorPreference(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
+  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), ...(prefs.explanationViews !== undefined ? { explanationViews: normalizeExplanationViews(prefs.explanationViews) } : {}), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), editor: editorPreference(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
     fs.renameSync(temporary, file);
   } finally { fs.rmSync(temporary, { force: true }); preferencesFile.clear(); }
 }
@@ -4513,6 +4517,39 @@ async function runBackgroundGeneration(
       : [];
     const savedFindings = [...keptFindings, ...[...(research?.findings.values() ?? [])].flat().map(savedFinding)];
 
+    // The Brief (lib/explanation-brief-pass.ts): one call after the sections and the overview, from their text, never
+    // the code; two or more sections only, with "Write a Brief" on. It fails closed: no Brief, with the reason saved and
+    // in Activity. Cancellation still cancels the explanation.
+    let brief: ReviewGuide['brief'];
+    let briefUnavailable: string | undefined;
+    if (wantsBrief(prefs.writeBrief, resolvedSlides.length)) {
+      reportReviewPhase({ reviewId, phase: 'Writing Brief' });
+      explanationBuilds.event(reviewId, { type: 'brief', status: 'running' });
+      const written = await writeExplanationBrief(
+        {
+          title: prData.title,
+          description: prData.description ?? '',
+          overview: finalSummary,
+          sections: resolvedSlides,
+          findings: savedFindings,
+          sources: {
+            diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
+            context: [explanationSource, ...writerSources.values()],
+            findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
+          },
+        },
+        { model, effort, conventions: request.instructions, signal, generate: (options: GenerateOptions) => getProvider(provider).generate(options) }
+      );
+      if ('brief' in written) {
+        brief = written.brief;
+        explanationBuilds.event(reviewId, { type: 'brief', status: 'done', note: briefActivityNote(written.brief, written.rewritten) });
+      } else {
+        briefUnavailable = written.unavailable;
+        console.warn(`[brief] ${reviewId}: ${written.unavailable}`);
+        explanationBuilds.event(reviewId, { type: 'brief', status: 'unavailable', note: written.unavailable });
+      }
+    }
+
     const generationDurationMs = Date.now() - generationStart;
 
     // Sanitize reviewChecks — clear invalid file/line refs so they render as non-clickable
@@ -4622,6 +4659,8 @@ async function runBackgroundGeneration(
       summary: aiResult?.summary || plan?.summary || '',
       ...(overviewDiagrams ? { overviewDiagrams } : {}),
       ...(overviewDiagramPlan ? { overviewDiagramPlan } : {}),
+      ...(brief ? { brief } : {}),
+      ...(briefUnavailable ? { briefUnavailable } : {}),
       riskLevel: aiResult?.riskLevel || plan?.riskLevel || 'low',
       riskRationale: aiResult?.riskRationale || plan?.riskRationale || '',
       ...savedShape(aiResult?.shapeInfo ?? plan?.shapeInfo),

@@ -6,6 +6,7 @@ import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { mermaidKindOf, readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
 import { singleSection } from './explanation-shape';
+import { readSavedBrief, type ExplanationBrief, type ExplanationView } from './explanation-brief';
 import { normalizeReviewTerms } from './explanation-terms';
 import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
 import { withoutCheckMarks } from './narrative-review';
@@ -167,6 +168,8 @@ export interface SnapshotOptions {
    * and the code link as they do in the tab. Without it, nothing links.
    */
   symbols?: SymbolResolver;
+  /** The view on screen when exporting: a snapshot with a Brief opens on it (`ExplanationSnapshot.view`). */
+  view?: ExplanationView;
 }
 
 /** The file blocks a section's code column shows, cut as SlideView and ReviewDiff cut them. */
@@ -694,6 +697,25 @@ export async function buildExplanationSnapshot(
         summary: showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(review.summary, review.findings, repos), code))),
         diagrams: await snapshotDiagrams(review, withComputed(readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), await computedWork, SNAPSHOT_LIMITS.diagramsPerPlace), code, renderers),
       };
+  // The Brief, its prose prepared as the overview's is, its section numbers as this export numbers sections. None for
+  // a single section, which has no overview; an idea whose section is not exported is left out.
+  const savedBrief = overview ? readSavedBrief(review.brief, review.slides.length) : undefined;
+  const briefProse = (text: string) => showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(text, review.findings, repos), code), 20_000));
+  const briefIdeas = (savedBrief?.whatChanged ?? []).flatMap((idea) => {
+    const at = written.indexOf(review.slides[idea.section - 1]);
+    return at < 0 ? [] : [{ title: showHiddenCharacters(idea.title), text: briefProse(idea.text), section: at + 1 }];
+  });
+  const brief: ExplanationBrief | undefined =
+    savedBrief && briefIdeas.length
+      ? {
+          headline: showHiddenCharacters(savedBrief.headline),
+          lede: briefProse(savedBrief.lede),
+          whatChanged: briefIdeas,
+          why: briefProse(savedBrief.why),
+          whatItMeans: briefProse(savedBrief.whatItMeans),
+          takeaways: savedBrief.takeaways.map(briefProse),
+        }
+      : undefined;
   const theme = [...themes][0];
   const found = theme && renderers.palette ? await renderers.palette(theme).catch(() => undefined) : undefined;
   // A theme without a keyword colour has `keyword: undefined`: no key at all, so the snapshot validates in memory too.
@@ -726,6 +748,7 @@ export async function buildExplanationSnapshot(
       code,
     },
     ...(overview ? { overview } : {}),
+    ...(brief ? { brief, ...(options.view === 'brief' ? { view: 'brief' as const } : {}) } : {}),
     ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
     ...(terms && Object.keys(terms).length

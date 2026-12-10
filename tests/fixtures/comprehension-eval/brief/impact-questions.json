@@ -1,0 +1,86 @@
+{
+  "customer-summary-queries": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for people who run the monthly summary report, and does the report's output change?",
+      "expected": "The report gets much faster for a large workspace, because it makes 2 queries instead of two per customer (about 8,000 for 4,000 customers). The PR reports about 40 seconds before and under a second locally after. The output stays the same.",
+      "acceptable": ["The report is faster because it makes a fixed number of queries (two), and its content does not change."],
+      "keyFacts": [["2 queries", "two queries", "fixed number of queries"]]
+    }
+  ],
+  "discount-policy": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for customers' discounts, and for code and tests that create an OrderService?",
+      "expected": "Customers get the same discounts: the rules and their order do not change. Code that creates an OrderService must now pass a DiscountPolicy, and dependency injection registers it. Pricing tests can test DiscountPolicy without a repository.",
+      "keyFacts": ["DiscountPolicy"],
+      "wrongFacts": ["discounts? (?:are|is) (?:now )?(?:higher|lower|different)"]
+    }
+  ],
+  "import-batch-size": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for the nightly import, and for a person who reads the batch code later?",
+      "expected": "The import makes fewer, larger batches of up to 50 rows instead of 40, so a failed insert retries a larger set. The comment above MAX_BATCH_ROWS still says 32 rows, so it is now wrong.",
+      "acceptable": ["Batches grow from 40 to 50 rows; the stale comment about 32 rows can mislead a reader."],
+      "keyFacts": ["50"]
+    }
+  ],
+  "pagination-last-page": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for people who use the pager, and for code that calls pageCount?",
+      "expected": "Users no longer see an extra empty last page when the total is a multiple of the page size, and an empty list shows one empty page. Code that passes a page size of 0 or less now gets a RangeError instead of Infinity.",
+      "keyFacts": [["RangeError", "throws", "exception"]]
+    }
+  ],
+  "prefs-dual-write": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for the rollout: what must operators turn on, and in which order?",
+      "expected": "Nothing changes until the flags are on. Operators turn on prefsDualWrite first, so saves write to both stores, and then prefsReadFromTable, so loads read the table and backfill users from the legacy store. prefsReadFromTable has no effect unless prefsDualWrite is on too.",
+      "keyFacts": ["prefsDualWrite", "prefsReadFromTable"]
+    }
+  ],
+  "project-archived-at": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for API clients, and for older code or reports that use the projects table?",
+      "expected": "API clients still get archived, and they also get a new archivedAt. Code or queries that still read or write the dropped projects.archived column, such as an older deploy or a report, fail after the migration. The archive times of older projects are only approximate, because they come from updated_at.",
+      "keyFacts": ["archivedAt"]
+    }
+  ],
+  "sku-parse-result": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for people at the picking station, and for teams whose code uses the sku crate?",
+      "expected": "Pickers now see why a code could not be read: the wrong part shows in the message. Teams that call parse_sku must change their code, because it returns a Result instead of an Option. The crate goes to 0.4.0 as a breaking change.",
+      "keyFacts": [["0.4.0", "breaking"]]
+    }
+  ],
+  "thumbnail-cancel": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for the server when a user cancels an upload of many images?",
+      "expected": "The server stops starting new thumbnail renders once the request is cancelled. Only the renders already running finish, and the rest get the context's error without rendering, so a cancelled upload of 500 images no longer renders all of them.",
+      "keyFacts": [["stops", "no new render", "no longer renders"]]
+    }
+  ],
+  "token-refresh": [
+    {
+      "id": "impact",
+      "kind": "impact",
+      "question": "What does this change mean for users whose access token expires, and for clients of the API?",
+      "expected": "Users are no longer logged out when the access token expires: the client refreshes once and repeats the request. Login now also returns a refresh token, which works only once because the server rotates it, so a client must keep the new one and share one refresh between concurrent 401s.",
+      "keyFacts": [["logged out", "log out", "logout"]]
+    }
+  ]
+}

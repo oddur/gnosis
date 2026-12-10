@@ -4,7 +4,28 @@ import path from 'node:path';
 import readline from 'node:readline/promises';
 import { getProvider } from '../lib/provider';
 import { instrumentProvider, inStage, recordCalls, summarizeCalls, type CallRecord } from './comprehension-eval/calls';
-import { CASE_SETS, caseDiff, loadComprehensionCases, type ComprehensionCase } from './comprehension-eval/cases';
+import {
+  CASE_SETS,
+  briefQuestionSet,
+  caseDiff,
+  loadBriefQuestions,
+  loadComprehensionCases,
+  type ComprehensionCase,
+  type ComprehensionQuestion,
+} from './comprehension-eval/cases';
+import {
+  briefRunCost,
+  formatBriefCost,
+  formatBriefReport,
+  overviewDocument,
+  parseRubric,
+  renderDocument,
+  RUBRIC_PROMPT,
+  unansweredRun,
+  type BriefRun,
+} from './comprehension-eval/brief';
+import { briefMarkdown, briefWords } from '../lib/explanation-brief';
+import type { RenderedExplanation } from './comprehension-eval/render';
 import {
   formatCost,
   parseComprehensionArgs,
@@ -24,7 +45,7 @@ import {
 } from './comprehension-eval/judge';
 import { computeMetrics, formatReport, type GradedRun } from './comprehension-eval/metrics';
 import { explainCase } from './comprehension-eval/pipeline';
-import { parseReaderAnswers, READER_PROMPT, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
+import { parseReaderAnswers, READER_PROMPT, READER_RETRY_NOTE, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
 import { renderExplanation } from './comprehension-eval/render';
 import { caseRepoFiles, outsideDiffProblems } from './comprehension-eval/repo';
 import { materializeResearchCase } from './research-eval-lib';
@@ -35,7 +56,7 @@ import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/
 import { buildIndexedHunks } from '../lib/diff-parse';
 
 /**
- * npm run eval:comprehension -- --yes [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
+ * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
  *
  * How well a reader understands a PR from its explanation alone. For each case in tests/fixtures/comprehension-eval/,
  * the app's explanation pipeline explains the diff (scripts/comprehension-eval/pipeline.ts); a reader model answers
@@ -44,6 +65,9 @@ import { buildIndexedHunks } from '../lib/diff-parse';
  * important number), the not-stated rate, accuracy by question kind, the reading cost and the explanation length.
  * Per-case dumps go to .impeccable/comprehension-eval/<timestamp>/ (gitignored). Real model calls: it prints the cost
  * and asks first. See evals/README.md.
+ *
+ * `--brief` runs the Brief comparison instead (scripts/comprehension-eval/brief.ts): the high-level questions, answered
+ * from the Brief alone and from the overview alone. `--dry-run` prints the estimate and the questions and calls nothing.
  */
 
 async function confirm(options: ComprehensionOptions, message: string): Promise<boolean> {
@@ -61,6 +85,171 @@ async function confirm(options: ComprehensionOptions, message: string): Promise<
 
 const changedFiles = (item: ComprehensionCase) =>
   new Set(buildIndexedHunks(caseDiff(item), {}, {}).map((hunk) => hunk.filePath)).size;
+
+type Generate = ReturnType<typeof getProvider>['generate'];
+
+/**
+ * The reader answers the questions from one text, and the judge grades the answers (one retry for the questions it
+ * left ungraded). Returns the graded run and what goes in the dump.
+ */
+async function readAndGrade(
+  generate: Generate,
+  item: ComprehensionCase,
+  run: number,
+  questions: readonly ComprehensionQuestion[],
+  rendered: RenderedExplanation,
+  options: ComprehensionOptions,
+  signal: AbortSignal,
+  prefix = ''
+): Promise<{ graded: GradedRun; dump: Record<string, unknown> }> {
+  const dump: Record<string, unknown> = {};
+  // A reply that does not parse is asked for once more, with the exact form (the judge below retries the same way).
+  const readerRaws: string[] = [];
+  let answers: ReaderAnswer[] | undefined;
+  for (let attempt = 0; !answers; attempt++) {
+    const readerRaw = await inStage(`${prefix}reader`, () =>
+      generate({
+        systemPrompt: READER_PROMPT,
+        content: readerContent(rendered.marked, questions) + (attempt ? READER_RETRY_NOTE : ''),
+        model: options.model,
+        effort: options.effort,
+        thinking: false,
+        isolated: true,
+        signal,
+      })
+    );
+    readerRaws.push(readerRaw);
+    dump.readerRaw = readerRaws.length > 1 ? readerRaws : readerRaw;
+    try {
+      answers = parseReaderAnswers(readerRaw, questions);
+    } catch (error) {
+      if (attempt) throw error;
+    }
+  }
+  const grades = new Map<string, JudgeGrade>();
+  const judgeErrors: string[] = [];
+  const judgeRaws: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const left = ungraded(questions, grades);
+    if (!left.length) break;
+    const judgeRaw = await inStage(`${prefix}judge`, () =>
+      generate({
+        systemPrompt: JUDGE_PROMPT,
+        content: judgeContent(left, answers) + (attempt ? judgeRetryNote(left) : ''),
+        model: options.model,
+        effort: options.effort,
+        thinking: true,
+        isolated: true,
+        signal,
+      })
+    );
+    judgeRaws.push(judgeRaw);
+    try {
+      for (const [id, grade] of readJudgeGrades(judgeRaw, left)) grades.set(id, grade);
+    } catch (error) {
+      judgeErrors.push(error instanceof Error ? error.message : String(error));
+    }
+    const still = ungraded(left, grades);
+    if (still.length) judgeErrors.push(`Attempt ${attempt + 1} did not grade ${still.map((q) => q.id).join(', ')}`);
+  }
+  dump.judgeRaws = judgeRaws;
+  if (judgeErrors.length) dump.judgeErrors = judgeErrors;
+  const scored = scoreAnswers(questions, answers, grades);
+  dump.answers = scored.map((answer) => ({
+    ...answer,
+    question: questions.find((question) => question.id === answer.id)?.question,
+    expected: questions.find((question) => question.id === answer.id)?.expected,
+  }));
+  return { graded: { caseId: item.id, run, answers: scored, rendered }, dump };
+}
+
+/**
+ * The Brief comparison for one case and run: explain with the Brief, then read and grade the high-level questions from
+ * the Brief alone and from the overview alone, and score the Brief on the rubric. Writes its dump.
+ */
+async function runBriefCase(
+  item: ComprehensionCase,
+  run: number,
+  questions: readonly ComprehensionQuestion[],
+  options: ComprehensionOptions,
+  folder: string,
+  signal: AbortSignal,
+  research?: { deps: ResearchDeps; pr: ResearchPr }
+): Promise<{ result?: BriefRun; calls: CallRecord[] }> {
+  const calls: CallRecord[] = [];
+  const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
+  const dump: Record<string, unknown> = { id: item.id, run, mode: 'brief', provider: options.provider, model: options.model, effort: options.effort, title: item.title };
+  let result: BriefRun | undefined;
+  const generate: Generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
+  try {
+    await recordCalls(calls, async () => {
+      const { explanation, brief } = await explainCase({
+        title: item.title,
+        description: item.description,
+        diff: caseDiff(item),
+        provider: options.provider,
+        model: options.model,
+        effort: options.effort,
+        signal,
+        stage: inStage,
+        brief: true,
+        ...(research ? { research } : {}),
+      });
+      const titles = explanation.sections.map((section) => section.title);
+      dump.sections = titles;
+      dump.overview = explanation.overview;
+      const overviewArm = await readAndGrade(generate, item, run, questions, overviewDocument(explanation.overview), options, signal, 'overview-');
+      dump.overviewArm = overviewArm.dump;
+      let briefArm: GradedRun;
+      let rubric: BriefRun['rubric'];
+      if (brief && 'brief' in brief) {
+        const markdown = briefMarkdown(brief.brief, titles);
+        dump.brief = { ...brief, markdown, words: briefWords(brief.brief) };
+        const graded = await readAndGrade(generate, item, run, questions, renderDocument(markdown), options, signal, 'brief-');
+        dump.briefArm = graded.dump;
+        briefArm = graded.graded;
+        const rubricRaw = await inStage('rubric', () =>
+          generate({
+            systemPrompt: RUBRIC_PROMPT,
+            content: `<summary>
+${markdown}
+</summary>`,
+            model: options.model,
+            effort: options.effort,
+            thinking: false,
+            isolated: true,
+            signal,
+          })
+        );
+        dump.rubricRaw = rubricRaw;
+        try {
+          rubric = parseRubric(rubricRaw);
+        } catch (error) {
+          dump.rubricError = error instanceof Error ? error.message : String(error);
+        }
+      } else {
+        dump.brief = brief ?? { unavailable: 'not written' };
+        briefArm = unansweredRun(item.id, run, questions);
+      }
+      result = {
+        caseId: item.id,
+        run,
+        sections: explanation.sections.length,
+        brief: briefArm,
+        overview: overviewArm.graded,
+        ...(brief && 'unavailable' in brief ? { unavailable: brief.unavailable } : {}),
+        ...(brief && 'brief' in brief ? { briefWords: briefWords(brief.brief) } : {}),
+        ...(rubric ? { rubric } : {}),
+      };
+    });
+  } catch (error) {
+    dump.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    console.log(`[eval:comprehension] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  dump.calls = { ...summarizeCalls(calls), list: calls };
+  await fs.writeFile(path.join(folder, `${name}.json`), JSON.stringify(dump, null, 2) + '\n');
+  return { ...(result ? { result } : {}), calls };
+}
 
 /** One case, one run: explain, read, judge. Writes its dump and returns the graded run (undefined when it failed). */
 async function runCase(
@@ -202,11 +391,16 @@ async function main() {
     throw new Error(`Needs-context questions that fail the outside-diff check:\n${problems.join('\n')}`);
   const mode = options.research ? 'research' : 'baseline';
   const variant = loadVariant(options.variant);
+  if (options.brief) return runBriefComparison(options, cases, variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
     formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
     `\nCase set: ${options.set} (${cases.length} case${cases.length === 1 ? '' : 's'}).` +
     `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: ${options.research ? 'on, against a repository made for each case' : 'off'}.`;
+  if (options.dryRun) {
+    console.log(`${message}\nDry run: nothing was called.`);
+    return;
+  }
   if (!(await confirm(options, message))) return;
 
   const folder = path.resolve(
@@ -317,6 +511,97 @@ async function main() {
       .join(
         ', '
       )}${calls.failed ? `; ${calls.failed} failed` : ''}), about ${Math.round(calls.approxInputTokens / 1000)}k input and ${Math.round(calls.approxOutputTokens / 1000)}k output tokens.`
+  );
+  console.log(`Per-case dumps: ${folder}`);
+}
+
+/** Research mode's repositories, one per case, and the offline research step. */
+async function researchSetup(cases: readonly ComprehensionCase[]) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-comprehension-eval-'));
+  const offline = createOfflineResearch({ root });
+  const byCase = new Map<string, { deps: ResearchDeps; pr: ResearchPr }>();
+  for (const item of cases) {
+    const made = await materializeResearchCase({ id: item.id, title: item.title, ...caseRepoFiles(item) }, root);
+    const repo = `eval/${item.id}`;
+    offline.setRemote(repo, made.url);
+    byCase.set(item.id, {
+      deps: offline.deps,
+      pr: { repo, baseSha: made.baseSha, headSha: made.headSha, title: item.title, description: item.description, number: 1, touchedPaths: made.touched },
+    });
+  }
+  return {
+    byCase,
+    dispose: async () => {
+      await offline.dispose();
+      await fs.rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+/** `--brief`: the Brief against the overview, on the high-level questions (scripts/comprehension-eval/brief.ts). */
+async function runBriefComparison(options: ComprehensionOptions, cases: readonly ComprehensionCase[], variant: Variant) {
+  const extra = loadBriefQuestions(cases);
+  const questionsFor = new Map(cases.map((item) => [item.id, briefQuestionSet(item, extra)]));
+  const empty = cases.filter((item) => !questionsFor.get(item.id)?.length);
+  if (empty.length) throw new Error(`No high-level questions for ${empty.map((item) => item.id).join(', ')}`);
+  const questions = [...questionsFor.values()].reduce((sum, list) => sum + list.length, 0);
+  const cost = briefRunCost(cases.map(changedFiles), options.runs);
+  const message =
+    formatBriefCost(cost, cases.length, options.runs, Math.round(questions / cases.length), options.provider, options.model) +
+    `\nCases: ${cases.length}, ${questions} questions (${cases.map((item) => `${item.id} ${questionsFor.get(item.id)?.map((q) => q.kind).join('/')}`).join('; ')}).` +
+    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: ${options.research ? 'on' : 'off'}.`;
+  if (options.dryRun) {
+    console.log(`${message}\nDry run: nothing was called.`);
+    return;
+  }
+  if (!(await confirm(options, message))) return;
+  const folder = path.resolve(__dirname, '../.impeccable/comprehension-eval', `brief-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  await fs.mkdir(folder, { recursive: true });
+  const abort = new AbortController();
+  const interrupt = () => {
+    if (abort.signal.aborted) process.exit(130);
+    console.log('\nStopping: no more cases start. Press Ctrl-C again to quit at once.');
+    abort.abort(new Error('Interrupted'));
+  };
+  process.on('SIGINT', interrupt);
+  const restore = instrumentProvider(getProvider(options.provider), variant);
+  const research = options.research ? await researchSetup(cases) : undefined;
+  const jobs = Array.from({ length: options.runs }, (_, index) => cases.map((item) => ({ item, run: index + 1 }))).flat();
+  const results: BriefRun[] = [];
+  const allCalls: CallRecord[] = [];
+  let failed = 0;
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && !abort.signal.aborted) {
+      const { item, run } = jobs[next++];
+      console.log(`[eval:comprehension] ${item.id} (Brief, run ${run})`);
+      const outcome = await runBriefCase(item, run, questionsFor.get(item.id) ?? [], options, folder, abort.signal, research?.byCase.get(item.id));
+      allCalls.push(...outcome.calls);
+      if (outcome.result) results.push(outcome.result);
+      else failed++;
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(options.parallel, jobs.length) }, worker));
+  } finally {
+    restore();
+    process.off('SIGINT', interrupt);
+    await research?.dispose();
+  }
+  const order = new Map(cases.map((item, index) => [item.id, index]));
+  results.sort((a, b) => a.run - b.run || (order.get(a.caseId) ?? 0) - (order.get(b.caseId) ?? 0));
+  const calls = summarizeCalls(allCalls);
+  const report = formatBriefReport(results);
+  await fs.writeFile(
+    path.join(folder, 'summary.json'),
+    JSON.stringify({ mode: 'brief', provider: options.provider, model: options.model, effort: options.effort, runs: options.runs, cases: cases.map((item) => item.id), failed, results, calls }, null, 2) + '\n'
+  );
+  console.log(`\n${report}`);
+  if (failed) console.log(`\n${failed} case run${failed === 1 ? '' : 's'} failed; see their dumps.`);
+  console.log(
+    `\nCalls: ${calls.calls} (${Object.entries(calls.byStage)
+      .map(([stage, count]) => `${stage} ${count}`)
+      .join(', ')}${calls.failed ? `; ${calls.failed} failed` : ''}), about ${Math.round(calls.approxInputTokens / 1000)}k input and ${Math.round(calls.approxOutputTokens / 1000)}k output tokens.`
   );
   console.log(`Per-case dumps: ${folder}`);
 }

@@ -9,6 +9,7 @@ import { ExplanationExportDialog } from '../../components/ExplanationExportDialo
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
 import { dependencyDiagrams } from '../../lib/dependency-graph';
 import { dependencyGraphFixture } from './dependency-graph';
+import { fixtureBrief } from './explanation-brief';
 
 /**
  * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
@@ -18,18 +19,20 @@ import { dependencyGraphFixture } from './dependency-graph';
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code.
+ * `?fixture=brief` adds a Brief (lib/explanation-brief.ts) and exports from the Brief view, so the file opens on it.
  */
 applyTheme('system');
 applyFixtureTheme();
 const params = new URLSearchParams(location.search);
 const parity = params.get('fixture') === 'parity';
-const review = parity ? exportParityFixtureReview() : exportFixtureReview();
+const brief = params.get('fixture') === 'brief';
+const review = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
 const build = (code: SnapshotCode) =>
   buildExplanationSnapshot(
     review,
     // The tab's symbol links for the fixture, and the queue file's definitions as tree-sitter reads them: this page has
     // no file reads (lib/explanation-snapshot-render.ts reads through the app's cache), and no schema service.
-    { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z'), symbols: exportFixtureSymbols() },
+    { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z'), symbols: exportFixtureSymbols(), ...(brief ? { view: 'brief' as const } : {}) },
     {
       ...appSnapshotRenderers(),
       definitions: (file) =>

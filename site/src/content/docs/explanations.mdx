@@ -79,6 +79,25 @@ Regenerate writes a new version. Gnosis keeps the earlier versions: when an expl
 - Press <Kbd keys="c" /> to ask about the section in chat. See [Chat](/docs/chat/).
 - Drag the line between the text and the code to make the text column wider or narrower. You can also move the keyboard focus to the line and press <Kbd keys="←" /> or <Kbd keys="→" />. Double-click the line, or press <Kbd keys="Enter" /> on it, to go back to the default width. Gnosis keeps the width as a share of the window for all explanations on this computer. In a narrow window the text is above the code and there is no line.
 
+### The Brief
+
+The Brief is the explanation on one page, for a reader who does not want to read the code. Select **Brief** at the top of the Explanation tab to open it, and **Full** to go back to the sections. Gnosis remembers your choice for each repository. Full is the default.
+
+The Brief has these parts:
+
+- **A headline:** the change in one line.
+- **A lede:** two or three sentences on what changed and why it matters.
+- **What changed:** two to five key ideas. Select **Read section N** under an idea to open that section in Full.
+- **Why:** the reason for the change, from the PR description and what research found.
+- **What it means:** the effect on users, operators and other teams, and what is and is not guaranteed.
+- **Key takeaways:** three to five points.
+
+The Brief also shows the change overview's architecture diagram, when the overview has one.
+
+Gnosis writes the Brief with one more AI request after the sections and the overview are finished. It reads their text, the PR title and description and the research findings, not the code. Then code checks it: 150 to 700 words, no code blocks, about six code names at most, every part present, and every code name found in the code that the explanation read. A Brief that fails gets one rewrite. If it still fails, there is no Brief: **Brief unavailable** shows beside the toggle with the reason, and Activity shows the same reason. The explanation itself is saved in either case.
+
+Only explanations with two or more sections get a Brief. Explanations made before the Brief have none. **Regenerate** writes a new Brief, and each version keeps its own. Turn it off with <Setting name="Write a Brief" section="Review" />.
+
 ### How the explanation is written
 
 - **Every explanation answers the same questions first.** What changes and for whom, why, and how it works, with real code. Then, only when the code shows them: side effects and compatibility, what the tests check, and open questions.
@@ -158,12 +177,13 @@ You can save an explanation as one HTML file and send it to a person who does no
 3. Read the estimated size. When the PR is in a private repository, the dialog shows a warning: anyone with the file can read what is in it. When Gnosis can't check whether a repository is private, the dialog says so: treat the file as private code. **Export…** waits for this check.
 4. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`.
 
-The file has the overview, the sections and their "What to check" lists, the diagrams in light and dark, the illustrations that were already made, and each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. Diagrams that were not drawn are not in the file. An export never sends anything to an AI model.
+The file has the overview, the Brief when the explanation has one, the sections and their "What to check" lists, the diagrams in light and dark, the illustrations that were already made, and each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. Diagrams that were not drawn are not in the file. An export never sends anything to an AI model.
 
 In the file:
 
 - On a wide screen, the text is on the left and the diagrams and code are on the right. On a phone, the diagrams and code are folded under each section.
 - Press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
+- When the file has a Brief, it opens on the view you exported from: **Brief** or **Full**. Use the same toggle to change it.
 - Select **Discuss on the PR →** to comment on GitHub. The file is read-only.
 - Select the sun or moon button to change between the light and dark theme. The file follows your system's theme until you change it.
 

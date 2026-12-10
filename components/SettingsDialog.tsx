@@ -257,6 +257,7 @@ export function SettingsDialog({
   const [briefingDailyLimit, setBriefingDailyLimit] = useState(10);
   const [parallelReview, setParallelReview] = useState(false);
   const [research, setResearch] = useState<ResearchMode>(researchMode(undefined));
+  const [writeBrief, setWriteBrief] = useState(true);
   const [claudeContext, setClaudeContext] = useState(true);
   const [analytics, setAnalytics] = useState(true);
   const [proactiveReviewOverrides, setProactiveReviewOverrides] = useState(false);
@@ -332,6 +333,7 @@ export function SettingsDialog({
         setBriefingDailyLimit(prefs.briefingDailyLimit ?? 10);
         setParallelReview(prefs.parallelReview);
         setResearch(researchMode(prefs.researchBeforeWriting));
+        setWriteBrief(prefs.writeBrief !== false);
         setClaudeContext(prefs.claudeContext);
         setAnalytics(prefs.analytics);
         setProactiveReviewOverrides(prefs.proactiveReviewOverrides);
@@ -805,6 +807,21 @@ export function SettingsDialog({
                   saveField({ researchBeforeWriting: next });
                 }}
               />
+
+              <SettingRow
+                label="Write a Brief"
+                description="Write a one-page Brief of each explanation with two or more sections, for readers who don’t read the code. Open it with Brief at the top of the Explanation tab. This uses one more AI request per explanation."
+              >
+                <Toggle
+                  checked={writeBrief}
+                  ariaLabel="Write a Brief"
+                  onChange={() => {
+                    const next = !writeBrief;
+                    setWriteBrief(next);
+                    saveField({ writeBrief: next });
+                  }}
+                />
+              </SettingRow>
 
               <SettingRow
                 label="Apply project's Claude conventions"

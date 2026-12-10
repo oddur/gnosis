@@ -7,6 +7,7 @@
 
 /* Tailwind's utilities for the reader's own components only (vite.reader.config.ts sets source(none)). */
 @source "../components/ExplanationSnapshotView.tsx";
+@source "../components/ExplanationBrief.tsx";
 @source "../components/Markdown.tsx";
 @source "../components/MarkdownHeadings.tsx";
 @source "../components/ExplanationDiagrams.tsx";
@@ -141,6 +142,9 @@
   box-shadow: 0 6px 20px color-mix(in srgb, var(--foreground) 10%, transparent);
 }
 .snapshot-keys .snapshot-icon-button { border-radius: 999px; }
+.snapshot-keys[hidden] { display: none; }
+/* The Brief (components/ExplanationBrief.tsx) scrolls in the document's place, under the header. */
+.snapshot-brief { padding-inline: var(--snapshot-gutter); }
 /* The tab's section dropdown, between the arrows: a pill like its keys, as wide as the titles allow. */
 .snapshot-keys .snapshot-section-picker {
   width: clamp(160px, 28vw, 320px);

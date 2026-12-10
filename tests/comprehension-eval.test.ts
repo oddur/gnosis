@@ -22,7 +22,20 @@ import {
   REQUIRED_CHANGE_KINDS,
   type ComprehensionQuestion,
   weakKeyFact,
+  briefQuestionSet,
+  HIGH_LEVEL_KINDS,
+  loadBriefQuestions,
 } from '../scripts/comprehension-eval/cases';
+import {
+  briefRunCost,
+  briefVerdict,
+  formatBriefCost,
+  formatBriefReport,
+  overviewDocument,
+  parseRubric,
+  renderDocument,
+  unansweredRun,
+} from '../scripts/comprehension-eval/brief';
 import {
   caseCost,
   estimatedTopics,
@@ -909,4 +922,66 @@ void test('a section lists the findings its text cites, with their lines', () =>
     '### Findings',
     '- [F2] The pager passes a page size of 10 by default. (src/components/pager.ts:4-6 (base))',
   ]);
+});
+
+// The Brief comparison (`--brief`, scripts/comprehension-eval/brief.ts): no model call here either.
+void test('the Brief comparison asks each default case its high-level questions, impact ones included', () => {
+  const extra = loadBriefQuestions(cases);
+  for (const item of cases) {
+    const questions = briefQuestionSet(item, extra);
+    for (const kind of HIGH_LEVEL_KINDS)
+      assert.ok(questions.some((question) => question.kind === kind), `${item.id}: a ${kind} question`);
+    assert.ok(questions.every((question) => HIGH_LEVEL_KINDS.includes(question.kind)), `${item.id}: high-level only`);
+    assert.equal(new Set(questions.map((question) => question.id)).size, questions.length, `${item.id}: unique ids`);
+    for (const question of extra.get(item.id) ?? []) {
+      assert.ok(keyFactsFound(question.expected, question.keyFacts).every(Boolean), `${item.id}/${question.id}: names its key facts`);
+      assert.deepEqual(wrongFactsFound(question.expected, question.wrongFacts), [], `${item.id}/${question.id}`);
+    }
+  }
+  // Impact questions are never asked in the normal run.
+  assert.ok(cases.every((item) => item.questions.every((question) => question.kind !== 'impact')));
+});
+
+void test('--brief and --dry-run parse; --brief needs the default set; the estimate is about 100–150 calls', () => {
+  const options = parseComprehensionArgs(['--brief', '--dry-run']);
+  assert.equal(options.brief, true);
+  assert.equal(options.dryRun, true);
+  assert.equal(parseComprehensionArgs([]).dryRun, false);
+  assert.throws(() => parseComprehensionArgs(['--brief', '--set', 'context']), /default set/);
+  const cost = briefRunCost(cases.map((item) => new Set(buildIndexedHunks(caseDiff(item), {}, {}).map((hunk) => hunk.filePath)).size), 1);
+  assert.ok(cost.typical >= 100 && cost.typical <= 150, `${cost.typical} calls`);
+  assert.match(formatBriefCost(cost, 9, 1, 4, 'claude', 'm'), /reader 2 \(Brief only, overview only\) \+ judge 2 \+ rubric 1/);
+});
+
+void test('the Brief and the overview read as passages; a missing Brief answers nothing; the bar and the rubric', () => {
+  const doc = renderDocument('# Headline\n\nLede one.\n\n## Why\n\nBecause.\n\n- a\n- b');
+  assert.deepEqual(doc.passages.map((passage) => passage.text), ['# Headline', 'Lede one.', '## Why', 'Because.', '- a', '- b']);
+  assert.match(overviewDocument('The overview.').marked, /^\[P1\] # Overview\n\n\[P2\] The overview\.$/);
+  const questions: ComprehensionQuestion[] = [
+    { id: 'q1', kind: 'what', question: 'q', expected: 'e' },
+    { id: 'q2', kind: 'impact', question: 'q', expected: 'e' },
+  ];
+  const none = unansweredRun('c', 1, questions);
+  assert.deepEqual(none.answers.map((answer) => answer.verdict), ['not-stated', 'not-stated']);
+  const graded = (verdicts: ScoredAnswer['verdict'][]): GradedRun => ({
+    caseId: 'c',
+    run: 1,
+    rendered: renderDocument('text'),
+    answers: verdicts.map((verdict, index) => ({ id: `q${index + 1}`, kind: index ? 'impact' : 'what', answer: 'a', passages: [], verdict, keyFacts: [], wrongFacts: [] })),
+  });
+  const passing = briefVerdict([{ caseId: 'c', run: 1, sections: 2, brief: graded(['correct', 'correct']), overview: graded(['correct', 'not-stated']) }]);
+  assert.ok(passing.passes && passing.answersMore && passing.misleadsOnNone);
+  const misled = briefVerdict([{ caseId: 'c', run: 1, sections: 2, brief: graded(['correct', 'wrong']), overview: graded(['not-stated', 'not-stated']) }]);
+  assert.ok(misled.answersMore && !misled.misleadsOnNone && !misled.passes);
+  const report = formatBriefReport([
+    { caseId: 'c', run: 1, sections: 1, brief: none, overview: graded(['correct', 'partial']), unavailable: 'The Brief took too long to write.' },
+  ]);
+  assert.match(report, /one section: the app writes no Brief/);
+  assert.match(report, /impact {9}accuracy/);
+  assert.match(report, /FAIL\.$/);
+  assert.deepEqual(parseRubric('{"readableWithoutCode":{"score":"4","reason":"ok"},"noNittyGritty":5}'), {
+    readableWithoutCode: { score: 4, reason: 'ok' },
+    noNittyGritty: { score: 5, reason: '' },
+  });
+  assert.throws(() => parseRubric('{"readableWithoutCode":{"score":9}}'), /1–5/);
 });

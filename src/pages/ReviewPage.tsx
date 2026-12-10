@@ -41,6 +41,8 @@ import { workbenchIcons, workspaceSections } from '../../lib/interface-icons';
 import { PRSummaryBanner } from '../../components/PRSummaryBanner';
 import { StaleBanner } from '../../components/StaleBanner';
 import { ExplanationReader, type ExplanationReaderHandle } from '../../components/ExplanationReader';
+import { explanationViewFor, explanationViewRepository, withExplanationView } from '../../lib/explanation-view';
+import type { ExplanationView } from '../../lib/explanation-brief';
 import { readReviewState, writeReviewState } from '../../lib/renderer-review-state';
 import { explanationPositionKey } from '../../lib/use-explanation-scroll';
 import { subjectForReview } from '../../lib/workbench';
@@ -1184,6 +1186,27 @@ function ReviewPageContent({
     onOpenChangesFile,
     onFileViewedNext: fileViewedNext,
   };
+  // Brief · Full (components/ExplanationBrief.tsx): remembered per repository; the export opens on the view on screen.
+  const viewRepository = useMemo(() => explanationViewRepository(review.prUrl), [review.prUrl]);
+  const rememberedView = explanationViewFor(prefs?.explanationViews, viewRepository);
+  const [viewSaveError, setViewSaveError] = useState('');
+  // Merged into the preferences read at save time, after this window's other writes, so another window's choice for
+  // another repository is kept.
+  const handleViewChange = useCallback(
+    (view: ExplanationView) => {
+      if (!viewRepository) return;
+      setPrefs((current) => (current ? { ...current, explanationViews: withExplanationView(current.explanationViews, viewRepository, view) } : current));
+      preferenceWrites.current = preferenceWrites.current
+        .then(async () => {
+          const current = await window.electronAPI.loadPreferences();
+          await window.electronAPI.savePreferences({ ...current, explanationViews: withExplanationView(current.explanationViews, viewRepository, view) });
+          setViewSaveError('');
+        })
+        .catch(() => setViewSaveError('Could not save your Brief or Full choice for this repository. It still applies in this view.'));
+    },
+    [viewRepository]
+  );
+  const [shownView, setShownView] = useState<ExplanationView>('full');
   // Export as HTML (components/ExplanationExportDialog.tsx). The snapshot's builder and renderers load when it opens.
   const exportActions = useMemo<ExplanationExportActions>(
     () => ({
@@ -1194,12 +1217,12 @@ function ReviewPageContent({
         ]);
         // Names link as the tab's do, with its resolver; a local explanation whose files changed since links none.
         const symbols = codeMoved ? undefined : outerSymbolLinks?.resolver;
-        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols }, appSnapshotRenderers(diffAppearance));
+        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols, view: shownView }, appSnapshotRenderers(diffAppearance));
       },
       info: (repos) => window.electronAPI.explanationExportInfo(repos),
       save: (snapshot) => window.electronAPI.exportExplanationHtml(snapshot),
     }),
-    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver]
+    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver, shownView]
   );
   // What a snapshot would hold: the dialog builds again when it changes, not when the actions are new closures.
   const exportVersion = useMemo(
@@ -1212,8 +1235,9 @@ function ReviewPageContent({
         JSON.stringify(diffAppearance),
         // The symbol links an export would hold: a resolver that arrives or changes builds again.
         codeMoved ? '' : (outerSymbolLinks?.resolver.signature ?? ''),
+        shownView,
       ].join('|'),
-    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver.signature]
+    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver.signature, shownView]
   );
   const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
   const shownVersion = versions?.list.find((version) => version.id === versions.current);
@@ -1379,6 +1403,12 @@ function ReviewPageContent({
         </div>
       )}
 
+      {viewSaveError && (
+        <p className="changes-notice" role="alert">
+          {viewSaveError}
+        </p>
+      )}
+
       {inlineExplanationNotice && (
         <p className="changes-notice" role="status">
           {inlineExplanationNotice}
@@ -1398,6 +1428,9 @@ function ReviewPageContent({
             inspected={inspected}
             chatOpen={chatOpen}
             actions={readerActions}
+            view={rememberedView}
+            onViewChange={handleViewChange}
+            onShownViewChange={setShownView}
             viewedFiles={viewedFiles}
             onReadingSection={(index) => {
               readingSection.current = index;

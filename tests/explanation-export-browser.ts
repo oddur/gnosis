@@ -36,6 +36,8 @@ void app.whenReady().then(async () => {
     const noCodeUrl = await build('none');
     // Outlines, the Symbols line, gaps over changes shown elsewhere (#563) and a migration's schema view.
     const parityUrl = await build('diffs', 'parity');
+    // With a Brief, exported from the Brief view (lib/explanation-brief.ts).
+    const briefUrl = await build('diffs', 'brief');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -84,6 +86,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.snapshot-discuss').href"), /^https:\/\/github\.com\/klang\/engine\/pull\/120$/);
     assert.match(await js<string>("document.querySelector('.snapshot-footer a').textContent"), /Made with Gnosis/);
     assert.equal(await js("!!document.querySelector('textarea, [contenteditable=true], input[type=checkbox]')"), false, 'nothing to edit');
+    // An explanation without a Brief: no Brief · Full toggle, as before.
+    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], [data-explanation-brief]')"), false, 'no Brief, no toggle');
 
     // Every Mermaid diagram draws for the page's theme, then for the other one after the toggle.
     const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
@@ -403,6 +407,44 @@ void app.whenReady().then(async () => {
     await capture('symbol-peek');
     await js("document.querySelector('[data-peek-go]').click()");
     await wait(`location.hash.startsWith('#s=1&line=R1')&&!document.querySelector('[data-snapshot-peek]')`, 'the peek goes to the definition');
+
+    // The Brief: the file opens on the view it was exported from, with the same toggle as the tab. Its architecture map
+    // draws; "Read section 2" opens Full at section 2; the toggle goes back.
+    await open(briefUrl);
+    await wait("!!document.querySelector('[data-explanation-brief]') && document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Brief'", 'the file opens on the Brief');
+    assert.equal(await js("document.querySelector('.snapshot-keys').checkVisibility()"), false, 'the section stepper is for Full');
+    assert.equal(await js("document.activeElement===document.querySelector('.snapshot-brief')"), true, 'the Brief has focus, not the hidden document');
+    assert.equal(await js("document.querySelector('.explanation-brief-headline').textContent"), 'Commands now wait for a free queue slot before they run');
+    assert.deepEqual(await js("[...document.querySelectorAll('.explanation-brief-part > h2')].map(h=>h.textContent)"), ['What changed', 'Why', 'What it means', 'Key takeaways']);
+    await wait("!!document.querySelector('.explanation-brief-map [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')", 'the architecture map draws');
+    assert.equal(await js("document.querySelectorAll('.explanation-brief-map [data-diagram-id]').length"), 1, 'only the architecture map');
+    assert.equal(await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').getAttribute('href')"), '#s=2');
+    await capture('brief-desktop');
+    await js("document.querySelector('[data-theme-toggle]').click()");
+    await wait("!!document.querySelector('.explanation-brief-map .explanation-diagram-mermaid[data-rendered] svg')", 'the map draws after the theme toggles');
+    await capture('brief-desktop-other-theme');
+    await js("document.querySelector('[data-theme-toggle]').click()");
+    await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
+    await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
+    // Full at section 1, then the Brief and back with the toggle: Full returns to section 1, as a jump places it.
+    if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const sectionOneAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
+    const docState = "(()=>{const d=document.querySelector('.snapshot-document');return JSON.stringify({section:document.documentElement.dataset.readerSection,top:d.scrollTop,height:d.scrollHeight,client:d.clientHeight,one:Math.round(d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top)})})()";
+    await js("location.hash='#s=1'");
+    await wait(`document.documentElement.dataset.readerSection==='1' && Math.abs(${sectionOneAt})<=80`, 'Full is at section 1');
+    const before = await js<string>(docState);
+    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
+    await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
+    await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='1' && (${sectionOneAt})>=-2 && (${sectionOneAt})<=80`, 'Full returns to section 1').catch(async (error: unknown) => {
+      throw new Error(`${String(error)}\nBefore the Brief: ${before}\nAfter: ${await js<string>(docState)}`);
+    });
+    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
+    await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
+    // A link to a section opens on Full, whatever view the file was exported from.
+    await open(`${briefUrl}#s=3`);
+    await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='3'", 'a section link opens Full');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));

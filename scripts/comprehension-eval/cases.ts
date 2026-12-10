@@ -50,7 +50,21 @@ export type ChangeKind = (typeof CHANGE_KINDS)[number];
  * - old-behaviour: what the old code does.
  */
 export const QUESTION_KINDS = ['what', 'risk', 'where', 'before-after', 'edge', 'old-behaviour'] as const;
-export type QuestionKind = (typeof QUESTION_KINDS)[number];
+/**
+ * Asked only in the Brief comparison (`--brief`), from tests/fixtures/comprehension-eval/brief/impact-questions.json:
+ * - impact: what the change means for users, operators or other teams.
+ */
+export const BRIEF_ONLY_KINDS = ['impact'] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number] | (typeof BRIEF_ONLY_KINDS)[number];
+/** Every kind, in report order. */
+export const ALL_QUESTION_KINDS: readonly QuestionKind[] = [...QUESTION_KINDS, ...BRIEF_ONLY_KINDS];
+/**
+ * The high-level kinds the Brief comparison asks (docs: The Brief, "Quality"): purpose (`what`), behaviour change
+ * (`before-after`), impact and risk. The case's own questions of the first, second and fourth, and its impact
+ * questions from the Brief file.
+ */
+export const HIGH_LEVEL_KINDS: readonly QuestionKind[] = ['what', 'before-after', 'impact', 'risk'];
+export const BRIEF_QUESTIONS_FILE = path.join(DEFAULT_CASES_DIR, 'brief', 'impact-questions.json');
 
 export const MIN_QUESTIONS = 6;
 export const MAX_QUESTIONS = 8;
@@ -189,7 +203,7 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
     if (typeof question.id !== 'string' || !ID.test(question.id) || ids.has(question.id))
       throw new Error(`${at}: "id" must be unique`);
     ids.add(question.id);
-    if (!QUESTION_KINDS.includes(question.kind))
+    if (!(QUESTION_KINDS as readonly string[]).includes(question.kind))
       throw new Error(`${at}: "kind" must be one of ${QUESTION_KINDS.join(', ')}`);
     for (const key of ['question', 'expected'] as const)
       if (typeof question[key] !== 'string' || !question[key].trim()) throw new Error(`${at}: "${key}" is required`);
@@ -233,4 +247,50 @@ export function caseDiff(item: ComprehensionCase): string {
 /** How many hunks the case's diff parses into; the pipeline plans over them. */
 export function caseHunkCount(item: ComprehensionCase): number {
   return buildIndexedHunks(caseDiff(item), {}, {}).length;
+}
+
+/**
+ * The Brief comparison's extra questions (`BRIEF_QUESTIONS_FILE`): by case id, impact questions only, checked as a case's
+ * questions are. Throws on anything malformed, an unknown case or an id a case already uses.
+ */
+export function loadBriefQuestions(
+  cases: readonly ComprehensionCase[],
+  file = BRIEF_QUESTIONS_FILE
+): Map<string, ComprehensionQuestion[]> {
+  const value = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${file}: not a JSON object`);
+  const byCase = new Map<string, ComprehensionQuestion[]>();
+  for (const [id, list] of Object.entries(value as Record<string, unknown>)) {
+    const item = cases.find((entry) => entry.id === id);
+    if (!item) continue;
+    if (!Array.isArray(list) || !list.length) throw new Error(`${file} (${id}): list its questions`);
+    const ids = new Set(item.questions.map((question) => question.id));
+    const questions = list.map((raw: unknown, index) => {
+      const question = raw as ComprehensionQuestion;
+      const at = `${file} (${id}): question ${index + 1}`;
+      if (!question || typeof question !== 'object') throw new Error(`${at}: not an object`);
+      if (typeof question.id !== 'string' || !ID.test(question.id) || ids.has(question.id))
+        throw new Error(`${at}: "id" must be unique within the case`);
+      ids.add(question.id);
+      if (!(BRIEF_ONLY_KINDS as readonly string[]).includes(question.kind))
+        throw new Error(`${at}: "kind" must be one of ${BRIEF_ONLY_KINDS.join(', ')}`);
+      for (const key of ['question', 'expected'] as const)
+        if (typeof question[key] !== 'string' || !question[key].trim()) throw new Error(`${at}: "${key}" is required`);
+      checkFacts(at, question.keyFacts);
+      return question;
+    });
+    byCase.set(id, questions);
+  }
+  return byCase;
+}
+
+/** The Brief comparison's questions for a case: its own high-level ones, then its impact questions. */
+export function briefQuestionSet(
+  item: ComprehensionCase,
+  extra: ReadonlyMap<string, readonly ComprehensionQuestion[]>
+): ComprehensionQuestion[] {
+  return [
+    ...item.questions.filter((question) => HIGH_LEVEL_KINDS.includes(question.kind)),
+    ...(extra.get(item.id) ?? []),
+  ];
 }

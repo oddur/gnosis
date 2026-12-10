@@ -24,6 +24,8 @@ import type { HiddenTarget } from '../lib/diff-gaps';
 import type { HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { ExplanationSplit } from './ExplanationSplit';
+import { ExplanationBriefView, ExplanationViewToggle } from './ExplanationBrief';
+import type { ExplanationView } from '../lib/explanation-brief';
 import { DiffStats } from './DiffStats';
 import { ExcerptContext } from './excerpt-context';
 import { TermContext, TermSectionContext, type TermSource } from './ExplanationTerm';
@@ -276,11 +278,28 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     noteNav(next);
   }, []);
   const sectionElement = (index: number) => main.current?.querySelector<HTMLElement>(`[data-snapshot-section="${index}"]`);
+  // Brief · Full, as in the tab (components/ExplanationBrief.tsx): the file opens on the view it was exported from,
+  // unless its address names a section. Any section navigation shows Full first, then goes there.
+  const [view, setView] = useState<ExplanationView>(() =>
+    snapshot.brief && snapshot.view === 'brief' && fragmentSection() === undefined ? 'brief' : 'full'
+  );
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  /** A section asked for while the Brief shows, with the caller's options: it goes there once Full shows. */
+  const pendingSection = useRef<{ index: number; options: { focus?: boolean; updateUrl?: boolean; instant?: boolean } } | undefined>(undefined);
+  /** The section Full was at when the toggle showed the Brief: the toggle back to Full returns there. */
+  const fullPlace = useRef<{ index: number } | undefined>(undefined);
   const go = useCallback(
     (
       requested: number,
       { focus = true, updateUrl = true, instant = false }: { focus?: boolean; updateUrl?: boolean; instant?: boolean } = {}
     ) => {
+      if (viewRef.current === 'brief') {
+        pendingSection.current = { index: requested, options: { focus, updateUrl, instant } };
+        fullPlace.current = undefined;
+        setView('full');
+        return;
+      }
       const index = Math.max(first, Math.min(last, requested));
       const target = sectionElement(index);
       if (!target) return;
@@ -423,7 +442,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     open();
     refreshLinks();
     // Keys scroll the document from the start, as they would scroll a page: it takes focus when nothing else has it.
-    if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
+    // A file that opens on the Brief gives the Brief that focus; the document is hidden behind it.
+    if (document.activeElement === document.body || !document.activeElement)
+      (viewRef.current === 'brief' ? document.querySelector<HTMLElement>('.snapshot-brief') : main.current)?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
     // A new fragment, typed or from Back and Forward between symbol jumps (pushState), comes as popstate.
     window.addEventListener('popstate', open);
@@ -512,6 +533,28 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       cancelAnimationFrame(frame);
     };
   }, [reading, setNav]);
+  // A section asked for from the Brief: once Full shows, go there.
+  useEffect(() => {
+    const pending = pendingSection.current;
+    if (view !== 'full' || pending === undefined) return;
+    pendingSection.current = undefined;
+    go(pending.index, pending.options);
+  }, [view, go]);
+  // Back to Full with the toggle: the section the reader was at, as a jump places it (instant, no focus, same URL).
+  useLayoutEffect(() => {
+    const place = fullPlace.current;
+    if (view !== 'full' || !place) return;
+    fullPlace.current = undefined;
+    go(place.index, { focus: false, updateUrl: false, instant: true });
+  }, [view, go]);
+  const changeView = useCallback((next: ExplanationView) => {
+    if (next === 'brief' && viewRef.current === 'full') fullPlace.current = { index: nav.current.index };
+    setView(next);
+  }, []);
+  const briefMap = useMemo(
+    () => asDiagrams((snapshot.overview?.diagrams ?? []).filter((diagram) => diagram.kind === 'architecture')),
+    [snapshot.overview]
+  );
   const termSource = useMemo<TermSource>(() => {
     const byId = new Map(sections.map((section, index) => [section.id, { index: index + 1, title: section.title }]));
     return { terms: snapshot.terms ?? {}, section: (id) => byId.get(id), openSection: (index) => go(index) };
@@ -572,6 +615,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <h1 className="snapshot-title">{meta.title}</h1>
             </div>
             <div className="snapshot-header-actions">
+              {snapshot.brief && <ExplanationViewToggle view={view} onChange={changeView} />}
               {hasNotes && (
                 // The tab's checkbox (src/pages/ReviewPage.tsx): every diff's symbol and line notes, shown or not.
                 <label className="inline-explanations-toggle snapshot-notes-toggle">
@@ -596,7 +640,19 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               </button>
             </div>
           </header>
-          <nav className="snapshot-keys" aria-label="Sections">
+          {snapshot.brief && view === 'brief' && (
+            <main className="explanation-brief-document snapshot-brief" aria-label="Brief" tabIndex={0}>
+              <ExplanationBriefView
+                brief={snapshot.brief}
+                sectionTitles={sections.map((section) => section.title)}
+                text={(value) => termMarkdown(value, snapshot.terms)}
+                onReadSection={(section) => go(section)}
+                sectionHref={(section) => `#s=${section}`}
+                map={briefMap.length > 0 ? <DiagramStack places={[{ placeId: 'overview', diagrams: briefMap }]} variant="overview" /> : undefined}
+              />
+            </main>
+          )}
+          <nav className="snapshot-keys" aria-label="Sections" hidden={view === 'brief'}>
             <button type="button" className="snapshot-icon-button" onClick={() => go(current - 1)} disabled={current <= first} aria-label="Previous section" title="Previous section (K)">
               <ArrowUp size={16} aria-hidden="true" />
             </button>
@@ -612,7 +668,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <ArrowDown size={16} aria-hidden="true" />
             </button>
           </nav>
-          <ExplanationSplit>
+          <ExplanationSplit hidden={view === 'brief'}>
             <main ref={documentRef} className="explanation-document snapshot-document" data-diff-scroller="" aria-label="Explanation" tabIndex={0}>
               {snapshot.overview && (
                 // The tab's overview (components/ExplanationReader.tsx): the summary in the prose column, the route

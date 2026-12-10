@@ -1,4 +1,4 @@
-import { QUESTION_KINDS, type QuestionKind } from './cases';
+import { ALL_QUESTION_KINDS, type QuestionKind } from './cases';
 import type { ScoredAnswer } from './judge';
 import { readingCost, type RenderedExplanation } from './render';
 
@@ -110,7 +110,7 @@ export function computeMetrics(runs: readonly GradedRun[]): Metrics {
     };
   };
   const byKind: Metrics['byKind'] = {};
-  for (const kind of QUESTION_KINDS) {
+  for (const kind of ALL_QUESTION_KINDS) {
     const entry = split(answers.filter((answer) => answer.kind === kind));
     if (entry) byKind[kind] = entry;
   }
@@ -179,7 +179,7 @@ const splitLine = (label: string, entry: Split) => {
 
 /** Accuracy and misled rate per question kind. */
 export function formatByKind(metrics: Metrics): string {
-  return QUESTION_KINDS.flatMap((kind) => {
+  return ALL_QUESTION_KINDS.flatMap((kind) => {
     const entry = metrics.byKind[kind];
     return entry ? [splitLine(kind, entry)] : [];
   }).join('\n');
