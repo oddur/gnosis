@@ -316,19 +316,24 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
   const top = () => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   const place = top();
   let stopped = false;
+  let height = scroller.scrollHeight;
   const correct = () => {
     if (stopped) return;
     if (!element.isConnected || !scroller.clientHeight) {
       stop();
       return;
     }
+    height = scroller.scrollHeight;
     const shift = top() - place;
     if (Math.abs(shift) > 1) scroller.scrollTop += shift;
   };
-  // A scroll event comes after the layout it follows, and so after the correction: with the element still in its
-  // place it was anchoring's or this, and is kept. Any other scroll is a link, find, a jump or the reader's: it wins.
+  // A scroll that comes with a change of the content's height is the change's (scroll anchoring, or the end of the
+  // document coming up): made up as the change is. Any other scroll that moves the element is a link, find, a jump or
+  // the reader's: it wins, and the hold ends.
   const scrolled = () => {
-    if (!stopped && Math.abs(top() - place) > 1) stop();
+    if (stopped) return;
+    if (scroller.scrollHeight !== height) correct();
+    else if (Math.abs(top() - place) > 1) stop();
   };
   const observer = new ResizeObserver(correct);
   const timer = setTimeout(stop, duration);
@@ -340,8 +345,10 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
     scroller?.removeEventListener('scroll', scrolled);
     for (const type of inputs) window.removeEventListener(type, stop, { capture: true });
   }
+  // Its own block and every box around it up to the scroller, and the scroller's content: a change of height
+  // anywhere shows in one of them, whatever wraps the content.
   for (const child of scroller.children) observer.observe(child);
-  observer.observe(element);
+  for (let box: HTMLElement | null = element; box && box !== scroller; box = box.parentElement) observer.observe(box);
   scroller.addEventListener('scroll', scrolled, { passive: true });
   // Added after the event that ticked the box has passed, so that event does not end it.
   queueMicrotask(() => {
