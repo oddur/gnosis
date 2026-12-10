@@ -84,6 +84,11 @@ void test('the stream keeps holding a file a slow machine has not rendered, then
   assert.equal(streamHolds({ asked: 0, placedAt: JUMP_CEILING_MS - 10 }, JUMP_CEILING_MS), false);
 });
 
+void test('a released hold no longer holds, even inside its time', () => {
+  assert.equal(streamHolds({ asked: 0, released: true }, 0), false);
+  assert.equal(streamHolds({ asked: 0, placedAt: 0, released: true }, STREAM_HOLD_MS - 1), false);
+});
+
 void test('an eased jump lands exactly once it holds its place, and best-effort on a place never exact', () => {
   const base = { moving: false, still: 0, placed: 0, settleFrames: 30, elapsed: 0 };
   assert.equal(jumpPhase({ ...base, moving: true, placed: 40 }), 'on', 'still scrolling');
