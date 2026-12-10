@@ -5,7 +5,7 @@ import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '
 import { PrFeedbackView } from './PrFeedbackView';
 import { ConversationSidebar } from './ConversationSidebar';
 import { PrReadiness } from './PrReadiness';
-import { WorkspaceIcon, conflictsTab, workspaceTabs } from './WorkspaceIcon';
+import { WorkspaceIcon, conflictsTab, workspaceTabs, worktreeTab } from './WorkspaceIcon';
 import { SubjectIcon } from './SubjectIcon';
 import { stackMergePlan } from '../lib/stack-merge-plan';
 import { ReviewEvidence } from './ReviewEvidence';
@@ -42,7 +42,6 @@ import { Tabs } from 'radix-ui';
 import { PrCommitsView } from './PrCommitsView';
 import { PrChangesView, type ChangesInitialFile } from './PrChangesView';
 import { LocalWorkspace } from './LocalWorkspace';
-import { PrScopeSwitch } from './PrScopeSwitch';
 import { PrWorktreeHeaderAction } from './PrWorktreeHeaderAction';
 import type { PrScope, PrWorktreeLink } from '../lib/local-pr-link';
 import type { LocalWorkSnapshot } from '../lib/local-work';
@@ -346,18 +345,8 @@ function PrSummaryContent({
   useEffect(() => {
     if (tab !== 'changes') setInitialFile(undefined);
   }, [tab]);
-  // A jump names the PR's lines on GitHub: it shows the PR scope.
-  const localScope = local?.scope ?? 'pr';
-  const onLocalScope = useRef(local?.onScope);
-  onLocalScope.current = local?.onScope;
-  useEffect(() => {
-    if (initialFile && localScope !== 'pr') onLocalScope.current?.('pr');
-  }, [initialFile]);
-  // Kept stable, so the memoized Changes view does not render again for it.
-  const scopeSwitch = useMemo(
-    () => (local ? <PrScopeSwitch scope="pr" onChange={(scope) => onLocalScope.current?.(scope)} /> : undefined),
-    [!!local]
-  );
+  // The Worktree tab's scope (Local branch or Uncommitted). The PR's Changes tab is always the PR as GitHub has it.
+  const worktreeScope = local?.scope === 'uncommitted' ? 'uncommitted' : 'branch';
   // Focused sections (#564): Changes marks which section of the PR's current explanation shows each part of a file,
   // and a marker opens that section here. An explanation made with Focused sections is read when Changes shows; any
   // other is used only once the Explanation has loaded it.
@@ -705,7 +694,9 @@ function PrSummaryContent({
     : overflow;
   // The Conflicts view is a tab while it is open: Close leaves it, and its drafts are saved (ConflictWorkspace).
   const conflictsOpen = !stacked && visited.has('conflicts');
-  const tabs = conflictsOpen ? [...workspaceTabs, conflictsTab] : workspaceTabs;
+  // Open in worktree: a Worktree tab while the PR's branch is checked out in a linked clone.
+  const worktreeLinked = !stacked && !!local;
+  const tabs = [...workspaceTabs, ...(worktreeLinked ? [worktreeTab] : []), ...(conflictsOpen ? [conflictsTab] : [])];
   // A whole stack has no Conflicts view: each PR resolves its own.
   useEffect(() => {
     if (stacked && tab === 'conflicts') onTabChange('summary');
@@ -846,6 +837,7 @@ function PrSummaryContent({
           <Tabs.Trigger value="commits" {...tabIntentHandlers('commits')}><WorkspaceIcon tab="commits" /><PrTabLabel>Commits</PrTabLabel></Tabs.Trigger>
           <Tabs.Trigger value="checks" {...tabIntentHandlers('checks')}><WorkspaceIcon tab="checks" /><PrTabLabel>Checks</PrTabLabel>{checkTotals.attention > 0 && <span className="checks-tab-count" title={`${checkTotals.attention} failing`}>{checkTotals.attention}</span>}</Tabs.Trigger>
           <Tabs.Trigger value="explanation" data-tour="explanation"><WorkspaceIcon tab="explanation" /><PrTabLabel>Explanation</PrTabLabel></Tabs.Trigger>
+          {worktreeLinked && <Tabs.Trigger value="worktree" data-pr-worktree-tab=""><WorkspaceIcon tab="worktree" /><PrTabLabel>Worktree</PrTabLabel></Tabs.Trigger>}
           <Tabs.Trigger value="brief"><WorkspaceIcon tab="brief" /><PrTabLabel>Local notes</PrTabLabel>{brief.comments.length > 0 && <span className="brief-tab-count">{brief.comments.length}</span>}</Tabs.Trigger>
           {conflictsOpen && <Tabs.Trigger value="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
         </Tabs.List>
@@ -866,38 +858,43 @@ function PrSummaryContent({
           <SymbolNotesContext.Provider value={symbolNotes}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
           {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
-            <>
-              <Activity mode={localScope === 'pr' ? 'visible' : 'hidden'}>
-                <KeptChangesView
-                  key={item.subject.id}
-                  subject={item.subject}
-                  preferences={preferences}
-                  account={account ?? ''}
-                  onOpenFeedback={openFeedback}
-                  initialFile={initialFile}
-                  landOnUnviewed={unviewedLanding}
-                  onOpenBrief={openBrief}
-                  toolbar={scopeSwitch}
-                />
-              </Activity>
-              {local && localScope !== 'pr' && (
-                <LocalWorkspace
-                  key={`${local.link.repo}\u0000${local.link.path}`}
-                  target={{ repo: local.link.repo, path: local.link.path }}
-                  snapshot={local.snapshot}
-                  origin=""
-                  knownPrs={item.subject.members}
-                  preferences={preferences}
-                  onBack={() => local.onScope('pr')}
-                  embedded={{ pr: item.subject.members[0], scope: localScope, onScope: local.onScope }}
-                />
-              )}
-            </>
+            <KeptChangesView
+              key={item.subject.id}
+              subject={item.subject}
+              preferences={preferences}
+              account={account ?? ''}
+              onOpenFeedback={openFeedback}
+              initialFile={initialFile}
+              landOnUnviewed={unviewedLanding}
+              onOpenBrief={openBrief}
+            />
           )}
           </PrHeaderReviewContext.Provider>
           </SymbolNotesContext.Provider>
           </ExplainedChangesContext.Provider>
         </KeptTab>
+        {/* Open in worktree (docs/local-work.md): the worktree's own view, kept while the PR shows. */}
+        {!stacked && (worktreeLinked || tab === 'worktree') && (
+          <KeptTab value="worktree" tab={tab} visited={visited} className="pr-changes-tab">
+            {local && preferences ? (
+              <LocalWorkspace
+                key={`${local.link.repo}\u0000${local.link.path}`}
+                target={{ repo: local.link.repo, path: local.link.path }}
+                snapshot={local.snapshot}
+                origin=""
+                knownPrs={item.subject.members}
+                preferences={preferences}
+                onBack={() => onTabChange('summary')}
+                embedded={{ pr: item.subject.members[0], scope: worktreeScope, onScope: local.onScope }}
+              />
+            ) : (
+              <div className="changes-empty" role="status">
+                <strong>No worktree is linked to this PR now</strong>
+                <p>Open in worktree checks it out again.</p>
+              </div>
+            )}
+          </KeptTab>
+        )}
         <KeptTab value="brief" tab={tab} visited={visited} className="pr-changes-tab">
           <AgentBriefView key={item.subject.id} subject={item.subject} parentStack={parentStack} onOpenScope={onScopeChange ? changeScope : undefined} onOpenComment={openBriefComment} onOpenChanges={() => onTabChange('changes')} />
         </KeptTab>

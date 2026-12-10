@@ -140,7 +140,7 @@ try {
   }
   if (markdownReview) await build({ entryPoints: ['src/markdown-review-worker.ts'], outfile: path.join(dir, 'markdown-review-worker.cjs'), bundle: true, platform: 'node', format: 'cjs' });
   // The worktree terminal's PTY host, run as a utility process; node-pty loads from the project's node_modules.
-  if (process.argv.includes('--terminal')) await build({ entryPoints: ['src/terminal-host.ts'], outfile: path.join(dir, 'terminal-host.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['node-pty', 'electron'] });
+  if (process.argv.includes('--terminal') || process.argv.includes('--open-in-worktree')) await build({ entryPoints: ['src/terminal-host.ts'], outfile: path.join(dir, 'terminal-host.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['node-pty', 'electron'] });
   // Only a last resort. A hung suite is caught much sooner: each call into a page gives up after 180 s with the page's
   // state (tests/timed-js.ts), and scripts/run-browser-suites.mjs stops a suite after 300 s without progress. A total
   // time limit per suite failed suites that were still progressing on a slow runner (syntax-scope ran 281–302 s against

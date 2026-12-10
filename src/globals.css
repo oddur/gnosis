@@ -7429,3 +7429,17 @@ button.schema-row-button:hover { background:var(--accent); }
 .worktree-settings-input { width:100%; max-width:60ch; border:1px solid var(--border); border-radius:5px; padding:5px 8px; background:var(--background); font-family:var(--font-mono); font-size:var(--type-control); }
 .worktree-settings-suggest { color:var(--ring); text-decoration:underline; text-underline-offset:3px; }
 .worktree-settings-suggest:disabled { color:var(--muted-foreground); text-decoration:none; }
+/* Open in worktree's progress: the steps as main reports them. */
+.pr-worktree-steps { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; font-size:var(--type-control); }
+.pr-worktree-steps li { display:flex; align-items:center; gap:8px; }
+.pr-worktree-steps li[data-state=done] { color:var(--muted-foreground); }
+.pr-worktree-steps li[data-state=failed] { color:var(--color-danger); }
+.pr-worktree-elapsed { margin-left:auto; font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+/* The PR's Worktree tab: the worktree's bar, then its Changes, and its terminal drawer at the bottom. */
+.pr-worktree-bar { flex-shrink:0; display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:6px var(--pr-frame-inset); border-bottom:1px solid var(--border); font-size:var(--type-caption); color:var(--muted-foreground); }
+.pr-worktree-bar > .local-workspace-path { min-width:0; }
+.pr-worktree-bar-actions { margin-left:auto; display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.pr-worktree-tab[data-terminal-expanded] > .pr-changes-tab,
+.pr-worktree-tab[data-terminal-expanded] > .local-workspace-notices,
+.pr-worktree-tab[data-terminal-expanded] > .worktree-sync,
+.pr-worktree-tab[data-terminal-expanded] > .changes-empty { display:none; }

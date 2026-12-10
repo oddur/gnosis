@@ -8,7 +8,8 @@ while building it.
 
 1. **Model.** A new `local` subject kind beside `pr` and `stack`, with the same tabs, Viewed progress, chat and notes. If
    the worktree's branch has an open PR, there is one subject: the PR row gets a local badge ("3 unpushed · 2
-   uncommitted") and a scope switch: PR (GitHub), Local branch, Uncommitted. Comments and Viewed stay on the PR.
+   uncommitted") and a **Worktree** tab with the worktree's Local branch and Uncommitted scopes (until 2026-12-10 a scope
+   switch in the PR's Changes; see "Open in worktree"). Comments and Viewed stay on the PR.
 2. **Placement.** A "Local work" sidebar section under Reviews. It lists each repository with a linked clone (Settings ›
    Repositories) and nests its worktrees (`git worktree list --porcelain`): branch, unpushed count, dirty dot. Active
    worktrees (uncommitted or unpushed) come first. Clean ones fold under "N up to date". Detached and locked worktrees
@@ -141,22 +142,27 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   has work GitHub lacks: `prLocalBadge`, "2 unpushed · 1 uncommitted". It differs from `worktreeSummary` in one case:
   a branch with no upstream has no unpushed count (its commits ahead of the default branch are mostly the PR's), so
   it says "not at PR head" when HEAD is not the PR's head. No local work, no badge. Clicking the badge opens the PR's
-  Changes in the Local branch scope. Only the badge reads the links (`LocalPrLinksContext`), so a status pass
+  Worktree tab. Only the badge reads the links (`LocalPrLinksContext`), so a status pass
   re-renders badges, not rows.
-- **Scope switch.** A linked PR's Changes header has PR / Local branch / Uncommitted (`PrScopeSwitch`). PR is the
-  PR view as before; it stays mounted while a local scope shows, so its place is kept. Local scopes render
-  `LocalWorkspace` in its `embedded` mode inside the PR's Changes tab, with the PR's base pinned as in phase 2 and the
-  same base menu. The sidebar's row for that worktree opens the PR in Local branch scope, not a separate local page.
-- **Comments.** PR scope keeps comments, drafts and the review. In local scopes every way to post is off: Comment,
-  Suggest change and the gutter's + are not shown, and briefs, drafted suggestions and chat's suggestion offers are
-  refused. The toolbar says "Comments: PR scope only", with the reason in its tooltip. The header's Review PR stays:
+- **Worktree tab** (replaced the scope switch, 2026-12-10). A linked PR has a Worktree tab after Explanation, shown
+  only while the link holds. The PR's Changes tab is always the PR as GitHub has it. The Worktree tab renders
+  `LocalWorkspace` in its `embedded` mode: the worktree's path and state, Open in editor, Open in terminal, the
+  Terminal toggle (⌃\`) and Remove worktree…, the sync line, then Changes with Local branch / Uncommitted, the PR's
+  base pinned as in phase 2 and the same base menu, and the terminal drawer at the bottom, with live refresh while it
+  runs. The shells are the worktree's (keyed by folder in main), so the same ones show here and on the worktree's own
+  page, and they survive tab switches. The sidebar's row for a PR-linked worktree opens the PR on this tab; a worktree
+  with no PR opens its own page.
+- **Comments.** The PR's tabs keep comments, drafts and the review. In the Worktree tab every way to post is off:
+  Comment, Suggest change and the gutter's + are not shown, and briefs, drafted suggestions and chat's suggestion offers
+  are refused. The toolbar says "Comments: in the PR’s Changes", with the reason in its tooltip. The header's Review PR stays:
   it reviews the PR on GitHub.
 - **Jumps and links.** A jump to a PR line (Checks, Feedback, Explanation, the first unviewed file) and any deep link
-  or notification open the PR scope: they name GitHub's lines. Deep links have no local scope.
+  or notification open the PR's Changes: they name GitHub's lines. Deep links have no local scope; a link to a tab on
+  the Worktree tab names the PR's Conversation.
 - **Tabs.** The scope belongs to the subject it was chosen on (`shownScope`). It is saved in the tab's location as
-  `HomeLocation.localScope` (absent for PR), so a tab and its history entries keep it, and a restored tab returns to
-  it. Another PR, or a PR whose worktree is gone, shows the PR scope.
-- **Viewed.** PR scope keeps PR keys. Local scopes keep phase 2's content keys, except that a local file that reads
+  `HomeLocation.localScope`, so a tab and its history entries keep it, and a restored tab returns to it (a saved `pr`
+  scope shows as Local branch). A restored Worktree tab whose worktree is gone says so.
+- **Viewed.** The PR's Changes keeps PR keys. The Worktree tab's scopes keep phase 2's content keys, except that a local file that reads
   exactly as the PR shows it shares the PR's mark (`sharedViewedKeys`): same path, status and old path, the local
   diff starts at the PR's merge base (`local.from === comparisonBase`), and the working-tree content hash equals the
   PR head's full blob SHA. It uses the PR's file list from the inspection cache, only for the revision now open (`currentChanges`), read in
@@ -343,11 +349,12 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
 
 ### After it's created
 
-- Local work refreshes before the answer comes back. The tab on screen then opens the PR's Changes in the **Local
-  branch** scope; a PR the workbench does not hold opens the worktree on its own page.
+- Local work refreshes before the answer comes back. The tab on screen then opens the PR's **Worktree** tab (a reused
+  worktree too); a PR the workbench does not hold opens the worktree on its own page. (The design first switched the
+  PR's Changes to Local branch; the user chose the Worktree tab on 2026-12-10.)
 - **The notice** (a toast): Open in editor (the folder: VS Code, Cursor and Zed through their `file` URL, a custom
   command with the folder as `{path}`; JetBrains has no folder URL and says so) · Open in terminal · Open terminal drawer
-  (the worktree's own page with the drawer open, since the drawer lives there).
+  (the PR's Worktree tab, or the worktree's own page when it has no PR, with the drawer open).
 - **Setup** (Settings › Repositories › Worktrees, both empty at first): files copied from the main checkout with
   `COPYFILE_EXCL` (never over a file, never a symlink, never from outside the clone or into a folder that points out of
   the worktree; every existing folder on the way is checked before any is made; a file that fails is skipped and never
@@ -394,7 +401,9 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
 ### Entry points
 
 The PR header ("Open in worktree", or "Go to worktree" when linked), the PR's menu and each queue row's menu, the
-command palette, and ⌘⇧W (Ctrl+Shift+W elsewhere; free before, and left to the shell inside a terminal on Windows and
+command palette, and ⌘⇧W. Go to worktree, from any of them, opens the PR's Worktree tab. (It used to switch the PR's
+Changes to Local branch, which changed nothing visible when that scope already showed: the bug users saw as "does
+nothing".) ⌘⇧W (Ctrl+Shift+W elsewhere; free before, and left to the shell inside a terminal on Windows and
 Linux). A stack offers its top PR (`stackTopMember`); each member's own menu opens that member. Only the tab on screen
 answers a request. Menus read the PR links when they open (`LocalPrLinksRefContext`), so a status pass does not
 re-render rows.
@@ -414,5 +423,6 @@ re-render rows.
   elsewhere), slugs and folder collisions, remote matching, removal safety, pull safety, the setup suggestion and the
   copy that never overwrites, with real Git in temporary folders.
 - Browser: `node scripts/test-workbench.mjs --open-in-worktree` (`tests/open-in-worktree-browser.ts`): a synthetic
-  clone and the fixture's PR; Open in worktree creates it, the scope switches and Local work lists it, Go to worktree
+  clone and the fixture's PR, with real shells: the steps and Cancel, landing on the Worktree tab (shown only while
+  linked), no scope switch in Changes, the drawer in the tab, Local work's row opening the tab, Go to worktree
   shows, Remove refuses while dirty and works when clean, and Pull shows when the PR's branch moves.
