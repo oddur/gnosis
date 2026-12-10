@@ -4,8 +4,9 @@ import { CASE_SET_NAMES, type CaseSet } from './cases';
 import { BASELINE_VARIANT } from './variants';
 
 /**
- * npm run eval:comprehension -- [--yes] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b]
- *                               [--variant <name|file.json>] [--provider claude|codex] [--model <id>] [--effort <level>]
+ * npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--research] [--set default|context] [--runs N]
+ *                               [--parallel N] [--cases a,b] [--variant <name|file.json>] [--provider claude|codex]
+ *                               [--model <id>] [--effort <level>]
  * Parsed here, without side effects, so the tests can check it.
  */
 export interface ComprehensionOptions {
@@ -23,16 +24,24 @@ export interface ComprehensionOptions {
   effort?: Effort;
   /** Research before writing, against a repository made for each case. */
   research: boolean;
+  /** The Brief comparison (scripts/comprehension-eval/brief.ts): Brief only versus overview only, high-level questions. */
+  brief: boolean;
+  /** Print the cost estimate and the questions, and call nothing. */
+  dryRun: boolean;
   help: boolean;
 }
 
 export const DEFAULT_PARALLEL = 2;
 const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--variant', '--provider', '--model', '--effort']);
-const FLAGS = new Set(['--yes', '--help', '-h', '--research']);
+const FLAGS = new Set(['--yes', '--help', '-h', '--research', '--brief', '--dry-run']);
 
-export const USAGE = `npm run eval:comprehension -- [--yes] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b]
-                              [--variant <name|file.json>] [--provider claude|codex] [--model <id>] [--effort <level>]
+export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--research] [--set default|context] [--runs N]
+                              [--parallel N] [--cases a,b] [--variant <name|file.json>] [--provider claude|codex]
+                              [--model <id>] [--effort <level>]
   --yes        run without asking (prints the cost first either way)
+  --dry-run    print the cost estimate and what would run, and call nothing
+  --brief      the Brief comparison: the reader answers the high-level questions from the Brief alone, then from the
+               overview alone (default set only)
   --set        the case set: default (the nine cases) or context (answers outside the diff)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
@@ -79,8 +88,11 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
   const set = values.get('--set') ?? 'default';
   if (!(CASE_SET_NAMES as readonly string[]).includes(set))
     throw new Error(`--set must be one of ${CASE_SET_NAMES.join(', ')}`);
+  if (flags.has('--brief') && set !== 'default') throw new Error('--brief runs on the default set: its impact questions are for those cases');
   return {
     yes: flags.has('--yes'),
+    brief: flags.has('--brief'),
+    dryRun: flags.has('--dry-run'),
     help: flags.has('--help') || flags.has('-h'),
     research: flags.has('--research'),
     runs: values.has('--runs') ? whole('--runs', values.get('--runs') as string) : 1,

@@ -54,6 +54,7 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '../../lib/model
 import { review as example, slide, explainer } from './explainer';
 import { fixtureDrawnDiagram, withDiagramFixtures } from './explanation-diagrams';
 import { applyDiagramOutcome } from '../../lib/explanation-diagrams';
+import { fixtureBrief } from './explanation-brief';
 // What the review is on, for the tree-symbols suite's reports on a timeout.
 (window as unknown as { __review: unknown }).__review = {
   target: () => peekReviewTarget(),
@@ -644,6 +645,12 @@ if (shapeScenario === 'detected')
 if (shapeScenario === 'user') Object.assign(review, { shape: 'bugfix', shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'user' });
 if (shapeScenario === 'general') Object.assign(review, { shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'detected' });
 if (shapeScenario === 'earlier') review.shape = 'small-fix';
+// The Brief (lib/explanation-brief.ts, tests/explanation-tab-browser.ts), with `?brief`: a saved Brief; `?brief=unavailable`:
+// the reason there is none; `?brief=single`: a Brief saved on a one-section explanation, which shows no toggle.
+const briefScenario = new URLSearchParams(location.search).get('brief');
+if (briefScenario === '') review.brief = fixtureBrief();
+if (briefScenario === 'unavailable') review.briefUnavailable = 'The Brief failed its checks: The Brief has 812 words; it must have 150–700.';
+if (briefScenario === 'single') Object.assign(review, { slides: [review.slides[0]], brief: fixtureBrief() });
 const history: ReviewHistoryEntry[] = [
   {
     id: 'workbench-review',
@@ -931,6 +938,8 @@ let prefs: Preferences = {
   ...(sessionStorage.getItem('fixture-predict-navigation') === 'false' ? { predictNavigation: false } : {}),
   ...(JSON.parse(sessionStorage.getItem('fixture-preloading') ?? '{}') as Partial<Preferences>),
   prInactivityDays: JSON.parse(sessionStorage.getItem('fixture-inactivity-days') ?? '30') as Preferences['prInactivityDays'],
+  // Brief · Full per repository survives a reload, as preferences.json does (tests/explanation-tab-browser.ts).
+  ...(sessionStorage.getItem('fixture-explanation-views') ? { explanationViews: JSON.parse(sessionStorage.getItem('fixture-explanation-views') ?? '{}') as Preferences['explanationViews'] } : {}),
   // Diff appearance survives a reload, as preferences.json does (tests/noise-filter-browser.ts).
   ...(sessionStorage.getItem('fixture-diff-appearance') ? { diffAppearance: JSON.parse(sessionStorage.getItem('fixture-diff-appearance') ?? '{}') as Preferences['diffAppearance'] } : {}),
   instructions: '',
@@ -1409,6 +1418,7 @@ const mocks = {
     sessionStorage.setItem('fixture-preloading', JSON.stringify({ preloadAmount: next.preloadAmount, prepareQueue: next.prepareQueue, preloadBudgetPercent: next.preloadBudgetPercent }));
     if (next.diffHighlighter) sessionStorage.setItem('fixture-diff-highlighter', next.diffHighlighter);
     sessionStorage.setItem('fixture-inactivity-days', JSON.stringify(next.prInactivityDays ?? 30));
+    if (next.explanationViews) sessionStorage.setItem('fixture-explanation-views', JSON.stringify(next.explanationViews));
     if (next.diffAppearance) sessionStorage.setItem('fixture-diff-appearance', JSON.stringify(next.diffAppearance));
     if (next.treeSymbols !== undefined) sessionStorage.setItem('fixture-tree-symbols', JSON.stringify(next.treeSymbols));
     if (onboardingScenario) {

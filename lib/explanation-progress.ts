@@ -19,7 +19,9 @@ export type ExplanationEvent =
   /** The grounding check's note for the check step (lib/explanation-grounding-pass.ts `groundingActivityNote`). */
   | { type: 'grounding'; note: string }
   /** The research step (lib/research-pipeline.ts): running, done, or skipped, with its note. */
-  | { type: 'research'; status: 'running' | 'done' | 'skipped'; note: string };
+  | { type: 'research'; status: 'running' | 'done' | 'skipped'; note: string }
+  /** The Brief (lib/explanation-brief-pass.ts): writing, written, or unavailable with its reason. */
+  | { type: 'brief'; status: 'running' | 'done' | 'unavailable'; note?: string };
 
 export interface TopicProgress {
   id: string;
@@ -48,6 +50,8 @@ export interface ExplanationProgress {
   grounding?: string;
   /** The research row, when research ran or was skipped: "Research · N topics · M lookups". */
   research?: { status: 'running' | 'done' | 'skipped'; note: string };
+  /** The Brief row, when one was wanted: "Write Brief", after the overview. Unavailable is a warning with its reason. */
+  brief?: { status: 'running' | 'done' | 'unavailable'; note?: string };
   /** Topic counts reported without a plan event (single-line progress only). */
   counted?: { completed: number; total: number };
 }
@@ -154,6 +158,8 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
       return { ...state, grounding: event.note };
     case 'research':
       return { ...state, research: { status: event.status, note: event.note } };
+    case 'brief':
+      return { ...state, brief: { status: event.status, ...(event.note ? { note: event.note } : {}) } };
     case 'finish': {
       if (event.status === 'completed') {
         const order = state.mode === 'single' ? SINGLE : PLANNED;
@@ -262,6 +268,30 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
       meta: state.research.note,
     };
     const at = steps.findIndex((step) => step.id === 'plan');
+    steps.splice(at < 0 ? steps.length : at + 1, 0, row);
+  }
+  // The Brief is written after the overview, so its row follows "Write overview".
+  if (state.brief) {
+    const running = state.brief.status === 'running';
+    const row: ActivityStep = {
+      id: 'brief',
+      title: 'Write Brief',
+      status: running
+        ? state.cancelled
+          ? 'cancelled'
+          : state.finished
+            ? 'queued'
+            : 'running'
+        : state.brief.status === 'unavailable'
+          ? 'warning'
+          : 'done',
+      ...(state.brief.status === 'unavailable'
+        ? { meta: 'Brief unavailable', ...(state.brief.note ? { note: state.brief.note } : {}) }
+        : state.brief.note
+          ? { meta: state.brief.note }
+          : {}),
+    };
+    const at = steps.findIndex((step) => step.id === 'overview');
     steps.splice(at < 0 ? steps.length : at + 1, 0, row);
   }
   const diagrams = state.diagrams ?? [];

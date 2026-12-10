@@ -16,6 +16,7 @@ import type { Finding, FindingSource, ResearchPr } from '../../lib/research-find
 import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../../lib/research-pipeline';
 import { findingsBlock } from '../../lib/research-prompt';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
+import { writeExplanationBrief, type BriefResult } from '../../lib/explanation-brief-pass';
 import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck } from '../../lib/types';
 import type { EvalExplanation } from './render';
 
@@ -36,6 +37,10 @@ import type { EvalExplanation } from './render';
  * call goes through the provider (`getProvider(provider).generate`), where the eval counts it and applies the variant.
  *
  * `stage` labels the model calls of each step for the call count (scripts/comprehension-eval/calls.ts).
+ *
+ * With `brief` (`--brief`), the Brief follows the overview as main writes it (lib/explanation-brief-pass.ts): one call
+ * from the finished text, its fixed checks, one tighten rewrite, fail closed. Unlike main, it is written for a single
+ * section too, so every case compares the Brief with the overview.
  */
 export interface PipelineInput {
   title: string;
@@ -49,6 +54,8 @@ export interface PipelineInput {
   stage?: <T>(name: string, run: () => Promise<T>) => Promise<T>;
   /** Research before writing: the research tools and the case's PR in its repository. */
   research?: { deps: ResearchDeps; pr: ResearchPr };
+  /** Write the Brief after the overview. */
+  brief?: boolean;
 }
 
 export interface PipelineResult {
@@ -56,6 +63,8 @@ export interface PipelineResult {
   plan: PlannerOutput;
   /** With research: what it did, and every finding and open question. */
   research?: { summary: ResearchSummary; findings: Finding[]; openQuestions: Finding[] };
+  /** With `brief`: the Brief, or why there is none. */
+  brief?: BriefResult;
 }
 
 export async function explainCase(input: PipelineInput): Promise<PipelineResult> {
@@ -271,9 +280,30 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     overview = groundedOverview.sections[0].narrative;
   }
 
+  const brief = input.brief
+    ? await stage('brief', () =>
+        writeExplanationBrief(
+          {
+            title: input.title,
+            description: input.description,
+            overview,
+            sections: slides,
+            findings: outcome ? [...outcome.findings.values()].flat() : [],
+            sources: {
+              diff: slides.flatMap((slide) => slide.diffHunks),
+              context: [explanationSource, ...writerContexts],
+              ...findingSources(outcome ? [...outcome.sources.values()].flat() : undefined),
+            },
+          },
+          { model, effort, instructions, signal, generate }
+        )
+      )
+    : undefined;
+
   const rev = (sha: string) => (research && sha === research.pr.baseSha ? 'base' : 'head');
   return {
     plan,
+    ...(brief ? { brief } : {}),
     ...(outcome
       ? {
           research: {

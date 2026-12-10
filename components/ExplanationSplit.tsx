@@ -21,7 +21,7 @@ import {
  * frame, so it moves without a React render, and keeps the share once it ends. The document is the same element on
  * every render here, so React never renders it again for the separator.
  */
-export function ExplanationSplit({ children }: { children: ReactNode }) {
+export function ExplanationSplit({ children, hidden }: { children: ReactNode; hidden?: boolean }) {
   const frame = useRef<HTMLDivElement>(null);
   const [share, setShare] = useState(() => readTextShare());
   // Only the separator's pixel range follows the width; the layout itself needs no script. A resize only measures:
@@ -102,6 +102,7 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
     <div
       ref={frame}
       className="explanation-split"
+      hidden={hidden}
       style={{ '--explanation-text-share': String(share) } as CSSProperties}
     >
       {/* Before the document, so Tab reaches it from the toolbar. */}

@@ -9,6 +9,7 @@ import type { CodePalette } from './code-palette';
 import { showHiddenCharacters } from './visible-characters';
 import type { MigrationReport } from './schema-diff';
 import { validateSnapshotSchema } from './explanation-snapshot-schema';
+import { BRIEF_MAX_IDEAS, BRIEF_MAX_TAKEAWAYS, type ExplanationBrief } from './explanation-brief';
 
 /**
  * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
@@ -319,6 +320,13 @@ export interface ExplanationSnapshot {
   verification?: string;
   /** "Open points a reviewer may want to raise" (lib/research-pipeline.ts): Markdown questions, shown under the overview. */
   openPoints?: string[];
+  /**
+   * The Brief (lib/explanation-brief.ts), its prose prepared as the overview's is. Absent when the explanation has
+   * none; a file exported before the Brief has none either and opens as it always did.
+   */
+  brief?: ExplanationBrief;
+  /** The view the reader opens on: the one the export was made from. Brief only with `brief`; Full when absent. */
+  view?: 'brief';
   sections: SnapshotSection[];
   /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
   codeTheme?: {
@@ -948,6 +956,35 @@ function validateCodeTheme(v: unknown): ExplanationSnapshot['codeTheme'] {
   return defined({ name, palette, styles });
 }
 
+/** A snapshot's Brief, rebuilt from its known fields. Throws on anything malformed. */
+function validateBrief(value: unknown, sections: number, hasOverview: boolean): ExplanationBrief {
+  if (!hasOverview) fail('a Brief needs an overview');
+  const raw = object(value, 'brief');
+  const prose = (v: unknown, what: string) => {
+    const text = string(v, what, 20_000);
+    if (!text.trim()) fail(`${what} is empty`);
+    return text;
+  };
+  const ideas = list(raw.whatChanged, 'brief ideas', BRIEF_MAX_IDEAS);
+  if (!ideas.length) fail('the brief has no ideas');
+  const takeaways = list(raw.takeaways, 'brief takeaways', BRIEF_MAX_TAKEAWAYS);
+  if (!takeaways.length) fail('the brief has no takeaways');
+  return {
+    headline: prose(raw.headline, 'brief headline'),
+    lede: prose(raw.lede, 'brief lede'),
+    whatChanged: ideas.map((item) => {
+      const idea = object(item, 'brief idea');
+      const section = idea.section;
+      if (typeof section !== 'number' || !Number.isSafeInteger(section) || section < 1 || section > sections)
+        fail('brief idea section is out of range');
+      return { title: prose(idea.title, 'brief idea title'), text: prose(idea.text, 'brief idea'), section: section as number };
+    }),
+    why: prose(raw.why, 'brief why'),
+    whatItMeans: prose(raw.whatItMeans, 'brief what it means'),
+    takeaways: takeaways.map((item) => prose(item, 'brief takeaway')),
+  };
+}
+
 export type SnapshotValidation = { ok: true; snapshot: ExplanationSnapshot } | { ok: false; error: string };
 
 /**
@@ -1000,11 +1037,16 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
         })
       );
     }
+    // The Brief needs an overview: a single section has neither.
+    const brief = root.brief === undefined ? undefined : validateBrief(root.brief, sections.length, !!overview);
+    if (root.view !== undefined && (root.view !== 'brief' || !brief)) fail('snapshot view is unknown');
     const snapshot: ExplanationSnapshot = defined({
       format: SNAPSHOT_FORMAT,
       version: SNAPSHOT_VERSION,
       meta,
       overview,
+      brief,
+      view: brief && root.view === 'brief' ? ('brief' as const) : undefined,
       terms,
       verification: optionalString(root.verification, 'verification note', 2000),
       openPoints:
