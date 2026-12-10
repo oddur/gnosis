@@ -23,6 +23,8 @@ export function attachTerminalZoom(window: BrowserWindow) {
     if (isMainFrame && !inPlace) focused.delete(id);
   });
   window.on('closed', () => focused.delete(id));
+  // A window that loses focus reports its terminal's focus again when it comes back (focusin fires then).
+  window.on('blur', () => focused.delete(id));
   window.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !focused.has(id)) return;
     const zoom = terminalZoomShortcut(

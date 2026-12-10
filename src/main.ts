@@ -8,6 +8,7 @@ import { mark, markRenderer, note, noteRenderer, onMark, startupSummary, startup
 import { createStartup, gateHandlers, afterStartup } from './startup';
 import { attachWorkspaceShortcuts } from './window-workspace-navigation';
 import { attachTerminalZoom } from './terminal-zoom';
+import { terminalFontSettings } from '../lib/terminal-font';
 import { attachWindowChrome, registerWindowChromeIpc, windowChromeOptions } from './window-chrome';
 import {
   explanationExclusion,
@@ -2258,6 +2259,15 @@ ipcMain.handle('save-chat-preferences', (_event, patch: ChatPreferencesPatch) =>
     ...(patch && 'chatModels' in patch ? { chatModels: normalizeChatModels(patch.chatModels) } : {}),
     ...(patch && 'chatContextTokens' in patch ? { chatContextTokens: normalizeChatContextBudget(patch.chatContextTokens) } : {}),
   });
+});
+
+// The terminal font's zoom (lib/terminal-font-store.ts): only `terminalFont` changes, merged into the saved preferences,
+// and every window hears it, so their terminals follow.
+ipcMain.handle('save-terminal-font', (_event, patch: unknown) => {
+  const current = loadPreferences();
+  const font = terminalFontSettings({ terminalFont: { ...current.terminalFont, ...(patch && typeof patch === 'object' ? patch : {}) } });
+  savePreferencesFile({ ...current, terminalFont: font });
+  broadcastToAllWindows('preferences-changed', loadPreferences());
 });
 
 ipcMain.handle('save-preferences', async (_event, prefs: Preferences) => {

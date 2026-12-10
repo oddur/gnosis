@@ -120,6 +120,9 @@ void test('⌘+ / ⌘− / ⌘0 zoom a terminal on macOS, Control elsewhere; oth
   assert.equal(terminalZoomShortcut(key('-', { ctrlKey: true }), false), 'out');
   assert.equal(terminalZoomShortcut(key('=', { metaKey: true }), false), undefined);
   assert.equal(terminalZoomShortcut(key('k', { metaKey: true }), true), undefined);
+  // Control-_ is undo in readline, zsh and Emacs: it reaches the shell.
+  assert.equal(terminalZoomShortcut(key('_', { ctrlKey: true }), false), undefined);
+  assert.equal(terminalZoomShortcut(key('_', { metaKey: true }), true), undefined);
   assert.equal(zoomedSize(13, 'in'), 14);
   assert.equal(zoomedSize(24, 'in'), 24);
   assert.equal(zoomedSize(9, 'out'), 9);

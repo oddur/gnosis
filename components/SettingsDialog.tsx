@@ -231,6 +231,15 @@ export function SettingsDialog({
   const [terminalApp, setTerminalApp] = useState<TerminalAppKind>();
   const [terminalRefresh, setTerminalRefresh] = useState(true);
   const [terminalFont, setTerminalFontField] = useState<TerminalFontSettings>(() => terminalFontSettings(undefined));
+  // A zoom, here or in another window, saves the terminal font size: the fields follow it, so a later edit keeps it.
+  useEffect(() => {
+    const changed = (event: Event) => {
+      const prefs = (event as CustomEvent<Preferences | undefined>).detail;
+      if (prefs) setTerminalFontField(terminalFontSettings(prefs));
+    };
+    window.addEventListener('gnosis-preferences-changed', changed);
+    return () => window.removeEventListener('gnosis-preferences-changed', changed);
+  }, []);
   const [predictNavigation, setPredictNavigation] = useState(true);
   const [preloadAmount, setPreloadAmount] = useState<PreloadAmount>('normal');
   const [prepareQueue, setPrepareQueue] = useState(true);

@@ -130,7 +130,8 @@ export function terminalZoomShortcut(
 ): TerminalZoom | undefined {
   if (event.altKey || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return undefined;
   if (event.key === '=' || event.key === '+') return 'in';
-  if (event.key === '-' || event.key === '_') return 'out';
+  // Not '_': Control-_ is undo in readline, zsh and Emacs, and stays the shell's.
+  if (event.key === '-') return 'out';
   if (event.key === '0') return 'reset';
   return undefined;
 }

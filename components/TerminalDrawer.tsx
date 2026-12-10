@@ -442,7 +442,12 @@ function TerminalPane({
     const codeFont = new MutationObserver(refont);
     codeFont.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
     // Main takes the zoom keys before the app menu's page zoom only while a terminal has focus (src/terminal-zoom.ts).
-    const focused = (value: boolean) => () => window.electronAPI.setTerminalFocus?.(value);
+    // Kept here too: a drawer closed with the shell focused unmounts without a focusout, and main must hear it.
+    let hasFocus = false;
+    const focused = (value: boolean) => () => {
+      hasFocus = value;
+      window.electronAPI.setTerminalFocus?.(value);
+    };
     const focusIn = focused(true);
     const focusOut = focused(false);
     element.addEventListener('focusin', focusIn);
@@ -456,7 +461,7 @@ function TerminalPane({
       offFont();
       element.removeEventListener('focusin', focusIn);
       element.removeEventListener('focusout', focusOut);
-      if (element.contains(document.activeElement)) window.electronAPI.setTerminalFocus?.(false);
+      if (hasFocus) window.electronAPI.setTerminalFocus?.(false);
       offOutput();
       offExit();
       offInput();

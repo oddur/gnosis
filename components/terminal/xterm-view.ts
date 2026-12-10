@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import '../../src/terminal-fonts.css';
-import { cellSpacing, terminalFontLoads, type TerminalFont } from '../../lib/terminal-font';
+import { cellSpacing, splitFamilies, terminalFontLoads, type TerminalFont } from '../../lib/terminal-font';
 import type { CreateTerminalView, TerminalTheme } from './terminal-view';
 
 const xtermTheme = (theme: TerminalTheme): ITheme => {
@@ -113,8 +113,13 @@ export const createXtermView: CreateTerminalView = (element, { theme, font, pass
     term.refresh(0, term.rows - 1);
     onGridChange?.();
   };
-  // A face that loads later (a script's subset, a font chosen meanwhile) replaces glyphs drawn with a fallback.
-  const fontsLoaded = () => apply();
+  // A face of the terminal's families that loads later (a script's subset, a font that took too long) replaces glyphs
+  // drawn with a fallback. Faces of other families leave the terminal alone.
+  const fontsLoaded = (event: Event) => {
+    const faces = (event as FontFaceSetLoadEvent).fontfaces ?? [];
+    const families = new Set(splitFamilies(current.family).map((name) => name.toLowerCase()));
+    if (faces.some((face) => families.has(splitFamilies(face.family)[0]?.toLowerCase() ?? ''))) apply();
+  };
   document.fonts?.addEventListener?.('loadingdone', fontsLoaded);
   // A display with another pixel ratio rounds the cells differently.
   let ratio: MediaQueryList | undefined;

@@ -133,7 +133,7 @@ function useInstalledFonts(): [string[], () => void] {
   return [fonts, ask];
 }
 
-/** A number field that applies each value in range as it is typed, and shows the applied value again when left. */
+/** A number field that applies its value when left or on Enter, so a value such as 1.05 can be typed through 1.0. */
 function NumberField({
   id,
   label,
@@ -154,7 +154,18 @@ function NumberField({
   onValue: (value: number) => void;
 }) {
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+  const editing = useRef(false);
+  // A value saved elsewhere (a zoom) shows, but never over what is being typed.
+  useEffect(() => {
+    if (!editing.current) setText(String(value));
+  }, [value]);
+  const apply = () => {
+    editing.current = false;
+    const next = Number(text);
+    const valid = text.trim() !== '' && next >= min && next <= max;
+    if (valid && clampValue(next) !== value) onValue(clampValue(next));
+    setText(String(valid ? clampValue(next) : value));
+  };
   return (
     <div className="flex items-center justify-between gap-4">
       <label htmlFor={id} className="text-sm font-medium text-foreground">
@@ -167,13 +178,15 @@ function NumberField({
         max={max}
         step={step}
         value={text}
+        onFocus={() => (editing.current = true)}
         onChange={(event) => {
+          editing.current = true;
           setText(event.target.value);
-          const next = Number(event.target.value);
-          if (event.target.value !== '' && next >= min && next <= max && clampValue(next) !== value)
-            onValue(clampValue(next));
         }}
-        onBlur={() => setText(String(value))}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') apply();
+        }}
+        onBlur={apply}
         className="w-20 shrink-0 bg-background border border-border rounded-md px-2 py-1 text-sm text-foreground"
       />
     </div>

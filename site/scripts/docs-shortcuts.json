@@ -17,7 +17,7 @@
       "keys": "⌘ -",
       "label": "Make the terminal font smaller, in a worktree terminal",
       "source": "lib/terminal-font.ts",
-      "evidence": "if (event.key === '-' || event.key === '_') return 'out';"
+      "evidence": "if (event.key === '-') return 'out';"
     },
     {
       "keys": "⌘ 0",

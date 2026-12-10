@@ -19,7 +19,7 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
   of common monospace fonts); size 9–24 (13), line height 1–2 (1.2). The family list is the chosen family, then the
   bundled **Symbols Nerd Font Mono**, then the code font's list, so Nerd Font icons draw with no Nerd Font installed,
   as in Ghostty. ⌘+ / ⌘− / ⌘0 (Control on Windows and Linux) in a focused terminal change the size of every terminal
-  and save it. Changes apply to open terminals at once.
+  at once, and save only that size once the keys stop (`save-terminal-font`, which every window hears). Changes apply to open terminals at once.
 - **Live Changes refresh** (Settings › Integrations › "Refresh Changes while the terminal runs", on by default): once a
   worktree's terminals have been quiet for 1.5 s, at most every 5 s, Gnosis runs the cheap state check (`git status`,
   HEAD and file stats). Only a real change re-reads Changes, through the same path as **Refresh**, which keeps the
