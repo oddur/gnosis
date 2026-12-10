@@ -2032,6 +2032,11 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .diff-explained-note code { color:var(--diff-header-muted); }
 /* Viewed by parts (#564): the count of parts seen keeps its width as it changes. */
 .review-file-viewed[data-parts] { font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* "rest in Changes" opens the file there: a text link after the label, as the other parts' links are, in the header's
+   own ring colour; it keeps no chip of the header's buttons. */
+.changes-file-header .changes-file-actions .review-file-viewed-rest { padding:0; border:0; background:transparent; color:var(--code-ring); white-space:nowrap; }
+.changes-file-header .changes-file-actions .review-file-viewed-rest:hover { background:transparent; color:var(--code-ring); text-decoration-thickness:2px; }
+.changes-file-header .changes-file-actions .review-file-viewed-rest:focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; }
 .changes-file-noise { display:inline-flex; align-items:center; gap:4px; }
 .changes-file-noise svg { flex:none; }
 /* Public API changed (#397): words after the counts, at the header's text ink so they read before the muted counts;

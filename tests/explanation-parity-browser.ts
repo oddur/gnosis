@@ -674,50 +674,67 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('[aria-label=\"Explanation section\"]')", 500);
 
     // ── Viewed by parts (#564): scope.ts shows in five sections and has code left out ──
-    // Section 4's checkbox marks only its part as seen: it reads as mixed, the file stays unviewed, and every section's
+    // Section 4's checkbox marks only its part as seen: it reads as checked, the file stays unviewed, and every section's
     // checkbox says how many parts are seen. Unchecking the part takes it back.
     await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
     const partBox = (section: number) =>
       `document.querySelector('[data-explanation-section="${section}"] .review-file-group:is([data-file-path="src/scope.ts"],[data-file-path$="/src/scope.ts"]) .review-file-viewed input')`;
     const partState = (section: number) =>
-      js<{ checked: boolean; mixed: boolean; aria: string | null; label: string; name: string | null }>(`(()=>{const i=${partBox(section)};
-        return {checked:i.checked,mixed:i.indeterminate,aria:i.getAttribute('aria-checked'),label:i.closest('label').textContent.trim(),name:i.getAttribute('aria-label')}})()`);
+      js<{ checked: boolean; mixed: boolean; aria: string | null; parts: string | null; counts: number[] | null; rest: boolean; name: string | null }>(`(()=>{const i=${partBox(section)};const n=i.getAttribute('aria-label')??'';
+        return {checked:i.checked,mixed:i.indeterminate,aria:i.getAttribute('aria-checked'),parts:i.closest('label').dataset.parts??null,
+          counts:(n.match(/(\\d+) of (\\d+)/)??[]).slice(1).map(Number),rest:!!i.closest('.changes-file-actions').querySelector('button[data-open-outside]'),name:n}})()`);
     await wait(`!!${partBox(4)}`, 500);
     const unseen = await partState(4);
     console.log('Parts checkbox:', JSON.stringify(unseen));
-    assert.deepEqual([unseen.mixed, unseen.aria, unseen.label], [false, null, '0 of 5 parts seen, rest in Changes']);
+    // The file has code no section shows: "rest in Changes" shows beside the box, to open it there.
+    assert.deepEqual([unseen.checked, unseen.mixed, unseen.parts, unseen.counts, unseen.rest], [false, false, 'unseen', [0, 5], true]);
+    assert.match(unseen.name ?? '', /src\/scope\.ts$/);
     await js(`${partBox(4)}.click()`);
-    await wait(`${partBox(4)}.getAttribute('aria-checked')==='mixed'`, 500);
+    await wait(`${partBox(4)}.checked`, 500);
     const seenPart = await partState(4);
-    assert.deepEqual([seenPart.mixed, seenPart.aria, seenPart.label], [true, 'mixed', '1 of 5 parts seen, rest in Changes'], 'The seen part is announced as mixed');
-    assert.match(seenPart.name ?? '', /^1 of 5 parts seen, rest in Changes: .*src\/scope\.ts$/);
+    // The box shows the section's own part: checked, not mixed, though the file isn't Viewed (its rest is in Changes).
+    assert.deepEqual([seenPart.checked, seenPart.mixed, seenPart.aria, seenPart.parts], [true, false, null, 'seen'], 'The seen part is checked');
+    assert.deepEqual([seenPart.counts, seenPart.rest], [[1, 5], true]);
     await js(`window.selectOption('[aria-label="Explanation section"]', '5')`);
     await wait(`!!${partBox(5)}`, 500);
     const otherPart = await partState(5);
-    assert.deepEqual([otherPart.checked, otherPart.mixed, otherPart.label], [false, false, '1 of 5 parts seen, rest in Changes'], 'The file stays unviewed');
+    assert.deepEqual([otherPart.checked, otherPart.parts, otherPart.counts, otherPart.rest], [false, 'unseen', [1, 5], true], 'The file stays unviewed');
     await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
     await wait(`!!${partBox(4)}`, 500);
     await js(`${partBox(4)}.click()`);
-    await wait(`${partBox(4)}.getAttribute('aria-checked')!=='mixed'&&!${partBox(4)}.checked`, 500);
-    assert.equal((await partState(4)).label, '0 of 5 parts seen, rest in Changes');
+    await wait(`!${partBox(4)}.checked`, 500);
+    assert.deepEqual((await partState(4)).counts, [0, 5]);
     // Section viewed marks the section's part of each of its files: scope.ts's part reads seen, and the file stays
     // unviewed (its other parts, and the code left out, are not seen). A file with one part is viewed, and the toolbar
     // counts it. Unchecking takes the section's parts back.
     const sectionBox = '[data-explanation-section="4"] .explanation-section-viewed';
     const viewedCount = "Number(document.querySelector('.explanation-file-progress').textContent.split('/')[0])";
-    const viewedInSection = `new Set([...document.querySelectorAll('[data-explanation-section="4"] .review-file-viewed input')].filter(i=>i.checked&&!i.indeterminate).map(i=>i.closest('.review-file-group').dataset.filePath)).size`;
+    const viewedInSection = `new Set([...document.querySelectorAll('[data-explanation-section="4"] .review-file-viewed input')].filter(i=>i.checked&&i.closest('label').dataset.parts!=='seen').map(i=>i.closest('.review-file-group').dataset.filePath)).size`;
     const before = await js<{ count: number; files: number; state: string }>(
       `({count:${viewedCount},files:${viewedInSection},state:document.querySelector('${sectionBox}').dataset.state})`
     );
     assert.notEqual(before.state, 'all');
     await js(`document.querySelector('${sectionBox} input').click()`);
-    await wait(`document.querySelector('${sectionBox}').dataset.state==='all'&&${partBox(4)}.getAttribute('aria-checked')==='mixed'`, 500);
-    assert.equal((await partState(4)).label, '1 of 5 parts seen, rest in Changes', 'scope.ts stays unviewed');
+    await wait(`document.querySelector('${sectionBox}').dataset.state==='all'&&${partBox(4)}.checked`, 500);
+    assert.equal((await partState(4)).parts, 'seen', 'scope.ts stays unviewed, its part seen');
     const marked = await js<{ count: number; files: number }>(`({count:${viewedCount},files:${viewedInSection}})`);
     assert.equal(marked.count - before.count, marked.files - before.files, 'The toolbar counts the files the section viewed');
     await js(`document.querySelector('${sectionBox} input').click()`);
-    await wait(`document.querySelector('${sectionBox}').dataset.state==='none'&&${partBox(4)}.getAttribute('aria-checked')!=='mixed'&&${viewedCount}===${before.count - before.files}`, 500);
-    assert.equal((await partState(4)).label, '0 of 5 parts seen, rest in Changes');
+    await wait(`document.querySelector('${sectionBox}').dataset.state==='none'&&!${partBox(4)}.checked&&${viewedCount}===${before.count - before.files}`, 500);
+    assert.equal((await partState(4)).parts, 'unseen');
+    // "rest in Changes" opens scope.ts in Changes at its left-out migrate change, and leaves the box as it was.
+    await js(`${partBox(4)}.closest('.changes-file-actions').querySelector('button[data-open-outside]').click()`);
+    await wait(
+      `document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'&&(()=>{const s=document.querySelector('.commit-diff-stream')?.getBoundingClientRect();const row=document.querySelector('.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])');
+        return !!s&&!!row&&window.deepAll('[data-line]',row).some(e=>{const n=Number(e.dataset.line);const r=e.getBoundingClientRect();
+          return (e.dataset.lineType==='change-deletion'?n===${migrateOld}:n===${migrateNew})&&r.height>0&&r.top>=s.top&&r.bottom<=s.bottom})})()`,
+      500
+    );
+    await click('Explanation');
+    await wait("!!document.querySelector('[aria-label=\"Explanation section\"]')", 500);
+    await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
+    await wait(`!!${partBox(4)}`, 500);
+    assert.equal((await partState(4)).checked, false, 'Opening Changes does not check the box');
 
     // ── Reduce noise: the overview lists the hunk left out as noise, and its entry opens Changes at its lines ──
     await js(`window.selectOption('[aria-label="Explanation section"]', '0')`);
