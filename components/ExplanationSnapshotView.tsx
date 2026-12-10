@@ -550,17 +550,16 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     // By the section and the reader's offset into it, not by pixels: diagrams above take their height again as the
     // document shows. The place is held while they do, until the reader moves or a few seconds pass, as `open` holds.
     const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
-    let held: number | undefined;
     const put = () => {
       const target = sectionElement(place.index);
       if (!target) return;
       const top = scroller === page ? page.getBoundingClientRect().top : 0;
       scroller.scrollTop += target.getBoundingClientRect().top - top - place.offset;
-      held = scroller.scrollTop;
     };
     put();
     setNav(place.nav);
-    const observer = new ResizeObserver(() => (held === undefined || holdsPlace(held, scroller.scrollTop) ? put() : stop()));
+    // Every resize puts it back, whatever moved the page meanwhile (scroll anchoring too); only the reader ends the hold.
+    const observer = new ResizeObserver(() => put());
     const stop = () => {
       observer.disconnect();
       for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.removeEventListener(event, stop);
