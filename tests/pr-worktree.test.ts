@@ -17,6 +17,7 @@ import {
   syncLabel,
   validSetupFile,
   validWorktreePr,
+  worktreePrFor,
   type WorktreePr,
 } from '../lib/pr-worktree';
 import { parseBranchPrs, type LocalWorkSnapshot } from '../lib/local-work';
@@ -158,6 +159,48 @@ void test('fork PRs: a branch named after the head branch, or owner/branch when 
     branch: 'stranger/main',
   });
   assert.equal(planCheckout({ pr: FORK, tracking: false, worktrees: [], branches: new Map([['main', {}], ['stranger/main', {}]]) }).kind, 'refuse');
+});
+
+void test('a fork whose fork is a remote never takes over your own branch of the same name', () => {
+  const remoteFork = { pr: FORK, tracking: true, remote: 'stranger' };
+  // Your own main, tracking origin/main: not the fork's main. The PR's branch is made as stranger/main.
+  assert.deepEqual(
+    planCheckout({ ...remoteFork, worktrees: [{ path: '/c', branch: 'main' }], branches: new Map([['main', { upstream: 'origin/main' }]]) }),
+    { kind: 'create', branch: 'stranger/main', fork: false, existing: false }
+  );
+  // An unmarked main that tracks the fork's branch is the PR's.
+  assert.deepEqual(
+    planCheckout({ ...remoteFork, worktrees: [], branches: new Map([['main', { upstream: 'stranger/main' }]]) }),
+    { kind: 'create', branch: 'main', fork: false, existing: true }
+  );
+  // After Add fork remote, the branch Gnosis made earlier as stranger/main is reused.
+  assert.deepEqual(
+    planCheckout({ ...remoteFork, worktrees: [{ path: '/w', branch: 'stranger/main' }], branches: new Map([['main', {}], ['stranger/main', { pr: FORK.url, upstream: 'stranger/main' }]]) }),
+    { kind: 'reuse', path: '/w', branch: 'stranger/main' }
+  );
+  // A same-repository PR still takes its own branch as it is.
+  assert.deepEqual(planCheckout({ pr: PR, tracking: true, remote: 'origin', worktrees: [], branches: new Map([['feature/login', {}]]) }), {
+    kind: 'create',
+    branch: 'feature/login',
+    fork: false,
+    existing: true,
+  });
+});
+
+void test('a PR whose fork was deleted is a fork, fetched from refs/pull/N/head', () => {
+  const member = { url: FORK.url, number: 8, repo: 'acme/app', headRepo: 'acme/app', headBranch: 'main', headSha: 'h', headRepoUnknown: true as const };
+  const pr = worktreePrFor(member);
+  assert.equal(pr.headRepoUnknown, true);
+  assert.equal(worktreePrFor({ ...member, headRepo: '', headRepoUnknown: undefined }).headRepoUnknown, true);
+  assert.equal(validWorktreePr(pr)?.headRepoUnknown, true);
+  // Even with a remote of the base repository, nothing tracks: refs/pull/N/head.
+  assert.deepEqual(chooseRemote([{ name: 'origin', url: 'https://github.com/acme/app.git' }], pr, 'origin'), { remote: 'origin', tracking: false });
+  assert.deepEqual(planCheckout({ pr, tracking: false, worktrees: [], branches: new Map([['main', {}]]) }), {
+    kind: 'create',
+    branch: 'pr-8/main',
+    fork: true,
+    existing: false,
+  });
 });
 
 void test('remotes match by URL in https, ssh and .git spellings; the configured remote wins a tie', () => {
@@ -415,6 +458,31 @@ void test('removal refuses the main checkout and dirty work, needs the state the
   }
 });
 
+void test('a squash-merged PR whose branch was deleted: commits up to the PR head count as pushed', async () => {
+  const { root, clone, service, localWork } = setup();
+  try {
+    const opened = await service.open({ pr: PR });
+    if (opened.status !== 'opened') throw new Error(JSON.stringify(opened));
+    write(opened.path, 'login.ts', 'final\n');
+    git(opened.path, 'commit', '-q', '-am', 'last review fix');
+    git(opened.path, 'push', '-q', 'origin', 'HEAD:feature/login');
+    const head = git(opened.path, 'rev-parse', 'HEAD');
+    // GitHub deletes the branch after the squash merge; a prune drops it here too.
+    git(clone, 'push', '-q', 'origin', '--delete', 'feature/login');
+    git(clone, 'fetch', '-q', '--prune', 'origin');
+    assert.equal((await service.removalCheck('acme/app', opened.path)).counts.unpushed, 2);
+    const merged = await service.removalCheck('acme/app', opened.path, head);
+    assert.equal(merged.counts.unpushed, 0);
+    // An unknown or malformed SHA changes nothing.
+    assert.equal((await service.removalCheck('acme/app', opened.path, 'f'.repeat(40))).counts.unpushed, 2);
+    assert.equal((await service.remove('acme/app', opened.path, { prHeadSha: head })).status, 'removed');
+    assert.deepEqual(await service.deleteBranch('acme/app', 'feature/login', head), { status: 'deleted' });
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 void test('a forced removal with the state the reader saw discards it; an unpushed branch is kept', async () => {
   const { root, clone, service, localWork } = setup();
   try {
@@ -497,8 +565,16 @@ void test('no linked clone, or no matching remote, asks instead of guessing', as
       repo: 'other/x',
     });
     git(clone, 'remote', 'set-url', 'origin', 'https://gitlab.com/acme/app.git');
+    git(clone, 'config', `url.${path.join(root, 'origin.git')}.insteadOf`, 'https://gitlab.com/acme/app.git');
     const ask = await service.open({ pr: PR });
     assert.equal(ask.status, 'choose-remote');
+    // The picked remote is kept on the branch: the PR link fetches from it, and nobody is asked again.
+    const opened = await service.open({ pr: PR, remote: 'origin' });
+    if (opened.status !== 'opened') throw new Error(JSON.stringify(opened));
+    assert.equal(git(clone, 'config', '--get', 'branch.feature/login.gnosis-remote'), 'origin');
+    assert.equal((await service.sync('acme/app', opened.path, PR, 'manual')).state, 'up-to-date');
+    const again = await service.open({ pr: PR });
+    assert.equal(again.status === 'opened' && again.path, opened.path);
   } finally {
     localWork.dispose();
     fs.rmSync(root, { recursive: true, force: true });
@@ -537,6 +613,32 @@ void test('setup files are copied, never over an existing file and never through
     assert.equal(fs.readFileSync(path.join(to, 'config/local.json'), 'utf8'), 'theirs\n');
     assert.equal(fs.lstatSync(path.join(to, '.env')).isSymbolicLink(), false);
     assert.equal(fs.existsSync(path.join(to, 'link')), false);
+  } finally {
+    for (const dir of [from, to, outside]) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('a setup file never makes folders through a symlink the branch committed, and a bad file is only skipped', async () => {
+  const from = tmp('from2');
+  const to = tmp('to2');
+  const outside = tmp('outside2');
+  try {
+    write(from, 'linked/deep/x.env', 'A=1\n');
+    write(from, 'config/local.json', '{}\n');
+    write(to, 'config', 'a file where a folder would go\n');
+    let linked = true;
+    try {
+      fs.symlinkSync(outside, path.join(to, 'linked'), 'dir');
+    } catch {
+      linked = false;
+    }
+    const result = await copySetupFiles(from, to, [...(linked ? ['linked/deep/x.env'] : []), 'config/local.json']);
+    assert.deepEqual(result.copied, []);
+    assert.deepEqual(
+      result.skipped.map((entry) => entry.path),
+      [...(linked ? ['linked/deep/x.env'] : []), 'config/local.json']
+    );
+    assert.equal(fs.existsSync(path.join(outside, 'deep')), false, 'no folder was made outside the worktree');
   } finally {
     for (const dir of [from, to, outside]) fs.rmSync(dir, { recursive: true, force: true });
   }

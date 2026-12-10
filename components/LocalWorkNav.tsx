@@ -449,7 +449,7 @@ function CleanupMerged({ repo, knownPrs }: { repo: LocalWorkRepo; knownPrs?: rea
           repo: repo.repo,
           path: worktree.path,
           ...(worktree.branch ? { branch: worktree.branch } : {}),
-          pr: { url, number, state, ...(known?.title ? { title: known.title } : {}) },
+          pr: { url, number, state, ...(known?.title ? { title: known.title } : {}), ...(headSha ? { headSha } : {}) },
           ready: cleanAndPushed(worktree, headSha),
         };
       })

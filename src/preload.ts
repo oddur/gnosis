@@ -747,12 +747,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Open in worktree (docs/local-work.md): main runs the Git work; the renderer names a PR or a listed worktree.
   openPrWorktree: (request: { pr: import('../lib/pr-worktree').WorktreePr; remote?: string }): Promise<import('../lib/pr-worktree').OpenWorktreeResult> =>
     ipcRenderer.invoke('pr-worktree-open', request),
-  getWorktreeRemoval: (repo: string, path: string): Promise<import('../lib/pr-worktree').WorktreeRemoval> =>
-    ipcRenderer.invoke('pr-worktree-removal', repo, path),
-  removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string }): Promise<import('../lib/pr-worktree').WorktreeRemoveResult> =>
+  getWorktreeRemoval: (repo: string, path: string, prHeadSha?: string): Promise<import('../lib/pr-worktree').WorktreeRemoval> =>
+    ipcRenderer.invoke('pr-worktree-removal', repo, path, prHeadSha),
+  removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string; prHeadSha?: string }): Promise<import('../lib/pr-worktree').WorktreeRemoveResult> =>
     ipcRenderer.invoke('pr-worktree-remove', repo, path, request),
-  deleteWorktreeBranch: (repo: string, branch: string): Promise<{ status: 'deleted' } | { status: 'kept'; message: string }> =>
-    ipcRenderer.invoke('pr-worktree-delete-branch', repo, branch),
+  deleteWorktreeBranch: (repo: string, branch: string, prHeadSha?: string): Promise<{ status: 'deleted' } | { status: 'kept'; message: string }> =>
+    ipcRenderer.invoke('pr-worktree-delete-branch', repo, branch, prHeadSha),
   getWorktreeSync: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, reason: 'open' | 'focus' | 'poll' | 'manual'): Promise<import('../lib/pr-worktree').WorktreeSync> =>
     ipcRenderer.invoke('pr-worktree-sync', repo, path, pr, reason),
   pullWorktree: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, target: string): Promise<import('../lib/pr-worktree').WorktreeSync> =>

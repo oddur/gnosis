@@ -16,6 +16,11 @@ export interface WorktreePr {
   headRepo: string;
   headBranch: string;
   headSha?: string;
+  /**
+   * GitHub reports no head repository (the fork was deleted): a fork, whose head is only at `refs/pull/N/head`. `headRepo`
+   * then holds the base repository and names nothing.
+   */
+  headRepoUnknown?: true;
 }
 
 export type OpenWorktreeResult =
@@ -107,7 +112,8 @@ const repoName = (value: unknown): value is string =>
 export function validWorktreePr(value: unknown): WorktreePr | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const pr = value as Partial<Record<keyof WorktreePr, unknown>>;
-  if (!repoName(pr.repo) || !repoName(pr.headRepo)) return undefined;
+  const unknownHead = pr.headRepoUnknown === true;
+  if (!repoName(pr.repo) || (!unknownHead && !repoName(pr.headRepo))) return undefined;
   if (typeof pr.number !== 'number' || !Number.isSafeInteger(pr.number) || pr.number < 1) return undefined;
   if (!validRefName(pr.headBranch)) return undefined;
   if (typeof pr.url !== 'string' || !pr.url.toLowerCase().startsWith(`https://github.com/${pr.repo.toLowerCase()}/pull/`))
@@ -116,22 +122,35 @@ export function validWorktreePr(value: unknown): WorktreePr | undefined {
     url: pr.url,
     number: pr.number,
     repo: pr.repo,
-    headRepo: pr.headRepo,
+    headRepo: unknownHead ? pr.repo : (pr.headRepo as string),
     headBranch: pr.headBranch,
     ...(typeof pr.headSha === 'string' && /^[a-f\d]{40}$/i.test(pr.headSha) ? { headSha: pr.headSha } : {}),
+    ...(unknownHead ? { headRepoUnknown: true as const } : {}),
   };
 }
 
-export const worktreePrFor = (member: Pick<ReviewMember, 'url' | 'number' | 'repo' | 'headRepo' | 'headBranch' | 'headSha'>): WorktreePr => ({
+/**
+ * The PR as Open in worktree names it. GitHub's null head repository (a deleted fork) arrives as `headRepoUnknown`, with
+ * `headRepo` filled with the base repository; an empty `headRepo` is unknown too. Either is a fork, never a same-repo PR.
+ */
+export const worktreePrFor = (
+  member: Pick<ReviewMember, 'url' | 'number' | 'repo' | 'headRepo' | 'headBranch' | 'headSha'> & { headRepoUnknown?: true }
+): WorktreePr => ({
   url: member.url,
   number: member.number,
   repo: member.repo,
-  headRepo: member.headRepo || member.repo,
+  headRepo: member.headRepoUnknown || !member.headRepo ? member.repo : member.headRepo,
   headBranch: member.headBranch,
   ...(member.headSha ? { headSha: member.headSha } : {}),
+  ...(member.headRepoUnknown || !member.headRepo ? { headRepoUnknown: true as const } : {}),
 });
 
-export const isForkPr = (pr: Pick<WorktreePr, 'repo' | 'headRepo'>) => pr.repo.toLowerCase() !== pr.headRepo.toLowerCase();
+export const isForkPr = (pr: Pick<WorktreePr, 'repo' | 'headRepo' | 'headRepoUnknown'>) =>
+  pr.headRepoUnknown === true || pr.repo.toLowerCase() !== pr.headRepo.toLowerCase();
+
+/** The other name a PR's branch takes when its own is someone else's: `<head owner>/<branch>`, or `pr-N/<branch>`. */
+export const alternateBranch = (pr: Pick<WorktreePr, 'number' | 'headRepo' | 'headBranch' | 'headRepoUnknown'>) =>
+  `${pr.headRepoUnknown ? `pr-${pr.number}` : pr.headRepo.split('/')[0]}/${pr.headBranch}`;
 
 /** The settings as main keeps them: relative file paths inside the clone, one line of command, an absolute folder. */
 export function normalizeWorktreeSetup(value: unknown, isAbsolute: (path: string) => boolean): WorktreeSetup {
@@ -219,9 +238,11 @@ export function chooseWorktreeFolder(
  * - reuse: the branch is already checked out in a worktree of this clone, the main checkout included;
  * - create: a new worktree, on the local branch that exists or one made from the PR's branch.
  *
- * Same-repository PRs (and fork PRs whose fork is a remote) track `<remote>/<headBranch>`. Other fork PRs fetch
- * `refs/pull/N/head` into a local branch named after the head branch; when that name is taken by a branch that is not
- * this PR's, the branch is named `<head owner>/<head branch>` instead, so an existing branch is never moved.
+ * A branch Gnosis made for this PR (marked `branch.<name>.gnosis-pr`) comes first, under either name. An unmarked branch
+ * with the head branch's name is the PR's only for a same-repository PR, or when it tracks `<remote>/<headBranch>`:
+ * a fork PR's `main` is not your `main`. Otherwise the branch is made as `<head owner>/<head branch>` (`alternateBranch`),
+ * so an existing branch is never taken over or moved. Tracking PRs track `<remote>/<headBranch>`; other fork PRs fetch
+ * `refs/pull/N/head`.
  */
 export type CheckoutPlan =
   | { kind: 'reuse'; path: string; branch: string }
@@ -239,39 +260,37 @@ export interface CheckoutInput {
   pr: WorktreePr;
   /** Fetch the PR's branch from this remote's `refs/heads/<headBranch>` (it points at the head repository). */
   tracking: boolean;
+  /** The remote the branch comes from, for "does this branch track the PR's branch". */
+  remote?: string;
   /** `git worktree list`: path and checked-out branch of each worktree, prunable ones left out. */
   worktrees: readonly { path: string; branch?: string; prunable?: string; bare?: boolean }[];
-  /** Local branches by name: whether each was made for this PR (`branch.<name>.gnosis-pr`). */
-  branches: ReadonlyMap<string, { pr?: string }>;
+  /** Local branches by name: whether each was made for this PR (`branch.<name>.gnosis-pr`), and its upstream. */
+  branches: ReadonlyMap<string, { pr?: string; upstream?: string }>;
 }
 
-export function planCheckout({ pr, tracking, worktrees, branches }: CheckoutInput): CheckoutPlan {
+export function planCheckout({ pr, tracking, remote, worktrees, branches }: CheckoutInput): CheckoutPlan {
   const ownedBy = (name: string) => branches.get(name)?.pr;
   const checkedOut = (name: string) =>
     worktrees.find((worktree) => !worktree.bare && worktree.prunable === undefined && worktree.branch === name);
-  // A branch Gnosis made for this PR earlier, under either name, comes first.
-  const alternate = `${pr.headRepo.split('/')[0]}/${pr.headBranch}`;
-  const candidates = tracking ? [pr.headBranch] : [pr.headBranch, alternate];
-  for (const name of candidates) {
-    if (ownedBy(name) !== pr.url) continue;
+  const at = (name: string, existing: boolean): CheckoutPlan => {
     const held = checkedOut(name);
-    return held ? { kind: 'reuse', path: held.path, branch: name } : { kind: 'create', branch: name, fork: !tracking, existing: true };
-  }
+    return held ? { kind: 'reuse', path: held.path, branch: name } : { kind: 'create', branch: name, fork: !tracking, existing };
+  };
   const name = pr.headBranch;
-  if (tracking) {
-    // The PR's branch under its own name: reuse it where it is checked out, else check it out as it is.
-    if (ownedBy(name) && ownedBy(name) !== pr.url)
-      return { kind: 'refuse', message: `The branch ${name} was made for another PR (${ownedBy(name)}).` };
-    const held = checkedOut(name);
-    if (held) return { kind: 'reuse', path: held.path, branch: name };
-    return { kind: 'create', branch: name, fork: false, existing: branches.has(name) };
-  }
-  // A fork without a remote: a local branch with the head branch's name is someone else's (often `main`).
-  if (!branches.has(name)) return { kind: 'create', branch: name, fork: true, existing: false };
+  const alternate = alternateBranch(pr);
+  // A branch Gnosis made for this PR earlier, under either name (also after Add fork remote), comes first.
+  for (const candidate of [name, alternate]) if (ownedBy(candidate) === pr.url) return at(candidate, true);
+  if (ownedBy(name)) {
+    if (!isForkPr(pr)) return { kind: 'refuse', message: `The branch ${name} was made for another PR (${ownedBy(name)}).` };
+  } else if (branches.has(name)) {
+    // An unmarked branch of that name is the PR's only for a same-repo PR, or when it tracks the PR's branch.
+    const tracksPr = tracking && !!remote && branches.get(name)?.upstream === `${remote}/${name}`;
+    if (!isForkPr(pr) || tracksPr) return at(name, true);
+  } else return at(name, false);
   if (!validRefName(alternate)) return { kind: 'refuse', message: `A branch named ${name} exists already.` };
   if (branches.has(alternate))
     return { kind: 'refuse', message: `Branches named ${name} and ${alternate} exist already and are not this PR’s.` };
-  return { kind: 'create', branch: alternate, fork: true, existing: false };
+  return { kind: 'create', branch: alternate, fork: !tracking, existing: false };
 }
 
 /** The private ref a fork PR's head is fetched into: not a branch, not under a remote, so nothing else moves it. */
@@ -374,5 +393,12 @@ export const requestWorktreeTerminal = (target: { repo: string; path: string }) 
  * Starts "Remove worktree…" for a listed worktree. `confirmed`: the reader chose removal in one click ("PR merged ·
  * Remove worktree"), so a clean worktree goes without the confirmation step. Main checks again either way.
  */
-export const requestWorktreeRemoval = (target: { repo: string; path: string; branch?: string; confirmed?: boolean }) =>
+export const requestWorktreeRemoval = (target: {
+  repo: string;
+  path: string;
+  branch?: string;
+  confirmed?: boolean;
+  /** The PR's head as GitHub reports it: commits up to it count as pushed (a squash-merged, pruned branch). */
+  prHeadSha?: string;
+}) =>
   window.dispatchEvent(new CustomEvent('gnosis-remove-worktree', { detail: target }));

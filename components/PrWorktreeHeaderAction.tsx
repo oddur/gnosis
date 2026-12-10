@@ -41,6 +41,7 @@ export function PrWorktreeHeaderAction({ subject }: { subject: Pick<ReviewSubjec
             path: held.worktree.path,
             ...(held.worktree.branch ? { branch: held.worktree.branch } : {}),
             confirmed: true,
+            ...(member.headSha ? { prHeadSha: member.headSha } : {}),
           });
           setRemoving(false);
         }}

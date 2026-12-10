@@ -2890,11 +2890,15 @@ const prWorktrees = createPrWorktreeService({
 ipcMain.handle('pr-worktree-open', (_event, request: unknown) =>
   prWorktrees.open(request && typeof request === 'object' ? request : {})
 );
-ipcMain.handle('pr-worktree-removal', (_event, repo: unknown, folder: unknown) => prWorktrees.removalCheck(repo, folder));
+ipcMain.handle('pr-worktree-removal', (_event, repo: unknown, folder: unknown, prHeadSha: unknown) =>
+  prWorktrees.removalCheck(repo, folder, prHeadSha)
+);
 ipcMain.handle('pr-worktree-remove', (_event, repo: unknown, folder: unknown, request: unknown) =>
   prWorktrees.remove(repo, folder, request && typeof request === 'object' ? request : {})
 );
-ipcMain.handle('pr-worktree-delete-branch', (_event, repo: unknown, branch: unknown) => prWorktrees.deleteBranch(repo, branch));
+ipcMain.handle('pr-worktree-delete-branch', (_event, repo: unknown, branch: unknown, prHeadSha: unknown) =>
+  prWorktrees.deleteBranch(repo, branch, prHeadSha)
+);
 ipcMain.handle('pr-worktree-sync', (_event, repo: unknown, folder: unknown, pr: unknown, reason: unknown) =>
   prWorktrees.sync(repo, folder, pr, reason)
 );
@@ -2966,6 +2970,9 @@ ipcMain.handle('pr-worktree-clone', async (event, repo: unknown): Promise<{ stat
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some((part) => /^\.+$/.test(part)))
     return { status: 'failed', message: 'Choose a GitHub repository first.' };
   if (cloning) return { status: 'failed', message: 'A clone is already running.' };
+  // Held from the folder question on, so a second request can't start beside it; released only by this call.
+  const mine = new AbortController();
+  cloning = mine;
   const linked = localClones.status()[0]?.path;
   const defaultParent = linked ? path.dirname(linked) : path.join(os.homedir(), 'code');
   const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
@@ -2975,22 +2982,23 @@ ipcMain.handle('pr-worktree-clone', async (event, repo: unknown): Promise<{ stat
     defaultPath: defaultParent,
     properties: ['openDirectory', 'createDirectory'],
   };
-  const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
-  if (picked.canceled || !picked.filePaths.length) return { status: 'cancelled' };
-  const folder = path.join(picked.filePaths[0], repo.split('/')[1]);
-  cloning = new AbortController();
   try {
+    const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    if (picked.canceled || !picked.filePaths.length || mine.signal.aborted) return { status: 'cancelled' };
+    const folder = path.join(picked.filePaths[0], repo.split('/')[1]);
     await cloneRepository(repositoryUrl(repo), folder, (text) => {
       if (!event.sender.isDestroyed()) event.sender.send('pr-worktree-clone-progress', { repo, text });
-    }, { signal: cloning.signal });
+    }, { signal: mine.signal });
     localClones.configure(await localCloneStore.connect(repo, folder));
     conflicts.typeCheckSettingsChanged();
     await localWork.refresh('clones');
     return { status: 'cloned', path: folder };
   } catch (error) {
+    // Stop cloning is the reader's choice, not a failure.
+    if (mine.signal.aborted) return { status: 'cancelled' };
     return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
   } finally {
-    cloning = undefined;
+    if (cloning === mine) cloning = undefined;
   }
 });
 ipcMain.handle('pr-worktree-clone-cancel', () => {

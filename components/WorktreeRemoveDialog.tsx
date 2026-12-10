@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { toast } from './ui/toast';
@@ -16,7 +16,7 @@ type Step =
   | { kind: 'blocked'; removal: WorktreeRemoval; changed?: boolean }
   | { kind: 'discard'; removal: WorktreeRemoval }
   | { kind: 'removing'; removal: WorktreeRemoval }
-  | { kind: 'branch'; repo: string; path: string; branch: string; error?: string }
+  | { kind: 'branch'; repo: string; path: string; branch: string; prHeadSha?: string; error?: string }
   | { kind: 'refused'; repo: string; path: string; message: string };
 
 /** What removing would lose, in lists the reader can check. */
@@ -75,10 +75,12 @@ export function RemovalLosses({ removal }: { removal: WorktreeRemoval }) {
  */
 export function WorktreeRemoveDialog() {
   const [step, setStep] = useState<Step>();
+  // The PR's head, when the removal came from a merged or closed PR: main counts commits up to it as pushed.
+  const prHead = useRef<string | undefined>(undefined);
   const check = async (repo: string, path: string, changed?: boolean, confirmed?: boolean) => {
     setStep({ kind: 'checking', repo, path });
     try {
-      const removal = await window.electronAPI.getWorktreeRemoval(repo, path);
+      const removal = await window.electronAPI.getWorktreeRemoval(repo, path, prHead.current);
       if (removal.refusal) setStep({ kind: 'refused', repo, path, message: removal.refusal });
       else if (removalLosses(removal)) setStep({ kind: 'blocked', removal, changed });
       else if (confirmed) await remove(removal, false);
@@ -89,7 +91,8 @@ export function WorktreeRemoveDialog() {
   };
   useEffect(() => {
     const open = (event: Event) => {
-      const detail = (event as CustomEvent<{ repo?: unknown; path?: unknown; confirmed?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ repo?: unknown; path?: unknown; confirmed?: unknown; prHeadSha?: unknown }>).detail;
+      prHead.current = typeof detail?.prHeadSha === 'string' ? detail.prHeadSha : undefined;
       if (typeof detail?.repo === 'string' && typeof detail.path === 'string')
         void check(detail.repo, detail.path, false, detail.confirmed === true);
     };
@@ -99,7 +102,10 @@ export function WorktreeRemoveDialog() {
   const remove = async (removal: WorktreeRemoval, force: boolean) => {
     setStep({ kind: 'removing', removal });
     try {
-      const result = await window.electronAPI.removeWorktree(removal.repo, removal.path, force ? { force, token: removal.token } : {});
+      const result = await window.electronAPI.removeWorktree(removal.repo, removal.path, {
+        ...(force ? { force, token: removal.token } : {}),
+        ...(prHead.current ? { prHeadSha: prHead.current } : {}),
+      });
       if (result.status === 'blocked') {
         // Something changed since the reader looked: show what is there now.
         setStep({ kind: 'blocked', removal: result.removal, changed: true });
@@ -110,7 +116,8 @@ export function WorktreeRemoveDialog() {
         return;
       }
       toast.add({ type: 'success', title: `Removed worktree ${folderName(removal.path)}` });
-      if (result.branch) setStep({ kind: 'branch', repo: removal.repo, path: removal.path, branch: result.branch });
+      if (result.branch)
+        setStep({ kind: 'branch', repo: removal.repo, path: removal.path, branch: result.branch, ...(prHead.current ? { prHeadSha: prHead.current } : {}) });
       else setStep(undefined);
     } catch (error) {
       setStep({ kind: 'refused', repo: removal.repo, path: removal.path, message: message(error) });
@@ -213,7 +220,7 @@ export function WorktreeRemoveDialog() {
                 <Button
                   data-worktree-delete-branch=""
                   onClick={() =>
-                    void window.electronAPI.deleteWorktreeBranch(step.repo, step.branch).then(
+                    void window.electronAPI.deleteWorktreeBranch(step.repo, step.branch, step.prHeadSha).then(
                       (answer) => {
                         if (answer.status === 'deleted') {
                           toast.add({ type: 'success', title: `Deleted branch ${step.branch}` });
@@ -252,7 +259,7 @@ export interface CleanupCandidate {
   repo: string;
   path: string;
   branch?: string;
-  pr: { url: string; number: number; title?: string; state: 'merged' | 'closed' };
+  pr: { url: string; number: number; title?: string; state: 'merged' | 'closed'; headSha?: string };
   /** Clean and pushed, from the last Local work pass. Main checks again before it removes anything. */
   ready: boolean;
 }
@@ -283,11 +290,12 @@ export function CleanupMergedDialog({
     const next = new Map<string, string>();
     for (const candidate of candidates.filter((entry) => chosen.has(entry.path))) {
       try {
-        const result = await window.electronAPI.removeWorktree(candidate.repo, candidate.path, {});
+        const head = candidate.pr.headSha;
+        const result = await window.electronAPI.removeWorktree(candidate.repo, candidate.path, head ? { prHeadSha: head } : {});
         if (result.status === 'removed') {
           let note = 'Removed';
           if (deleteBranches && result.branch) {
-            const branch = await window.electronAPI.deleteWorktreeBranch(candidate.repo, result.branch).catch((error: unknown) => ({ status: 'kept' as const, message: message(error) }));
+            const branch = await window.electronAPI.deleteWorktreeBranch(candidate.repo, result.branch, head).catch((error: unknown) => ({ status: 'kept' as const, message: message(error) }));
             note = branch.status === 'deleted' ? 'Removed with its branch' : `Removed. ${branch.message}`;
           }
           next.set(candidate.path, note);

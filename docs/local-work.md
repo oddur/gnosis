@@ -316,10 +316,13 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
 - **The remote.** Matched by URL (`git config --get-regexp ^remote\..*\.url$`, so `insteadOf` does not hide the GitHub
   URL; https, ssh and `.git` spellings alike). A remote of the head repository tracks the branch; else, for a fork, the
   base repository's remote serves `refs/pull/N/head`. The clone's configured remote wins a tie. When nothing matches,
-  you pick a remote.
+  you pick a remote; it is kept on the new branch (`branch.<name>.gnosis-remote`), so the PR link fetches from it and
+  you are not asked again. A PR whose fork was deleted (GitHub reports no head repository, `headRepoUnknown`) is a
+  fork: its head is fetched from `refs/pull/N/head`, and a taken name becomes `pr-N/<branch>`.
 - **Same-repository PRs:** `git fetch <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`, then
   `git worktree add --track -b <branch> <folder> <remote>/<branch>`. A local branch that exists is checked out as it
-  is, never moved.
+  is, never moved. An unmarked branch with the head branch's name counts as the PR's only for a same-repository PR, or
+  when it tracks `<remote>/<branch>`; a fork's `main` is never your `main`, also when the fork is a remote.
 - **Fork PRs without the fork as a remote:** `refs/pull/N/head` is fetched into `refs/gnosis/pull/N/head` (not a
   branch, not under a remote), and the worktree gets a local branch named after the head branch. When that name is
   taken by a branch that is not this PR's (often `main`), the branch is `<head owner>/<head branch>`. No remote is
@@ -343,7 +346,8 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
   (the worktree's own page with the drawer open, since the drawer lives there).
 - **Setup** (Settings › Repositories › Worktrees, both empty at first): files copied from the main checkout with
   `COPYFILE_EXCL` (never over a file, never a symlink, never from outside the clone or into a folder that points out of
-  the worktree), and a setup command. The command runs in a new terminal of the worktree, typed by main from the saved
+  the worktree; every existing folder on the way is checked before any is made; a file that fails is skipped and never
+  fails the open), and a setup command. The command runs in a new terminal of the worktree, typed by main from the saved
   settings; main asks once per command (`setup-commands.json` keeps the confirmed hashes). The lockfile suggests a
   command (`suggestSetupCommand`), which runs only once saved.
 - No agent starts.
@@ -357,10 +361,16 @@ with argument arrays, timeouts, no prompts and no optional locks. The renderer n
 - Clean: one confirmation, then `git worktree remove`. Anything to lose: the lists, **Keep worktree**, and **Remove
   anyway (discard N changes)**, which asks again. The forced removal carries a token of the state shown; main refuses
   it if anything changed since (the dialog shows the new state).
+- After a squash merge and a deleted, pruned branch, the commits are on no remote. "PR merged · Remove worktree" and
+  Clean up merged pass the PR's head SHA, and main counts commits up to it as pushed (`--not <head>`, only for a commit
+  the clone has), so the header and main agree.
+- A worktree with checked-out submodules is refused with that reason: `git worktree remove` refuses those, so nothing
+  closes first.
 - The main checkout and locked worktrees are refused in main. The worktree's terminals close first, with the usual
   notification.
 - Then **Delete the branch too?** Main deletes it only when no worktree has it and every commit is on a remote or in
-  `refs/gnosis`, with `git update-ref -d <ref> <tip>`, and drops its config section. Otherwise it stays, and says why.
+  `refs/gnosis` (or is the PR's head, when the removal came from a merged or closed PR), with
+  `git update-ref -d <ref> <tip>`, and drops its config section. Otherwise it stays, and says why.
 - **After merge or close:** the PR header shows "PR merged · Remove worktree" when the worktree is clean and pushed
   (`cleanAndPushed`); one click removes it, through the same checks. **Clean up merged…** under each repository in
   Local work (shown when a worktree was made by Open in worktree or holds a known closed PR's branch) asks GitHub for
