@@ -20,10 +20,14 @@ type Props = ComponentProps<typeof ReviewDiff> & {
 /** Uses archived topic hunks, so local, imported and stale explanations need no new GitHub reads. */
 export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }: Props) {
   const [view, change] = useMarkdownView();
-  const [result, setResult] = useState<{ request: ExplanationMarkdownRequest; value: MarkdownReview }>();
+  const [result, setResult] = useState<{
+    file: ExplanationMarkdownRequest;
+    request: ExplanationMarkdownRequest;
+    value: MarkdownReview;
+  }>();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const request = useMemo<ExplanationMarkdownRequest>(() => {
+  const file = useMemo<ExplanationMarkdownRequest>(() => {
     const origin = review ? sourceForPath(review, diff.filePath) : undefined;
     const member = origin?.member;
     const fallback = review?.prUrl.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//)?.[1];
@@ -45,13 +49,14 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
       },
     };
   }, [review, diff.filePath, diff.hunks, diff.fileStatus]);
+  const request = useMemo(() => ({ ...file, diffStyle: view.diffStyle }), [file, view.diffStyle]);
   useEffect(() => {
     let live = true;
     setError('');
     void window.electronAPI
       .renderMarkdownReview(request)
       .then((value) => {
-        if (live) setResult({ request, value });
+        if (live) setResult({ file, request, value });
       })
       .catch((error: unknown) => {
         if (live) setError(error instanceof Error ? error.message : String(error));
@@ -59,7 +64,7 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
     return () => {
       live = false;
     };
-  }, [request, attempt]);
+  }, [file, request, attempt]);
   const annotations: ComponentProps<typeof MarkdownReviewPreview>['annotations'] = [
     ...(diff.inlineExplanations ?? [])
       .filter((note) => note.filePath === diff.filePath)
@@ -95,7 +100,8 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
         ),
       })),
   ];
-  if (result?.request !== request)
+  // While another edit style renders, the section's last rendering stays in place (as in Changes).
+  if (result?.file !== file || (error && result.request !== request))
     return (
       <div className="markdown-preview-status" role={error ? 'alert' : 'status'}>
         <span>{error || <LoadingIndicator announce={false}>Preparing rendered view…</LoadingIndicator>}</span>
@@ -108,6 +114,8 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
       review={result.value}
       showChanges={view.changes}
       onChanges={(changes) => change({ changes })}
+      diffStyle={view.diffStyle}
+      onDiffStyle={(diffStyle) => change({ diffStyle })}
       onSource={onSource}
       onAsk={onAsk}
       canComment={!!diff.commentCallbacks}

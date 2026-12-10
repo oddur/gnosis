@@ -280,3 +280,142 @@ void test('clearing Markdown previews drops cached data and rejects late results
     else Reflect.deleteProperty(globalThis, 'window');
   }
 });
+
+const wholeSides = (node: Root) =>
+  all(node).flatMap((n) =>
+    n.type === 'element' && typeof n.properties['data-md-whole'] === 'string'
+      ? [`${n.tagName}:${n.properties['data-md-whole']}`]
+      : []
+  );
+const within = (node: Element): Root => ({ type: 'root', children: [node] });
+const rewrittenBefore =
+  'The worker rejects every job with a stale lease token because the scheduler marks them expired, so the queue retries them (for example `nightly-export`) from the start.';
+const rewrittenAfter =
+  'The worker accepts jobs with lease tokens it can renew and forwards them to the scheduler, so the queue keeps the original order (for example `nightly-export`) and skips nothing.';
+
+void test('a heavily rewritten list item shows the whole old item, then the whole new one', async () => {
+  const before = `- Keep the request ID between attempts.\n- Stop after three attempts.\n- ${rewrittenBefore}\n- Drop the legacy flag.`;
+  const after = `- Keep the request ID between attempts.\n- Stop after five attempts.\n- ${rewrittenAfter}`;
+  const review = await buildMarkdownReview(request(before, after));
+  const tree = review.blocks[0].tree;
+  const items = tags(tree, 'li');
+  assert.equal(tags(tree, 'ul').length, 1, 'one list');
+  // Unchanged, lightly edited (word view), then the old items (rewritten and removed), then the new one.
+  assert.deepEqual(
+    items.map((li) => [
+      li.properties['data-md-whole'] ?? li.properties['data-md-change'] ?? 'plain',
+      tags(within(li), 'del').length > 0,
+    ]),
+    [
+      ['plain', false],
+      ['plain', true],
+      ['before', false],
+      ['before', false],
+      ['after', false],
+    ]
+  );
+  // Inline code renders inside both whole items, and neither interleaves words.
+  for (const li of [items[2], items[4]]) {
+    assert.equal(tags(within(li), 'code').length, 1);
+    assert.equal(tags(within(li), 'ins').length + tags(within(li), 'del').length, 0);
+    assert.equal(tags(within(li), 'span').filter((s) => String(s.properties.className) === 'md-whole-label').length, 1);
+  }
+  assert.equal(items[2].properties['data-md-change'], 'removed');
+  assert.equal(items[2].properties['data-md-side'], 'before');
+  assert.equal(items[3].properties['data-md-change'], 'removed');
+  assert.equal(items[4].properties['data-md-change'], 'added');
+});
+
+void test('a rewritten list shows old items then new items; added items stay added', async () => {
+  const rewritten = await buildMarkdownReview(
+    request(
+      '- Retry transient connection errors quickly.\n- Stop after three failed attempts.',
+      '- Cancel pending work when callers disconnect.\n- Report exhausted budgets to the dashboard.'
+    )
+  );
+  assert.deepEqual(wholeSides(rewritten.blocks[0].tree), ['li:before', 'li:before', 'li:after', 'li:after']);
+  assert.deepEqual(
+    tags(rewritten.blocks[0].tree, 'span').map((s) => String(s.properties.className)),
+    ['md-whole-label', 'md-whole-label,md-whole-label-repeat', 'md-whole-label', 'md-whole-label,md-whole-label-repeat']
+  );
+  const added = await buildMarkdownReview(request('- One item.', '- One item.\n- A new item with several words.'));
+  assert.deepEqual(wholeSides(added.blocks[0].tree), []);
+  assert.deepEqual(
+    tags(added.blocks[0].tree, 'li').map((li) => li.properties['data-md-change'] ?? 'plain'),
+    ['plain', 'added']
+  );
+});
+
+void test('paragraphs, headings and table rows switch by the threshold; the style choice overrides it', async () => {
+  const light = await buildMarkdownReview(
+    request('Requests retry three times before failing.', 'Requests retry five times before failing.')
+  );
+  assert.deepEqual(wholeSides(light.blocks[0].tree), []);
+  assert.equal(tags(light.blocks[0].tree, 'del').length, 1);
+  const heavy = await buildMarkdownReview(request(rewrittenBefore, rewrittenAfter));
+  assert.deepEqual(wholeSides(heavy.blocks[0].tree), ['p:before', 'p:after']);
+  assert.equal(heavy.blocks[0].change, 'changed');
+  const heading = await buildMarkdownReview(request('## Retry policy', '## Backoff and cancellation rules'));
+  assert.deepEqual(wholeSides(heading.blocks[0].tree), ['h2:before', 'h2:after']);
+  const table = await buildMarkdownReview(
+    request(
+      '| A | B |\n| - | - |\n| Retry the request quickly | 3 |',
+      '| A | B |\n| - | - |\n| Cancel all pending work now | 3 |'
+    )
+  );
+  assert.deepEqual(wholeSides(table.blocks[0].tree), ['tr:before', 'tr:after']);
+  // A row's label sits in its first cell, so the table stays valid.
+  assert.ok(
+    tags(table.blocks[0].tree, 'tr').every((tr) =>
+      tr.children.every((c) => c.type === 'element' && /^t[hd]$/.test(c.tagName))
+    )
+  );
+  const words = await buildMarkdownReview({ ...request(rewrittenBefore, rewrittenAfter), diffStyle: 'words' });
+  assert.deepEqual(wholeSides(words.blocks[0].tree), []);
+  const blocks = await buildMarkdownReview({
+    ...request('Requests retry three times.', 'Requests retry five times.'),
+    diffStyle: 'blocks',
+  });
+  assert.deepEqual(wholeSides(blocks.blocks[0].tree), ['p:before', 'p:after']);
+});
+
+void test('a rewritten list item keeps its nested list compared item by item', async () => {
+  const review = await buildMarkdownReview(
+    request(
+      `- ${rewrittenBefore}\n  - Nested stays.\n  - Nested three.`,
+      `- ${rewrittenAfter}\n  - Nested stays.\n  - Nested five.`
+    )
+  );
+  const tree = review.blocks[0].tree;
+  assert.deepEqual(wholeSides(tree), ['div:before', 'div:after']);
+  const nested = tags(tree, 'ul')[1];
+  assert.ok(nested);
+  assert.equal(tags(within(nested), 'del').length, 1);
+});
+
+void test('explanation excerpts render heavy rewrites the same way as Changes', async () => {
+  const { buildExplanationMarkdown } = await import('../lib/explanation-markdown');
+  const excerpt = (diffStyle?: 'words') =>
+    buildExplanationMarkdown({
+      kind: 'explanation',
+      fileStatus: 'modified',
+      beforeSource: source,
+      afterSource: source,
+      diffStyle,
+      hunks: [
+        {
+          filePath: 'docs/guide.md',
+          hunkHeader: '@@ -3,2 +3,2 @@',
+          content: ` - Keep the request ID.\n-- ${rewrittenBefore}\n+- ${rewrittenAfter}`,
+          language: 'markdown',
+          renderedHtml: '',
+        },
+      ],
+    });
+  const changes = await buildMarkdownReview(
+    request(`- Keep the request ID.\n- ${rewrittenBefore}`, `- Keep the request ID.\n- ${rewrittenAfter}`)
+  );
+  assert.deepEqual(changes.blocks.flatMap((b) => wholeSides(b.tree)), ['li:before', 'li:after']);
+  assert.deepEqual((await excerpt()).blocks.flatMap((b) => wholeSides(b.tree)), ['li:before', 'li:after']);
+  assert.deepEqual((await excerpt('words')).blocks.flatMap((b) => wholeSides(b.tree)), []);
+});

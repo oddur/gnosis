@@ -1,5 +1,6 @@
 import type { Root } from 'hast';
 import type { GitHubMarkdownSource } from './github-markdown';
+import type { MarkdownDiffStyle } from './markdown-block-diff';
 export type MarkdownSide = 'before' | 'after';
 export interface MarkdownLocation {
   side: MarkdownSide;
@@ -11,6 +12,8 @@ export interface MarkdownReviewRequest {
   after: string | null;
   beforeSource: GitHubMarkdownSource;
   afterSource: GitHubMarkdownSource;
+  /** How changed blocks show their edits; `auto` when absent (lib/markdown-block-diff.ts). */
+  diffStyle?: MarkdownDiffStyle;
 }
 export interface MarkdownReviewBlock {
   sourceGap?: boolean;

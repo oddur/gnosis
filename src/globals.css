@@ -3925,7 +3925,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .markdown-review [data-md-block-change=removed],.markdown-review [data-md-change=removed],.markdown-review del { background:color-mix(in srgb,var(--color-danger) 12%,var(--background)); }
 .markdown-review ins { text-decoration:underline; text-decoration-color:var(--color-success); text-underline-offset:3px; }
 .markdown-review del { text-decoration:line-through; text-decoration-color:var(--color-danger); }
-.markdown-review [data-md-change=removed]:not(pre):not(div):not(img):not(.markdown-media-change) { text-decoration:line-through; }
+.markdown-review [data-md-change=removed]:not(pre):not(div):not(img):not(.markdown-media-change):not([data-md-whole]) { text-decoration:line-through; }
 .markdown-review [data-md-block-change=added]>.markdown-block-label { color:var(--color-success); }
 .markdown-review [data-md-block-change=removed]>.markdown-block-label { color:var(--color-danger); }
 .markdown-review .md-link-change { font-size:var(--type-caption); overflow-wrap:anywhere; }
@@ -3946,7 +3946,20 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .markdown-source-link { position:absolute; top:6px; right:-8px; width:24px; height:24px; justify-content:center; border-radius:4px; background:var(--background); }
 .markdown-source-link:hover { background:var(--accent); }
 .markdown-review [data-md-change=removed]+[data-md-change=added],.markdown-review del+ins { margin-inline-start:.2em; }
-.markdown-review [data-md-change=added]:not(pre):not(div):not(img):not([data-code-line]):not(.markdown-media-change) { text-decoration:underline; text-decoration-color:var(--color-success); text-underline-offset:3px; }
+.markdown-review [data-md-change=added]:not(pre):not(div):not(img):not([data-code-line]):not(.markdown-media-change):not([data-md-whole]) { text-decoration:underline; text-decoration-color:var(--color-success); text-underline-offset:3px; }
+/* A heavily rewritten block shows whole: the old block, then the new one, each readable on its own. Not colour alone:
+   a Before/After label and the border's style (dashed old, solid new). */
+.markdown-review [data-md-whole] { border-inline-start:3px solid var(--color-success); padding-inline-start:.65em; border-radius:2px; }
+.markdown-review [data-md-whole=before] { border-inline-start-style:dashed; border-inline-start-color:var(--color-danger); }
+.markdown-review [data-md-whole]+[data-md-whole] { margin-top:2px; }
+.markdown-review tr[data-md-whole] { border-inline-start:0; }
+.markdown-review tr[data-md-whole]>:first-child { border-inline-start:3px solid var(--color-success); }
+.markdown-review tr[data-md-whole=before]>:first-child { border-inline-start-style:dashed; border-inline-start-color:var(--color-danger); }
+.markdown-review .md-whole-label { display:inline-block; margin-inline-end:.5em; font-family:var(--font-sans); font-size:var(--type-caption); font-weight:600; line-height:1.4; letter-spacing:0; vertical-align:.08em; color:var(--color-success); user-select:none; }
+.markdown-review [data-md-whole=before] .md-whole-label { color:var(--color-danger); }
+.markdown-review .md-whole-label-repeat { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.markdown-diff-style { color:var(--muted-foreground); }
+.markdown-diff-style select { background:var(--background); color:var(--foreground); border:1px solid var(--border); border-radius:4px; padding:2px 6px; font-size:var(--type-control); }
 .markdown-review-document[data-document-change] .markdown-review-block { background:transparent; }
 .markdown-review-document[data-document-change=added] { background:color-mix(in srgb,var(--color-success) 7%,var(--background)); }
 .markdown-review-document[data-document-change=removed] { background:color-mix(in srgb,var(--color-danger) 7%,var(--background)); }

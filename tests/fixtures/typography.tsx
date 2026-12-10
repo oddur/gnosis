@@ -117,6 +117,8 @@ function Specimen() {
               }}
               showChanges={false}
               onChanges={() => {}}
+              diffStyle="auto"
+              onDiffStyle={() => {}}
               onSource={() => {}}
               annotations={[]}
               canComment={false}
