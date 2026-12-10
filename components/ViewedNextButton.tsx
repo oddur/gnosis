@@ -15,10 +15,13 @@ export function ViewedNextButton({ onClick, label, title }: { onClick: () => voi
   );
 }
 
-/** Where Changes' Viewed & next ended, with nothing unviewed after the file: unviewed files before it, and a way there. */
+/**
+ * Where Changes' Viewed & next ended, with nothing unviewed after the file: how many files before it are unviewed,
+ * read when the file renders so it follows marks made since, and a way to the first of them.
+ */
 export interface ViewedEnd {
-  earlier: number;
-  goFirst?: () => void;
+  earlier: () => number;
+  goFirst: () => void;
 }
 
 /**

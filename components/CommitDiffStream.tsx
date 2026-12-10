@@ -133,12 +133,19 @@ export function CommitDiffStream({
       jumpRef.current(next.key, 0, true);
       return undefined;
     }
-    const earlier = files.slice(0, index).filter((f) => !f.viewed).length;
-    const goFirst = () => {
-      const first = current.current.files.find((f) => !f.viewed);
-      if (first) jumpRef.current(first.key, 0, true);
+    const key = files[index]?.key;
+    return {
+      // The files before this one now, as the stream has them when the file renders.
+      earlier: () => {
+        const now = current.current.files;
+        const at = now.findIndex((f) => f.key === key);
+        return now.slice(0, Math.max(0, at)).filter((f) => !f.viewed).length;
+      },
+      goFirst: () => {
+        const first = current.current.files.find((f) => !f.viewed);
+        if (first) jumpRef.current(first.key, 0, true);
+      },
     };
-    return { earlier, goFirst: earlier ? goFirst : undefined };
   }, []);
   function jump(key: string, offset = 0, focus = false) {
     const index = current.current.files.findIndex((f) => f.key === key);

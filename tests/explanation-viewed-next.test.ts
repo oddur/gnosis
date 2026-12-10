@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { firstUnreadBlock, nextUnreadBlock, readingBlocks, viewedAndNext, type ReadingBlock, type ViewedNext } from '../lib/explanation-viewed-next';
+import { firstUnreadBlock, focusedViewedNext, nextUnreadBlock, readingBlocks, unreadBlock, viewedAndNext, type ReadingBlock, type ViewedNext } from '../lib/explanation-viewed-next';
 import { explanationFileParts, movedUnitId } from '../lib/viewed-parts';
 import type { DiffHunk, ReviewGuide } from '../lib/types';
 
@@ -139,4 +139,41 @@ void test("a moved definition's old copy is seen with its new copy's block, and 
   const second = viewedAndNext(parts, blocks, at(2, 'a.ts'), first.seen, only('b.ts'));
   assert.deepEqual(Object.fromEntries(second.viewed), { 'a.ts': true });
   assert.equal(where(second), 'end, 0 earlier');
+});
+
+void test('V presses the focused block’s Viewed & next only where the block has one and shows', () => {
+  const view = { getBoundingClientRect: () => ({ top: 0, bottom: 800 }) };
+  const button = { click: () => {} };
+  const focus = (block: { button: { click(): void } | null; top: number; bottom: number } | null) => ({
+    closest: () =>
+      block && {
+        querySelector: () => block.button,
+        getBoundingClientRect: () => ({ top: block.top, bottom: block.bottom }),
+      },
+  });
+  assert.equal(focusedViewedNext(focus({ button, top: 0, bottom: 300 }), view), button);
+  // A read-only Viewed mark, or a block that can't be marked, has no button: V marks the section instead.
+  assert.equal(focusedViewedNext(focus({ button: null, top: 0, bottom: 300 }), view), undefined);
+  // Scrolled away: focus does not follow a scroll.
+  assert.equal(focusedViewedNext(focus({ button, top: -400, bottom: -10 }), view), undefined);
+  assert.equal(focusedViewedNext(focus(null), view), undefined);
+  assert.equal(focusedViewedNext(undefined, view), undefined);
+});
+
+void test('the end state is read again from the marks now: a part seen since leaves fewer earlier', () => {
+  const blocks = readingBlocks(slides([[entry('a.ts'), entry('b.ts')], [entry('c.ts')]]));
+  const from = at(2, 'c.ts');
+  const end = (viewed: (path: string) => boolean) => nextUnreadBlock(blocks, from, unreadBlock(undefined, new Set(), viewed));
+  assert.deepEqual(end(only('c.ts')), { earlier: 2, first: at(1, 'a.ts') });
+  assert.deepEqual(end(only('c.ts', 'a.ts')), { earlier: 1, first: at(1, 'b.ts') });
+  assert.deepEqual(end(only('c.ts', 'a.ts', 'b.ts')), { earlier: 0, first: undefined });
+});
+
+void test('a block not in the list is placed by its section: none of its section is passed over or counted earlier', () => {
+  const blocks = readingBlocks(slides([[entry('a.ts')], [entry('b.ts'), entry('c.ts')], [entry('d.ts')]]));
+  const unread = (block: ReadingBlock) => block.filePath !== 'gone.ts';
+  // gone.ts is no longer one of section 2's blocks: section 2's own blocks are still ahead of it.
+  assert.deepEqual(nextUnreadBlock(blocks, at(2, 'gone.ts'), unread), { block: at(2, 'b.ts'), earlier: 0 });
+  const later = (block: ReadingBlock) => block.section !== 2 && block.section !== 3;
+  assert.deepEqual(nextUnreadBlock(blocks, at(2, 'gone.ts'), later), { earlier: 1, first: at(1, 'a.ts') });
 });

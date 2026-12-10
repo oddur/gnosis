@@ -53,7 +53,7 @@ import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
 import { useViewedFiles } from '../../lib/use-viewed-files';
 import { useViewedParts } from '../../lib/use-viewed-parts';
-import { findBlockElement, focusedBlock, readingBlocks, type ReadingBlock } from '../../lib/explanation-viewed-next';
+import { findBlockElement, focusedViewedNext, readingBlocks, type ReadingBlock } from '../../lib/explanation-viewed-next';
 import {
   sectionChanged,
   sectionFiles,
@@ -598,7 +598,7 @@ function ReviewPageContent({
   // in reading order, only ever forward. With none after it, it stays, and the block says what is left: earlier unread
   // parts, with Go to first, or that all is read.
   const blocks = useMemo(() => readingBlocks(review.slides), [review.slides]);
-  const [viewedEnd, setViewedEnd] = useState<{ block: ReadingBlock; earlier: number; note?: string }>();
+  const [viewedEnd, setViewedEnd] = useState<ReadingBlock>();
   useEffect(() => setViewedEnd(undefined), [positionId]);
   const fileViewedNext = useCallback(
     (section: number, filePath: string, run: number) => {
@@ -616,13 +616,16 @@ function ReviewPageContent({
         reader.current?.navigateToBlock(next.block.section, next.block);
         return;
       }
-      // Code no section shows is finished in Changes: said, so "all read" does not read as done.
-      const parts = latestViewedParts.current.parts;
-      const rest = [...(parts?.entries() ?? [])].some(([path, file]) => file.outside && !viewedFiles.has(path));
-      setViewedEnd({ block: from, earlier: next.earlier, note: rest ? 'Some code is left out of the explanation: finish it in Changes.' : undefined });
+      setViewedEnd(from);
     },
-    [blocks, viewedFiles]
+    [blocks]
   );
+  // The end state, read now: earlier unread parts, and code no section shows, which is finished in Changes (said, so
+  // "all read" does not read as done). Gone once something after the block is unread again.
+  const endNext = viewedEnd && viewedParts.nextFrom(blocks, viewedEnd);
+  const endNote = [...(viewedParts.parts?.entries() ?? [])].some(([path, file]) => file.outside && !viewedFiles.has(path))
+    ? 'Some code is left out of the explanation: finish it in Changes.'
+    : undefined;
   const goFirstUnread = useCallback(() => {
     setViewedEnd(undefined);
     const first = latestViewedParts.current.firstUnread(blocks);
@@ -842,8 +845,8 @@ function ReviewPageContent({
     const section = sectionForViewedKey(readingSection.current, focusedSection, atEnd);
     if (section < 1) return false;
     // Focus in a file block on screen, as a block's Viewed & next leaves it: V goes on from that block, as in Changes.
-    const block = container ? focusedBlock(document.activeElement, container) : undefined;
-    if (block) fileViewedNext(block.section, block.filePath, block.run);
+    const button = container ? focusedViewedNext(document.activeElement, container) : undefined;
+    if (button) button.click();
     else sectionViewedNext(section);
   };
   useKeyboardShortcuts(
@@ -1431,8 +1434,8 @@ function ReviewPageContent({
                 slide={slide}
                 slideNumber={index}
                 viewedEnd={
-                  viewedEnd?.block.section === index
-                    ? { ...viewedEnd.block, earlier: viewedEnd.earlier, note: viewedEnd.note, onGoFirst: goFirstUnread }
+                  viewedEnd?.section === index && endNext && !endNext.block
+                    ? { ...viewedEnd, earlier: endNext.earlier, note: endNote, onGoFirst: goFirstUnread }
                     : undefined
                 }
                 onAskAboutSelection={(code) => {

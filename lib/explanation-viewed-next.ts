@@ -44,8 +44,10 @@ export function nextUnreadBlock(
 ): ViewedNext {
   const same = (block: ReadingBlock) => block.section === from.section && block.filePath === from.filePath;
   const index = blocks.findIndex((block) => same(block) && block.run === from.run);
-  const after = index < 0 ? blocks.filter((block) => block.section > from.section) : blocks.slice(index + 1);
-  const before = index < 0 ? blocks.filter((block) => block.section <= from.section) : blocks.slice(0, index);
+  // A block not in the list (its section's blocks changed) is placed by its section: its section's blocks count as
+  // after it, so none is passed over, and earlier sections' as before it.
+  const after = index < 0 ? blocks.filter((block) => block.section >= from.section) : blocks.slice(index + 1);
+  const before = index < 0 ? blocks.filter((block) => block.section < from.section) : blocks.slice(0, index);
   const block = after.find((candidate) => !same(candidate) && unread(candidate));
   if (block) return { block, earlier: 0 };
   const behind = before.filter((candidate) => !same(candidate) && unread(candidate));
@@ -101,19 +103,28 @@ export function viewedAndNext(
   return { ...result, next: nextUnreadBlock(blocks, from, unreadBlock(parts, result.seen, now)) };
 }
 
+type Box = { top: number; bottom: number };
+/** The parts of the DOM focusedViewedNext reads, so a test can stand in for them. */
+export interface FocusedNode {
+  closest(selector: string): { querySelector(selector: string): { click(): void } | null; getBoundingClientRect(): Box } | null;
+}
+
 /**
- * The file block V goes on from: the one holding focus (a block's Viewed & next leaves it on the next block's button),
- * while it shows in the document's view. Focus does not follow a scroll, so a block scrolled away is not it, and V
- * marks the section being read instead. Undefined then, and when focus is in no block.
+ * The Viewed & next button V presses: the one of the file block holding focus (Viewed & next leaves focus on the next
+ * block's button), while the block shows in the document's view. V then does exactly what the button does, its block
+ * folding included. A block without the button (its Viewed mark is read-only there, or it can't be marked) has none,
+ * and neither has a block scrolled away (focus does not follow a scroll): V marks the section being read instead.
  */
-export function focusedBlock(focused: Element | null | undefined, view: Element): ReadingBlock | undefined {
-  const block = focused?.closest<HTMLElement>('.review-file-group[data-file-path]');
-  const section = Number(block?.closest<HTMLElement>('[data-explanation-section]')?.dataset.explanationSection);
-  if (!block || !section || !view.contains(block)) return undefined;
+export function focusedViewedNext(
+  focused: FocusedNode | null | undefined,
+  view: { getBoundingClientRect(): Box }
+): { click(): void } | undefined {
+  const block = focused?.closest('.review-file-group[data-file-path]');
+  const button = block?.querySelector('[data-viewed-next]');
+  if (!block || !button) return undefined;
   const box = block.getBoundingClientRect();
   const bounds = view.getBoundingClientRect();
-  if (box.bottom <= bounds.top || box.top >= bounds.bottom) return undefined;
-  return { section, filePath: block.dataset.filePath ?? '', run: Number(block.dataset.fileRun) || 0 };
+  return box.bottom <= bounds.top || box.top >= bounds.bottom ? undefined : button;
 }
 
 /** A file block's element in the Explanation (SlideView's `.review-file-group`), once its section's code has rendered. */

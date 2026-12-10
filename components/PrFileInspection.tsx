@@ -51,6 +51,7 @@ import { applyCodeIntelligence } from '../lib/use-syntax-contents';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
+import { keepInPlace } from '../lib/diff-layout';
 import type { Preferences } from '../lib/types';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ReviewImageSide } from '../lib/review-images';
@@ -99,6 +100,7 @@ export function PrFileInspection({
   preferences: prefs,
   discussion,
   onViewedNext,
+  filesHidden,
   onAsk,
   onOpenCurrentFile,
   classificationControl,
@@ -141,6 +143,8 @@ export function PrFileInspection({
   discussion: ReturnType<typeof usePrDiscussions>;
   /** Viewed & next: goes on to the next unviewed file; with none after this one, says where it ended. */
   onViewedNext?: () => ViewedEnd | undefined;
+  /** Some files of the comparison are hidden by its filters. */
+  filesHidden?: boolean;
   onAsk: (text: string) => void;
   onOpenCurrentFile?: (url: string, path: string) => void;
 }) {
@@ -1115,6 +1119,9 @@ export function PrFileInspection({
               type="checkbox"
               checked={viewed}
               onChange={(e) => {
+                // A tick never moves the page: the header stays where it is as the file folds or opens, as in the
+                // Explanation (lib/diff-layout.ts).
+                if (headerRef.current) keepInPlace(headerRef.current);
                 if (e.target.checked) {
                   mark(false);
                   return;
@@ -1471,16 +1478,14 @@ export function PrFileInspection({
       {fileHeader}
       {viewedEnd && viewed && (
         <ViewedEndNotice
-          earlier={viewedEnd.earlier}
+          earlier={viewedEnd.earlier()}
           noun="file"
-          done="All files viewed"
-          onGoFirst={
-            viewedEnd.goFirst &&
-            (() => {
-              setViewedEnd(undefined);
-              viewedEnd.goFirst?.();
-            })
-          }
+          // Files a filter hides still count toward the review: the line says only the shown ones are done.
+          done={filesHidden ? 'All shown files viewed' : 'All files viewed'}
+          onGoFirst={() => {
+            setViewedEnd(undefined);
+            viewedEnd.goFirst();
+          }}
         />
       )}
       {!commit && comments.feedback}

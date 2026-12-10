@@ -21,7 +21,7 @@ import {
   toggleSection,
   type SectionChange,
 } from './section-viewed';
-import { firstUnreadBlock, viewedAndNext, type ReadingBlock } from './explanation-viewed-next';
+import { firstUnreadBlock, nextUnreadBlock, unreadBlock, viewedAndNext, type ReadingBlock } from './explanation-viewed-next';
 
 /**
  * Viewed by parts (#564) for an explanation: its files' parts, the parts seen, and a section checkbox's state and
@@ -133,6 +133,12 @@ export function useViewedParts(
     },
     [parts, seen, viewedFiles, apply]
   );
+  // Where Viewed & next from a block stands now: read at render, so the end state follows marks made since.
+  const nextFrom = useCallback(
+    (blocks: readonly ReadingBlock[], from: ReadingBlock) =>
+      nextUnreadBlock(blocks, from, unreadBlock(parts, seen, (path) => own.current.get(path) ?? viewedFiles.has(path))),
+    [parts, seen, viewedFiles]
+  );
   // The first unread block now, for "Go to first" at the end of Viewed & next.
   const firstUnread = useCallback(
     (blocks: readonly ReadingBlock[]) =>
@@ -147,5 +153,5 @@ export function useViewedParts(
     const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
     if (!same(next.seen, current.seen) || !same(next.viewed, current.viewed)) save(next);
   });
-  return { parts, checkbox, partSeen, change, sectionState, changeSection, revertSection, viewedNext, firstUnread };
+  return { parts, checkbox, partSeen, change, sectionState, changeSection, revertSection, viewedNext, firstUnread, nextFrom };
 }

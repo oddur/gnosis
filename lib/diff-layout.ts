@@ -310,7 +310,8 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
  * the Explanation's landing hold leaves the scroller to it (noteFollower). Returns a function that stops.
  */
 export function keepInPlace(element: HTMLElement, duration = 1000) {
-  const scroller = element.closest<HTMLElement>('[data-diff-scroller]');
+  // Changes' stream or the Explanation's document (ChangesDiff's DIFF_SCROLLER).
+  const scroller = element.closest<HTMLElement>('.commit-diff-stream, [data-diff-scroller]');
   if (!scroller) return () => {};
   const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
   const top = () => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;

@@ -320,6 +320,24 @@ void app.whenReady().then(async () => {
     await checkJump('Changes', changesRow, 'Go to class StoreBridge', 'export class StoreBridge {', false, { between: 'private items = new Map', above: 'export const before29' });
     await pinChanges();
     await checkJump('Changes', changesRow, 'Go to function flush', 'flush(): number {', true);
+    {
+      // Ticking Viewed never moves the page, as in the Explanation: read inside the file, its header pinned, the file
+      // folds and the header stays where it was; unticking opens it again in place.
+      await pinChanges();
+      const stream = "document.querySelector('.commit-diff-stream')";
+      const fileHeader = `document.querySelector(${JSON.stringify(changesRow)}+' .changes-file-header')`;
+      const viewedBox = `document.querySelector(${JSON.stringify(changesRow)}+' .changes-file-actions label input[type=checkbox]')`;
+      const fileBody = `document.querySelector(${JSON.stringify(changesRow)}+' .commit-stream-file-body')`;
+      const headerAt = () => js<number>(`${fileHeader}.getBoundingClientRect().top-${stream}.getBoundingClientRect().top`);
+      await wait(`!!${viewedBox}&&!${viewedBox}.checked&&${stream}.scrollTop>0`);
+      const pinnedAt = await headerAt();
+      await js(`${viewedBox}.click()`);
+      await wait(`${viewedBox}.checked&&${fileBody}.hidden`, 500);
+      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: ticking Viewed keeps the header in place: ${pinnedAt} → ${await headerAt()}`);
+      await js(`${viewedBox}.click()`);
+      await wait(`!${viewedBox}.checked&&!${fileBody}.hidden`, 500);
+      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: unticking keeps it in place too: ${pinnedAt} → ${await headerAt()}`);
+    }
     await js('document.activeElement?.blur()');
 
     // ── A stale topic diff refreshes by itself, through the same model as Changes ──
