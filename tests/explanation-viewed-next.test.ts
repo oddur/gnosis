@@ -177,3 +177,10 @@ void test('a block not in the list is placed by its section: none of its section
   const later = (block: ReadingBlock) => block.section !== 2 && block.section !== 3;
   assert.deepEqual(nextUnreadBlock(blocks, at(2, 'gone.ts'), later), { earlier: 1, first: at(1, 'a.ts') });
 });
+
+void test('a section still being written draws no code, so it has no blocks; later sections keep their numbers', () => {
+  const sections = slides([[entry('a.ts')], [entry('b.ts')], [entry('c.ts')]]);
+  const blocks = readingBlocks([sections[0], { ...sections[1], draftStatus: 'writing' as const }, sections[2]]);
+  assert.deepEqual(blocks, [at(1, 'a.ts'), at(3, 'c.ts')]);
+  assert.equal(where(viewedAndNext(undefined, blocks, at(1, 'a.ts'), new Set(), none)), '3:c.ts');
+});

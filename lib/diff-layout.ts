@@ -287,7 +287,6 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   function stop() {
     if (stopped) return;
     stopped = true;
-    noteLayout({ kind: 'keep-in-place', where: scroller?.className ?? '', scrollTop: Math.round(scroller?.scrollTop ?? 0), detail: 'stopped' });
     clearTimeout(timer);
     observer.disconnect();
     scroller.removeEventListener('scroll', check);

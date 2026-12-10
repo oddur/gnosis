@@ -20,9 +20,11 @@ export interface ReadingBlock {
  * Every file block, in reading order: sections in order, and in each the blocks its code column shows (SlideView's
  * blocks: its hunks grouped by file, then images it lists without hunks).
  */
-export function readingBlocks(slides: readonly Pick<Slide, 'diffHunks' | 'affectedFiles'>[]): ReadingBlock[] {
+export function readingBlocks(slides: readonly Pick<Slide, 'diffHunks' | 'affectedFiles' | 'draftStatus'>[]): ReadingBlock[] {
   return slides.flatMap((slide, index) => {
     const section = index + 1;
+    // A section still being written draws no code (ReviewPage's renderCode): nothing there to go to.
+    if (slide.draftStatus) return [];
     const blocks: ReadingBlock[] = groupSlideHunks(slide.diffHunks).map(({ filePath, run }) => ({ section, filePath, run }));
     for (const filePath of slide.affectedFiles)
       if (imageMimeType(filePath) && !blocks.some((block) => block.filePath === filePath))

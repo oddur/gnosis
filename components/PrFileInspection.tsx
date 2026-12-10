@@ -944,8 +944,12 @@ export function PrFileInspection({
     // The reader marked a file by hand, and may be going on: files their ticks held open collapse.
     releaseHeld({ except: andNext ? undefined : activeKey });
     setJumpedOpen(false);
+    // Viewed & next with nothing after it stays: the header keeps its place as the file folds, as in the Explanation.
+    const stopKeeping = andNext && headerRef.current ? keepInPlace(headerRef.current) : undefined;
     void progress.markFileViewed(activeKey, true);
-    setViewedEnd(andNext ? onViewedNext?.() : undefined);
+    const end = andNext ? onViewedNext?.() : undefined;
+    if (!end) stopKeeping?.();
+    setViewedEnd(end);
   }
   const ask = (text = '') => onAsk(text);
   const selectedCode = () => {
@@ -1476,7 +1480,7 @@ export function PrFileInspection({
       data-markdown-switch={markdown && !compactMove ? '' : undefined}
     >
       {fileHeader}
-      {viewedEnd && viewed && (
+      {viewedEnd && viewed && !viewedEnd.later() && (
         <ViewedEndNotice
           earlier={viewedEnd.earlier()}
           noun="file"

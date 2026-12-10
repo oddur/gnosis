@@ -21,6 +21,7 @@ export function ViewedNextButton({ onClick, label, title }: { onClick: () => voi
  */
 export interface ViewedEnd {
   earlier: () => number;
+  later: () => boolean;
   goFirst: () => void;
 }
 

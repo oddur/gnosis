@@ -141,6 +141,12 @@ export function CommitDiffStream({
         const at = now.findIndex((f) => f.key === key);
         return now.slice(0, Math.max(0, at)).filter((f) => !f.viewed).length;
       },
+      // A file after this one unviewed again (unticked, or a new push): the end no longer holds.
+      later: () => {
+        const now = current.current.files;
+        const at = now.findIndex((f) => f.key === key);
+        return at >= 0 && now.slice(at + 1).some((f) => !f.viewed);
+      },
       goFirst: () => {
         const first = current.current.files.find((f) => !f.viewed);
         if (first) jumpRef.current(first.key, 0, true);
@@ -409,7 +415,8 @@ export function CommitDiffStream({
       // A tick (a file's Viewed box) is the reader's own action, however it came, a click or a script: the place a jump
       // left stops being held, so the file folding does not put the stream back there. The ticked header keeps its own
       // place (keepInPlace, PrFileInspection).
-      onChangeCapture={() => {
+      onChangeCapture={(event) => {
+        if (!(event.target as HTMLElement).matches('.changes-file-actions input[type=checkbox]')) return;
         pending.current = undefined;
         stopFollow();
       }}
