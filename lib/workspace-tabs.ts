@@ -293,7 +293,7 @@ export function restoreWorkspaceTabs(value: unknown, account: string): Workspace
         return [];
       if (
         (h.account && h.account !== account) ||
-        !['summary', 'changes', 'commits', 'explanation', 'checks', 'brief', 'feedback'].includes(h.tab)
+        !['summary', 'changes', 'commits', 'explanation', 'checks', 'brief', 'feedback', 'worktree'].includes(h.tab)
       )
         return [];
       if (

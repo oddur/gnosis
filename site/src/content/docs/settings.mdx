@@ -39,6 +39,7 @@ The Repositories tab lists the repositories that you watch. Select **Add reposit
 - <Setting name="Undo conflict updates" section="Repositories" />. See [Resolving conflicts](/docs/resolving-conflicts/#settings).
 - <Setting name="Repository appearance" section="Repositories" />: an emoji and a color for the repository.
 - <Setting name="Local clone" section="Repositories" />: a clone of the repository on your computer. Gnosis then reads changes, commits and files from Git. PR details, comments and checks still come from GitHub. When the clone is not available, Gnosis reads from GitHub.
+- <Setting name="Worktrees" section="Repositories" />: for a linked clone, where **Open in worktree** puts new worktrees (by default a folder named after the clone with `.worktrees` added, beside it), the files to copy into each new worktree from the clone (such as `.env`), and a setup command (such as `npm ci`). Files are copied, never linked, and never over a file the branch has. The setup command runs in the worktree's terminal, where you can watch it. Gnosis suggests a command from the clone's lockfile, but runs nothing until you save it, and asks once before it runs a command.
 
 A repository setting that you do not change uses the global default.
 

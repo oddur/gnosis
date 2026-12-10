@@ -388,6 +388,24 @@ declare global {
         path: string,
         choose?: import('../lib/terminal-apps').TerminalAppKind
       ) => Promise<import('../lib/terminal-apps').OpenTerminalAppResult>;
+      /** Open in worktree (docs/local-work.md). */
+      openPrWorktree: (request: { pr: import('../lib/pr-worktree').WorktreePr; remote?: string }) => Promise<import('../lib/pr-worktree').OpenWorktreeResult>;
+      cancelPrWorktree: () => Promise<void>;
+      onWorktreeProgress: (callback: (progress: { phase: import('../lib/pr-worktree').WorktreePhase }) => void) => () => void;
+      getWorktreeRemoval: (repo: string, path: string, prHeadSha?: string) => Promise<import('../lib/pr-worktree').WorktreeRemoval>;
+      removeWorktree: (repo: string, path: string, request: { force?: boolean; token?: string; prHeadSha?: string }) => Promise<import('../lib/pr-worktree').WorktreeRemoveResult>;
+      deleteWorktreeBranch: (repo: string, branch: string, prHeadSha?: string) => Promise<{ status: 'deleted' } | { status: 'kept'; message: string }>;
+      getWorktreeSync: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, reason: 'open' | 'focus' | 'poll' | 'manual') => Promise<import('../lib/pr-worktree').WorktreeSync>;
+      pullWorktree: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr, target: string) => Promise<import('../lib/pr-worktree').WorktreeSync>;
+      addWorktreeForkRemote: (repo: string, path: string, pr: import('../lib/pr-worktree').WorktreePr) => Promise<{ remote: string }>;
+      getWorktreeSetup: (repo: string) => Promise<{ suggestion?: string }>;
+      saveWorktreeSetup: (repo: string, setup: import('../lib/pr-worktree').WorktreeSetup) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
+      runWorktreeSetup: (repo: string, path: string) => Promise<import('../lib/terminal-sessions').TerminalInfo | undefined>;
+      openWorktreeInEditor: (repo: string, path: string) => Promise<import('../lib/editor-preference').OpenInEditorResult>;
+      pickWorktreeFolder: () => Promise<string | null>;
+      cloneForWorktree: (repo: string) => Promise<{ status: 'cloned'; path: string } | { status: 'cancelled' } | { status: 'failed'; message: string }>;
+      cancelCloneForWorktree: () => Promise<void>;
+      onCloneProgress: (callback: (progress: { repo: string; text: string }) => void) => () => void;
       listRepoRefs: (
         repoPath: string,
       ) => Promise<{

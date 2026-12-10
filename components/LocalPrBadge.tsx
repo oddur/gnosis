@@ -8,6 +8,11 @@ export interface LocalPrLinks {
   open: (url: string) => void;
 }
 export const LocalPrLinksContext = createContext<LocalPrLinks | undefined>(undefined);
+/**
+ * The same links behind a ref that never changes: menus read the current links when they open, so a status pass does
+ * not re-render every row that has a menu (Open in worktree, docs/local-work.md).
+ */
+export const LocalPrLinksRefContext = createContext<{ readonly current: LocalPrLinks | undefined } | undefined>(undefined);
 
 /**
  * A PR row's local badge (docs/local-work.md, phase 3): the work in its worktree that GitHub does not have yet, "3

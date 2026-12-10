@@ -123,5 +123,6 @@
   "workspace-tabs-hardening": 44,
   "schema-diff": 30,
   "dependency-graph": 30,
-  "terminal": 30
+  "terminal": 30,
+  "open-in-worktree": 30
 }

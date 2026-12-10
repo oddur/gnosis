@@ -242,20 +242,24 @@ void app.whenReady().then(async () => {
     // Local lines take no comments: the actions are gone, and the toolbar says where comments go.
     await wait("!!document.querySelector('.pr-local-scope .changes-file-header, .pr-local-scope [data-viewed-next]')");
     assert.equal(await js("Array.from(document.querySelectorAll('.pr-local-scope button')).some(b=>b.textContent.trim()==='Comment'||b.hasAttribute('data-suggest-change'))"), false);
-    assert.equal(await js("document.querySelector('.pr-local-scope .local-comments-off')?.textContent"), 'Comments: PR scope only');
+    assert.equal(await js("document.querySelector('.pr-local-scope .local-comments-off')?.textContent"), 'Comments: in the PR’s Changes');
     await capture('local-pr-scope');
-    const chooseScope = (scope: string) =>
-      js(`Array.from(document.querySelectorAll('[data-pr-scope=${scope}]')).find(b=>b.checkVisibility()).click()`);
-    const pressedScope = "Array.from(document.querySelectorAll('[data-pr-scope]')).find(b=>b.checkVisibility()&&b.getAttribute('aria-pressed')==='true')?.dataset.prScope";
-    await chooseScope('pr');
-    await wait(`!document.querySelector('.pr-local-scope') && ${pressedScope}==='pr'`);
-    await chooseScope('uncommitted');
+    // The badge opened the PR's Worktree tab. Its Changes tab is the PR as GitHub has it: no local scopes there.
+    const selectedTab = "document.querySelector('.pr-overview-tabs [aria-selected=true]')";
+    await wait(`${selectedTab}?.hasAttribute('data-pr-worktree-tab')`);
+    assert.equal(await js("!!document.querySelector('[data-pr-scope]')"), false, 'no PR scope switch');
+    await js(`(()=>{const b=[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(b=>b.getBoundingClientRect().width&&b.querySelector('.pr-tab-label')?.dataset.label==='Changes');if(!b)throw Error('Missing tab Changes');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
+    await wait(`${selectedTab}?.textContent.includes('Changes') && ![...document.querySelectorAll('[data-local-scope]')].some(b=>b.checkVisibility())`);
+    await js("(()=>{const b=document.querySelector('[data-pr-worktree-tab]');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()");
+    const pressedScope = "document.querySelector('.pr-local-scope [data-local-scope][aria-pressed=true]')?.dataset.localScope";
+    await wait(`${pressedScope}==='branch'`);
+    await js("document.querySelector('.pr-local-scope [data-local-scope=uncommitted]').click()");
     await wait(`document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='uncommitted' && window.fixtureLocalWork.requests.at(-1).scope==='uncommitted' && ${pressedScope}==='uncommitted'`);
-    // The worktree's sidebar row opens the same PR, in the local branch scope.
+    // The worktree's sidebar row opens the same PR, on its Worktree tab.
     await js("document.querySelector('[data-slot=breadcrumb-list] button').click()");
     await wait("!!document.querySelector('.queue-toolbar h1') && !document.querySelector('.pr-local-scope')");
     await js(`document.querySelector('[data-local-worktree$="/fix-0"]').click()`);
-    await wait("document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch' && !document.querySelector('main.local-workspace')");
+    await wait("!!document.querySelector('.pr-local-scope') && document.querySelector('.pr-overview-tabs [aria-selected=true]')?.hasAttribute('data-pr-worktree-tab') && !document.querySelector('main.local-workspace')");
     assert.match(await js<string>("document.querySelector('.pr-overview-heading h1')?.textContent ?? ''"), /Fix reconnect handling/);
     // Phase 4: a saved local explanation shows the files changed since, and the files it left out with reasons.
     await loadWorkbenchPage(win, url + '?polish&local-work&local-explained');

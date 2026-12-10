@@ -42,7 +42,7 @@ import { loadExplanation } from '../lib/explanation-workspace';
 import { worktreeUrl } from '../lib/local-url';
 import { changedSince, explainedFiles } from '../lib/local-explanation';
 import type { ChangesInitialFile } from './PrChangesView';
-import { PrScopeSwitch } from './PrScopeSwitch';
+import { toast } from './ui/toast';
 import { LocalCommitsView } from './LocalCommitsView';
 import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
 import { forgetInspection, inspectionData, inspectionFiles } from '../lib/inspection-cache';
@@ -53,6 +53,8 @@ import { fileRevisionKey } from '../lib/pr-changes';
 import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
 import { lazyComponent } from '../lib/lazy-component';
 import { OpenTerminalAppButton } from './OpenTerminalApp';
+import { WorktreeSyncBar } from './WorktreeSyncBar';
+import { requestWorktreeRemoval, worktreePrFor } from '../lib/pr-worktree';
 import { reviewCodeSelection } from './ReviewDiff';
 import { createQuietRefresh } from '../lib/terminal-refresh';
 import { terminalRefreshesChanges } from '../lib/terminal-apps';
@@ -345,7 +347,6 @@ export function LocalWorkspace({
     terminalRefresh.current();
   }, [loading]);
   useEffect(() => {
-    if (embedded) return;
     const refresh = createQuietRefresh(() => terminalRefresh.current());
     const off = onWorktreeActivity(target.path, () => refresh.output());
     return () => {
@@ -372,7 +373,6 @@ export function LocalWorkspace({
   const toggleTerminal = useRef(() => {});
   toggleTerminal.current = () => showTerminal(!terminalOpen);
   useEffect(() => {
-    if (embedded) return;
     const key = (event: KeyboardEvent) => {
       if (!isTerminalToggle(event) || event.repeat) return;
       // Only the worktree on screen, and not under a dialog.
@@ -384,6 +384,19 @@ export function LocalWorkspace({
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [!!embedded]);
+  // Open terminal drawer (Open in worktree's notice and PR link) while this worktree is already on screen.
+  const openTerminal = useRef(() => {});
+  openTerminal.current = () => {
+    if (!terminalOpen) showTerminal(true);
+  };
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: unknown }>).detail;
+      if (detail?.path === target.path) openTerminal.current();
+    };
+    window.addEventListener('gnosis-worktree-terminal', open);
+    return () => window.removeEventListener('gnosis-worktree-terminal', open);
+  }, [!!embedded, target.path]);
   // Closed: focus goes back where it was before the drawer opened, or to the Terminal button.
   useEffect(() => {
     if (terminalOpen || !terminalFocus.current.restore) return;
@@ -570,25 +583,27 @@ export function LocalWorkspace({
     } else save({ ...saved, scope: 'branch', base: next });
   };
 
-  const scopeSwitch = embedded ? (
-    <PrScopeSwitch scope={scope} onChange={embedded.onScope} />
-  ) : (
+  // In a PR's Worktree tab the scope is the tab's (kept in the PR tab's location); on its own page, the worktree's.
+  const chooseScope = (next: LocalScope) => (embedded ? embedded.onScope(next) : save({ ...saved, scope: next }));
+  const scopeSwitch = (
     <div className="stack-changes-switch" role="group" aria-label="Compare">
       <Button
         size="sm"
         variant={scope === 'branch' ? 'secondary' : 'ghost'}
         aria-pressed={scope === 'branch'}
+        data-local-scope="branch"
         title="Everything on this branch since its base, uncommitted work included"
-        onClick={() => save({ ...saved, scope: 'branch' })}
+        onClick={() => chooseScope('branch')}
       >
-        Branch
+        {embedded ? 'Local branch' : 'Branch'}
       </Button>
       <Button
         size="sm"
         variant={scope === 'uncommitted' ? 'secondary' : 'ghost'}
         aria-pressed={scope === 'uncommitted'}
+        data-local-scope="uncommitted"
         title="Changes since the last commit"
-        onClick={() => save({ ...saved, scope: 'uncommitted' })}
+        onClick={() => chooseScope('uncommitted')}
       >
         Uncommitted
       </Button>
@@ -662,7 +677,6 @@ export function LocalWorkspace({
     ) : null;
   const toolbar = (
     <>
-      {embedded && <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />}
       {scopeSwitch}
       {baseMenu}
       {suggestParent && (
@@ -678,9 +692,9 @@ export function LocalWorkspace({
       {embedded ? (
         <span
           className="local-comments-off"
-          title="Local lines aren’t on GitHub, so comments and suggestions are off here. Switch to PR to comment."
+          title="Local lines aren’t on GitHub, so comments and suggestions are off here. Comment in the PR’s Changes tab."
         >
-          Comments: PR scope only
+          Comments: in the PR’s Changes
         </span>
       ) : (
         <span
@@ -775,12 +789,102 @@ export function LocalWorkspace({
     setSymbolJump({ snapshot: shown, file: symbolLinkFile(link) });
     openTab('changes');
   };
+  // Open in worktree's PR link (docs/local-work.md): new commits on the PR, Pull, or a diverged branch.
+  const syncBar =
+    livePr && livePr.state === 'open' && !livePr.merged && !worktree?.detached ? (
+      <WorktreeSyncBar repo={target.repo} path={target.path} pr={worktreePrFor(livePr)} checkedAt={repo?.checkedAt} />
+    ) : null;
+  const drawer = terminalOpen && (
+    <Suspense fallback={<LoadingState title="Opening the terminal…" />}>
+      <TerminalDrawer
+        repo={target.repo}
+        folder={target.path}
+        height={terminalLayout.height}
+        expanded={terminalLayout.expanded}
+        autoFocus={terminalFocus.current.opened}
+        onHeight={terminalHeight}
+        onExpand={(expanded) => {
+          const next = { ...terminalLayout, expanded };
+          setTerminalLayout(next);
+          writeDrawerLayout(next);
+        }}
+        onClose={() => showTerminal(false)}
+      />
+    </Suspense>
+  );
+  const terminalToggle = (
+    <Button
+      ref={terminalButton}
+      variant={terminalOpen ? 'secondary' : 'ghost'}
+      size="sm"
+      aria-pressed={terminalOpen}
+      aria-keyshortcuts="Control+`"
+      title={terminalOpen ? 'Hide the terminal (⌃`). Its shells keep running.' : 'A shell in this worktree (⌃`)'}
+      data-terminal-toggle=""
+      onClick={() => showTerminal(!terminalOpen)}
+    >
+      <SquareTerminal size={14} aria-hidden="true" />
+      Terminal
+    </Button>
+  );
+  // The PR's Worktree tab (docs/local-work.md, "Open in worktree"): the worktree's own view inside its PR. The same
+  // Changes, terminal drawer, sync line and live refresh as its standalone page; the shells are the worktree's, so the
+  // same ones show here and there.
   if (embedded)
     return (
       <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
-        <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
+        <div
+          ref={page as unknown as React.RefObject<HTMLDivElement>}
+          className="pr-local-scope pr-worktree-tab"
+          data-pr-local-scope={scope}
+          data-pr-worktree={target.path}
+          data-terminal-expanded={(terminalOpen && terminalLayout.expanded) || undefined}
+        >
+          <div className="pr-worktree-bar">
+            <span className="local-workspace-path" title={target.path}>
+              {target.path}
+            </span>
+            {(summary || states.length > 0) && <span className="pr-worktree-summary">{[summary, ...states].filter(Boolean).join(' · ')}</span>}
+            <span className="pr-worktree-bar-actions">
+              <Button
+                variant="ghost"
+                size="sm"
+                data-worktree-open-editor=""
+                onClick={() =>
+                  void window.electronAPI.openWorktreeInEditor(target.repo, target.path).then((answer) => {
+                    if (answer.status !== 'opened')
+                      toast.add({ type: 'error', title: 'Could not open the editor', description: 'message' in answer ? answer.message : '' });
+                  })
+                }
+              >
+                Open in editor
+              </Button>
+              <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />
+              {terminalToggle}
+              {worktree && !worktree.main && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  data-worktree-remove-start=""
+                  title="Remove this worktree’s folder. Gnosis checks for work that isn’t on GitHub first."
+                  onClick={() =>
+                    requestWorktreeRemoval({
+                      repo: target.repo,
+                      path: target.path,
+                      ...(branch ? { branch } : {}),
+                      ...(embedded.pr.headSha ? { prHeadSha: embedded.pr.headSha } : {}),
+                    })
+                  }
+                >
+                  Remove worktree…
+                </Button>
+              )}
+            </span>
+          </div>
+          {syncBar}
           {notices}
           {body}
+          {drawer}
         </div>
       </SymbolLinkProvider>
     );
@@ -824,19 +928,18 @@ export function LocalWorkspace({
           </div>
           <div className="local-workspace-actions">
             <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />
-            <Button
-              ref={terminalButton}
-              variant={terminalOpen ? 'secondary' : 'ghost'}
-              size="sm"
-              aria-pressed={terminalOpen}
-              aria-keyshortcuts="Control+`"
-              title={terminalOpen ? 'Hide the terminal (⌃`). Its shells keep running.' : 'A shell in this worktree (⌃`)'}
-              data-terminal-toggle=""
-              onClick={() => showTerminal(!terminalOpen)}
-            >
-              <SquareTerminal size={14} aria-hidden="true" />
-              Terminal
-            </Button>
+            {terminalToggle}
+            {worktree && !worktree.main && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-worktree-remove-start=""
+                title="Remove this worktree’s folder. Gnosis checks for work that isn’t on GitHub first."
+                onClick={() => requestWorktreeRemoval({ repo: target.repo, path: target.path, ...(branch ? { branch } : {}) })}
+              >
+                Remove worktree…
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -883,6 +986,7 @@ export function LocalWorkspace({
         </div>
       </div>
       {/* Commits shows its own: its list, not Changes', is what a refresh there reads again. */}
+      {syncBar}
       {tab !== 'commits' ? notices : prMovedNotice && <div className="local-workspace-notices">{prMovedNotice}</div>}
       {commitsVisited && (
         <div
@@ -968,24 +1072,7 @@ export function LocalWorkspace({
         </div>
       )}
       {body}
-      {terminalOpen && (
-        <Suspense fallback={<LoadingState title="Opening the terminal…" />}>
-          <TerminalDrawer
-            repo={target.repo}
-            folder={target.path}
-            height={terminalLayout.height}
-            expanded={terminalLayout.expanded}
-            autoFocus={terminalFocus.current.opened}
-            onHeight={terminalHeight}
-            onExpand={(expanded) => {
-              const next = { ...terminalLayout, expanded };
-              setTerminalLayout(next);
-              writeDrawerLayout(next);
-            }}
-            onClose={() => showTerminal(false)}
-          />
-        </Suspense>
-      )}
+      {drawer}
     </main>
     </SymbolLinkProvider>
   );
