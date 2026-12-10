@@ -8,12 +8,19 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 - **Open in terminal** (every worktree Gnosis lists, standalone and inside its PR): opens the reader's terminal app in
   the worktree's folder. The first click shows a picker of the installed apps (Ghostty, iTerm, Terminal, Warp, Windows
   Terminal, `x-terminal-emulator`); the choice is kept and can be changed in Settings › Integrations › Terminal.
-- **The drawer** (standalone worktrees only): ⌃\` or the **Terminal** button. Up to 4 login shells per worktree, as tabs.
+- **The drawer** (a worktree's own page, and a linked PR's Worktree tab): ⌃\` or the **Terminal** button. The same
+  shells show in both places. Up to 4 login shells per worktree, as tabs.
   It can be resized (drag or arrow keys on its top edge), keeps its height, and can expand to fill the view.
 - **Lifetime.** Shells live in main. Switching tabs, closing the drawer and closing the window (while Gnosis runs in
   the tray) leave them running; opening again replays the last 512 KB of output. Nothing is kept across restarts.
   Quitting asks first when shells run, then stops them. When Local work stops listing a worktree (removed, or
   prunable), Gnosis closes its terminals and says so in a notification. A repository whose listing failed counts for nothing.
+  Open in worktree's **Remove worktree…** closes the worktree's terminals before it removes the folder, with the same
+  notification.
+- **Open terminal drawer** (Open in worktree's notice, and the PR link when a branch diverged or Pull is off): the
+  PR's Worktree tab, or the worktree's own page when it has no PR, with the drawer open.
+- **Setup command** (Settings › Repositories › Worktrees): after Open in worktree creates a worktree, main opens a
+  terminal in it and types the saved command, so it runs where the reader can watch it.
 - **Font** (Settings › Integrations › Terminal, `lib/terminal-font.ts`): **Same as code font** by default, or any
   installed family typed into the field (suggestions come from `queryLocalFonts()` after the first click, else a list
   of common monospace fonts); size 9–24 (13), line height 1–2 (1.2). The family list is the chosen family, then the
@@ -29,7 +36,8 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 ## Security model
 
 - The renderer asks for "a terminal for (repository, worktree)" and nothing else. It never sends a command, a folder or
-  an environment variable. Writes are refused above 64 KiB (the renderer splits larger pastes) and accepted only from
+  an environment variable. The one command main types itself is a worktree's saved setup command: read from the saved
+  settings in main, never from the renderer, and confirmed once per command in a dialog main shows. Writes are refused above 64 KiB (the renderer splits larger pastes) and accepted only from
   the window that attached last. Resizes are clamped.
 - Main checks the folder with `knownWorktree()` (`listedWorktree` in `lib/local-work.ts`): a worktree Local work lists,
   not prunable. Conflict and PR-action worktrees, and any other folder, are refused.
@@ -97,11 +105,17 @@ node-pty is Gnosis's first native runtime module (`lib/node-pty-packaging.ts`, `
   and an optional `release.yml` step that runs it after Publish is kept outside the repository as
   `terminal-ci.patch` (a token with the workflow scope applies it).
 
+**Build target.** The renderer is built for Electron's Chromium (`build.target` in `vite.renderer.config.ts`), not
+Vite's default, which includes es2020. Lowering `x ||= {}` for es2020 hits an esbuild minifier bug
+(evanw/esbuild#4508): it dropped a `let` in xterm.js's DECRQM handler, so the first mode query (nvim sends several
+at startup) threw, and the terminal drew nothing. Only minified builds showed it. `tests/renderer-build-target.test.ts`
+minifies xterm.js as the production build does and checks that it answers a query.
+
 ## Tests
 
 - Unit: `tests/terminal-env.test.ts`, `terminal-ring`, `terminal-sessions` (folder check, limits, owner, batching,
   replay, tracking, removal, quit question), `terminal-refresh` (fake clock), `terminal-apps` (launch arguments,
-  paste splitting, packaging copy), `terminal-font` (family list, clamping, loads, cell spacing, zoom keys).
+  paste splitting, packaging copy), `terminal-font` (family list, clamping, loads, cell spacing, zoom keys), `renderer-build-target` (xterm.js minified as the production build does).
 - Browser: `node scripts/test-workbench.mjs --terminal` (`tests/terminal-browser.ts`) runs real shells on a synthetic
   repository through the app's terminal service. It also checks that the terminal opens measured in JetBrains Mono
   (its cell width against a canvas measurement of the font) with the symbols font loaded, and that a size, line

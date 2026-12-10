@@ -1,7 +1,7 @@
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { WorkbenchIcon } from './WorkbenchIcon';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import { PrReadContext } from '../lib/pr-read-context';
 import { Mail, MailOpen } from 'lucide-react';
 import { AlarmClock, Copy, ExternalLink, Link, RefreshCw, Star, VolumeX } from 'lucide-react';
@@ -17,6 +17,11 @@ import { offersConflictResolution, type MergeConflictState } from '../lib/merge-
 import { Bell } from 'lucide-react';
 import { useRepositorySettings, type RepositoryContextValue } from '../lib/use-repository-settings';
 import { REPOSITORY_NOTIFICATION_LEVELS, REPOSITORY_NOTIFICATION_SHORT_LABEL } from '../lib/notification-settings';
+import { FolderGit2, FolderMinus } from 'lucide-react';
+import { requestWorktreeRemoval, stackTopMember, worktreePrFor } from '../lib/pr-worktree';
+import { requestPrWorktree } from '../lib/pr-worktree-flow';
+import { LocalPrLinksRefContext } from './LocalPrBadge';
+import type { PrWorktreeLink } from '../lib/local-pr-link';
 
 export interface PrGenerationActions {
   onGenerateExplanation: () => unknown;
@@ -67,7 +72,16 @@ export function prEntryActionGroups({
   unread,
   repositories,
   conflictState,
+  worktreeLink,
+  edges,
 }: Partial<PrGenerationActions> & {
+  /**
+   * Open in worktree (docs/local-work.md): the worktree a PR is linked to, if any. With it, the menu offers Open in
+   * worktree (or Go to worktree) and Remove worktree…; a stack offers its top PR.
+   */
+  worktreeLink?: (url: string) => PrWorktreeLink | undefined;
+  /** A stack's edges, to find its top PR. */
+  edges?: readonly { parent: string; child: string }[];
   /** Offers "Notifications from org/repo: All / On me / None" (#385). */
   repositories?: RepositoryContextValue;
   members: ReviewMember[];
@@ -89,6 +103,9 @@ export function prEntryActionGroups({
   if (!members.length) return [];
   const starred = members.some((m) => starredUrls.has(m.url));
   const stack = members.length > 1;
+  const worktreeMember = worktreeLink ? (stack ? stackTopMember(members, edges ?? []) : members[0]) : undefined;
+  const worktreeOpen = !!worktreeMember && !isLocalUrl(worktreeMember.url) && !worktreeMember.merged && worktreeMember.state === 'open';
+  const linkedWorktree = worktreeMember ? worktreeLink?.(worktreeMember.url) : undefined;
   return [
     onOpenTab ? [{label:'Open in new tab',dismissBeforeRun:true,icon:<ExternalLink size={15}/>,run:onOpenTab}] : [],
     onReadChange ? [{ label: unread ? 'Mark as read' : 'Mark as unread', icon: unread ? <MailOpen size={15} /> : <Mail size={15} />, disabled: busy, run: () => onReadChange(!!unread) }] : [],
@@ -130,6 +147,33 @@ export function prEntryActionGroups({
       ...(!stack && !isLocalUrl(members[0].url) && !members[0].merged && members[0].state === 'open' &&
       offersConflictResolution(conflictState?.(members[0]) ?? 'unchecked')
         ? [{ label: 'Resolve conflicts…', icon: <ConflictIcon size={15} />, disabled: busy, run: () => openConflictWorkspace(members[0].url) }]
+        : []),
+    ],
+    [
+      ...(worktreeOpen && worktreeMember
+        ? [
+            {
+              label: linkedWorktree ? 'Go to worktree' : stack ? `Open #${worktreeMember.number} in worktree` : 'Open in worktree',
+              icon: <FolderGit2 size={15} />,
+              dismissBeforeRun: true,
+              run: () => requestPrWorktree(worktreePrFor(worktreeMember)),
+            },
+          ]
+        : []),
+      ...(linkedWorktree && !linkedWorktree.worktree.main
+        ? [
+            {
+              label: 'Remove worktree…',
+              icon: <FolderMinus size={15} />,
+              dismissBeforeRun: true,
+              run: () =>
+                requestWorktreeRemoval({
+                  repo: linkedWorktree.repo,
+                  path: linkedWorktree.path,
+                  ...(linkedWorktree.worktree.branch ? { branch: linkedWorktree.worktree.branch } : {}),
+                }),
+            },
+          ]
         : []),
     ],
     [
@@ -207,16 +251,22 @@ export function PrEntryActions(
 ) {
   const tabs=useWorkspaceNavigation();
   const read = useContext(PrReadContext);
+  // Read when the menu opens (a re-render), not on every Local work pass.
+  const links = useContext(LocalPrLinksRefContext);
+  const [, setOpened] = useState(0);
   const repositories = useRepositorySettings();
   const canMark = read && props.members.some(member => read.states[member.url]);
-  const groups = prEntryActionGroups({ ...props, repositories: props.repositories ?? repositories, onOpenTab: props.onOpenTab ?? (tabs && props.members.length===1 && !isLocalUrl(props.members[0].url) ? ()=>tabs.open({kind:'home',url:props.members[0].url}) : undefined), ...(canMark ? {
+  const groups = prEntryActionGroups({ ...props, repositories: props.repositories ?? repositories, worktreeLink: props.worktreeLink ?? (links ? (url) => links.current?.links.get(url) : undefined), onOpenTab: props.onOpenTab ?? (tabs && props.members.length===1 && !isLocalUrl(props.members[0].url) ? ()=>tabs.open({kind:'home',url:props.members[0].url}) : undefined), ...(canMark ? {
         unread: props.members.some(member => read.states[member.url]?.unread.length),
         busy: props.busy || read.busy,
         onReadChange: value => read.change(props.members.map(member => member.url), value),
       } : {}) });
   return (
     <EntryActions
-      onBeforeOpen={props.onBeforeOpen}
+      onBeforeOpen={() => {
+        setOpened((count) => count + 1);
+        props.onBeforeOpen?.();
+      }}
       label={props.members.length > 1 ? 'Stack actions' : `Actions for PR #${props.members[0]?.number}`}
       groups={props.extra?.length ? [...props.extra, ...groups] : groups}
     >

@@ -2174,6 +2174,23 @@ if (conflictFixtureMode !== null) {
     queueMicrotask(openConflictFixture);
   }) as typeof window.addEventListener;
 }
+// tests/open-in-worktree-browser.ts: a synthetic clone linked as klang/engine. Local work and Open in worktree run in
+// that suite's main on it (the app's services), reached through its preload. Worktrees under its folder read from there.
+const worktreeFixture = (window as unknown as { worktreeFixture?: Record<string, unknown> & { root: string } }).worktreeFixture;
+if (worktreeFixture) {
+  const { root, changes, state, bases, file, ...api } = worktreeFixture as Record<string, (...args: never[]) => Promise<unknown>> & { root: string };
+  const mine = (path: unknown) => typeof path === 'string' && path.startsWith(root);
+  const { getLocalWorkChanges, getLocalWorkState, getLocalWorkBases, getPrChangeFile } = mocks as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  if (!sessionStorage.getItem('fixture-inactivity-days')) prefs = { ...prefs, prInactivityDays: 0 };
+  Object.assign(mocks, api, {
+    runWorktreeSetup: () => Promise.resolve(undefined),
+    getLocalWorkChanges: (request: { path: string }) => (mine(request.path) ? changes(request as never) : getLocalWorkChanges(request)),
+    getLocalWorkState: (repo: string, path: string) => (mine(path) ? state(repo as never, path as never) : getLocalWorkState(repo, path)),
+    getLocalWorkBases: (repo: string, path: string) => (mine(path) ? bases(repo as never, path as never) : getLocalWorkBases(repo, path)),
+    getPrChangeFile: (request: { url: string }, ...rest: unknown[]) =>
+      request.url.startsWith(`local:${root}`) ? file(request as never) : getPrChangeFile(request, ...rest),
+  });
+}
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {
   value: new Proxy(mocks, {

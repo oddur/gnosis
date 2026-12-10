@@ -140,6 +140,7 @@ import { createPrCommitsService } from './pr-commits-service';
 import type { CommitSelection } from '../lib/pr-commits';
 import { createPrChangesService } from './pr-changes-service';
 import { createLocalCloneStore } from './local-clone-store';
+import { cloneRepository, createPrWorktreeService, repositoryUrl } from './pr-worktree-service';
 import { createLocalWorkService } from './local-work-service';
 import { createLocalWorkChanges } from './local-work-changes';
 import { LOCAL_VIEWED_MAX_BLOB, createLocalViewedStore } from './local-viewed-store';
@@ -270,7 +271,7 @@ import { buildMenubarState, menubarSignalRequests, menubarTooltip, type MenubarS
 import { menubarBadge, menubarSettings } from '../lib/menubar-settings';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { editorPreference } from '../lib/editor-preference';
-import { createCommandApprovals, createOpenInEditor, createProgramResolver, launchCommand, readCloneHead } from './open-in-editor';
+import { createCommandApprovals, createOpenInEditor, createProgramResolver, launchCommand, openFolderInEditor, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createResearchRepos } from './research-repo';
@@ -283,6 +284,7 @@ import { createTerminalService } from './terminal-service';
 import { runTerminalSmoke } from './terminal-smoke';
 import { quitStopsQuestion, removedWorktreeNotice, removedWorktrees } from '../lib/terminal-sessions';
 import { listedWorktree } from '../lib/local-work';
+import { canonicalFolder, folderKey } from '../lib/canonical-path';
 import { terminalEnvironment, terminalShell } from '../lib/terminal-env';
 import { TERMINAL_APP_KINDS, TERMINAL_APP_NAMES, terminalAppCandidates, terminalAppLaunch, terminalAppPreference, type OpenTerminalAppResult, type TerminalApp, type TerminalAppKind } from '../lib/terminal-apps';
 import { createCascadePreviews } from './conflict-cascade';
@@ -2776,6 +2778,8 @@ const localWorkReasons = new Set(['open', 'focus', 'poll', 'manual', 'clones']);
 ipcMain.handle('local-work', () => localWork.snapshot());
 ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
   if (typeof reason !== 'string' || !localWorkReasons.has(reason)) throw new Error('Invalid refresh reason.');
+  // The reader's Refresh fetches each open PR worktree's branch on its next check too (Open in worktree).
+  if (reason === 'manual') prWorktrees.refreshed();
   return localWork.refresh(reason as import('../lib/local-work').LocalWorkRefreshReason);
 });
 app.on('browser-window-focus', () => void localWork.refresh('focus'));
@@ -2793,7 +2797,8 @@ const localChanges = createLocalWorkChanges({
 });
 function knownWorktree(repo: unknown, folder: unknown) {
   // The canonical form read() and worktreeUrl use too (listed paths are resolved already).
-  return listedWorktree(localWork.snapshot(), repo, folder, (value) => path.resolve(value));
+  // One canonical form (symlinks and Windows short names resolved; case ignored on Windows), as Local work lists them.
+  return listedWorktree(localWork.snapshot(), repo, folder, (value) => canonicalFolder(value), (value) => folderKey(value));
 }
 
 // ── Worktree terminals (docs/terminal.md) ──
@@ -2878,6 +2883,144 @@ ipcMain.handle('open-terminal-app', async (_event, repo: unknown, folder: unknow
   } catch (error) {
     return { status: 'failed', message: `Could not open ${chosen.name}: ${error instanceof Error ? error.message : String(error)}` };
   }
+});
+
+// ── Open in worktree (docs/local-work.md): a PR's worktree in its linked clone ──
+// Every Git command runs here, through runLocalGit with argument arrays and timeouts. The renderer names a PR, a listed
+// worktree or a repository; main checks each against the linked clones and Local work's listing.
+const prWorktrees = createPrWorktreeService({
+  clones: () => localCloneStore.load(),
+  snapshot: () => localWork.snapshot(),
+  listed: knownWorktree,
+  refresh: () => localWork.refresh('clones'),
+  closeTerminals: (folder) => {
+    const running = terminals.sessions.runningIn(folder);
+    terminals.sessions.closeFolder(folder);
+    if (running && Notification.isSupported())
+      new Notification({ title: 'Gnosis', body: removedWorktreeNotice(folder, running) }).show();
+    return running;
+  },
+});
+// Each step is sent to the window that asked as it starts, so the reader sees what runs (and where it failed).
+ipcMain.handle('pr-worktree-open', (event, request: unknown) =>
+  prWorktrees.open(request && typeof request === 'object' ? request : {}, (phase) => {
+    if (!event.sender.isDestroyed()) event.sender.send('pr-worktree-progress', { phase });
+  })
+);
+ipcMain.handle('pr-worktree-cancel', () => prWorktrees.cancelOpen());
+ipcMain.handle('pr-worktree-removal', (_event, repo: unknown, folder: unknown, prHeadSha: unknown) =>
+  prWorktrees.removalCheck(repo, folder, prHeadSha)
+);
+ipcMain.handle('pr-worktree-remove', (_event, repo: unknown, folder: unknown, request: unknown) =>
+  prWorktrees.remove(repo, folder, request && typeof request === 'object' ? request : {})
+);
+ipcMain.handle('pr-worktree-delete-branch', (_event, repo: unknown, branch: unknown, prHeadSha: unknown) =>
+  prWorktrees.deleteBranch(repo, branch, prHeadSha)
+);
+ipcMain.handle('pr-worktree-sync', (_event, repo: unknown, folder: unknown, pr: unknown, reason: unknown) =>
+  prWorktrees.sync(repo, folder, pr, reason)
+);
+ipcMain.handle('pr-worktree-pull', (_event, repo: unknown, folder: unknown, pr: unknown, target: unknown) =>
+  prWorktrees.pull(repo, folder, pr, target)
+);
+ipcMain.handle('pr-worktree-add-fork-remote', (_event, repo: unknown, folder: unknown, pr: unknown) =>
+  // GitHub is asked again here: the renderer's word that maintainers may edit is not enough.
+  prWorktrees.addForkRemote(repo, folder, pr, async (url) => (await prActions.read(discussionClient(), url, true)).maintainerCanModify === true)
+);
+ipcMain.handle('pr-worktree-setup', async (_event, repo: unknown) => ({
+  suggestion: await prWorktrees.setupSuggestion(repo),
+}));
+ipcMain.handle('pr-worktree-save-setup', (_event, repo: unknown, setup: unknown) => {
+  if (typeof repo !== 'string') throw new Error('Choose a repository first.');
+  localClones.configure(localCloneStore.setWorktreeSetup(repo, setup && typeof setup === 'object' ? setup : {}));
+  return localClones.status();
+});
+// The saved setup command runs in a new terminal of the worktree, visibly, for the window that asked. The command is
+// read from the saved settings here, never taken from the renderer, and main asks before running one it has not seen.
+const setupApprovals = createCommandApprovals({
+  load: () => {
+    try {
+      const saved: unknown = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'setup-commands.json'), 'utf8'));
+      return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === 'string') : [];
+    } catch {
+      return [];
+    }
+  },
+  save: (hashes) => fs.writeFileSync(path.join(app.getPath('userData'), 'setup-commands.json'), JSON.stringify(hashes)),
+  confirm: async (command) => {
+    const options = {
+      type: 'warning' as const,
+      buttons: ['Run setup', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: 'Run this setup command in new worktrees?',
+      detail: `Open in worktree will run this in the worktree’s terminal:\n\n${command}\n\nOnly run a command you set yourself in Settings › Repositories. Gnosis asks again if it changes.`,
+    };
+    const parent = BrowserWindow.getFocusedWindow();
+    const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+    return response === 0;
+  },
+});
+ipcMain.handle('pr-worktree-run-setup', async (event, repo: unknown, folder: unknown) => {
+  refuseWhileQuitting();
+  const setup = prWorktrees.setupCommand(repo, folder);
+  if (!setup) return undefined;
+  if (!(await setupApprovals(setup.command))) return undefined;
+  const terminal = terminals.sessions.open(event.sender.id, repo, setup.folder);
+  terminals.sessions.write(event.sender.id, terminal.id, `${setup.command}\r`);
+  return terminal;
+});
+ipcMain.handle('pr-worktree-open-editor', (_event, repo: unknown, folder: unknown) =>
+  openFolderInEditor(editorDeps, knownWorktree(repo, folder))
+);
+ipcMain.handle('pick-worktree-folder', async (): Promise<string | null> => {
+  const win = windowSet.focused() ?? appWindows().at(0);
+  const opts: Electron.OpenDialogOptions = { title: 'Choose where new worktrees go', buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] };
+  const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+  return result.canceled || !result.filePaths.length ? null : result.filePaths[0];
+});
+/**
+ * Clone it… (no linked clone): `git clone` of the PR's repository into a new folder in a parent the reader chooses,
+ * beside the other linked clones or in ~/code by default, with Git's progress shown. Then it is linked as any clone is.
+ */
+let cloning: AbortController | undefined;
+ipcMain.handle('pr-worktree-clone', async (event, repo: unknown): Promise<{ status: 'cloned'; path: string } | { status: 'cancelled' } | { status: 'failed'; message: string }> => {
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some((part) => /^\.+$/.test(part)))
+    return { status: 'failed', message: 'Choose a GitHub repository first.' };
+  if (cloning) return { status: 'failed', message: 'A clone is already running.' };
+  // Held from the folder question on, so a second request can't start beside it; released only by this call.
+  const mine = new AbortController();
+  cloning = mine;
+  const linked = localClones.status()[0]?.path;
+  const defaultParent = linked ? path.dirname(linked) : path.join(os.homedir(), 'code');
+  const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+  const opts: Electron.OpenDialogOptions = {
+    title: `Choose where to clone ${repo}`,
+    buttonLabel: 'Clone here',
+    defaultPath: defaultParent,
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  try {
+    const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    if (picked.canceled || !picked.filePaths.length || mine.signal.aborted) return { status: 'cancelled' };
+    const folder = path.join(picked.filePaths[0], repo.split('/')[1]);
+    await cloneRepository(repositoryUrl(repo), folder, (text) => {
+      if (!event.sender.isDestroyed()) event.sender.send('pr-worktree-clone-progress', { repo, text });
+    }, { signal: mine.signal });
+    localClones.configure(await localCloneStore.connect(repo, folder));
+    conflicts.typeCheckSettingsChanged();
+    await localWork.refresh('clones');
+    return { status: 'cloned', path: folder };
+  } catch (error) {
+    // Stop cloning is the reader's choice, not a failure.
+    if (mine.signal.aborted) return { status: 'cancelled' };
+    return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (cloning === mine) cloning = undefined;
+  }
+});
+ipcMain.handle('pr-worktree-clone-cancel', () => {
+  cloning?.abort();
 });
 
 const withKinds = <T extends import('../lib/pr-changes').PrChanges>(snapshot: T): T => ({

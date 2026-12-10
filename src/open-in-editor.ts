@@ -341,3 +341,42 @@ export function createOpenInEditor(deps: OpenInEditorDeps) {
     }
   };
 }
+
+/**
+ * Opens a worktree's folder in the editor (Open in worktree's notice). VS Code, Cursor and Zed open a folder from their
+ * `file` URL; a custom command gets the folder as `{path}`, at line 1. JetBrains Toolbox has no URL that opens a
+ * folder, so it is refused with the path to open by hand. The folder must be one main already checked.
+ */
+export async function openFolderInEditor(
+  deps: Pick<OpenInEditorDeps, 'preference' | 'realpath' | 'openExternal' | 'run' | 'resolveProgram' | 'approveCommand'>,
+  folder: string
+): Promise<OpenInEditorResult> {
+  const preference = deps.preference();
+  try {
+    const root = await deps.realpath(folder).catch(() => {
+      throw new EditorRefusal(`Cannot open ${folder}.`);
+    });
+    if (preference.kind === 'custom') {
+      const command = preference.command ?? '';
+      const { file, args } = customCommandArgs(command, { path: root, line: 1, column: 1 });
+      if (!(await deps.approveCommand(command)))
+        return { status: 'refused', message: 'The custom command was not confirmed, so nothing ran.' };
+      await deps.run(await deps.resolveProgram(file), args);
+    } else if (preference.kind === 'jetbrains') {
+      throw new EditorRefusal(`${editorName(preference)} can’t open a folder from Gnosis. Open ${root} from the IDE.`);
+    } else {
+      await deps.openExternal(`${preference.kind}://file${urlPath(root)}`).catch(() => {
+        throw new Error(
+          `Cannot open ${editorName(preference)}. Check that it is installed, or choose another editor in Settings › Integrations.`
+        );
+      });
+    }
+    return { status: 'opened', editor: editorName(preference) };
+  } catch (error) {
+    if (error instanceof EditorRefusal) return { status: 'refused', message: error.message };
+    return {
+      status: 'failed',
+      message: error instanceof Error && error.message ? error.message : `Cannot open ${editorName(preference)}.`,
+    };
+  }
+}

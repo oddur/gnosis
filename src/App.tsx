@@ -38,6 +38,8 @@ import { useWorkspaceListings } from '../lib/use-workspace-listings';
 import { workbenchStore } from '../lib/workbench-store';
 import { SnoozePickerHost } from '../components/SnoozePicker';
 import { OpenInEditorDialog } from '../components/OpenInEditorDialog';
+import { PrWorktreeFlow } from '../components/PrWorktreeFlow';
+import { WorktreeRemoveDialog } from '../components/WorktreeRemoveDialog';
 import { isOverviewTab, workspaceTabTitle } from '../lib/workspace-listings';
 import { dedupeRestoredOverviews, defaultHomeTab } from '../lib/home-tab';
 import { linkErrorNotice, linkSupport, prLinkBlock, prMetadataItem, queueItemFor, routeDeepLink, type LinkAction, type LinkNotice } from '../lib/deep-link-routing';
@@ -516,6 +518,16 @@ export function App() {
           >
             <DiffLayoutShortcuts />
             <OpenInEditorDialog />
+            {/* Open in worktree (docs/local-work.md): one flow and one removal dialog for every tab. The tab on screen
+                switches the PR's Changes to Local branch once the worktree is listed. */}
+            <PrWorktreeFlow
+              onOpened={(result, pr) =>
+                window.dispatchEvent(
+                  new CustomEvent('gnosis-pr-worktree-opened', { detail: { url: pr.url, repo: result.repo, path: result.path } })
+                )
+              }
+            />
+            <WorktreeRemoveDialog />
             <a
               href="#main-content"
               className="sr-only focus:not-sr-only focus:fixed focus:top-12 focus:left-3 focus:z-[100] focus:bg-background focus:p-3"

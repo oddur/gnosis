@@ -725,7 +725,8 @@ export function githubUrl(target: DeepLinkTarget): string | undefined {
   }
 }
 
-const linkTab = (tab: Exclude<WorkspaceTab, 'conflicts'>): PrTab => (tab === 'brief' ? 'notes' : tab);
+// Deep links name GitHub's view of a PR: a Worktree tab links to the PR's Conversation (there is no local scope in links).
+const linkTab = (tab: Exclude<WorkspaceTab, 'conflicts'>): PrTab => (tab === 'brief' ? 'notes' : tab === 'worktree' ? 'summary' : tab);
 /** The link to a workspace tab's recorded place: a PR on its tab, a saved review, or a queue section or view. */
 export function targetFromLocation(location: AppLocation): DeepLinkTarget | undefined {
   if (location.page === 'review') return { kind: 'review', reviewId: location.reviewId };
