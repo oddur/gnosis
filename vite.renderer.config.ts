@@ -46,6 +46,11 @@ export default defineConfig({
     exclude: ['lucide-react/dynamicIconImports.mjs'],
   },
   build: {
+    // The renderer runs only in Electron's own Chromium (Electron 41: Chromium 146), so nothing needs lowering for older
+    // browsers. Vite's default target includes es2020, and lowering `x ||= {}` there hits an esbuild minifier bug
+    // (evanw/esbuild#4508, fixed in 0.28.2): it dropped xterm.js's `let` in `requestMode`, so the first DECRQM query
+    // (nvim asks at startup) threw "i is not defined" and the terminal drew nothing (tests/renderer-build-target.test.ts).
+    target: 'chrome146',
     // The main process reads the tree-sitter wasm files from the package (src/main.ts): never inline them.
     assetsInlineLimit: (file) => (file.endsWith('.wasm') ? false : undefined),
     rollupOptions: {
