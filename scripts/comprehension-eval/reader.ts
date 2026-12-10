@@ -21,6 +21,9 @@ Rules:
 
 Return only JSON: {"answers":[{"id":"<question id>","answer":string,"passages":["P3"]}]}, one entry per question, in the order asked.`;
 
+/** Added to the reader's message when its previous reply could not be read as JSON. */
+export const READER_RETRY_NOTE = `\n\nYour previous reply was not valid JSON. Return only JSON in exactly this form: {"answers":[{"id":string,"answer":string,"passages":[string]}]}. Inside every string, escape double quotes as \\" and line breaks as \\n.`;
+
 export interface ReaderAnswer {
   id: string;
   answer: string;

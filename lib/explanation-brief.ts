@@ -65,7 +65,8 @@ Rules:
 - 300–600 words in total.
 - No code blocks and no excerpts. At most 6 code names in backticks, used only where the name is the clearest word. Never write a code name without backticks.
 - No headings, tables or lists inside a part. No term markers like [[id]].
-- When the change alters behaviour, say what the old behaviour was before you say what changed.
+- When the change alters behaviour, say what the old behaviour was before you say what changed. Describe old behaviour only as the sections state it. What the PR description says is the author's account: write "the description says…", never state it as a fact about the code.
+- Never claim the diff "only", "every" or "no other" anything about what it touches, unless a section states it.
 - Use only what the supplied explanation says. Do not add mechanisms, numbers, guarantees or impact it does not state. When it is uncertain, narrow the claim.
 ${PROSE_STYLE_RULES}
 
@@ -142,8 +143,8 @@ const LIST_LINE = /^\s*(?:[-*+•]|\d+[.)])\s+\S/m;
 const HEADING_LINE = /^\s{0,3}#{1,6}\s/m;
 
 /**
- * The code names a Brief uses, distinct: every backticked span, and bare names that only code has: camelCase starting
- * lower case (`retryCount`), snake_case, and calls (`parse()`).
+ * The code names a Brief uses, distinct: every backticked span, and bare names that only code has: snake_case and
+ * calls (`parse()`). Bare camelCase is not counted: product names such as iOS, macOS and eBay look the same.
  */
 export function briefCodeNames(brief: ExplanationBrief): string[] {
   const names = new Set<string>();
@@ -154,7 +155,7 @@ export function briefCodeNames(brief: ExplanationBrief): string[] {
       if (span.content.trim()) names.add(span.content.trim());
       rest = rest.slice(0, span.start) + ' ' + rest.slice(span.end);
     }
-    for (const match of rest.matchAll(/(?<![\w./-])(?:[a-z][a-z0-9]*[A-Z]\w*|[a-z][a-z0-9]*_[a-z0-9_]+|[A-Za-z_$][\w$.]*\(\))(?![\w-])/g))
+    for (const match of rest.matchAll(/(?<![\w./-])(?:[a-z][a-z0-9]*_[a-z0-9_]+|[A-Za-z_$][\w$.]*\(\))(?![\w-])/g))
       names.add(match[0]);
   }
   return [...names];

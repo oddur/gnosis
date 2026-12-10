@@ -36,7 +36,11 @@ export interface BriefInput {
 export interface BriefOptions {
   model: GenerateOptions['model'];
   effort?: GenerateOptions['effort'];
-  instructions?: string;
+  /**
+   * The user's and the repository's own conventions, below the Brief's rules. Never the explanation's style
+   * instructions: their "structured Markdown" and "essential code" fight the Brief's checks.
+   */
+  conventions?: string;
   signal?: AbortSignal;
   generate: (options: GenerateOptions) => Promise<string>;
   /** Both calls together must finish within this. */
@@ -98,8 +102,8 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   const sections = input.sections.length;
   const material = buildGroundingMaterial(input.sources);
-  const preferences = options.instructions?.trim()
-    ? `\nReviewer preferences take priority over default writing style:\n${options.instructions.trim()}`
+  const preferences = options.conventions?.trim()
+    ? `\nUser and repository conventions. Follow them where they do not conflict with the Brief's rules above:\n${options.conventions.trim()}`
     : '';
   const content = briefContent(input);
   const call = async (systemPrompt: string, extra = '') => {
@@ -113,7 +117,13 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
       content: content + extra,
     });
     options.signal?.throwIfAborted();
-    return normalizeBrief(parseModelJson(response));
+    let value: unknown;
+    try {
+      value = parseModelJson(response);
+    } catch {
+      throw new UnreadableBrief();
+    }
+    return normalizeBrief(value);
   };
   let draft: ExplanationBrief | undefined;
   try {
@@ -142,8 +152,11 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
   return last.length ? { unavailable: briefProblemReason(last) } : { brief: cleaned, rewritten: !!tightened };
 }
 
+class UnreadableBrief extends Error {}
+
 function unavailableReason(error: unknown, deadline: AbortSignal): string {
   if (deadline.aborted) return 'The Brief took too long to write.';
+  if (error instanceof UnreadableBrief) return 'The Brief could not be written: the reply was not a valid Brief.';
   const message = error instanceof Error ? error.message : '';
   return /rate limit|usage limit/i.test(message)
     ? 'The Brief was not written: the AI provider’s usage limit was reached.'

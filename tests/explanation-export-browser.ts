@@ -413,6 +413,7 @@ void app.whenReady().then(async () => {
     await open(briefUrl);
     await wait("!!document.querySelector('[data-explanation-brief]') && document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Brief'", 'the file opens on the Brief');
     assert.equal(await js("document.querySelector('.snapshot-keys').checkVisibility()"), false, 'the section stepper is for Full');
+    assert.equal(await js("document.activeElement===document.querySelector('.snapshot-brief')"), true, 'the Brief has focus, not the hidden document');
     assert.equal(await js("document.querySelector('.explanation-brief-headline').textContent"), 'Commands now wait for a free queue slot before they run');
     assert.deepEqual(await js("[...document.querySelectorAll('.explanation-brief-part > h2')].map(h=>h.textContent)"), ['What changed', 'Why', 'What it means', 'Key takeaways']);
     await wait("!!document.querySelector('.explanation-brief-map [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')", 'the architecture map draws');
@@ -425,8 +426,20 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-theme-toggle]').click()");
     await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
+    // The jump has landed: section 2 at the document's top, or the document at its end.
+    await wait(
+      "(()=>{const d=document.querySelector('.snapshot-document');const top=d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(top>0&&d.scrollTop>=d.scrollHeight-d.clientHeight-1)})()",
+      'the jump to section 2 lands'
+    );
+    const fullTop = await js<number>("document.querySelector('.snapshot-document').scrollTop");
+    assert.ok(fullTop > 0, 'section 2 is scrolled to');
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
+    // Full again with the toggle: where Full was, at section 2.
+    await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(document.querySelector('.snapshot-document').scrollTop-${fullTop})<=1`, 'Full keeps its place across the Brief');
+    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
+    await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
     // A link to a section opens on Full, whatever view the file was exported from.
     await open(`${briefUrl}#s=3`);
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='3'", 'a section link opens Full');

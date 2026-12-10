@@ -454,6 +454,11 @@ export function ExplanationReader({
   useImperativeHandle(ref, () => ({
     navigate,
     showCode: (index = inspected) => {
+      // The Full document is hidden behind the Brief: open Full at the section, whose code starts at its top.
+      if (shownView === 'brief') {
+        readFromBrief(index);
+        return;
+      }
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {

@@ -1145,12 +1145,22 @@ function ReviewPageContent({
   // Brief · Full (components/ExplanationBrief.tsx): remembered per repository; the export opens on the view on screen.
   const viewRepository = useMemo(() => explanationViewRepository(review.prUrl), [review.prUrl]);
   const rememberedView = explanationViewFor(prefs?.explanationViews, viewRepository);
-  const savedViews = prefs?.explanationViews;
+  const [viewSaveError, setViewSaveError] = useState('');
+  // Merged into the preferences read at save time, after this window's other writes, so another window's choice for
+  // another repository is kept.
   const handleViewChange = useCallback(
     (view: ExplanationView) => {
-      if (viewRepository) savePreferencePatch({ explanationViews: withExplanationView(savedViews, viewRepository, view) });
+      if (!viewRepository) return;
+      setPrefs((current) => (current ? { ...current, explanationViews: withExplanationView(current.explanationViews, viewRepository, view) } : current));
+      preferenceWrites.current = preferenceWrites.current
+        .then(async () => {
+          const current = await window.electronAPI.loadPreferences();
+          await window.electronAPI.savePreferences({ ...current, explanationViews: withExplanationView(current.explanationViews, viewRepository, view) });
+          setViewSaveError('');
+        })
+        .catch(() => setViewSaveError('Could not save your Brief or Full choice for this repository. It still applies in this view.'));
     },
-    [viewRepository, savedViews, savePreferencePatch]
+    [viewRepository]
   );
   const [shownView, setShownView] = useState<ExplanationView>('full');
   // Export as HTML (components/ExplanationExportDialog.tsx). The snapshot's builder and renderers load when it opens.
@@ -1347,6 +1357,12 @@ function ReviewPageContent({
         <div className="changes-notice" role="alert">
           {preferenceError} <button onClick={() => savePreferencePatch({})}>Retry saving diff settings</button>
         </div>
+      )}
+
+      {viewSaveError && (
+        <p className="changes-notice" role="alert">
+          {viewSaveError}
+        </p>
       )}
 
       {inlineExplanationNotice && (

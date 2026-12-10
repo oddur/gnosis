@@ -45,7 +45,7 @@ import {
 } from './comprehension-eval/judge';
 import { computeMetrics, formatReport, type GradedRun } from './comprehension-eval/metrics';
 import { explainCase } from './comprehension-eval/pipeline';
-import { parseReaderAnswers, READER_PROMPT, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
+import { parseReaderAnswers, READER_PROMPT, READER_RETRY_NOTE, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
 import { renderExplanation } from './comprehension-eval/render';
 import { caseRepoFiles, outsideDiffProblems } from './comprehension-eval/repo';
 import { materializeResearchCase } from './research-eval-lib';
@@ -103,19 +103,29 @@ async function readAndGrade(
   prefix = ''
 ): Promise<{ graded: GradedRun; dump: Record<string, unknown> }> {
   const dump: Record<string, unknown> = {};
-  const readerRaw = await inStage(`${prefix}reader`, () =>
-    generate({
-      systemPrompt: READER_PROMPT,
-      content: readerContent(rendered.marked, questions),
-      model: options.model,
-      effort: options.effort,
-      thinking: false,
-      isolated: true,
-      signal,
-    })
-  );
-  dump.readerRaw = readerRaw;
-  const answers: ReaderAnswer[] = parseReaderAnswers(readerRaw, questions);
+  // A reply that does not parse is asked for once more, with the exact form (the judge below retries the same way).
+  const readerRaws: string[] = [];
+  let answers: ReaderAnswer[] | undefined;
+  for (let attempt = 0; !answers; attempt++) {
+    const readerRaw = await inStage(`${prefix}reader`, () =>
+      generate({
+        systemPrompt: READER_PROMPT,
+        content: readerContent(rendered.marked, questions) + (attempt ? READER_RETRY_NOTE : ''),
+        model: options.model,
+        effort: options.effort,
+        thinking: false,
+        isolated: true,
+        signal,
+      })
+    );
+    readerRaws.push(readerRaw);
+    dump.readerRaw = readerRaws.length > 1 ? readerRaws : readerRaw;
+    try {
+      answers = parseReaderAnswers(readerRaw, questions);
+    } catch (error) {
+      if (attempt) throw error;
+    }
+  }
   const grades = new Map<string, JudgeGrade>();
   const judgeErrors: string[] = [];
   const judgeRaws: string[] = [];

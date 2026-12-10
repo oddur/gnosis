@@ -46,7 +46,9 @@ void test('the fixed checks fail closed on each rule, with a reason that names i
   const many = Array.from({ length: BRIEF_MAX_CODE_NAMES + 1 }, (_, i) => `\`name${i}\``).join(', ');
   const tooMany = checkBrief(fixtureBrief({ whatItMeans: `It touches ${many}.` }), 3);
   assert.ok(tooMany.some((p) => p.kind === 'code-names'));
-  assert.equal(briefCodeNames(fixtureBrief({ lede: 'It renames retryCount and max_retries, and calls parse().' })).filter((n) => /retryCount|max_retries|parse\(\)/.test(n)).length, 3);
+  // Bare snake_case and calls count; product names in camelCase (iOS, macOS, iPhone, eBay) do not.
+  const bare = briefCodeNames(fixtureBrief({ lede: 'It renames max_retries and calls parse() on iOS, macOS, iPhone and eBay.' }));
+  assert.deepEqual(bare.filter((n) => !['dispatch', 'queue.acquire'].includes(n)).sort(), ['max_retries', 'parse()']);
   // Missing parts and counts.
   assert.ok(kinds(fixtureBrief({ headline: '' })).includes('missing'));
   assert.ok(kinds(fixtureBrief({ takeaways: ['one', 'two'] })).includes('missing'));
@@ -143,7 +145,7 @@ function fakeGenerate(answers: (string | Error | ((options: GenerateOptions) => 
 
 void test('the pass reads the finished text, not the code, and keeps a Brief that passes at once', async () => {
   const fake = fakeGenerate([JSON.stringify(fixtureBrief())]);
-  const result = await writeExplanationBrief(input(), { model: 'claude-sonnet-4-5' as GenerateOptions['model'], generate: fake.generate });
+  const result = await writeExplanationBrief(input(), { model: 'claude-sonnet-4-5' as GenerateOptions['model'], conventions: 'Spell it "colour".', generate: fake.generate });
   assert.ok('brief' in result);
   assert.equal(result.rewritten, false);
   assert.equal(fake.calls.length, 1);
@@ -152,6 +154,14 @@ void test('the pass reads the finished text, not the code, and keeps a Brief tha
   assert.ok(!fake.calls[0].content.includes('queue.acquire()'), 'the code is not in the call');
   assert.match(fake.calls[0].systemPrompt, /THE BRIEF/);
   assert.match(fake.calls[0].systemPrompt, /SIMPLE ENGLISH/);
+  // The user's and repository's conventions come after the Brief's rules, and never outrank them.
+  const prompt = fake.calls[0].systemPrompt;
+  assert.ok(prompt.indexOf('Spell it "colour".') > prompt.indexOf('THE BRIEF'));
+  assert.match(prompt, /do not conflict with the Brief's rules/);
+  assert.doesNotMatch(prompt, /take priority/);
+  // The directive keeps old behaviour to the sections and credits the description.
+  assert.match(prompt, /old behaviour only as the sections state it/);
+  assert.match(prompt, /"only", "every" or "no other"/);
 });
 
 void test('a draft that fails gets one tighten rewrite with its problems; a second failure means no Brief', async () => {
@@ -186,6 +196,12 @@ void test('ungrounded sentences are removed after the rewrite; a failed call mea
     generate: fakeGenerate([new Error('network')]).generate,
   });
   assert.deepEqual(failed, { unavailable: 'The Brief could not be written: the AI call failed.' });
+  // A reply that is not JSON: unavailable, and said so.
+  const unreadable = await writeExplanationBrief(input(), {
+    model: 'claude-sonnet-4-5' as GenerateOptions['model'],
+    generate: fakeGenerate(['Sorry, I cannot write that.', 'Still no.']).generate,
+  });
+  assert.deepEqual(unreadable, { unavailable: 'The Brief could not be written: the reply was not a valid Brief.' });
   // The deadline: unavailable, never a hang.
   const slow = await writeExplanationBrief(input(), {
     model: 'claude-sonnet-4-5' as GenerateOptions['model'],
@@ -218,6 +234,12 @@ void test('the view is remembered per repository; only Brief is saved', () => {
   assert.equal(explanationViewFor(saved, 'new/repo'), 'full');
   assert.deepEqual(withExplanationView(saved, 'klang/engine', 'full'), { 'other/repo': 'brief' });
   assert.deepEqual(normalizeExplanationViews({ a: 'brief', b: 'full', c: 3 }), { a: 'brief' });
+  // Past the limit, the newest choices are kept, and a new one is never dropped.
+  const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`r/${i}`, 'brief' as const]));
+  const kept = withExplanationView(many, 'new/repo', 'brief');
+  assert.equal(Object.keys(kept).length, 1000);
+  assert.equal(explanationViewFor(kept, 'new/repo'), 'brief');
+  assert.equal(explanationViewFor(kept, 'r/0'), 'full');
   assert.deepEqual(normalizeExplanationViews('x'), {});
 });
 
@@ -226,6 +248,10 @@ void test('Activity shows the Brief row after the overview, with the reason when
   state = reduceExplanationProgress(state, { type: 'brief', status: 'running' });
   const ids = explanationSteps(state).map((step) => step.id);
   assert.equal(ids[ids.indexOf('overview') + 1], 'brief');
+  // While the Brief is written, the overview is done and Render waits.
+  state = reduceExplanationProgress(state, { type: 'phase', phase: 'Writing Brief' });
+  const statuses = Object.fromEntries(explanationSteps(state).map((step) => [step.id, step.status]));
+  assert.deepEqual([statuses.overview, statuses.brief, statuses.render], ['done', 'running', 'queued']);
   state = reduceExplanationProgress(state, { type: 'brief', status: 'unavailable', note: 'The Brief took too long to write.' });
   const [row] = explanationSteps(state).filter((step) => step.id === 'brief');
   assert.deepEqual([row.status, row.meta, row.note], ['warning', 'Brief unavailable', 'The Brief took too long to write.']);

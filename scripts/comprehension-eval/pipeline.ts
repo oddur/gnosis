@@ -295,7 +295,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
               ...findingSources(outcome ? [...outcome.sources.values()].flat() : undefined),
             },
           },
-          { model, effort, instructions, signal, generate }
+          { model, effort, signal, generate }
         )
       )
     : undefined;

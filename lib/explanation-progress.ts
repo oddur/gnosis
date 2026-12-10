@@ -6,7 +6,8 @@ import type { ActivityStep, ActivityStepStatus } from './activity';
  * reduces them into the stages a person sees as Task Rows. It is pure, so the main process,
  * the renderer fallback and the tests share it.
  */
-export type ExplanationStage = 'context' | 'plan' | 'topics' | 'generate' | 'check' | 'overview' | 'render';
+/** `brief` is not in the step orders: its row comes from the `brief` event, and it runs between overview and render. */
+export type ExplanationStage = 'context' | 'plan' | 'topics' | 'generate' | 'check' | 'overview' | 'brief' | 'render';
 export type TopicStatus = 'queued' | 'writing' | 'done' | 'failed';
 export type ExplanationEvent =
   | { type: 'phase'; phase: string; completed?: number; total?: number }
@@ -68,6 +69,7 @@ export function phaseStage(phase: string): ExplanationStage | undefined {
   if (phase === 'Generating review' || phase === 'Thinking') return 'generate';
   if (phase === 'Checking explanation text') return 'check';
   if (phase === 'Writing overview') return 'overview';
+  if (phase === 'Writing Brief') return 'brief';
   if (phase === 'Rendering') return 'render';
   return undefined;
 }
@@ -88,7 +90,8 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
       if (!stage) return state;
       const mode = stage === 'generate' ? 'single' : stage === 'plan' || stage === 'topics' ? 'planned' : state.mode;
       const order = mode === 'single' ? SINGLE : PLANNED;
-      const before = order.slice(0, Math.max(0, order.indexOf(stage)));
+      // The Brief runs after the overview: everything before Render is done.
+      const before = order.slice(0, Math.max(0, order.indexOf(stage === 'brief' ? 'render' : stage)));
       const done = [...new Set([...state.done, ...before])];
       const loading = /^(Loading files|Waiting for GitHub)/.test(event.phase);
       const files = loading && event.total !== undefined ? event.total : state.files;
@@ -254,6 +257,8 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
         return step('Check explanation text', state.grounding);
       case 'overview':
         return step('Write overview');
+      case 'brief':
+        return step('Write Brief');
       case 'render':
         return step('Render code');
     }

@@ -4538,7 +4538,7 @@ async function runBackgroundGeneration(
             findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
           },
         },
-        { model, effort, instructions, signal, generate: (options: GenerateOptions) => getProvider(provider).generate(options) }
+        { model, effort, conventions: request.instructions, signal, generate: (options: GenerateOptions) => getProvider(provider).generate(options) }
       );
       if ('brief' in written) {
         brief = written.brief;

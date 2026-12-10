@@ -285,14 +285,18 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   );
   const viewRef = useRef(view);
   viewRef.current = view;
-  const pendingSection = useRef<number | undefined>(undefined);
+  /** A section asked for while the Brief shows, with the caller's options: it goes there once Full shows. */
+  const pendingSection = useRef<{ index: number; options: { focus?: boolean; updateUrl?: boolean; instant?: boolean } } | undefined>(undefined);
+  /** Where Full was when the toggle showed the Brief: the toggle back to Full returns there. */
+  const fullPlace = useRef<{ top: number; pageTop: number; nav: ReaderNav } | undefined>(undefined);
   const go = useCallback(
     (
       requested: number,
       { focus = true, updateUrl = true, instant = false }: { focus?: boolean; updateUrl?: boolean; instant?: boolean } = {}
     ) => {
       if (viewRef.current === 'brief') {
-        pendingSection.current = requested;
+        pendingSection.current = { index: requested, options: { focus, updateUrl, instant } };
+        fullPlace.current = undefined;
         setView('full');
         return;
       }
@@ -438,7 +442,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     open();
     refreshLinks();
     // Keys scroll the document from the start, as they would scroll a page: it takes focus when nothing else has it.
-    if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
+    // A file that opens on the Brief gives the Brief that focus; the document is hidden behind it.
+    if (document.activeElement === document.body || !document.activeElement)
+      (viewRef.current === 'brief' ? document.querySelector<HTMLElement>('.snapshot-brief') : main.current)?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
     // A new fragment, typed or from Back and Forward between symbol jumps (pushState), comes as popstate.
     window.addEventListener('popstate', open);
@@ -529,11 +535,28 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   }, [reading, setNav]);
   // A section asked for from the Brief: once Full shows, go there.
   useEffect(() => {
-    const index = pendingSection.current;
-    if (view !== 'full' || index === undefined) return;
+    const pending = pendingSection.current;
+    if (view !== 'full' || pending === undefined) return;
     pendingSection.current = undefined;
-    go(index);
+    go(pending.index, pending.options);
   }, [view, go]);
+  // Back to Full with the toggle: the place it had, and the section the reader was at.
+  useLayoutEffect(() => {
+    const place = fullPlace.current;
+    if (view !== 'full' || !place) return;
+    fullPlace.current = undefined;
+    if (main.current) main.current.scrollTop = place.top;
+    if (document.scrollingElement) document.scrollingElement.scrollTop = place.pageTop;
+    setNav(place.nav);
+  }, [view, setNav]);
+  const changeView = useCallback(
+    (next: ExplanationView) => {
+      if (next === 'brief' && viewRef.current === 'full')
+        fullPlace.current = { top: main.current?.scrollTop ?? 0, pageTop: document.scrollingElement?.scrollTop ?? 0, nav: nav.current };
+      setView(next);
+    },
+    []
+  );
   const briefMap = useMemo(
     () => asDiagrams((snapshot.overview?.diagrams ?? []).filter((diagram) => diagram.kind === 'architecture')),
     [snapshot.overview]
@@ -598,7 +621,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <h1 className="snapshot-title">{meta.title}</h1>
             </div>
             <div className="snapshot-header-actions">
-              {snapshot.brief && <ExplanationViewToggle view={view} onChange={setView} />}
+              {snapshot.brief && <ExplanationViewToggle view={view} onChange={changeView} />}
               {hasNotes && (
                 // The tab's checkbox (src/pages/ReviewPage.tsx): every diff's symbol and line notes, shown or not.
                 <label className="inline-explanations-toggle snapshot-notes-toggle">

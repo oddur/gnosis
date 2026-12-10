@@ -24,7 +24,8 @@ export function normalizeExplanationViews(value: unknown): Record<string, 'brief
   return Object.fromEntries(
     Object.entries(value)
       .filter(([repo, view]) => view === 'brief' && !!repo && repo.length <= 4096)
-      .slice(0, MAX_REPOSITORIES)
+      // The newest choices are last (`withExplanationView` adds at the end): keep those.
+      .slice(-MAX_REPOSITORIES)
       .map(([repo]) => [repo, 'brief' as const])
   );
 }
@@ -37,5 +38,5 @@ export function explanationViewFor(views: unknown, repo: string | undefined): Ex
 /** The saved map with this repository's choice. */
 export function withExplanationView(views: unknown, repo: string, view: ExplanationView): Record<string, 'brief'> {
   const others = Object.entries(normalizeExplanationViews(views)).filter(([key]) => key !== repo);
-  return Object.fromEntries(view === 'brief' ? [...others, [repo, 'brief' as const]] : others);
+  return normalizeExplanationViews(Object.fromEntries(view === 'brief' ? [...others, [repo, 'brief' as const]] : others));
 }
