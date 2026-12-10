@@ -406,6 +406,13 @@ export function CommitDiffStream({
       onKeyDown={() => {
         pending.current = undefined;
       }}
+      // A tick (a file's Viewed box) is the reader's own action, however it came, a click or a script: the place a jump
+      // left stops being held, so the file folding does not put the stream back there. The ticked header keeps its own
+      // place (keepInPlace, PrFileInspection).
+      onChangeCapture={() => {
+        pending.current = undefined;
+        stopFollow();
+      }}
       onClickCapture={(event) => retainDiscussion(event.target as HTMLElement)}
       onFocusCapture={(event) => {
         retainDiscussion(event.target);

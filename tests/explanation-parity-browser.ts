@@ -333,10 +333,12 @@ void app.whenReady().then(async () => {
       const pinnedAt = await headerAt();
       await js(`${viewedBox}.click()`);
       await wait(`${viewedBox}.checked&&${fileBody}.hidden`, 500);
-      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: ticking Viewed keeps the header in place: ${pinnedAt} → ${await headerAt()}`);
+      const streamState = () =>
+        js<string>(`JSON.stringify({scrollTop:${stream}.scrollTop,scrollHeight:${stream}.scrollHeight,row:Math.round(document.querySelector(${JSON.stringify(changesRow)}).getBoundingClientRect().top-${stream}.getBoundingClientRect().top),rowHeight:document.querySelector(${JSON.stringify(changesRow)}).offsetHeight,settled:window.__gnosisSettled?[...window.__gnosisSettled.checks.keys()].map(k=>[k,window.__gnosisSettled.settled(k)]).filter(([,v])=>v!==true):null})`);
+      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: ticking Viewed keeps the header in place: ${pinnedAt} → ${await headerAt()} ${await streamState()}`);
       await js(`${viewedBox}.click()`);
       await wait(`!${viewedBox}.checked&&!${fileBody}.hidden`, 500);
-      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: unticking keeps it in place too: ${pinnedAt} → ${await headerAt()}`);
+      assert.ok(Math.abs((await headerAt()) - pinnedAt) <= 2, `Changes: unticking keeps it in place too: ${pinnedAt} → ${await headerAt()} ${await streamState()}`);
     }
     await js('document.activeElement?.blur()');
 
