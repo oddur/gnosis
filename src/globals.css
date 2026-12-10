@@ -2032,6 +2032,8 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .diff-explained-note code { color:var(--diff-header-muted); }
 /* Viewed by parts (#564): the count of parts seen keeps its width as it changes. */
 .review-file-viewed[data-parts] { font-variant-numeric:tabular-nums; white-space:nowrap; }
+/* "rest in Changes" opens the file there: it follows the label's text, past the label's own padding. */
+.changes-file-actions .review-file-viewed-rest { margin-inline-start:-6px; color:var(--file-fg); white-space:nowrap; }
 .changes-file-noise { display:inline-flex; align-items:center; gap:4px; }
 .changes-file-noise svg { flex:none; }
 /* Public API changed (#397): words after the counts, at the header's text ink so they read before the muted counts;

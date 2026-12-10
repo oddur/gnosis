@@ -124,7 +124,7 @@ export interface SlideViewProps {
     checkbox: (
       filePath: string,
       section: number
-    ) => { checked: boolean; mixed: boolean; label?: string; outside?: boolean; readOnly?: boolean };
+    ) => { checked: boolean; label?: string; outside?: boolean; readOnly?: boolean };
     /** The file is Viewed, or this section's part of it is seen. */
     partSeen: (filePath: string, section: number) => boolean;
     onChange: (filePath: string, section: number, next: boolean) => void;
@@ -1236,7 +1236,7 @@ function SlideViewContent({
         // With parts (#564), a block whose part is seen folds as a viewed file does.
         const part = viewedParts?.checkbox(filePath, sectionNumber);
         const partLabel = part?.label;
-        const expanded = fileExpansion[key] ?? !(viewed || !!part?.mixed);
+        const expanded = fileExpansion[key] ?? !(viewed || !!part?.checked);
         const changeViewed =
           onFileViewedChange && !part?.readOnly
             ? (next: boolean) => {
@@ -1329,7 +1329,7 @@ function SlideViewContent({
             commentCallbacks={commentCallbacks}
             suggestionChat={suggestionChat}
             stickyUnder={headerRef}
-            fileViewed={viewed || !!part?.mixed}
+            fileViewed={viewed || !!part?.checked}
             markFileLabel={partLabel === undefined ? undefined : 'Mark this part seen'}
             onMarkFileViewed={
               changeViewed
@@ -1370,7 +1370,23 @@ function SlideViewContent({
               viewed={viewed}
               viewedReadOnly={!!part?.readOnly}
               viewedParts={
-                partLabel === undefined ? undefined : { mixed: !!part?.mixed, label: partLabel, outside: part?.outside }
+                partLabel === undefined
+                  ? undefined
+                  : {
+                      seen: !!part?.checked,
+                      label: partLabel,
+                      outside: part?.outside,
+                      // "rest in Changes" opens the file there, where the code no section shows is finished.
+                      onOpenOutside:
+                        part?.outside && onOpenChangesFile
+                          ? () => {
+                              const { member, path } = review
+                                ? sourceForPath(review, filePath)
+                                : { member: undefined, path: filePath };
+                              onOpenChangesFile({ url: member?.url ?? prUrl, headSha: member?.headSha ?? review?.headSha, path });
+                            }
+                          : undefined,
+                    }
               }
               onViewedChange={
                 changeViewed

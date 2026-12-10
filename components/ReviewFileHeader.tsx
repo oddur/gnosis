@@ -26,10 +26,11 @@ interface Props {
   viewed?: boolean;
   onViewedChange?: (viewed: boolean) => void;
   /**
-   * Viewed by parts (#564): this section's part of the file is seen but the file is not Viewed yet (announced as
-   * `aria-checked="mixed"`), and the label that replaces "Viewed", such as "2 of 4 parts seen".
+   * Viewed by parts (#564): whether this section's part of the file is seen (the box is checked, though the file may
+   * not be Viewed yet), and the label that replaces "Viewed", such as "2 of 4 parts seen". With `outside`, some of the
+   * file is left out of the explanation: the label adds "rest in Changes", which opens the file there (`onOpenOutside`).
    */
-  viewedParts?: { mixed: boolean; label: string; outside?: boolean };
+  viewedParts?: { seen: boolean; label: string; outside?: boolean; onOpenOutside?: () => void };
   /** Viewed by parts (#564): this section owns no part of the file, so its Viewed mark shows read-only. */
   viewedReadOnly?: boolean;
   headerRef?: RefObject<HTMLElement | null>;
@@ -143,7 +144,7 @@ export function ReviewFileHeader({
             {onViewedChange && !viewedReadOnly && (
               <label
                 className="review-file-viewed"
-                data-parts={viewedParts ? (viewedParts.mixed ? 'mixed' : 'unseen') : undefined}
+                data-parts={viewedParts ? (viewedParts.seen ? 'seen' : 'unseen') : undefined}
                 title={
                   viewedParts
                     ? `Marks this section's part of the file as seen. The file is Viewed when every part is seen${
@@ -154,17 +155,36 @@ export function ReviewFileHeader({
               >
                 <input
                   type="checkbox"
-                  // A seen part reads as mixed: checked underneath, so a click unchecks it.
-                  ref={(input) => {
-                    if (input) input.indeterminate = !!viewedParts?.mixed;
-                  }}
-                  checked={viewed || !!viewedParts?.mixed}
-                  aria-checked={viewedParts?.mixed ? 'mixed' : undefined}
+                  // With parts, the box shows this section's own part: checked once it is seen.
+                  checked={viewed || !!viewedParts?.seen}
                   onChange={(event) => onViewedChange(event.target.checked)}
-                  aria-label={viewedParts ? `${viewedParts.label}: ${displayPath}` : `Viewed ${displayPath}`}
+                  aria-label={
+                    viewedParts
+                      ? `${viewedParts.label}${viewedParts.outside ? ', rest in Changes' : ''}: ${displayPath}`
+                      : `Viewed ${displayPath}`
+                  }
                 />
-                {viewedParts?.label ?? 'Viewed'}
+                {viewedParts ? (
+                  <span>
+                    {viewedParts.label}
+                    {viewedParts.outside && (viewedParts.onOpenOutside ? ',' : ', rest in Changes')}
+                  </span>
+                ) : (
+                  'Viewed'
+                )}
               </label>
+            )}
+            {onViewedChange && !viewedReadOnly && viewedParts?.outside && viewedParts.onOpenOutside && (
+              // Outside the label, so a click opens Changes and leaves the box as it is.
+              <button
+                type="button"
+                className="review-file-part-link review-file-viewed-rest"
+                data-open-outside=""
+                title={`Open ${displayPath} in Changes, to finish the code the explanation leaves out`}
+                onClick={viewedParts.onOpenOutside}
+              >
+                rest in Changes
+              </button>
             )}
             {gitFileUrlBase && (
               <Button

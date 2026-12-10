@@ -100,26 +100,25 @@ export function sectionPartSeen(file: FileParts | undefined, section: number, se
 }
 
 /**
- * What a section's checkbox shows. A Viewed file is checked in every section. Otherwise a section whose part is seen
- * is mixed (`aria-checked="mixed"`), and the label says how many parts are seen: "2 of 4 parts seen". A section that
- * owns no part of the file shows its Viewed mark read-only.
+ * What a section's checkbox shows: its own part. It is checked when the section's part is seen, even while the file is
+ * not Viewed yet (other parts unseen, or code left out to finish in Changes), and the label tells the file's progress:
+ * "2 of 4 parts seen", with `outside` when the rest is in Changes. A Viewed file is checked in every section. A section
+ * that owns no part of the file shows its Viewed mark read-only.
  */
 export function partCheckbox(
   file: FileParts | undefined,
   section: number,
   seen: ReadonlySet<string>,
   viewed: boolean
-): { checked: boolean; mixed: boolean; label?: string; outside?: boolean; readOnly?: boolean } {
-  if (!file || !usesParts(file)) return { checked: viewed, mixed: false };
+): { checked: boolean; label?: string; outside?: boolean; readOnly?: boolean } {
+  if (!file || !usesParts(file)) return { checked: viewed };
   const part = file.sections.find((p) => p.section === section);
-  if (!part?.units.length) return { checked: viewed, mixed: false, readOnly: true };
-  if (viewed) return { checked: true, mixed: false };
+  if (!part?.units.length) return { checked: viewed, readOnly: true };
+  if (viewed) return { checked: true };
   const progress = partsProgress(file, seen);
-  const label = `${progress.seen} of ${progress.total} ${progress.total === 1 ? 'part' : 'parts'} seen`;
   return {
-    checked: false,
-    mixed: partSeen(part, seen),
-    label: file.outside ? `${label}, rest in Changes` : label,
+    checked: partSeen(part, seen),
+    label: `${progress.seen} of ${progress.total} ${progress.total === 1 ? 'part' : 'parts'} seen`,
     outside: file.outside || undefined,
   };
 }
@@ -163,7 +162,7 @@ export function togglePart(
 
 /**
  * Files un-viewed elsewhere (in Changes, or on GitHub) lose their seen parts, so their boxes don't read "N of N" as
- * mixed. `unviewed` are the files whose Viewed mark went away without a section's checkbox.
+ * checked. `unviewed` are the files whose Viewed mark went away without a section's checkbox.
  */
 export function clearUnviewed(
   files: ReadonlyMap<string, FileParts> | undefined,
