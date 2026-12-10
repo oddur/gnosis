@@ -24,7 +24,7 @@ import { snapshotGaps, snapshotNotes, snapshotOutline, snapshotSectionSymbols, t
 import { reviewGapHunks } from './review-gap-hunks';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, reviewFileStatus, type DiffAppearance } from './review-diff';
 import { topToBottomSource } from './diagram-direction';
-import { dependencyMermaid, foldGroups, type DependencyDiagramData } from './dependency-graph-display';
+import { EXPORT_FOLDS, dependencyMermaid, foldGroups, type DependencyDiagramData } from './dependency-graph-display';
 import { looksLikePackedList, splitIntoProseChecks } from './review-checks';
 import { normalizeMechanism } from './mechanism';
 import { normalizeD2Diagram } from './diagram-spec';
@@ -429,9 +429,6 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
   return undefined;
 }
 
-/** Folds an export draws every combination of: past it, the export's folds stay closed. */
-export const EXPORT_FOLDS = 3;
-
 /**
  * A dependency graph view for an export (lib/dependency-graph-display.ts): its nodes and edges, without files and
  * lines when the export has no code, and its picture with each combination of folds open, so a fold opens there too.
@@ -447,7 +444,15 @@ async function snapshotDependency(data: DependencyDiagramData, code: SnapshotCod
       const open = folds.filter((_, i) => mask & (1 << i)).map((fold) => fold.id);
       const { source } = dependencyMermaid(view, new Set(open));
       const [light, dark] = await Promise.all([renderers.mermaid(source, false, kind), renderers.mermaid(source, true, kind)]);
-      variants.push({ open, svg: { light, dark } });
+      // Turned top to bottom too, as the closed picture is: a narrow column keeps its direction when a fold opens.
+      const turned = topToBottomSource(source);
+      const topToBottom = turned
+        ? await Promise.all([renderers.mermaid(turned, false, kind), renderers.mermaid(turned, true, kind)]).then(
+            ([l, d]) => ({ light: l, dark: d }),
+            () => undefined
+          )
+        : undefined;
+      variants.push({ open, svg: { light, dark, ...(topToBottom ? { topToBottom } : {}) } });
     }
   } catch {
     // A fold that does not draw stays closed in the export.

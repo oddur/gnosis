@@ -349,7 +349,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
           : `<span class='dg-role'>${escapeLabel(line)}</span>`
     );
     // A fold's label is a count, not a name: it is never struck (an inline block takes no decoration from its node).
-    if (graph && /^f\d+$/.test(node.id)) parts.forEach((part, index) => (parts[index] = `<span class='dg-fold-label'>${part}</span>`));
+    if (graph && /^f[0-9a-z]+$/.test(node.id)) parts.forEach((part, index) => (parts[index] = `<span class='dg-fold-label'>${part}</span>`));
     if (graph) parts.push(graphStatus(node.id, node.role));
     else if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
     else if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
@@ -371,8 +371,8 @@ const isDependencyGraph = (source: string) => /^\s*%% dependency-graph\s*$/m.tes
  * "Old place" where it was (its `g` id). An unchanged node gets the same row, hidden, so every node keeps the same height.
  */
 function graphStatus(id: string, role: DiagramRole | undefined): string {
-  if (/^g\d+$/.test(id)) return `<span class='dg-status dg-status-old'>Old place</span>`;
-  if (/^m\d+$/.test(id)) return `<span class='dg-status dg-status-changed'>Moved</span>`;
+  if (/^g[0-9a-z]+$/.test(id)) return `<span class='dg-status dg-status-old'>Old place</span>`;
+  if (/^m[0-9a-z]+$/.test(id)) return `<span class='dg-status dg-status-changed'>Moved</span>`;
   if (role === 'added') return `<span class='dg-status dg-status-added'>Added</span>`;
   if (role === 'removed') return `<span class='dg-status dg-status-removed'>Removed</span>`;
   if (role === 'changed') return `<span class='dg-status dg-status-changed'>Changed</span>`;

@@ -10,6 +10,9 @@ import {
   displayGraph,
   foldGroups,
   legendMarks,
+  exportFoldable,
+  EXPORT_FOLDS,
+  mermaidIds,
   listText,
   summaryPartWords,
   summaryText,
@@ -61,12 +64,8 @@ function listShape(data: DependencyDiagramData, groups: ListGroup[]) {
 function pictureShape(data: DependencyDiagramData, open: ReadonlySet<string>) {
   const display = displayGraph(data, open);
   const { source } = dependencyMermaid(data, open);
-  // Mermaid ids follow the display graph's order, by kind (lib/dependency-graph-display.ts dependencyMermaid).
-  const ids = new Map<string, string>();
-  let n = 0,
-    g = 0,
-    f = 0;
-  for (const item of display.nodes) ids.set(item.fold ? `f${f++}` : item.ghostOf ? `g${g++}` : item.status === 'moved' ? `m${n++}` : `n${n++}`, item.id);
+  // Mermaid id → display id (lib/dependency-graph-display.ts mermaidIds).
+  const ids = new Map([...mermaidIds(display.nodes)].map(([id, mermaid]) => [mermaid, id]));
   const nodes = outlineFlowchart(source).nodes.map((item) => ids.get(item.id) as string);
   const edges: string[] = [];
   for (const line of source.split('\n')) {
@@ -121,7 +120,7 @@ void test('a moved node: its old place is drawn, the edges it had there removed 
     [`c.ts#main→${ghost.id}:removed:moved`, 'c.ts#main→b.ts#save:added:moved']
   );
   const { source } = dependencyMermaid(data);
-  assert.match(source, /m\d\["save\(\)<br\/>moved from a\.ts"\]:::changed/, 'the "moved from" note stays');
+  assert.match(source, /m0[0-9a-z]+\["save\(\)<br\/>moved from a\.ts"\]:::changed/, 'the "moved from" note stays');
   assert.match(source, /-\.->\|before the move\|/);
   assert.match(source, /==>\|after the move\|/);
   // A move is counted as a move, not as an added and a removed call.
@@ -167,9 +166,13 @@ void test('the fixture folds deps/legacy/ into "12 files removed", and opens it 
   const data = modulesOf();
   const { source, folds } = dependencyMermaid(data);
   assert.equal(folds.length, 1);
-  assert.match(source, /f0\["12 files removed<br\/>deps\/legacy\/"\]:::removed/);
+  assert.match(source, /f0[0-9a-z]+\["12 files removed<br\/>deps\/legacy\/"\]:::removed/);
   assert.equal(outlineFlowchart(source).nodes.length, 6);
   const opened = dependencyMermaid(data, new Set([folds[0].fold.id]));
+  // Every node keeps its Mermaid id whichever folds are open.
+  const closedIds = mermaidIds(displayGraph(data).nodes);
+  const openIds = mermaidIds(displayGraph(data, new Set([folds[0].fold.id])).nodes);
+  for (const [id, mermaid] of closedIds) if (openIds.has(id)) assert.equal(openIds.get(id), mermaid, id);
   assert.equal(opened.folds.length, 0);
   assert.equal(outlineFlowchart(opened.source).nodes.length, 5 + LEGACY_FILES.length);
   // In place: the list shows the members where the fold was.
@@ -224,15 +227,15 @@ void test('the legend names the marks drawn, in a fixed order, and the card fold
 void test('the picture names each change in words and reserves the row on unchanged nodes', () => {
   const { source } = dependencyMermaid(callsOf());
   const prepared = prepareMermaid(source, 'architecture', DIAGRAM_TOKENS.light, false);
-  assert.match(prepared, /n0\[".*<span class='dg-status dg-status-added'>Added<\/span>"\]:::added/);
-  assert.match(prepared, /m1\[".*<span class='dg-status dg-status-changed'>Moved<\/span>"\]:::changed/);
-  assert.match(prepared, /g0\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::removed/);
+  assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-added'>Added<\/span>"\]:::added/);
+  assert.match(prepared, /m0[0-9a-z]+\[".*<span class='dg-status dg-status-changed'>Moved<\/span>"\]:::changed/);
+  assert.match(prepared, /g0[0-9a-z]+\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::removed/);
   // Unchanged nodes carry the same row, hidden: every node is as tall.
-  assert.match(prepared, /n2\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
+  assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
   const removed = prepareMermaid(dependencyMermaid(modulesOf()).source, 'architecture', DIAGRAM_TOKENS.dark, true);
-  assert.match(removed, /f0\[".*<span class='dg-status dg-status-removed'>Removed<\/span>"\]:::removed/);
+  assert.match(removed, /f0[0-9a-z]+\[".*<span class='dg-status dg-status-removed'>Removed<\/span>"\]:::removed/);
   // A fold's label is a count, not a name: it sits in an inline block, so the removed strike-through skips it.
-  assert.match(removed, /f0\["<span class='dg-fold-label'>12 files removed<\/span><br\/><span class='dg-fold-label'>/);
+  assert.match(removed, /f0[0-9a-z]+\["<span class='dg-fold-label'>12 files removed<\/span><br\/><span class='dg-fold-label'>/);
   // Other diagrams keep their own marks.
   assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
   // A removed node in any flowchart says so in words too, not only struck and dashed.
@@ -272,4 +275,18 @@ void test('an export carries each view with its folds drawn open, and reads it b
   assert.ok(dependency);
   dependency.nodes[0].status = 'exploded';
   assert.equal(validateExplanationSnapshot(raw).ok, false);
+});
+
+void test('an exported view opens its folds only with a drawing for every combination, and caps how many it checks', () => {
+  const folder = (name: string) => Array.from({ length: FOLD_MIN }, (_, i) => node(`${name}/f${i}.ts`, 'removed'));
+  const view = (count: number): DependencyDiagramData => ({ view: 'modules', nodes: Array.from({ length: count }, (_, i) => folder(`d${String(i).padStart(2, '0')}`)).flat(), edges: [] });
+  const two = view(2);
+  const [a, b] = foldGroups(two).map((fold) => fold.id);
+  assert.equal(exportFoldable(two, [{ open: [a] }, { open: [b] }, { open: [b, a] }]), true, 'every combination, in any order');
+  assert.equal(exportFoldable(two, [{ open: [a] }, { open: [a, b] }]), false, 'one missing');
+  assert.equal(exportFoldable(view(0)), true, 'nothing to fold');
+  // A crafted file with many folds is refused at once, never walked combination by combination.
+  assert.equal(foldGroups(view(40)).length, 40);
+  assert.equal(exportFoldable(view(EXPORT_FOLDS + 1), []), false);
+  assert.equal(exportFoldable(view(40), []), false);
 });

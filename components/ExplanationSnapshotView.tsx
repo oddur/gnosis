@@ -36,7 +36,7 @@ import { markHere } from '../lib/diff-here';
 import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
-import { dependencyMermaid, foldGroups, type DependencyDiagramData } from '../lib/dependency-graph-display';
+import { dependencyMermaid, exportFoldable, type DependencyDiagramData } from '../lib/dependency-graph-display';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
@@ -257,12 +257,7 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
 
 /** A dependency graph view as the card reads it: its folds open only when the export drew every combination. */
 function exportedDependency({ variants, ...view }: SnapshotDependency): DependencyDiagramData {
-  const folds = foldGroups(view);
-  const drawn = new Set((variants ?? []).map((variant) => [...variant.open].sort().join('\u0000')));
-  let every = true;
-  for (let mask = 1; mask < 1 << folds.length; mask++)
-    if (!drawn.has(folds.filter((_, i) => mask & (1 << i)).map((fold) => fold.id).sort().join('\u0000'))) every = false;
-  return every ? view : { ...view, foldable: false };
+  return exportFoldable(view, variants) ? view : { ...view, foldable: false };
 }
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);

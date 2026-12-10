@@ -35,6 +35,9 @@ import type { DiagramPlan } from '../lib/types';
  * nodes. While a diagram is drawn, a placeholder holds its height; a dropped one leaves no slot.
  */
 
+/** How long a fold's counterpart may take to be drawn before its focus is dropped. */
+const FOLD_FOCUS_MS = 5000;
+
 /** The smallest scale a diagram is shown at inline; labels stay at least 85% of their 14px. */
 const READABLE_SCALE = 0.85;
 
@@ -328,10 +331,19 @@ export function DiagramCard({
     };
     if (attempt()) return;
     const observer = new MutationObserver(() => {
-      if (attempt()) observer.disconnect();
+      if (attempt()) stop();
     });
+    // A target that never comes (the drawing failed) gives up soon, rather than taking focus much later.
+    const timer = setTimeout(() => {
+      observer.disconnect();
+      focused?.();
+    }, FOLD_FOCUS_MS);
+    const stop = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-fold-focus'] });
-    return () => observer.disconnect();
+    return stop;
   }, [pendingFocus, focused]);
   // A linked node opens its code: here when the section shows it, else in Changes. A closed fold opens in place.
   const activate = useMemo(() => {
@@ -509,6 +521,12 @@ type Activation = {
   folds?: Map<string, FoldGroup>;
   toggle?: (fold: string) => void;
 };
+
+/** A node as Mermaid drew it: the button wiring removed, so a drawing still shown never keeps a stale action. */
+function unwire(element: SVGElement) {
+  element.classList.remove('dg-linked', 'dg-fold');
+  for (const name of ['tabindex', 'role', 'aria-expanded', 'aria-label', 'data-fold-focus']) element.removeAttribute(name);
+}
 
 /** A node id from Mermaid's markup (lib/mermaid-diagram.ts mermaidNodeId). */
 const nodeIdOf = (element: Element, kind: MermaidKind) => mermaidNodeId(element.getAttribute('data-id') ?? element.id, kind);
@@ -709,6 +727,7 @@ function MermaidArt({
         cleanups.push(() => {
           element.removeEventListener('click', open);
           element.removeEventListener('keydown', key);
+          unwire(element);
         });
         continue;
       }
@@ -729,6 +748,7 @@ function MermaidArt({
       cleanups.push(() => {
         element.removeEventListener('click', click);
         element.removeEventListener('keydown', key);
+        unwire(element);
       });
     }
     // Remember the drawing's height, so the next mount reserves it and nothing below moves (lib/diagram-heights).

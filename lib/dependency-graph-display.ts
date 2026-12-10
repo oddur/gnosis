@@ -55,6 +55,21 @@ export interface DisplayGraph {
 
 /** At least this many sibling nodes added or removed together fold into one. */
 export const FOLD_MIN = 10;
+/** Folds an export draws every combination of: past it, the export's folds stay closed. */
+export const EXPORT_FOLDS = 3;
+
+/**
+ * Whether an exported view's folds can open: at most `EXPORT_FOLDS` of them, and a drawing for every combination of
+ * open folds. A file is untrusted, so the check stops at the cap and at the first combination missing.
+ */
+export function exportFoldable(view: DependencyDiagramData, variants: readonly { open: readonly string[] }[] = []): boolean {
+  const folds = foldGroups(view);
+  if (folds.length > EXPORT_FOLDS) return false;
+  const drawn = new Set(variants.map((variant) => [...variant.open].sort().join('\u0000')));
+  for (let mask = 1; mask < 1 << folds.length; mask++)
+    if (!drawn.has(folds.filter((_, i) => mask & (1 << i)).map((fold) => fold.id).sort().join('\u0000'))) return false;
+  return true;
+}
 
 const GHOST = '\u0000was';
 const basename = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -199,9 +214,34 @@ export function edgeWords(edge: DisplayEdge): string {
   return edge.cycle ? (word ? `${word}, cycle` : 'cycle') : word;
 }
 
+/** FNV-1a, base 36: a short, stable token for an id. */
+function hashId(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+  return hash.toString(36);
+}
+
 /**
- * The display graph as a Mermaid flowchart (lib/diagram-theme.ts styles the roles): `n` nodes, `m` moved nodes, `g`
- * their old places and `f` folds; added edges thick, removed ones dotted, each labelled in words. Each node that still exists
+ * Each node's Mermaid id, from its own id, so it stays the same whichever folds are open: `n` a node, `m` a moved
+ * node, `g` its old place, `f` a fold, then a hash of the id (lib/diagram-theme.ts reads the letter). Two ids with the
+ * same hash take a suffix, in id order.
+ */
+export function mermaidIds(nodes: readonly DisplayNode[]): Map<string, string> {
+  const ids = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const node of [...nodes].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+    // The digit after the letter keeps an id clear of Mermaid's keywords (`graph`, `flowchart`).
+    const base = `${node.fold ? 'f' : node.ghostOf ? 'g' : node.status === 'moved' ? 'm' : 'n'}0${hashId(node.id)}`;
+    let id = base;
+    for (let i = 1; taken.has(id); i++) id = `${base}x${i}`;
+    taken.add(id);
+    ids.set(node.id, id);
+  }
+  return ids;
+}
+
+/**
+ * The display graph as a Mermaid flowchart (lib/diagram-theme.ts styles the roles), with ids from `mermaidIds`; added edges thick, removed ones dotted, each labelled in words. Each node that still exists
  * links to its file and line; each closed fold is in `folds`, by its Mermaid id.
  */
 export function dependencyMermaid(
@@ -209,11 +249,7 @@ export function dependencyMermaid(
   open: ReadonlySet<string> = new Set()
 ): { source: string; links: DiagramLink[]; folds: { node: string; fold: FoldGroup }[] } {
   const display = displayGraph(data, open);
-  const ids = new Map<string, string>();
-  let n = 0,
-    g = 0,
-    f = 0;
-  for (const node of display.nodes) ids.set(node.id, node.fold ? `f${f++}` : node.ghostOf ? `g${g++}` : node.status === 'moved' ? `m${n++}` : `n${n++}`);
+  const ids = mermaidIds(display.nodes);
   const lines = ['flowchart LR', `  ${DEPENDENCY_GRAPH_MARK}`];
   const links: DiagramLink[] = [];
   const folds: { node: string; fold: FoldGroup }[] = [];

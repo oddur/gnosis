@@ -66,6 +66,16 @@ export function useDependencyView(diagram: ExplanationDiagram): DependencyView |
     setFocus(`${closing ? 'show' : 'hide'}:${fold}`);
   }, []);
   const focused = useCallback(() => setFocus(undefined), []);
+  // A pending focus belongs to the view it was asked in: another diagram (Modules | Calls) or the list switch drops it.
+  const [focusKey, setFocusKey] = useState(diagram.id);
+  if (focusKey !== diagram.id) {
+    setFocusKey(diagram.id);
+    setFocus(undefined);
+  }
+  const switchList = useCallback((on: boolean) => {
+    setAsList(on);
+    setFocus(undefined);
+  }, []);
   const drawn = useMemo(() => {
     if (!data) return undefined;
     const { source, links, folds } = dependencyMermaid(data, open);
@@ -78,7 +88,7 @@ export function useDependencyView(diagram: ExplanationDiagram): DependencyView |
     };
   }, [data, diagram, open]);
   if (!data || !drawn) return undefined;
-  return { data, ...drawn, open, toggle, asList, setAsList, foldable: data.foldable !== false, focus, focused };
+  return { data, ...drawn, open, toggle, asList, setAsList: switchList, foldable: data.foldable !== false, focus, focused };
 }
 
 /** Above the picture: the Show as list switch and the legend. */
