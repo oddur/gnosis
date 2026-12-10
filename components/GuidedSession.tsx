@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AlarmClock, ChevronDown, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
 import { Button } from './ui/button';
 import { toast } from './ui/toast';
@@ -46,7 +46,7 @@ export interface GuidedSessionProps {
   /** What the depth rules read beyond the step: its paths, its author's association. */
   depthContext: (step: SessionStep) => DepthContext;
   /** The PR's changed files by kind of work, "44 impl · 7 tests · 2 build" (lib/file-categories.ts); undefined unread. */
-  changeMix?: (step: SessionStep) => string | undefined;
+  changeMix?: (step: SessionStep) => readonly string[] | undefined;
   login: string;
   now: number;
   statusOf: (member: { url: string }) => QueueSignals | undefined;
@@ -247,7 +247,7 @@ function KeptCard({ kept, outcome, note, onOpen }: { kept: KeptStep; outcome: St
       <div className="guided-step-identity">
         <p className="guided-step-ref">
           <span className="guided-step-id">
-            <span>{kept.repo}</span>
+            <span className="guided-step-repo" title={kept.repo}>{kept.repo}</span>
             <span className="guided-step-number">#{kept.number}</span>
           </span>
         </p>
@@ -443,14 +443,22 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         <p className="guided-step-ref">
           {renderIdentity(step)}
           <span className="guided-step-by">
-            {own ? 'your PR' : step.member.author} · <span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span>
+            <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
+            <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
           </span>
-          {mix && (
-            <span className="guided-step-mix" data-session-mix title="Changed files by kind of work">
-              {mix}
-            </span>
-          )}
         </p>
+        {/* Its own line under the ref, wrapping between kinds of work, never inside one: a long mix stays in the card. */}
+        {mix?.length ? (
+          <p className="guided-step-mix" data-session-mix title={`Changed files by kind of work: ${mix.join(' · ')}`}>
+            {/* The dot keeps to the kind before it (a no-break space), so a wrapped line ends with it; copied text reads as one line. */}
+            {mix.map((part, i) => (
+              <Fragment key={part}>
+                <span>{part}</span>
+                {i < mix.length - 1 && '\u00a0· '}
+              </Fragment>
+            ))}
+          </p>
+        ) : null}
         <h2 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h2>
         {summary && (
           <p className="guided-step-about" data-generated={summary.generated || undefined}>
