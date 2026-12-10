@@ -5787,6 +5787,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .terminal-drawer-message { display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px var(--pr-frame-inset);font-size:var(--type-control);color:var(--muted-foreground); }
 .terminal-drawer-message strong { color:var(--foreground); }
 .terminal-drawer-note { margin:0;padding:4px 8px 4px var(--pr-frame-inset);font-size:var(--type-caption);color:var(--destructive);background:var(--background);border-bottom:1px solid var(--border);flex-shrink:0; }
+.terminal-font-preview { padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--terminal-background);color:var(--terminal-foreground);font-weight:400;white-space:pre;overflow:hidden;text-overflow:ellipsis; }
 .open-terminal-app-choices { display:flex;flex-wrap:wrap;gap:8px; }
 .local-on-disk button { display:inline-flex;align-items:center;gap:4px; }
 .local-base-trigger { gap:6px;min-width:0;max-width:280px; }

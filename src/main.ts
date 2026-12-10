@@ -7,6 +7,7 @@ import { correlateInteractions, instrumentIpc, instrumentSends, mainLoopReport, 
 import { mark, markRenderer, note, noteRenderer, onMark, startupSummary, startupTracing, exitAfterTrace } from './startup-trace';
 import { createStartup, gateHandlers, afterStartup } from './startup';
 import { attachWorkspaceShortcuts } from './window-workspace-navigation';
+import { attachTerminalZoom } from './terminal-zoom';
 import { attachWindowChrome, registerWindowChromeIpc, windowChromeOptions } from './window-chrome';
 import {
   explanationExclusion,
@@ -562,6 +563,7 @@ function createWindow() {
 
   protectExplainerFrames(mainWindow);
   attachWorkspaceShortcuts(mainWindow);
+  attachTerminalZoom(mainWindow);
   attachWindowChrome(mainWindow);
   attachWindowHistoryNavigation(mainWindow, direction => mainWindow.webContents.send('history-navigate', direction));
   const ownerId = mainWindow.webContents.id;

@@ -723,6 +723,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('terminal-exit', listener);
     };
   },
+  /** Whether a worktree terminal has focus: main then gives it ⌘+ / ⌘− / ⌘0 instead of the page zoom. */
+  setTerminalFocus: (focused: boolean): void => ipcRenderer.send('terminal-focus', focused),
+  onTerminalZoom: (callback: (zoom: import('../lib/terminal-font').TerminalZoom) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, zoom: import('../lib/terminal-font').TerminalZoom) => callback(zoom);
+    ipcRenderer.on('terminal-zoom', listener);
+    return () => {
+      ipcRenderer.removeListener('terminal-zoom', listener);
+    };
+  },
   getTerminalApps: (): Promise<{ apps: import('../lib/terminal-apps').TerminalApp[]; preferred?: import('../lib/terminal-apps').TerminalAppKind }> =>
     ipcRenderer.invoke('terminal-apps'),
   /** Open terminal: the saved app, or `choose` (a kind from `getTerminalApps`), which is then saved. */

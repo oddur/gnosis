@@ -183,6 +183,45 @@ contextBridge.exposeInMainWorld('terminalFixture',{
   const folders = [...new Set([folder, fs.realpathSync.native(folder)])].map((value) =>
     windows ? value.toLowerCase() : value
   );
+  /**
+   * The open terminal's font as its renderer has it, beside a canvas measurement of `family` at its size: the cell
+   * width must come from that font (WebGL rounds it up to whole device pixels), not from a fallback measured before
+   * the font loaded.
+   */
+  const installFontState = () =>
+    js(`window.terminalFontState=(family)=>{const el=document.querySelector('[data-terminal-id][data-attached]');const m=el?.gnosisTerminalFont?.();if(!m)return null;
+      const c=document.createElement('canvas').getContext('2d');const width=(font)=>{c.font=font;return c.measureText('W').width};
+      return {...m,renderer:el.dataset.terminalRenderer,expected:width(m.fontSize+"px '"+family+"'"),fallback:width(m.fontSize+'px monospace'),
+        loaded:document.fonts.check(m.fontSize+"px '"+family+"'"),symbols:document.fonts.check(m.fontSize+"px 'Symbols Nerd Font Mono'",String.fromCodePoint(0xf07c))}};null`);
+  const fontIs = (family: string, size: number) =>
+    `(()=>{const s=window.terminalFontState(${JSON.stringify(family)});return !!s&&s.fontSize===${size}&&s.fontFamily.startsWith(${JSON.stringify(`'${family}', 'Symbols Nerd Font Mono'`)})&&s.loaded&&s.cellWidth>=s.expected-0.01&&s.cellWidth<s.expected+1/s.devicePixelRatio+0.01})()`;
+  const fontDump = (family: string) => `JSON.stringify(window.terminalFontState(${JSON.stringify(family)}))`;
+  const waitFont = async (family: string, size: number, label: string) => {
+    try {
+      await waitFor(win.webContents, fontIs(family, size), { label, timeoutMs: 30_000 });
+    } catch (error) {
+      throw new Error(`${String(error)}\nterminal font: ${await js<string>(fontDump(family))}`);
+    }
+  };
+  const settingsClick = (label: string) =>
+    js(
+      `(()=>{const b=[...document.querySelectorAll('.settings-dialog button,.settings-dialog [role=tab]')].filter(b=>b.checkVisibility()).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+    );
+  /** Types a value into a settings field and leaves it, as the reader does. */
+  const setField = (id: string, value: string) =>
+    js(
+      `(()=>{const input=document.getElementById(${JSON.stringify(id)});input.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));input.blur()})()`
+    );
+  const openTerminalSettings = async () => {
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:',',metaKey:true,ctrlKey:true,bubbles:true}))");
+    await wait("[...document.querySelectorAll('.settings-dialog [role=tab]')].some(t=>t.textContent==='Integrations')");
+    await settingsClick('Integrations');
+    await wait("!!document.querySelector('[data-terminal-font-settings]')");
+  };
+  const closeSettings = async () => {
+    await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+    await wait("!document.querySelector('.settings-dialog')");
+  };
   const shots = path.resolve('.impeccable/review/terminal');
   const capture = async (name: string) => {
     if (!screenshotsEnabled()) return settleStill(win);
@@ -222,6 +261,14 @@ contextBridge.exposeInMainWorld('terminalFixture',{
       'Terminal 1',
     ]);
     await wait("document.activeElement?.classList.contains('xterm-helper-textarea')", 'the shell to take focus');
+
+    // The terminal opened in the code font, loaded before xterm measured it: its cells are JetBrains Mono's width, and
+    // the bundled symbols font is loaded for icons. The values go to the log, beside the fallback's width.
+    await installFontState();
+    await waitFont('JetBrains Mono', 13, 'the terminal measured in JetBrains Mono');
+    assert.equal(await js("window.terminalFontState('JetBrains Mono').symbols"), true, 'Symbols Nerd Font Mono loaded');
+    assert.equal(await js("window.terminalFontState('JetBrains Mono').lineHeight"), 1.2);
+    console.log(`Terminal font on open: ${await js<string>(fontDump('JetBrains Mono'))}`);
 
     // echo prints, and the shell runs in the worktree.
     await run(windows ? 'Write-Output ("gnosis-" + 6*7)' : 'echo gnosis-$((6*7))');
@@ -295,6 +342,48 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     );
     await wait("!!document.querySelector('[data-terminal-id][data-attached]')");
     assert.equal(terminals.sessions.running(), 2);
+
+    // Settings › Integrations › Terminal: a size, a line height and a family apply to the open terminal at once, and
+    // are saved.
+    await waitFont('JetBrains Mono', 13, 'the second terminal in JetBrains Mono');
+    const cell = await js<number>("window.terminalFontState('JetBrains Mono').cellWidth");
+    await openTerminalSettings();
+    await setField('terminal-font-size', '16');
+    await waitFont('JetBrains Mono', 16, 'the open terminal at 16 px');
+    assert.ok((await js<number>("window.terminalFontState('JetBrains Mono').cellWidth")) > cell, 'wider cells');
+    await setField('terminal-line-height', '1.5');
+    await wait("window.terminalFontState('JetBrains Mono')?.lineHeight===1.5", 'line height 1.5');
+    // Iosevka ships with the app and is narrower (half an em), so its cells differ from JetBrains Mono's.
+    await setField('terminal-font-family', 'Iosevka');
+    await waitFont('Iosevka', 16, 'the open terminal in Iosevka');
+    await wait(
+      "window.electronAPI.loadPreferences().then(p=>p.terminalFont?.family==='Iosevka'&&p.terminalFont.size===16&&p.terminalFont.lineHeight===1.5)",
+      'the terminal font saved'
+    );
+    await capture('font-settings');
+    await closeSettings();
+
+    // ⌘+ / ⌘0 (Control elsewhere) in the terminal change its size and save it.
+    const mac = await js<boolean>(
+      "(window.electronAPI?.platform||(/Macintosh/.test(navigator.userAgent)?'darwin':''))==='darwin'"
+    );
+    const zoomKey = (name: string, code: string) => `key:'${name}',code:'${code}',metaKey:${mac},ctrlKey:${!mac}`;
+    await js("document.querySelector('.terminal-drawer .xterm-helper-textarea').focus()");
+    await key(zoomKey('=', 'Equal'));
+    await waitFont('Iosevka', 17, 'zoomed in to 17 px');
+    await wait('window.electronAPI.loadPreferences().then(p=>p.terminalFont?.size===17)', 'the zoomed size saved');
+    await key(zoomKey('0', 'Digit0'));
+    await waitFont('Iosevka', 13, 'zoom reset to 13 px');
+
+    // Back to "Same as code font": the terminal then follows a code font change too.
+    await openTerminalSettings();
+    await setField('terminal-font-family', '');
+    await waitFont('JetBrains Mono', 13, 'back to the code font');
+    await closeSettings();
+    await js(
+      "document.documentElement.style.setProperty('--font-mono',\"'Hack', 'JetBrains Mono', ui-monospace, monospace\")"
+    );
+    await waitFont('Hack', 13, 'the terminal in the new code font');
     console.log('Terminal browser checks passed.');
   } catch (error) {
     console.error(error);

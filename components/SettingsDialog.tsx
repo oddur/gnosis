@@ -39,6 +39,8 @@ import type { PredictedUsage } from '../lib/github-budget';
 import { EditorSettings } from './EditorSettings';
 import { TerminalSettings } from './TerminalSettings';
 import { terminalAppPreference, terminalRefreshesChanges, type TerminalAppKind } from '../lib/terminal-apps';
+import { terminalFontSettings, type TerminalFontSettings } from '../lib/terminal-font';
+import { setTerminalFont } from '../lib/terminal-font-store';
 import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
 import { useState, useEffect, useRef } from 'react';
 import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
@@ -228,6 +230,7 @@ export function SettingsDialog({
   const [editor, setEditor] = useState<EditorPreference>(DEFAULT_EDITOR);
   const [terminalApp, setTerminalApp] = useState<TerminalAppKind>();
   const [terminalRefresh, setTerminalRefresh] = useState(true);
+  const [terminalFont, setTerminalFontField] = useState<TerminalFontSettings>(() => terminalFontSettings(undefined));
   const [predictNavigation, setPredictNavigation] = useState(true);
   const [preloadAmount, setPreloadAmount] = useState<PreloadAmount>('normal');
   const [prepareQueue, setPrepareQueue] = useState(true);
@@ -313,6 +316,7 @@ export function SettingsDialog({
         setEditor(editorPreference(prefs));
         setTerminalApp(terminalAppPreference(prefs));
         setTerminalRefresh(terminalRefreshesChanges(prefs));
+        setTerminalFontField(terminalFontSettings(prefs));
         const preloads = preloadSettings(prefs);
         setPredictNavigation(preloads.predictNavigation);
         setPreloadAmount(preloads.amount);
@@ -421,6 +425,7 @@ export function SettingsDialog({
     if (saved) {
       applyTheme(saved.theme);
       applyCodeFont(saved.codeFont);
+      setTerminalFont(terminalFontSettings(saved));
       onThemeChange?.(saved.codeTheme);
     }
     onOpenChange(false);
@@ -1039,6 +1044,12 @@ export function SettingsDialog({
                 onRefresh={(next) => {
                   setTerminalRefresh(next);
                   saveField({ terminalRefresh: next });
+                }}
+                font={terminalFont}
+                onFont={(next) => {
+                  setTerminalFontField(next);
+                  setTerminalFont(next);
+                  saveField({ terminalFont: next });
                 }}
               />
               <section className="flex flex-col items-start gap-3" aria-labelledby="preloading-title">

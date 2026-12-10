@@ -8,6 +8,24 @@
       "evidence": "(event.code === 'Backquote' || event.key === '`')"
     },
     {
+      "keys": "⌘ +",
+      "label": "Make the terminal font bigger, in a worktree terminal",
+      "source": "lib/terminal-font.ts",
+      "evidence": "if (event.key === '=' || event.key === '+') return 'in';"
+    },
+    {
+      "keys": "⌘ -",
+      "label": "Make the terminal font smaller, in a worktree terminal",
+      "source": "lib/terminal-font.ts",
+      "evidence": "if (event.key === '-' || event.key === '_') return 'out';"
+    },
+    {
+      "keys": "⌘ 0",
+      "label": "Reset the terminal font size, in a worktree terminal",
+      "source": "lib/terminal-font.ts",
+      "evidence": "if (event.key === '0') return 'reset';"
+    },
+    {
       "keys": "⌘",
       "label": "Hold to underline every symbol link on screen",
       "source": "lib/symbol-reveal.ts",

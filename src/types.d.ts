@@ -382,6 +382,9 @@ declare global {
       onTerminalActivity: (callback: (activity: { folder: string }) => void) => () => void;
       onTerminalOutput: (callback: (output: import('../lib/terminal-sessions').TerminalOutput) => void) => () => void;
       onTerminalExit: (callback: (exit: { id: string; exitCode: number | null }) => void) => () => void;
+      /** Whether a worktree terminal has focus, so main gives it the zoom keys (src/terminal-zoom.ts). */
+      setTerminalFocus?: (focused: boolean) => void;
+      onTerminalZoom?: (callback: (zoom: import('../lib/terminal-font').TerminalZoom) => void) => () => void;
       getTerminalApps: () => Promise<{ apps: import('../lib/terminal-apps').TerminalApp[]; preferred?: import('../lib/terminal-apps').TerminalAppKind }>;
       openTerminalApp: (
         repo: string,

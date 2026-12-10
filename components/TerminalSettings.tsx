@@ -1,21 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SettingRow, Toggle } from './SettingsControls';
 import type { TerminalApp, TerminalAppKind } from '../lib/terminal-apps';
+import {
+  COMMON_MONOSPACE_FONTS,
+  NERD_FONT_SAMPLE,
+  TERMINAL_FONT_SIZE,
+  TERMINAL_LINE_HEIGHT,
+  cleanFamily,
+  clampTerminalFontSize,
+  clampTerminalLineHeight,
+  splitFamilies,
+  terminalFont,
+  type TerminalFontSettings,
+} from '../lib/terminal-font';
+import { isMac } from '../lib/platform';
+import '../src/terminal-fonts.css';
 
 /**
  * Settings › Integrations › Terminal (docs/terminal.md): the app **Open in <terminal>** starts, from the apps found on
- * this computer, and whether a worktree's Changes refresh while its terminal runs.
+ * this computer, whether a worktree's Changes refresh while its terminal runs, and the worktree terminal's font.
  */
 export function TerminalSettings({
   app,
   refresh,
+  font,
   onApp,
   onRefresh,
+  onFont,
 }: {
   app: TerminalAppKind | undefined;
   refresh: boolean;
+  font: TerminalFontSettings;
   onApp: (app: TerminalAppKind) => void;
   onRefresh: (refresh: boolean) => void;
+  onFont: (font: TerminalFontSettings) => void;
 }) {
   const [apps, setApps] = useState<TerminalApp[]>();
   useEffect(() => {
@@ -80,6 +98,173 @@ export function TerminalSettings({
           />
         </SettingRow>
       </div>
+      <TerminalFontFields font={font} onFont={onFont} />
     </section>
+  );
+}
+
+/** Whether a family draws `i` as wide as `W`; a family not installed falls back to serif, which does not. */
+function monospaced(context: CanvasRenderingContext2D, family: string) {
+  context.font = `20px '${family}', serif`;
+  return Math.abs(context.measureText('iiiiiiii').width - context.measureText('WWWWWWWW').width) < 0.5;
+}
+
+/**
+ * The installed monospace families, once the field is first used: `queryLocalFonts` asks only after a click or key,
+ * and a refusal or an older runtime keeps the list of common ones.
+ */
+function useInstalledFonts(): [string[], () => void] {
+  const [fonts, setFonts] = useState<string[]>([...COMMON_MONOSPACE_FONTS]);
+  const asked = useRef(false);
+  const ask = () => {
+    if (asked.current) return;
+    asked.current = true;
+    const query = (window as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
+    const context = document.createElement('canvas').getContext('2d');
+    if (!query || !context) return;
+    void query
+      .call(window)
+      .then((list) => {
+        const families = [...new Set(list.map((entry) => entry.family))].filter((family) => monospaced(context, family));
+        if (families.length) setFonts(families.sort((a, b) => a.localeCompare(b)));
+      })
+      .catch(() => {});
+  };
+  return [fonts, ask];
+}
+
+/** A number field that applies each value in range as it is typed, and shows the applied value again when left. */
+function NumberField({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  clampValue,
+  onValue,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  clampValue: (value: unknown) => number;
+  onValue: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <label htmlFor={id} className="text-sm font-medium text-foreground">
+        {label}
+      </label>
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          const next = Number(event.target.value);
+          if (event.target.value !== '' && next >= min && next <= max && clampValue(next) !== value)
+            onValue(clampValue(next));
+        }}
+        onBlur={() => setText(String(value))}
+        className="w-20 shrink-0 bg-background border border-border rounded-md px-2 py-1 text-sm text-foreground"
+      />
+    </div>
+  );
+}
+
+/** Settings › Integrations › Terminal › Font: a family (any installed font, or the code font), its size and line height. */
+function TerminalFontFields({
+  font,
+  onFont,
+}: {
+  font: TerminalFontSettings;
+  onFont: (font: TerminalFontSettings) => void;
+}) {
+  const [installed, askInstalled] = useInstalledFonts();
+  const [family, setFamily] = useState(font.family);
+  useEffect(() => setFamily(font.family), [font.family]);
+  const commit = () => {
+    const clean = cleanFamily(family);
+    setFamily(clean);
+    if (clean !== font.family) onFont({ ...font, family: clean });
+  };
+  const codeFonts = getComputedStyle(document.documentElement).getPropertyValue('--font-mono');
+  const shown = terminalFont({ ...font, family: cleanFamily(family) }, codeFonts);
+  const codeFont = splitFamilies(codeFonts)[0] ?? 'the code font';
+  const zoomKey = isMac() ? '⌘' : 'Ctrl+';
+  return (
+    <div className="flex w-full flex-col gap-3" data-terminal-font-settings="">
+      <div className="settings-field w-full">
+        <label htmlFor="terminal-font-family">Terminal font</label>
+        <input
+          id="terminal-font-family"
+          type="text"
+          list="terminal-font-suggestions"
+          spellCheck={false}
+          autoComplete="off"
+          maxLength={100}
+          value={family}
+          placeholder={`Same as code font (${codeFont})`}
+          aria-describedby="terminal-font-family-description"
+          onPointerDown={askInstalled}
+          onKeyDown={(event) => {
+            askInstalled();
+            if (event.key === 'Enter') commit();
+          }}
+          onChange={(event) => setFamily(event.target.value)}
+          onBlur={commit}
+          className="bg-transparent border-0 border-b border-border px-0 py-1 text-sm font-normal text-foreground placeholder:text-muted-foreground transition-colors"
+        />
+        <datalist id="terminal-font-suggestions">
+          {installed.map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+        <p id="terminal-font-family-description" className="settings-description font-normal">
+          Any font installed on this computer, such as a Nerd Font. Leave it empty to use the code font. Icons the font
+          lacks come from the bundled Symbols Nerd Font.
+        </p>
+        <div
+          className="terminal-font-preview"
+          data-terminal-font-preview=""
+          aria-label="Terminal font preview"
+          style={{ fontFamily: shown.family, fontSize: shown.size, lineHeight: shown.lineHeight }}
+        >
+          <span aria-hidden="true">{NERD_FONT_SAMPLE}</span> ~/src/gnosis on main 0O 1lI {'=> !='}
+        </div>
+      </div>
+      <NumberField
+        id="terminal-font-size"
+        label="Font size"
+        value={font.size}
+        min={TERMINAL_FONT_SIZE.min}
+        max={TERMINAL_FONT_SIZE.max}
+        step={1}
+        clampValue={clampTerminalFontSize}
+        onValue={(size) => onFont({ ...font, size })}
+      />
+      <NumberField
+        id="terminal-line-height"
+        label="Line height"
+        value={font.lineHeight}
+        min={TERMINAL_LINE_HEIGHT.min}
+        max={TERMINAL_LINE_HEIGHT.max}
+        step={TERMINAL_LINE_HEIGHT.step}
+        clampValue={clampTerminalLineHeight}
+        onValue={(lineHeight) => onFont({ ...font, lineHeight })}
+      />
+      <p className="settings-description">
+        In a terminal, {zoomKey}+ and {zoomKey}− change the size for every terminal and {zoomKey}0 resets it. Changes
+        apply to open terminals at once.
+      </p>
+    </div>
   );
 }

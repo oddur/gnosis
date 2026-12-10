@@ -1,0 +1,13 @@
+/* The worktree terminal's icon fallback (lib/terminal-font.ts): Symbols Nerd Font Mono 3.5.1, MIT, with icon sets under
+   their own licences (public/licenses/symbols-nerd-font-LICENSE.md). Only the terminal and its settings preview import
+   this, and the unicode-range keeps it to icon code points, so the font file loads only when an icon is drawn. An
+   installed copy is used first. */
+@font-face {
+  font-family: 'Symbols Nerd Font Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: block;
+  src: local('Symbols Nerd Font Mono'), local('SymbolsNerdFontMono-Regular'),
+    url(./assets/fonts/symbols-nerd-font-mono.ttf) format('truetype');
+  unicode-range: U+23FB-23FE, U+2665, U+26A1, U+2B58, U+E000-F8FF, U+F0000-FFFFD;
+}

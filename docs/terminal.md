@@ -14,6 +14,12 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
   the tray) leave them running; opening again replays the last 512 KB of output. Nothing is kept across restarts.
   Quitting asks first when shells run, then stops them. When Local work stops listing a worktree (removed, or
   prunable), Gnosis closes its terminals and says so in a notification. A repository whose listing failed counts for nothing.
+- **Font** (Settings › Integrations › Terminal, `lib/terminal-font.ts`): **Same as code font** by default, or any
+  installed family typed into the field (suggestions come from `queryLocalFonts()` after the first click, else a list
+  of common monospace fonts); size 9–24 (13), line height 1–2 (1.2). The family list is the chosen family, then the
+  bundled **Symbols Nerd Font Mono**, then the code font's list, so Nerd Font icons draw with no Nerd Font installed,
+  as in Ghostty. ⌘+ / ⌘− / ⌘0 (Control on Windows and Linux) in a focused terminal change the size of every terminal
+  and save it. Changes apply to open terminals at once.
 - **Live Changes refresh** (Settings › Integrations › "Refresh Changes while the terminal runs", on by default): once a
   worktree's terminals have been quiet for 1.5 s, at most every 5 s, Gnosis runs the cheap state check (`git status`,
   HEAD and file stats). Only a real change re-reads Changes, through the same path as **Refresh**, which keeps the
@@ -46,10 +52,29 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
 | Drawer and screen | `components/TerminalDrawer.tsx`, `components/terminal/` (xterm.js 6 behind `TerminalView`) |
 | Live refresh | `lib/terminal-refresh.ts`, `components/LocalWorkspace.tsx` |
 | Open in terminal | `lib/terminal-apps.ts`, `components/OpenTerminalApp.tsx`, `components/TerminalSettings.tsx` |
+| Font, its settings and zoom | `lib/terminal-font.ts`, `lib/terminal-font-store.ts`, `src/terminal-zoom.ts`, `src/terminal-fonts.css`, `components/TerminalSettings.tsx` |
 
 The screen is behind `TerminalView` (`components/terminal/terminal-view.ts`) so another renderer, such as libghostty-vt,
 can replace xterm.js without touching the PTY protocol. xterm.js uses its WebGL renderer and falls back to its DOM
 renderer (xterm.js 6 has no canvas renderer). Colours come from the `--terminal-*` tokens in `src/tokens.css`.
+
+### Font
+
+- **Loaded before measuring.** The bundled code fonts load lazily, when a family is first used. xterm measures its
+  cell from a `W` when it opens and rasterizes glyphs into its WebGL atlas, and does not measure again when a font
+  finishes loading. So the screen opens only after `document.fonts.load` has the family in regular and bold and the
+  symbols font (at most 3 s). Any later `loadingdone`, font setting or code font change sets the options again,
+  forces a measure, clears the texture atlas and refreshes; the grid is then fitted and its size sent to the shell.
+- **Whole-pixel cells.** xterm's WebGL renderer floors the cell width to device pixels, so JetBrains Mono at 13 px
+  (7.8 px) got 7 px cells on a 1x display and 7.5 px at 2x: letters crowded. The view adds the dropped device pixel
+  as letter spacing (`cellSpacing`), and none under the DOM renderer, which keeps fractional widths.
+- **Symbols font.** Symbols Nerd Font Mono 3.5.1 (`src/assets/fonts/symbols-nerd-font-mono.ttf`, 2.6 MB, MIT; icon
+  sets under their own licences in `public/licenses/symbols-nerd-font-LICENSE.md`). `src/terminal-fonts.css`
+  declares it with a `unicode-range` of icon code points, imported only by the terminal and its settings preview, so
+  the file loads only when an icon is drawn there. The export reader does not include it.
+- **Zoom keys.** The default app menu's page zoom has the same keys and takes them before the page. The drawer tells
+  main when a terminal has focus (`setTerminalFocus`), and `src/terminal-zoom.ts` takes the keys in
+  `before-input-event` only then, and sends `terminal-zoom`. Elsewhere they zoom the page as before.
 
 ## Packaging
 
@@ -76,6 +101,8 @@ node-pty is Gnosis's first native runtime module (`lib/node-pty-packaging.ts`, `
 
 - Unit: `tests/terminal-env.test.ts`, `terminal-ring`, `terminal-sessions` (folder check, limits, owner, batching,
   replay, tracking, removal, quit question), `terminal-refresh` (fake clock), `terminal-apps` (launch arguments,
-  paste splitting, packaging copy).
+  paste splitting, packaging copy), `terminal-font` (family list, clamping, loads, cell spacing, zoom keys).
 - Browser: `node scripts/test-workbench.mjs --terminal` (`tests/terminal-browser.ts`) runs real shells on a synthetic
-  repository through the app's terminal service.
+  repository through the app's terminal service. It also checks that the terminal opens measured in JetBrains Mono
+  (its cell width against a canvas measurement of the font) with the symbols font loaded, and that a size, line
+  height, family, zoom key and code font change reach an open terminal.
