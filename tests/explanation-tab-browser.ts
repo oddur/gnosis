@@ -993,7 +993,6 @@ void app.whenReady().then(async () => {
     // a Brief, Full by default and remembered per repository. Each idea's "Read section N" opens Full at that section.
     const openSavedExplanation = async (query: string) => {
       await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&keep-progress&${query}`);
-      await waitForWorkbenchQueue(win.webContents);
       await waitPage("[...document.querySelectorAll('.workbench-sidebar button')].some(b=>b.textContent.startsWith('Saved reviews'))");
       await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
       await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
