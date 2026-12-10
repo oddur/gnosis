@@ -40,7 +40,7 @@ import { EditorSettings } from './EditorSettings';
 import { TerminalSettings } from './TerminalSettings';
 import { terminalAppPreference, terminalRefreshesChanges, type TerminalAppKind } from '../lib/terminal-apps';
 import { terminalFontSettings, type TerminalFontSettings } from '../lib/terminal-font';
-import { setTerminalFont } from '../lib/terminal-font-store';
+import { currentTerminalFont, setTerminalFont } from '../lib/terminal-font-store';
 import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
 import { useState, useEffect, useRef } from 'react';
 import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
@@ -231,12 +231,10 @@ export function SettingsDialog({
   const [terminalApp, setTerminalApp] = useState<TerminalAppKind>();
   const [terminalRefresh, setTerminalRefresh] = useState(true);
   const [terminalFont, setTerminalFontField] = useState<TerminalFontSettings>(() => terminalFontSettings(undefined));
-  // A zoom, here or in another window, saves the terminal font size: the fields follow it, so a later edit keeps it.
+  // A zoom, here or in another window, changes the terminal font size: the fields follow the window's live font (lib/
+  // terminal-font-store.ts, which keeps a zoom not yet saved), so a later edit keeps it.
   useEffect(() => {
-    const changed = (event: Event) => {
-      const prefs = (event as CustomEvent<Preferences | undefined>).detail;
-      if (prefs) setTerminalFontField(terminalFontSettings(prefs));
-    };
+    const changed = () => setTerminalFontField(currentTerminalFont());
     window.addEventListener('gnosis-preferences-changed', changed);
     return () => window.removeEventListener('gnosis-preferences-changed', changed);
   }, []);
@@ -325,7 +323,7 @@ export function SettingsDialog({
         setEditor(editorPreference(prefs));
         setTerminalApp(terminalAppPreference(prefs));
         setTerminalRefresh(terminalRefreshesChanges(prefs));
-        setTerminalFontField(terminalFontSettings(prefs));
+        setTerminalFontField(currentTerminalFont());
         const preloads = preloadSettings(prefs);
         setPredictNavigation(preloads.predictNavigation);
         setPreloadAmount(preloads.amount);
@@ -1055,7 +1053,9 @@ export function SettingsDialog({
                   saveField({ terminalRefresh: next });
                 }}
                 font={terminalFont}
-                onFont={(next) => {
+                onFont={(patch) => {
+                  // Only the field changed, over the live font: a zoom still being saved keeps its size.
+                  const next = { ...currentTerminalFont(), ...patch };
                   setTerminalFontField(next);
                   setTerminalFont(next);
                   saveField({ terminalFont: next });

@@ -33,7 +33,8 @@ export function TerminalSettings({
   font: TerminalFontSettings;
   onApp: (app: TerminalAppKind) => void;
   onRefresh: (refresh: boolean) => void;
-  onFont: (font: TerminalFontSettings) => void;
+  /** The fields changed, applied over the live font. */
+  onFont: (patch: Partial<TerminalFontSettings>) => void;
 }) {
   const [apps, setApps] = useState<TerminalApp[]>();
   useEffect(() => {
@@ -199,7 +200,8 @@ function TerminalFontFields({
   onFont,
 }: {
   font: TerminalFontSettings;
-  onFont: (font: TerminalFontSettings) => void;
+  /** The fields changed, applied over the live font. */
+  onFont: (patch: Partial<TerminalFontSettings>) => void;
 }) {
   const [installed, askInstalled] = useInstalledFonts();
   const [family, setFamily] = useState(font.family);
@@ -207,7 +209,7 @@ function TerminalFontFields({
   const commit = () => {
     const clean = cleanFamily(family);
     setFamily(clean);
-    if (clean !== font.family) onFont({ ...font, family: clean });
+    if (clean !== font.family) onFont({ family: clean });
   };
   const codeFonts = getComputedStyle(document.documentElement).getPropertyValue('--font-mono');
   const shown = terminalFont({ ...font, family: cleanFamily(family) }, codeFonts);
@@ -262,7 +264,7 @@ function TerminalFontFields({
         max={TERMINAL_FONT_SIZE.max}
         step={1}
         clampValue={clampTerminalFontSize}
-        onValue={(size) => onFont({ ...font, size })}
+        onValue={(size) => onFont({ size })}
       />
       <NumberField
         id="terminal-line-height"
@@ -272,7 +274,7 @@ function TerminalFontFields({
         max={TERMINAL_LINE_HEIGHT.max}
         step={TERMINAL_LINE_HEIGHT.step}
         clampValue={clampTerminalLineHeight}
-        onValue={(lineHeight) => onFont({ ...font, lineHeight })}
+        onValue={(lineHeight) => onFont({ lineHeight })}
       />
       <p className="settings-description">
         In a terminal, {zoomKey}+ and {zoomKey}− change the size for every terminal and {zoomKey}0 resets it. Changes
