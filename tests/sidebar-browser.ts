@@ -249,7 +249,7 @@ void app.whenReady().then(async () => {
     await wait(`${selectedTab}?.hasAttribute('data-pr-worktree-tab')`);
     assert.equal(await js("!!document.querySelector('[data-pr-scope]')"), false, 'no PR scope switch');
     await js(`(()=>{const b=[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(b=>b.getBoundingClientRect().width&&b.querySelector('.pr-tab-label')?.dataset.label==='Changes');if(!b)throw Error('Missing tab Changes');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
-    await wait(`${selectedTab}?.textContent.includes('Changes') && !document.querySelector('.pr-changes-tab:not([hidden]) [data-local-scope]')`);
+    await wait(`${selectedTab}?.textContent.includes('Changes') && ![...document.querySelectorAll('[data-local-scope]')].some(b=>b.checkVisibility())`);
     await js("(()=>{const b=document.querySelector('[data-pr-worktree-tab]');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()");
     const pressedScope = "document.querySelector('.pr-local-scope [data-local-scope][aria-pressed=true]')?.dataset.localScope";
     await wait(`${pressedScope}==='branch'`);
