@@ -94,7 +94,10 @@ export function mountMovedFiles(preferences: Preferences, snapshot: PrChanges) {
             replace: () => {},
           }}
           onAsk={() => {}}
-          onViewedNext={() => setNext(true)}
+          onViewedNext={() => {
+            setNext(true);
+            return undefined;
+          }}
           sourceLine={sourceLine}
           onOpenCurrentFile={mode === 'Commits' ? () => {} : undefined}
           onOpenSource={() => {}}

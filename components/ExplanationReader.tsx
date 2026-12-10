@@ -23,6 +23,7 @@ import { registerSettled } from '../lib/test-settled';
 import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
 import { isResizing, RESIZE_SETTLE_MS } from '../lib/resize-activity';
 import { registerDiffHeights } from '../lib/diff-heights';
+import { findBlockElement } from '../lib/explanation-viewed-next';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms } from '../lib/explanation-terms';
@@ -46,6 +47,11 @@ import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
 export interface ExplanationReaderHandle {
   navigate: (section: number) => void;
+  /**
+   * Goes to a file block in a section (Viewed & next): its top at the top of the view, as a section jump lands, and
+   * held there the same way while the code around it renders. Focus moves to the block's Viewed & next button.
+   */
+  navigateToBlock: (section: number, block: { filePath: string; run: number }) => void;
   showCode: (section?: number) => void;
 }
 interface Props {
@@ -413,7 +419,7 @@ export function ExplanationReader({
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }, [shownView, reading.node]);
-  function navigate(requestedIndex: number) {
+  function navigate(requestedIndex: number, block?: { filePath: string; run: number }) {
     if (shownView === 'brief') {
       readFromBrief(requestedIndex);
       return;
@@ -428,19 +434,19 @@ export function ExplanationReader({
       const container = reading.node.current;
       const target = container?.querySelector<HTMLElement>(`[data-explanation-section="${index}"]`);
       if (!container || !target) return;
-      const top = container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top;
+      // A block lands at its top; until its section's code has rendered it, the section does (blockTop).
+      const place = () => container.scrollTop + blockTop(target, block) - container.getBoundingClientRect().top;
+      const top = place();
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const destination = Math.max(0, Math.min(top, container.scrollHeight - container.clientHeight));
       navigating.current = !reducedMotion && Math.abs(destination - container.scrollTop) > 1;
       // Sections passed on the way render and change height, so this follows the section, not a fixed offset.
       stopFollowing.current();
-      stopFollowing.current = scrollToMovingTarget(
-        container,
-        () => container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top,
-        { smooth: !reducedMotion }
-      );
-      const heading = target.querySelector<HTMLElement>('h2') ?? target;
-      heading.tabIndex = -1;
+      stopFollowing.current = scrollToMovingTarget(container, place, { smooth: !reducedMotion });
+      // A block's Viewed & next button takes focus, as Changes' next file's does; a section, its heading.
+      const action = block && findBlockElement(target, block)?.querySelector<HTMLElement>('[data-viewed-next]');
+      const heading = action ?? target.querySelector<HTMLElement>('h2') ?? target;
+      if (!action) heading.tabIndex = -1;
       if (window.document.activeElement === origin || window.document.activeElement === window.document.body)
         heading.focus({ preventScroll: true });
       lastSection.current = index;
@@ -452,7 +458,8 @@ export function ExplanationReader({
   }
   navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
-    navigate,
+    navigate: (index) => navigate(index),
+    navigateToBlock: (index, block) => navigate(index, block),
     showCode: (index = inspected) => {
       // The Full document is hidden behind the Brief: open Full at the section, whose code starts at its top.
       if (shownView === 'brief') {
@@ -778,6 +785,21 @@ function ProvenanceLine({ review }: { review: ReviewGuide }) {
     </p>
   );
 }
+/**
+ * Where a jump puts the top of the view, in the viewport's coordinates: a block's top, else its section's. A sticky
+ * code column (shorter than its prose) moves with the scroll, so a block in it is placed where its column starts when
+ * it does not stick: the prose column's top, the same row.
+ */
+function blockTop(section: HTMLElement, block?: { filePath: string; run: number }) {
+  const element = block && findBlockElement(section, block);
+  if (!element) return section.getBoundingClientRect().top;
+  const top = element.getBoundingClientRect().top;
+  const column = element.closest<HTMLElement>('.explanation-column');
+  const text = section.querySelector<HTMLElement>('.explanation-section-text');
+  if (!column?.hasAttribute('data-sticky') || !text) return top;
+  return text.getBoundingClientRect().top + top - column.getBoundingClientRect().top;
+}
+
 /** Mount code shortly before it is reached; keep it mounted to retain comments and expansion. */
 function PairedSection({
   index,

@@ -9,7 +9,7 @@ import { ReviewBreadcrumbs } from '../../components/ReviewBreadcrumbs';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { useDiffAppearance } from '../../lib/use-diff-appearance';
 import { publishDiffLayout, useDiffLayout, useDiffLayoutTarget } from '../../lib/use-diff-layout';
-import { DIFF_LAYOUT_KEYS } from '../../lib/diff-layout';
+import { DIFF_LAYOUT_KEYS, keepInPlace } from '../../lib/diff-layout';
 import { refreshDiscussion } from '../../lib/review-discussion-cache';
 import { useChangesComments } from '../../components/useChangesComments';
 import { useExplanationComments } from '../../lib/use-explanation-comments';
@@ -55,6 +55,7 @@ import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
 import { useViewedFiles } from '../../lib/use-viewed-files';
 import { useViewedParts } from '../../lib/use-viewed-parts';
+import { findBlockElement, focusedViewedNext, readingBlocks, type ReadingBlock } from '../../lib/explanation-viewed-next';
 import {
   sectionChanged,
   sectionFiles,
@@ -570,8 +571,9 @@ function ReviewPageContent({
   const sectionFileLists = useMemo(() => review.slides.map(sectionFiles), [review.slides]);
   const latestViewedParts = useRef(viewedParts);
   latestViewedParts.current = viewedParts;
-  // What each V or Viewed & next section did, newest last, for Shift+V to take back. A new revision starts over.
-  const sectionTicks = useRef<SectionChange[]>([]);
+  // What each V, Viewed & next section or a block's Viewed & next did, newest last, for Shift+V to take back; with the
+  // block it marked, to go back to. A new revision starts over.
+  const sectionTicks = useRef<(SectionChange & { block?: ReadingBlock })[]>([]);
   useEffect(() => {
     sectionTicks.current = [];
   }, [positionId]);
@@ -594,6 +596,43 @@ function ReviewPageContent({
     },
     [sectionFileLists, review.slides.length, handleJumpTo]
   );
+  // Viewed & next on a file block (lib/explanation-viewed-next.ts): its part marked, then on to the next unread block
+  // in reading order, only ever forward. With none after it, it stays, and the block says what is left: earlier unread
+  // parts, with Go to first, or that all is read.
+  const blocks = useMemo(() => readingBlocks(review.slides), [review.slides]);
+  const [viewedEnd, setViewedEnd] = useState<ReadingBlock>();
+  useEffect(() => setViewedEnd(undefined), [positionId]);
+  const fileViewedNext = useCallback(
+    (section: number, filePath: string, run: number) => {
+      const from = { section, filePath, run };
+      // Until it is known to move on, the block's header stays where it is as the block folds (lib/diff-layout.ts).
+      const sectionElement = reviewRoot.current?.querySelector(`[data-explanation-section="${section}"]`);
+      const header =
+        sectionElement && findBlockElement(sectionElement, from)?.querySelector<HTMLElement>(':scope > .changes-file-header');
+      const stopKeeping = header ? keepInPlace(header) : undefined;
+      const { change, next } = latestViewedParts.current.viewedNext(blocks, from);
+      if (sectionChanged(change)) sectionTicks.current.push({ ...change, block: from });
+      if (next.block) {
+        stopKeeping?.();
+        setViewedEnd(undefined);
+        reader.current?.navigateToBlock(next.block.section, next.block);
+        return;
+      }
+      setViewedEnd(from);
+    },
+    [blocks]
+  );
+  // The end state, read now: earlier unread parts, and code no section shows, which is finished in Changes (said, so
+  // "all read" does not read as done). Gone once something after the block is unread again.
+  const endNext = viewedEnd && viewedParts.nextFrom(blocks, viewedEnd);
+  const endNote = [...(viewedParts.parts?.entries() ?? [])].some(([path, file]) => file.outside && !viewedFiles.has(path))
+    ? 'Some code is left out of the explanation: finish it in Changes.'
+    : undefined;
+  const goFirstUnread = useCallback(() => {
+    setViewedEnd(undefined);
+    const first = latestViewedParts.current.firstUnread(blocks);
+    if (first) reader.current?.navigateToBlock(first.section, first);
+  }, [blocks]);
   useReviewBreadcrumbs('explanation', []);
   function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
     setCurrentSlide(section);
@@ -807,7 +846,10 @@ function ReviewPageContent({
     const atEnd = !!container && container.scrollTop + container.clientHeight >= container.scrollHeight - 2;
     const section = sectionForViewedKey(readingSection.current, focusedSection, atEnd);
     if (section < 1) return false;
-    sectionViewedNext(section);
+    // Focus in a file block on screen, as a block's Viewed & next leaves it: V goes on from that block, as in Changes.
+    const button = container ? focusedViewedNext(document.activeElement, container) : undefined;
+    if (button) button.click();
+    else sectionViewedNext(section);
   };
   useKeyboardShortcuts(
     {
@@ -820,7 +862,8 @@ function ReviewPageContent({
         if (!change) return false;
         // Its files changed by hand since: taking it back would undo that too, so it is dropped instead.
         if (!latestViewedParts.current.revertSection(change)) return;
-        handleJumpTo(change.section);
+        if (change.block) reader.current?.navigateToBlock(change.section, change.block);
+        else handleJumpTo(change.section);
       },
     },
     // A Viewed or Section viewed checkbox keeps focus after a click; V still works there (never in text fields).
@@ -1141,6 +1184,7 @@ function ReviewPageContent({
     excludedFiles: excludedFilesSet,
     onOpenSection: (section: number, filePath: string, line?: number) => inspectCode(section, filePath, line),
     onOpenChangesFile,
+    onFileViewedNext: fileViewedNext,
   };
   // Brief · Full (components/ExplanationBrief.tsx): remembered per repository; the export opens on the view on screen.
   const viewRepository = useMemo(() => explanationViewRepository(review.prUrl), [review.prUrl]);
@@ -1422,6 +1466,11 @@ function ReviewPageContent({
                 presentation="code"
                 slide={slide}
                 slideNumber={index}
+                viewedEnd={
+                  viewedEnd?.section === index && endNext && !endNext.block
+                    ? { ...viewedEnd, earlier: endNext.earlier, note: endNote, onGoFirst: goFirstUnread }
+                    : undefined
+                }
                 onAskAboutSelection={(code) => {
                   setCurrentSlide(index);
                   setExploreOpen(false);

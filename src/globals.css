@@ -2037,6 +2037,10 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .changes-file-header .changes-file-actions .review-file-viewed-rest { padding:0; border:0; background:transparent; color:var(--code-ring); white-space:nowrap; }
 .changes-file-header .changes-file-actions .review-file-viewed-rest:hover { background:transparent; color:var(--code-ring); text-decoration-thickness:2px; }
 .changes-file-header .changes-file-actions .review-file-viewed-rest:focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; }
+/* Viewed & next at its end (components/ViewedNextButton.tsx): a quiet line under the file header, where the reader is. */
+.viewed-end-notice { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; padding:6px 14px; border-bottom:1px solid var(--border); background:var(--muted); color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
+.viewed-end-notice .viewed-end-first { padding:0; border:0; background:transparent; color:var(--ring); text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.viewed-end-notice .viewed-end-first:focus-visible { outline:2px solid var(--ring); outline-offset:1px; border-radius:var(--radius-sm); }
 .changes-file-noise { display:inline-flex; align-items:center; gap:4px; }
 .changes-file-noise svg { flex:none; }
 /* Public API changed (#397): words after the counts, at the header's text ink so they read before the muted counts;

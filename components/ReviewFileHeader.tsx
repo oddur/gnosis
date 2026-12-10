@@ -8,6 +8,7 @@ import type { DiffHunk, FileMetadata } from '@/lib/types';
 import type { PublicApiFile } from '@/lib/public-api';
 import { DiffFileHeader } from './DiffFileHeader';
 import { Button } from './ui/button';
+import { ViewedNextButton } from './ViewedNextButton';
 
 interface Props {
   markdownPreview?: boolean;
@@ -33,6 +34,11 @@ interface Props {
   viewedParts?: { seen: boolean; label: string; outside?: boolean; onOpenOutside?: () => void };
   /** Viewed by parts (#564): this section owns no part of the file, so its Viewed mark shows read-only. */
   viewedReadOnly?: boolean;
+  /**
+   * Viewed & next, beside the Viewed checkbox as in Changes: marks the file (or this section's part of it) seen and goes
+   * to the next unread block. Only where the box can be ticked.
+   */
+  onViewedNext?: () => void;
   headerRef?: RefObject<HTMLElement | null>;
   /** The diff's Pierre theme: the header takes its palette, as Changes' does (lib/code-palette.ts). */
   codeTheme?: string;
@@ -68,6 +74,7 @@ export function ReviewFileHeader({
   onViewedChange,
   viewedParts,
   viewedReadOnly,
+  onViewedNext,
   headerRef,
   codeTheme,
   sectionHunks,
@@ -186,6 +193,18 @@ export function ReviewFileHeader({
               >
                 rest in Changes
               </button>
+            )}
+            {/* After "rest in Changes", which reads on from the box's label. */}
+            {onViewedChange && !viewedReadOnly && onViewedNext && (
+              <ViewedNextButton
+                onClick={onViewedNext}
+                label={`Viewed & next: ${displayPath}`}
+                title={
+                  viewedParts
+                    ? 'Mark this section’s part of the file seen and go to the next unread file (V)'
+                    : 'Mark the file viewed and go to the next unread file (V)'
+                }
+              />
             )}
             {gitFileUrlBase && (
               <Button
