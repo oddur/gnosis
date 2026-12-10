@@ -53,6 +53,8 @@ import { fileRevisionKey } from '../lib/pr-changes';
 import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
 import { lazyComponent } from '../lib/lazy-component';
 import { OpenTerminalAppButton } from './OpenTerminalApp';
+import { WorktreeSyncBar } from './WorktreeSyncBar';
+import { requestWorktreeRemoval, worktreePrFor } from '../lib/pr-worktree';
 import { reviewCodeSelection } from './ReviewDiff';
 import { createQuietRefresh } from '../lib/terminal-refresh';
 import { terminalRefreshesChanges } from '../lib/terminal-apps';
@@ -384,6 +386,20 @@ export function LocalWorkspace({
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [!!embedded]);
+  // Open terminal drawer (Open in worktree's notice and PR link) while this worktree is already on screen.
+  const openTerminal = useRef(() => {});
+  openTerminal.current = () => {
+    if (!terminalOpen) showTerminal(true);
+  };
+  useEffect(() => {
+    if (embedded) return;
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: unknown }>).detail;
+      if (detail?.path === target.path) openTerminal.current();
+    };
+    window.addEventListener('gnosis-worktree-terminal', open);
+    return () => window.removeEventListener('gnosis-worktree-terminal', open);
+  }, [!!embedded, target.path]);
   // Closed: focus goes back where it was before the drawer opened, or to the Terminal button.
   useEffect(() => {
     if (terminalOpen || !terminalFocus.current.restore) return;
@@ -775,10 +791,16 @@ export function LocalWorkspace({
     setSymbolJump({ snapshot: shown, file: symbolLinkFile(link) });
     openTab('changes');
   };
+  // Open in worktree's PR link (docs/local-work.md): new commits on the PR, Pull, or a diverged branch.
+  const syncBar =
+    livePr && livePr.state === 'open' && !livePr.merged && !worktree?.detached ? (
+      <WorktreeSyncBar repo={target.repo} path={target.path} pr={worktreePrFor(livePr)} checkedAt={repo?.checkedAt} />
+    ) : null;
   if (embedded)
     return (
       <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
         <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
+          {syncBar}
           {notices}
           {body}
         </div>
@@ -837,6 +859,17 @@ export function LocalWorkspace({
               <SquareTerminal size={14} aria-hidden="true" />
               Terminal
             </Button>
+            {worktree && !worktree.main && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-worktree-remove-start=""
+                title="Remove this worktree’s folder. Gnosis checks for work that isn’t on GitHub first."
+                onClick={() => requestWorktreeRemoval({ repo: target.repo, path: target.path, ...(branch ? { branch } : {}) })}
+              >
+                Remove worktree…
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -883,6 +916,7 @@ export function LocalWorkspace({
         </div>
       </div>
       {/* Commits shows its own: its list, not Changes', is what a refresh there reads again. */}
+      {syncBar}
       {tab !== 'commits' ? notices : prMovedNotice && <div className="local-workspace-notices">{prMovedNotice}</div>}
       {commitsVisited && (
         <div

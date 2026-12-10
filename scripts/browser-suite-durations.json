@@ -121,5 +121,6 @@
   "workflow-graph": 83,
   "workspace-tabs": 45,
   "workspace-tabs-hardening": 33,
-  "terminal": 25
+  "terminal": 25,
+  "open-in-worktree": 25
 }

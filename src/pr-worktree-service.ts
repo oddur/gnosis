@@ -1,0 +1,594 @@
+import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import nodePath from 'node:path';
+import { childProcesses } from '../lib/child-processes';
+import { parseGitHubRemote, type LocalCloneEntry } from '../lib/local-clone';
+import { parseLeftRight, parseStatus, parseWorktreeList, type LocalWorkSnapshot } from '../lib/local-work';
+import { validRefName } from '../lib/local-work-base';
+import { localGitEnvironment, runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
+import {
+  branchSlug,
+  chooseWorktreeFolder,
+  forkPrRef,
+  isForkPr,
+  planCheckout,
+  pullPlan,
+  statusFiles,
+  suggestSetupCommand,
+  validSetupFile,
+  validWorktreePr,
+  type OpenWorktreeResult,
+  type WorktreePr,
+  type WorktreeRemoval,
+  type WorktreeRemoveResult,
+  type WorktreeSync,
+} from '../lib/pr-worktree';
+
+/**
+ * Open in worktree (docs/local-work.md, "Open in worktree"): the Git work behind it, in main only. Every command goes
+ * through `runLocalGit` (no prompts, no optional locks, no inherited GIT_DIR), with an argument array and a timeout.
+ *
+ * Safety rules:
+ * - A worktree goes in a folder that does not exist yet (`-2` suffixes); nothing is overwritten.
+ * - An existing local branch is never moved. A fork PR whose branch name is taken gets `<owner>/<branch>`.
+ * - Removal refuses the main checkout and locked worktrees, and refuses while anything would be lost (uncommitted
+ *   changes, untracked files, commits on no remote). A forced removal must name the state the reader saw.
+ * - A branch is deleted only when no worktree has it and every commit on it is on a remote (or the PR's fetched head).
+ * - Pull is `git merge --ff-only` to the commit the reader saw, only when nothing uncommitted would conflict.
+ * - Nothing is ever pushed.
+ */
+
+export const FETCH_TIMEOUT_MS = 120_000;
+export const CHECKOUT_TIMEOUT_MS = 300_000;
+export const CLONE_TIMEOUT_MS = 60 * 60_000;
+const SHORT_TIMEOUT_MS = 15_000;
+/** Lists in a removal question stop here; the counts are whole. */
+const LIST_LIMIT = 50;
+
+export interface PrWorktreeServiceOptions {
+  /** The linked clones with their worktree settings, read fresh (Settings › Repositories). */
+  clones: () => LocalCloneEntry[];
+  snapshot: () => LocalWorkSnapshot;
+  /** main's `knownWorktree`: the listed folder, canonical, or a throw. */
+  listed: (repo: unknown, folder: unknown) => string;
+  /** A Local work pass that resolves once the new state is published. */
+  refresh: () => Promise<unknown>;
+  /** Ends a worktree's terminals (with the existing notice). Returns how many were running. */
+  closeTerminals?: (folder: string) => number;
+  git?: LocalGitRunner;
+  now?: () => number;
+  fetchIntervalMs?: number;
+  path?: typeof nodePath;
+}
+
+/**
+ * `git config --get-regexp ^remote\..*\.url$`: each remote's URL as configured. Not `git remote -v`, which shows URLs
+ * after `insteadOf` rewriting: the configured URL is the one that names the GitHub repository.
+ */
+export function parseRemotes(output: string): { name: string; url: string }[] {
+  const remotes = new Map<string, string>();
+  for (const line of output.split('\n')) {
+    const match = /^remote\.(.+)\.url (.+)$/.exec(line.trim());
+    if (match && !remotes.has(match[1])) remotes.set(match[1], match[2].trim());
+  }
+  return [...remotes].map(([name, url]) => ({ name, url }));
+}
+
+/** The remotes whose URL is this GitHub repository: https, ssh and `.git` spellings alike, case-insensitive. */
+export function matchingRemotes(remotes: readonly { name: string; url: string }[], repo: string): string[] {
+  return remotes.filter((remote) => parseGitHubRemote(remote.url)?.toLowerCase() === repo.toLowerCase()).map((remote) => remote.name);
+}
+
+/**
+ * Which remote the PR's branch comes from. The remote that points at the head repository tracks the branch itself (a
+ * same-repository PR, or a fork added as a remote). Else, for a fork, the remote of the base repository serves
+ * `refs/pull/N/head`. The clone's configured remote wins a tie. A remote the reader picked is used only when nothing
+ * matches.
+ */
+export function chooseRemote(
+  remotes: readonly { name: string; url: string }[],
+  pr: Pick<WorktreePr, 'repo' | 'headRepo'>,
+  preferred: string,
+  picked?: string
+): { remote: string; tracking: boolean } | undefined {
+  const prefer = (names: string[]) => (names.includes(preferred) ? preferred : names.includes('origin') ? 'origin' : names[0]);
+  const head = matchingRemotes(remotes, pr.headRepo);
+  if (head.length) return { remote: prefer(head), tracking: true };
+  const fork = isForkPr(pr);
+  const base = fork ? matchingRemotes(remotes, pr.repo) : [];
+  if (base.length) return { remote: prefer(base), tracking: false };
+  if (picked && remotes.some((remote) => remote.name === picked)) return { remote: picked, tracking: !fork };
+  return undefined;
+}
+
+/** `<parent>/<clone>.worktrees`, or the folder set in Settings. */
+export function worktreeParent(clonePath: string, setting: string | undefined, path: typeof nodePath = nodePath) {
+  if (setting && path.isAbsolute(setting)) return setting;
+  const clone = path.resolve(clonePath);
+  return path.join(path.dirname(clone), `${path.basename(clone)}.worktrees`);
+}
+
+const exists = (file: string) => {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether `child` is `root` itself or inside it. Both resolved. */
+const inside = (root: string, child: string, path: typeof nodePath = nodePath) => {
+  const relative = path.relative(root, child);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+};
+
+/**
+ * Copies setup files (`.env` and similar) from the main checkout into a new worktree: real copies, never symlinks,
+ * never over a file that exists. A source outside the clone (through a symlink), a folder, or a path outside the
+ * worktree is skipped with the reason.
+ */
+export async function copySetupFiles(
+  from: string,
+  to: string,
+  files: readonly string[]
+): Promise<{ copied: string[]; skipped: { path: string; reason: string }[] }> {
+  const copied: string[] = [];
+  const skipped: { path: string; reason: string }[] = [];
+  const root = await fs.promises.realpath(from);
+  const target = await fs.promises.realpath(to);
+  for (const file of files) {
+    if (!validSetupFile(file)) {
+      skipped.push({ path: file, reason: 'not a path inside the clone' });
+      continue;
+    }
+    const parts = file.split('/');
+    let source: string;
+    try {
+      source = await fs.promises.realpath(nodePath.join(root, ...parts));
+    } catch {
+      skipped.push({ path: file, reason: 'not in the main checkout' });
+      continue;
+    }
+    if (!inside(root, source) || source === root) {
+      skipped.push({ path: file, reason: 'points outside the clone' });
+      continue;
+    }
+    const stat = await fs.promises.stat(source);
+    if (!stat.isFile()) {
+      skipped.push({ path: file, reason: 'not a file' });
+      continue;
+    }
+    const destination = nodePath.join(target, ...parts);
+    // The folder it goes in must be the worktree's own, not a symlink out of it.
+    await fs.promises.mkdir(nodePath.dirname(destination), { recursive: true });
+    const parent = await fs.promises.realpath(nodePath.dirname(destination));
+    if (!inside(target, parent)) {
+      skipped.push({ path: file, reason: 'its folder points outside the worktree' });
+      continue;
+    }
+    try {
+      // COPYFILE_EXCL: never over a file that exists (the branch may track one with the same name).
+      await fs.promises.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
+      copied.push(file);
+    } catch (error) {
+      skipped.push({
+        path: file,
+        reason: (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists in the worktree' : 'could not be copied',
+      });
+    }
+  }
+  return { copied, skipped };
+}
+
+/** The clone URL for a repository, in the same form as the clone's own remote (SSH or HTTPS). */
+export function repositoryUrl(repo: string, like?: string): string {
+  return like && /^(?:ssh:\/\/|git@)/i.test(like.trim()) ? `git@github.com:${repo}.git` : `https://github.com/${repo}.git`;
+}
+
+/** Git's progress line, as "Receiving objects: 45%". */
+export function cloneProgress(line: string): string | undefined {
+  const match = /^(?:remote: )?([A-Z][\w ]+):\s+(\d+)%/.exec(line.trim());
+  return match ? `${match[1]}: ${match[2]}%` : undefined;
+}
+
+export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
+  const git = options.git ?? runLocalGit;
+  const path = options.path ?? nodePath;
+  const now = options.now ?? Date.now;
+  const fetchInterval = options.fetchIntervalMs ?? 10 * 60_000;
+  /** When each worktree's PR branch was fetched last, and in which Refresh: the reader's Refresh makes every one due. */
+  const fetchedAt = new Map<string, number>();
+  const fetchedIn = new Map<string, number>();
+  let refreshes = 0;
+  const fetchErrors = new Map<string, string>();
+
+  const run = (cwd: string, args: string[], extra: { timeout?: number; okCodes?: number[]; batchSsh?: { sshCommand?: string } } = {}) =>
+    git(cwd, args, { timeout: extra.timeout ?? SHORT_TIMEOUT_MS, ...(extra.okCodes ? { okCodes: extra.okCodes } : {}), ...(extra.batchSsh ? { batchSsh: extra.batchSsh } : {}) });
+  const remotesOf = async (cwd: string) =>
+    parseRemotes(await run(cwd, ['config', '--get-regexp', '^remote\\..*\\.url$'], { okCodes: [1] }));
+  const sshCommand = async (cwd: string) => (await run(cwd, ['config', '--get', 'core.sshCommand'], { okCodes: [1] }).catch(() => '')).trim();
+  /** A network fetch in the reader's repository: no gc or maintenance after it, SSH in batch mode. */
+  const fetch = async (cwd: string, remote: string, refspec: string) =>
+    run(cwd, ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-tags', '--recurse-submodules=no', remote, refspec], {
+      timeout: FETCH_TIMEOUT_MS,
+      batchSsh: { sshCommand: await sshCommand(cwd) },
+    });
+  const listWorktrees = async (cwd: string) => {
+    const output = await run(cwd, ['worktree', 'list', '--porcelain', '-z']).catch(() => run(cwd, ['worktree', 'list', '--porcelain']));
+    return parseWorktreeList(output);
+  };
+  const branchExists = (cwd: string, name: string) =>
+    run(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`], { okCodes: [] }).then(
+      () => true,
+      () => false
+    );
+  const branchPr = async (cwd: string, name: string) =>
+    (await run(cwd, ['config', '--get', `branch.${name}.gnosis-pr`], { okCodes: [1] }).catch(() => '')).trim() || undefined;
+
+  /** The clone that answers for a PR: the base repository's, else the head repository's (a fork clone). */
+  const cloneFor = (pr: Pick<WorktreePr, 'repo' | 'headRepo'>) => {
+    const clones = options.clones();
+    const find = (repo: string) => clones.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase());
+    return find(pr.repo) ?? find(pr.headRepo);
+  };
+  const cloneForRepo = (repo: unknown) =>
+    typeof repo === 'string' ? options.clones().find((entry) => entry.repo.toLowerCase() === repo.toLowerCase()) : undefined;
+  /** The listed worktree's record in the last snapshot. */
+  const listedRecord = (repo: string, folder: string) =>
+    options.snapshot()
+      .repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
+      ?.worktrees.find((worktree) => path.resolve(worktree.path) === folder);
+
+  /** Commits on HEAD (or `ref`) that no remote-tracking ref and no fetched PR head has, newest first. */
+  async function unpushed(cwd: string, ref = 'HEAD') {
+    const not = ['--not', '--remotes', '--glob=refs/gnosis'];
+    const count = Number((await run(cwd, ['rev-list', '--count', ref, ...not]).catch(() => '0')).trim()) || 0;
+    if (!count) return { count, list: [] as { sha: string; subject: string }[] };
+    const log = await run(cwd, ['log', '--no-show-signature', `-n${LIST_LIMIT}`, '--format=%H%x00%s', ref, ...not]).catch(() => '');
+    const list = log
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [sha, subject = ''] = line.split('\0');
+        return { sha, subject };
+      });
+    return { count, list };
+  }
+
+  async function open(request: { pr?: unknown; remote?: unknown }): Promise<OpenWorktreeResult> {
+    const pr = validWorktreePr(request?.pr);
+    if (!pr) return { status: 'failed', message: 'This PR has no branch Gnosis can check out.' };
+    const entry = cloneFor(pr);
+    if (!entry) return { status: 'no-clone', repo: pr.repo };
+    const cwd = entry.path;
+    try {
+      const remotes = await remotesOf(cwd);
+      const picked = typeof request.remote === 'string' ? request.remote : undefined;
+      const choice = chooseRemote(remotes, pr, entry.remote, picked);
+      if (!choice) return { status: 'choose-remote', repo: isForkPr(pr) ? pr.repo : pr.headRepo, remotes };
+      const [worktrees, ...owned] = await Promise.all([
+        listWorktrees(cwd),
+        ...[pr.headBranch, `${pr.headRepo.split('/')[0]}/${pr.headBranch}`].map(async (name) =>
+          validRefName(name) && (await branchExists(cwd, name)) ? ([name, { pr: await branchPr(cwd, name) }] as const) : undefined
+        ),
+      ]);
+      const branches = new Map(owned.filter((value): value is NonNullable<typeof value> => !!value));
+      const plan = planCheckout({ pr, tracking: choice.tracking, worktrees, branches });
+      if (plan.kind === 'refuse') return { status: 'failed', message: plan.message };
+      const opened = { repo: entry.repo, fork: !choice.tracking, copied: [] as string[], skipped: [] as { path: string; reason: string }[] };
+      if (plan.kind === 'reuse') {
+        await options.refresh();
+        return { status: 'opened', ...opened, path: path.resolve(plan.path), branch: plan.branch, created: false };
+      }
+      // Fetch first: a branch that is not on the remote fails here, before any folder exists.
+      if (choice.tracking) await fetch(cwd, choice.remote, `+refs/heads/${pr.headBranch}:refs/remotes/${choice.remote}/${pr.headBranch}`);
+      else await fetch(cwd, choice.remote, `+refs/pull/${pr.number}/head:${forkPrRef(pr.number)}`);
+      const parent = worktreeParent(cwd, entry.worktreeFolder, path);
+      await fs.promises.mkdir(parent, { recursive: true });
+      const registered = new Set(worktrees.map((worktree) => path.resolve(worktree.path)));
+      const folder = chooseWorktreeFolder(parent, branchSlug(plan.branch, `pr-${pr.number}`), (candidate) => exists(candidate) || registered.has(path.resolve(candidate)), (...parts) => path.join(...parts));
+      if (!folder) return { status: 'failed', message: `Every folder name for ${plan.branch} in ${parent} is taken.` };
+      const add = plan.existing
+        ? ['worktree', 'add', folder, plan.branch]
+        : plan.fork
+          ? ['worktree', 'add', '--no-track', '-b', plan.branch, folder, forkPrRef(pr.number)]
+          : ['worktree', 'add', '--track', '-b', plan.branch, folder, `${choice.remote}/${pr.headBranch}`];
+      await run(cwd, add, { timeout: CHECKOUT_TIMEOUT_MS });
+      // The branch Gnosis made is this PR's: the PR link and Clean up merged find it by this, also for forks.
+      if (!plan.existing) await run(cwd, ['config', `branch.${plan.branch}.gnosis-pr`, pr.url]).catch(() => '');
+      // Just fetched: the PR link's first check counts from here.
+      fetchedAt.set(path.resolve(folder), now());
+      fetchedIn.set(path.resolve(folder), refreshes);
+      const copies = entry.setupFiles?.length ? await copySetupFiles(cwd, folder, entry.setupFiles) : { copied: [], skipped: [] };
+      await options.refresh();
+      return {
+        status: 'opened',
+        ...opened,
+        ...copies,
+        path: path.resolve(folder),
+        branch: plan.branch,
+        created: true,
+        ...(entry.setupCommand ? { setupCommand: entry.setupCommand } : {}),
+      };
+    } catch (error) {
+      return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async function removalCheck(repo: unknown, folderArg: unknown): Promise<WorktreeRemoval> {
+    const folder = options.listed(repo, folderArg);
+    const entry = cloneForRepo(repo);
+    if (!entry) throw new Error('Link a local clone first.');
+    const record = listedRecord(entry.repo, folder);
+    const base: WorktreeRemoval = {
+      repo: entry.repo,
+      path: folder,
+      ...(record?.branch ? { branch: record.branch } : {}),
+      uncommitted: [],
+      untracked: [],
+      unpushed: [],
+      counts: { uncommitted: 0, untracked: 0, unpushed: 0 },
+      token: '',
+    };
+    // The clone's own checkout is never removed, however it is spelled.
+    const realFolder = await fs.promises.realpath(folder).catch(() => folder);
+    const realClone = await fs.promises.realpath(entry.path).catch(() => entry.path);
+    if (record?.main || realFolder === realClone) return { ...base, refusal: 'This is the clone’s main checkout. Gnosis never removes it.' };
+    if (record?.locked !== undefined)
+      return { ...base, refusal: `This worktree is locked${record.locked ? ` (${record.locked})` : ''}. Unlock it with git worktree unlock first.` };
+    const [status, commits, head] = await Promise.all([
+      run(folder, ['status', '--porcelain=v2', '-z', '--untracked-files=all']),
+      unpushed(folder),
+      run(folder, ['rev-parse', '--verify', '--quiet', 'HEAD'], { okCodes: [1] }).catch(() => ''),
+    ]);
+    const files = statusFiles(status);
+    return {
+      ...base,
+      uncommitted: files.changed.slice(0, LIST_LIMIT),
+      untracked: files.untracked.slice(0, LIST_LIMIT),
+      unpushed: commits.list,
+      counts: { uncommitted: files.changed.length, untracked: files.untracked.length, unpushed: commits.count },
+      token: createHash('sha256').update(`${head.trim()}\0${status}\0${commits.list.map((commit) => commit.sha).join(',')}\0${commits.count}`).digest('hex'),
+    };
+  }
+
+  async function remove(repo: unknown, folderArg: unknown, request: { force?: unknown; token?: unknown } = {}): Promise<WorktreeRemoveResult> {
+    let removal: WorktreeRemoval;
+    try {
+      removal = await removalCheck(repo, folderArg);
+    } catch (error) {
+      return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+    if (removal.refusal) return { status: 'failed', message: removal.refusal };
+    const losses = removal.counts.uncommitted + removal.counts.untracked + removal.counts.unpushed;
+    // Anything to lose needs the reader's second confirmation of exactly this state. Never a silent --force.
+    if (losses && (request.force !== true || request.token !== removal.token)) return { status: 'blocked', removal };
+    const entry = cloneForRepo(removal.repo);
+    if (!entry) return { status: 'failed', message: 'Link a local clone first.' };
+    const closedTerminals = options.closeTerminals?.(removal.path) ?? 0;
+    try {
+      await run(entry.path, ['worktree', 'remove', ...(losses ? ['--force'] : []), removal.path], { timeout: CHECKOUT_TIMEOUT_MS });
+    } catch (error) {
+      return { status: 'failed', message: error instanceof Error ? error.message : String(error) };
+    }
+    fetchedAt.delete(removal.path);
+    fetchedIn.delete(removal.path);
+    await options.refresh();
+    return { status: 'removed', ...(removal.branch ? { branch: removal.branch } : {}), closedTerminals };
+  }
+
+  /**
+   * Deletes a local branch after its worktree went: only when no worktree has it checked out and every commit on it is
+   * on a remote or the PR's fetched head. The tip is checked again as it is deleted (`update-ref -d <ref> <old>`).
+   */
+  async function deleteBranch(repo: unknown, branch: unknown): Promise<{ status: 'deleted' } | { status: 'kept'; message: string }> {
+    const entry = cloneForRepo(repo);
+    if (!entry) return { status: 'kept', message: 'Link a local clone first.' };
+    if (!validRefName(branch)) return { status: 'kept', message: 'This is not a branch name Gnosis can delete.' };
+    const cwd = entry.path;
+    const worktrees = await listWorktrees(cwd);
+    if (worktrees.some((worktree) => worktree.branch === branch && worktree.prunable === undefined))
+      return { status: 'kept', message: `${branch} is checked out in another worktree.` };
+    const tip = (await run(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { okCodes: [1] }).catch(() => '')).trim();
+    if (!/^[a-f\d]{40,64}$/i.test(tip)) return { status: 'kept', message: `There is no branch named ${branch}.` };
+    const left = await unpushed(cwd, tip);
+    if (left.count)
+      return { status: 'kept', message: `Kept ${branch}: ${left.count === 1 ? '1 commit is' : `${left.count} commits are`} on no remote.` };
+    await run(cwd, ['update-ref', '-d', `refs/heads/${branch}`, tip]);
+    await run(cwd, ['config', '--remove-section', `branch.${branch}`]).catch(() => '');
+    await options.refresh();
+    return { status: 'deleted' };
+  }
+
+  /** Where the PR's branch is fetched from and compared with, for a listed worktree. */
+  async function syncTarget(cwd: string, entry: LocalCloneEntry, pr: WorktreePr) {
+    const remotes = await remotesOf(cwd);
+    const choice = chooseRemote(remotes, pr, entry.remote);
+    if (!choice) return undefined;
+    return choice.tracking
+      ? { remote: choice.remote, refspec: `+refs/heads/${pr.headBranch}:refs/remotes/${choice.remote}/${pr.headBranch}`, ref: `refs/remotes/${choice.remote}/${pr.headBranch}`, label: `${choice.remote}/${pr.headBranch}`, fork: false }
+      : { remote: choice.remote, refspec: `+refs/pull/${pr.number}/head:${forkPrRef(pr.number)}`, ref: forkPrRef(pr.number), label: `PR #${pr.number}`, fork: true };
+  }
+
+  /** A merge, rebase, cherry-pick or revert in progress in this worktree. */
+  async function operationInProgress(cwd: string) {
+    const gitDir = (await run(cwd, ['rev-parse', '--absolute-git-dir']).catch(() => '')).trim();
+    if (!gitDir) return true;
+    return ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD'].some((name) => exists(path.join(gitDir, name)));
+  }
+
+  /**
+   * How the worktree stands against the PR's branch on GitHub. The branch is fetched on the Local work rule: on the
+   * reader's Refresh (`manual`), and on open or focus at most every 10 minutes; a poll never fetches.
+   */
+  async function sync(repo: unknown, folderArg: unknown, prArg: unknown, reason: unknown): Promise<WorktreeSync> {
+    const folder = options.listed(repo, folderArg);
+    const pr = validWorktreePr(prArg);
+    const entry = cloneForRepo(repo);
+    const unknown: WorktreeSync = { state: 'unknown', ahead: 0, behind: 0, canPull: false, checkedAt: now() };
+    if (!pr || !entry) return unknown;
+    const target = await syncTarget(entry.path, entry, pr);
+    if (!target) return unknown;
+    // Due on the reader's Refresh (and the first check after one), and on open or focus once the interval passed.
+    const due =
+      reason === 'manual' ||
+      (fetchedIn.get(folder) ?? -1) < refreshes ||
+      ((reason === 'open' || reason === 'focus') && now() - (fetchedAt.get(folder) ?? -Infinity) >= fetchInterval);
+    if (due) {
+      fetchedAt.set(folder, now());
+      fetchedIn.set(folder, refreshes);
+      try {
+        await fetch(entry.path, target.remote, target.refspec);
+        fetchErrors.delete(folder);
+      } catch (error) {
+        fetchErrors.set(folder, error instanceof Error ? error.message : String(error));
+      }
+    }
+    const fetchError = fetchErrors.get(folder);
+    const sha = (await run(folder, ['rev-parse', '--verify', '--quiet', `${target.ref}^{commit}`], { okCodes: [1] }).catch(() => '')).trim();
+    const forkWithoutRemote = target.fork || undefined;
+    if (!sha) return { ...unknown, ...(fetchError ? { fetchError } : {}), ...(forkWithoutRemote ? { forkWithoutRemote } : {}) };
+    const [counts, status] = await Promise.all([
+      run(folder, ['rev-list', '--left-right', '--count', `${sha}...HEAD`]),
+      run(folder, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']),
+    ]);
+    const sides = parseLeftRight(counts);
+    if (!sides) return unknown;
+    const files = statusFiles(status);
+    const head = parseStatus(status);
+    const incoming = sides.behind
+      ? (await run(folder, ['diff', '--name-only', '-z', '--no-renames', 'HEAD', sha]).catch(() => '')).split('\0').filter(Boolean)
+      : [];
+    const busy = files.conflicted > 0 || (sides.behind > 0 && (await operationInProgress(folder)));
+    const plan = pullPlan({ ahead: sides.ahead, behind: sides.behind, onBranch: !!head.branch, busy, dirty: [...files.changed, ...files.untracked], incoming });
+    return {
+      ...plan,
+      ahead: sides.ahead,
+      behind: sides.behind,
+      target: sha,
+      targetRef: target.label,
+      checkedAt: now(),
+      ...(fetchError ? { fetchError } : {}),
+      ...(forkWithoutRemote ? { forkWithoutRemote } : {}),
+    };
+  }
+
+  /** Pull: fast-forward to the commit the reader saw, and only when the check still allows it. */
+  async function pull(repo: unknown, folderArg: unknown, prArg: unknown, expected: unknown): Promise<WorktreeSync> {
+    const folder = options.listed(repo, folderArg);
+    const current = await sync(repo, folder, prArg, 'poll');
+    if (!current.canPull) throw new Error(current.reason ?? 'There is nothing to pull.');
+    if (typeof expected !== 'string' || current.target !== expected)
+      throw new Error('The PR’s branch moved since Gnosis checked. Look again, then pull.');
+    await run(folder, ['merge', '--ff-only', '--no-edit', current.target], { timeout: CHECKOUT_TIMEOUT_MS });
+    await options.refresh();
+    return sync(repo, folder, prArg, 'poll');
+  }
+
+  /**
+   * Adds a fork PR's head repository as a remote and makes the branch track it, so the reader can push from their own
+   * terminal. Only when GitHub says the author allows maintainer edits (`maintainerCanModify`, asked again here), and only
+   * for a branch Gnosis made for this PR.
+   */
+  async function addForkRemote(repo: unknown, folderArg: unknown, prArg: unknown, maintainerCanModify: (url: string) => Promise<boolean>) {
+    const folder = options.listed(repo, folderArg);
+    const pr = validWorktreePr(prArg);
+    const entry = cloneForRepo(repo);
+    if (!pr || !entry || !isForkPr(pr)) throw new Error('This PR is not from a fork.');
+    if (!(await maintainerCanModify(pr.url))) throw new Error('GitHub says the author doesn’t allow edits from maintainers.');
+    const branch = listedRecord(entry.repo, folder)?.branch;
+    if (!branch || (await branchPr(entry.path, branch)) !== pr.url) throw new Error('Gnosis adds the fork only for a branch it made for this PR.');
+    const remotes = await remotesOf(entry.path);
+    let name = matchingRemotes(remotes, pr.headRepo)[0];
+    if (!name) {
+      const owner = pr.headRepo.split('/')[0].replace(/[^\w.-]/g, '-').replace(/^[-.]+/, '') || 'fork';
+      name = [owner, `${owner}-fork`, ...Array.from({ length: 8 }, (_, i) => `${owner}-fork-${i + 2}`)].find(
+        (candidate) => validRefName(candidate) && !remotes.some((remote) => remote.name === candidate)
+      ) ?? '';
+      if (!name) throw new Error('Every remote name for this fork is taken.');
+      const like = remotes.find((remote) => remote.name === entry.remote)?.url;
+      await run(entry.path, ['remote', 'add', name, repositoryUrl(pr.headRepo, like)]);
+    }
+    await fetch(entry.path, name, `+refs/heads/${pr.headBranch}:refs/remotes/${name}/${pr.headBranch}`);
+    await run(entry.path, ['branch', `--set-upstream-to=${name}/${pr.headBranch}`, branch]);
+    await options.refresh();
+    return { remote: name };
+  }
+
+  /** The setup command the clone's lockfile suggests, from the names at its root only. */
+  async function setupSuggestion(repo: unknown): Promise<string | undefined> {
+    const entry = cloneForRepo(repo);
+    if (!entry) return undefined;
+    const names = await fs.promises.readdir(entry.path).catch(() => [] as string[]);
+    return suggestSetupCommand(names);
+  }
+
+  return {
+    open,
+    removalCheck,
+    remove,
+    deleteBranch,
+    sync,
+    pull,
+    addForkRemote,
+    setupSuggestion,
+    /** The reader's Refresh in Local work: the next check of each PR branch fetches. */
+    refreshed() {
+      refreshes++;
+    },
+    /** The saved setup command of the clone that lists this worktree, for the terminal to run. */
+    setupCommand(repo: unknown, folderArg: unknown): { folder: string; command: string } | undefined {
+      const folder = options.listed(repo, folderArg);
+      const command = cloneForRepo(repo)?.setupCommand;
+      return command ? { folder, command } : undefined;
+    },
+  };
+}
+export type PrWorktreeService = ReturnType<typeof createPrWorktreeService>;
+
+/**
+ * `git clone` into a folder that does not exist yet, with Git's progress lines passed on. No prompts (a private
+ * repository needs a credential helper or SSH), no inherited GIT_DIR, tracked so quitting stops it.
+ */
+export function cloneRepository(
+  url: string,
+  folder: string,
+  onProgress: (text: string) => void,
+  options: { timeoutMs?: number; signal?: AbortSignal } = {}
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (exists(folder)) {
+      reject(new Error(`${folder} exists already. Choose another folder.`));
+      return;
+    }
+    const child = spawn('git', ['clone', '--progress', '--', url, folder], {
+      env: localGitEnvironment({}),
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    childProcesses.trackChild(child);
+    let last = '';
+    const timer = setTimeout(() => child.kill(), options.timeoutMs ?? CLONE_TIMEOUT_MS);
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      for (const line of chunk.split(/[\r\n]+/)) {
+        if (!line.trim()) continue;
+        last = line.trim();
+        const progress = cloneProgress(line);
+        if (progress) onProgress(progress);
+      }
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(last || 'git clone failed.'));
+    });
+  });
+}

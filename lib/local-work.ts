@@ -54,6 +54,8 @@ export interface LocalWorktree {
   activity?: number;
   /** The folder is inside the main clone and Git ignores it there (`.claude/worktrees/…`, `.worktrees/…`). */
   ignored?: boolean;
+  /** The PR this branch was made for by Open in worktree (`branch.<name>.gnosis-pr`), so a fork PR's branch links too. */
+  pr?: string;
 }
 
 export interface LocalWorkRepo {
@@ -146,6 +148,21 @@ export function parseStatus(output: string): WorktreeStatus {
     } else if (kind === '?') status.untracked++;
   }
   return status;
+}
+
+/** Parses `git config --get-regexp ^branch\..*\.gnosis-pr$`: the PR url Open in worktree made each branch for. */
+export function parseBranchPrs(output: string): Map<string, string> {
+  const prs = new Map<string, string>();
+  for (const line of output.split('\n')) {
+    const space = line.indexOf(' ');
+    const key = space === -1 ? '' : line.slice(0, space);
+    const url = line.slice(space + 1).trim();
+    if (!key.startsWith('branch.') || !key.endsWith('.gnosis-pr') || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url))
+      continue;
+    const branch = key.slice('branch.'.length, -'.gnosis-pr'.length);
+    if (branch) prs.set(branch, url);
+  }
+  return prs;
 }
 
 /** Parses `git rev-list --left-right --count <base>...HEAD`: the left side is the base's, the right side HEAD's. */

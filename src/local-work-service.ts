@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { LocalCloneEntry } from '../lib/local-clone';
 import {
   lastActivity,
+  parseBranchPrs,
   parseLeftRight,
   statusPaths,
   parseStatus,
@@ -243,7 +244,14 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
   async function readRepo(entry: LocalCloneEntry, refreshDefault: boolean): Promise<LocalWorkRepo> {
     const repo: LocalWorkRepo = { repo: entry.repo, clonePath: entry.path, remote: entry.remote, worktrees: [] };
     try {
-      const [list, base] = await Promise.all([listWorktrees(entry.path), defaultBranch(entry, refreshDefault)]);
+      const [list, base, prs] = await Promise.all([
+        listWorktrees(entry.path),
+        defaultBranch(entry, refreshDefault),
+        // Branches Open in worktree made, with their PR: one config read per repository. None is fine.
+        run(entry.path, ['config', '--get-regexp', '^branch\\..*\\.gnosis-pr$'], { okCodes: [1] })
+          .then(parseBranchPrs)
+          .catch(() => new Map<string, string>()),
+      ]);
       if (base) repo.defaultBranch = base;
       const all = parseWorktreeList(list);
       const records = all.filter((record) => !record.bare);
@@ -252,6 +260,10 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
         // path would miss it when the two are spelled differently (Windows short names such as RUNNER~1, case).
         records.map((record) => readWorktree(record, record === all[0], base))
       );
+      for (const worktree of repo.worktrees) {
+        const pr = worktree.branch ? prs.get(worktree.branch) : undefined;
+        if (pr) worktree.pr = pr;
+      }
       await markIgnored(all[0] && !all[0].bare ? canonicalPath(all[0].path) : entry.path, repo.worktrees);
     } catch (error) {
       controller.signal.throwIfAborted();

@@ -68,6 +68,7 @@ export function prLocalBadge(
  * Each open PR whose head branch is checked out in a linked clone's worktree (`openPrForBranch`), by PR url. The
  * status pass does not read where each branch pushes, so only a PR whose head repository is the clone's own links
  * (a clone of the fork the PR comes from, or a same-repository PR); a branch that pushes to another fork does not.
+ * A branch Open in worktree made for a PR (`LocalWorktree.pr`) links to that PR whatever its head repository.
  * Prunable, detached and unreadable worktrees link nothing. When two worktrees hold the same PR's branch (two
  * clones), the one with local work wins.
  */
@@ -80,7 +81,9 @@ export function linkPrWorktrees(
   for (const repo of snapshot.repos) {
     for (const worktree of repo.worktrees) {
       if (worktree.prunable !== undefined || worktree.detached || worktree.error) continue;
-      const pr = openPrForBranch(known, repo.repo, worktree.branch ?? worktree.status?.branch);
+      // A branch Open in worktree made names its PR, so a fork PR checked out in the upstream clone links too.
+      const marked = worktree.pr ? known.find((pr) => pr.url === worktree.pr && pr.state === 'open' && !pr.merged) : undefined;
+      const pr = marked ?? openPrForBranch(known, repo.repo, worktree.branch ?? worktree.status?.branch);
       if (!pr) continue;
       const link = { repo: repo.repo, path: worktree.path, worktree, badge: prLocalBadge(worktree, pr, repo.remote) };
       const held = links.get(pr.url);
@@ -140,4 +143,24 @@ export function sharedViewedKeys(
     shared.set(file.path, changeContentKey(pr.url, theirs.path, theirs.changeId));
   }
   return shared;
+}
+
+/**
+ * The worktree that holds a PR's branch whatever the PR's state, for a merged or closed PR's "Remove worktree" and for
+ * Clean up merged: the branch Open in worktree made for it, else its head branch in a clone of its head repository.
+ */
+export function worktreeForPr(
+  snapshot: LocalWorkSnapshot | undefined,
+  pr: Pick<ReviewMember, 'url' | 'repo' | 'headRepo' | 'headBranch'>
+): { repo: string; worktree: LocalWorktree } | undefined {
+  if (!snapshot) return undefined;
+  const head = (pr.headRepo || pr.repo).toLowerCase();
+  for (const pass of ['marked', 'branch'] as const)
+    for (const repo of snapshot.repos)
+      for (const worktree of repo.worktrees) {
+        if (worktree.prunable !== undefined || worktree.detached || worktree.main) continue;
+        if (pass === 'marked' ? worktree.pr === pr.url : !worktree.pr && repo.repo.toLowerCase() === head && (worktree.branch ?? worktree.status?.branch) === pr.headBranch)
+          return { repo: repo.repo, worktree };
+      }
+  return undefined;
 }

@@ -5,6 +5,7 @@ import {
   Copy,
   EyeOff,
   FolderGit2,
+  FolderMinus,
   GitBranch,
   GitCommitHorizontal,
   Link2,
@@ -36,6 +37,9 @@ import {
 } from '../lib/use-local-work';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu';
 import { toast } from './ui/toast';
+import { CleanupMergedDialog, type CleanupCandidate } from './WorktreeRemoveDialog';
+import { cleanAndPushed, requestWorktreeRemoval } from '../lib/pr-worktree';
+import type { ReviewMember } from '../lib/workbench';
 
 export interface LocalWorkTarget {
   repo: string;
@@ -56,9 +60,12 @@ export function LocalWorkNav({
   onOpen,
   onLinkClone,
   open,
+  knownPrs,
 }: {
   /** The worktree open in the workspace, if any: it always shows. */
   open?: string;
+  /** PRs the workbench knows, for Clean up merged… (worktrees Open in worktree made name their PR themselves). */
+  knownPrs?: readonly ReviewMember[];
   snapshot: LocalWorkSnapshot | undefined;
   watchedRepos: readonly string[];
   onOpen: (target: LocalWorkTarget) => void;
@@ -82,6 +89,7 @@ export function LocalWorkNav({
           collapsed={collapsed.has(repo.repo.toLowerCase())}
           open={open}
           onOpen={onOpen}
+          knownPrs={knownPrs}
         />
       ))}
       {(unlinked.length > 0 || !repos.length) && (
@@ -125,7 +133,9 @@ function LocalWorkRepoGroup({
   collapsed,
   open,
   onOpen,
+  knownPrs,
 }: {
+  knownPrs?: readonly ReviewMember[];
   repo: LocalWorkRepo;
   name: string;
   hidden: ReadonlySet<string>;
@@ -253,6 +263,7 @@ function LocalWorkRepoGroup({
               {!list.recent.length && !list.more.length && !list.hidden && !ignoredCount && (
                 <p className="local-work-empty">No worktrees.</p>
               )}
+              <CleanupMerged repo={repo} knownPrs={knownPrs} />
             </>
           )}
         </div>
@@ -359,6 +370,15 @@ function WorktreeRow({
           <EyeOff size={15} />
           Hide worktree
         </ContextMenuItem>
+        {!worktree.main && worktree.prunable === undefined && (
+          <ContextMenuItem
+            className="entry-menu-item"
+            onClick={() => requestWorktreeRemoval({ repo, path: worktree.path, ...(branch ? { branch } : {}) })}
+          >
+            <FolderMinus size={15} />
+            Remove worktree…
+          </ContextMenuItem>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -377,5 +397,77 @@ export function LocalWorkRefresh({ refreshing, onRefresh }: { refreshing: boolea
     >
       <RefreshCw size={12} aria-hidden="true" className={refreshing ? 'animate-spin' : undefined} />
     </button>
+  );
+}
+
+/** The worktrees that may have a merged or closed PR: the ones Open in worktree made, and branches of closed PRs known. */
+function cleanupLeads(repo: LocalWorkRepo, knownPrs: readonly ReviewMember[] | undefined) {
+  return repo.worktrees.flatMap((worktree) => {
+    if (worktree.main || worktree.detached || worktree.prunable !== undefined) return [];
+    const branch = worktree.branch ?? worktree.status?.branch;
+    const known = worktree.pr
+      ? knownPrs?.find((pr) => pr.url === worktree.pr)
+      : knownPrs?.find(
+          (pr) => pr.headBranch === branch && (pr.headRepo || pr.repo).toLowerCase() === repo.repo.toLowerCase() && (pr.merged || pr.state === 'closed')
+        );
+    // A PR the workbench holds open is not a lead; one it does not hold is asked of GitHub when the dialog opens.
+    if ((!worktree.pr && !known) || (known && known.state === 'open' && !known.merged)) return [];
+    return [{ worktree, url: worktree.pr ?? known?.url ?? '', known }];
+  });
+}
+
+/**
+ * Clean up merged… (docs/local-work.md, "Open in worktree"): the repository's worktrees whose PR merged or closed, as a
+ * checklist. Each PR's state is asked of GitHub when the dialog opens; nothing is removed until the reader confirms.
+ */
+function CleanupMerged({ repo, knownPrs }: { repo: LocalWorkRepo; knownPrs?: readonly ReviewMember[] }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [candidates, setCandidates] = useState<CleanupCandidate[]>([]);
+  const leads = cleanupLeads(repo, knownPrs);
+  if (!leads.length) return null;
+  const start = () => {
+    setOpen(true);
+    setLoading(true);
+    setCandidates([]);
+    void Promise.all(
+      leads.map(async ({ worktree, url, known }): Promise<CleanupCandidate | undefined> => {
+        let state: 'open' | 'merged' | 'closed' | undefined = known ? (known.merged ? 'merged' : known.state === 'closed' ? 'closed' : 'open') : undefined;
+        let headSha = known?.headSha;
+        // A PR the workbench does not hold, or one it holds open: GitHub says what it is now.
+        if (!known || state === 'open')
+          try {
+            const read = await window.electronAPI.getPrState(url);
+            state = read.prState;
+            headSha = read.headSha;
+          } catch {
+            return undefined;
+          }
+        if (state !== 'merged' && state !== 'closed') return undefined;
+        const number = Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
+        return {
+          repo: repo.repo,
+          path: worktree.path,
+          ...(worktree.branch ? { branch: worktree.branch } : {}),
+          pr: { url, number, state, ...(known?.title ? { title: known.title } : {}) },
+          ready: cleanAndPushed(worktree, headSha),
+        };
+      })
+    )
+      .then((found) => setCandidates(found.filter((entry): entry is CleanupCandidate => !!entry)))
+      .finally(() => setLoading(false));
+  };
+  return (
+    <>
+      <button
+        className="local-work-hidden local-work-cleanup"
+        title="Remove worktrees whose PR merged or closed, after you choose them"
+        data-local-work-cleanup={repo.repo}
+        onClick={start}
+      >
+        <span className="sidebar-label">Clean up merged…</span>
+      </button>
+      {open && <CleanupMergedDialog candidates={candidates} loading={loading} onClose={() => setOpen(false)} />}
+    </>
   );
 }

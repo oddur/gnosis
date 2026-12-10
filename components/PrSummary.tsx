@@ -43,6 +43,7 @@ import { PrCommitsView } from './PrCommitsView';
 import { PrChangesView, type ChangesInitialFile } from './PrChangesView';
 import { LocalWorkspace } from './LocalWorkspace';
 import { PrScopeSwitch } from './PrScopeSwitch';
+import { PrWorktreeHeaderAction } from './PrWorktreeHeaderAction';
 import type { PrScope, PrWorktreeLink } from '../lib/local-pr-link';
 import type { LocalWorkSnapshot } from '../lib/local-work';
 import { AgentBriefView } from './AgentBriefView';
@@ -779,7 +780,7 @@ function PrSummaryContent({
           </div>
         </div>
         <TriageBar urls={item.subject.members.map((member) => member.url)} onLeave={onQueue ?? onBack} />
-        <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} starredUrls={starredUrls}
+        <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
           busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra}
           conflictState={conflictStateFrom([...signals, ...item.subject.members.map((m) => statuses[m.url]?.signals)])}
           onRefresh={() => { onRetryStatus(); setActionsRefresh((n) => n + 1); }}>{actions => <header className="pr-overview-heading">
@@ -791,6 +792,7 @@ function PrSummaryContent({
               <PrStarMarker members={item.subject.members} starredUrls={starredUrls} />
               {stacked && onRenameStack && !renaming && <button className="workbench-icon" aria-label="Rename stack" title="Rename stack on this computer" onClick={() => { setName(item.subject.name ?? item.subject.title); setNameError(''); setRenaming(true); }}><Pencil size={15} /></button>}
               {account && canSnooze(item.subject.members) && <button className="workbench-icon pr-snooze-button" aria-label={stacked ? 'Snooze stack' : 'Snooze PR'} title={stacked ? 'Snooze stack' : 'Snooze PR'} onClick={() => openSnoozePicker({ groups: [item.subject.members] })}><AlarmClock size={15} /></button>}
+              <PrWorktreeHeaderAction subject={item.subject} />
               {actions}
               {stacked && <StackMergeActions subject={item.subject} signals={signals} checks={checks.values} onChanged={onRetryStatus} />}
             </div>

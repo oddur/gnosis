@@ -18,24 +18,16 @@ export const openTerminalAppLabel = (preferences: Preferences | null | undefined
 };
 
 /**
- * Open terminal (docs/terminal.md): the worktree in the reader's own terminal app, as Open in editor opens a file in
- * their editor. Main reads the saved app; with none saved, or one no longer installed, a picker lists the installed
- * apps, and the choice is kept. Shown for every worktree Gnosis lists, standalone and inside its PR.
+ * Opens the reader's terminal app in a listed worktree, with the picker when no app is saved yet. `chooser` renders the
+ * picker; mount it once beside whatever calls `open`. Used by the Open in terminal button and Open in worktree's notice.
  */
-export function OpenTerminalAppButton({
-  repo,
-  folder,
-  preferences,
-}: {
-  repo: string;
-  folder: string;
-  preferences: Preferences | null | undefined;
-}) {
+export function useTerminalAppOpener() {
   const [choices, setChoices] = useState<TerminalApp[]>();
+  const [target, setTarget] = useState<{ repo: string; folder: string }>();
   const [busy, setBusy] = useState(false);
-  const label = openTerminalAppLabel(preferences);
-  const open = async (choose?: TerminalAppKind) => {
+  const open = async (repo: string, folder: string, choose?: TerminalAppKind) => {
     setBusy(true);
+    setTarget({ repo, folder });
     try {
       const result = await window.electronAPI.openTerminalApp(repo, folder, choose);
       if (result.status === 'choose') setChoices(result.apps);
@@ -54,6 +46,60 @@ export function OpenTerminalAppButton({
       setBusy(false);
     }
   };
+  const chooser = (
+    <Dialog open={!!choices} onOpenChange={(next) => !next && !busy && setChoices(undefined)}>
+      <DialogContent className="open-terminal-app-dialog" showCloseButton={!busy}>
+        <DialogHeader>
+          <DialogTitle>{choices?.length ? 'Open the worktree in which terminal?' : 'No terminal app found'}</DialogTitle>
+          <DialogDescription>
+            {choices?.length
+              ? 'Gnosis remembers your choice. Change it in Settings › Integrations.'
+              : 'Gnosis looks for Ghostty, iTerm, Terminal, Warp, Windows Terminal and x-terminal-emulator. Use the terminal at the bottom of the worktree instead (⌃`).'}
+          </DialogDescription>
+        </DialogHeader>
+        {!!choices?.length && (
+          <div className="open-terminal-app-choices" role="group" aria-label="Installed terminal apps">
+            {choices.map((app, index) => (
+              <Button
+                key={app.kind}
+                variant="outline"
+                autoFocus={index === 0}
+                disabled={busy}
+                data-terminal-app={app.kind}
+                onClick={() => target && void open(target.repo, target.folder, app.kind)}
+              >
+                {app.name}
+              </Button>
+            ))}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={() => setChoices(undefined)}>
+            Cancel
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+  return { open, chooser, busy };
+}
+
+/**
+ * Open terminal (docs/terminal.md): the worktree in the reader's own terminal app, as Open in editor opens a file in
+ * their editor. Main reads the saved app; with none saved, or one no longer installed, a picker lists the installed
+ * apps, and the choice is kept. Shown for every worktree Gnosis lists, standalone and inside its PR.
+ */
+export function OpenTerminalAppButton({
+  repo,
+  folder,
+  preferences,
+}: {
+  repo: string;
+  folder: string;
+  preferences: Preferences | null | undefined;
+}) {
+  const { open, chooser, busy } = useTerminalAppOpener();
+  const label = openTerminalAppLabel(preferences);
   return (
     <>
       <Button
@@ -63,46 +109,12 @@ export function OpenTerminalAppButton({
         title={`${label}, in this worktree’s folder`}
         data-open-terminal-app=""
         disabled={busy}
-        onClick={() => void open()}
+        onClick={() => void open(repo, folder)}
       >
         <SquareArrowOutUpRight size={14} aria-hidden="true" />
         {label}
       </Button>
-      <Dialog open={!!choices} onOpenChange={(next) => !next && !busy && setChoices(undefined)}>
-        <DialogContent className="open-terminal-app-dialog" showCloseButton={!busy}>
-          <DialogHeader>
-            <DialogTitle>
-              {choices?.length ? 'Open the worktree in which terminal?' : 'No terminal app found'}
-            </DialogTitle>
-            <DialogDescription>
-              {choices?.length
-                ? 'Gnosis remembers your choice. Change it in Settings › Integrations.'
-                : 'Gnosis looks for Ghostty, iTerm, Terminal, Warp, Windows Terminal and x-terminal-emulator. Use the terminal at the bottom of the worktree instead (⌃`).'}
-            </DialogDescription>
-          </DialogHeader>
-          {!!choices?.length && (
-            <div className="open-terminal-app-choices" role="group" aria-label="Installed terminal apps">
-              {choices.map((app, index) => (
-                <Button
-                  key={app.kind}
-                  variant="outline"
-                  autoFocus={index === 0}
-                  disabled={busy}
-                  data-terminal-app={app.kind}
-                  onClick={() => void open(app.kind)}
-                >
-                  {app.name}
-                </Button>
-              ))}
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={() => setChoices(undefined)}>
-              Cancel
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {chooser}
     </>
   );
 }

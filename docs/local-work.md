@@ -299,3 +299,106 @@ Explanation. It is shaped as a PR's Commits tab (`PrCommitsView`), in `component
   a blob. Untracked nested repositories do not count as uncommitted files, as Changes leaves them out.
 - **Root commits** compare with the repository's own empty tree (`git hash-object -t tree --stdin`, not written), so
   SHA-256 repositories work too.
+
+## Open in worktree
+
+Open in worktree checks a PR out in its own worktree of a linked clone, to work on it, run it and test it. The agreed
+design is from 2026-12-10 (one PR). Main runs all the Git work (`src/pr-worktree-service.ts`), through `runLocalGit`
+with argument arrays, timeouts, no prompts and no optional locks. The renderer names a PR, a listed worktree
+(`knownWorktree`) or a repository, nothing else. The pure rules are in `lib/pr-worktree.ts`.
+
+### What gets checked out
+
+- **The clone.** The linked clone of the PR's base repository, else of its head repository (a clone of the fork). With
+  none, a dialog offers **Link an existing clone…** (the folder needs a remote that points at the repository, as in
+  Settings) or **Clone it…**: `git clone` into a folder you choose, by default beside the other linked clones or in
+  `~/code`, with Git's progress shown. Then it carries on. The hidden research clone is never used.
+- **The remote.** Matched by URL (`git config --get-regexp ^remote\..*\.url$`, so `insteadOf` does not hide the GitHub
+  URL; https, ssh and `.git` spellings alike). A remote of the head repository tracks the branch; else, for a fork, the
+  base repository's remote serves `refs/pull/N/head`. The clone's configured remote wins a tie. When nothing matches,
+  you pick a remote.
+- **Same-repository PRs:** `git fetch <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>`, then
+  `git worktree add --track -b <branch> <folder> <remote>/<branch>`. A local branch that exists is checked out as it
+  is, never moved.
+- **Fork PRs without the fork as a remote:** `refs/pull/N/head` is fetched into `refs/gnosis/pull/N/head` (not a
+  branch, not under a remote), and the worktree gets a local branch named after the head branch. When that name is
+  taken by a branch that is not this PR's (often `main`), the branch is `<head owner>/<head branch>`. No remote is
+  added. In the PR link, **Add fork remote** shows only when GitHub reports `maintainerCanModify` (main asks GitHub
+  again before it adds it); it adds the fork in the clone remote's URL form and makes the branch track it.
+- **The marker.** A branch Gnosis makes gets `branch.<name>.gnosis-pr = <PR url>`. The status pass reads all of them
+  with one `git config --get-regexp` per repository (`LocalWorktree.pr`), so a fork PR's worktree links to its PR, and
+  Clean up merged finds it.
+- **Reuse first.** When the branch is checked out in a worktree of the clone (the main checkout included), that one
+  opens. Prunable records hold nothing.
+- **The folder.** `<parent>/<clone>.worktrees/<slug>`, the slug being the branch with `/` turned into `-`, or the
+  folder in Settings › Repositories › Worktrees. A folder that exists, or that Git has registered, gets `-2`, `-3` and
+  on. Nothing is overwritten.
+
+### After it's created
+
+- Local work refreshes before the answer comes back. The tab on screen then opens the PR's Changes in the **Local
+  branch** scope; a PR the workbench does not hold opens the worktree on its own page.
+- **The notice** (a toast): Open in editor (the folder: VS Code, Cursor and Zed through their `file` URL, a custom
+  command with the folder as `{path}`; JetBrains has no folder URL and says so) · Open in terminal · Open terminal drawer
+  (the worktree's own page with the drawer open, since the drawer lives there).
+- **Setup** (Settings › Repositories › Worktrees, both empty at first): files copied from the main checkout with
+  `COPYFILE_EXCL` (never over a file, never a symlink, never from outside the clone or into a folder that points out of
+  the worktree), and a setup command. The command runs in a new terminal of the worktree, typed by main from the saved
+  settings; main asks once per command (`setup-commands.json` keeps the confirmed hashes). The lockfile suggests a
+  command (`suggestSetupCommand`), which runs only once saved.
+- No agent starts.
+
+### Removal
+
+- **Remove worktree…** is in the Local work row's menu, the worktree's own page, and the PR's menu while it is linked.
+- Main lists what would be lost: tracked changes and untracked files (`git status --porcelain=v2
+  --untracked-files=all`) and commits on no remote-tracking ref and not in `refs/gnosis` (`git rev-list HEAD --not
+  --remotes --glob=refs/gnosis`). Ignored files are not work; they go with the folder, and the dialog says so.
+- Clean: one confirmation, then `git worktree remove`. Anything to lose: the lists, **Keep worktree**, and **Remove
+  anyway (discard N changes)**, which asks again. The forced removal carries a token of the state shown; main refuses
+  it if anything changed since (the dialog shows the new state).
+- The main checkout and locked worktrees are refused in main. The worktree's terminals close first, with the usual
+  notification.
+- Then **Delete the branch too?** Main deletes it only when no worktree has it and every commit is on a remote or in
+  `refs/gnosis`, with `git update-ref -d <ref> <tip>`, and drops its config section. Otherwise it stays, and says why.
+- **After merge or close:** the PR header shows "PR merged · Remove worktree" when the worktree is clean and pushed
+  (`cleanAndPushed`); one click removes it, through the same checks. **Clean up merged…** under each repository in
+  Local work (shown when a worktree was made by Open in worktree or holds a known closed PR's branch) asks GitHub for
+  each PR's state and lists the merged and closed ones as a checklist. Only clean, pushed ones can be ticked; their
+  branches go too when every commit is on a remote. Nothing is removed by itself.
+
+### Keeping in step
+
+- The PR link's local scopes, and the worktree's own page, show "PR has N new commits · Pull" or "Diverged: X here, Y
+  on GitHub" (`WorktreeSyncBar`). The PR's branch is fetched on the Local work rule: on open and on focus at most every
+  10 minutes, and after the reader's Refresh in Local work; a Local work pass recounts without fetching.
+- **Pull** is `git merge --ff-only <the commit shown>`. It is off, with the reason, when uncommitted or untracked files
+  are among the files the pull would change, when a merge, rebase, cherry-pick or revert is in progress, or when HEAD
+  is detached. A commit the reader did not see is refused ("look again").
+- **Diverged:** a hint and Open terminal drawer. Gnosis never merges, rebases or pushes.
+
+### Entry points
+
+The PR header ("Open in worktree", or "Go to worktree" when linked), the PR's menu and each queue row's menu, the
+command palette, and ⌘⇧W (Ctrl+Shift+W elsewhere; free before, and left to the shell inside a terminal on Windows and
+Linux). A stack offers its top PR (`stackTopMember`); each member's own menu opens that member. Only the tab on screen
+answers a request. Menus read the PR links when they open (`LocalPrLinksRefContext`), so a status pass does not
+re-render rows.
+
+### Decisions
+
+- The design's "N up to date" fold no longer exists (the list shows the five most recent worktrees and folds the rest
+  under "N more"), so Clean up merged… is a quiet line under each repository instead.
+- A fork PR's branch takes `<owner>/<branch>` when its plain name is taken; Gnosis never reuses or moves a branch that
+  is not marked as this PR's.
+- Clone it… uses `https://github.com/<repo>.git`. A private repository needs a credential helper; the error says what
+  Git said, and Link an existing clone… stays available.
+
+### Tests
+
+- Unit: `tests/pr-worktree.test.ts`: planning (same-repository, fork, an existing branch, a branch checked out
+  elsewhere), slugs and folder collisions, remote matching, removal safety, pull safety, the setup suggestion and the
+  copy that never overwrites, with real Git in temporary folders.
+- Browser: `node scripts/test-workbench.mjs --open-in-worktree` (`tests/open-in-worktree-browser.ts`): a synthetic
+  clone and the fixture's PR; Open in worktree creates it, the scope switches and Local work lists it, Go to worktree
+  shows, Remove refuses while dirty and works when clean, and Pull shows when the PR's branch moves.

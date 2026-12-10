@@ -27,6 +27,7 @@ export const OS_SENSITIVE_SUITES = {
   'pr-actions': 'modifier shortcuts through native key events, and focus',
   'open-in-editor': 'modifier shortcuts; failed on Windows only in recent runs',
   terminal: 'real shells through node-pty: a PTY on macOS and Linux, ConPTY and PowerShell on Windows',
+  'open-in-worktree': 'real git worktrees, folder paths and file removal on each file system',
   mermaid: 'native wheel events: a sideways swipe pans, a vertical wheel scrolls; wheel deltas differ per OS',
   // The window size the screen allows (macOS and Windows runners clamp a 1280px window to about 1024px)
   default: 'window sizes and layout at 1280px, which the macOS and Windows screens clamp',
