@@ -14,7 +14,7 @@ import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
 import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
-import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
+import { Bot, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
 import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
 import { useChatProviderProblem } from '../lib/use-chat-available';
@@ -60,6 +60,7 @@ import { useChangesComments } from './useChangesComments';
 import { ExplainedChangesContext } from '../lib/explained-changes';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
+import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
@@ -138,7 +139,8 @@ export function PrFileInspection({
   classificationTags?: ReactNode;
   preferences: Preferences;
   discussion: ReturnType<typeof usePrDiscussions>;
-  onViewedNext?: () => void;
+  /** Viewed & next: goes on to the next unviewed file; with none after this one, says where it ended. */
+  onViewedNext?: () => ViewedEnd | undefined;
   onAsk: (text: string) => void;
   onOpenCurrentFile?: (url: string, path: string) => void;
 }) {
@@ -194,6 +196,8 @@ export function PrFileInspection({
   // Unmounted (scrolled far away, or the view closed): the reader has left it, and it shows collapsed when it returns.
   useEffect(() => () => releaseHeld({ only: activeKey }), [activeKey]);
   const headerRef = useRef<HTMLElement>(null);
+  // Where Viewed & next ended on this file: nothing unviewed after it (components/ViewedNextButton.tsx).
+  const [viewedEnd, setViewedEnd] = useState<ViewedEnd>();
   const [markdownResult, setMarkdownResult] = useState<{ key: string; file: string; value: MarkdownReview }>();
   const [markdownError, setMarkdownError] = useState<{ key: string; message: string }>();
   const [markdownAttempt, setMarkdownAttempt] = useState(0);
@@ -937,7 +941,7 @@ export function PrFileInspection({
     releaseHeld({ except: andNext ? undefined : activeKey });
     setJumpedOpen(false);
     void progress.markFileViewed(activeKey, true);
-    if (andNext) onViewedNext?.();
+    setViewedEnd(andNext ? onViewedNext?.() : undefined);
   }
   const ask = (text = '') => onAsk(text);
   const selectedCode = () => {
@@ -1123,10 +1127,7 @@ export function PrFileInspection({
             Viewed
           </label>
           {onViewedNext && (
-            <Button variant="outline" size="sm" data-viewed-next onClick={() => mark(true)}>
-              <CheckCheck size={14} aria-hidden="true" />
-              <span className="changes-file-action-label">Viewed & next</span>
-            </Button>
+            <ViewedNextButton onClick={() => mark(true)} />
           )}
           {!commit && !local && !showingPreview && !showingSchema && !compactMove && (
             <Button
@@ -1468,6 +1469,20 @@ export function PrFileInspection({
       data-markdown-switch={markdown && !compactMove ? '' : undefined}
     >
       {fileHeader}
+      {viewedEnd && viewed && (
+        <ViewedEndNotice
+          earlier={viewedEnd.earlier}
+          noun="file"
+          done="All files viewed"
+          onGoFirst={
+            viewedEnd.goFirst &&
+            (() => {
+              setViewedEnd(undefined);
+              viewedEnd.goFirst?.();
+            })
+          }
+        />
+      )}
       {!commit && comments.feedback}
       {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
       {!compactMove && quickEdit.pane}

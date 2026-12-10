@@ -38,6 +38,8 @@ import {
   type SlideFileGroup,
 } from '@/lib/slide-file-groups';
 import { ReviewFileHeader } from './ReviewFileHeader';
+import { ViewedEndNotice } from './ViewedNextButton';
+import { keepInPlace } from '@/lib/diff-layout';
 import { MovedSliceNote } from './MovedSliceNote';
 import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
@@ -139,6 +141,16 @@ export interface SlideViewProps {
   onSectionViewedChange?: (section: number, next: boolean) => void;
   /** Viewed & next section: marks the section viewed and goes to the next one (V). */
   onSectionViewedNext?: (section: number) => void;
+  /**
+   * Viewed & next on a file block: marks the file (or this section's part of it) seen, as its checkbox does, and goes
+   * to the next unread block (lib/explanation-viewed-next.ts). `run` is which block of the file it is in the section.
+   */
+  onFileViewedNext?: (section: number, filePath: string, run: number) => void;
+  /**
+   * Where Viewed & next ended in this section: nothing unread after the block, so it stayed. The block shows how many
+   * earlier parts are unread, with Go to first, or that all is read.
+   */
+  viewedEnd?: { filePath: string; run: number; earlier: number; note?: string; onGoFirst?: () => void };
   onContinue?: () => void;
   nextTopicTitle?: string | null;
   showReviewSuggestions?: boolean;
@@ -521,6 +533,8 @@ function SlideViewContent({
   sectionViewed,
   onSectionViewedChange,
   onSectionViewedNext,
+  onFileViewedNext,
+  viewedEnd,
   onContinue,
   nextTopicTitle,
   showReviewSuggestions = true,
@@ -1035,7 +1049,11 @@ function SlideViewContent({
               }}
               checked={sectionViewed === 'all'}
               aria-checked={sectionViewed === 'some' ? 'mixed' : undefined}
-              onChange={(event) => onSectionViewedChange(sectionNumber, event.target.checked)}
+              onChange={(event) => {
+                // The page stays put while the section's blocks fold or open.
+                keepInPlace(event.currentTarget);
+                onSectionViewedChange(sectionNumber, event.target.checked);
+              }}
             />
             Section viewed
           </label>
@@ -1335,6 +1353,7 @@ function SlideViewContent({
             onMarkFileViewed={
               changeViewed
                 ? () => {
+                    if (headerRef.current) keepInPlace(headerRef.current);
                     setFileGroupsExpanded(false);
                     changeViewed(true);
                   }
@@ -1397,8 +1416,19 @@ function SlideViewContent({
               onViewedChange={
                 changeViewed
                   ? (next) => {
+                      // A tick never moves the page: the header stays where it is as its blocks fold or open.
+                      if (headerRef.current) keepInPlace(headerRef.current);
                       setFileGroupsExpanded(!next);
                       changeViewed(next);
+                    }
+                  : undefined
+              }
+              onViewedNext={
+                changeViewed && onFileViewedNext
+                  ? () => {
+                      // Folds as a tick of its box does.
+                      setFileGroupsExpanded(false);
+                      onFileViewedNext(sectionNumber, filePath, run);
                     }
                   : undefined
               }
@@ -1425,6 +1455,15 @@ function SlideViewContent({
                   : undefined
               }
             />
+            {viewedEnd?.filePath === filePath && viewedEnd.run === run && (
+              <ViewedEndNotice
+                earlier={viewedEnd.earlier}
+                noun="part"
+                done="All read in this explanation"
+                note={viewedEnd.note}
+                onGoFirst={viewedEnd.onGoFirst}
+              />
+            )}
             <div id={contentId} className="review-file-content" hidden={!expanded}>
               {moves.map((entry) => (
                 <MovedSliceNote

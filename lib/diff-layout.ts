@@ -301,6 +301,50 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   return Object.assign(stop, { active: () => !stopped });
 }
 
+/**
+ * Keeps `element` where it is in the view while a change it caused lays out: a file header whose Viewed box was ticked,
+ * as its block folds, other blocks of the file fold with it, and code above changes height. Whatever moved it, scroll
+ * anchoring included, is made up after layout and before paint (ResizeObserver), so the header stays put and only what
+ * is below it moves. For `duration` ms; the reader's wheel, pointer, key or touch ends it at once, and while it holds,
+ * the Explanation's landing hold leaves the scroller to it (noteFollower). Returns a function that stops.
+ */
+export function keepInPlace(element: HTMLElement, duration = 1000) {
+  const scroller = element.closest<HTMLElement>('[data-diff-scroller]');
+  if (!scroller) return () => {};
+  const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+  const top = () => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  const place = top();
+  let stopped = false;
+  const correct = () => {
+    if (stopped) return;
+    if (!element.isConnected || !scroller.clientHeight) {
+      stop();
+      return;
+    }
+    const shift = top() - place;
+    if (Math.abs(shift) > 1) scroller.scrollTop += shift;
+  };
+  const observer = new ResizeObserver(correct);
+  const timer = setTimeout(stop, duration);
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer);
+    observer.disconnect();
+    scroller?.removeEventListener('scroll', correct);
+    for (const type of inputs) window.removeEventListener(type, stop, { capture: true });
+  }
+  for (const child of scroller.children) observer.observe(child);
+  observer.observe(element);
+  scroller.addEventListener('scroll', correct, { passive: true });
+  // Added after the event that ticked the box has passed, so that event does not end it.
+  queueMicrotask(() => {
+    if (!stopped) for (const type of inputs) window.addEventListener(type, stop, { capture: true, passive: true });
+  });
+  noteFollower(scroller, () => !stopped);
+  return stop;
+}
+
 /** Scroll to a target that can move while lazily drawn content changes height on the way. A destination computed
  * before a smooth scroll begins goes stale as the chunks it passes render, and browser scroll anchoring cannot
  * help: that content is below the anchor. So when the scroll ends it is put on the target itself, which is then

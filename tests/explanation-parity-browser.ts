@@ -736,6 +736,86 @@ void app.whenReady().then(async () => {
     await wait(`!!${partBox(4)}`, 500);
     assert.equal((await partState(4)).checked, false, 'Opening Changes does not check the box');
 
+    // ── Viewed & next (lib/explanation-viewed-next.ts): a tick keeps the page still; Viewed & next only goes forward ──
+    {
+      const doc = "document.querySelector('.explanation-document')";
+      const group = (section: number, file: string) =>
+        `[...document.querySelectorAll('[data-explanation-section="${section}"] .review-file-group')].find(g=>g.dataset.filePath.endsWith('/${file}')&&g.dataset.fileRun==='0')`;
+      const header = (section: number, file: string) => `${group(section, file)}.querySelector(':scope > .changes-file-header')`;
+      const box = (section: number, file: string) => `${group(section, file)}.querySelector('.review-file-viewed input')`;
+      const nextButton = (section: number, file: string) => `${group(section, file)}.querySelector('[data-viewed-next]')`;
+      /** A header's top against the document's, in px. */
+      const headerTop = (section: number, file: string) =>
+        js<number>(`${header(section, file)}.getBoundingClientRect().top-${doc}.getBoundingClientRect().top`);
+      const focusedIn = (section: number, file: string) => `${group(section, file)}.contains(document.activeElement)&&document.activeElement.matches('[data-viewed-next]')`;
+      /** Its block's top is at the document's top, or the document is as far down as it goes. */
+      const landed = (section: number, file: string) =>
+        `(()=>{const d=${doc};const top=${group(section, file)}.getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(d.scrollTop+d.clientHeight>=d.scrollHeight-2&&top>=0&&top<d.clientHeight)})()`;
+      const dump = () =>
+        js<string>(
+          `JSON.stringify({scrollTop:${doc}.scrollTop,active:document.activeElement?.closest('.review-file-group')?.dataset.filePath+'@'+document.activeElement?.closest('[data-explanation-section]')?.dataset.explanationSection,blocks:[...document.querySelectorAll('[data-explanation-section] .review-file-group')].map(g=>[g.closest('[data-explanation-section]').dataset.explanationSection,g.dataset.filePath.split('/').pop(),g.dataset.fileRun,g.querySelector('.review-file-viewed input')?.checked,Math.round(g.getBoundingClientRect().top-${doc}.getBoundingClientRect().top)])})`
+        );
+      const waitState = (expression: string) =>
+        wait(expression, 500).catch(async (error: unknown) => {
+          throw Error(`${error instanceof Error ? error.message : String(error)}\nState: ${await dump()}`);
+        });
+      const press = (key: string, shiftKey = false) =>
+        js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shiftKey},bubbles:true,cancelable:true}))`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitState(`!!${group(4, 'scope.ts')}&&!!${group(4, 'imports.ts')}&&!${box(4, 'scope.ts')}.checked&&!${box(4, 'imports.ts')}.checked`);
+
+      // Ticking Viewed never moves the page: read part way down scope.ts's block, its header pinned at the top, the
+      // block folds and the header stays where it was.
+      await js(`(()=>{const d=${doc};const g=${group(4, 'scope.ts')};d.scrollTop+=g.getBoundingClientRect().top-d.getBoundingClientRect().top+Math.min(200,g.offsetHeight/2)})()`);
+      await waitState(`${group(4, 'scope.ts')}.getBoundingClientRect().top<${doc}.getBoundingClientRect().top-40`);
+      const pinned = await headerTop(4, 'scope.ts');
+      await js(`${box(4, 'scope.ts')}.click()`);
+      await waitState(`${box(4, 'scope.ts')}.checked&&${group(4, 'scope.ts')}.querySelector(':scope > .review-file-content').hidden`);
+      assert.ok(Math.abs((await headerTop(4, 'scope.ts')) - pinned) <= 2, `Ticking Viewed keeps the header in place: ${pinned} → ${await headerTop(4, 'scope.ts')}`);
+      await js(`${box(4, 'scope.ts')}.click()`);
+      await waitState(`!${box(4, 'scope.ts')}.checked&&!${group(4, 'scope.ts')}.querySelector(':scope > .review-file-content').hidden`);
+      assert.ok(Math.abs((await headerTop(4, 'scope.ts')) - pinned) <= 2, `Unticking keeps it in place too: ${pinned} → ${await headerTop(4, 'scope.ts')}`);
+
+      // Viewed & next marks section 4's part of scope.ts seen, and goes on to the next unread block, imports.ts, below.
+      await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await js(`(()=>{const b=${nextButton(4, 'scope.ts')};b.focus();b.click()})()`);
+      await waitState(`${box(4, 'scope.ts')}.checked&&${focusedIn(4, 'imports.ts')}`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitState(landed(4, 'imports.ts'));
+      // V does the same from there: imports.ts viewed, on to section 5's part of scope.ts.
+      await press('v');
+      await waitState(`${box(4, 'imports.ts')}.checked&&${focusedIn(5, 'scope.ts')}`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitState(landed(5, 'scope.ts'));
+      // The last unread block: nothing after it, so it stays. It does not go back up: the block says how many earlier
+      // parts are unread, and Go to first goes there only when chosen.
+      const lastTop = await headerTop(5, 'scope.ts');
+      const lastScroll = await js<number>(`${doc}.scrollTop`);
+      await press('v');
+      await waitState(`${box(5, 'scope.ts')}.checked&&!!${group(5, 'scope.ts')}.querySelector('.viewed-end-notice [data-go-first]')`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      assert.ok(Number(await js(`${group(5, 'scope.ts')}.querySelector('.viewed-end-notice').dataset.earlier`)) > 0, 'Earlier parts are unread');
+      assert.ok(Math.abs((await headerTop(5, 'scope.ts')) - lastTop) <= 2, `At the end, the block stays where it was: ${await dump()}`);
+      assert.ok((await js<number>(`${doc}.scrollTop`)) >= lastScroll - 2, 'At the end, the page does not move up');
+      assert.equal(await js(focusedIn(5, 'scope.ts')), true, 'Focus stays on the block');
+      // Go to first: the first unread block, in an earlier section.
+      await js(`${group(5, 'scope.ts')}.querySelector('.viewed-end-notice [data-go-first]').click()`);
+      await waitState(`!document.querySelector('.viewed-end-notice')&&Number(document.activeElement?.closest('[data-explanation-section]')?.dataset.explanationSection)<5&&document.activeElement.matches('[data-viewed-next]')`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      // Shift+V takes each back, newest first, and returns to its block.
+      await press('V', true);
+      await waitState(`!${box(5, 'scope.ts')}.checked`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await press('V', true);
+      await waitState(`!${box(4, 'imports.ts')}.checked`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await press('V', true);
+      await waitState(`!${box(4, 'scope.ts')}.checked`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await js('document.activeElement?.blur()');
+    }
+
     // ── Reduce noise: the overview lists the hunk left out as noise, and its entry opens Changes at its lines ──
     await js(`window.selectOption('[aria-label="Explanation section"]', '0')`);
     await wait("!!document.querySelector('.explanation-introduction .explanation-left-out summary')");

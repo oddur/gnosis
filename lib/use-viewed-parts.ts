@@ -21,6 +21,7 @@ import {
   toggleSection,
   type SectionChange,
 } from './section-viewed';
+import { firstUnreadBlock, viewedAndNext, type ReadingBlock } from './explanation-viewed-next';
 
 /**
  * Viewed by parts (#564) for an explanation: its files' parts, the parts seen, and a section checkbox's state and
@@ -120,6 +121,24 @@ export function useViewedParts(
     },
     [seen, viewedFiles, apply]
   );
+  // Viewed & next on a block: its part marked as its checkbox would, and the next unread block by the marks after it.
+  // Viewed marks this page set and that have not applied yet count as set, so V pressed again soon goes on from them.
+  // Returns what changed, for Shift+V, and the next block.
+  const viewedNext = useCallback(
+    (blocks: readonly ReadingBlock[], from: ReadingBlock) => {
+      const isViewed = (path: string) => own.current.get(path) ?? viewedFiles.has(path);
+      const result = viewedAndNext(parts, blocks, from, seen, isViewed);
+      apply(result);
+      return { change: sectionChange(from.section, seen, result.seen, result.viewed), next: result.next };
+    },
+    [parts, seen, viewedFiles, apply]
+  );
+  // The first unread block now, for "Go to first" at the end of Viewed & next.
+  const firstUnread = useCallback(
+    (blocks: readonly ReadingBlock[]) =>
+      firstUnreadBlock(blocks, parts, seen, (path) => own.current.get(path) ?? viewedFiles.has(path)),
+    [parts, seen, viewedFiles]
+  );
   // On load, and whenever Viewed changes: a file un-viewed elsewhere since the parts were saved loses them (#564).
   useEffect(() => {
     for (const [path, value] of own.current) if (viewedFiles.has(path) === value) own.current.delete(path);
@@ -128,5 +147,5 @@ export function useViewedParts(
     const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
     if (!same(next.seen, current.seen) || !same(next.viewed, current.viewed)) save(next);
   });
-  return { parts, checkbox, partSeen, change, sectionState, changeSection, revertSection };
+  return { parts, checkbox, partSeen, change, sectionState, changeSection, revertSection, viewedNext, firstUnread };
 }
