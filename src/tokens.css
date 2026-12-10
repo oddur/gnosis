@@ -236,7 +236,6 @@
   --terminal-bright-black: #626b7b; --terminal-bright-red: #d1263e; --terminal-bright-green: #2a8a48;
   --terminal-bright-yellow: #a06c00; --terminal-bright-blue: #345fc1; --terminal-bright-magenta: #7f52c4;
   --terminal-bright-cyan: #137f8c; --terminal-bright-white: #8a93a3;
-  --terminal-font-size: 13px;
 }
 .dark {
   --background: #171a20; --foreground: #e3e7ef; --card: #1d2129; --card-foreground: #e3e7ef;

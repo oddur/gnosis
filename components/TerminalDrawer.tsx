@@ -16,7 +16,10 @@ import {
 } from '../lib/terminal-client';
 import { registerSettled } from '../lib/test-settled';
 import { createXtermView } from './terminal/xterm-view';
-import { terminalTheme, type TerminalView } from './terminal/terminal-view';
+import { codeFonts, terminalTheme, type TerminalView } from './terminal/terminal-view';
+import { currentTerminalFont, onTerminalFontChange, zoomTerminalFont } from '../lib/terminal-font-store';
+import { terminalFont, terminalZoomShortcut } from '../lib/terminal-font';
+import { isMac } from '../lib/platform';
 
 const message = (reason: unknown) =>
   (reason instanceof Error ? reason.message : String(reason)).replace(
@@ -352,7 +355,21 @@ function TerminalPane({
   useEffect(() => {
     const element = host.current;
     if (!element) return;
-    const screen = createXtermView(element, { theme: terminalTheme(element), passThrough: isTerminalToggle });
+    // The terminal font (Settings › Integrations › Terminal) over the code font, which it follows by default.
+    const fontNow = () => terminalFont(currentTerminalFont(), codeFonts(element));
+    let font = fontNow();
+    let sendSize = () => {};
+    const screen = createXtermView(element, {
+      theme: terminalTheme(element),
+      font,
+      passThrough: isTerminalToggle,
+      onKey: (event) => {
+        const zoom = terminalZoomShortcut(event, isMac());
+        if (zoom) zoomTerminalFont(zoom);
+        return !!zoom;
+      },
+      onGridChange: () => sendSize(),
+    });
     view.current = screen;
     let alive = true;
     let snapshotEnd = -1;
@@ -360,7 +377,7 @@ function TerminalPane({
     const record = (data: string) => screen.write(data);
     // The browser checks read what the terminal shows from here, as its screen has it: a WebGL screen has no text in
     // the page, and the raw output is full of a line editor's redraws.
-    Object.assign(element, { gnosisTerminalText: () => screen.text() });
+    Object.assign(element, { gnosisTerminalText: () => screen.text(), gnosisTerminalFont: () => screen.metrics() });
     const exitLine = (code: number | null) =>
       `\r\n\x1b[2m[The shell exited${code === null ? '' : ` with code ${code}`}. Close this tab or open a new terminal.]\x1b[0m\r\n`;
     const offOutput = onTerminalOutput(id, (output) => {
@@ -381,10 +398,10 @@ function TerminalPane({
     });
     // Main takes a size only once this window owns the terminal: sizes wait for the attach.
     const sizes = createSizeSender((cols, rows) => window.electronAPI.resizeTerminal(id, cols, rows));
-    const sendSize = () => sizes.update(screen.fit());
-    void window.electronAPI
-      .attachTerminal(repo, folder, id)
-      .then((snapshot) => {
+    sendSize = () => sizes.update(screen.fit());
+    // The screen opens once its font has loaded; the snapshot is drawn into it then.
+    void Promise.all([window.electronAPI.attachTerminal(repo, folder, id), screen.ready])
+      .then(([snapshot]) => {
         if (!alive) return;
         // A first attach answers what the shell asked; a later one only redraws it.
         if (!snapshot.replay) replaying = false;
@@ -411,14 +428,40 @@ function TerminalPane({
       timer = setTimeout(sendSize, RESIZE_DEBOUNCE_MS);
     });
     observer.observe(element);
+    // A font change applies at once: a new terminal font, or a new code font (an inline style on the root) it follows.
+    const refont = () => {
+      const next = fontNow();
+      if (next.family === font.family && next.size === font.size && next.lineHeight === font.lineHeight) return;
+      font = next;
+      void screen.setFont(next);
+    };
+    const offFont = onTerminalFontChange(refont);
     // The theme follows the app's light and dark switch.
     const themes = new MutationObserver(() => screen.setTheme(terminalTheme(element)));
     themes.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+    const codeFont = new MutationObserver(refont);
+    codeFont.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    // Main takes the zoom keys before the app menu's page zoom only while a terminal has focus (src/terminal-zoom.ts).
+    // Kept here too: a drawer closed with the shell focused unmounts without a focusout, and main must hear it.
+    let hasFocus = false;
+    const focused = (value: boolean) => () => {
+      hasFocus = value;
+      window.electronAPI.setTerminalFocus?.(value);
+    };
+    const focusIn = focused(true);
+    const focusOut = focused(false);
+    element.addEventListener('focusin', focusIn);
+    element.addEventListener('focusout', focusOut);
     return () => {
       alive = false;
       clearTimeout(timer);
       observer.disconnect();
       themes.disconnect();
+      codeFont.disconnect();
+      offFont();
+      element.removeEventListener('focusin', focusIn);
+      element.removeEventListener('focusout', focusOut);
+      if (hasFocus) window.electronAPI.setTerminalFocus?.(false);
       offOutput();
       offExit();
       offInput();

@@ -589,6 +589,8 @@ export interface Preferences {
   terminalApp?: import('./terminal-apps').TerminalAppKind;
   /** Settings › Integrations › "Refresh Changes while the terminal runs": on unless false. */
   terminalRefresh?: boolean;
+  /** Settings › Integrations › Terminal: the worktree terminal's font. See lib/terminal-font.ts. */
+  terminalFont?: import('./terminal-font').TerminalFontPreferences;
   showInlineExplanations?: boolean;
   /** Settings › Review › "Show changed symbols in the file tree" (Beta): on unless false. See lib/tree-symbols.ts. */
   treeSymbols?: boolean;

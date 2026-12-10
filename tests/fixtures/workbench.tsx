@@ -1396,6 +1396,11 @@ const mocks = {
     prefs = { ...prefs, ...structuredClone(patch) };
     return Promise.resolve();
   },
+  // Main's narrow write for the terminal font's zoom: only `terminalFont`.
+  saveTerminalFont: (patch: Partial<NonNullable<Preferences['terminalFont']>>) => {
+    prefs = { ...prefs, terminalFont: { ...prefs.terminalFont, ...patch } };
+    return Promise.resolve();
+  },
   savePreferences: (next: Preferences) => {
     prefs = next;
     sessionStorage.setItem('fixture-checks-view', next.checksView ?? 'list');
