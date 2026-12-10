@@ -8,7 +8,8 @@ import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
 /**
  * The dependency and call-graph diff (components/DependencyGraphCard.tsx), on the workbench fixture's
  * `?dependency-graph` scenario (tests/fixtures/dependency-graph.ts): Changes' Dependencies view draws the module graph
- * with its legend, switches to the call graph, and a node opens its file; the Explanation's overview shows the same
+ * with its legend, its summary line and its changes named in words, folds the 12 removed files and opens them in
+ * place, shows the same graph as a list, switches to the call graph, and a node opens its file; the Explanation's overview shows the same
  * graph, marked as built from the code; and an export carries it drawn in light and dark.
  */
 void app.whenReady().then(async () => {
@@ -59,9 +60,50 @@ void app.whenReady().then(async () => {
     assert.ok((await js<number>(`${dialog}.querySelectorAll('.dependency-legend li').length`)) >= 3, 'the legend');
     assert.match(await js<string>(`${card('dependencies-modules', dialog)}.querySelector('.explanation-diagram-takeaway').textContent`), /cycle/);
     const labels = await js<string[]>(`[...${card('dependencies-modules', dialog)}.querySelectorAll('.edgeLabel')].map(e=>e.textContent.trim()).filter(Boolean)`);
-    assert.ok(labels.some((label) => label.startsWith('new')), `a new edge: ${labels.join(', ')}`);
+    assert.ok(labels.some((label) => label.startsWith('added')), `an added edge: ${labels.join(', ')}`);
     assert.ok(labels.includes('removed'), `a removed edge: ${labels.join(', ')}`);
+    // The summary line under the picture: each kind with its signed change, said in words too.
+    const modules = card('dependencies-modules', dialog);
+    const summary = await js<string>(`${modules}.querySelector('.dependency-summary').textContent`);
+    assert.match(summary, /5 modules \+1 −12/, `the summary line: ${summary}`);
+    assert.match(summary, /5 imports, 3 added, 13 removed/, `the summary in words: ${summary}`);
+    // Changes named in words on the nodes: Added, Removed (struck, dashed), and the reserved row on unchanged ones.
+    const words = await js<Record<string, string>>(
+      `Object.fromEntries([...${modules}.querySelectorAll('svg g.node')].map(n=>[n.querySelector('.nodeLabel')?.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].trim(),n.querySelector('.dg-status')?.textContent+(n.querySelector('.dg-status-none')?':hidden':'')]))`
+    );
+    assert.equal(words['batch.tsdeps/'], 'Added', JSON.stringify(words));
+    assert.equal(words['12 files removeddeps/legacy/'], 'Removed', JSON.stringify(words));
+    assert.equal(words['log.tsdeps/'], 'Old place:hidden', JSON.stringify(words));
+    assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.removed .nodeLabel')).textDecorationLine`), 'line-through', 'a removed name is struck');
     await capture('changes-dependencies-modules');
+
+    // The fold: one node for the 12 removed files, opened in place, closed again with Hide.
+    const drawnModules = drawn('dependencies-modules', dialog);
+    assert.equal(await js(`${modules}.querySelector('svg g.node.dg-fold').getAttribute('aria-expanded')`), 'false');
+    await js(`${modules}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+    await wait(`${drawnModules}&&!${modules}.querySelector('svg g.node.dg-fold')&&${modules}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens');
+    await capture('changes-dependencies-fold-open');
+    await press('Hide 12 files removed', modules);
+    await wait(`${drawnModules}&&!!${modules}.querySelector('svg g.node.dg-fold')`, 'Hide closes the fold');
+
+    // Show as list: the same graph, a group per module drawn and a row per import drawn, glyphs with words.
+    const pictureNodes = await js<string[]>(`[...${modules}.querySelectorAll('svg g.node .nodeLabel')].map(l=>l.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].replace(/\\s+/g,''))`);
+    const pictureEdges = await js<number>(`${modules}.querySelectorAll('svg path[data-edge]').length`);
+    await js(`${modules}.querySelector('.dependency-list-switch').click()`);
+    await wait(`!!${modules}.querySelector('.dependency-list')`, 'the list');
+    assert.equal(await js(`${modules}.querySelector('.dependency-list-switch').getAttribute('aria-checked')`), 'true');
+    const listNodes = await js<string[]>(`[...${modules}.querySelectorAll('.dependency-list-heading')].map(h=>[...h.querySelectorAll('.dependency-list-name,.dependency-list-note')].map(e=>e.textContent).join('').replace(/\\s+/g,''))`);
+    assert.deepEqual([...listNodes].sort(), [...pictureNodes].sort(), 'the list names the modules the picture draws');
+    assert.equal(await js<number>(`${modules}.querySelectorAll('.dependency-list-row').length`), pictureEdges, 'a row per import drawn');
+    assert.equal(await js(`[...${modules}.querySelectorAll('.dependency-glyph')].every(g=>g.getAttribute('aria-hidden')==='true'&&g.nextElementSibling?.classList.contains('sr-only'))`), true, 'each glyph has its word');
+    // The fold opens in the list too, and closes again.
+    await press('Show 12 files', modules);
+    await wait(`${modules}.querySelectorAll('.dependency-list-group').length===${pictureNodes.length - 1 + 12}`, 'the fold opens in the list');
+    await press('Hide 12 files removed', modules);
+    await wait(`${modules}.querySelectorAll('.dependency-list-group').length===${pictureNodes.length}`, 'and closes');
+    await capture('changes-dependencies-list');
+    await js(`${modules}.querySelector('.dependency-list-switch').click()`);
+    await wait(drawnModules, 'the picture again');
 
     // The call graph, a switch away, shows the moved function where it went.
     await press('Calls', dialog);
@@ -106,7 +148,13 @@ void app.whenReady().then(async () => {
       assert.match(diagram.mermaid?.svg.light ?? '', /<svg/);
       assert.match(diagram.mermaid?.svg.dark ?? '', /<svg/);
       assert.notEqual(diagram.mermaid?.svg.light, diagram.mermaid?.svg.dark, 'each theme is drawn');
+      assert.ok(diagram.dependency?.nodes.length, 'the view the summary, folds and list are read from');
     }
+    // The open fold is drawn too, in both themes, so it opens in the exported file (tests/explanation-export-browser.ts).
+    const variants = exported[0].dependency?.variants ?? [];
+    assert.deepEqual(variants.map((variant) => variant.open), [['fold:removed:deps/legacy']]);
+    assert.match(variants[0].svg.light, /<svg/);
+    assert.match(variants[0].svg.dark, /<svg/);
     console.log('Dependency graph checks passed.');
     app.exit(0);
   } catch (error) {

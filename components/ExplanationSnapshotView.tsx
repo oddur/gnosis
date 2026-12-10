@@ -36,6 +36,7 @@ import { markHere } from '../lib/diff-here';
 import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
+import { dependencyMermaid, foldGroups, type DependencyDiagramData } from '../lib/dependency-graph-display';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
@@ -54,6 +55,7 @@ import {
   type ExplanationSnapshot,
   type SnapshotCrumb,
   type SnapshotDiagram,
+  type SnapshotDependency,
   type SnapshotExcerpt,
   type SnapshotFile,
   type SnapshotGap,
@@ -202,6 +204,21 @@ function snapshotSources(snapshot: ExplanationSnapshot): DiagramSources {
       mermaid.set(`light\u0000${turned}`, svg.topToBottom.light);
       mermaid.set(`dark\u0000${turned}`, svg.topToBottom.dark);
     }
+    // A dependency graph draws its picture again from its view (components/DependencyChange.tsx): the same drawing
+    // under that source, and each combination of folds the export drew under its own.
+    if (diagram.dependency) {
+      const drawings = [{ open: [] as string[], svg }, ...(diagram.dependency.variants ?? [])];
+      for (const drawing of drawings) {
+        const drawn = dependencyMermaid(diagram.dependency, new Set(drawing.open)).source;
+        mermaid.set(`light\u0000${drawn}`, drawing.svg.light);
+        mermaid.set(`dark\u0000${drawn}`, drawing.svg.dark);
+        const across = drawing.svg.topToBottom && topToBottomSource(drawn);
+        if (drawing.svg.topToBottom && across) {
+          mermaid.set(`light\u0000${across}`, drawing.svg.topToBottom.light);
+          mermaid.set(`dark\u0000${across}`, drawing.svg.topToBottom.dark);
+        }
+      }
+    }
   }
   for (const section of snapshot.sections)
     if (section.d2) {
@@ -235,7 +252,18 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
     ...(diagram.illustration ? { svgIllustration: diagram.illustration } : {}),
     ...(diagram.links ? { links: diagram.links } : {}),
     ...(diagram.computed ? { computed: true as const } : {}),
+    ...(diagram.dependency ? { dependency: exportedDependency(diagram.dependency) } : {}),
   }));
+
+/** A dependency graph view as the card reads it: its folds open only when the export drew every combination. */
+function exportedDependency({ variants, ...view }: SnapshotDependency): DependencyDiagramData {
+  const folds = foldGroups(view);
+  const drawn = new Set((variants ?? []).map((variant) => [...variant.open].sort().join('\u0000')));
+  let every = true;
+  for (let mask = 1; mask < 1 << folds.length; mask++)
+    if (!drawn.has(folds.filter((_, i) => mask & (1 << i)).map((fold) => fold.id).sort().join('\u0000'))) every = false;
+  return every ? view : { ...view, foldable: false };
+}
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
 /** An outline row's note, as the tab's says it without viewed files: its files, where its code is, or no code. */

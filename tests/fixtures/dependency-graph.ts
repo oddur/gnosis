@@ -22,12 +22,23 @@ const facts = (imports: string[], definitions: [name: string, start: number, end
 
 export const DEPENDENCY_FIXTURE_FILES = ['deps/queue.ts', 'deps/worker.ts', 'deps/dispatch.ts', 'deps/batch.ts'];
 
-export function dependencyGraphFixture(prefix = ''): DependencyGraph {
+/** With `legacy`, queue.ts also stops importing 12 files of `deps/legacy/` that the PR removes: they fold into one node. */
+export const LEGACY_FILES = Array.from({ length: 12 }, (_, i) => `deps/legacy/step-${String(i + 1).padStart(2, '0')}.ts`);
+
+export function dependencyGraphFixture(prefix = '', { legacy = false }: { legacy?: boolean } = {}): DependencyGraph {
   const p = (path: string) => prefix + path;
+  const legacyFiles = legacy ? LEGACY_FILES.map(p) : [];
   const all = [...DEPENDENCY_FIXTURE_FILES, 'deps/log.ts'].map(p);
   return buildDependencyGraph({
     changed: [
-      { path: p('deps/queue.ts'), status: 'modified', language: 'typescript', before: facts(['./log'], [['enqueue', 1, 4]]), after: facts(['./log'], [['enqueue', 1, 5]]) },
+      {
+        path: p('deps/queue.ts'),
+        status: 'modified',
+        language: 'typescript',
+        before: facts(['./log', ...(legacy ? LEGACY_FILES.map((path) => `./${path.slice('deps/'.length, -3)}`) : [])], [['enqueue', 1, 4]]),
+        after: facts(['./log'], [['enqueue', 1, 5]]),
+      },
+      ...legacyFiles.map((path) => ({ path, status: 'removed', language: 'typescript' as const, before: facts([], [['step', 1, 3]]) })),
       {
         path: p('deps/worker.ts'),
         status: 'modified',
@@ -50,7 +61,7 @@ export function dependencyGraphFixture(prefix = ''): DependencyGraph {
       },
     ],
     neighbours: [{ path: p('deps/log.ts'), language: 'typescript', facts: facts([], [['log', 1, 3]]) }],
-    files: { base: all.filter((path) => !path.endsWith('batch.ts')), head: all },
+    files: { base: [...all.filter((path) => !path.endsWith('batch.ts')), ...legacyFiles], head: all },
     moves: [{ from: { path: p('deps/worker.ts'), label: 'sizeBatch()', name: 'sizeBatch' }, to: { path: p('deps/batch.ts'), label: 'sizeBatch()', name: 'sizeBatch' } }],
   });
 }

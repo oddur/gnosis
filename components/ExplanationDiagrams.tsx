@@ -24,6 +24,8 @@ import {
   type ExplanationDiagram,
 } from '../lib/explanation-diagrams';
 import { registerSettled } from '../lib/test-settled';
+import { DependencyChangeBar, DependencyChangeFooter, DependencyList, foldNodeLabel, useDependencyView } from './DependencyChange';
+import type { FoldGroup } from '../lib/dependency-graph-display';
 import { DiagramSourceContext } from '../lib/diagram-sources';
 import type { DiagramPlan } from '../lib/types';
 
@@ -306,10 +308,13 @@ export function DiagramCard({
 }) {
   const textId = useId();
   const [expanded, setExpanded] = useState(false);
-  const text = useMemo(() => diagramTextAlternative(diagram), [diagram]);
-  // A linked node opens its code: here when the section shows it, else in Changes.
+  // A dependency graph (lib/dependency-graph-display.ts) draws the picture for its open folds, and can show a list.
+  const dependency = useDependencyView(diagram);
+  const drawn = dependency?.diagram ?? diagram;
+  const text = useMemo(() => diagramTextAlternative(drawn), [drawn]);
+  // A linked node opens its code: here when the section shows it, else in Changes. A closed fold opens in place.
   const activate = useMemo(() => {
-    const links = new Map((diagram.links ?? []).map((link) => [link.node, link]));
+    const links = new Map((drawn.links ?? []).map((link) => [link.node, link]));
     const act = (node: string) => {
       const link = links.get(node);
       if (!link) return;
@@ -319,8 +324,9 @@ export function DiagramCard({
     const reachable = new Set(
       [...links.values()].filter((link) => canShowCode?.(link) || !!onOpenInChanges).map((link) => link.node)
     );
-    return { act, reachable, links };
-  }, [diagram.links, canShowCode, onShowCode, onOpenInChanges]);
+    const folds = dependency?.foldable ? dependency.foldNodes : undefined;
+    return { act, reachable, links, ...(folds?.size ? { folds, toggle: dependency?.toggle } : {}) };
+  }, [drawn.links, canShowCode, onShowCode, onOpenInChanges, dependency?.foldNodes, dependency?.foldable, dependency?.toggle]);
   return (
     <figure className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
       <header className="explanation-diagram-head">
@@ -342,13 +348,16 @@ export function DiagramCard({
       </header>
       {diagram.takeaway && <p className="explanation-diagram-takeaway">{diagram.takeaway}</p>}
       {children}
-      {diagram.mermaid && diagram.legacy ? (
+      {dependency && <DependencyChangeBar view={dependency} />}
+      {dependency?.asList ? (
+        <DependencyList view={dependency} />
+      ) : diagram.mermaid && diagram.legacy ? (
         // A saved Mermaid diagram keeps its renderer (DESIGN.md): the author's chart, with pan, zoom and its source.
         <div className="explanation-diagram-art explanation-diagram-legacy">
           <MermaidDiagram chart={diagram.mermaid} title={diagram.title} />
         </div>
       ) : diagram.mermaid ? (
-        <MermaidArt diagram={diagram} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
+        <MermaidArt diagram={drawn} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
       ) : diagram.svgIllustration ? (
         <div className="explanation-diagram-art explanation-diagram-svg">
           <SvgIllustration
@@ -358,6 +367,7 @@ export function DiagramCard({
           />
         </div>
       ) : null}
+      {dependency && <DependencyChangeFooter view={dependency} />}
       <details className="explanation-diagram-text">
         <summary>Text version</summary>
         <pre id={textId}>{text}</pre>
@@ -470,7 +480,14 @@ function useColumnBucket(ref: RefObject<HTMLElement | null>, enabled: boolean) {
   return bucket;
 }
 
-type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
+type Activation = {
+  act: (node: string) => void;
+  reachable: Set<string>;
+  links: Map<string, DiagramLink>;
+  /** A dependency graph's closed folds, by node: each opens in place. */
+  folds?: Map<string, FoldGroup>;
+  toggle?: (fold: string) => void;
+};
 
 /** A node id from Mermaid's markup (lib/mermaid-diagram.ts mermaidNodeId). */
 const nodeIdOf = (element: Element, kind: MermaidKind) => mermaidNodeId(element.getAttribute('data-id') ?? element.id, kind);
@@ -650,6 +667,28 @@ function MermaidArt({
           element.removeEventListener('focus', enter);
           element.removeEventListener('blur', leave);
         });
+      }
+      const fold = activate.folds?.get(node);
+      if (fold && activate.toggle) {
+        const toggle = activate.toggle;
+        element.classList.add('dg-linked', 'dg-fold');
+        element.setAttribute('tabindex', '0');
+        element.setAttribute('role', 'button');
+        element.setAttribute('aria-expanded', 'false');
+        element.setAttribute('aria-label', foldNodeLabel(fold));
+        const open = () => toggle(fold.id);
+        const key = (event: KeyboardEvent) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          open();
+        };
+        element.addEventListener('click', open);
+        element.addEventListener('keydown', key);
+        cleanups.push(() => {
+          element.removeEventListener('click', open);
+          element.removeEventListener('keydown', key);
+        });
+        continue;
       }
       const link = activate.links.get(node);
       if (!link || !activate.reachable.has(node)) continue;

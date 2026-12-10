@@ -7338,15 +7338,55 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 @media (prefers-reduced-motion: reduce) {
   .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
 }
-/* The dependency graph (components/DependencyGraphCard.tsx): the diagram card with a Modules | Calls switch, a legend
-   whose marks are line styles and labels, never colour alone, and what the graph left out. */
+/* The dependency graph (components/DependencyGraphCard.tsx): the diagram card with a Modules | Calls switch, and what
+   the graph left out. Its change (components/DependencyChange.tsx): a legend whose marks are line styles and labelled
+   chips, never colour alone; a Show as list switch; the summary line under the picture, + in the added colour and −
+   in the removed one (the picture's: accent for added, muted for removed); the list with its glyphs. */
 .dependency-graph-bar { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px 0; }
 .dependency-graph-switch button { height:24px;padding:0 8px; }
+.dependency-change-bar { display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px 16px 0; }
+.dependency-list-switch { display:inline-flex;align-items:center;gap:6px;padding:2px 4px;margin-left:-4px;border:0;border-radius:var(--radius-sm);background:none;color:var(--foreground);font-size:var(--type-caption);font-weight:500;cursor:pointer; }
+.dependency-list-switch:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.dependency-list-switch-track { position:relative;flex:none;width:24px;height:14px;border:1px solid var(--input);border-radius:999px;background:var(--secondary);transition:background-color 140ms ease, border-color 140ms ease; }
+.dependency-list-switch-thumb { position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:999px;background:var(--muted-foreground);transition:translate 140ms cubic-bezier(.2,.8,.2,1), background-color 140ms ease; }
+.dependency-list-switch[data-on] .dependency-list-switch-track { border-color:var(--ring);background:var(--accent); }
+.dependency-list-switch[data-on] .dependency-list-switch-thumb { translate:10px 0;background:var(--ring); }
 .dependency-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;padding:0;list-style:none;color:var(--muted-foreground);font-size:var(--type-caption); }
 .dependency-legend li { display:inline-flex;align-items:center;gap:6px; }
 .dependency-legend svg { flex:none;stroke:var(--muted-foreground); }
+.dependency-legend-more { height:22px;padding:0 6px;font-size:var(--type-caption);color:var(--muted-foreground); }
+/* Each chip as the picture draws it: a tint only with a border of its own hue (accent on the ring). */
 .dependency-legend-chip { padding:0 5px;border:1px solid var(--ring);border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:var(--accent-foreground);background:var(--accent); }
-.dependency-legend-chip[data-kind='changed'] { color:var(--foreground);background:transparent; }
+.dependency-legend-chip:is([data-kind='changed'],[data-kind='moved']) { color:var(--foreground);background:transparent; }
+.dependency-legend-chip:is([data-kind='removed'],[data-kind='old']) { color:var(--muted-foreground);border-color:var(--muted-foreground);border-style:dashed;background:transparent; }
+.dependency-change-footer { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:0 16px 10px; }
+.dependency-summary { margin:0;color:var(--foreground);font-size:var(--type-caption);line-height:1.5;font-variant-numeric:tabular-nums; }
+.dependency-summary-sep { color:var(--muted-foreground); }
+.dependency-summary-added { color:var(--accent-foreground);font-weight:600; }
+.dependency-summary-removed { color:var(--muted-foreground);font-weight:600; }
+.dependency-fold-controls { display:flex;flex-wrap:wrap;gap:6px; }
+.dependency-fold-controls button,.dependency-list-fold { height:24px;padding:0 8px;font-size:var(--type-caption); }
+.dependency-list { display:flex;flex-direction:column;gap:10px;margin:0;padding:12px 16px;list-style:none;font-size:var(--type-control);line-height:1.5; }
+.dependency-list ul { margin:2px 0 0;padding:0;list-style:none; }
+.dependency-list-group > .dependency-list-fold { margin-bottom:6px; }
+.dependency-list-heading { display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;margin:0;font-weight:600;color:var(--foreground); }
+.dependency-list-heading .dependency-list-fold { align-self:center;margin-left:4px;font-weight:500; }
+.dependency-list-row { display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px;padding-left:18px;color:var(--foreground); }
+.dependency-list-row[data-nested] { padding-left:36px; }
+.dependency-list-row .dependency-list-fold { align-self:center;margin-left:4px; }
+.dependency-glyph { flex:none;display:inline-block;width:1.1em;font-family:var(--font-mono);font-weight:700;text-align:center;color:var(--muted-foreground); }
+.dependency-glyph[data-mark='added'] { color:var(--accent-foreground); }
+.dependency-glyph[data-mark='changed'] { color:var(--ring); }
+.dependency-glyph[data-mark='moved'] { color:var(--foreground); }
+.dependency-list-name { overflow-wrap:anywhere; }
+.dependency-list-name[data-mark='removed'] { color:var(--muted-foreground);text-decoration:line-through;text-decoration-thickness:1px; }
+.dependency-list-note { color:var(--muted-foreground);font-size:var(--type-caption);font-weight:400; }
+@media (prefers-reduced-motion: reduce) {
+  .dependency-list-switch-track,.dependency-list-switch-thumb { transition:none; }
+}
+@media (forced-colors: active) {
+  .dependency-list-switch[data-on] .dependency-list-switch-thumb { background:Highlight; }
+}
 .dependency-graph-notes { margin:8px 0 0;padding:0 16px 0 32px;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
 .dependency-graph-status { display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;color:var(--muted-foreground);font-size:var(--type-control); }
 .dependency-graph-status p { margin:0; }

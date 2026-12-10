@@ -24,6 +24,7 @@ import { snapshotGaps, snapshotNotes, snapshotOutline, snapshotSectionSymbols, t
 import { reviewGapHunks } from './review-gap-hunks';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, reviewFileStatus, type DiffAppearance } from './review-diff';
 import { topToBottomSource } from './diagram-direction';
+import { dependencyMermaid, foldGroups, type DependencyDiagramData } from './dependency-graph-display';
 import { looksLikePackedList, splitIntoProseChecks } from './review-checks';
 import { normalizeMechanism } from './mechanism';
 import { normalizeD2Diagram } from './diagram-spec';
@@ -52,6 +53,7 @@ import {
   type SnapshotCode,
   type SnapshotD2,
   type SnapshotDiagram,
+  type SnapshotDependency,
   type SnapshotExcerpt,
   type SnapshotFile,
   type SnapshotHiddenTarget,
@@ -410,7 +412,13 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
             () => undefined
           )
         : undefined;
-      return { ...base, mermaid: { source: diagram.mermaid, svg: { light, dark, ...(topToBottom ? { topToBottom } : {}) } }, ...links };
+      const dependency = diagram.dependency ? await snapshotDependency(diagram.dependency, code, kind, renderers) : undefined;
+      return {
+        ...base,
+        mermaid: { source: diagram.mermaid, svg: { light, dark, ...(topToBottom ? { topToBottom } : {}) } },
+        ...links,
+        ...(dependency ? { dependency } : {}),
+      };
     } catch {
       // A diagram that does not draw shows nothing in the tab either.
       return undefined;
@@ -419,6 +427,33 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
   if (diagram.svgIllustration)
     return { ...base, illustration: code === 'none' ? withoutEvidence(diagram.svgIllustration) : diagram.svgIllustration, ...links };
   return undefined;
+}
+
+/** Folds an export draws every combination of: past it, the export's folds stay closed. */
+export const EXPORT_FOLDS = 3;
+
+/**
+ * A dependency graph view for an export (lib/dependency-graph-display.ts): its nodes and edges, without files and
+ * lines when the export has no code, and its picture with each combination of folds open, so a fold opens there too.
+ */
+async function snapshotDependency(data: DependencyDiagramData, code: SnapshotCode, kind: MermaidKind, renderers: SnapshotRenderers): Promise<SnapshotDependency> {
+  const nodes = code === 'diffs' ? data.nodes : data.nodes.map(({ path: _path, line: _line, ...node }) => node);
+  const view: SnapshotDependency = { view: data.view, nodes, edges: data.edges, ...(data.cycles ? { cycles: data.cycles } : {}) };
+  const folds = foldGroups(view);
+  if (!folds.length || folds.length > EXPORT_FOLDS) return view;
+  const variants: NonNullable<SnapshotDependency['variants']> = [];
+  try {
+    for (let mask = 1; mask < 1 << folds.length; mask++) {
+      const open = folds.filter((_, i) => mask & (1 << i)).map((fold) => fold.id);
+      const { source } = dependencyMermaid(view, new Set(open));
+      const [light, dark] = await Promise.all([renderers.mermaid(source, false, kind), renderers.mermaid(source, true, kind)]);
+      variants.push({ open, svg: { light, dark } });
+    }
+  } catch {
+    // A fold that does not draw stays closed in the export.
+    return view;
+  }
+  return { ...view, variants };
 }
 
 /** A place's diagrams with the ones built from the code first, as the tab's stack shows them, within the place's limit. */

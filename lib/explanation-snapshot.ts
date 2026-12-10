@@ -1,6 +1,8 @@
 import type { DefinitionKind } from './syntax-scope';
 import { MAX_OPEN_POINT_LENGTH } from './open-points';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
+import type { DependencyDiagramData } from './dependency-graph-display';
+import type { GraphEdge, GraphNode } from './dependency-graph';
 import type { SvgIllustration } from './svg-illustration';
 import { normalizeMechanism, type MechanismScene } from './mechanism';
 import { normalizeD2Diagram } from './diagram-spec';
@@ -87,6 +89,14 @@ export interface SnapshotDiagram {
   links?: DiagramLink[];
   /** Built from the code, not drawn by a model: the dependency graph (lib/dependency-graph.ts). */
   computed?: true;
+  /** The dependency graph's view (lib/dependency-graph-display.ts): its summary, folds and list are read from it. */
+  dependency?: SnapshotDependency;
+}
+
+/** A dependency graph view, with the pictures of its folds opened. */
+export interface SnapshotDependency extends DependencyDiagramData {
+  /** Each combination of open folds the export drew (`mermaid` is the one with none open). */
+  variants?: { open: string[]; svg: SnapshotSvgs }[];
 }
 
 /** A walkthrough or map drawn with D2 in an older explanation, pre-rendered. */
@@ -357,6 +367,10 @@ export const SNAPSHOT_LIMITS = {
   sectionSymbols: 4000,
   hiddenTargets: 100,
   sliceNames: 200,
+  /** A dependency graph view's nodes and edges (the app shows at most 60 nodes, and an old place for each moved one), and its drawings with folds open. */
+  dependencyNodes: 400,
+  dependencyEdges: 4000,
+  dependencyVariants: 8,
   /** A section's migrations with a schema view. */
   schemaReports: 50,
   /** A hunk's inline explanations, and the linked code spans of one (lib/symbol-notes.ts keeps 120 per explanation). */
@@ -506,6 +520,56 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     illustration: checked.svgIllustration && (code === 'none' ? withoutEvidence(checked.svgIllustration) : checked.svgIllustration),
     links: code === 'diffs' && checked.links?.length ? checked.links : undefined,
     computed: checked.computed,
+    dependency: checked.computed && value.dependency !== undefined ? validateDependency(value.dependency, code) : undefined,
+  });
+}
+
+const NODE_STATUSES = ['added', 'removed', 'moved', 'changed', 'context'] as const;
+const EDGE_STATUSES = ['added', 'removed', 'unchanged'] as const;
+const oneOf = <T extends string>(v: unknown, values: readonly T[], what: string): T => ((values as readonly unknown[]).includes(v) ? (v as T) : fail(`${what} is unknown`));
+
+/** A dependency graph view: known fields only, within limits; no file or line to link to without code. */
+function validateDependency(v: unknown, code: SnapshotCode): SnapshotDependency {
+  const value = object(v, 'dependency graph');
+  const nodes = list(value.nodes, 'dependency nodes', SNAPSHOT_LIMITS.dependencyNodes).map((raw): GraphNode => {
+    const node = object(raw, 'dependency node');
+    return defined({
+      id: string(node.id, 'dependency node id', 2000),
+      label: string(node.label, 'dependency node label', 500),
+      detail: optionalString(node.detail, 'dependency node detail', 2000),
+      path: code === 'diffs' ? optionalString(node.path, 'dependency node path', 2000) : undefined,
+      line: code === 'diffs' && node.line !== undefined ? count(node.line, 'dependency node line') : undefined,
+      status: oneOf(node.status, NODE_STATUSES, 'dependency node status'),
+      movedFrom: optionalString(node.movedFrom, 'dependency node move', 2000),
+      renamed: node.renamed === true ? (true as const) : undefined,
+      cycle: node.cycle === true ? true : undefined,
+    });
+  });
+  const edges = list(value.edges, 'dependency edges', SNAPSHOT_LIMITS.dependencyEdges).map((raw): GraphEdge => {
+    const edge = object(raw, 'dependency edge');
+    return defined({
+      from: string(edge.from, 'dependency edge', 2000),
+      to: string(edge.to, 'dependency edge', 2000),
+      status: oneOf(edge.status, EDGE_STATUSES, 'dependency edge status'),
+      cycle: edge.cycle === true ? true : undefined,
+    });
+  });
+  const variants =
+    value.variants === undefined
+      ? undefined
+      : list(value.variants, 'dependency drawings', SNAPSHOT_LIMITS.dependencyVariants).map((raw) => {
+          const variant = object(raw, 'dependency drawing');
+          return {
+            open: list(variant.open, 'open folds', SNAPSHOT_LIMITS.dependencyVariants).map((id) => string(id, 'open fold', 2100)),
+            svg: validateSvgs(variant.svg, 'dependency drawing'),
+          };
+        });
+  return defined({
+    view: oneOf(value.view, ['modules', 'calls'] as const, 'dependency view'),
+    nodes,
+    edges,
+    cycles: value.cycles === undefined ? undefined : count(value.cycles, 'dependency cycles'),
+    variants,
   });
 }
 

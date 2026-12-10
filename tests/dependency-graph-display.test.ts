@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { dependencyDiagrams, type GraphEdge, type GraphNode } from '../lib/dependency-graph';
+import {
+  FOLD_MIN,
+  LEGEND_LIMIT,
+  changeList,
+  changeSummary,
+  dependencyMermaid,
+  displayGraph,
+  foldGroups,
+  legendMarks,
+  listText,
+  summaryPartWords,
+  summaryText,
+  withMoves,
+  type DependencyDiagramData,
+  type ListGroup,
+} from '../lib/dependency-graph-display';
+import { outlineFlowchart } from '../lib/mermaid-diagram';
+import { DIAGRAM_TOKENS, prepareMermaid } from '../lib/diagram-theme';
+import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { exportFixtureReview } from './fixtures/explanation-export';
+import { dependencyGraphFixture, LEGACY_FILES } from './fixtures/dependency-graph';
+
+/**
+ * How the dependency graph shows its change (lib/dependency-graph-display.ts): the summary line, the moved nodes' old
+ * places, the folds, the list and the legend, all from one display graph; the picture's change words
+ * (lib/diagram-theme.ts); and the export's copy of a view with its folds drawn.
+ */
+
+const node = (id: string, status: GraphNode['status'], extra: Partial<GraphNode> = {}): GraphNode => ({
+  id,
+  label: id.slice(id.lastIndexOf('/') + 1),
+  detail: id.includes('/') ? `${id.slice(0, id.lastIndexOf('/'))}/` : undefined,
+  status,
+  ...extra,
+});
+const edge = (from: string, to: string, status: GraphEdge['status'], extra: Partial<GraphEdge> = {}): GraphEdge => ({ from, to, status, ...extra });
+
+const fixture = () => dependencyDiagrams(dependencyGraphFixture('', { legacy: true }));
+const modulesOf = () => fixture().find((d) => d.id === 'dependencies-modules')?.dependency as DependencyDiagramData;
+const callsOf = () => fixture().find((d) => d.id === 'dependencies-calls')?.dependency as DependencyDiagramData;
+
+/** The list's nodes and edges, as the picture names them: each node's label, and each edge as `from -> to (status)`. */
+function listShape(data: DependencyDiagramData, groups: ListGroup[]) {
+  const nodes: string[] = [];
+  const edges: string[] = [];
+  for (const group of groups) {
+    if (data.view === 'modules') nodes.push(group.id);
+    for (const row of group.rows) {
+      if (row.ref.includes('→')) edges.push(row.ref);
+      else nodes.push(row.ref);
+    }
+  }
+  return { nodes: nodes.sort(), edges: edges.sort() };
+}
+
+/** The picture's nodes and edges, by display id, read back from its Mermaid source. */
+function pictureShape(data: DependencyDiagramData, open: ReadonlySet<string>) {
+  const display = displayGraph(data, open);
+  const { source } = dependencyMermaid(data, open);
+  // Mermaid ids follow the display graph's order, by kind (lib/dependency-graph-display.ts dependencyMermaid).
+  const ids = new Map<string, string>();
+  let n = 0,
+    g = 0,
+    f = 0;
+  for (const item of display.nodes) ids.set(item.fold ? `f${f++}` : item.ghostOf ? `g${g++}` : item.status === 'moved' ? `m${n++}` : `n${n++}`, item.id);
+  const nodes = outlineFlowchart(source).nodes.map((item) => ids.get(item.id) as string);
+  const edges: string[] = [];
+  for (const line of source.split('\n')) {
+    const match = /^\s+(\w+) (==>|-\.->|-->)(?:\|([^|]*)\|)? (\w+)$/.exec(line);
+    if (!match) continue;
+    const status = match[2] === '==>' ? 'added' : match[2] === '-.->' ? 'removed' : 'unchanged';
+    const moved = match[3] === 'before the move' || match[3] === 'after the move';
+    edges.push(`${ids.get(match[1])}→${ids.get(match[4])}:${status}${moved ? ':moved' : ''}`);
+  }
+  return { nodes: nodes.sort(), edges: edges.sort() };
+}
+
+void test('the summary line: each kind present with its signed change, then moves and new cycles', () => {
+  const modules = changeSummary(modulesOf());
+  assert.equal(summaryText(modules), '5 modules +1 −12 · 5 imports +3 −13 · 1 new cycle');
+  assert.equal(summaryPartWords(modules[1]), '5 imports, 3 added, 13 removed');
+  assert.equal(summaryText(changeSummary(callsOf())), '4 definitions +1 · 4 calls +3 −1 · 1 moved');
+  // Only the kinds present: no moves, no cycles, no +0.
+  const plain: DependencyDiagramData = { view: 'modules', nodes: [node('a.ts', 'changed'), node('b.ts', 'context')], edges: [edge('a.ts', 'b.ts', 'unchanged')] };
+  assert.equal(summaryText(changeSummary(plain)), '2 modules · 1 import');
+  assert.deepEqual(changeSummary({ view: 'calls', nodes: [], edges: [] }), []);
+});
+
+void test('a moved node: its old place is drawn, the edges it had there removed and the ones it has now added', () => {
+  const data: DependencyDiagramData = {
+    view: 'calls',
+    nodes: [node('b.ts#save', 'moved', { label: 'save()', detail: 'b.ts', movedFrom: 'a.ts' }), node('c.ts#main', 'context', { label: 'main()', detail: 'c.ts' })],
+    edges: [edge('c.ts#main', 'b.ts#save', 'unchanged')],
+  };
+  const { nodes, edges } = withMoves(data);
+  const ghost = nodes.find((item) => item.ghostOf === 'b.ts#save');
+  assert.ok(ghost, 'the old place');
+  assert.equal(ghost.status, 'removed');
+  assert.equal(ghost.detail, 'a.ts');
+  assert.deepEqual(
+    edges.map((item) => `${item.from}→${item.to}:${item.status}${item.moved ? ':moved' : ''}`),
+    [`c.ts#main→${ghost.id}:removed:moved`, 'c.ts#main→b.ts#save:added:moved']
+  );
+  const { source } = dependencyMermaid(data);
+  assert.match(source, /m\d\["save\(\)<br\/>moved from a\.ts"\]:::changed/, 'the "moved from" note stays');
+  assert.match(source, /-\.->\|before the move\|/);
+  assert.match(source, /==>\|after the move\|/);
+  // A move is counted as a move, not as an added and a removed call.
+  assert.equal(summaryText(changeSummary(data)), '2 definitions · 1 call · 1 moved');
+});
+
+void test('folds: 10 or more siblings added or removed together, by folder, deterministic', () => {
+  const removed = Array.from({ length: FOLD_MIN }, (_, i) => node(`old/f${String(i).padStart(2, '0')}.ts`, 'removed'));
+  const added = Array.from({ length: FOLD_MIN - 1 }, (_, i) => node(`new/g${i}.ts`, 'added'));
+  const data: DependencyDiagramData = {
+    view: 'modules',
+    nodes: [node('main.ts', 'changed'), ...removed.reverse(), ...added],
+    edges: [...removed.map((item) => edge('main.ts', item.id, 'removed')), ...added.map((item) => edge('main.ts', item.id, 'added'))],
+  };
+  const folds = foldGroups(data);
+  assert.deepEqual(folds.map((fold) => [fold.id, fold.members.length, fold.noun]), [['fold:removed:old', FOLD_MIN, 'files']]);
+  assert.deepEqual(folds[0].members, [...folds[0].members].sort(), 'members in order whatever the input order');
+  assert.deepEqual(foldGroups({ ...data, nodes: [...data.nodes].reverse() }), folds);
+  // Closed: one node, one joined edge; open: every member, every edge.
+  const closed = displayGraph(data);
+  assert.equal(closed.nodes.filter((item) => item.fold).length, 1);
+  assert.equal(closed.nodes.length, 1 + 1 + added.length);
+  assert.equal(closed.edges.filter((item) => item.to === 'fold:removed:old').length, 1);
+  const open = displayGraph(data, new Set(['fold:removed:old']));
+  assert.equal(open.nodes.length, data.nodes.length);
+  assert.equal(open.edges.length, data.edges.length);
+  // Mixed statuses or a moved node's old place never fold together.
+  assert.deepEqual(foldGroups({ ...data, nodes: data.nodes.map((item, i) => (i === 3 ? { ...item, status: 'context' } : item)) }), []);
+});
+
+void test('the fixture folds deps/legacy/ into "12 files removed", and opens it in place', () => {
+  const data = modulesOf();
+  const { source, folds } = dependencyMermaid(data);
+  assert.equal(folds.length, 1);
+  assert.match(source, /f0\["12 files removed<br\/>deps\/legacy\/"\]:::removed/);
+  assert.equal(outlineFlowchart(source).nodes.length, 6);
+  const opened = dependencyMermaid(data, new Set([folds[0].fold.id]));
+  assert.equal(opened.folds.length, 0);
+  assert.equal(outlineFlowchart(opened.source).nodes.length, 5 + LEGACY_FILES.length);
+  // In place: the list shows the members where the fold was.
+  const titles = changeList(data, new Set([folds[0].fold.id])).map((group) => group.title);
+  assert.deepEqual(titles.slice(0, 4), ['batch.ts', 'dispatch.ts', 'step-01.ts', 'step-02.ts']);
+  assert.equal(changeList(data).map((group) => group.title)[2], '12 files removed');
+});
+
+void test('the list agrees with the picture: every node and edge once, with the same change', () => {
+  for (const data of [modulesOf(), callsOf()]) {
+    for (const open of [new Set<string>(), new Set(foldGroups(data).map((fold) => fold.id))]) {
+      const picture = pictureShape(data, open);
+      const list = listShape(data, changeList(data, open));
+      assert.deepEqual(list.nodes, picture.nodes, `${data.view}: nodes`);
+      assert.deepEqual(list.edges, picture.edges, `${data.view}: edges`);
+    }
+  }
+});
+
+void test('the list as text: glyphs for added, removed, changed and moved, grouped by module', () => {
+  assert.equal(
+    listText(changeList(callsOf())),
+    [
+      'batch.ts (deps/)',
+      '  + drain()',
+      '    + calls sizeBatch()',
+      '    + calls dispatch()',
+      '  → sizeBatch() (moved from worker.ts)',
+      'worker.ts (deps/)',
+      '  → sizeBatch() (old place)',
+      '    work()',
+      '    + calls sizeBatch() (after the move)',
+      '    − calls sizeBatch() (before the move)',
+      'dispatch.ts (deps/)',
+      '    dispatch()',
+      '    + calls drain()',
+      '    − calls work()',
+    ].join('\n')
+  );
+  const modules = listText(changeList(modulesOf()));
+  assert.match(modules, /^\+ batch\.ts \(deps\/\)$/m);
+  assert.match(modules, /^~ queue\.ts \(deps\/\)\n {2}− imports 12 files in deps\/legacy\/$/m);
+  assert.match(modules, /^− 12 files removed \(deps\/legacy\/\)$/m);
+});
+
+void test('the legend names the marks drawn, in a fixed order, and the card folds it past the limit', () => {
+  assert.deepEqual(legendMarks(displayGraph(modulesOf())), ['edge-added', 'edge-removed', 'edge-unchanged', 'node-added', 'node-changed', 'fold', 'cycle']);
+  assert.deepEqual(legendMarks(displayGraph(callsOf())), ['edge-added', 'edge-removed', 'node-added', 'node-moved']);
+  assert.ok(legendMarks(displayGraph(modulesOf())).length > LEGEND_LIMIT, 'the fixture has more marks than the legend shows at first');
+});
+
+void test('the picture names each change in words and reserves the row on unchanged nodes', () => {
+  const { source } = dependencyMermaid(callsOf());
+  const prepared = prepareMermaid(source, 'architecture', DIAGRAM_TOKENS.light, false);
+  assert.match(prepared, /n0\[".*<span class='dg-status dg-status-added'>Added<\/span>"\]:::added/);
+  assert.match(prepared, /m1\[".*<span class='dg-status dg-status-changed'>Moved<\/span>"\]:::changed/);
+  assert.match(prepared, /g0\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::removed/);
+  // Unchanged nodes carry the same row, hidden: every node is as tall.
+  assert.match(prepared, /n2\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
+  const removed = prepareMermaid(dependencyMermaid(modulesOf()).source, 'architecture', DIAGRAM_TOKENS.dark, true);
+  assert.match(removed, /f0\[".*<span class='dg-status dg-status-removed'>Removed<\/span>"\]:::removed/);
+  // Other diagrams keep their own marks.
+  assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
+});
+
+void test('an export carries each view with its folds drawn open, and reads it back', async () => {
+  const diagrams = fixture();
+  const sources: string[] = [];
+  const renderers: SnapshotRenderers = {
+    mermaid: (source, dark) => {
+      sources.push(source);
+      return Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"><g class="node"></g></svg>`);
+    },
+    theme: () => 'gnosis-github-dark',
+    diff: (file) => Promise.resolve(file.hunks.map(() => '<pre data-diff=""><code></code></pre>')),
+    dependencies: () => Promise.resolve(diagrams),
+  };
+  for (const code of ['diffs', 'none'] as const) {
+    const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code, gnosisVersion: 'test', now: new Date('2026-12-09T00:00:00Z') }, renderers);
+    const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+    assert.ok(read.ok, read.ok ? '' : read.error);
+    const modules = read.snapshot.overview?.diagrams.find((d) => d.id === 'dependencies-modules');
+    assert.ok(modules?.dependency, 'the module view');
+    assert.equal(modules.dependency.nodes.length, modulesOf().nodes.length);
+    assert.deepEqual(modules.dependency.variants?.map((variant) => variant.open), [['fold:removed:deps/legacy']]);
+    assert.equal(summaryText(changeSummary(modules.dependency)), '5 modules +1 −12 · 5 imports +3 −13 · 1 new cycle');
+    assert.ok(sources.includes(dependencyMermaid(modulesOf(), new Set(['fold:removed:deps/legacy'])).source), 'the open fold is drawn');
+    // Without code, nodes name no file or line.
+    if (code === 'none') assert.ok(modules.dependency.nodes.every((item) => item.path === undefined && item.line === undefined));
+    else assert.ok(modules.dependency.nodes.some((item) => item.path));
+  }
+  // Malformed views are rejected, not dropped silently.
+  const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code: 'diffs', gnosisVersion: 'test', now: new Date('2026-12-09T00:00:00Z') }, renderers);
+  const raw = JSON.parse(JSON.stringify(snapshot)) as { overview: { diagrams: { dependency?: { nodes: { status: string }[] } }[] } };
+  const dependency = raw.overview.diagrams.find((d) => d.dependency)?.dependency;
+  assert.ok(dependency);
+  dependency.nodes[0].status = 'exploded';
+  assert.equal(validateExplanationSnapshot(raw).ok, false);
+});

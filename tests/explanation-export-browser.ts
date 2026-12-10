@@ -38,6 +38,8 @@ void app.whenReady().then(async () => {
     const parityUrl = await build('diffs', 'parity');
     // With a Brief, exported from the Brief view (lib/explanation-brief.ts).
     const briefUrl = await build('diffs', 'brief');
+    // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
+    const dependenciesUrl = await build('diffs', 'dependencies');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -445,6 +447,30 @@ void app.whenReady().then(async () => {
     // A link to a section opens on Full, whatever view the file was exported from.
     await open(`${briefUrl}#s=3`);
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='3'", 'a section link opens Full');
+
+    // The dependency graph's change, as the app shows it (components/DependencyChange.tsx): the summary line, the
+    // change named in words on the nodes, the fold opening and closing from the export's own drawings, and the list.
+    await open(dependenciesUrl);
+    const graph = "document.querySelector('[data-diagram-id=dependencies-modules]')";
+    const graphDrawn = `!!${graph}?.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`;
+    await wait(graphDrawn, 'the exported dependency graph');
+    const summary = await js<string>(`${graph}.querySelector('.dependency-summary')?.textContent ?? ''`);
+    assert.match(summary, /modules \+1 −12/, `the summary line: ${summary}`);
+    assert.match(summary, /imports \+3 −13/, `the summary line: ${summary}`);
+    assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
+    assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
+    await js(`${graph}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+    await wait(`${graphDrawn}&&!${graph}.querySelector('svg g.node.dg-fold')&&${graph}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens from its exported drawing');
+    await js(`[...${graph}.querySelectorAll('.dependency-fold-controls button')].find(b=>b.textContent.startsWith('Hide 12')).click()`);
+    await wait(`${graphDrawn}&&!!${graph}.querySelector('svg g.node.dg-fold')`, 'Hide closes it again');
+    const pictureNodes = await js<number>(`${graph}.querySelectorAll('svg g.node').length`);
+    const pictureEdges = await js<number>(`${graph}.querySelectorAll('svg path[data-edge]').length`);
+    await js(`${graph}.querySelector('.dependency-list-switch').click()`);
+    await wait(`!!${graph}.querySelector('.dependency-list')`, 'the list');
+    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-group').length`), pictureNodes, 'a group per module drawn');
+    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-row').length`), pictureEdges, 'a row per import drawn');
+    assert.equal(await js(`[...${graph}.querySelectorAll('.dependency-glyph')].every(g=>g.getAttribute('aria-hidden')==='true'&&g.nextElementSibling?.classList.contains('sr-only'))`), true, 'each glyph has its word');
+    await capture('export-dependencies-list');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
