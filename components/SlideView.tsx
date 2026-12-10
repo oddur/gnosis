@@ -1455,7 +1455,7 @@ function SlideViewContent({
                   : undefined
               }
             />
-            {viewedEnd?.filePath === filePath && viewedEnd.run === run && (
+            {viewedEnd?.filePath === filePath && viewedEnd.run === run && (viewed || !!part?.checked) && (
               <ViewedEndNotice
                 earlier={viewedEnd.earlier}
                 noun="part"

@@ -792,12 +792,19 @@ void app.whenReady().then(async () => {
       // parts are unread, and Go to first goes there only when chosen.
       const lastTop = await headerTop(5, 'scope.ts');
       const lastScroll = await js<number>(`${doc}.scrollTop`);
+      const lastHeight = await js<number>(`${doc}.scrollHeight`);
       await press('v');
       await waitState(`${box(5, 'scope.ts')}.checked&&!!${group(5, 'scope.ts')}.querySelector('.viewed-end-notice [data-go-first]')`);
       await waitSettled(win.webContents, 'explanation-navigation');
       assert.ok(Number(await js(`${group(5, 'scope.ts')}.querySelector('.viewed-end-notice').dataset.earlier`)) > 0, 'Earlier parts are unread');
-      assert.ok(Math.abs((await headerTop(5, 'scope.ts')) - lastTop) <= 2, `At the end, the block stays where it was: ${await dump()}`);
-      assert.ok((await js<number>(`${doc}.scrollTop`)) >= lastScroll - 2, 'At the end, the page does not move up');
+      // The block folds at the document's end, so the document is shorter and can scroll back only by what it lost:
+      // the header stays, or comes down by no more than that, and stays in view.
+      const end = await js<{ top: number; scrollTop: number; height: number; view: number }>(
+        `({top:${header(5, 'scope.ts')}.getBoundingClientRect().top-${doc}.getBoundingClientRect().top,scrollTop:${doc}.scrollTop,height:${doc}.scrollHeight,view:${doc}.clientHeight})`
+      );
+      const lost = Math.max(0, lastHeight - end.height);
+      assert.ok(end.top >= lastTop - 2 && end.top <= lastTop + lost + 2 && end.top < end.view, `At the end, the block stays where it was: ${lastTop} → ${end.top} (${lost}px shorter) ${await dump()}`);
+      assert.ok(end.scrollTop >= lastScroll - lost - 2, `At the end, the page does not move up: ${lastScroll} → ${end.scrollTop}`);
       assert.equal(await js(focusedIn(5, 'scope.ts')), true, 'Focus stays on the block');
       // Go to first: the first unread block, in an earlier section.
       await js(`${group(5, 'scope.ts')}.querySelector('.viewed-end-notice [data-go-first]').click()`);
