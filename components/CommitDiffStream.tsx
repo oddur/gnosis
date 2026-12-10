@@ -58,7 +58,7 @@ export function CommitDiffStream({
   const initial = useRef(initialPosition);
   // The file whose top the stream holds in place, until the hold ends (lib/jump-retry.ts `streamHolds`).
   const pending = useRef<
-    { key: string; offset: number; asked: number; placedAt?: number; focus?: boolean; placed?: string } | undefined
+    { key: string; offset: number; asked: number; placedAt?: number; released?: boolean; focus?: boolean; placed?: string } | undefined
   >(initial.current.key ? { ...initial.current, asked: Date.now() } : undefined);
   // For the browser checks: a jump to a file has put the file where it was asked, as far as the stream scrolls. The hold
   // (`streamHolds`) may last past that, and only puts the file back there if a row moves; a check that scrolls on its
@@ -414,10 +414,11 @@ export function CommitDiffStream({
       }}
       // A tick (a file's Viewed box) is the reader's own action, however it came, a click or a script: the place a jump
       // left stops being held, so the file folding does not put the stream back there. The ticked header keeps its own
-      // place (keepInPlace, PrFileInspection).
+      // place (keepInPlace, PrFileInspection). The file stays the remembered place, as an ended hold does: dropping it
+      // made the stream report the row at its top instead, another file when the jump fell short at the stream's end.
       onChangeCapture={(event) => {
         if (!(event.target as HTMLElement).matches('.changes-file-actions input[type=checkbox]')) return;
-        pending.current = undefined;
+        if (pending.current) pending.current.released = true;
         stopFollow();
       }}
       onClickCapture={(event) => retainDiscussion(event.target as HTMLElement)}

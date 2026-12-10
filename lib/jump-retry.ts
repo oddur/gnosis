@@ -116,8 +116,11 @@ export interface StreamHold {
   asked: number;
   /** When it first placed the row (where asked, or as far as the stream scrolls). */
   placedAt?: number;
+  /** Let go before its time (a Viewed tick): the file stays the stream's remembered place, but is not put back. */
+  released?: boolean;
 }
 export function streamHolds(hold: StreamHold, now: number): boolean {
+  if (hold.released) return false;
   if (jumpOutOfTime(now - hold.asked)) return false;
   if (hold.placedAt === undefined) return true;
   return now - hold.asked < STREAM_HOLD_MS || now - hold.placedAt < STREAM_HOLD_MS;
