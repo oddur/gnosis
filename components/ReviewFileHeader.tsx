@@ -180,6 +180,7 @@ export function ReviewFileHeader({
                 type="button"
                 className="review-file-part-link review-file-viewed-rest"
                 data-open-outside=""
+                aria-label={`Open the rest of ${displayPath} in Changes`}
                 title={`Open ${displayPath} in Changes, to finish the code the explanation leaves out`}
                 onClick={viewedParts.onOpenOutside}
               >

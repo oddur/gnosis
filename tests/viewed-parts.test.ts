@@ -4,6 +4,7 @@ import { isReviewStateKey } from '../lib/review-state';
 import {
   clearUnviewed,
   explanationFileParts,
+  firstLeftOut,
   movedUnitId,
   partCheckbox,
   partsProgress,
@@ -21,6 +22,13 @@ function must<T>(value: T | undefined): T {
   assert.ok(value !== undefined);
   return value;
 }
+
+/** A section checkbox's state: checked, the label's parts seen and total, and whether the rest is in Changes. */
+const box = (state: ReturnType<typeof partCheckbox>) => ({
+  checked: state.checked,
+  counts: state.label?.match(/(\d+) of (\d+)/)?.slice(1).map(Number),
+  rest: !!state.outside,
+});
 
 const entry = (filePath: string, sliceId?: string, hunkHeader = '@@ -1,3 +1,3 @@'): DiffHunk => ({
   filePath,
@@ -72,8 +80,8 @@ void test('every part seen views the file; until then it reads "1 of 2 parts see
   const first = togglePart(parts, 'a.ts', 1, true, new Set(), none);
   assert.deepEqual([...first.seen], ['a:1', 'a:2']);
   assert.deepEqual(marks(first), {}, 'One part of two leaves the file unviewed');
-  assert.deepEqual(partCheckbox(file, 1, first.seen, false), { checked: true, label: '1 of 2 parts seen', outside: undefined });
-  assert.deepEqual(partCheckbox(file, 3, first.seen, false), { checked: false, label: '1 of 2 parts seen', outside: undefined });
+  assert.deepEqual(box(partCheckbox(file, 1, first.seen, false)), { checked: true, counts: [1, 2], rest: false });
+  assert.deepEqual(box(partCheckbox(file, 3, first.seen, false)), { checked: false, counts: [1, 2], rest: false });
   assert.equal(sectionPartSeen(file, 1, first.seen, false), true);
   assert.equal(sectionPartSeen(file, 3, first.seen, false), false);
   const second = togglePart(parts, 'a.ts', 3, true, first.seen, none);
@@ -88,11 +96,7 @@ void test('code left out of the explanation keeps the file unviewed, however man
   const first = togglePart(parts, 'a.ts', 1, true, new Set(), none);
   const both = togglePart(parts, 'a.ts', 3, true, first.seen, none);
   assert.deepEqual(marks(both), {}, 'Fail closed: the left-out code is finished in Changes');
-  assert.deepEqual(partCheckbox(parts?.get('a.ts'), 3, both.seen, false), {
-    checked: true,
-    label: '2 of 2 parts seen',
-    outside: true,
-  });
+  assert.deepEqual(box(partCheckbox(parts?.get('a.ts'), 3, both.seen, false)), { checked: true, counts: [2, 2], rest: true });
   assert.equal(partCheckbox(parts?.get('a.ts'), 1, both.seen, false).checked, true, 'Each section shows its own part');
   assert.equal(partCheckbox(parts?.get('a.ts'), 1, first.seen, false).checked, true);
   assert.equal(partCheckbox(parts?.get('a.ts'), 3, first.seen, false).checked, false);
@@ -103,11 +107,11 @@ void test('code left out of the explanation keeps the file unviewed, however man
   const c = togglePart(single, 'c.ts', 1, true, new Set(), none);
   assert.deepEqual(marks(c), {});
   // Its one part seen: the box is checked, and the label says the rest is in Changes.
-  assert.deepEqual(partCheckbox(single?.get('c.ts'), 1, c.seen, false), { checked: true, label: '1 of 1 part seen', outside: true });
+  assert.deepEqual(box(partCheckbox(single?.get('c.ts'), 1, c.seen, false)), { checked: true, counts: [1, 1], rest: true });
   // Unchecking unsees it; the file was never Viewed, so no Viewed mark changes.
   const back = togglePart(single, 'c.ts', 1, false, c.seen, none);
   assert.deepEqual(marks(back), {});
-  assert.deepEqual(partCheckbox(single?.get('c.ts'), 1, back.seen, false), { checked: false, label: '0 of 1 part seen', outside: true });
+  assert.deepEqual(box(partCheckbox(single?.get('c.ts'), 1, back.seen, false)), { checked: false, counts: [0, 1], rest: true });
   // Viewed in Changes, unchecking here un-views it.
   assert.deepEqual(marks(togglePart(single, 'c.ts', 1, false, c.seen, only('c.ts'))), { 'c.ts': false });
 });
@@ -121,7 +125,11 @@ void test('a hunk cut as noise keeps its file unviewed, as left-out code does', 
   assert.equal(parts?.get('b.ts')?.outside, true);
   const seen = togglePart(parts, 'b.ts', 2, true, new Set(), none);
   assert.deepEqual(marks(seen), {}, 'Its one part seen does not view it');
-  assert.deepEqual(partCheckbox(must(parts).get('b.ts'), 2, seen.seen, false), { checked: true, label: '1 of 1 part seen', outside: true });
+  assert.deepEqual(box(partCheckbox(must(parts).get('b.ts'), 2, seen.seen, false)), { checked: true, counts: [1, 1], rest: true });
+  // "rest in Changes" opens the cut hunk's lines; code no section shows comes first.
+  assert.deepEqual(firstLeftOut(review(SLIDES, { outside: [] }, noise), 'b.ts'), { line: 20, endLine: 22, side: 'after' });
+  assert.deepEqual(firstLeftOut(review(SLIDES, { outside: [outside('b.ts')] }, noise), 'b.ts'), { line: 9, endLine: 9, side: 'before' });
+  assert.equal(firstLeftOut(review(SLIDES, { outside: [] }, noise), 'a.ts'), undefined);
   // A file whose every change was cut as noise has no part here: it is finished in Changes.
   const cut = explanationFileParts(review(SLIDES, { outside: [] }, { ...noise, leftOut: [{ ...noise.leftOut[0], filePath: 'n.ts' }] }));
   assert.deepEqual(cut?.get('n.ts'), { sections: [], outside: true });
@@ -144,7 +152,7 @@ void test("a moved definition's old copy is a part of its old file, seen with th
   // Section 1 alone leaves a.ts unviewed.
   const bar = togglePart(parts, 'a.ts', 1, true, new Set(), none);
   assert.deepEqual(marks(bar), {});
-  assert.equal(partCheckbox(must(parts).get('a.ts'), 1, bar.seen, false).label, '1 of 2 parts seen');
+  assert.deepEqual(box(partCheckbox(must(parts).get('a.ts'), 1, bar.seen, false)).counts, [1, 2]);
   // Section 2's part of b.ts sees foo's old copy too: both files are Viewed.
   const both = togglePart(parts, 'b.ts', 2, true, bar.seen, none);
   assert.deepEqual(marks(both), { 'b.ts': true, 'a.ts': true });
@@ -162,7 +170,7 @@ void test('unchecking a part un-views a file viewed through parts, and keeps the
   const off = togglePart(parts, 'a.ts', 3, false, seen, only('a.ts'));
   assert.deepEqual(marks(off), { 'a.ts': false });
   assert.deepEqual([...off.seen], ['a:1', 'a:2']);
-  assert.deepEqual(partCheckbox(parts?.get('a.ts'), 1, off.seen, false).label, '1 of 2 parts seen');
+  assert.deepEqual(box(partCheckbox(parts?.get('a.ts'), 1, off.seen, false)).counts, [1, 2]);
   // Unchecking a part of an unviewed file changes only the parts.
   assert.deepEqual(marks(togglePart(parts, 'a.ts', 1, false, off.seen, none)), {});
 });

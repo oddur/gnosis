@@ -1,5 +1,5 @@
 import { focusedApplied } from './explained-markers';
-import { sliceOwners } from './explanation-ranges';
+import { outsideLines, sliceOwners } from './explanation-ranges';
 import type { DiffHunk, ReviewGuide } from './types';
 
 /**
@@ -77,6 +77,23 @@ export function explanationFileParts(review: Explanation | undefined): Map<strin
   for (const file of files.values()) file.sections.sort((a, b) => a.section - b.section);
   cache.set(review.slides, files);
   return files;
+}
+
+/**
+ * Where a file's rest is in Changes: its first code no section shows, or else its first hunk cut as noise. "rest in
+ * Changes" opens the file at these lines. Undefined when none of the file is left out.
+ */
+export function firstLeftOut(
+  review: Explanation | undefined,
+  filePath: string
+): { line: number; endLine: number; side: 'before' | 'after' } | undefined {
+  const code = review?.focusedSections?.outside?.find((c) => c.filePath === filePath);
+  if (code) {
+    const lines = outsideLines(code);
+    return { line: lines.start, endLine: lines.end, side: lines.side };
+  }
+  const hunk = review?.noiseReduction?.leftOut?.find((h) => h.filePath === filePath);
+  return hunk && { line: hunk.startLine, endLine: hunk.endLine, side: hunk.side };
 }
 
 const partSeen = (part: { units: string[] }, seen: ReadonlySet<string>) =>

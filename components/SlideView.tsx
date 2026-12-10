@@ -48,6 +48,7 @@ import { explanationMarkdown } from '@/lib/finding-chips';
 import { TermSectionContext } from './ExplanationTerm';
 import { NarrativeCheckContext } from './NarrativeCheckMark';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
+import { firstLeftOut } from '@/lib/viewed-parts';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { normalizeInlineExplanations } from '@/lib/inline-explanations';
@@ -1376,14 +1377,19 @@ function SlideViewContent({
                       seen: !!part?.checked,
                       label: partLabel,
                       outside: part?.outside,
-                      // "rest in Changes" opens the file there, where the code no section shows is finished.
+                      // "rest in Changes" opens the file there, at its first code left out of the explanation.
                       onOpenOutside:
                         part?.outside && onOpenChangesFile
                           ? () => {
                               const { member, path } = review
                                 ? sourceForPath(review, filePath)
                                 : { member: undefined, path: filePath };
-                              onOpenChangesFile({ url: member?.url ?? prUrl, headSha: member?.headSha ?? review?.headSha, path });
+                              onOpenChangesFile({
+                                url: member?.url ?? prUrl,
+                                headSha: member?.headSha ?? review?.headSha,
+                                path,
+                                ...firstLeftOut(review, filePath),
+                              });
                             }
                           : undefined,
                     }
