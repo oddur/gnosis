@@ -443,7 +443,7 @@ export function PrFileInspection({
         path: entry.file.path,
       },
       diffStyle: markdownView.diffStyle,
-    })
+    }, markdownFile)
       .then((value) => {
         if (!cancelled) setMarkdownResult({ key: markdownKey, file: markdownFile, value });
       })
@@ -1255,7 +1255,8 @@ export function PrFileInspection({
               this resource.
             </p>
           )}
-          {wantsPreview && !renderedMarkdown && !lfsSides.length && (
+          {/* Also when another edit style's rendering stays shown: its failure needs a visible error and Retry. */}
+          {wantsPreview && (!renderedMarkdown || markdownError?.key === markdownKey) && !lfsSides.length && (
             <div className="markdown-preview-status" role={markdownError?.key === markdownKey ? 'alert' : 'status'}>
               <span>
                 {markdownError?.key === markdownKey

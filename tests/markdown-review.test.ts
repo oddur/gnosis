@@ -419,3 +419,67 @@ void test('explanation excerpts render heavy rewrites the same way as Changes', 
   assert.deepEqual((await excerpt()).blocks.flatMap((b) => wholeSides(b.tree)), ['li:before', 'li:after']);
   assert.deepEqual((await excerpt('words')).blocks.flatMap((b) => wholeSides(b.tree)), []);
 });
+
+void test('whole items in an ordered list keep their own numbers, and later items keep theirs', async () => {
+  const review = await buildMarkdownReview(
+    request(
+      `3. Open the connection.\n4. ${rewrittenBefore}\n5. Close the connection.`,
+      `3. Open the connection.\n4. ${rewrittenAfter}\n5. Close the connection.`
+    )
+  );
+  const items = tags(review.blocks[0].tree, 'li');
+  assert.deepEqual(
+    items.map((li) => [li.properties['data-md-whole'] ?? 'plain', li.properties.value]),
+    [
+      ['plain', '3'],
+      ['before', '4'],
+      ['after', '4'],
+      ['plain', '5'],
+    ]
+  );
+  // A group: two rewritten items, then one removed, all numbered from the old list; the new ones from the new list.
+  const group = await buildMarkdownReview(
+    request(
+      '1. Retry transient connection errors quickly.\n2. Stop after three failed attempts.\n3. Drop the legacy flag now.\n4. Keep it.',
+      '1. Cancel pending work when callers disconnect.\n2. Report exhausted budgets to the dashboard.\n3. Keep it.'
+    )
+  );
+  assert.deepEqual(
+    tags(group.blocks[0].tree, 'li').map((li) => `${String(li.properties['data-md-whole'] ?? 'plain')}:${String(li.properties.value)}`),
+    ['before:1', 'before:2', 'before:3', 'after:1', 'after:2', 'plain:3']
+  );
+  // Unordered lists need no numbers.
+  const bullets = await buildMarkdownReview(request(`- ${rewrittenBefore}`, `- ${rewrittenAfter}`));
+  assert.ok(tags(bullets.blocks[0].tree, 'li').every((li) => li.properties.value === undefined));
+});
+
+void test('the old copy of a whole heading drops its anchor id, so ids stay unique', async () => {
+  const review = await buildMarkdownReview(request('## Retry policy', '## Backoff and cancellation rules'));
+  const [old, next] = tags(review.blocks[0].tree, 'h2');
+  assert.equal(old.properties['data-md-whole'], 'before');
+  assert.equal(old.properties.id, undefined);
+  assert.match(String(next.properties.id), /backoff-and-cancellation-rules$/);
+  const ids = all(review.blocks[0].tree).flatMap((n) => (n.type === 'element' && n.properties.id ? [n.properties.id] : []));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+void test('a whole task-list item keeps its checkbox first, then the label', async () => {
+  const review = await buildMarkdownReview(
+    request(`- [ ] ${rewrittenBefore}`, `- [x] ${rewrittenAfter}`)
+  );
+  const items = tags(review.blocks[0].tree, 'li');
+  assert.deepEqual(wholeSides(review.blocks[0].tree), ['li:before', 'li:after']);
+  for (const li of items) {
+    const [first, second] = li.children;
+    assert.equal(first.type === 'element' && first.tagName, 'input');
+    assert.equal(second.type === 'element' && String(second.properties.className), 'md-whole-label');
+  }
+});
+
+void test('whole blocks get no gap between the old and new block meant for inline word changes', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../src/globals.css', import.meta.url), 'utf8');
+  const rule = css.split('\n').find((line) => line.includes('[data-md-change=removed]') && line.includes('+[data-md-change=added]'));
+  assert.ok(rule);
+  assert.match(rule, /\[data-md-change=removed\]:not\(\[data-md-whole\]\)\+\[data-md-change=added\]:not\(\[data-md-whole\]\)/);
+});

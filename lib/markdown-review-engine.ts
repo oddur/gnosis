@@ -153,6 +153,8 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
   /** The whole block, labelled, in the removed or added style. A row's label goes in its first cell. */
   const whole = (node: Element, side: MarkdownSide): Element => {
     const copy = prepare(node, side) as Element;
+    // The new block keeps the anchors (headings, footnotes); the old copy must not repeat them.
+    if (side === 'before') for (const n of all(copy)) if (n.type === 'element') delete n.properties.id;
     Object.assign(copy.properties, {
       'data-md-change': side === 'before' ? 'removed' : 'added',
       'data-md-whole': side,
@@ -161,7 +163,9 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
       copy.tagName === 'tr'
         ? copy.children.find((n): n is Element => n.type === 'element' && (n.tagName === 'td' || n.tagName === 'th'))
         : copy;
-    host?.children.unshift(label(side));
+    // A task item's checkbox stays first, before the label.
+    const first = host?.children[0];
+    host?.children.splice(first?.type === 'element' && first.tagName === 'input' ? 1 : 0, 0, label(side));
     return copy;
   };
   // Cells and line breaks separate words that sit side by side in the tree.
@@ -186,11 +190,20 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
         ? { own: node.children, rest: [] }
         : { own: node.children.slice(0, index), rest: node.children.slice(index) };
     };
+    if (diffStyle === 'words') return;
     const old = split(a),
       next = split(b);
+    const oldText = plain(old.own),
+      newText = plain(next.own);
     // A loose list item has only paragraphs: they decide for themselves.
-    if (!plain(old.own).trim() && !plain(next.own).trim()) return;
-    if (!prefersWholeBlock(wordChangeStats(plain(old.own), plain(next.own)), diffStyle)) return;
+    if (!oldText.trim() && !newText.trim()) return;
+    const words = (value: string) => value.trim().split(/\s+/).join(' ');
+    if (
+      diffStyle === 'blocks'
+        ? words(oldText) === words(newText)
+        : !prefersWholeBlock(wordChangeStats(oldText, newText), diffStyle)
+    )
+      return;
     if (!old.rest.length && !next.rest.length) return [whole(a, 'before'), whole(b, 'after')];
     const part = (nodes: RootContent[], side: MarkdownSide) =>
       plain(nodes).trim() ? [whole(element('div', nodes), side)] : [];
@@ -264,6 +277,24 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
         );
     }
     return result;
+  };
+  /**
+   * Whole old items add list items to an ordered list: give each its own number, so an old item keeps its old ordinal
+   * and the items after it keep theirs.
+   */
+  const number = (list: Element) => {
+    const items = list.children.filter((n): n is Element => n.type === 'element' && n.tagName === 'li');
+    if (!items.some((li) => li.properties['data-md-whole'])) return;
+    const start = typeof list.properties.start === 'number' ? list.properties.start : 1;
+    let old = start,
+      next = start;
+    for (const li of items) {
+      const before = li.properties['data-md-whole'] === 'before' || li.properties['data-md-change'] === 'removed';
+      const after = li.properties['data-md-whole'] === 'after' || li.properties['data-md-change'] === 'added';
+      li.properties.value = String(before ? old : next);
+      if (!after) old++;
+      if (!before) next++;
+    }
   };
   // A heading's anchor follows its text, so an edited heading compares like a paragraph and links to its new anchor.
   const sameProperties = (a: Element, b: Element) => {
@@ -349,6 +380,7 @@ export async function buildMarkdownReview(request: MarkdownReviewRequest): Promi
       if (replaced) return replaced;
       const copy = prepare(b, 'after') as Element;
       copy.children = sequence(a.children, b.children) as Element['children'];
+      if (copy.tagName === 'ol') number(copy);
       return [copy];
     }
     // Surface invisible destination changes as well as changed link text.

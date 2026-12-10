@@ -100,17 +100,20 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
         ),
       })),
   ];
-  // While another edit style renders, the section's last rendering stays in place (as in Changes).
-  if (result?.file !== file || (error && result.request !== request))
-    return (
-      <div className="markdown-preview-status" role={error ? 'alert' : 'status'}>
-        <span>{error || <LoadingIndicator announce={false}>Preparing rendered view…</LoadingIndicator>}</span>
-        {error && <button onClick={() => setAttempt((value) => value + 1)}>Retry</button>}
-        <button onClick={() => onSource()}>Use source</button>
-      </div>
-    );
+  const status = (
+    <div className="markdown-preview-status" role={error ? 'alert' : 'status'}>
+      <span>{error || <LoadingIndicator announce={false}>Preparing rendered view…</LoadingIndicator>}</span>
+      {error && <button onClick={() => setAttempt((value) => value + 1)}>Retry</button>}
+      <button onClick={() => onSource()}>Use source</button>
+    </div>
+  );
+  if (result?.file !== file) return status;
+  // While another edit style renders, the section's last rendering stays in place (as in Changes), with its toolbar to
+  // choose another style; a failure shows above it.
   return (
-    <MarkdownReviewPreview
+    <>
+      {error && result.request !== request && status}
+      <MarkdownReviewPreview
       review={result.value}
       showChanges={view.changes}
       onChanges={(changes) => change({ changes })}
@@ -120,6 +123,7 @@ export function ExplanationMarkdownPreview({ review, onSource, onAsk, ...diff }:
       onAsk={onAsk}
       canComment={!!diff.commentCallbacks}
       annotations={annotations}
-    />
+      />
+    </>
   );
 }

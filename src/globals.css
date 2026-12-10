@@ -3945,7 +3945,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .markdown-review-block { padding-block:2px; margin-block:6px; }
 .markdown-source-link { position:absolute; top:6px; right:-8px; width:24px; height:24px; justify-content:center; border-radius:4px; background:var(--background); }
 .markdown-source-link:hover { background:var(--accent); }
-.markdown-review [data-md-change=removed]+[data-md-change=added],.markdown-review del+ins { margin-inline-start:.2em; }
+.markdown-review [data-md-change=removed]:not([data-md-whole])+[data-md-change=added]:not([data-md-whole]),.markdown-review del+ins { margin-inline-start:.2em; }
 .markdown-review [data-md-change=added]:not(pre):not(div):not(img):not([data-code-line]):not(.markdown-media-change):not([data-md-whole]) { text-decoration:underline; text-decoration-color:var(--color-success); text-underline-offset:3px; }
 /* A heavily rewritten block shows whole: the old block, then the new one, each readable on its own. Not colour alone:
    a Before/After label and the border's style (dashed old, solid new). */
