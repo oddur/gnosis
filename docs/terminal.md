@@ -80,10 +80,16 @@ node-pty is Gnosis's first native runtime module (`lib/node-pty-packaging.ts`, `
   and an optional `release.yml` step that runs it after Publish is kept outside the repository as
   `terminal-ci.patch` (a token with the workflow scope applies it).
 
+**Build target.** The renderer is built for Electron's Chromium (`build.target` in `vite.renderer.config.ts`), not
+Vite's default, which includes es2020. Lowering `x ||= {}` for es2020 hits an esbuild minifier bug
+(evanw/esbuild#4508): it dropped a `let` in xterm.js's DECRQM handler, so the first mode query (nvim sends several
+at startup) threw, and the terminal drew nothing. Only minified builds showed it. `tests/renderer-build-target.test.ts`
+minifies xterm.js as the production build does and checks that it answers a query.
+
 ## Tests
 
 - Unit: `tests/terminal-env.test.ts`, `terminal-ring`, `terminal-sessions` (folder check, limits, owner, batching,
   replay, tracking, removal, quit question), `terminal-refresh` (fake clock), `terminal-apps` (launch arguments,
-  paste splitting, packaging copy).
+  paste splitting, packaging copy), `renderer-build-target` (xterm.js minified as the production build does).
 - Browser: `node scripts/test-workbench.mjs --terminal` (`tests/terminal-browser.ts`) runs real shells on a synthetic
   repository through the app's terminal service.

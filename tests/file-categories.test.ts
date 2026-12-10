@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { categorizeFiles, categoryLine, fileCategory } from '../lib/file-categories';
+import { categorizeFiles, categoryLine, categoryParts, fileCategory } from '../lib/file-categories';
 import { effectiveFileKinds, pathFileKinds } from '../lib/file-kinds';
 
 void test('sorts each path into one category', () => {
@@ -63,6 +63,7 @@ void test('the triage line counts each category and is empty without files', () 
   const build = [{ path: 'package.json', additions: 1, deletions: 0 }, { path: 'Dockerfile', additions: 1, deletions: 0 }];
   assert.equal(categoryLine(categorizeFiles([...many, ...tests, ...build])), '44 implementation files · 7 test files · 2 build files');
   assert.equal(categoryLine(categorizeFiles([])), '');
+  assert.deepEqual(categoryParts(categorizeFiles([...many, ...tests, ...build])), ['44 implementation files', '7 test files', '2 build files']);
 });
 
 void test('doc-like names are Documentation only as prose; code with those names stays code', () => {

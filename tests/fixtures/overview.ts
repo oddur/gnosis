@@ -31,6 +31,16 @@ interface Spec {
   baseBranch?: string;
   headBranch?: string;
 }
+/** Files of every kind for `triage-long`: agent guidance first, so the facts row starts with long paths. */
+const LONG_PATHS = [
+  ...Array.from({ length: 5 }, (_, i) => `.claude/skills/plugin-host-domain-${i + 1}/SKILL.md`),
+  ...Array.from({ length: 208 }, (_, i) => `src/plugin-host/domains/domain-${i + 1}.ts`),
+  ...Array.from({ length: 55 }, (_, i) => `tests/plugin-host/domain-${i + 1}.test.ts`),
+  ...Array.from({ length: 146 }, (_, i) => `docs/plugin-host/domain-${i + 1}.md`),
+  ...Array.from({ length: 14 }, (_, i) => `packages/domain-${i + 1}/package.json`),
+  'package-lock.json',
+  'pnpm-lock.yaml',
+];
 function pr(spec: Spec): ReviewMember {
   return {
     number: spec.number,
@@ -155,6 +165,16 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
   const reviews = reviewTitles.map((title, i) =>
     pr({ number: 321 + i, repo: i % 3 === 2 ? 'acme/web' : i % 3 === 1 ? 'klang/cli' : 'klang/engine', title, author: reviewers[i], created: (5 - i * 0.6) * DAY, updated: (5 - i * 0.6) * DAY, requested: [LOGIN], additions: 20 + i * 37, deletions: 5 + i * 9, files: 1 + i })
   );
+  // `?overview&session&triage-long`: the first review with every long value at once (a long author, a six-digit
+  // number, a big change, a long title, files of every kind), for Triage's layout checks. Synthetic.
+  const longValues = new URLSearchParams(location.search).has('triage-long');
+  if (longValues) {
+    reviews[0] = pr({
+      number: 104_857, repo: 'klang/engine-platform-services', author: 'maximiliana-vandenberghe-reviewer', requested: [LOGIN], created: 6 * DAY,
+      title: 'feat: per-domain routes for the plugin host, a scheduler agent with its own loop and evals, and dashboard replies answered outside the engine',
+      additions: 45_319, deletions: 124, files: 430,
+    });
+  }
   // Fix: a stack with a failing base and a conflicted child, and a lone PR with conflicts.
   const fixBase = add(pr({ number: 331, repo: 'klang/engine', title: 'Split the scheduler into phases', created: 3 * DAY, updated: 20 * HOUR, headBranch: 'phases-1', additions: 205, deletions: 61, files: 7 }), { checks: 'failure' });
   const fixChild = add(pr({ number: 332, repo: 'klang/engine', title: 'Run phases on a worker pool', created: 3 * DAY, updated: 18 * HOUR, baseBranch: 'phases-1', headBranch: 'phases-2', additions: 144, deletions: 20, files: 4 }), { checks: 'success', mergeable: 'CONFLICTING', mergeState: 'DIRTY' });
@@ -347,6 +367,7 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
     ...(sessionMode ? {
       getPrFiles: (url: string) => {
         const member = find(url);
+        if (longValues && url === reviews[0].url) return Promise.resolve(LONG_PATHS.map((filename) => ({ filename, status: 'modified', additions: 4, deletions: 1, changes: 5 })));
         const names = ['src/build/log-stream.ts', 'src/server/events.ts', 'src/dashboard/BuildLog.tsx', 'tests/log-stream.test.ts', 'docs/logs.md'];
         return Promise.resolve(names.slice(0, member?.changedFileCount ?? 3).map((filename) => ({ filename, status: 'modified', additions: 4, deletions: 1, changes: 5 })));
       },
