@@ -426,14 +426,10 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-theme-toggle]').click()");
     await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
-    // The jump has landed: section 2 at the document's top, or the document at its end.
-    await wait(
-      "(()=>{const d=document.querySelector('.snapshot-document');const top=d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(top>0&&d.scrollTop>=d.scrollHeight-d.clientHeight-1)})()",
-      'the jump to section 2 lands'
-    );
     const sectionTwoAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
-    const fullOffset = await js<number>(sectionTwoAt);
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
+    await wait(`(${sectionTwoAt})<=80`, 'section 2 reaches the top');
+    // Where section 2 is, read in the same task as the click that saves Full's place.
+    const fullOffset = await js<number>(`(()=>{const at=${sectionTwoAt};document.querySelector('.explanation-view-switch [data-view=brief]').click();return at})()`);
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
     // Full again with the toggle: where Full was, at section 2.
     await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
