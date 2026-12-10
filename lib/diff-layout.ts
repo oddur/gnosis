@@ -287,6 +287,7 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   function stop() {
     if (stopped) return;
     stopped = true;
+    noteLayout({ kind: 'keep-in-place', where: scroller?.className ?? '', scrollTop: Math.round(scroller?.scrollTop ?? 0), detail: 'stopped' });
     clearTimeout(timer);
     observer.disconnect();
     scroller.removeEventListener('scroll', check);
@@ -326,7 +327,10 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
     }
     height = scroller.scrollHeight;
     const shift = top() - place;
-    if (Math.abs(shift) > 1) scroller.scrollTop += shift;
+    if (Math.abs(shift) > 1) {
+      scroller.scrollTop += shift;
+      noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), shift: Math.round(shift) });
+    }
   };
   // A scroll that comes with a change of the content's height is the change's (scroll anchoring, or the end of the
   // document coming up): made up as the change is. Any other scroll that moves the element is a link, find, a jump or
@@ -334,13 +338,17 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
   const scrolled = () => {
     if (stopped) return;
     if (scroller.scrollHeight !== height) correct();
-    else if (Math.abs(top() - place) > 1) stop();
+    else if (Math.abs(top() - place) > 1) {
+      noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), detail: `another scroll moved it ${Math.round(top() - place)}px: let go` });
+      stop();
+    }
   };
   const observer = new ResizeObserver(correct);
   const timer = setTimeout(stop, duration);
   function stop() {
     if (stopped) return;
     stopped = true;
+    noteLayout({ kind: 'keep-in-place', where: scroller?.className ?? '', scrollTop: Math.round(scroller?.scrollTop ?? 0), detail: 'stopped' });
     clearTimeout(timer);
     observer.disconnect();
     scroller?.removeEventListener('scroll', scrolled);
@@ -356,6 +364,7 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
     if (!stopped) for (const type of inputs) window.addEventListener(type, stop, { capture: true, passive: true });
   });
   noteFollower(scroller, () => !stopped);
+  noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), detail: `hold at ${Math.round(place)}` });
   return stop;
 }
 
