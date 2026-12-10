@@ -319,6 +319,16 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     return { count, list };
   }
 
+  /** A folder as `git worktree list` reports it, resolved as Local work stores it; the folder itself if not listed. */
+  async function listedPathOf(cwd: string, folder: string): Promise<string> {
+    const real = await fs.promises.realpath(folder).catch(() => folder);
+    for (const worktree of await listWorktrees(cwd).catch(() => [])) {
+      const listed = path.resolve(worktree.path);
+      if (listed === path.resolve(folder) || (await fs.promises.realpath(listed).catch(() => listed)) === real) return listed;
+    }
+    return path.resolve(folder);
+  }
+
   /** The PR's head SHA from the renderer, used only when it is a full SHA of a commit this clone has. */
   async function knownCommit(cwd: string, sha: unknown): Promise<string[]> {
     if (typeof sha !== 'string' || !/^[a-f\d]{40}([a-f\d]{24})?$/i.test(sha)) return [];
@@ -339,7 +349,8 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     const entry = cloneFor(pr);
     if (!entry) return { status: 'no-clone', repo: pr.repo };
     const cwd = entry.path;
-    opening?.abort();
+    // One at a time: a second request never aborts the first (it may be past its fetch).
+    if (opening) return { status: 'failed', message: 'Another Open in worktree is running. Wait for it, or cancel it.' };
     const controller = new AbortController();
     opening = controller;
     let phase: WorktreePhase | undefined;
@@ -389,9 +400,12 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       // A remote the reader picked: kept on the branch, so the PR link fetches from it and nobody is asked again.
       if (!plan.existing && picked && choice.remote === picked && !matchingRemotes(remotes, isForkPr(pr) ? pr.repo : pr.headRepo).length)
         await run(cwd, ['config', `branch.${plan.branch}.gnosis-remote`, picked]).catch(() => '');
+      // The folder as `git worktree list` spells it (a symlinked parent resolves there): the key Local work,
+      // knownWorktree and the fetch rule all use.
+      const listedPath = await listedPathOf(cwd, folder);
       // Just fetched: the PR link's first check counts from here.
-      fetchedAt.set(path.resolve(folder), now());
-      fetchedIn.set(path.resolve(folder), refreshes);
+      fetchedAt.set(listedPath, now());
+      fetchedIn.set(listedPath, refreshes);
       // The worktree exists now: a copy that fails is a skipped file, never a failed open.
       if (entry.setupFiles?.length) step('copying');
       const copies = entry.setupFiles?.length
@@ -405,7 +419,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
         status: 'opened',
         ...opened,
         ...copies,
-        path: path.resolve(folder),
+        path: listedPath,
         branch: plan.branch,
         created: true,
         ...(entry.setupCommand ? { setupCommand: entry.setupCommand } : {}),
@@ -455,13 +469,31 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       run(folder, ['rev-parse', '--verify', '--quiet', 'HEAD'], { okCodes: [1] }).catch(() => ''),
     ]);
     const files = statusFiles(status);
+    // The state a forced removal must match: also the content of tracked changes and each untracked file's size and
+    // time, so an edit to a file already listed counts as a change too.
+    const [diff, untracked] = await Promise.all([
+      run(folder, ['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--binary'], { timeout: CHECKOUT_TIMEOUT_MS }).catch(() => ''),
+      Promise.all(
+        files.untracked.map((file) =>
+          fs.promises.lstat(path.join(folder, file)).then(
+            (stat) => `${file}\0${stat.size}\0${stat.mtimeMs}`,
+            () => `${file}\0gone`
+          )
+        )
+      ),
+    ]);
+    const token = createHash('sha256')
+      .update(`${head.trim()}\0${status}\0${commits.list.map((commit) => commit.sha).join(',')}\0${commits.count}\0`)
+      .update(diff)
+      .update(untracked.join('\n'))
+      .digest('hex');
     return {
       ...base,
       uncommitted: files.changed.slice(0, LIST_LIMIT),
       untracked: files.untracked.slice(0, LIST_LIMIT),
       unpushed: commits.list,
       counts: { uncommitted: files.changed.length, untracked: files.untracked.length, unpushed: commits.count },
-      token: createHash('sha256').update(`${head.trim()}\0${status}\0${commits.list.map((commit) => commit.sha).join(',')}\0${commits.count}`).digest('hex'),
+      token,
     };
   }
 
@@ -494,6 +526,20 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     return { status: 'removed', ...(removal.branch ? { branch: removal.branch } : {}), closedTerminals };
   }
 
+  /** Whether a worktree is rebasing or bisecting `branch` (its git dir's rebase-merge, rebase-apply or BISECT_START). */
+  async function branchInOperation(worktrees: readonly { path: string; prunable?: string; bare: boolean }[], branch: string) {
+    for (const worktree of worktrees) {
+      if (worktree.bare || worktree.prunable !== undefined) continue;
+      const gitDir = (await run(worktree.path, ['rev-parse', '--absolute-git-dir']).catch(() => '')).trim();
+      if (!gitDir) continue;
+      const read = (file: string) => fs.promises.readFile(path.join(gitDir, file), 'utf8').then((text) => text.trim(), () => '');
+      const [merge, apply, bisect] = await Promise.all([read('rebase-merge/head-name'), read('rebase-apply/head-name'), read('BISECT_START')]);
+      if (merge === `refs/heads/${branch}` || apply === `refs/heads/${branch}`) return 'rebased';
+      if (bisect === branch || bisect === `refs/heads/${branch}`) return 'bisected';
+    }
+    return undefined;
+  }
+
   /**
    * Deletes a local branch after its worktree went: only when no worktree has it checked out and every commit on it is
    * on a remote or the PR's fetched head. The tip is checked again as it is deleted (`update-ref -d <ref> <old>`).
@@ -510,6 +556,9 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     const worktrees = await listWorktrees(cwd);
     if (worktrees.some((worktree) => worktree.branch === branch && worktree.prunable === undefined))
       return { status: 'kept', message: `${branch} is checked out in another worktree.` };
+    // A rebase or bisect in progress detaches HEAD but still owns the branch: it comes back to it at the end.
+    const busy = await branchInOperation(worktrees, branch);
+    if (busy) return { status: 'kept', message: `${branch} is being ${busy} in a worktree. Finish that first.` };
     const tip = (await run(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { okCodes: [1] }).catch(() => '')).trim();
     if (!/^[a-f\d]{40,64}$/i.test(tip)) return { status: 'kept', message: `There is no branch named ${branch}.` };
     const left = await unpushed(cwd, tip, await knownCommit(cwd, prHeadSha));
@@ -619,6 +668,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
     const pr = validWorktreePr(prArg);
     const entry = cloneForRepo(repo);
     if (!pr || !entry || !isForkPr(pr)) throw new Error('This PR is not from a fork.');
+    if (pr.headRepoUnknown) throw new Error('The fork this PR came from was deleted, so there is no remote to add.');
     if (!(await maintainerCanModify(pr.url))) throw new Error('GitHub says the author doesn’t allow edits from maintainers.');
     const branch = listedRecord(entry.repo, folder)?.branch;
     if (!branch || (await branchPr(entry.path, branch)) !== pr.url) throw new Error('Gnosis adds the fork only for a branch it made for this PR.');

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { OpenWorktreeResult, WorktreePhase, WorktreePr } from './pr-worktree';
+import { drawerState, setDrawerState } from './terminal-client';
 
 /**
  * Open in worktree's flow (components/PrWorktreeFlow.tsx renders it): one at a time, started from anywhere. A PR that
@@ -76,6 +77,8 @@ export async function startPrWorktree(pr: WorktreePr, remote?: string): Promise<
       try {
         const terminal = await window.electronAPI.runWorktreeSetup(result.repo, result.path);
         setup = terminal ? `Running ${result.setupCommand} in the terminal drawer.` : 'Setup did not start.';
+        // Visibly: the Worktree tab it lands on opens its drawer on the setup's terminal.
+        if (terminal) setDrawerState(result.path, { ...drawerState(result.path), open: true, active: terminal.id });
       } catch (error) {
         setup = `Setup did not start: ${flowMessage(error)}`;
       }

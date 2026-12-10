@@ -425,7 +425,8 @@ function CleanupMerged({ repo, knownPrs }: { repo: LocalWorkRepo; knownPrs?: rea
   const [loading, setLoading] = useState(false);
   const [candidates, setCandidates] = useState<CleanupCandidate[]>([]);
   const leads = cleanupLeads(repo, knownPrs);
-  if (!leads.length) return null;
+  // Kept while its dialog is open: a removal in it can empty the leads mid-run.
+  if (!leads.length && !open) return null;
   const start = () => {
     setOpen(true);
     setLoading(true);

@@ -677,3 +677,108 @@ void test('open reports each step as it starts, and Cancel stops the fetch and n
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+void test('a forced removal is refused after a further edit to a file the reader already saw listed', async () => {
+  const { root, service, localWork } = setup();
+  try {
+    const opened = await service.open({ pr: PR });
+    if (opened.status !== 'opened') throw new Error(JSON.stringify(opened));
+    write(opened.path, 'login.ts', 'edit one\n');
+    write(opened.path, 'notes.md', 'one\n');
+    const seen = await service.removalCheck('acme/app', opened.path);
+    // Same files listed, new content in both: the token the reader saw no longer removes it.
+    write(opened.path, 'login.ts', 'edit two, longer\n');
+    write(opened.path, 'notes.md', 'two, longer\n');
+    const now = await service.removalCheck('acme/app', opened.path);
+    assert.deepEqual([now.uncommitted, now.untracked], [seen.uncommitted, seen.untracked]);
+    assert.notEqual(now.token, seen.token);
+    assert.equal((await service.remove('acme/app', opened.path, { force: true, token: seen.token })).status, 'blocked');
+    assert.equal(fs.readFileSync(path.join(opened.path, 'notes.md'), 'utf8'), 'two, longer\n');
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test('a worktree folder reached through a symlink is returned as Git lists it, and is the same worktree everywhere', async () => {
+  const outside = tmp('wt-real');
+  // The settings' folder is a symlink to another folder (as /var is to /private/var on macOS).
+  const link = path.join(os.tmpdir(), `gnosis-pr-worktree-link-${process.pid}-${Date.now()}`);
+  let linked = true;
+  try {
+    fs.symlinkSync(outside, link, 'dir');
+  } catch {
+    linked = false;
+  }
+  const { root, service, localWork } = setup(linked ? { worktreeFolder: link } : {});
+  try {
+    const opened = await service.open({ pr: PR });
+    if (opened.status !== 'opened') throw new Error(JSON.stringify(opened));
+    const listed = git(root, '-C', path.join(root, 'app'), 'worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((line) => line.startsWith('worktree '))
+      .map((line) => path.resolve(line.slice('worktree '.length)));
+    assert.ok(listed.includes(opened.path), `${opened.path} is how Git lists it: ${listed.join(', ')}`);
+    assert.ok(localWork.snapshot().repos[0]?.worktrees.some((worktree) => worktree.path === opened.path), 'Local work lists the same path');
+    // Every later request about it, in either spelling, finds it.
+    assert.equal((await service.removalCheck('acme/app', opened.path)).path, opened.path);
+    assert.equal((await service.sync('acme/app', opened.path, PR, 'poll')).state, 'up-to-date');
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+    if (linked) fs.rmSync(link, { force: true });
+  }
+});
+
+void test('a branch being rebased in a worktree is never deleted, though HEAD there is detached', async () => {
+  const { root, clone, service, localWork } = setup();
+  try {
+    const opened = await service.open({ pr: PR });
+    if (opened.status !== 'opened') throw new Error(JSON.stringify(opened));
+    // Main moves on with a change that conflicts with the branch's.
+    write(clone, 'login.ts', 'main version\n');
+    git(clone, 'add', 'login.ts');
+    git(clone, 'commit', '-q', '-m', 'main login');
+    // The rebase stops on the conflict: HEAD is detached, and rebase-merge/head-name names the branch.
+    try {
+      git(opened.path, 'rebase', 'main');
+    } catch {
+      /* The conflict stops it, as expected. */
+    }
+    assert.equal(git(opened.path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD', 'detached mid-rebase');
+    const kept = await service.deleteBranch('acme/app', 'feature/login');
+    assert.equal(kept.status, 'kept');
+    assert.match(kept.message, /rebased/);
+    assert.notEqual(git(clone, 'branch', '--list', 'feature/login'), '');
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test('a second Open in worktree while one runs is refused, and the first goes on', async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const runner: LocalGitRunner = async (cwd, args, options) => {
+    if (args.includes('fetch')) await held;
+    return runLocalGit(cwd, args, options);
+  };
+  const { root, service, localWork } = setup({}, runner);
+  try {
+    const first = service.open({ pr: PR }, (phase) => {
+      if (phase === 'fetching') void second();
+    });
+    let refused: unknown;
+    const second = async () => {
+      refused = await service.open({ pr: PR });
+      release();
+    };
+    const result = await first;
+    assert.equal(result.status, 'opened');
+    assert.deepEqual(refused, { status: 'failed', message: 'Another Open in worktree is running. Wait for it, or cancel it.' });
+  } finally {
+    localWork.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

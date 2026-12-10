@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Button } from './ui/button';
 import type { LocalCloneStatus } from '../lib/local-clone';
-import { MAX_SETUP_COMMAND, MAX_SETUP_FILES } from '../lib/pr-worktree';
+import { MAX_SETUP_COMMAND, MAX_SETUP_FILES, validSetupFile } from '../lib/pr-worktree';
 
 const message = (reason: unknown) =>
   (reason instanceof Error ? reason.message : String(reason)).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -154,7 +154,13 @@ export function WorktreeSettings({
           size="sm"
           disabled={busy || !dirty}
           data-worktree-setup-save
-          onClick={() => void save({ setupFiles: fileList, setupCommand: command.trim() })}
+          onClick={() => {
+            // Main keeps only relative paths inside the clone, at most 20: say which entries it would drop, and save none.
+            const rejected = fileList.filter((file) => !validSetupFile(file.replace(/\\/g, '/')));
+            if (rejected.length) setError(`These aren’t paths inside the clone: ${rejected.join(', ')}. Remove them to save.`);
+            else if (fileList.length > MAX_SETUP_FILES) setError(`At most ${MAX_SETUP_FILES} files. Remove ${fileList.length - MAX_SETUP_FILES} to save.`);
+            else void save({ setupFiles: fileList, setupCommand: command.trim() });
+          }}
         >
           {busy ? 'Saving…' : 'Save setup'}
         </Button>

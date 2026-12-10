@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext } from 'react';
 import { FolderGit2, FolderMinus } from 'lucide-react';
 import { Button } from './ui/button';
 import { LocalPrLinksContext } from './LocalPrBadge';
@@ -18,7 +18,6 @@ import type { ReviewSubject } from '../lib/workbench';
 export function PrWorktreeHeaderAction({ subject }: { subject: Pick<ReviewSubject, 'kind' | 'members' | 'edges'> }) {
   const links = useContext(LocalPrLinksContext);
   const snapshot = useLocalWork(false);
-  const [removing, setRemoving] = useState(false);
   const member = subject.kind === 'stack' ? stackTopMember(subject.members, subject.edges) : subject.members[0];
   if (!member || subject.kind === 'local' || isLocalUrl(member.url)) return null;
   const open = member.state === 'open' && !member.merged;
@@ -32,10 +31,9 @@ export function PrWorktreeHeaderAction({ subject }: { subject: Pick<ReviewSubjec
         size="sm"
         className="pr-worktree-action"
         data-pr-worktree-merged=""
-        disabled={removing}
         title={`${held.worktree.path} has nothing uncommitted or unpushed`}
         onClick={() => {
-          setRemoving(true);
+          // The removal dialog shows its progress and blocks a second request while it runs.
           requestWorktreeRemoval({
             repo: held.repo,
             path: held.worktree.path,
@@ -43,7 +41,6 @@ export function PrWorktreeHeaderAction({ subject }: { subject: Pick<ReviewSubjec
             confirmed: true,
             ...(member.headSha ? { prHeadSha: member.headSha } : {}),
           });
-          setRemoving(false);
         }}
       >
         <FolderMinus aria-hidden="true" />
