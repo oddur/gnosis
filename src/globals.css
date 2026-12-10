@@ -3948,13 +3948,11 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .markdown-review [data-md-change=removed]:not([data-md-whole])+[data-md-change=added]:not([data-md-whole]),.markdown-review del+ins { margin-inline-start:.2em; }
 .markdown-review [data-md-change=added]:not(pre):not(div):not(img):not([data-code-line]):not(.markdown-media-change):not([data-md-whole]) { text-decoration:underline; text-decoration-color:var(--color-success); text-underline-offset:3px; }
 /* A heavily rewritten block shows whole: the old block, then the new one, each readable on its own. Not colour alone:
-   a Before/After label and the border's style (dashed old, solid new). */
-.markdown-review [data-md-whole] { border-inline-start:3px solid var(--color-success); padding-inline-start:.65em; border-radius:2px; }
-.markdown-review [data-md-whole=before] { border-inline-start-style:dashed; border-inline-start-color:var(--color-danger); }
-.markdown-review [data-md-whole]+[data-md-whole] { margin-top:2px; }
-.markdown-review tr[data-md-whole] { border-inline-start:0; }
-.markdown-review tr[data-md-whole]>:first-child { border-inline-start:3px solid var(--color-success); }
-.markdown-review tr[data-md-whole=before]>:first-child { border-inline-start-style:dashed; border-inline-start-color:var(--color-danger); }
+   a Before/After label and an even ring all round (dashed old, solid new) over the full-block tint. */
+.markdown-review [data-md-whole] { outline:1px solid color-mix(in srgb,var(--color-success) 55%,transparent); outline-offset:-1px; padding-inline:.5em; border-radius:4px; }
+.markdown-review [data-md-whole=before] { outline-style:dashed; outline-color:color-mix(in srgb,var(--color-danger) 55%,transparent); }
+.markdown-review [data-md-whole]+[data-md-whole] { margin-top:4px; }
+.markdown-review tr[data-md-whole] { padding-inline:0; }
 .markdown-review .md-whole-label { display:inline-block; margin-inline-end:.5em; font-family:var(--font-sans); font-size:var(--type-caption); font-weight:600; line-height:1.4; letter-spacing:0; vertical-align:.08em; color:var(--color-success); user-select:none; }
 .markdown-review [data-md-whole=before] .md-whole-label { color:var(--color-danger); }
 .markdown-review .md-whole-label-repeat { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
