@@ -142,7 +142,7 @@ void app.whenReady().then(async () => {
     const editStyle = (value: string) =>
       within(`const s=root.querySelector('select[aria-label="Show edits as"]');s.value='${value}';s.dispatchEvent(new Event('change',{bubbles:true}))`);
     await editStyle('words');
-    await wait(`!document.querySelector('${target} [data-md-whole]')&&[...document.querySelectorAll('${target} li')].some(li=>!!li.querySelector('del')&&li.textContent.includes('dead letter')&&li.textContent.includes('dashboards'))`);
+    await wait(`!document.querySelector('${target} [data-md-whole]')&&[...document.querySelectorAll('${target} li')].some(li=>!!li.querySelector('del')&&li.textContent.includes('retry_exhausted')&&li.textContent.includes('dashboards'))`);
     await editStyle('blocks');
     await wait(`!!document.querySelector('${target} p[data-md-whole=before]')`);
     await editStyle('auto');
