@@ -216,10 +216,13 @@ export function categorizeFiles<F extends CategorizedFile>(files: readonly F[], 
  * there are no files.
  */
 export function categoryLine(summary: Pick<FileCategorySummary, 'groups'>): string {
-  return summary.groups
-    .map((group) => {
-      const short = FILE_CATEGORIES.find((category) => category.key === group.key)?.short ?? [group.label, group.label];
-      return `${group.files.length.toLocaleString()} ${group.files.length === 1 ? short[0] : short[1]}`;
-    })
-    .join(' · ');
+  return categoryParts(summary).join(' · ');
+}
+
+/** The same line's parts, one per kind of work ("44 implementation files"), for a layout that wraps between them. */
+export function categoryParts(summary: Pick<FileCategorySummary, 'groups'>): string[] {
+  return summary.groups.map((group) => {
+    const short = FILE_CATEGORIES.find((category) => category.key === group.key)?.short ?? [group.label, group.label];
+    return `${group.files.length.toLocaleString()} ${group.files.length === 1 ? short[0] : short[1]}`;
+  });
 }

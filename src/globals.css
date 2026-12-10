@@ -6399,9 +6399,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .guided-step-by { display:inline-flex; align-items:center; flex:0 1 auto; min-width:0; margin-left:auto; }
 .guided-step-size::before { content:"·"; margin:0 6px; }
 /* Files by kind of work, on their own line: it wraps between kinds, never inside one, the dot ending the line. */
-.guided-step-mix { display:flex; flex-wrap:wrap; gap:0 6px; min-width:0; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.guided-step-mix { min-width:0; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .guided-step-mix > span { white-space:nowrap; }
-.guided-step-mix > span:not(:last-child)::after { content:"·"; margin-left:6px; }
 .guided-step-title { min-width:0; font-size:var(--type-panel-title); font-weight:650; line-height:1.35; letter-spacing:-0.02em; text-wrap:balance; overflow-wrap:anywhere; }
 .guided-step-add { color:var(--color-success); }
 .guided-step-del { color:var(--color-danger); }
@@ -6415,7 +6414,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .guided-step-facts li + li::before { content:"·"; margin-right:8px; color:var(--muted-foreground); }
 .guided-step-facts li[data-fact=files], .guided-step-facts li[data-fact=reviews] { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; display:block; }
 /* The paths give way first: they take the room the reviewers leave, so the reviewers are not cut to one letter. */
-.guided-step-facts li[data-fact=files] { flex:1 1 0; min-width:8ch; }
+.guided-step-facts li[data-fact=files] { flex:1 1 0; min-width:min(8ch, 100%); }
 .guided-step-facts li[data-fact=files] { font-family:var(--font-mono); }
 .guided-step-facts li[data-tone=danger] { color:var(--color-danger); }
 .guided-step-facts li[data-tone=success] > svg { color:var(--color-success); }

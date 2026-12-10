@@ -349,8 +349,9 @@ void app.whenReady().then(async () => {
       // Items on one line sit side by side: their boxes are disjoint on the x axis.
       const disjoint = (selector) => {
         const boxes = [...step.querySelectorAll(selector)].filter(shown).map((el) => [name(el), el.getBoundingClientRect()]);
-        const middles = new Set(boxes.map(([, r]) => Math.round(r.top + r.height / 2)));
-        if (middles.size > 1) problems.push('not one line: ' + selector);
+        // One line within a pixel and a half: sub-pixel layout must not read as a second line.
+        const middles = boxes.map(([, r]) => r.top + r.height / 2);
+        if (middles.length && Math.max(...middles) - Math.min(...middles) >= 1.5) problems.push('not one line: ' + selector);
         boxes.sort((a, b) => a[1].left - b[1].left);
         for (let i = 1; i < boxes.length; i++) if (boxes[i][1].left < boxes[i - 1][1].right - 0.5) problems.push('overlap: ' + boxes[i - 1][0] + ' / ' + boxes[i][0]);
       };

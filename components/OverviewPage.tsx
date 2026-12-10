@@ -103,7 +103,7 @@ import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } fr
 import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContext, type Park, type ParkAction, type SessionStep, type StepOutcome } from '../lib/guided-session';
-import { categorizeFiles, categoryLine } from '../lib/file-categories';
+import { categorizeFiles, categoryParts } from '../lib/file-categories';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { inspectionData } from '../lib/inspection-cache';
 import type { ChangedFile } from '../lib/types';
@@ -457,8 +457,8 @@ export function OverviewPage(props: OverviewPageProps) {
   // renders nothing here, and work the mix out once per head, file list and file-kinds version.
   const kindsVersion = useFileKindsVersion();
   const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
-  const mixes = useMemo(() => new Map<string, string | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
-  const sessionChangeMix = (step: SessionStep): string | undefined => {
+  const mixes = useMemo(() => new Map<string, readonly string[] | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
+  const sessionChangeMix = (step: SessionStep): readonly string[] | undefined => {
     const key = `${step.member.url}@${step.member.headSha}`;
     if (mixes.has(key)) return mixes.get(key);
     const read = sessionFiles[key];
@@ -466,7 +466,7 @@ export function OverviewPage(props: OverviewPageProps) {
     const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
     // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
     const kindOf = heldFileKinds(held, step.member.baseRepo || step.member.repo);
-    const mix = files?.length ? categoryLine(categorizeFiles(files, kindOf)) : undefined;
+    const mix = files?.length ? categoryParts(categorizeFiles(files, kindOf)) : undefined;
     mixes.set(key, mix);
     return mix;
   };
@@ -890,7 +890,7 @@ export function OverviewPage(props: OverviewPageProps) {
   const sessionIdentity = (step: SessionStep): ReactNode => (
     <span className="guided-step-id">
       <PrIcon member={step.member} />
-      <span className="guided-step-repo">{repositoryLabel(repoNames, step.member.repo)}</span>
+      <span className="guided-step-repo" title={step.member.repo}>{repositoryLabel(repoNames, step.member.repo)}</span>
       <span className="guided-step-number">#{step.member.number}</span>
     </span>
   );
