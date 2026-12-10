@@ -287,8 +287,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   viewRef.current = view;
   /** A section asked for while the Brief shows, with the caller's options: it goes there once Full shows. */
   const pendingSection = useRef<{ index: number; options: { focus?: boolean; updateUrl?: boolean; instant?: boolean } } | undefined>(undefined);
-  /** Where Full was when the toggle showed the Brief: the toggle back to Full returns there. */
-  const fullPlace = useRef<{ index: number; offset: number; nav: ReaderNav } | undefined>(undefined);
+  /** The section Full was at when the toggle showed the Brief: the toggle back to Full returns there. */
+  const fullPlace = useRef<{ index: number } | undefined>(undefined);
   const go = useCallback(
     (
       requested: number,
@@ -540,49 +540,17 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     pendingSection.current = undefined;
     go(pending.index, pending.options);
   }, [view, go]);
-  // Back to Full with the toggle: the place it had, and the section the reader was at.
+  // Back to Full with the toggle: the section the reader was at, as a jump places it (instant, no focus, same URL).
   useLayoutEffect(() => {
     const place = fullPlace.current;
     if (view !== 'full' || !place) return;
     fullPlace.current = undefined;
-    const page = main.current;
-    if (!page) return;
-    // By the section and the reader's offset into it, not by pixels: diagrams above take their height again as the
-    // document shows. The place is held while they do, until the reader moves or a few seconds pass, as `open` holds.
-    const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
-    const put = () => {
-      const target = sectionElement(place.index);
-      if (!target) return;
-      const top = scroller === page ? page.getBoundingClientRect().top : 0;
-      scroller.scrollTop += target.getBoundingClientRect().top - top - place.offset;
-    };
-    put();
-    setNav(place.nav);
-    // Every resize puts it back, whatever moved the page meanwhile (scroll anchoring too); only the reader ends the hold.
-    const observer = new ResizeObserver(() => put());
-    const stop = () => {
-      observer.disconnect();
-      for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.removeEventListener(event, stop);
-      clearTimeout(timer);
-    };
-    const timer = setTimeout(stop, 3000);
-    for (const child of page.children) observer.observe(child);
-    for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.addEventListener(event, stop, { passive: true });
-    return stop;
-  }, [view, setNav]);
-  const changeView = useCallback(
-    (next: ExplanationView) => {
-      const page = main.current;
-      const at = page && sectionElement(nav.current.index);
-      if (next === 'brief' && viewRef.current === 'full' && page && at) {
-        const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
-        const top = scroller === page ? page.getBoundingClientRect().top : 0;
-        fullPlace.current = { index: nav.current.index, offset: top - at.getBoundingClientRect().top, nav: nav.current };
-      }
-      setView(next);
-    },
-    []
-  );
+    go(place.index, { focus: false, updateUrl: false, instant: true });
+  }, [view, go]);
+  const changeView = useCallback((next: ExplanationView) => {
+    if (next === 'brief' && viewRef.current === 'full') fullPlace.current = { index: nav.current.index };
+    setView(next);
+  }, []);
   const briefMap = useMemo(
     () => asDiagrams((snapshot.overview?.diagrams ?? []).filter((diagram) => diagram.kind === 'architecture')),
     [snapshot.overview]

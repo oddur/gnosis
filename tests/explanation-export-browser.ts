@@ -426,24 +426,18 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-theme-toggle]').click()");
     await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
-    const sectionTwoAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
-    // Instant jumps from here: a smooth one still moving when the Brief hides Full would carry on after the return.
+    // Full at section 1, then the Brief and back with the toggle: Full returns to section 1, as a jump places it.
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const sectionOneAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
+    const docState = "(()=>{const d=document.querySelector('.snapshot-document');return JSON.stringify({section:document.documentElement.dataset.readerSection,top:d.scrollTop,height:d.scrollHeight,client:d.clientHeight,one:Math.round(d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top)})})()";
     await js("location.hash='#s=1'");
-    await wait("document.documentElement.dataset.readerSection==='1'", 'back at section 1');
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
-    await wait("!!document.querySelector('[data-explanation-brief]')", 'the Brief');
-    await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
-    await wait(`document.documentElement.dataset.readerSection==='2' && (${sectionTwoAt})<=80`, 'section 2 reaches the top');
-    // Where section 2 is, read in the same task as the click that saves Full's place.
-    const docState = "(()=>{const d=document.querySelector('.snapshot-document');return JSON.stringify({top:d.scrollTop,height:d.scrollHeight,client:d.clientHeight,children:[...d.children].map(c=>(c.dataset.snapshotSection??c.tagName)+':'+Math.round(c.getBoundingClientRect().height))})})()";
+    await wait(`document.documentElement.dataset.readerSection==='1' && Math.abs(${sectionOneAt})<=80`, 'Full is at section 1');
     const before = await js<string>(docState);
-    const fullOffset = await js<number>(`(()=>{const at=${sectionTwoAt};document.querySelector('.explanation-view-switch [data-view=brief]').click();return at})()`);
+    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
-    // Full again with the toggle: where Full was, at section 2.
     await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, `Full keeps its place across the Brief (section 2 was at ${fullOffset})`).catch(async (error: unknown) => {
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='1' && (${sectionOneAt})>=-2 && (${sectionOneAt})<=80`, 'Full returns to section 1').catch(async (error: unknown) => {
       throw new Error(`${String(error)}\nBefore the Brief: ${before}\nAfter: ${await js<string>(docState)}`);
     });
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
