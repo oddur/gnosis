@@ -437,11 +437,15 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
     await wait(`document.documentElement.dataset.readerSection==='2' && (${sectionTwoAt})<=80`, 'section 2 reaches the top');
     // Where section 2 is, read in the same task as the click that saves Full's place.
+    const docState = "(()=>{const d=document.querySelector('.snapshot-document');return JSON.stringify({top:d.scrollTop,height:d.scrollHeight,client:d.clientHeight,children:[...d.children].map(c=>(c.dataset.snapshotSection??c.tagName)+':'+Math.round(c.getBoundingClientRect().height))})})()";
+    const before = await js<string>(docState);
     const fullOffset = await js<number>(`(()=>{const at=${sectionTwoAt};document.querySelector('.explanation-view-switch [data-view=brief]').click();return at})()`);
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
     // Full again with the toggle: where Full was, at section 2.
     await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, `Full keeps its place across the Brief (section 2 was at ${fullOffset})`);
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, `Full keeps its place across the Brief (section 2 was at ${fullOffset})`).catch(async (error: unknown) => {
+      throw new Error(`${String(error)}\nBefore the Brief: ${before}\nAfter: ${await js<string>(docState)}`);
+    });
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
     // A link to a section opens on Full, whatever view the file was exported from.
