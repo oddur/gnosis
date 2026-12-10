@@ -319,6 +319,7 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
   const place = top();
   let stopped = false;
   let height = scroller.scrollHeight;
+  let at = scroller.scrollTop;
   const correct = () => {
     if (stopped) return;
     if (!element.isConnected || !scroller.clientHeight) {
@@ -327,21 +328,24 @@ export function keepInPlace(element: HTMLElement, duration = 1000) {
     }
     height = scroller.scrollHeight;
     const shift = top() - place;
+    at = scroller.scrollTop;
     if (Math.abs(shift) > 1) {
       scroller.scrollTop += shift;
+      at = scroller.scrollTop;
       noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), shift: Math.round(shift) });
     }
   };
-  // A scroll that comes with a change of the content's height is the change's (scroll anchoring, or the end of the
-  // document coming up): made up as the change is. Any other scroll that moves the element is a link, find, a jump or
-  // the reader's: it wins, and the hold ends.
+  // A scroll event that finds the scroll where this left it (one queued before the change), or that comes with a
+  // change of the content's height (scroll anchoring, the end of the document coming up), is the change's: made up as
+  // the change is. Any other scroll that moves the element is a link, find, a jump or the reader's: it wins, and the
+  // hold ends.
   const scrolled = () => {
     if (stopped) return;
-    if (scroller.scrollHeight !== height) correct();
+    if (Math.abs(scroller.scrollTop - at) <= 1 || scroller.scrollHeight !== height) correct();
     else if (Math.abs(top() - place) > 1) {
       noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), detail: `another scroll moved it ${Math.round(top() - place)}px: let go` });
       stop();
-    }
+    } else at = scroller.scrollTop;
   };
   const observer = new ResizeObserver(correct);
   const timer = setTimeout(stop, duration);
