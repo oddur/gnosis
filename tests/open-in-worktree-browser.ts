@@ -155,7 +155,7 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
   const dump = `({scope:document.querySelector('.pr-local-scope')?.dataset.prLocalScope,worktree:document.querySelector('.pr-local-scope')?.dataset.prWorktree,
     action:document.querySelector('[data-pr-worktree-action]')?.dataset.prWorktreeAction,dialog:document.querySelector('[data-pr-worktree-dialog],[data-worktree-remove]')?.textContent?.slice(0,400),
     sync:document.querySelector('[data-worktree-sync]')?.textContent,rows:[...document.querySelectorAll('[data-local-worktree]')].map(r=>r.dataset.localWorktree),
-    toasts:[...document.querySelectorAll('.app-toast')].map(t=>t.textContent?.slice(0,200)),heading:document.querySelector('.pr-overview-heading h1')?.textContent})`;
+    scopes:[...document.querySelectorAll('[data-pr-scope]')].map(b=>b.dataset.prScope+':'+b.checkVisibility()+':'+b.getBoundingClientRect().width),toasts:[...document.querySelectorAll('.app-toast')].map(t=>t.textContent?.slice(0,200)),heading:document.querySelector('.pr-overview-heading h1')?.textContent})`;
   const wait = (expression: string, label?: string) => waitFor(page.webContents, expression, { label, dump, timeoutMs: 30_000 });
   const row = (target: string) =>
     `[...document.querySelectorAll('[data-local-worktree]')].find(r=>r.dataset.localWorktree===${JSON.stringify(target)})`;
@@ -198,6 +198,7 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
 
     // Linked now: the header goes to the worktree.
     await wait("document.querySelector('[data-pr-worktree-action]')?.dataset.prWorktreeAction==='go'", 'Go to worktree');
+    await wait("Array.from(document.querySelectorAll('[data-pr-scope=pr]')).some(b=>b.checkVisibility())", 'the PR scope button');
     await js("Array.from(document.querySelectorAll('[data-pr-scope=pr]')).find(b=>b.checkVisibility()).click()");
     await wait("!document.querySelector('.pr-local-scope')");
     await js("document.querySelector('[data-pr-worktree-action]').click()");
