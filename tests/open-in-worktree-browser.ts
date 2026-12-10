@@ -183,14 +183,17 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
 
     // It creates the worktree beside the clone, Local work lists it, and Changes switch to Local branch.
     await wait(`document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch' && document.querySelector('.pr-local-scope')?.dataset.prWorktree===${JSON.stringify(folder)}`, 'the Local branch scope');
-    await wait(`!!${row(folder)}`, 'the new worktree in Local work');
-    assert.equal(git(folder, 'rev-parse', '--abbrev-ref', '@{upstream}'), `origin/${BRANCH}`, 'the branch tracks the PR’s branch');
-    assert.equal(git(clone, 'config', '--get', `branch.${BRANCH}.gnosis-pr`), 'https://github.com/klang/engine/pull/151');
     await wait("[...document.querySelectorAll('.app-toast')].some(t=>t.textContent.includes('Worktree ready'))", 'the notice');
     assert.ok(
       await js("[...document.querySelectorAll('.app-toast button')].some(b=>b.textContent==='Open terminal drawer')"),
       'the notice offers the terminal drawer'
     );
+    assert.ok(
+      await js(`window.electronAPI.getLocalWork().then(s=>s.repos.some(r=>r.worktrees.some(w=>w.path===${JSON.stringify(folder)})))`),
+      'Local work lists the new worktree'
+    );
+    assert.equal(git(folder, 'rev-parse', '--abbrev-ref', '@{upstream}'), `origin/${BRANCH}`, 'the branch tracks the PR’s branch');
+    assert.equal(git(clone, 'config', '--get', `branch.${BRANCH}.gnosis-pr`), 'https://github.com/klang/engine/pull/151');
     await capture('created');
 
     // Linked now: the header goes to the worktree.
@@ -214,6 +217,10 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
     await wait("!document.querySelector('[data-worktree-sync]')", 'up to date after Pull');
     assert.equal(fs.readFileSync(path.join(folder, 'src', 'snapshot.ts'), 'utf8'), 'export const scratch = new Array(128);\n');
 
+    // Back to the queue, where Local work lists the worktree in the sidebar.
+    await js("document.querySelector('[data-slot=breadcrumb-list] button').click()");
+    await wait(`!document.querySelector('.pr-local-scope') && !!${row(folder)}`, 'the worktree row in Local work');
+
     // An untracked file: Remove refuses, lists it, and keeps the folder.
     fs.writeFileSync(path.join(folder, 'notes.md'), 'mine\n');
     await openRemoval();
@@ -235,6 +242,7 @@ contextBridge.exposeInMainWorld('worktreeFixture',{
     await wait("!document.querySelector('[data-worktree-remove]')");
     assert.equal(git(clone, 'branch', '--list', BRANCH), '', 'the pushed branch was deleted');
     await wait(`!${row(folder)}`, 'Local work no longer lists it');
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait("document.querySelector('[data-pr-worktree-action]')?.dataset.prWorktreeAction==='open' && !document.querySelector('.pr-local-scope')", 'the PR without a worktree');
     console.log('Open in worktree browser checks passed.');
   } catch (error) {

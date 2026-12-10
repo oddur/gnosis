@@ -70,7 +70,8 @@ export function parseRemotes(output: string): { name: string; url: string }[] {
   const remotes = new Map<string, string>();
   for (const line of output.split('\n')) {
     const match = /^remote\.(.+)\.url (.+)$/.exec(line.trim());
-    if (match && !remotes.has(match[1])) remotes.set(match[1], match[2].trim());
+    // A name Git could read as an option, or that holds a space, is never passed to it.
+    if (match && /^[\w.][\w./-]*$/.test(match[1]) && !remotes.has(match[1])) remotes.set(match[1], match[2].trim());
   }
   return [...remotes].map(([name, url]) => ({ name, url }));
 }

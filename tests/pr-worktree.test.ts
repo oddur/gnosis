@@ -40,7 +40,7 @@ const env: NodeJS.ProcessEnv = {
   GIT_AUTHOR_EMAIL: 'dev@example.com',
   GIT_COMMITTER_NAME: 'Dev',
   GIT_COMMITTER_EMAIL: 'dev@example.com',
-  GIT_CONFIG_GLOBAL: os.devNull,
+  GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 };
 // The service runs Git with the process environment: the same identity and no global config there too.
@@ -49,7 +49,7 @@ Object.assign(process.env, {
   GIT_AUTHOR_EMAIL: 'dev@example.com',
   GIT_COMMITTER_NAME: 'Dev',
   GIT_COMMITTER_EMAIL: 'dev@example.com',
-  GIT_CONFIG_GLOBAL: os.devNull,
+  GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 });
 const git = (cwd: string, ...args: string[]) =>
@@ -168,6 +168,7 @@ void test('remotes match by URL in https, ssh and .git spellings; the configured
       'remote.ssh.url ssh://git@github.com/acme/app.git',
       'remote.fork.url https://github.com/stranger/app',
       'remote.other.url https://github.com.example.org/acme/app',
+      'remote.--upload-pack=x.url https://github.com/acme/app',
     ].join('\n')
   );
   assert.deepEqual(matchingRemotes(remotes, 'acme/app'), ['origin', 'mirror', 'ssh']);
