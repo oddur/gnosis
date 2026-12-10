@@ -301,6 +301,76 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   return Object.assign(stop, { active: () => !stopped });
 }
 
+/**
+ * Keeps `element` where it is in the view while a change it caused lays out: a file header whose Viewed box was ticked,
+ * as its block folds, other blocks of the file fold with it, and code above changes height. Whatever moved it, scroll
+ * anchoring included, is made up after layout and before paint (ResizeObserver), so the header stays put and only what
+ * is below it moves. For `duration` ms; the reader's wheel, pointer, key or touch ends it at once, as does any scroll that
+ * moves it (a link, find, a jump), and while it holds,
+ * the Explanation's landing hold leaves the scroller to it (noteFollower). Returns a function that stops.
+ */
+export function keepInPlace(element: HTMLElement, duration = 1000) {
+  // Changes' stream or the Explanation's document (ChangesDiff's DIFF_SCROLLER).
+  const scroller = element.closest<HTMLElement>('.commit-diff-stream, [data-diff-scroller]');
+  if (!scroller) return () => {};
+  const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
+  const top = () => element.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  const place = top();
+  let stopped = false;
+  let height = scroller.scrollHeight;
+  let at = scroller.scrollTop;
+  const correct = () => {
+    if (stopped) return;
+    if (!element.isConnected || !scroller.clientHeight) {
+      stop();
+      return;
+    }
+    height = scroller.scrollHeight;
+    const shift = top() - place;
+    at = scroller.scrollTop;
+    if (Math.abs(shift) > 1) {
+      scroller.scrollTop += shift;
+      at = scroller.scrollTop;
+      noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), shift: Math.round(shift) });
+    }
+  };
+  // A scroll event that finds the scroll where this left it (one queued before the change), or that comes with a
+  // change of the content's height (scroll anchoring, the end of the document coming up), is the change's: made up as
+  // the change is. Any other scroll that moves the element is a link, find, a jump or the reader's: it wins, and the
+  // hold ends.
+  const scrolled = () => {
+    if (stopped) return;
+    if (Math.abs(scroller.scrollTop - at) <= 1 || scroller.scrollHeight !== height) correct();
+    else if (Math.abs(top() - place) > 1) {
+      noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), detail: `another scroll moved it ${Math.round(top() - place)}px: let go` });
+      stop();
+    } else at = scroller.scrollTop;
+  };
+  const observer = new ResizeObserver(correct);
+  const timer = setTimeout(stop, duration);
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    noteLayout({ kind: 'keep-in-place', where: scroller?.className ?? '', scrollTop: Math.round(scroller?.scrollTop ?? 0), detail: 'stopped' });
+    clearTimeout(timer);
+    observer.disconnect();
+    scroller?.removeEventListener('scroll', scrolled);
+    for (const type of inputs) window.removeEventListener(type, stop, { capture: true });
+  }
+  // Its own block and every box around it up to the scroller, and the scroller's content: a change of height
+  // anywhere shows in one of them, whatever wraps the content.
+  for (const child of scroller.children) observer.observe(child);
+  for (let box: HTMLElement | null = element; box && box !== scroller; box = box.parentElement) observer.observe(box);
+  scroller.addEventListener('scroll', scrolled, { passive: true });
+  // Added after the event that ticked the box has passed, so that event does not end it.
+  queueMicrotask(() => {
+    if (!stopped) for (const type of inputs) window.addEventListener(type, stop, { capture: true, passive: true });
+  });
+  noteFollower(scroller, () => !stopped);
+  noteLayout({ kind: 'keep-in-place', where: scroller.className, scrollTop: Math.round(scroller.scrollTop), detail: `hold at ${Math.round(place)}` });
+  return stop;
+}
+
 /** Scroll to a target that can move while lazily drawn content changes height on the way. A destination computed
  * before a smooth scroll begins goes stale as the chunks it passes render, and browser scroll anchoring cannot
  * help: that content is below the anchor. So when the scroll ends it is put on the target itself, which is then

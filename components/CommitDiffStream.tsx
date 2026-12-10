@@ -5,6 +5,7 @@ import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-
 import { registerDiffHeights } from '../lib/diff-heights';
 import { captureDiffLineAnchor, diffLineAnchorTop, diffLineHost, diffLineOffsetInRow, followScrollAnchor, readerLineCorrection } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
+import type { ViewedEnd } from './ViewedNextButton';
 
 export interface CommitDiffStreamHandle {
   scrollToFile: (key: string) => void;
@@ -37,7 +38,7 @@ export function CommitDiffStream({
   initialPosition: { key: string; offset: number };
   selected: string;
   onPosition: (key: string, offset: number) => void;
-  renderFile: (key: string, next: () => void) => ReactNode;
+  renderFile: (key: string, next: () => ViewedEnd | undefined) => ReactNode;
   completion?: ReactNode;
   header?: ReactNode;
   ref?: Ref<CommitDiffStreamHandle>;
@@ -123,10 +124,34 @@ export function CommitDiffStream({
   const jumpRef = useRef(jump);
   jumpRef.current = jump;
   // Stable across virtualizer renders, so measuring or moving rows does not re-render their files.
-  const viewNextUnviewed = useCallback((index: number) => {
+  // Viewed & next goes only forward. With nothing unviewed after the file, it stays: the file says how many earlier
+  // files are unviewed, and Go to first goes to the first of them, only when chosen (components/ViewedNextButton.tsx).
+  const viewNextUnviewed = useCallback((index: number): ViewedEnd | undefined => {
     const files = current.current.files;
-    const next = [...files.slice(index + 1), ...files.slice(0, index)].find((f) => !f.viewed);
-    if (next) jumpRef.current(next.key, 0, true);
+    const next = files.slice(index + 1).find((f) => !f.viewed);
+    if (next) {
+      jumpRef.current(next.key, 0, true);
+      return undefined;
+    }
+    const key = files[index]?.key;
+    return {
+      // The files before this one now, as the stream has them when the file renders.
+      earlier: () => {
+        const now = current.current.files;
+        const at = now.findIndex((f) => f.key === key);
+        return now.slice(0, Math.max(0, at)).filter((f) => !f.viewed).length;
+      },
+      // A file after this one unviewed again (unticked, or a new push): the end no longer holds.
+      later: () => {
+        const now = current.current.files;
+        const at = now.findIndex((f) => f.key === key);
+        return at >= 0 && now.slice(at + 1).some((f) => !f.viewed);
+      },
+      goFirst: () => {
+        const first = current.current.files.find((f) => !f.viewed);
+        if (first) jumpRef.current(first.key, 0, true);
+      },
+    };
   }, []);
   function jump(key: string, offset = 0, focus = false) {
     const index = current.current.files.findIndex((f) => f.key === key);
@@ -387,6 +412,14 @@ export function CommitDiffStream({
       onKeyDown={() => {
         pending.current = undefined;
       }}
+      // A tick (a file's Viewed box) is the reader's own action, however it came, a click or a script: the place a jump
+      // left stops being held, so the file folding does not put the stream back there. The ticked header keeps its own
+      // place (keepInPlace, PrFileInspection).
+      onChangeCapture={(event) => {
+        if (!(event.target as HTMLElement).matches('.changes-file-actions input[type=checkbox]')) return;
+        pending.current = undefined;
+        stopFollow();
+      }}
       onClickCapture={(event) => retainDiscussion(event.target as HTMLElement)}
       onFocusCapture={(event) => {
         retainDiscussion(event.target);
@@ -435,8 +468,8 @@ const StreamRow = memo(function StreamRow({
 }: {
   fileKey: string;
   index: number;
-  render: (key: string, next: () => void) => ReactNode;
-  next: (index: number) => void;
+  render: (key: string, next: () => ViewedEnd | undefined) => ReactNode;
+  next: (index: number) => ViewedEnd | undefined;
 }) {
   return render(fileKey, () => next(index));
 });

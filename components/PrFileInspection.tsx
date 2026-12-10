@@ -14,7 +14,7 @@ import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
 import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
-import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
+import { Bot, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
 import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
 import { useChatProviderProblem } from '../lib/use-chat-available';
@@ -51,6 +51,7 @@ import { applyCodeIntelligence } from '../lib/use-syntax-contents';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { diffThemeName } from '../lib/diff-worker-pool';
 import { applyCodePalette } from '../lib/diff-code-palette';
+import { keepInPlace } from '../lib/diff-layout';
 import type { Preferences } from '../lib/types';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ReviewImageSide } from '../lib/review-images';
@@ -60,6 +61,7 @@ import { useChangesComments } from './useChangesComments';
 import { ExplainedChangesContext } from '../lib/explained-changes';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
+import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
@@ -98,6 +100,7 @@ export function PrFileInspection({
   preferences: prefs,
   discussion,
   onViewedNext,
+  filesHidden,
   onAsk,
   onOpenCurrentFile,
   classificationControl,
@@ -138,7 +141,10 @@ export function PrFileInspection({
   classificationTags?: ReactNode;
   preferences: Preferences;
   discussion: ReturnType<typeof usePrDiscussions>;
-  onViewedNext?: () => void;
+  /** Viewed & next: goes on to the next unviewed file; with none after this one, says where it ended. */
+  onViewedNext?: () => ViewedEnd | undefined;
+  /** Some files of the comparison are hidden by its filters. */
+  filesHidden?: boolean;
   onAsk: (text: string) => void;
   onOpenCurrentFile?: (url: string, path: string) => void;
 }) {
@@ -194,6 +200,8 @@ export function PrFileInspection({
   // Unmounted (scrolled far away, or the view closed): the reader has left it, and it shows collapsed when it returns.
   useEffect(() => () => releaseHeld({ only: activeKey }), [activeKey]);
   const headerRef = useRef<HTMLElement>(null);
+  // Where Viewed & next ended on this file: nothing unviewed after it (components/ViewedNextButton.tsx).
+  const [viewedEnd, setViewedEnd] = useState<ViewedEnd>();
   const [markdownResult, setMarkdownResult] = useState<{ key: string; file: string; value: MarkdownReview }>();
   const [markdownError, setMarkdownError] = useState<{ key: string; message: string }>();
   const [markdownAttempt, setMarkdownAttempt] = useState(0);
@@ -936,8 +944,12 @@ export function PrFileInspection({
     // The reader marked a file by hand, and may be going on: files their ticks held open collapse.
     releaseHeld({ except: andNext ? undefined : activeKey });
     setJumpedOpen(false);
+    // Viewed & next with nothing after it stays: the header keeps its place as the file folds, as in the Explanation.
+    const stopKeeping = andNext && headerRef.current ? keepInPlace(headerRef.current) : undefined;
     void progress.markFileViewed(activeKey, true);
-    if (andNext) onViewedNext?.();
+    const end = andNext ? onViewedNext?.() : undefined;
+    if (!end) stopKeeping?.();
+    setViewedEnd(end);
   }
   const ask = (text = '') => onAsk(text);
   const selectedCode = () => {
@@ -1111,6 +1123,9 @@ export function PrFileInspection({
               type="checkbox"
               checked={viewed}
               onChange={(e) => {
+                // A tick never moves the page: the header stays where it is as the file folds or opens, as in the
+                // Explanation (lib/diff-layout.ts).
+                if (headerRef.current) keepInPlace(headerRef.current);
                 if (e.target.checked) {
                   mark(false);
                   return;
@@ -1123,10 +1138,7 @@ export function PrFileInspection({
             Viewed
           </label>
           {onViewedNext && (
-            <Button variant="outline" size="sm" data-viewed-next onClick={() => mark(true)}>
-              <CheckCheck size={14} aria-hidden="true" />
-              <span className="changes-file-action-label">Viewed & next</span>
-            </Button>
+            <ViewedNextButton onClick={() => mark(true)} />
           )}
           {!commit && !local && !showingPreview && !showingSchema && !compactMove && (
             <Button
@@ -1468,6 +1480,18 @@ export function PrFileInspection({
       data-markdown-switch={markdown && !compactMove ? '' : undefined}
     >
       {fileHeader}
+      {viewedEnd && viewed && !viewedEnd.later() && (
+        <ViewedEndNotice
+          earlier={viewedEnd.earlier()}
+          noun="file"
+          // Files a filter hides still count toward the review: the line says only the shown ones are done.
+          done={filesHidden ? 'All shown files viewed' : 'All files viewed'}
+          onGoFirst={() => {
+            setViewedEnd(undefined);
+            viewedEnd.goFirst();
+          }}
+        />
+      )}
       {!commit && comments.feedback}
       {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
       {!compactMove && quickEdit.pane}

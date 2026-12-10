@@ -2018,6 +2018,7 @@ export function PrChangesView({
                     onOpenCurrentFile={commit?.onOpenCurrentFile}
                     onOpenSource={combined?.onOpenSource}
                     onViewedNext={next}
+                    filesHidden={hidden > 0}
                     autoViewSymbols={autoViewSymbols}
                     onAsk={(text) => {
                       setChatEntry(e);
