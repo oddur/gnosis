@@ -341,12 +341,15 @@ export function listedWorktree(
   snapshot: LocalWorkSnapshot,
   repo: unknown,
   folder: unknown,
-  resolve: (value: string) => string
+  resolve: (value: string) => string,
+  /** How two canonical folders compare: main lower-cases them on Windows (`folderKey`). */
+  key: (canonical: string) => string = (value) => value
 ): string {
   if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
+  const wanted = key(resolve(folder));
   const listed = snapshot.repos
     .find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
-    ?.worktrees.find((entry) => resolve(entry.path) === resolve(folder) && entry.prunable === undefined);
+    ?.worktrees.find((entry) => key(resolve(entry.path)) === wanted && entry.prunable === undefined);
   if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
   return resolve(listed.path);
 }

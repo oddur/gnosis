@@ -14,6 +14,7 @@ import {
   type LocalWorktree,
 } from '../lib/local-work';
 import { createLimiter, runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
+import { canonicalFolder } from '../lib/canonical-path';
 
 /**
  * Local work discovery (docs/local-work.md): for each linked clone, its worktrees and their status. No file watching.
@@ -45,7 +46,10 @@ export interface LocalWorkServiceOptions {
 }
 
 /** The one form a worktree's folder takes in Local work: `path.resolve` of the path Git lists. */
-export const canonicalPath = (folder: string, impl: Pick<typeof path, 'resolve'> = path) => impl.resolve(folder);
+export const canonicalPath = (folder: string, impl: Pick<typeof path, 'resolve'> = path) =>
+  // The app's own form resolves symlinks and Windows 8.3 short names too (lib/canonical-path.ts); another path module
+  // (tests of the other platform's spelling) only resolves.
+  impl === path ? canonicalFolder(folder) : impl.resolve(folder);
 
 export function createLocalWorkService(options: LocalWorkServiceOptions) {
   const git = options.git ?? runLocalGit;

@@ -11,6 +11,7 @@ import { createLocalWorkChanges } from '../src/local-work-changes';
 import { createPrWorktreeService } from '../src/pr-worktree-service';
 import { createTerminalService } from '../src/terminal-service';
 import { listedWorktree, type LocalWorkRefreshReason } from '../lib/local-work';
+import { canonicalFolder, folderKey } from '../lib/canonical-path';
 import { runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
 import { pathFileKinds } from '../lib/file-kinds';
 import { terminalEnvironment } from '../lib/terminal-env';
@@ -43,7 +44,8 @@ const identity = {
 };
 
 function syntheticClone() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-worktree-suite-')));
+  // Canonical, as the app lists folders: Windows' 8.3 names (RUNNER~1 in the default TEMP) resolved.
+  const root = canonicalFolder(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-worktree-suite-')));
   const env = { ...process.env, ...identity };
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
   const origin = path.join(root, 'origin.git');
@@ -84,7 +86,8 @@ void app.whenReady().then(async () => {
       if (windowRef.win && !windowRef.win.isDestroyed()) windowRef.win.webContents.send('fixture-local-work-changed', snapshot);
     },
   });
-  const known = (repo: unknown, value: unknown) => listedWorktree(localWork.snapshot(), repo, value, (item) => path.resolve(item));
+  // As main's knownWorktree.
+  const known = (repo: unknown, value: unknown) => listedWorktree(localWork.snapshot(), repo, value, (item) => canonicalFolder(item), (item) => folderKey(item));
   // A fetch the suite holds until it lets it go, as a slow network would: the dialog's steps and Cancel show meanwhile.
   const gate = { hold: true, waiting: [] as (() => void)[] };
   const releaseFetches = () => {

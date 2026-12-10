@@ -282,6 +282,7 @@ import { createTerminalService } from './terminal-service';
 import { runTerminalSmoke } from './terminal-smoke';
 import { quitStopsQuestion, removedWorktreeNotice, removedWorktrees } from '../lib/terminal-sessions';
 import { listedWorktree } from '../lib/local-work';
+import { canonicalFolder, folderKey } from '../lib/canonical-path';
 import { terminalEnvironment, terminalShell } from '../lib/terminal-env';
 import { TERMINAL_APP_KINDS, TERMINAL_APP_NAMES, terminalAppCandidates, terminalAppLaunch, terminalAppPreference, type OpenTerminalAppResult, type TerminalApp, type TerminalAppKind } from '../lib/terminal-apps';
 import { createCascadePreviews } from './conflict-cascade';
@@ -2784,7 +2785,8 @@ const localChanges = createLocalWorkChanges({
 });
 function knownWorktree(repo: unknown, folder: unknown) {
   // The canonical form read() and worktreeUrl use too (listed paths are resolved already).
-  return listedWorktree(localWork.snapshot(), repo, folder, (value) => path.resolve(value));
+  // One canonical form (symlinks and Windows short names resolved; case ignored on Windows), as Local work lists them.
+  return listedWorktree(localWork.snapshot(), repo, folder, (value) => canonicalFolder(value), (value) => folderKey(value));
 }
 
 // ── Worktree terminals (docs/terminal.md) ──

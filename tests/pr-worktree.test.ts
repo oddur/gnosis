@@ -20,7 +20,7 @@ import {
   worktreePrFor,
   type WorktreePr,
 } from '../lib/pr-worktree';
-import { parseBranchPrs, type LocalWorkSnapshot } from '../lib/local-work';
+import { listedWorktree, parseBranchPrs, type LocalWorkSnapshot } from '../lib/local-work';
 import { linkPrWorktrees, worktreeForPr } from '../lib/local-pr-link';
 import {
   chooseRemote,
@@ -34,6 +34,7 @@ import {
 } from '../src/pr-worktree-service';
 import { createLocalWorkService } from '../src/local-work-service';
 import type { LocalCloneEntry } from '../lib/local-clone';
+import { canonicalFolder, folderKey, sameFolder } from '../lib/canonical-path';
 import { runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
 
 const env: NodeJS.ProcessEnv = {
@@ -56,7 +57,8 @@ Object.assign(process.env, {
 });
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const tmp = (name: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gnosis-pr-worktree-${name}-`)));
+// The canonical form the service returns (lib/canonical-path.ts): Windows' 8.3 names (RUNNER~1) resolved, as Git lists them.
+const tmp = (name: string) => canonicalFolder(fs.mkdtempSync(path.join(os.tmpdir(), `gnosis-pr-worktree-${name}-`)));
 const write = (dir: string, file: string, text: string) => {
   fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   fs.writeFileSync(path.join(dir, file), text);
@@ -338,12 +340,8 @@ function setup(options: { setupFiles?: string[]; setupCommand?: string; worktree
   write(clone, '.env', 'SECRET=1\n');
   const entry: LocalCloneEntry = { repo: 'acme/app', path: clone, remote: 'origin', ...options };
   const localWork = createLocalWorkService({ clones: () => [entry], fetchIntervalMs: Infinity });
-  const listed = (repo: unknown, folder: unknown) => {
-    const resolved = path.resolve(String(folder));
-    const found = localWork.snapshot().repos.find((r) => r.repo === repo)?.worktrees.find((w) => path.resolve(w.path) === resolved && w.prunable === undefined);
-    if (!found) throw new Error('This worktree is not listed under Local work.');
-    return resolved;
-  };
+  // As main's knownWorktree: one canonical form, case ignored on Windows.
+  const listed = (repo: unknown, folder: unknown) => listedWorktree(localWork.snapshot(), repo, folder, (value) => canonicalFolder(value), (value) => folderKey(value));
   const closed: string[] = [];
   const service = createPrWorktreeService({
     clones: () => [entry],
@@ -780,5 +778,20 @@ void test('a second Open in worktree while one runs is refused, and the first go
   } finally {
     localWork.dispose();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+void test('one canonical folder: short names, symlinks and (on Windows) case compare equal', () => {
+  const real = tmp('canon');
+  try {
+    assert.equal(canonicalFolder(path.join(real, '.', 'x', '..')), real);
+    assert.equal(canonicalFolder(path.join(real, 'missing')), path.join(real, 'missing'), 'a missing folder keeps its resolved form');
+    assert.equal(folderKey('C:\\Users\\Me', 'win32'), 'c:\\users\\me');
+    assert.equal(folderKey('/Users/Me', 'darwin'), '/Users/Me');
+    // A Windows short name or a symlink reaches the same folder: realpath.native spells it one way.
+    assert.equal(canonicalFolder('C:\\Users\\RUNNER~1\\x', (value) => value.replace('RUNNER~1', 'runneradmin')), path.resolve('C:\\Users\\runneradmin\\x'));
+    assert.equal(sameFolder(real, path.join(real, '.')), true);
+  } finally {
+    fs.rmSync(real, { recursive: true, force: true });
   }
 });

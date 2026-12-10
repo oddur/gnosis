@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import nodePath from 'node:path';
 import { childProcesses } from '../lib/child-processes';
+import { canonicalFolder, folderKey, sameFolder } from '../lib/canonical-path';
 import { parseGitHubRemote, type LocalCloneEntry } from '../lib/local-clone';
 import { parseLeftRight, parseStatus, parseWorktreeList, type LocalWorkSnapshot } from '../lib/local-work';
 import { validRefName } from '../lib/local-work-base';
@@ -298,7 +299,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
   const listedRecord = (repo: string, folder: string) =>
     options.snapshot()
       .repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
-      ?.worktrees.find((worktree) => path.resolve(worktree.path) === folder);
+      ?.worktrees.find((worktree) => sameFolder(worktree.path, folder));
 
   /**
    * Commits on HEAD (or `ref`) that no remote-tracking ref, no fetched PR head and none of `also` (the PR's head as
@@ -321,12 +322,9 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
 
   /** A folder as `git worktree list` reports it, resolved as Local work stores it; the folder itself if not listed. */
   async function listedPathOf(cwd: string, folder: string): Promise<string> {
-    const real = await fs.promises.realpath(folder).catch(() => folder);
-    for (const worktree of await listWorktrees(cwd).catch(() => [])) {
-      const listed = path.resolve(worktree.path);
-      if (listed === path.resolve(folder) || (await fs.promises.realpath(listed).catch(() => listed)) === real) return listed;
-    }
-    return path.resolve(folder);
+    for (const worktree of await listWorktrees(cwd).catch(() => []))
+      if (sameFolder(worktree.path, folder)) return canonicalFolder(worktree.path);
+    return canonicalFolder(folder);
   }
 
   /** The PR's head SHA from the renderer, used only when it is a full SHA of a commit this clone has. */
@@ -375,7 +373,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       const opened = { repo: entry.repo, fork: !choice.tracking, copied: [] as string[], skipped: [] as { path: string; reason: string }[] };
       if (plan.kind === 'reuse') {
         await options.refresh();
-        return { status: 'opened', ...opened, path: path.resolve(plan.path), branch: plan.branch, created: false };
+        return { status: 'opened', ...opened, path: canonicalFolder(plan.path), branch: plan.branch, created: false };
       }
       // Fetch first: a branch that is not on the remote fails here, before any folder exists. Cancel stops it.
       step('fetching');
@@ -386,8 +384,8 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       step('creating');
       const parent = worktreeParent(cwd, entry.worktreeFolder, path);
       await fs.promises.mkdir(parent, { recursive: true });
-      const registered = new Set(worktrees.map((worktree) => path.resolve(worktree.path)));
-      const folder = chooseWorktreeFolder(parent, branchSlug(plan.branch, `pr-${pr.number}`), (candidate) => exists(candidate) || registered.has(path.resolve(candidate)), (...parts) => path.join(...parts));
+      const registered = new Set(worktrees.map((worktree) => folderKey(canonicalFolder(worktree.path))));
+      const folder = chooseWorktreeFolder(parent, branchSlug(plan.branch, `pr-${pr.number}`), (candidate) => exists(candidate) || registered.has(folderKey(canonicalFolder(candidate))), (...parts) => path.join(...parts));
       if (!folder) return { status: 'failed', message: `Every folder name for ${plan.branch} in ${parent} is taken.` };
       const add = plan.existing
         ? ['worktree', 'add', folder, plan.branch]
@@ -448,9 +446,7 @@ export function createPrWorktreeService(options: PrWorktreeServiceOptions) {
       token: '',
     };
     // The clone's own checkout is never removed, however it is spelled.
-    const realFolder = await fs.promises.realpath(folder).catch(() => folder);
-    const realClone = await fs.promises.realpath(entry.path).catch(() => entry.path);
-    if (record?.main || realFolder === realClone) return { ...base, refusal: 'This is the clone’s main checkout. Gnosis never removes it.' };
+    if (record?.main || sameFolder(folder, entry.path)) return { ...base, refusal: 'This is the clone’s main checkout. Gnosis never removes it.' };
     if (record?.locked !== undefined)
       return { ...base, refusal: `This worktree is locked${record.locked ? ` (${record.locked})` : ''}. Unlock it with git worktree unlock first.` };
     // `git worktree remove` refuses a worktree with checked-out submodules, even clean: say so before anything closes.
