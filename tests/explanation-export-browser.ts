@@ -427,13 +427,21 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
     await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
     const sectionTwoAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"2\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
-    await wait(`(${sectionTwoAt})<=80`, 'section 2 reaches the top');
+    // Instant jumps from here: a smooth one still moving when the Brief hides Full would carry on after the return.
+    if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await js("location.hash='#s=1'");
+    await wait("document.documentElement.dataset.readerSection==='1'", 'back at section 1');
+    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
+    await wait("!!document.querySelector('[data-explanation-brief]')", 'the Brief');
+    await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
+    await wait(`document.documentElement.dataset.readerSection==='2' && (${sectionTwoAt})<=80`, 'section 2 reaches the top');
     // Where section 2 is, read in the same task as the click that saves Full's place.
     const fullOffset = await js<number>(`(()=>{const at=${sectionTwoAt};document.querySelector('.explanation-view-switch [data-view=brief]').click();return at})()`);
     await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
     // Full again with the toggle: where Full was, at section 2.
     await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, 'Full keeps its place across the Brief');
+    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && Math.abs(${sectionTwoAt}-(${fullOffset}))<=2`, `Full keeps its place across the Brief (section 2 was at ${fullOffset})`);
     await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
     await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
     // A link to a section opens on Full, whatever view the file was exported from.
