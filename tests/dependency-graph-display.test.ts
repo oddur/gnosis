@@ -207,6 +207,8 @@ void test('the picture names each change in words and reserves the row on unchan
   assert.match(removed, /f0\[".*<span class='dg-status dg-status-removed'>Removed<\/span>"\]:::removed/);
   // Other diagrams keep their own marks.
   assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
+  // A removed node in any flowchart says so in words too, not only struck and dashed.
+  assert.match(prepareMermaid('flowchart LR\n  A["Old cache"]:::removed', 'architecture', DIAGRAM_TOKENS.light, false), /A\["Old cache<br\/><span class='dg-removed'>removed<\/span>"\]:::removed/);
 });
 
 void test('an export carries each view with its folds drawn open, and reads it back', async () => {

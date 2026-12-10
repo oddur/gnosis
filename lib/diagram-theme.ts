@@ -9,7 +9,7 @@ import { outlineClass } from './class-diagram';
  *
  * - changed: accent outline, thicker border, a "changed" marker.
  * - added: accent tint, a "new" marker.
- * - removed: muted, dashed, struck label.
+ * - removed: muted, dashed, struck label, a "removed" marker.
  * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
  * - external: dashed outline, no fill.
  * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
@@ -189,6 +189,7 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.dg-ident{font-family:${tokens.fontMono};font-size:.92em;font-weight:500;letter-spacing:0;background:none;padding:0;}`,
     `.dg-changed{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.foreground};background:transparent;}`,
     `.dg-new{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.accentForeground};}`,
+    `.dg-removed{display:inline-block;margin-top:3px;padding:0 5px;border:1px dashed ${tokens.mutedForeground};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.mutedForeground};text-decoration:none;}`,
     `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
     // The dependency graph's change words: a chip in the role's own colour, never struck with a removed name.
     `.dg-status{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;font-family:${tokens.fontSans};text-decoration:none;}`,
@@ -316,8 +317,8 @@ const escapeLabel = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '#quot;');
 
 /**
- * The saved source as the renderer draws it: our classDefs added, identifiers in the code font, a "new" marker on
- * added nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
+ * The saved source as the renderer draws it: our classDefs added, identifiers in the code font, a "new", "changed" or
+ * "removed" marker on marked nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
  */
 export function prepareMermaid(source: string, kind: MermaidKind, tokens: DiagramTokens, dark: boolean): string {
   if (kind === 'state') return prepareState(source, tokens);
@@ -337,7 +338,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
   for (const node of outline.nodes) {
     const lines = node.label.split('\n');
     const identifier = looksLikeIdentifier(lines[0]);
-    if (!graph && !identifier && node.role !== 'added' && node.role !== 'changed') continue;
+    if (!graph && !identifier && node.role !== 'added' && node.role !== 'changed' && node.role !== 'removed') continue;
     const [open, close] = node.shape ?? ['[', ']'];
     const parts = lines.map((line, index) =>
       index === 0 && identifier
@@ -349,6 +350,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
     if (graph) parts.push(graphStatus(node.id, node.role));
     else if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
     else if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
+    else if (node.role === 'removed') parts.push(`<span class='dg-removed'>removed</span>`);
     const label = `"${parts.join('<br/>')}"`;
     prepared = node.shape
       ? replaceNodeLabel(prepared, node.id, open, close, label)
