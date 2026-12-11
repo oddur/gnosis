@@ -1,17 +1,45 @@
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { ExplanationSnapshotView } from '../components/ExplanationSnapshotView';
-import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { ExplanationUnlock } from '../components/ExplanationUnlock';
+import { validateExplanationSnapshot, type ExplanationSnapshot } from '../lib/explanation-snapshot';
+import { PassphraseCryptoError, canDecryptHere, checkEncryptedExport, isEncryptedExport, type EncryptedExport } from '../lib/passphrase-crypto';
 import './explanation-reader.css';
 
 /**
  * The exported explanation's page (vite.reader.config.ts): reads the snapshot spliced into the file
  * (lib/explanation-export-html.ts), checks it as untrusted input, and renders it read-only. It loads nothing.
+ *
+ * An encrypted file (lib/passphrase-crypto.ts) opens on a passphrase screen instead. Once it decrypts, the snapshot
+ * takes the same path as a plain file's, so the reader shows exactly what the file would show unencrypted.
  */
-function read(): { ok: true; snapshot: import('../lib/explanation-snapshot').ExplanationSnapshot } | { ok: false; error: string } {
+type Read =
+  | { ok: true; snapshot: ExplanationSnapshot }
+  | { ok: false; error: string; unsupported?: boolean }
+  | { ok: 'locked'; file: EncryptedExport };
+
+function read(): Read {
   // The template's data slot (lib/explanation-export-html.ts): null until an export fills it.
   const value = (window as { GNOSIS_SNAPSHOT?: unknown }).GNOSIS_SNAPSHOT;
   if (value == null) return { ok: false, error: 'This file has no explanation in it.' };
-  return validateExplanationSnapshot(value);
+  if (!isEncryptedExport(value)) return validateExplanationSnapshot(value);
+  try {
+    const file = checkEncryptedExport(value);
+    if (!canDecryptHere())
+      return {
+        ok: false,
+        unsupported: true,
+        error: 'This browser can’t decrypt the file. Open it in a current version of Chrome, Edge, Firefox or Safari.',
+      };
+    return { ok: 'locked', file };
+  } catch (e) {
+    return { ok: false, error: e instanceof PassphraseCryptoError ? e.message : 'The encrypted explanation is damaged.' };
+  }
+}
+
+function show(root: Root, snapshot: ExplanationSnapshot) {
+  delete document.documentElement.dataset.snapshotLocked;
+  document.title = `${snapshot.meta.title} · Gnosis explanation`;
+  root.render(<ExplanationSnapshotView snapshot={snapshot} />);
 }
 
 function start() {
@@ -21,11 +49,13 @@ function start() {
   document.documentElement.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
   const result = read();
   const root = createRoot(container);
-  if (result.ok) {
-    document.title = `${result.snapshot.meta.title} · Gnosis explanation`;
-    root.render(<ExplanationSnapshotView snapshot={result.snapshot} />);
+  if (result.ok === true) show(root, result.snapshot);
+  else if (result.ok === 'locked') {
+    document.documentElement.dataset.snapshotLocked = '';
+    root.render(<ExplanationUnlock file={result.file} onUnlock={(snapshot) => show(root, snapshot)} />);
   } else {
     document.documentElement.dataset.snapshotError = result.error;
+    if (result.unsupported) document.documentElement.dataset.snapshotUnsupported = '';
     root.render(
       <main className="snapshot-error" role="alert">
         <h1>This explanation can’t be shown</h1>

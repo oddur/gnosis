@@ -6238,6 +6238,26 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-export-warning { display:flex;gap:8px;align-items:flex-start;margin:0;padding:10px 12px;font-size:var(--type-control);line-height:1.45;color:var(--foreground);background:color-mix(in srgb, var(--color-warning) 10%, transparent);border:1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);border-radius:var(--radius-md); }
 .explanation-export-warning svg { flex:none;margin-top:2px;color:var(--color-warning); }
 .explanation-export-error { margin:0;font-size:var(--type-control);color:var(--destructive); }
+/* Encrypt (components/ExplanationExportDialog.tsx): a checkbox, then the passphrase's choice and its field or words. */
+.explanation-export-encrypt { display:grid;gap:10px; }
+.explanation-export-encrypt-toggle { display:inline-flex;align-items:center;gap:8px;justify-self:start;font-size:var(--type-control);font-weight:600;cursor:pointer; }
+.explanation-export-encrypt-toggle input { width:14px;height:14px;accent-color:var(--primary); }
+.explanation-export-encrypt-toggle input:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-export-encrypt-toggle svg { color:var(--muted-foreground); }
+.explanation-export-encrypt > .explanation-export-hint { line-height:1.45; }
+.explanation-export-generated { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.explanation-export-kept { display:inline-flex;align-items:center;gap:8px;font-size:var(--type-control);cursor:pointer; }
+.explanation-export-kept input { width:14px;height:14px;accent-color:var(--primary); }
+.explanation-export-kept input:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-export-generated code { flex:1 1 100%;padding:8px 10px;border:1px solid var(--border);border-radius:5px;background:var(--muted);color:var(--foreground);font-family:var(--font-mono);font-size:var(--type-control);line-height:1.45;word-break:break-word;user-select:all; }
+.explanation-export-own { display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px 12px; }
+.explanation-export-own label { font-size:var(--type-control);font-weight:600; }
+.explanation-export-own input { min-width:0;padding:6px 10px;border:1px solid var(--input);border-radius:5px;background:var(--background);color:var(--foreground);font-family:var(--font-mono);font-size:var(--type-control); }
+.explanation-export-own input:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.explanation-export-own input[aria-invalid=true] { border-color:var(--destructive); }
+.explanation-export-own > p { grid-column:1 / -1; }
+.explanation-export-strength { margin:0;font-size:var(--type-caption);color:var(--muted-foreground);min-height:1.4em; }
+.explanation-export-strength[data-passphrase-strength=strong] { color:var(--color-success); }
 
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }

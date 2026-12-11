@@ -15,7 +15,8 @@ import { fixtureBrief } from './explanation-brief';
  * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
  * with the app's own renderers (Mermaid in both themes, Pierre's highlighting) and the fixture's symbol links, as the
  * Explanation tab's menu does, and
- * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog;
+ * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog,
+ * whose Export records what it would send on `window.__saves`;
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code;
@@ -66,7 +67,7 @@ const build = (code: SnapshotCode) =>
         ),
     }
   );
-const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };
+const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string; __saves?: { args: number; passphrase?: string }[] };
 build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   (snapshot: ExplanationSnapshot) => {
     state.__snapshotJson = JSON.stringify(snapshot);
@@ -88,7 +89,11 @@ if (root && params.has('dialog'))
       actions={{
         build,
         info: (repos) => Promise.resolve({ readerBytes: 1_890_000, repos: repos.map((repo) => ({ repo, private: params.has('public') ? false : true })) }),
-        save: () => Promise.resolve(null),
+        // What Export sent, for the dialog's checks (tests/explanation-export-browser.ts): how many arguments, and the passphrase.
+        save: (...args) => {
+          (state.__saves ??= []).push({ args: args.length, passphrase: args[1]?.passphrase });
+          return Promise.resolve(null);
+        },
       }}
     />
   );

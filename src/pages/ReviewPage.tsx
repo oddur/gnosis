@@ -1233,7 +1233,7 @@ function ReviewPageContent({
         return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols, fileRule }, appSnapshotRenderers(diffAppearance));
       },
       info: (repos) => window.electronAPI.explanationExportInfo(repos),
-      save: (snapshot) => window.electronAPI.exportExplanationHtml(snapshot),
+      save: (snapshot, options) => window.electronAPI.exportExplanationHtml(snapshot, options),
     }),
     [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver, kindOverrides]
   );
