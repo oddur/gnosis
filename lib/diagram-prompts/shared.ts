@@ -37,16 +37,21 @@ export type MermaidDiagramKind = 'sequence' | 'architecture' | 'decision' | 'sta
  * their constants. Each Mermaid prompt states it, and the one shortening call after the fix restates it
  * (lib/diagram-pipeline.ts). State and type names are the code's names, so no advice here shortens them.
  */
-export function diagramLabelLimits(kind: MermaidDiagramKind): string {
-  const nodes = `- Every node label: each line (lines break at <br/>) fits in ${MERMAID_LIMITS.labelLine} characters, and the whole label, all its lines together, in ${MERMAID_LIMITS.label}.`;
+export function diagramLabelLimits(kind: MermaidDiagramKind, options: { lineBreaks?: boolean } = {}): string {
+  // A <br/> break helps only a per-line limit; every other limit counts the whole text.
+  const lineTip = (options.lineBreaks ?? true) ? ' A line over it can break with <br/>.' : '';
+  const nodes = [
+    `- Each line of a node label fits in ${MERMAID_LIMITS.labelLine} characters.${lineTip}`,
+    `- A whole node label, all its lines together, fits in ${MERMAID_LIMITS.label} characters; a <br/> break does not shorten it.`,
+  ];
   const lines = {
     architecture: [
-      nodes,
+      ...nodes,
       `- An edge label: 1–${MERMAID_LIMITS.edgeWords} words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.`,
     ],
-    decision: [nodes, `- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`],
+    decision: [...nodes, `- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`],
     sequence: [
-      `- Each line of a participant label (lines break at <br/>) fits in ${MERMAID_LIMITS.labelLine} characters.`,
+      `- Each line of a participant label fits in ${MERMAID_LIMITS.labelLine} characters.${lineTip}`,
       `- A message fits in ${MERMAID_LIMITS.message} characters, a note in ${MERMAID_LIMITS.note}.`,
     ],
     state: [
@@ -56,11 +61,10 @@ export function diagramLabelLimits(kind: MermaidDiagramKind): string {
     class: [
       `- A member line fits in ${CLASS_LIMITS.member} characters: shorten its parameters, never its name.`,
       `- A relation label is 1–${CLASS_LIMITS.relationWords} words.`,
-      '- Type names are exactly the code\'s names, whatever their length.',
+      "- Type names are exactly the code's names, whatever their length.",
     ],
   }[kind];
-  const breaks = kind === 'architecture' || kind === 'decision' || kind === 'sequence';
   return `LABEL LENGTH (checked by code; a label over a limit fails the diagram)
 ${lines.join('\n')}
-- Over a limit? Keep the code's names and drop the other words${breaks ? ', or break a label with <br/>' : ''}. Never put a full call with all its arguments in a label.`;
+- Over a limit? Keep the code's names and drop the other words. Never put a full call with all its arguments in a label.`;
 }

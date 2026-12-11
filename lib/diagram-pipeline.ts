@@ -309,9 +309,9 @@ const LENGTH_ISSUES = [
   /^Participant label too long: /,
   /^Message text too long: /,
   /^Note too long: /,
-  /^Edge label "[^]*" must be 1–\d+ words/,
+  /^Edge label "[^]*" \([^]*\) has (?:\d+ words|\d+ characters|a condition of \d+ characters)/,
   /^Condition "[^]*" is longer than \d+ words/,
-  /^Trigger "[^]*" is longer than \d+ words/,
+  /^Trigger "[^]*" is longer than \d+ (?:words|characters)/,
   /^Member "[^]*" of \S+ is too long/,
   /^Relation label "[^]*" must be 1–\d+ words/,
 ];
@@ -329,8 +329,11 @@ export function shortenNote(issues: readonly string[], kind: DiagramIntent['kind
   return `\n\nThese labels are still too long:\n${issues
     .slice(0, 12)
     .map((issue) => `- ${issue.replace(/\n/g, '<br/>')}`)
-    .join('\n')}\n\nShorten only these labels so each fits its limit. Keep the names that identify code (functions, types, fields, routes, constants) and drop the other words. Change nothing else: the same nodes, edges, order, roles and links.\n\n${diagramLabelLimits(kind === 'illustration' ? 'architecture' : kind)}`;
+    .join('\n')}\n\nShorten only these labels so each fits its limit. Keep the names that identify code (functions, types, fields, routes, constants) and drop the other words. Change nothing else: the same nodes, edges, order, roles and links.\n\n${diagramLabelLimits(kind === 'illustration' ? 'architecture' : kind, { lineBreaks: issues.some(isLineIssue) })}`;
 }
+
+/** A per-line limit, the one a <br/> break can help. */
+const isLineIssue = (issue: string) => /^(?:Node label line|Participant label) too long: /.test(issue);
 
 /** A Dropped or Unreviewed error as the outcome's status and reason; anything else is rethrown. */
 function settle(outcome: DiagramOutcome, error: unknown): DiagramOutcome {
@@ -686,6 +689,8 @@ function diagramSession(
  */
 async function rescueOverviewMap(place: DiagramPlace, dropped: DiagramOutcome, deps: DiagramPipelineDeps): Promise<DiagramOutcome> {
   const outcome: DiagramOutcome = { ...dropped, attempts: [...dropped.attempts] };
+  // The high-level map is a new drawing: the dropped map's shortening is not its own.
+  delete outcome.shortened;
   const reason = dropped.reason ?? 'It did not pass its checks.';
   try {
     return await diagramSession(place, dropped.intent, deps, outcome).fallback(reason, [reason]);

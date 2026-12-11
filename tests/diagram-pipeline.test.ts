@@ -5,6 +5,7 @@ import {
   drawDiagrams,
   generateExplanationDiagrams,
   isLengthIssue,
+  shortenNote,
   onlyLengthIssues,
   repairRequest,
   UNREVIEWED,
@@ -762,13 +763,32 @@ void test('the length classifier knows every length issue the free checks report
   const cases: { issues: string[]; expect: RegExp }[] = [
     { issues: lintMermaid(`flowchart LR\n  A[${name}]:::changed --> B[b]`, 'architecture').issues, expect: /^Node label line too long/ },
     { issues: lintMermaid(`flowchart LR\n  A["${name}<br/>${name}"]:::changed --> B[b]`, 'architecture').issues, expect: /^Node label too long/ },
-    { issues: lintMermaid('flowchart LR\n  A[a]:::changed -->|reads and then writes| B[b]', 'architecture').issues, expect: /^Edge label/ },
+    // Each edge-label limit says which one failed, and where.
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|${wordsOf(MERMAID_LIMITS.edgeWords + 1, 'reads')}| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* \\(A → B\\) has ${MERMAID_LIMITS.edgeWords + 1} words`),
+    },
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|${long(MERMAID_LIMITS.edgeChars + 1, 'r')}| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* has ${MERMAID_LIMITS.edgeChars + 1} characters`),
+    },
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|reads (${long(MERMAID_LIMITS.edgeCondition + 1, 'c')})| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* has a condition of ${MERMAID_LIMITS.edgeCondition + 1} characters`),
+    },
     { issues: lintMermaid(`sequenceDiagram\n  participant A as ${name}\n  A->>B: go`, 'sequence').issues, expect: /^Participant label too long/ },
     { issues: lintMermaid(`sequenceDiagram\n  A->>B: ${long(MERMAID_LIMITS.message + 1)}`, 'sequence').issues, expect: /^Message text too long/ },
-    { issues: lintMermaid(`sequenceDiagram\n  A->>B: go\n  Note over A: ${long(MERMAID_LIMITS.note + 1)}`, 'sequence').issues, expect: /^Note too long/ },
+    { issues: lintMermaid(`sequenceDiagram\n  A->>B: go\n  Note over A: ${long(MERMAID_LIMITS.note + 1)}`, 'sequence').issues, expect: /^Note too long: over A / },
     { issues: lintDecision(`flowchart TD\n  C1{${name}?} -->|yes| R1[no]`).issues, expect: /^Node label line too long/ },
     { issues: lintDecision(`flowchart TD\n  C1{${wordsOf(DECISION_LIMITS.conditionWords + 2, 'w')}?} -->|yes| R1[no]`).issues, expect: /^Condition/ },
-    { issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : ${wordsOf(STATE_LIMITS.triggerWords + 2, 'go')}`).issues, expect: /^Trigger/ },
+    {
+      issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : ${wordsOf(STATE_LIMITS.triggerWords + 2, 'go')}`).issues,
+      expect: new RegExp(`^Trigger .* longer than ${STATE_LIMITS.triggerWords} words`),
+    },
+    {
+      issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : go [${long(STATE_LIMITS.triggerChars, 'g')}]`).issues,
+      expect: new RegExp(`^Trigger .* longer than ${STATE_LIMITS.triggerChars} characters`),
+    },
     { issues: lintClass(`classDiagram\n  class A {\n    +${long(CLASS_LIMITS.member + 1, 'm')}()\n  }\n  A --> B`).issues, expect: /^Member .* too long/ },
     { issues: lintClass(`classDiagram\n  A --> B : ${wordsOf(CLASS_LIMITS.relationWords + 2, 'uses')}`).issues, expect: /^Relation label/ },
   ];
@@ -867,4 +887,12 @@ void test('each kind\'s limits block states only what its checks enforce', () =>
   const klass = diagramLabelLimits('class');
   assert.ok(!states(klass, labelLine) && !states(klass, label), 'no name limit for a class diagram');
   assert.doesNotMatch(klass, /<br\/>/);
+  // A <br/> break helps only a per-line limit: the shortening call suggests it only when a line is too long.
+  const breakTip = /can break with <br\/>/;
+  assert.match(diagramLabelLimits('architecture'), breakTip);
+  assert.doesNotMatch(diagramLabelLimits('architecture', { lineBreaks: false }), breakTip);
+  assert.doesNotMatch(shortenNote(['Node label too long: C "x…".'], 'architecture'), breakTip);
+  assert.doesNotMatch(shortenNote(['Message text too long: A → B "x…".'], 'sequence'), breakTip);
+  assert.match(shortenNote(['Node label line too long: C "x".'], 'decision'), breakTip);
+  assert.match(shortenNote(['Participant label too long: A "x".'], 'sequence'), breakTip);
 });
