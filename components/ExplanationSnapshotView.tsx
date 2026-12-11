@@ -433,8 +433,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       setMovedNotice(!!landing?.moved);
       if (landing === undefined) return;
       const index = landing.index;
-      // A symbol's line: its section's code shows it, marked, instead of the section's top.
-      const line = fragmentLine(parseReaderFragment(window.location.hash));
+      // A symbol's line: its section's code shows it, marked, instead of the section's top. Not when the link's section
+      // is gone: its line belonged to that section, so the nearest one opens at its top.
+      const line = landing.moved ? undefined : fragmentLine(parseReaderFragment(window.location.hash));
       const locate = line && showLine(index, line, true);
       if (!locate) go(index, { focus: false, updateUrl: false, instant: true });
       // Diagrams and code above the section, or the line, take their height as they mount: keep the place in view

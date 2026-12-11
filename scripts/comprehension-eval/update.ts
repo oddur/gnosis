@@ -25,6 +25,8 @@ export interface UpdateRun {
   caseId: string;
   run: number;
   push?: string;
+  /** `large`: a PR of 6–8 sections; its savings are also reported on their own. */
+  scale?: 'large';
   full?: GradedRun;
   reuse?: GradedRun;
   /** What the update kept and wrote, or why it wrote every section. */
@@ -66,26 +68,34 @@ export function callSaving(full: { explanationCalls: number }, reuse: { explanat
 /**
  * The estimate for one update case, from its pushes' changed files: the full rewrite of the second push (planner 1,
  * writers T2, text edit 1, a grounding rewrite, overview 1, reader 1, judge 1); the first push's explanation (the same
- * without the reader and judge); and the update (planner 1, one writer, text edit 1, a grounding rewrite, overview 1,
- * reader 1, judge 1). The low end has no grounding rewrites; the high end rewrites every written section and overview.
+ * without the reader and judge); and the update (planner 1, writers W (about T2 / 4, at least 1), text edit 1, a
+ * grounding rewrite, overview 1, reader 1, judge 1). The low end has no grounding rewrites; the high end rewrites every written section and overview.
  */
 export function updateCaseCost(firstFiles: number, secondFiles: number): CaseCost {
-  const t1 = estimatedTopics(firstFiles);
-  const t2 = estimatedTopics(secondFiles);
+  const t1 = updateTopics(firstFiles);
+  const t2 = updateTopics(secondFiles);
+  // A review-comments push rewrites about one section in four, at least one.
+  const w = Math.max(1, Math.ceil(t2 / 4));
   const t = CALL_TOKENS;
   const explanation = (topics: number, key: 'input' | 'output') =>
     t.planner[key] + topics * t.writer[key] + t.textEdit[key] + t.rewrite[key] + t.overview[key];
   const graded = (key: 'input' | 'output') => t.reader[key] + t.judge[key];
-  const sum = (key: 'input' | 'output') => explanation(t2, key) + explanation(t1, key) + explanation(1, key) + 2 * graded(key);
-  const low = 5 + t2 + (3 + t1) + (5 + 1);
+  const sum = (key: 'input' | 'output') => explanation(t2, key) + explanation(t1, key) + explanation(w, key) + 2 * graded(key);
+  const low = 5 + t2 + (3 + t1) + (5 + w);
   return {
     low,
     typical: low + 3,
-    high: low + t2 + 1 + (t1 + 1) + 2,
+    high: low + t2 + 1 + (t1 + 1) + (w + 1),
     typicalInputTokens: sum('input'),
     typicalOutputTokens: sum('output'),
   };
 }
+
+/**
+ * The sections an update case's push makes: as the comprehension estimate (one per two files, at most 4) for a small
+ * case; a large one (more than 6 files) makes about one per file and a half, at most 8.
+ */
+export const updateTopics = (files: number) => (files > 6 ? Math.min(8, Math.ceil(files / 1.5)) : estimatedTopics(files));
 
 /** The whole run's estimate. */
 export function updateRunCost(cases: readonly { firstFiles: number; secondFiles: number }[], runs: number): CaseCost {
@@ -143,6 +153,21 @@ export function formatUpdateReport(runs: readonly UpdateRun[]): string {
     '',
     `Misled where the full rewrite was correct: ${regressions.length}${regressions.length ? ` (${regressions.map((r) => `${r.caseId}/${r.question}`).join(', ')})` : ''}. Bar: 0. ${regressions.length ? 'FAIL' : 'pass'}`,
     `Explanation calls saved: ${percent(saving)}. Bar: at least ${percent(UPDATE_CALL_SAVING)}. ${saving >= UPDATE_CALL_SAVING ? 'pass' : 'FAIL'}`,
+    ...scaleLines(runs),
   ];
   return lines.join('\n');
+}
+
+/** The large cases' savings on their own, and the rest's, when the run has large cases. */
+function scaleLines(runs: readonly UpdateRun[]): string[] {
+  const large = runs.filter((run) => run.scale === 'large');
+  if (!large.length) return [];
+  const line = (label: string, group: readonly UpdateRun[]) => {
+    const full = armCost(group.flatMap((run) => run.calls.full));
+    const reuse = armCost(group.flatMap((run) => run.calls.reuse));
+    const tokens = full.explanationInputTokens ? 1 - reuse.explanationInputTokens / full.explanationInputTokens : 0;
+    return `  ${label.padEnd(14)} explanation calls ${full.explanationCalls} → ${reuse.explanationCalls} (saved ${percent(callSaving(full, reuse))}) · explanation input tokens saved ${percent(tokens)} · misled where full was correct: ${updateRegressions(group).length}`;
+  };
+  const small = runs.filter((run) => run.scale !== 'large');
+  return ['', 'By size:', line('Large cases', large), ...(small.length ? [line('Small cases', small)] : []), line('All', runs)];
 }

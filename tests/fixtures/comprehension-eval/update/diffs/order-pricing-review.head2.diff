@@ -1,0 +1,290 @@
+diff --git a/docs/orders.md b/docs/orders.md
+index 1c71893..79760be 100644
+--- a/docs/orders.md
++++ b/docs/orders.md
+@@ -1,3 +1,12 @@
+ # Orders
+ 
+ Orders are created through `POST /orders` and read through `GET /orders/:id`.
++
++## Pricing
++
++The server prices every order from its lines (`orderTotal` in `src/orders/pricing.ts`); a client's total is ignored.
++Shipping costs 4.90 unless the order qualifies for free shipping, and tax is 20%.
++
++## Fulfilment
++
++`runFulfilment` books paid orders with the carrier in batches and emails the tracking link once an order ships.
+diff --git a/src/config.ts b/src/config.ts
+index 52d0a95..6f46aa3 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,3 +1,11 @@
+ export const PORT = Number(process.env.PORT ?? 3000);
+ export const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://localhost/shop';
+ export const SESSION_TTL_MINUTES = 60;
++
++// Orders
++export const MAX_LINES = 50;
++export const MAX_LINE_QUANTITY = 99;
++export const FREE_SHIPPING_MIN_CENTS = 5000;
++export const SHIPPING_FEE_CENTS = 490;
++export const TAX_RATE = 0.2;
++export const FULFILMENT_BATCH = 25;
+diff --git a/src/orders/api.ts b/src/orders/api.ts
+index 143bff6..4343175 100644
+--- a/src/orders/api.ts
++++ b/src/orders/api.ts
+@@ -1,6 +1,8 @@
+ import type { Request, Response } from 'express';
+ import { randomUUID } from 'node:crypto';
+ import type { OrderStore } from './store';
++import { orderTotal } from './pricing';
++import { validateOrderRequest } from './validation';
+ 
+ /**
+  * The orders API. Each handler reads its input from the request body and answers with JSON.
+@@ -15,15 +17,19 @@
+     },
+ 
+     async create(req: Request, res: Response) {
++      const problem = validateOrderRequest(req.body);
++      if (problem) return res.status(422).json({ error: problem });
++      // The client's total is never trusted: the server prices the order from its lines and coupon.
++      const total = orderTotal(req.body.lines, req.body.couponCents ?? 0);
+       const order = {
+         id: randomUUID(),
+         customerId: String(req.body.customerId),
+         status: 'pending' as const,
+-        totalCents: Number(req.body.totalCents),
++        totalCents: total.totalCents,
+         lines: req.body.lines,
+       };
+       await store.save(order);
+-      return res.status(201).json({ id: order.id });
++      return res.status(201).json({ id: order.id, totalCents: total.totalCents, shippingCents: total.shippingCents });
+     },
+   };
+ }
+diff --git a/src/orders/fulfilment-job.ts b/src/orders/fulfilment-job.ts
+index 11beb11..8554977 100644
+--- a/src/orders/fulfilment-job.ts
++++ b/src/orders/fulfilment-job.ts
+@@ -1,6 +1,7 @@
+ import type { OrderStore } from './store';
+ import type { Carrier } from '../carriers';
+ import type { Logger } from '../logger';
++import { FULFILMENT_BATCH } from '../config';
+ 
+ /**
+  * The fulfilment job runs every few minutes. It books a shipment with the carrier for each paid order
+@@ -17,12 +18,27 @@
+   store: OrderStore;
+   carrier: Carrier;
+   log: Logger;
++  notify: (orderId: string, trackingCode: string) => Promise<void>;
+ }
+ 
+ /** One run of the job. Returns how many orders it shipped. */
+ export async function runFulfilment(deps: FulfilmentDeps): Promise<number> {
+   deps.log.info('fulfilment run started');
+-  return 0;
++  const orders = await deps.store.paidUnshipped(FULFILMENT_BATCH);
++  let shipped = 0;
++  for (const order of orders) {
++    try {
++      const { trackingCode } = await deps.carrier.book(order.id);
++      // Another run may have shipped it meanwhile: only the run that moves it notifies.
++      if (await deps.store.markShipped(order.id, trackingCode)) {
++        await deps.notify(order.id, trackingCode);
++        shipped++;
++      }
++    } catch (error) {
++      deps.log.warn(`booking failed for ${order.id}; it stays paid and is retried next run`, error);
++    }
++  }
++  return shipped;
+ }
+ 
+ /** The carrier's service level for an order: express above a weight, standard otherwise. */
+diff --git a/src/orders/notifications.ts b/src/orders/notifications.ts
+new file mode 100644
+index 0000000..1790698
+--- /dev/null
++++ b/src/orders/notifications.ts
+@@ -0,0 +1,14 @@
++import type { Mailer } from '../mailer';
++import type { OrderStore } from './store';
++
++/** Tells the customer their order shipped, with the carrier's tracking link. */
++export function shippedNotifier(store: OrderStore, mailer: Mailer) {
++  return async (orderId: string, trackingCode: string): Promise<void> => {
++    const order = await store.get(orderId);
++    if (!order) return;
++    await mailer.send(order.customerId, 'order-shipped', {
++      orderId,
++      trackingUrl: `https://track.example-carrier.test/${encodeURIComponent(trackingCode)}`,
++    });
++  };
++}
+diff --git a/src/orders/pricing.ts b/src/orders/pricing.ts
+new file mode 100644
+index 0000000..daae3ad
+--- /dev/null
++++ b/src/orders/pricing.ts
+@@ -0,0 +1,24 @@
++import { FREE_SHIPPING_MIN_CENTS, SHIPPING_FEE_CENTS, TAX_RATE } from '../config';
++import type { OrderLineInput } from './validation';
++
++export interface OrderTotal {
++  subtotalCents: number;
++  discountCents: number;
++  shippingCents: number;
++  taxCents: number;
++  totalCents: number;
++}
++
++/**
++ * An order's total. The coupon comes off the subtotal first, never below zero. Shipping is free when the
++ * discounted subtotal reaches FREE_SHIPPING_MIN_CENTS, and tax is TAX_RATE of the discounted subtotal.
++ */
++export function orderTotal(lines: readonly OrderLineInput[], couponCents: number): OrderTotal {
++  const subtotalCents = lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0);
++  const discountCents = Math.min(couponCents, subtotalCents);
++  const discountedCents = subtotalCents - discountCents;
++  const shippingCents = discountedCents >= FREE_SHIPPING_MIN_CENTS ? 0 : SHIPPING_FEE_CENTS;
++  const taxCents = Math.round(discountedCents * TAX_RATE);
++  const totalCents = discountedCents + shippingCents + taxCents;
++  return { subtotalCents, discountCents, shippingCents, taxCents, totalCents };
++}
+diff --git a/src/orders/store.ts b/src/orders/store.ts
+index 8de294e..275edf8 100644
+--- a/src/orders/store.ts
++++ b/src/orders/store.ts
+@@ -2,6 +2,7 @@
+ import type { Order, OrderStatus } from './types';
+ 
+ /** Orders as the database keeps them. */
++// Reads return undefined for a missing order; they never throw for one.
+ export class OrderStore {
+   constructor(private readonly db: Db) {}
+ 
+@@ -16,6 +17,24 @@
+       [order.id, order.customerId, order.status, order.totalCents]
+     );
+   }
++
++  /** Paid orders not shipped yet, oldest first, at most `limit`. */
++  async paidUnshipped(limit: number): Promise<Order[]> {
++    const rows = await this.db.many(
++      "select * from orders where status = 'paid' and shipped_at is null order by paid_at limit $1",
++      [limit]
++    );
++    return rows.map(toOrder);
++  }
++
++  /** Marks an order shipped with its tracking code. Only a paid order moves: returns false for any other. */
++  async markShipped(id: string, trackingCode: string): Promise<boolean> {
++    const changed = await this.db.exec(
++      "update orders set status = 'shipped', shipped_at = now(), tracking_code = $2 where id = $1 and status = 'paid'",
++      [id, trackingCode]
++    );
++    return changed === 1;
++  }
+ }
+ 
+ function toOrder(row: Record<string, unknown>): Order {
+diff --git a/src/orders/validation.ts b/src/orders/validation.ts
+new file mode 100644
+index 0000000..ed48ff3
+--- /dev/null
++++ b/src/orders/validation.ts
+@@ -0,0 +1,23 @@
++import { MAX_LINE_QUANTITY, MAX_LINES } from '../config';
++
++export interface OrderLineInput {
++  sku: string;
++  quantity: number;
++  unitPriceCents: number;
++}
++
++/** Why an order request can't be accepted, or undefined when it can. */
++export function validateOrderRequest(body: { customerId?: unknown; lines?: unknown; couponCents?: unknown }): string | undefined {
++  if (typeof body.customerId !== 'string' || !body.customerId) return 'customerId is required';
++  if (!Array.isArray(body.lines) || body.lines.length === 0) return 'An order needs at least one line';
++  if (body.lines.length > MAX_LINES) return `An order has at most ${MAX_LINES} lines`;
++  for (const line of body.lines as OrderLineInput[]) {
++    if (!line.sku) return 'Every line needs a sku';
++    if (!Number.isInteger(line.quantity) || line.quantity < 1) return `Quantity for ${line.sku} must be a whole number of at least 1`;
++    if (line.quantity > MAX_LINE_QUANTITY) return `Quantity for ${line.sku} is over ${MAX_LINE_QUANTITY}`;
++    if (!Number.isInteger(line.unitPriceCents) || line.unitPriceCents < 0) return `Price for ${line.sku} is not valid`;
++  }
++  if (body.couponCents !== undefined && (!Number.isInteger(body.couponCents) || (body.couponCents as number) < 0))
++    return 'couponCents must be a whole number of cents';
++  return undefined;
++}
+diff --git a/tests/orders/fulfilment-job.test.ts b/tests/orders/fulfilment-job.test.ts
+new file mode 100644
+index 0000000..e0092bd
+--- /dev/null
++++ b/tests/orders/fulfilment-job.test.ts
+@@ -0,0 +1,29 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { runFulfilment } from '../../src/orders/fulfilment-job';
++
++const order = (id: string) => ({ id, customerId: 'c1', status: 'paid' as const, totalCents: 1000, lines: [] });
++
++test('a booked order is shipped and its customer told once', async () => {
++  const told: string[] = [];
++  const shipped = await runFulfilment({
++    store: { paidUnshipped: async () => [order('o1')], markShipped: async () => true } as never,
++    carrier: { book: async () => ({ trackingCode: 'TRK1' }) } as never,
++    log: { info() {}, warn() {} } as never,
++    notify: async (id, code) => void told.push(`${id}:${code}`),
++  });
++  assert.equal(shipped, 1);
++  assert.deepEqual(told, ['o1:TRK1']);
++});
++
++test('an order another run already shipped is not told again', async () => {
++  let told = 0;
++  const shipped = await runFulfilment({
++    store: { paidUnshipped: async () => [order('o1')], markShipped: async () => false } as never,
++    carrier: { book: async () => ({ trackingCode: 'TRK1' }) } as never,
++    log: { info() {}, warn() {} } as never,
++    notify: async () => void told++,
++  });
++  assert.equal(shipped, 0);
++  assert.equal(told, 0);
++});
+diff --git a/tests/orders/pricing.test.ts b/tests/orders/pricing.test.ts
+new file mode 100644
+index 0000000..90bbdc8
+--- /dev/null
++++ b/tests/orders/pricing.test.ts
+@@ -0,0 +1,24 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { orderTotal } from '../../src/orders/pricing';
++
++const line = (quantity: number, unitPriceCents: number) => ({ sku: 'SKU-1', quantity, unitPriceCents });
++
++test('a small order pays shipping and tax on the subtotal', () => {
++  assert.deepEqual(orderTotal([line(2, 1000)], 0), { subtotalCents: 2000, discountCents: 0, shippingCents: 490, taxCents: 400, totalCents: 2890 });
++});
++
++test('an order of 5000 cents or more ships free', () => {
++  assert.equal(orderTotal([line(5, 1000)], 0).shippingCents, 0);
++});
++
++test('a coupon that takes the order under 5000 cents brings shipping back, and tax follows the discount', () => {
++  const total = orderTotal([line(6, 1000)], 1500);
++  assert.deepEqual(total, { subtotalCents: 6000, discountCents: 1500, shippingCents: 490, taxCents: 900, totalCents: 5890 });
++});
++
++test('a coupon larger than the order leaves only shipping', () => {
++  const total = orderTotal([line(1, 1000)], 5000);
++  assert.equal(total.discountCents, 1000);
++  assert.equal(total.totalCents, 490);
++});

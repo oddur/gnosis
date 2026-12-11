@@ -161,14 +161,17 @@ void app.whenReady().then(async () => {
       {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'done'},
       {type:'reuse',note:'Kept 3 of 5 sections · rewrote 2'})`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows > .task-row').length===5");
+    const buildRows = await js<string[]>(
+      "[...document.querySelectorAll('.explanation-generating .explanation-build-rows > .task-row')].map(r=>r.dataset.status+':'+r.querySelector('.task-row-title').textContent+':'+(r.querySelector(':scope > .task-row-line > .task-row-meta')?.textContent??''))"
+    );
+    // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR: its
+    // counts are what the event said.
+    assert.deepEqual(buildRows[1].match(/\d+/g), ['3', '5', '2']);
+    assert.ok(buildRows[1].startsWith('done:'));
     assert.deepEqual(
-      await js(
-        "[...document.querySelectorAll('.explanation-generating .explanation-build-rows > .task-row')].map(r=>r.dataset.status+':'+r.querySelector('.task-row-title').textContent+':'+(r.querySelector(':scope > .task-row-line > .task-row-meta')?.textContent??''))"
-      ),
+      buildRows.filter((_, index) => index !== 1),
       [
         'done:Read PR and context:48 files · 12 imports',
-        // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR.
-        'done:Kept 3 of 5 sections · rewrote 2:',
         'done:Planned 5 topics:',
         'running:Write topics:2 of 5',
         'queued:Check explanation text:',

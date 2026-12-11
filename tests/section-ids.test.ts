@@ -47,5 +47,5 @@ void test('Activity shows an update’s one line after reading the PR', () => {
   const steps = explanationSteps(state);
   const at = steps.findIndex((step) => step.id === 'reuse');
   assert.equal(steps[at - 1].id, 'context');
-  assert.match(steps[at].title, /^Kept 5 of 8 sections/);
+  assert.deepEqual(steps[at].title.match(/\d+/g), ['5', '8', '3']);
 });

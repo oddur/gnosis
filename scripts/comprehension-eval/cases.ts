@@ -119,6 +119,8 @@ export interface ComprehensionCase {
   previousDiffPath?: string;
   /** Update cases: what the second push does, such as `line-shift` or `rename`. */
   push?: string;
+  /** Update cases: `large` for a PR of 6–8 sections, whose savings the report also shows on their own. */
+  scale?: 'large';
 }
 
 export interface CaseResearch {
@@ -243,6 +245,7 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
     previousDiffPath = path.resolve(path.dirname(file), item.previousDiffPath);
     if (!fs.existsSync(previousDiffPath)) throw new Error(`${where}: no diff at ${previousDiffPath}`);
     if (typeof item.push !== 'string' || !ID.test(item.push)) throw new Error(`${where}: an update case names its "push"`);
+    if (item.scale !== undefined && item.scale !== 'large') throw new Error(`${where}: "scale" is "large" or absent`);
   }
   return { ...(item as ComprehensionCase), diffPath, ...(previousDiffPath ? { previousDiffPath } : {}) };
 }

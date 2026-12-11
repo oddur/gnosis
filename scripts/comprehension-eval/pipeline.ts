@@ -25,10 +25,12 @@ import {
   plannedPlacement,
   staleNames,
   tooFewKept,
+  withoutDanglingRefs,
   type KeptSection,
 } from '../../lib/explanation-reuse';
 import { findingRefs } from '../../lib/explanation-grounding';
 import { keptText } from '../../lib/research-findings';
+import type { SectionTerms } from '../../lib/explanation-terms';
 import type { EvalExplanation } from './render';
 
 /**
@@ -73,8 +75,11 @@ export interface PipelineInput {
   research?: { deps: ResearchDeps; pr: ResearchPr };
   /** Write the Brief after the overview. */
   brief?: boolean;
-  /** An update after a push: the explanation of the previous revision, whose unchanged sections are kept. */
-  previous?: { slides: Slide[]; overview: string; description: string };
+  /**
+   * An update after a push: the explanation of the previous revision, whose unchanged sections are kept, with the terms
+   * each of its sections defined (by index), which kept sections keep as main's `carriedTerms` does.
+   */
+  previous?: { slides: Slide[]; overview: string; description: string; terms?: (SectionTerms | undefined)[] };
 }
 
 export interface PipelineResult {
@@ -129,8 +134,8 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     );
     const sources = { diff: hunks.map((hunk) => ({ filePath: hunk.filePath, content: hunk.expandedContent })), author: [input.description] };
     const descriptionChanged = input.previous.description !== input.description;
-    kept = matched.kept.filter(
-      ({ slide }) => !(descriptionChanged && findingRefs(keptText(slide)).length) && !staleNames(slide, sources).length
+    kept = withoutDanglingRefs(
+      matched.kept.filter(({ slide }) => !(descriptionChanged && findingRefs(keptText(slide)).length) && !staleNames(slide, sources).length)
     );
     if (tooFewKept(kept.length, total)) {
       reuse = { kept: 0, total, written: 0, reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
@@ -300,6 +305,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   const writtenTerms = new Map(slides.map((slide, index) => [slide.id, written[index].terms]));
   const writtenFindings = new Map(slides.map((slide, index) => [slide.id, outcome?.findings.get(topicId(index)) ?? []]));
   const writtenId = new Map<string, string>();
+  const keptTermsById = new Map<string, SectionTerms>();
   if (input.previous) {
     if (reuse) reuse.written = slides.length;
     // Kept sections keep their order; each written one goes after the kept section the planner named.
@@ -309,6 +315,13 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       topics.map((topic) => plannedPlacement(topic.after, keptCount))
     );
     for (const slide of slides) writtenId.set(placed.ids.get(slide) ?? slide.id, slide.id);
+    // Kept sections keep the terms they defined, under their new ids.
+    const previous = input.previous;
+    for (const section of kept) {
+      const terms = previous.terms?.[previous.slides.indexOf(section.previous)];
+      const id = placed.ids.get(section.slide);
+      if (terms && id) keptTermsById.set(id, terms);
+    }
     slides = placed.slides;
   } else for (const slide of slides) writtenId.set(slide.id, slide.id);
 
@@ -390,7 +403,9 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           .filter((check): check is ReviewCheck => !!check && typeof check === 'object')
           .map((check) => anchoredCheck(check, slide.diffHunks)),
         diffHunks: slide.diffHunks,
-        ...(writtenTerms.get(writtenId.get(slide.id) ?? '') ? { terms: writtenTerms.get(writtenId.get(slide.id) ?? '') } : {}),
+        ...((writtenTerms.get(writtenId.get(slide.id) ?? '') ?? keptTermsById.get(slide.id))
+          ? { terms: writtenTerms.get(writtenId.get(slide.id) ?? '') ?? keptTermsById.get(slide.id) }
+          : {}),
         ...(writtenFindings.get(writtenId.get(slide.id) ?? '')?.length
           ? {
               findings: (writtenFindings.get(writtenId.get(slide.id) ?? '') ?? []).map((finding) => ({

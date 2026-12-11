@@ -391,9 +391,17 @@ export function PrExplanation({
       // The section the reader was at, found again by its stable id (lib/section-ids.ts): a kept section moves with
       // its new number. One rewritten or removed lands on the nearest section that stayed, and says so.
       const previous = review?.slides.find((s) => s.slideNumber === previousPosition);
-      const landing = previous
-        ? landOnSection(next.slides, { id: sectionStableId(previous), number: previousPosition }, review?.slides)
-        : undefined;
+      // A section the update wrote again under the same title is the same place: no notice for it.
+      const sameTitle = previous && next.slides.findIndex((s) => s.title === previous.title) + 1;
+      const byId = previous && landOnSection(next.slides, { id: sectionStableId(previous) });
+      const landing =
+        previous && byId
+          ? byId
+          : sameTitle
+            ? { section: sameTitle }
+            : previous
+              ? landOnSection(next.slides, { id: sectionStableId(previous), number: previousPosition }, review?.slides)
+              : undefined;
       setInitialSlideId(landing ? next.slides[landing.section - 1].id : 'overview');
       setMovedNotice(!!landing?.moved);
       setSelectedId(completed.id);

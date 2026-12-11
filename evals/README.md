@@ -9,7 +9,7 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 | Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 | Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
-| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9), `context/` (7), `update/` (6) | below |
+| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9), `context/` (7), `update/` (8) | below |
 
 All six make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
@@ -195,13 +195,13 @@ A soft rubric judge reads the Brief alone and scores 1–5 for "readable without
 
 ### Section reuse after a push (`--update`)
 
-`npm run eval:comprehension -- --update` checks section reuse after a push (lib/explanation-reuse.ts) before it ships. The update set (`tests/fixtures/comprehension-eval/update/<id>.json`) has six synthetic PRs with two pushes each, from the same base: `previousDiffPath` is the first push and `diffPath` the second. `push` names what the second push does: a line shift only, a callee changed in another file, a rename a kept section names, a new file, a change in a hunk's context lines, and a test-only change. The questions ask about the second push.
+`npm run eval:comprehension -- --update` checks section reuse after a push (lib/explanation-reuse.ts) before it ships. The update set (`tests/fixtures/comprehension-eval/update/<id>.json`) has eight synthetic PRs with two pushes each, from the same base: `previousDiffPath` is the first push and `diffPath` the second. `push` names what the second push does. Six small cases (one or two sections each) cover a line shift only, a callee changed in another file, a rename a kept section names, a new file, a change in a hunk's context lines, and a test-only change. Two large cases (`"scale": "large"`, about ten files and 6–8 sections) have a typical "address review comments" second push: it changes one or two areas, shifts one unchanged hunk's lines, and leaves the rest byte-identical; in `order-pricing-review`, an unchanged API section depends on the pricing code the push changes. The questions ask about the second push. `--only a,b` (or `--cases a,b`) runs only those cases.
 
 Two arms explain the second push. The full rewrite runs the pipeline on the second diff. The reuse update runs it on the first diff, then on the second as an update (`previous` in `scripts/comprehension-eval/pipeline.ts`): sections whose hunks are unchanged and that still ground are kept, the planner sees them as fixed, and the overview is written again. The reader and judge grade both arms.
 
-**The bar:** the update misleads on no question that the full rewrite answers correctly, and it makes at least 40% fewer explanation calls (the reader's and judge's calls are left out; the first push's explanation is reported apart, since the app pays for it once whatever happens next). The report prints both arms' metrics, calls and input tokens, what each update kept, and pass or FAIL for each part of the bar.
+**The bar:** the update misleads on no question that the full rewrite answers correctly, and it makes at least 40% fewer explanation calls (the reader's and judge's calls are left out; the first push's explanation is reported apart, since the app pays for it once whatever happens next). The report prints both arms' metrics, calls and input tokens, what each update kept, pass or FAIL for each part of the bar, and the savings and misleads for the large cases on their own beside the small ones and the total.
 
-**Cost:** about 123 calls for the six cases (typical range 105–150), about 950k input and 170k output tokens. `--dry-run` prints the estimate and makes no call.
+**Cost:** about 187 calls for the eight cases (typical range 163–246), about 1.5M input and 280k output tokens; the two large cases alone (`--only order-pricing-review,subscription-renewals-review`) about 64 calls (typical range 58–96); the six small cases about 123. `--dry-run` prints the estimate, and the large cases' share, and makes no call.
 
 ### First baseline, 2026-12-08
 

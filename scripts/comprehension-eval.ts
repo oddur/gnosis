@@ -624,7 +624,7 @@ async function runUpdateCase(
   signal: AbortSignal
 ): Promise<UpdateRun> {
   const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
-  const result: UpdateRun = { caseId: item.id, run, ...(item.push ? { push: item.push } : {}), calls: { full: [], first: [], reuse: [] } };
+  const result: UpdateRun = { caseId: item.id, run, ...(item.push ? { push: item.push } : {}), ...(item.scale ? { scale: item.scale } : {}), calls: { full: [], first: [], reuse: [] } };
   const dump: Record<string, unknown> = { id: item.id, push: item.push, run, mode: 'update', provider: options.provider, model: options.model, effort: options.effort, title: item.title };
   const generate: Generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
   const base = { title: item.title, description: item.description, provider: options.provider, model: options.model, effort: options.effort, signal, stage: inStage };
@@ -643,7 +643,12 @@ async function runUpdateCase(
       const update = await explainCase({
         ...base,
         diff: caseDiff(item),
-        previous: { slides: first.slides, overview: first.explanation.overview, description: item.description },
+        previous: {
+          slides: first.slides,
+          overview: first.explanation.overview,
+          description: item.description,
+          terms: first.explanation.sections.map((section) => section.terms),
+        },
       });
       if (update.reuse) result.kept = update.reuse;
       const rendered = renderExplanation(update.explanation);
@@ -669,8 +674,16 @@ async function runUpdateComparison(options: ComprehensionOptions, cases: readonl
     cases.map((item) => ({ firstFiles: filesIn(casePreviousDiff(item)), secondFiles: changedFiles(item) })),
     options.runs
   );
+  const large = cases.filter((item) => item.scale === 'large');
+  const largeCost = updateRunCost(
+    large.map((item) => ({ firstFiles: filesIn(casePreviousDiff(item)), secondFiles: changedFiles(item) })),
+    options.runs
+  );
   const message =
     formatUpdateCost(cost, cases.length, options.runs, options.provider, options.model) +
+    (large.length && large.length < cases.length
+      ? `\nOf these, the ${large.length} large case${large.length === 1 ? '' : 's'} alone: about ${largeCost.typical} calls (typical range ${largeCost.low}–${largeCost.high}).`
+      : '') +
     `\nCases: ${cases.map((item) => `${item.id} (${item.push ?? 'push'})`).join(', ')}.` +
     `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}.`;
   if (options.dryRun) {

@@ -37,7 +37,7 @@ export interface ComprehensionOptions {
 }
 
 export const DEFAULT_PARALLEL = 2;
-const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--variant', '--provider', '--model', '--effort']);
+const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--only', '--variant', '--provider', '--model', '--effort']);
 const FLAGS = new Set(['--yes', '--help', '-h', '--research', '--brief', '--update', '--dry-run']);
 
 export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N]
@@ -52,7 +52,7 @@ export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief
   --set        the case set: default (the nine cases), context (answers outside the diff) or update (two pushes)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
-  --cases a,b  only these case ids, from the set
+  --cases a,b  only these case ids, from the set (--only a,b is the same)
   --variant    a directive variant from evals/comprehension-variants/, or a .json path (default baseline)
   --research   research before writing, against a repository made for each case`;
 
@@ -86,8 +86,8 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
   const effort = values.get('--effort');
   if (effort !== undefined && !(EFFORT_LEVELS as readonly string[]).includes(effort))
     throw new Error(`--effort must be one of ${EFFORT_LEVELS.join(', ')}`);
-  const cases = values
-    .get('--cases')
+  if (values.has('--cases') && values.has('--only')) throw new Error('Use --cases or --only, not both');
+  const cases = (values.get('--cases') ?? values.get('--only'))
     ?.split(',')
     .map((id) => id.trim())
     .filter(Boolean);

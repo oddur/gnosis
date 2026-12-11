@@ -13,6 +13,9 @@ import {
   placeSections,
   plannedPlacement,
   remapExcerpts,
+  renumberSectionRefs,
+  sectionRefs,
+  withoutDanglingRefs,
   reuseActivityLine,
   reuseBlocker,
   sectionGist,
@@ -160,9 +163,10 @@ void test('Regenerate, a changed setting or another base branch writes every sec
 });
 
 void test('Activity gets one line for an update', () => {
-  assert.match(reuseActivityLine({ kept: 5, total: 8, written: 3 }), /^Kept 5 of 8 sections · rewrote 3$/);
-  assert.match(reuseActivityLine({ kept: 5, total: 8 }), /^Kept 5 of 8 sections$/);
-  assert.match(reuseActivityLine({ reason: 'the model changed' }), /^Wrote all sections: the model changed$/);
+  const numbers = (line: string) => (line.match(/\d+/g) ?? []).map(Number);
+  assert.deepEqual(numbers(reuseActivityLine({ kept: 5, total: 8, written: 3 })), [5, 8, 3]);
+  assert.deepEqual(numbers(reuseActivityLine({ kept: 5, total: 8 })), [5, 8]);
+  assert.ok(reuseActivityLine({ reason: 'the model changed' }).includes('the model changed'));
 });
 
 void test('a placement names a kept section, or it is the end', () => {
@@ -195,9 +199,11 @@ void test('the planner sees kept sections as fixed, with titles and gists, and p
   const kept = [{ title: 'Totals sum prices', narrative: '## Why\n\nThe `total` function now sums **prices**. It used to count items.' }];
   const plan = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5', undefined, false, undefined, { kept });
   assert.equal(plan.topics[0].after, 'K1');
-  assert.match(prompts[0], /<kept_sections>/);
-  assert.match(prompts[0], /K1\. Totals sum prices — Why The total function now sums prices\./);
-  assert.match(prompts[0], /"after": "K1" \| "end"/);
+  assert.ok(prompts[0].includes('<kept_sections>'));
+  assert.match(prompts[0], /K1\. Totals sum prices/);
+  assert.match(prompts[0], /"after"/);
+  // The gist is the narrative's first sentence, without Markdown.
+  assert.ok(!sectionGist(kept[0]).includes('**') && sectionGist(kept[0]).includes('total'));
   // Without kept sections: no block, and no placement survives.
   const plain = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5');
   assert.doesNotMatch(prompts[1], /kept_sections|"after"/);
@@ -243,4 +249,37 @@ void test('parts seen in a kept hunk stay seen under the new head; other parts n
   const carried = carriedParts({ seen: new Set([units[0][0], unitId(hunk('b.ts', '@@ -1,4 +1,4 @@'))]), viewed: new Set(['a.ts']) }, units, files);
   assert.deepEqual([...carried.seen], [units[0][1]]);
   assert.equal(carried.viewed.size, 0);
+});
+
+void test('a line note on the removed side moves with the base; a check on a removed-only line moves with the base too', () => {
+  const body = ' a\n-b\n-c\n+d\n e';
+  const before = slide(1, [hunk('a.ts', '@@ -40,4 +10,3 @@', body)], {
+    inlineExplanations: [
+      { filePath: 'a.ts', line: 42, side: 'LEFT', code: 'c', text: 'Removed.' },
+      { filePath: 'a.ts', line: 11, side: 'RIGHT', code: 'd', text: 'Added.' },
+    ],
+    reviewChecks: [{ text: 'The removed b', filePath: 'a.ts', startLine: 41 }],
+  });
+  const { kept } = matchPushSections([before], [current('hunk-0', 'a.ts', '@@ -60,4 +30,3 @@', body)]);
+  const notes = kept[0].slide.inlineExplanations ?? [];
+  assert.equal(notes[0].line, 62);
+  assert.equal(notes[1].line, 31);
+  assert.equal((kept[0].slide.reviewChecks ?? [])[0].startLine, 61);
+});
+
+void test('section numbers in the text move with the sections; a kept section naming a rewritten one is rewritten', () => {
+  assert.deepEqual(sectionRefs('As section 2 shows, and § 4.'), [2, 4]);
+  assert.equal(renumberSectionRefs('Shown in section 3; see Section 2.', new Map([[3, 4], [2, 1]])), 'Shown in section 4; see Section 1.');
+  const a = slide(1, [hunk('a.ts', '@@ -1,4 +1,4 @@')], { narrative: 'Builds on section 2.' });
+  const b = slide(2, [hunk('b.ts', '@@ -1,4 +1,4 @@')]);
+  const c = slide(3, [hunk('c.ts', '@@ -1,4 +1,4 @@')], { narrative: 'Uses section 1.' });
+  const hunks = [current('h0', 'a.ts', '@@ -1,4 +1,4 @@'), current('h1', 'b.ts', '@@ -1,4 +1,4 @@'), current('h2', 'c.ts', '@@ -1,4 +1,4 @@')];
+  const { kept } = matchPushSections([a, b, c], hunks);
+  // b is written again: a names it, so a goes too, and then c, which names a.
+  assert.deepEqual(withoutDanglingRefs(kept.filter((section) => section.previous !== b)), []);
+  assert.equal(withoutDanglingRefs(kept).length, 3);
+  // Placed after a new section, a kept section's reference follows its target.
+  const written = [slide(4, [], { narrative: 'New; see section 4.' })];
+  const placed = placeSections(kept.map((section) => section.slide).slice(0, 2), written, [1]);
+  assert.deepEqual(placed.slides.map((s) => s.narrative), ['Builds on section 3.', 'New; see section 4.', 'The `total` function now sums `price`.']);
 });

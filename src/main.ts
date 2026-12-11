@@ -231,7 +231,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
-import { autoUpdateDue, countedSections, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNames, tooFewKept, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
+import { autoUpdateDue, countedSections, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNames, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
 import { findingRefs, type GroundingSources } from '../lib/explanation-grounding';
 import { withStableIds } from '../lib/section-ids';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
@@ -3582,12 +3582,13 @@ function pushUpdateSections(input: {
     author: [input.description],
   };
   const descriptionChanged = (previous.prDescription ?? '') !== input.description;
-  const kept = matched.kept.filter(({ slide }) => {
+  // A kept section that names a section by a number that is written again is written again too.
+  const kept = withoutDanglingRefs(matched.kept.filter(({ slide }) => {
     if (descriptionChanged && findingRefs(keptText(slide)).length) return false;
     const stale = staleNames(slide, sources);
     if (stale.length) console.log(`[main] Update rewrites "${slide.title}": it names ${stale.slice(0, 3).join(', ')}, gone from the code`);
     return !stale.length;
-  });
+  }));
   if (tooFewKept(kept.length, total))
     return { reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
   return { kept, hunkIds: new Set(kept.flatMap((section) => section.hunkIds)), total };

@@ -125,6 +125,48 @@ function remapEvidence<T>(value: T, maps: readonly LineMap[]): T {
   return out as T;
 }
 
+/** "section 3", "Section 3" and "§ 3" in a section's text: a reference to another section by its number. */
+const SECTION_REF = /\b([Ss]ection )(\d{1,3})\b|(§ ?)(\d{1,3})\b/g;
+
+/** The section numbers a text refers to. */
+export function sectionRefs(text: string): number[] {
+  return [...text.matchAll(SECTION_REF)].map((match) => Number(match[2] ?? match[4]));
+}
+
+/** A text with its section numbers moved (`numbers`, old to new); a number not in the map stays. */
+export function renumberSectionRefs(text: string, numbers: ReadonlyMap<number, number>): string {
+  return text.replace(SECTION_REF, (whole, word: string | undefined, n: string | undefined, sign: string | undefined, m: string | undefined) => {
+    const next = numbers.get(Number(n ?? m));
+    return next === undefined ? whole : `${word ?? sign}${next}`;
+  });
+}
+
+const sectionText = (slide: Pick<Slide, 'narrative' | 'details' | 'reviewFocus' | 'reviewChecks'>) =>
+  [slide.narrative, slide.details ?? '', slide.reviewFocus ?? '', ...(slide.reviewChecks ?? []).map((check) => check.text)].join('\n');
+
+/** Every place a section's prose can name another section, renumbered. Titles are left as they are. */
+function renumberSlide(slide: Slide, numbers: ReadonlyMap<number, number>): Slide {
+  const copy: Slide = { ...slide, narrative: renumberSectionRefs(slide.narrative, numbers) };
+  if (slide.details !== undefined) copy.details = renumberSectionRefs(slide.details, numbers);
+  if (slide.reviewFocus) copy.reviewFocus = renumberSectionRefs(slide.reviewFocus, numbers);
+  if (Array.isArray(slide.reviewChecks)) copy.reviewChecks = slide.reviewChecks.map((check) => ({ ...check, text: renumberSectionRefs(check.text, numbers) }));
+  return copy;
+}
+
+/**
+ * Kept sections whose text names only sections that are kept too (or itself). One that names a section written again
+ * is written again: after the push that number may be another section. Repeated until nothing more drops.
+ */
+export function withoutDanglingRefs(kept: readonly KeptSection[]): KeptSection[] {
+  let out = [...kept];
+  for (;;) {
+    const numbers = new Set(out.map((section) => section.previous.slideNumber));
+    const next = out.filter((section) => sectionRefs(sectionText(section.previous)).every((n) => numbers.has(n)));
+    if (next.length === out.length) return out;
+    out = next;
+  }
+}
+
 /** A kept section: as it is saved now, the section it was, and the current hunks it shows. */
 export interface KeptSection {
   slide: Slide;
@@ -190,8 +232,15 @@ export function matchPushSections(slides: readonly Slide[], hunks: readonly Curr
         const line = lookup(moved, check.filePath, 'head', check.startLine) ?? lookup(moved, check.filePath, 'base', check.startLine);
         return line === undefined ? { text: check.text } : { ...check, startLine: line };
       });
-    for (const key of ['diagrams', 'svgIllustration', 'mechanism', 'd2Diagram', 'inlineExplanations', 'diagramPlan'] as const)
+    // Diagram evidence names new-side lines (lib/diagram-evidence.ts).
+    for (const key of ['diagrams', 'svgIllustration', 'mechanism', 'd2Diagram', 'diagramPlan'] as const)
       if (copy[key] !== undefined) Object.assign(copy, { [key]: remapEvidence(copy[key], moved) });
+    // A line note names its side: a LEFT note is a base line, found and moved on the base side.
+    if (Array.isArray(slide.inlineExplanations))
+      copy.inlineExplanations = slide.inlineExplanations.map((note) => {
+        const line = lookup(moved, note.filePath, note.side === 'LEFT' ? 'base' : 'head', note.line);
+        return line === undefined ? note : { ...note, line };
+      });
     for (const { now } of matched) hunkIds.add(now.id);
     kept.push({ slide: copy, previous: slide, hunkIds: matched.map((pair) => pair.now.id) });
   }
@@ -345,8 +394,9 @@ export function arrangeSections(keptCount: number, placements: readonly (number 
 
 /**
  * Sections in their final order, numbered again from 1 (`slide-N`). Written sections were numbered after the kept ones
- * while they were written (`keptCount + i + 1`), and their `shownIn` names those numbers: it moves to the new ones. Kept
- * sections have no `shownIn`. Returns each section's new id by the section it was, for what was keyed by the ids the
+ * while they were written (`keptCount + i + 1`): their `shownIn` and the section numbers their text names ("shown in
+ * section 4") move to the new numbers. Kept sections have no `shownIn`; the numbers their text names are the earlier
+ * explanation's, and move the same way. Kept sections must still have their earlier `slideNumber`. Returns each section's new id by the section it was, for what was keyed by the ids the
  * sections had while written (terms, diagram places, writer sources).
  */
 export function placeSections(
@@ -356,14 +406,16 @@ export function placeSections(
 ): { slides: Slide[]; ids: Map<Slide, string> } {
   const all = [...kept, ...written];
   const order = arrangeSections(kept.length, placements);
-  // Provisional number (position + 1, kept first) to final number.
+  // Provisional number (position + 1, kept first) to final number: what written sections' text and shownIn name.
   const numberOf = new Map(order.map((position, index) => [position + 1, index + 1]));
+  // A kept section's text names sections by their numbers in the earlier explanation (all kept: withoutDanglingRefs).
+  const keptNumberOf = new Map(order.flatMap((position, index) => (position < kept.length ? [[kept[position].slideNumber, index + 1] as const] : [])));
   const ids = new Map<Slide, string>();
   const slides = order.map((position, index) => {
     const slide = all[position];
     const id = `slide-${index + 1}`;
     ids.set(slide, id);
-    const copy: Slide = { ...slide, id, slideNumber: index + 1 };
+    const copy: Slide = { ...renumberSlide(slide, position < kept.length ? keptNumberOf : numberOf), id, slideNumber: index + 1 };
     const shownIn = position >= kept.length ? slide.shownIn?.map((number) => numberOf.get(number) ?? number).sort((a, b) => a - b) : undefined;
     if (shownIn?.length) copy.shownIn = shownIn;
     else delete copy.shownIn;

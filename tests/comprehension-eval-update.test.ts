@@ -12,8 +12,8 @@ import type { Slide } from '../lib/types';
 const cases = loadComprehensionCases(CASE_SETS.update);
 const files = (diff: string) => new Set(buildIndexedHunks(diff, {}, {}).map((hunk) => hunk.filePath)).size;
 
-void test('the update set: about six two-push cases, with the pushes the design names', () => {
-  assert.ok(cases.length >= 5 && cases.length <= 8, String(cases.length));
+void test('the update set: two-push cases, with the pushes the design names', () => {
+  assert.ok(cases.length >= 6 && cases.length <= 10, String(cases.length));
   const pushes = cases.map((item) => item.push);
   for (const push of ['line-shift', 'cross-file-callee', 'rename']) assert.ok(pushes.includes(push), push);
   for (const item of cases) {
@@ -67,14 +67,34 @@ void test('--update runs on the update set, alone', () => {
   assert.equal(options.update, true);
   assert.equal(options.set, 'update');
   assert.equal(parseComprehensionArgs([]).update, false);
+  assert.deepEqual(parseComprehensionArgs(['--update', '--only', 'a,b']).cases, ['a', 'b']);
+  assert.throws(() => parseComprehensionArgs(['--only', 'a', '--cases', 'b']), /not both/);
   assert.throws(() => parseComprehensionArgs(['--update', '--set', 'context']), /update set/);
   assert.throws(() => parseComprehensionArgs(['--set', 'update']), /--update/);
   assert.throws(() => parseComprehensionArgs(['--update', '--research']), /alone/);
 });
 
-void test('the estimate for the update set is about 120–180 calls', () => {
-  const total = cases.reduce((sum, item) => sum + updateCaseCost(files(casePreviousDiff(item)), files(caseDiff(item))).typical, 0);
-  assert.ok(total >= 100 && total <= 180, String(total));
+void test('the estimate: about 120–180 calls for the six small cases, more with the two large ones', () => {
+  const cost = (list: typeof cases) => list.reduce((sum, item) => sum + updateCaseCost(files(casePreviousDiff(item)), files(caseDiff(item))).typical, 0);
+  const small = cost(cases.filter((item) => item.scale !== 'large'));
+  assert.ok(small >= 100 && small <= 180, String(small));
+  assert.ok(cost(cases) > small);
+});
+
+void test('the large cases: 6 or more files, a review-comments push that keeps most of them, and one line shift', () => {
+  const large = cases.filter((item) => item.scale === 'large');
+  assert.equal(large.length, 2);
+  for (const item of large) {
+    const slides = firstExplanation(casePreviousDiff(item));
+    assert.ok(slides.length >= 6, `${item.id}: ${slides.length} files`);
+    const second = buildIndexedHunks(caseDiff(item), {}, {});
+    const { kept } = matchPushSections(
+      slides,
+      second.map((hunk) => ({ id: hunk.id, filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+    );
+    assert.ok(kept.length >= slides.length - 3 && kept.length < slides.length, `${item.id}: kept ${kept.length} of ${slides.length}`);
+    assert.ok(kept.some((section) => section.slide.diffHunks.some((hunk, at) => hunk.hunkHeader !== section.previous.diffHunks[at].hunkHeader)), `${item.id}: a line shift`);
+  }
 });
 
 const graded = (verdicts: Record<string, 'correct' | 'wrong' | 'partial'>): GradedRun => ({
