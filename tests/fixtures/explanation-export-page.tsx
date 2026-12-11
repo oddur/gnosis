@@ -27,6 +27,7 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
+ * `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build does.
  * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
@@ -111,7 +112,7 @@ function ShareFixture() {
       actions={{
         build,
         info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
-        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null }),
+        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null, ...(params.has('plaintext') ? { plaintext: true } : {}) }),
         beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
         // Approved when the check says so.
         completeSignIn: () =>

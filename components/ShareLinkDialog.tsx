@@ -426,6 +426,11 @@ export function ShareLinkDialog({
             )}
           </>
         )}
+        {status?.plaintext && !status.error && !prompt && (
+          <p className="explanation-export-hint" data-share-plaintext="">
+            Saved without keychain encryption (unsigned build).
+          </p>
+        )}
         {error && (
           <p className="explanation-export-error" role="alert" data-share-error="">
             {error}

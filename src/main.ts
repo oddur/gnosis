@@ -323,6 +323,7 @@ import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadOb
 import { prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
+import { isUnsignedBuild } from './secure-json-store';
 import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
 import type {
   ChangedFile,
@@ -2632,6 +2633,10 @@ registerShareLinks(ipcMain, () => {
       available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
+      // An unsigned build (a development run, or a packaged 0.x.y-local.N test build) can't use the keychain on
+      // macOS, so it keeps the sign-in and keys in a 0600 plaintext file instead, as the GitHub token does. Signed
+      // release builds fail closed.
+      allowPlaintext: isUnsignedBuild(app.isPackaged, app.getVersion()),
     },
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
