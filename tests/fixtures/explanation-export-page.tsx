@@ -29,7 +29,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
  * `&public` makes the repository public; `&comment-fail` makes posting the link as a PR comment fail until
- * `window.__commentFix()`. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
+ * `window.__commentFix()`. `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build
+ * does. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
@@ -127,7 +128,7 @@ function ShareFixture() {
       actions={{
         build,
         info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: !params.has('public') })) }),
-        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null }),
+        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null, ...(params.has('plaintext') ? { plaintext: true } : {}) }),
         beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
         // Approved when the check says so.
         completeSignIn: () =>

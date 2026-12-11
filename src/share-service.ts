@@ -35,6 +35,8 @@ export interface ShareStatus {
   login: string | null;
   /** Why the saved sign-in can't be read; Reset forgets it. */
   error?: string;
+  /** The sign-in and links are kept without keychain encryption (an unsigned build's own files; src/secure-json-store.ts). */
+  plaintext?: boolean;
 }
 
 export interface ShareSignInPrompt {
@@ -177,6 +179,8 @@ export function createShareService(deps: {
     what: 'shared links',
   });
 
+  const plaintext = () => !!deps.encryption.allowPlaintext;
+
   let flow: { id: string; controller: AbortController; deviceCode: string; expiresAt: number; interval: number; completion?: Promise<ShareStatus> } | undefined;
   let refreshing: Promise<ShareSession> | undefined;
 
@@ -264,7 +268,7 @@ export function createShareService(deps: {
     async status(): Promise<ShareStatus> {
       try {
         const current = await stored();
-        return { signedIn: !!current, login: current?.account.login ?? null };
+        return { signedIn: !!current, login: current?.account.login ?? null, ...(plaintext() ? { plaintext: true } : {}) };
       } catch (error) {
         return { signedIn: false, login: null, error: error instanceof Error ? error.message : String(error) };
       }
@@ -329,7 +333,7 @@ export function createShareService(deps: {
             // A saved sign-in the keychain no longer opens is replaced, not read. Nothing is kept in memory if the
             // save fails: the sign-in failed.
             await sessions.update(() => signed, { readCurrent: false });
-            return { signedIn: true, login: signed.account.login };
+            return { signedIn: true, login: signed.account.login, ...(plaintext() ? { plaintext: true } : {}) };
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
         } catch (error) {
