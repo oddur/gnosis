@@ -819,6 +819,11 @@ void app.whenReady().then(async () => {
       await js(`(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=api]')}).closest('.diff-hunk');return !!hunk.querySelector('[data-tag-filtered=security]')})()`),
       true
     );
+    // A jump into a folded hunk opens it: the file's outline goes to flush(), in the API hunk.
+    await js(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(scopeRow + ' .diff-outline-go')})].find(e=>e.textContent.includes('flush'));if(!b)throw Error('No flush in the outline');b.click()})()`);
+    await waitTags(
+      `(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=api]')}).closest('.diff-hunk');return !hunk.querySelector('[data-tag-filtered]')&&window.deepAll('[data-line]',hunk).length>0})()`
+    );
     await capture('hunk-tags-show-only');
     await js("document.documentElement.classList.add('dark')");
     await capture('hunk-tags-show-only-dark');

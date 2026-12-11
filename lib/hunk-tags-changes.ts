@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import { reviewTagPlaces, ruleHunkTag, type HunkTag, type HunkTagEntry, type HunkTagPlace } from './hunk-tags';
+import { leftOutTagPlaces, reviewTagPlaces, ruleHunkTag, type HunkTag, type HunkTagEntry, type HunkTagPlace } from './hunk-tags';
 import { fileCategory } from './file-categories';
 import { effectiveFileKinds, fileOverrideKey, OVERRIDE_REASON, pathFileKinds, type FileFilterState, type FileKinds } from './file-kinds';
 import type { ReviewGuide } from './types';
@@ -24,6 +24,12 @@ export const tagFileKey = (url: string, path: string) => `${url}\u0000${path}`;
 export function explainedHunkTags(review: ReviewGuide | undefined): ExplainedHunkTags | undefined {
   if (!review) return undefined;
   const byPath = reviewTagPlaces(review.slides);
+  // Hunks the rules left out as quiet: Changes shows them, as Chore.
+  for (const [filePath, places] of leftOutTagPlaces(review.noiseReduction?.leftOut)) {
+    const list = byPath.get(filePath) ?? [];
+    for (const place of places) if (!list.some((p) => p.side === place.side && p.line === place.line)) list.push(place);
+    byPath.set(filePath, list);
+  }
   if (!byPath.size) return undefined;
   const files = new Map<string, { headSha: string; places: HunkTagPlace[] }>();
   const tags = new Map<HunkTag, Set<string>>();

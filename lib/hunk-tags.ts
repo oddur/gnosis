@@ -270,7 +270,9 @@ export function slideTagPlaces(slide: Pick<Slide, 'diffHunks' | 'hunkTags'>): Ma
   const tags = readHunkTags(slide.hunkTags);
   if (!tags) return out;
   for (const entry of slide.diffHunks) {
-    const tag = tags[hunkTagKey(entry)];
+    // A file rule saved then is not read back: views apply file rules live, with the reader's overrides now.
+    const saved = tags[hunkTagKey(entry)];
+    const tag = saved?.source === 'file' ? undefined : saved;
     const place = tag && entryPlace(entry);
     if (!tag || !place) continue;
     const list = out.get(entry.filePath) ?? [];
@@ -339,29 +341,37 @@ export interface ViewHunkTag {
 }
 
 /**
- * A view's tag for one hunk: the file's rule wins; else the explanation's saved tags at its changed lines (merged
- * with the rules when they were written): the riskiest group's, the first in line order on a tie; else the change's
- * rule, when the view knows its quiet changes and no changed line is a comment a tool reads (`toolRead`; unknown
- * reads as read); else none. Changes, the Explanation and exports all call this, so a hunk reads the same in each.
+ * A view's tag for one hunk: the file's rule (applied live) wins; else the explanation's saved tags at its changed
+ * lines: the writer's, and the change's rule as generation applied it (a hunk that is only whitespace, formatting or
+ * comments, knowing the comments a tool reads): the riskiest group's, the first in line order on a tie; else none.
+ * Views never classify quiet changes for tags themselves, so Changes, the Explanation and exports read the same saved
+ * data and a hunk reads the same in each.
  */
-export function viewHunkTag(input: {
-  fileRule?: HunkTagEntry;
-  noise?: readonly (NoiseKind | undefined)[];
-  places?: readonly HunkTagPlace[];
-  hunk: PlacedHunk;
-  toolRead?: (side: 'after' | 'before', line: number) => boolean;
-}): ViewHunkTag | undefined {
+export function viewHunkTag(input: { fileRule?: HunkTagEntry; places?: readonly HunkTagPlace[]; hunk: PlacedHunk }): ViewHunkTag | undefined {
   const found = input.places ? placesInHunk(input.places, input.hunk) : [];
   let lead: HunkTagPlace | undefined;
   for (const place of found) if (!lead || GROUP_RANK[hunkTagInfo(place.entry.tag).group] < GROUP_RANK[hunkTagInfo(lead.entry.tag).group]) lead = place;
   const at = lead ? { at: placeId(lead) } : {};
   if (input.fileRule) return { entry: input.fileRule, ...at, tags: [input.fileRule.tag] };
-  if (lead) return { entry: lead.entry, ...at, tags: [...new Set(found.map((place) => place.entry.tag))] };
-  const rule = ruleHunkTag({ noise: input.noise });
-  if (!rule) return undefined;
-  const toolRead = input.toolRead;
-  if (!toolRead || changedPlaces(input.hunk).some((line) => toolRead(line.side, line.line))) return undefined;
-  return { entry: rule, tags: [rule.tag] };
+  return lead ? { entry: lead.entry, ...at, tags: [...new Set(found.map((place) => place.entry.tag))] } : undefined;
+}
+
+/** The quiet reasons of Reduce noise's rule cuts (lib/explanation-noise.ts `quietReason`); "import only" is not one. */
+const QUIET_REASONS: ReadonlySet<string> = new Set(['whitespace', 'formatting', 'comments only', 'formatting and comments']);
+
+/**
+ * Chore places for the hunks Reduce noise's rules left out as quiet (`noiseReduction.leftOut`): each at its first
+ * changed line, by the explanation's path. Changes shows these hunks; no section does. Planner cuts are not rules.
+ */
+export function leftOutTagPlaces(leftOut: readonly { filePath: string; side: 'after' | 'before'; startLine: number; reason: string; source: string }[] | undefined): Map<string, HunkTagPlace[]> {
+  const out = new Map<string, HunkTagPlace[]>();
+  for (const entry of leftOut ?? []) {
+    if (entry.source !== 'rules' || !QUIET_REASONS.has(entry.reason)) continue;
+    const list = out.get(entry.filePath) ?? [];
+    list.push({ side: entry.side, line: entry.startLine, entry: { tag: 'chore', source: 'change' } });
+    out.set(entry.filePath, list);
+  }
+  return out;
 }
 
 // ── Changes' filter ──────────────────────────────────────────────────────────────────────────────────────────────

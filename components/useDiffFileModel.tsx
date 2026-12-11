@@ -44,7 +44,6 @@ import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSinceViewed } from '../lib/use-since-viewed';
 import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
-import { toolReadComment } from '../lib/tool-read-comments';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { blockKey, fileNoise, noiseFilterOn, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseFilter, type NoiseKind } from '../lib/semantic-noise';
@@ -107,11 +106,6 @@ export interface DiffNoise {
   file?: FileNoise;
   /** Every change is hidden and the reader opened none: the file shows as one bar. */
   fileHidden: boolean;
-  /**
-   * Whether a changed line is in a comment a tool reads (lib/tool-read-comments.ts): such a hunk is never Chore by the
-   * code-class rule. A side whose text is not read yet reads as read.
-   */
-  toolRead: (side: 'after' | 'before', line: number) => boolean;
 }
 /**
  * The file's moved and renamed symbols (#398), for ChangesDiff: each symbol that came here or left, with its other end
@@ -386,9 +380,8 @@ export function useDiffFileModel({
       },
       file,
       fileHidden: !!file?.all && !noise.blocks?.some((block) => noiseShown.has(blockKey(block))),
-      toolRead: (side, line) => toolReadComment(side === 'after' ? path : (previousPath ?? path), side === 'after' ? afterText : beforeWhole, line),
     };
-  }, [noiseOn, noise.kinds, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown, revealKey, path, previousPath, afterText, beforeWhole]);
+  }, [noiseOn, noise.kinds, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown, revealKey]);
   // An added file has no old side, so every symbol in it is added; a deleted file has no new side, so every symbol in
   // it is removed.
   const fileDefinitions = useMemo(

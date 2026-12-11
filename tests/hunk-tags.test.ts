@@ -9,6 +9,7 @@ import {
   fileShownByTagFilter,
   hunkTagKey,
   hunkTagTitle,
+  leftOutTagPlaces,
   lookCloselyFrom,
   placesInHunk,
   slideTagPlaces,
@@ -27,6 +28,7 @@ import {
   type HunkTagEntry,
 } from '../lib/hunk-tags';
 import { generateSlide } from '../lib/agent';
+import { toolReadComment } from '../lib/tool-read-comments';
 import { writerShownHunkIds } from '../lib/context-builder';
 import { explanationFileRule } from '../lib/hunk-tags-changes';
 import { OVERRIDE_REASON, fileOverrideKey } from '../lib/file-kinds';
@@ -185,28 +187,50 @@ void test('a place is the first changed line a view shows, and finds the same hu
   assert.equal(placeInHunk(places, elsewhere), undefined);
 });
 
-void test('a view: the file rule wins, then the explanation, then a quiet change; else no tag', () => {
+void test('a view: the file rule (live) wins, then the saved tags; views never classify quiet changes themselves', () => {
   const hunk = { oldStart: 1, newStart: 1, rows: [{ type: '+' as const }] };
   const places = [{ side: 'after' as const, line: 1, entry: { tag: 'security' as const, source: 'explanation' as const } }];
-  const notRead = () => false;
   assert.deepEqual(viewHunkTag({ fileRule: { tag: 'tests', source: 'file' }, places, hunk }), {
     entry: { tag: 'tests', source: 'file' },
     at: 'a1',
     tags: ['tests'],
   });
-  assert.deepEqual(viewHunkTag({ places, hunk, noise: ['comments'], toolRead: notRead }), { entry: places[0].entry, at: 'a1', tags: ['security'] });
-  assert.deepEqual(viewHunkTag({ hunk, noise: ['comments'], toolRead: notRead }), { entry: { tag: 'chore', source: 'change' }, tags: ['chore'] });
-  assert.equal(viewHunkTag({ hunk, noise: ['code'], toolRead: notRead }), undefined);
+  assert.deepEqual(viewHunkTag({ places, hunk }), { entry: places[0].entry, at: 'a1', tags: ['security'] });
+  // Generation's quiet-change Chore, saved, reads as saved.
+  const chore = [{ side: 'after' as const, line: 1, entry: { tag: 'chore' as const, source: 'change' as const } }];
+  assert.deepEqual(viewHunkTag({ places: chore, hunk }), { entry: chore[0].entry, at: 'a1', tags: ['chore'] });
   assert.equal(viewHunkTag({ hunk }), undefined);
 });
 
-void test('a quiet change in a comment a tool reads is never Chore', () => {
+void test('a saved file rule is not read back: a removed override takes its tag with it', () => {
+  const a = entry('src/a.ts', '@@ -1,1 +1,2 @@', ' a\n+b\n');
+  const b = entry('src/b.ts', '@@ -1,1 +1,2 @@', ' a\n+b\n');
+  // Saved when the reader had marked src/a.ts a test file; src/b.ts was only comments.
+  const places = slideTagPlaces(
+    slide([a, b], { [hunkTagKey(a)]: { tag: 'tests', source: 'file' }, [hunkTagKey(b)]: { tag: 'chore', source: 'change' } })
+  );
+  assert.equal(places.get('src/a.ts'), undefined);
+  assert.deepEqual(places.get('src/b.ts'), [{ side: 'after', line: 2, entry: { tag: 'chore', source: 'change' } }]);
+  // With the override removed, the live rule gives no tag, so the hunk has none.
+  const review = { prUrl: 'https://github.com/o/r/pull/1' } as ReviewGuide;
   const hunk = { oldStart: 1, newStart: 1, rows: [{ type: ' ' as const }, { type: '+' as const }] };
-  // A JSDoc type, a doctest, a fenced example: the tool reads line 2.
-  assert.equal(viewHunkTag({ hunk, noise: ['comments'], toolRead: (side, line) => side === 'after' && line === 2 }), undefined);
-  // Unknown text: read as read, so no Chore.
-  assert.equal(viewHunkTag({ hunk, noise: ['comments'] }), undefined);
-  assert.equal(viewHunkTag({ hunk, noise: ['comments'], toolRead: () => false })?.entry.tag, 'chore');
+  assert.equal(viewHunkTag({ fileRule: explanationFileRule(review, 'src/a.ts', {}), places: places.get('src/a.ts'), hunk }), undefined);
+});
+
+void test('quiet hunks the rules left out are Chore in Changes; imports and planner cuts are not', () => {
+  const places = leftOutTagPlaces([
+    { filePath: 'src/a.ts', side: 'after', startLine: 4, reason: 'comments only', source: 'rules' },
+    { filePath: 'src/a.ts', side: 'before', startLine: 9, reason: 'formatting', source: 'rules' },
+    { filePath: 'src/a.ts', side: 'after', startLine: 20, reason: 'import only', source: 'rules' },
+    { filePath: 'src/b.ts', side: 'after', startLine: 1, reason: 'not part of the main change', source: 'planner' },
+  ]);
+  assert.deepEqual(places.get('src/a.ts'), [
+    { side: 'after', line: 4, entry: { tag: 'chore', source: 'change' } },
+    { side: 'before', line: 9, entry: { tag: 'chore', source: 'change' } },
+  ]);
+  assert.equal(places.get('src/b.ts'), undefined);
+  // A comment a tool reads (a JSDoc type) is never a quiet cut, so never Chore (lib/explanation-noise.ts ruleNoise).
+  assert.equal(toolReadComment('a.js', '/** @type {string} */\nconst a = 1;\n', 1), true);
 });
 
 void test('a Changes hunk holding several sliced units: every tag filters, the riskiest group draws the chip', () => {

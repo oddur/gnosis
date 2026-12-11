@@ -1101,7 +1101,10 @@ void app.whenReady().then(async () => {
       wait(expression).catch(async (error: unknown) => {
         throw Error(`${error instanceof Error ? error.message : String(error)}\nTag state: ${await tagState()}`);
       });
-    await waitTags("document.querySelector('.explanation-outline .look-closely-line')?.textContent==='Look closely: 2 Concurrency'");
+    // One Concurrency button, counting two hunks.
+    await waitTags(
+      "JSON.stringify([...document.querySelectorAll('.explanation-outline .look-closely-line [data-look-tag]')].map(b=>[b.dataset.lookTag,parseInt(b.textContent,10)]))==='[[\"concurrency\",2]]'"
+    );
     const chip = (section: number) => `document.querySelector('[data-explanation-section="${section}"] .diff-gap[data-hunk-header] .hunk-tag[data-hunk-tag=concurrency]')`;
     await waitTags(`!!${chip(1)} && !!${chip(2)}`);
     assert.match(await js<string>(`${chip(1)}.title`), /^Concurrency: .*\n.*explanation/s, 'the hover names the meaning and the source');

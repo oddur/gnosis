@@ -142,7 +142,11 @@ void app.whenReady().then(async () => {
       ['Concurrency', '']
     );
     assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').title"), /^Concurrency: .*Also: Behaviour.*explanation/s);
-    assert.equal(await js("document.querySelector('.snapshot-outline .look-closely-line')?.textContent"), 'Look closely: 1 Concurrency');
+    // One Concurrency button, counting one hunk.
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.snapshot-outline .look-closely-line [data-look-tag]')].map(b=>[b.dataset.lookTag,parseInt(b.textContent,10)])"),
+      [['concurrency', 1]]
+    );
 
     // The tab's layout (components/ExplanationReader.tsx): the document scrolls, the shorter column sticks beside the
     // longer one, the file header pins to the document's top and the hunk bar under it.
