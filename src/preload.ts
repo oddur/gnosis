@@ -372,7 +372,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   shareResetSignIn: (): Promise<void> => ipcRenderer.invoke('share-reset-sign-in'),
   /** Settings › Shared links: the rows (no keys), Copy link (in main), and Delete. */
   shareLinks: (): Promise<import('./share-service').SharedLinksList> => ipcRenderer.invoke('share-links-list'),
-  /** Copies a link's full URL to the clipboard in the main process; its key never comes here. */
+  /** Copies a link's full URL to the clipboard in the main process; the answer carries no key. */
   shareCopyLink: (id: string): Promise<void> => ipcRenderer.invoke('share-link-copy', id),
   shareDeleteLink: (id: string, options?: { deleteComment?: boolean }): Promise<{ commentError?: string }> => ipcRenderer.invoke('share-link-delete', id, options),
   /** Encrypts the snapshot under a new key and uploads it; the link (`…#key=…`) once gnosis.to confirmed it. */

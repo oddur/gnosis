@@ -86,6 +86,8 @@ export interface SharedLinkRow {
   hasKey: boolean;
   /** Whether a PR comment posted this link (Delete can delete it too). */
   hasComment: boolean;
+  /** This account's link that gnosis.to's list doesn't have: kept, with its key, until a delete says it's gone. */
+  notFound?: boolean;
 }
 
 export interface SharedLinksList {
@@ -108,6 +110,8 @@ export interface ShareLinkResult {
 
 const PREVIEW_TITLE_MAX = 200;
 const PREVIEW_SUMMARY_MAX = 300;
+/** A link this young may not be in gnosis.to's list yet, so a missing one isn't flagged. */
+const NOT_LISTED_GRACE_MS = 10 * 60 * 1000;
 /** The longest wait between sign-in polls while gnosis.to can't be reached. */
 const MAX_POLL_BACKOFF_MS = 60_000;
 /** An access token this close to expiry is refreshed before use. */
@@ -162,7 +166,7 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
-  /** Copies text to the system clipboard (main process), so a link's key never goes to the renderer. */
+  /** Copies text to the system clipboard (main process), so no IPC answer carries a link's key. */
   copyText?: (text: string) => void;
   /** Deletes a PR comment through the app's GitHub client. */
   deleteComment?: (comment: ShareLinkComment) => Promise<void>;
@@ -450,15 +454,16 @@ export function createShareService(deps: {
           hasComment: !!mine?.comment,
         };
       });
-      // gnosis.to listed this account's links: one of its links that isn't listed is gone (deleted or expired and
-      // cleaned up), and is forgotten here.
+      // gnosis.to listed this account's links. One of them it doesn't list is marked, never forgotten: only a delete's
+      // own "gone" forgets a link. A link made in the last 10 minutes may not be listed yet.
       const account = current?.account.id;
+      const notListed = new Set<string>();
       if (remote && account !== undefined) {
-        const omitted = [...byId.values()].filter((link) => link.owner === account).map((link) => link.id);
-        if (omitted.length) {
-          for (const id of omitted) byId.delete(id);
-          await links.update((list) => list.filter((link) => !omitted.includes(link.id))).catch(() => {});
-        }
+        for (const link of byId.values()) if (link.owner === account && now() - link.createdAt > NOT_LISTED_GRACE_MS) notListed.add(link.id);
+        // Links listed for this account that this device kept without an owner (made before it was recorded).
+        const listed = new Set(remote.map((link) => link.id));
+        const unowned = local.filter((link) => link.owner === undefined && listed.has(link.id)).map((link) => link.id);
+        if (unowned.length) await links.update((list) => list.map((link) => (unowned.includes(link.id) ? { ...link, owner: account } : link))).catch(() => {});
       }
       for (const link of byId.values())
         rows.push({
@@ -471,6 +476,7 @@ export function createShareService(deps: {
           views: null,
           hasKey: true,
           hasComment: !!link.comment,
+          ...(notListed.has(link.id) ? { notFound: true } : {}),
         });
       rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       // A refused refresh signed the user out while listing.
@@ -478,7 +484,10 @@ export function createShareService(deps: {
       return { signedIn: !!after, login: after?.account.login ?? null, rows, ...(localError ? { localError } : {}), ...(error ? { error } : {}) };
     },
 
-    /** Copies a link's full URL to the clipboard, here in the main process: the renderer never gets the key. */
+    /**
+     * Copies a link's full URL to the clipboard, here in the main process: no IPC answer carries the key. It is on the
+     * system clipboard afterwards, as any copied link is.
+     */
     async copyLink(id: string): Promise<void> {
       if (!deps.copyText) throw new Error('The clipboard is not available.');
       deps.copyText(await this.linkUrl(id));
