@@ -18,8 +18,10 @@ lockfile, and the root `tsconfig.json` excludes this folder.
 | `src/app.ts` | The router. The shell origin serves `/e/*` and the API. The content origin serves `/c/*` and the read-only calls. |
 | `src/auth.ts` | GitHub device-flow sign-in and the Worker's session tokens. |
 | `src/links.ts` | Links, versions, limits, delete, the owner's list, reports. |
-| `src/pages.ts` | The shell page and the content page, with their CSPs. **The reader integration point is here.** |
+| `src/pages.ts` | The shell page and the content page, with their headers. |
+| `src/page-html.ts` | The two pages' HTML and CSPs, as pure functions. The app's browser check serves the same pages. |
 | `src/client/content.ts` | The content page's script. `scripts/build-client.mjs` bundles it with `lib/share-crypto.ts`. |
+| `src/generated/` | Built by `scripts/build-client.mjs` (git-ignored): the content script, and the app's reader template from `vite.reader.config.ts`. |
 | `src/cleanup.ts` | The hourly cleanup: expired links and old rate-limit counters. |
 | `migrations/` | The D1 schema. |
 | `test/` | Handler tests under Node: D1 is `node:sqlite` running the real migration, R2 is a Map, GitHub is a fake fetch. |
@@ -27,11 +29,15 @@ lockfile, and the root `tsconfig.json` excludes this folder.
 ## Develop and test
 
 ```sh
+npm ci              # at the repository root: the reader builds with the app's packages
 cd share/worker
 npm ci
-npm test            # builds the content script, then runs test/*.test.ts (no network, no Cloudflare account)
+npm test            # builds the content script and the reader, then runs test/*.test.ts (no network, no Cloudflare account)
 npm run typecheck
 ```
+
+`GNOSIS_READER_TEMPLATE=<path>` uses a reader template that is already built instead of building one. CI runs these in
+the `Share Worker` job when `share/` or the reader's files change, and on every push to main that changes the app.
 
 `lib/share-crypto.ts` has its own tests in the app: `tests/share-crypto.test.ts`, run by the root `npm test`.
 
@@ -67,8 +73,9 @@ deployment: `wrangler.toml` holds its database id, content origin and client id.
    openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
    npx wrangler secret put GITHUB_CLIENT_SECRET   # optional: lets the Worker revoke each sign-in's GitHub token
    ```
-6. Deploy: `npx wrangler deploy`. The routes take only `gnosis.to/e/*`, `gnosis.to/api/*` and share.gnosis.to. GitHub
-   Pages keeps serving the rest of gnosis.to.
+6. Deploy from a checkout with the app's packages installed (`npm ci` at the root), so the build can inline the reader:
+   `npx wrangler deploy`. The routes take only `gnosis.to/e/*`, `gnosis.to/api/*` and share.gnosis.to. GitHub Pages
+   keeps serving the rest of gnosis.to.
 7. Check:
    - `curl -i https://gnosis.to/e/0000000000000000000000` returns the shell page with "Gnosis explanation · private".
    - `curl -i https://share.gnosis.to/api/links/0000000000000000000000` returns `404 not_found`.
@@ -184,9 +191,14 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
     `allow-same-origin` gives the frame its own origin, share.gnosis.to, never gnosis.to.
   - The fragment goes to the frame by `postMessage`, to that exact origin, after the frame says it is ready.
 - **`GET /c/:id` (content origin):**
-  - The reader. The CSP is `default-src 'none'`, its script by hash, and `connect-src` only for this link's
-    metadata, blobs and report URL. It also has `frame-ancestors <shell origin>` and `form-action 'none'`.
+  - The reader: the exported file's reader (`src/explanation-reader.tsx`), then the content script, which decrypts
+    the snapshot and hands it to the reader. It renders with the same view and checks as an HTML export.
+  - The CSP is `default-src 'none'`, its two scripts and the illustration frames' script by hash, and `connect-src`
+    only for this link's metadata, blobs and report URL. It also has `frame-ancestors <shell origin>`,
+    `frame-src 'none'` and `form-action 'none'`.
   - It accepts messages only from the shell's origin and its parent window.
+  - The key stays in the content script. The reader gets only its own fragment keys (`s`, `sid`, `line`, `path`) and
+    keeps them in the frame's URL; the content script merges its changes into the shell's fragment, key kept.
 - **API:** `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`,
   `nosniff`, `CORP: same-origin`, and HSTS. There are no CORS headers unless the origin is in `ALLOWED_ORIGINS`. The
   content origin serves only the read calls and reports.
@@ -194,8 +206,4 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
 
 ## Not done yet
 
-- **The reader (PR #715):** the content page shows a placeholder after it decrypts. `src/pages.ts`
-  (`READER_TEMPLATE`) lists the steps to serve the reader template instead.
-- **The app's UI:** Share link, Shared links in Settings, Update link, and the "commits behind" prompt follow once #715
-  merges.
-- **CI:** these tests run with `npm test` in this folder. They are not wired into the app's workflow yet.
+- **The app's UI:** Share link, Shared links in Settings, Update link, and the "commits behind" prompt.

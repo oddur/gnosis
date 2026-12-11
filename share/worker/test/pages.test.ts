@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { SVG_ILLUSTRATION_SCRIPT } from '../../../lib/svg-illustration-document';
+import { READER_TEMPLATE } from '../src/generated/reader';
+import { readerParts } from '../src/page-html';
 import { PRIVATE_TITLE, READER_SANDBOX } from '../src/pages';
 import { CONTENT, SHELL, envelope, harness, type Harness } from './fakes';
 
@@ -12,6 +15,7 @@ async function create(h: Harness, token: string, preview?: unknown) {
   return ((await response.json()) as { id: string }).id;
 }
 
+const sha = (text: string) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
 const inlineHashes = (html: string, tag: 'script' | 'style') =>
   [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(
     (match) => `'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`
@@ -43,6 +47,8 @@ void test('the shell frames the content origin under a strict policy', async () 
   assert.ok(html.includes(`postMessage({type:'gnosis-fragment',fragment:location.hash},o)`));
   assert.ok(html.includes(`o=${JSON.stringify(CONTENT)}`));
   assert.ok(!html.includes("'*'"));
+  // A new tab at another place opens this same page (path only), with the frame's fragment, which carries the key.
+  assert.ok(html.includes("d.type==='gnosis-open'&&typeof d.fragment==='string'&&d.fragment.length<2048)open(location.pathname+'#'"));
 });
 
 void test('GET /e/:id shows preview text only when the owner opted in, and only while the link lives', async () => {
@@ -114,7 +120,14 @@ void test('the content page runs only its own script, talks only to this link, a
   const csp = response.headers.get('Content-Security-Policy') ?? '';
   const directives = new Map(csp.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
   assert.equal(directives.get('default-src'), "'none'");
-  assert.equal(directives.get('script-src'), inlineHashes(html, 'script').join(' '));
+  // Its two scripts (the reader, then the client) and the illustration frames' one, by hash, and nothing else.
+  assert.equal(
+    directives.get('script-src'),
+    [...inlineHashes(html, 'script'), sha(SVG_ILLUSTRATION_SCRIPT)].join(' ')
+  );
+  assert.equal(directives.get('frame-src'), "'none'");
+  assert.equal(directives.get('base-uri'), "'none'");
+  assert.ok(!csp.includes('unsafe-eval') && !/script-src[^;]*unsafe-inline/.test(csp));
   assert.equal(
     directives.get('connect-src'),
     `${CONTENT}/api/links/${id} ${CONTENT}/api/links/${id}/versions/ ${CONTENT}/api/report/${id}`
@@ -126,9 +139,15 @@ void test('the content page runs only its own script, talks only to this link, a
   // The content page has no preview text: it gets everything from the decrypted snapshot.
   assert.ok(!html.includes('Preview text'));
   // The bundled client is inert inside its script element and checks the message origin.
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+  const [readerScript, script] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
   assert.ok(script.length > 1000 && !/<\/script/i.test(script));
   assert.ok(script.includes('gnosis-ready') && script.includes('AES-GCM'));
+  // Before it, the exported file's reader, as the app builds it, with its stylesheet: not a placeholder.
+  // oxlint-disable-next-line typescript/no-unsafe-argument -- src/generated is built by the worker's own scripts; unbuilt, its type is unknown here
+  const template = readerParts(READER_TEMPLATE);
+  assert.equal(readerScript, template.script);
+  assert.ok(html.includes(template.style));
+  assert.ok(readerScript.includes('GNOSIS_READER') && !html.includes('GNOSIS_SNAPSHOT=null'));
 });
 
 void test('each origin serves only its own pages', async () => {
