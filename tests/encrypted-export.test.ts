@@ -221,6 +221,21 @@ void test('a link ending carries any passphrase, and taking it out keeps the oth
     assert.deepEqual(takePassFragment(`${ending}&s=3`), { passphrase, hash: '#s=3' });
     assert.deepEqual(takePassFragment(`#s=3&${ending.slice(1)}&line=R1&path=src%2Fa.ts`), { passphrase, hash: '#s=3&line=R1&path=src%2Fa.ts' });
   }
+  // Trailing punctuation is escaped, so an autolinker can't trim it off.
+  for (const passphrase of ['wow such secret!', 'ends with a dot.', "it's (all) *fine* ~ok"]) {
+    const ending = passFragment(passphrase);
+    assert.match(ending, /^#pass=[A-Za-z0-9%_-]+$/, ending);
+    assert.equal(takePassFragment(ending).passphrase, passphrase);
+  }
+  assert.equal(passFragment('hi!.'), '#pass=hi%21%2E');
+  // Added after a URL that already had a fragment: still found, and every other key kept.
+  assert.deepEqual(takePassFragment(`#s=3${passFragment('a & b')}`), { passphrase: 'a & b', hash: '#s=3' });
+  assert.deepEqual(takePassFragment(`#s=3${passFragment('a & b')}&line=R1`), { passphrase: 'a & b', hash: '#s=3&line=R1' });
+  assert.deepEqual(takePassFragment(`#key=abc&s=2#pass=x#line=R4`), { passphrase: 'x', hash: '#key=abc&s=2&line=R4' });
+  // More than one: the first non-empty counts, and all are removed.
+  assert.deepEqual(takePassFragment('#pass=&s=1&pass=first&pass=second'), { passphrase: 'first', hash: '#s=1' });
+  // No pass anywhere: the fragment is not rewritten, a `#` in it included.
+  assert.deepEqual(takePassFragment('#s=3#note'), { hash: '#s=3#note' });
   // The ending holds the passphrase as both sides use it: NFC, trimmed.
   assert.equal(passFragment('  cafe\u0301 spaces  '), `#pass=${encodeURIComponent('caf\u00e9 spaces')}`);
   // No passphrase: the fragment is unchanged. An empty one carries none but is still removed.

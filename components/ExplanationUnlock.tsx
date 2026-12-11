@@ -63,9 +63,15 @@ export function ExplanationUnlock({
   const input = useRef<HTMLInputElement>(null);
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<UnlockError | undefined>(initialError);
+  const [error, setError] = useState<UnlockError>();
   // Each try gets a new number, so a retry after the same wrong passphrase still announces the message.
   const [attempt, setAttempt] = useState(0);
+  // A link's failed passphrase is set after the first render, so the alert is inserted and announced.
+  useEffect(() => {
+    if (!initialError) return;
+    setError(initialError);
+    setAttempt((n) => n + 1);
+  }, [initialError]);
 
   async function unlock(event: { preventDefault: () => void }) {
     event.preventDefault();

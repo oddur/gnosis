@@ -13,8 +13,10 @@ import './explanation-reader.css';
  * takes the same path as a plain file's, so the reader shows exactly what the file would show unencrypted.
  *
  * A link may carry the passphrase (`#pass=…`, Export as HTML's Copy link ending): it is taken out of the URL before
- * anything renders, keeping the other keys (`#pass=…&s=3` leaves `#s=3`), and tried once. It is never logged, put in
- * the page, or stored. If it fails, the passphrase screen says so. A plain file ignores it.
+ * anything renders, keeping the other keys (`#pass=…&s=3` leaves `#s=3`), and tried once; a `#pass=` added to the
+ * open page is taken out and tried the same way while the passphrase screen shows. The reader never logs it, puts it
+ * in the page or title, or stores it, but the browser may still keep the full link in its history and address-bar
+ * suggestions. If it fails, the passphrase screen says so. A plain file ignores it.
  */
 type Read =
   | { ok: true; snapshot: ExplanationSnapshot }
@@ -61,22 +63,42 @@ function start() {
   document.documentElement.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
   const result = read();
   const root = createRoot(container);
-  if (result.ok === true) show(root, result.snapshot);
-  else if (result.ok === 'locked') {
+  if (result.ok === true) {
+    show(root, result.snapshot);
+    // A plain file ignores a passphrase, but still keeps it out of the URL.
+    window.addEventListener('hashchange', () => void takeLinkPassphrase());
+  } else if (result.ok === 'locked') {
+    const file = result.file;
     document.documentElement.dataset.snapshotLocked = '';
+    const locked = () => document.documentElement.dataset.snapshotLocked !== undefined;
+    let trying = false;
+    // A new screen each time, so a link's message is announced again.
+    let screens = 0;
     const ask = (initialError?: UnlockError) =>
-      root.render(<ExplanationUnlock file={result.file} initialError={initialError} onUnlock={(snapshot) => show(root, snapshot)} />);
-    if (linkPassphrase === undefined) ask();
-    else {
+      root.render(<ExplanationUnlock key={screens++} file={file} initialError={initialError} onUnlock={(snapshot) => locked() && show(root, snapshot)} />);
+    const tryLink = (passphrase: string) => {
+      trying = true;
       root.render(<ExplanationUnlocking />);
-      openEncrypted(result.file, linkPassphrase).then(
+      openEncrypted(file, passphrase).then(
         (snapshot) => {
+          trying = false;
+          if (!locked()) return;
           document.documentElement.dataset.snapshotUnlockedBy = 'link';
           show(root, snapshot);
         },
-        (e: unknown) => ask(unlockError(e, true))
+        (e: unknown) => {
+          trying = false;
+          if (locked()) ask(unlockError(e, true));
+        }
       );
-    }
+    };
+    if (linkPassphrase === undefined) ask();
+    else tryLink(linkPassphrase);
+    // A `#pass=` added to the open page: taken out at once, and tried while the passphrase screen shows.
+    window.addEventListener('hashchange', () => {
+      const passphrase = takeLinkPassphrase();
+      if (passphrase !== undefined && locked() && !trying) tryLink(passphrase);
+    });
   } else {
     document.documentElement.dataset.snapshotError = result.error;
     if (result.unsupported) document.documentElement.dataset.snapshotUnsupported = '';

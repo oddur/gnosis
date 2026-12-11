@@ -147,6 +147,10 @@ export function ExplanationExportDialog({
   // An encrypted export's result: where it went, and its link ending (`#pass=…`) until the dialog closes.
   const [exported, setExported] = useState<{ path: string; ending: string }>();
   const [endingCopied, setEndingCopied] = useState(false);
+  // Each opening of the dialog is a session; a save that finishes after the dialog closed keeps nothing of it.
+  const session = useRef(0);
+  const isOpen = useRef(open);
+  isOpen.current = open;
   // Each wordlist request has a number; a result for an older one (closed, Encrypt off, another mode) is dropped.
   const wordsRequest = useRef(0);
   // Every passphrase is dropped when the dialog closes or Encrypt goes off: the next export starts plain.
@@ -159,6 +163,7 @@ export function ExplanationExportDialog({
     setConfirm('');
     setExported(undefined);
     setEndingCopied(false);
+    session.current++;
   };
   const regenerate = () => {
     const request = ++wordsRequest.current;
@@ -231,6 +236,7 @@ export function ExplanationExportDialog({
     if (!snapshot || !info || saving || passphrase === '') return;
     setSaving(true);
     setError('');
+    const at = session.current;
     try {
       // Encrypt off: the plain export, exactly as before.
       const path = await (passphrase === undefined ? latest.current.save(snapshot) : latest.current.save(snapshot, { passphrase }));
@@ -238,7 +244,8 @@ export function ExplanationExportDialog({
         toast.add({ title: 'Explanation exported', description: path });
         // Encrypted: the dialog stays on its result, so its link ending can still be copied.
         if (passphrase === undefined) onOpenChange(false);
-        else setExported({ path, ending: passFragment(passphrase) });
+        // Closed during the save (or another session since): the passphrase is not brought back.
+        else if (isOpen.current && session.current === at) setExported({ path, ending: passFragment(passphrase) });
       }
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(e));
@@ -273,7 +280,7 @@ export function ExplanationExportDialog({
               {endingCopied ? 'Copied' : 'Copy link ending'}
             </Button>
             <p id={`${id}-link-ending`} className="explanation-export-hint">
-              Add it to the end of the file’s URL wherever you host it. Anyone with the full link can read the explanation.
+              Put it after the file’s URL wherever you host it, in place of anything after #. Anyone with the full link can read the explanation.
             </p>
           </div>
           {error && (

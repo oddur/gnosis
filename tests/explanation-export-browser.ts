@@ -742,8 +742,9 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[data-unlock-error]')?.dataset.unlockError==='link'&&!!document.querySelector('[data-unlock-input]')", "a wrong #pass= shows the screen, saying so");
     assert.equal(await js('location.hash'), '#s=2', 'pass leaves the URL, s stays');
     assert.equal(await js("document.querySelector('[data-unlock-input]').value"), '', 'the field starts empty');
-    await tryPassphrase(PASSPHRASE);
-    await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.readerSection==='2'", 'the typed passphrase still opens it, at section 2');
+    // A `#pass=` added to the open page, after its fragment: taken out and tried while the screen shows.
+    await js(`location.hash=${JSON.stringify(`#s=2#pass=${encodeURIComponent(PASSPHRASE)}`)}`);
+    await wait(`${byLink}&&document.documentElement.dataset.readerSection==='2'&&!location.href.includes('pass=')`, 'a #pass= added to the page unlocks it, at section 2');
     // A plain file ignores `pass`, and drops it from the URL all the same.
     await openFresh(`${fileUrl}#pass=x&s=2`);
     await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.readerSection==='2'&&!location.hash.includes('pass')", 'a plain file ignores pass');

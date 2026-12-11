@@ -2,7 +2,6 @@ import {
   ShareCryptoError,
   decryptPayload,
   encryptPayload,
-  formatShareFragment,
   fromBase64Url,
   isShareEnvelope,
   parseShareFragment,
@@ -147,25 +146,34 @@ export async function decryptWithPassphrase(value: unknown, passphrase: string):
 export const PASS_FRAGMENT_KEY = 'pass';
 
 /**
- * The link ending for a passphrase, `#pass=…`, to add to the end of a hosted file's URL (Export as HTML's Copy link
- * ending). The fragment never reaches a server, but anyone with the full link can read the file.
+ * The link ending for a passphrase, `#pass=…`, to put after a hosted file's URL (Export as HTML's Copy link ending).
+ * Beyond encodeURIComponent, `!'()*.~` are escaped too, so the ending always ends in a letter, a digit or a `%XX`
+ * escape, and an autolinker that trims trailing punctuation can't cut the passphrase short.
  */
 export function passFragment(passphrase: string): string {
-  return `#${formatShareFragment(new Map([[PASS_FRAGMENT_KEY, normalizePassphrase(passphrase)]]))}`;
+  const encoded = encodeURIComponent(normalizePassphrase(passphrase)).replace(/[!'()*.~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `#${PASS_FRAGMENT_KEY}=${encoded}`;
 }
 
 /**
  * The passphrase a fragment carries, if any, and the fragment without it: every other pair kept as it was written, so
- * `#pass=…&s=3` leaves `#s=3`, and an empty result is `''`. An empty `pass` carries no passphrase but is still removed.
+ * `#pass=…&s=3` leaves `#s=3`, and an empty result is `''`. A `#` inside the fragment also separates pairs, so a link
+ * ending added after a URL that already had one (`#s=3#pass=…`) still works. With more than one `pass`, the first
+ * non-empty one counts; every `pass` is removed. With none, the fragment comes back unchanged.
  */
 export function takePassFragment(hash: string): { passphrase?: string; hash: string } {
   let passphrase: string | undefined;
+  let found = false;
   const kept: string[] = [];
-  for (const part of hash.replace(/^#/, '').split('&')) {
+  for (const part of hash.replace(/^#/, '').split(/[&#]/)) {
     if (!part) continue;
     const pass = parseShareFragment(part).get(PASS_FRAGMENT_KEY);
     if (pass === undefined) kept.push(part);
-    else passphrase = normalizePassphrase(pass) ? pass : undefined;
+    else {
+      found = true;
+      if (passphrase === undefined && normalizePassphrase(pass)) passphrase = pass;
+    }
   }
+  if (!found) return { hash };
   return { ...(passphrase === undefined ? {} : { passphrase }), hash: kept.length ? `#${kept.join('&')}` : '' };
 }
