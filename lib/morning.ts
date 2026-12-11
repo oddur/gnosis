@@ -1355,24 +1355,5 @@ export function nudgeConfirmation(group: Pick<PersonGroup, 'nudge'>): { title: s
     action: `Remind ${reviewer}`,
   };
 }
-/** Close PR: the request, with the optional comment trimmed (empty means none). */
-export function closeRequest(
-  state: { account: string; url: string; headSha: string; baseSha: string; baseBranch: string },
-  comment: string
-): { account: string; kind: 'close'; url: string; revisions: { url: string; headSha: string; baseSha: string; baseBranch: string }[]; comment?: string } {
-  const body = comment.trim();
-  return {
-    account: state.account,
-    kind: 'close',
-    url: state.url,
-    revisions: [{ url: state.url, headSha: state.headSha, baseSha: state.baseSha, baseBranch: state.baseBranch }],
-    ...(body ? { comment: body } : {}),
-  };
-}
-export function closeConfirmation(member: Pick<ReviewMember, 'number' | 'title' | 'repo'>): { title: string; body: string; action: string } {
-  return {
-    title: `Close #${member.number}?`,
-    body: `${member.repo} #${member.number} “${member.title}” closes without merging. You can reopen it on GitHub later.`,
-    action: 'Close PR',
-  };
-}
+// Close PR's request and words live with the other PR actions; the Overview and the PR header share them.
+export { closeRequest, closeConfirmation } from './pr-actions';

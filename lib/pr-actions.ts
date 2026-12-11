@@ -213,6 +213,21 @@ export function reopenBlockedReason(state: PrActionState): string | undefined {
   if (!state.canChangeDraft && !state.canTriage) return 'Only the PR author or someone with triage or write permission can reopen this PR.';
 }
 
+/**
+ * Close PR… or Reopen PR, for the PR header's ⋯ menu and the command palette: only on one GitHub PR whose state this
+ * sign-in can change now, as `closeBlockedReason` and `reopenBlockedReason` decide. Never on local work, on a whole
+ * stack, or before GitHub's state is read.
+ */
+export function lifecycleAction(
+  target: { url: string; stack: boolean },
+  state: PrActionState | undefined
+): 'close' | 'reopen' | undefined {
+  if (target.stack || !target.url.startsWith('https://github.com/') || !state) return undefined;
+  if (!closeBlockedReason(state)) return 'close';
+  if (!reopenBlockedReason(state)) return 'reopen';
+  return undefined;
+}
+
 /** Delete branch: the PR is merged or closed, and its head branch is still there for you to delete. */
 export function deleteBranchBlockedReason(state: PrActionState): string | undefined {
   if (state.archived) return 'This repository is archived.';
@@ -265,4 +280,39 @@ export function headPushAccess(input: HeadPushInput): { canPush: boolean; reason
   if (input.canWrite)
     return no('This PR is from a fork, and its author doesn’t allow edits from maintainers, so you can’t commit to its branch.');
   return no('This PR is from a fork you can’t push to.');
+}
+
+/**
+ * How a close that failed after posting its comment begins its message (`PrCloseCommentPosted`). Errors reach the
+ * renderer through IPC as their message alone, so this fixed opening carries the service's `commentPosted` field.
+ */
+export const COMMENT_POSTED = 'Your comment was posted, but GitHub did not close the PR:';
+/** Whether a failed close already posted its comment: then Retry must not send it again. */
+export function closeCommentPosted(error: unknown): boolean {
+  if ((error as { commentPosted?: unknown } | null)?.commentPosted === true) return true;
+  return (error instanceof Error ? error.message : String(error)).includes(COMMENT_POSTED);
+}
+/** Where a PR action's failure is kept: under the PR the reader acted on, whatever URL GitHub's state reports for it. */
+export const prActionFailureKey = (memberUrl: string, action: string) => `pr-action:${memberUrl}:${action}`;
+
+/** Close PR: the request, with the optional comment trimmed (empty means none). */
+export function closeRequest(
+  state: { account: string; url: string; headSha: string; baseSha: string; baseBranch: string },
+  comment: string
+): { account: string; kind: 'close'; url: string; revisions: { url: string; headSha: string; baseSha: string; baseBranch: string }[]; comment?: string } {
+  const body = comment.trim();
+  return {
+    account: state.account,
+    kind: 'close',
+    url: state.url,
+    revisions: [{ url: state.url, headSha: state.headSha, baseSha: state.baseSha, baseBranch: state.baseBranch }],
+    ...(body ? { comment: body } : {}),
+  };
+}
+export function closeConfirmation(member: { number: number; title: string; repo: string }): { title: string; body: string; action: string } {
+  return {
+    title: `Close #${member.number}?`,
+    body: `${member.repo} #${member.number} “${member.title}” closes without merging. You can reopen it later.`,
+    action: 'Close PR',
+  };
 }

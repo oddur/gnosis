@@ -746,7 +746,7 @@ void test('Close PR: the request carries the confirmed revision and an optional 
   assert.equal(closeRequest(state, ' Superseded by #12. ').comment, 'Superseded by #12.');
   const words = closeConfirmation({ number: 9, title: 'Old idea', repo: 'o/r' });
   assert.equal(words.title, 'Close #9?');
-  assert.match(words.body, /reopen it on GitHub/);
+  assert.match(words.body, /reopen it later/);
   const open = { archived: false, state: 'OPEN', canChangeDraft: true } as PrActionState;
   assert.equal(closeBlockedReason(open), undefined);
   assert.match(closeBlockedReason({ ...open, canChangeDraft: false }) ?? '', /author or someone with write permission/);

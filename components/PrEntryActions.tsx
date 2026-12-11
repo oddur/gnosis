@@ -247,6 +247,8 @@ export function PrEntryActions(
     onBeforeOpen?: () => void;
     /** Actions placed first, such as the PR header's actions that do not fit its row (#542). */
     extra?: EntryActionGroups;
+    /** Actions placed last, such as the PR header's Close PR… or Reopen PR. */
+    trailing?: EntryActionGroups;
   }
 ) {
   const tabs=useWorkspaceNavigation();
@@ -268,7 +270,7 @@ export function PrEntryActions(
         props.onBeforeOpen?.();
       }}
       label={props.members.length > 1 ? 'Stack actions' : `Actions for PR #${props.members[0]?.number}`}
-      groups={props.extra?.length ? [...props.extra, ...groups] : groups}
+      groups={[...(props.extra ?? []), ...groups, ...(props.trailing ?? [])]}
     >
       {props.children}
     </EntryActions>

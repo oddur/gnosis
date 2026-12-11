@@ -42,6 +42,11 @@ export type OptimisticChange =
   | { action: 'mark-ready' | 'convert-draft' }
   | { action: 'enable-auto-merge'; method: string }
   | { action: 'disable-auto-merge' }
+  /**
+   * Close without merging, or reopen. Shown by the PR header alone (`PrActions`), never by this layer: copies of a PR
+   * merge its open or closed state by `updatedAt` (lib/pr-lifecycle.ts), so a refused close could not show open again.
+   */
+  | { action: 'close-pr' | 'reopen-pr' }
   | { action: 'request-review'; reviewer: string }
   // Reviewers, assignees, labels and the milestone (lib/pr-people.ts). Teams by name, as the PR copies hold them.
   | { action: 'edit-reviewers'; add: string[]; remove: string[]; addTeams: string[]; removeTeams: string[] }
@@ -107,6 +112,9 @@ export function optimisticKey(url: string, change: OptimisticChange, id: string)
     case 'enable-auto-merge':
     case 'disable-auto-merge':
       return `auto-merge|${url}`;
+    case 'close-pr':
+    case 'reopen-pr':
+      return `pr-state|${url}`;
     case 'request-review':
       return `request-review|${url}|${change.reviewer.toLowerCase()}`;
     // Each edit is its own change: a second edit before the first settles applies over it, and either rolls back alone.
@@ -144,6 +152,10 @@ export function optimisticKinds(change: OptimisticChange): OptimisticKind[] {
     case 'enable-auto-merge':
     case 'disable-auto-merge':
       return ['metadata'];
+    // The PR header shows these itself (see `OptimisticChange`).
+    case 'close-pr':
+    case 'reopen-pr':
+      return [];
     case 'request-review':
     case 'edit-reviewers':
       return ['discussion', 'metadata'];
@@ -840,6 +852,10 @@ export function failureTitle(action: OptimisticAction): string {
       return 'Auto-merge wasn’t turned on.';
     case 'disable-auto-merge':
       return 'Auto-merge wasn’t turned off.';
+    case 'close-pr':
+      return 'PR wasn’t closed.';
+    case 'reopen-pr':
+      return 'PR wasn’t reopened.';
     case 'request-review':
       return 'Review wasn’t requested.';
     case 'edit-reviewers':
@@ -860,11 +876,20 @@ export function prActionChange(kind: string, method?: string): OptimisticChange 
   if (kind === 'disable-auto') return { action: 'disable-auto-merge' };
   return undefined;
 }
-/** The PR action state with a draft or auto-merge change applied. */
+/** Close or reopen as the PR header shows it before GitHub answers. Main's layer leaves them out (`OptimisticChange`). */
+export function prLifecycleChange(kind: string): OptimisticChange | undefined {
+  if (kind === 'close') return { action: 'close-pr' };
+  if (kind === 'reopen') return { action: 'reopen-pr' };
+  return undefined;
+}
+/** The PR action state with a draft, auto-merge, close or reopen change applied. A merged PR stays merged. */
 export function applyToActionState<
-  T extends { isDraft: boolean; autoMerge: string | null; canEnableAuto: boolean; canDisableAuto: boolean },
+  T extends { isDraft: boolean; autoMerge: string | null; canEnableAuto: boolean; canDisableAuto: boolean; state: string },
 >(state: T, change: OptimisticChange): T {
   switch (change.action) {
+    case 'close-pr':
+    case 'reopen-pr':
+      return state.state === 'MERGED' ? state : { ...state, state: change.action === 'close-pr' ? 'CLOSED' : 'OPEN' };
     case 'mark-ready':
     case 'convert-draft':
       return { ...state, isDraft: change.action === 'convert-draft' };
