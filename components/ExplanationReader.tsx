@@ -50,6 +50,9 @@ import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-di
 import { explanationTop } from '../lib/explanation-brief';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
+import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
+import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen } from '../lib/since-read';
+import { sectionStableId } from '../lib/section-ids';
 
 export interface ExplanationReaderHandle {
   navigate: (section: number) => void;
@@ -85,6 +88,8 @@ interface Props {
   /** Write Brief (src/brief-service.ts) on the saved explanation; it reloads once saved. */
   onWriteBrief?: () => Promise<WriteBriefOutcome>;
   onCancelBrief?: () => void;
+  /** "Since you read" (lib/since-read.ts): badges, the strip and Show only changes. Absent without a baseline. */
+  sinceRead?: SinceReadView;
 }
 export function ExplanationReader({
   ref,
@@ -105,6 +110,7 @@ export function ExplanationReader({
   writeBriefSetting,
   onWriteBrief,
   onCancelBrief,
+  sinceRead,
   diffAppearance,
 }: Props) {
   // Section 0 (lib/explanation-brief.ts): the Brief when a valid one is saved, else the Change overview, with Write
@@ -283,6 +289,45 @@ export function ExplanationReader({
       }),
     [review, viewedFiles]
   );
+  // "Since you read" (lib/since-read.ts): each section's badge by its stable id, and the new and rewritten sections not
+  // viewed yet. The strip clears once there are none; Show only changes then lets go too, so every section shows.
+  const sectionIds = useMemo(() => review.slides.map(sectionStableId), [review.slides]);
+  const badges = useMemo(() => sectionIds.map((id) => sectionBadge(sinceRead?.result, id)), [sectionIds, sinceRead?.result]);
+  const changed = useMemo(() => (sinceRead ? changedSections(sinceRead.result, sectionIds) : []), [sinceRead?.result, sectionIds]);
+  // The sections that read as viewed once the markers show and carried marks have arrived (lib/use-viewed-files.ts):
+  // those, like sections without files, count once the reader reaches them, not by their marks (lib/since-read.ts).
+  // Until the marks arrive nothing counts as read. Taken once per version.
+  const viewedAtOpen = useRef<{ reviewId?: string; ids: ReadonlySet<string> }>({ ids: new Set() });
+  if (sinceRead?.viewedSettled && viewedAtOpen.current.reviewId !== review.reviewId)
+    viewedAtOpen.current = { reviewId: review.reviewId, ids: new Set(sectionIds.filter((_, i) => sinceRead.viewed[i] === true)) };
+  const atOpenTaken = !!sinceRead?.viewedSettled && viewedAtOpen.current.reviewId === review.reviewId;
+  const [seenHere, setSeenHere] = useState<ReadonlySet<string>>(() => new Set());
+  const seen = useMemo(() => new Set([...(sinceRead?.seenAtOpen ?? []), ...seenHere]), [sinceRead?.seenAtOpen, seenHere]);
+  const nowSeen = sinceRead && atOpenTaken
+    ? sectionsNowSeen({ changed, ids: sectionIds, viewed: sinceRead.viewed, viewedAtOpen: viewedAtOpen.current.ids, reading: section, seen })
+    : [];
+  const nowSeenKey = nowSeen.join('\u0000');
+  useEffect(() => {
+    if (!nowSeen.length) return;
+    setSeenHere((previous) => new Set([...previous, ...nowSeen]));
+    sinceRead?.markSeen(nowSeen);
+  }, [nowSeenKey]);
+  // Removals with nothing to read: the strip shows them on this open, and is saved as shown.
+  const removalsOnly =
+    sinceRead?.result.kind === 'sections' && !changed.length && sinceRead.result.removed.length > 0 && !sinceRead.seenAtOpen.has(REMOVALS_SHOWN);
+  useEffect(() => {
+    if (removalsOnly) sinceRead?.markSeen([REMOVALS_SHOWN]);
+  }, [removalsOnly]);
+  const unreadChanges = changed.filter((id) => !seen.has(id)).length;
+  // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
+  // the strip, with its toggle, stays while it holds.
+  const [onlyChanges, setOnlyChanges] = useState(false);
+  // One section is never collapsed: it is all there is.
+  const canCollapse = sinceRead?.result.kind === 'sections' && !single;
+  const collapseUnchanged = onlyChanges && canCollapse;
+  const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
+    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} canCollapse={canCollapse} />
+  );
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
   const lookClosely = useMemo(
@@ -393,7 +438,15 @@ export function ExplanationReader({
           <li key={row.id}>
             <button type="button" onClick={() => navigate(i + 1)} data-viewed={row.done || undefined}>
               <span className="explanation-outline-index">{i + 1}</span>
-              <span className="explanation-outline-title">{row.title}</span>
+              <span className="explanation-outline-title">
+                {row.title}
+                {badges[i] && (
+                  <>
+                    {' '}
+                    <SinceReadBadge change={badges[i]} />
+                  </>
+                )}
+              </span>
               <span className="explanation-outline-meta">
                 {row.done ? (
                   <>
@@ -523,6 +576,8 @@ export function ExplanationReader({
             sectionTitles={sectionTitles}
             text={briefText}
             onReadSection={(index) => navigate(index)}
+            sectionBadge={(index) => badges[index - 1] && <SinceReadBadge change={badges[index - 1] as 'new' | 'rewritten'} />}
+            afterHeadline={sinceReadStrip || undefined}
             outline={outlineNav}
             context={overviewContext}
             diagrams={overviewStack}
@@ -546,6 +601,7 @@ export function ExplanationReader({
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
+          {sinceReadStrip}
           <Markdown className="reading-prose">{summary}</Markdown>
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
@@ -574,6 +630,8 @@ export function ExplanationReader({
           index={i + 1}
           title={s.title}
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
+          collapsed={collapseUnchanged && !badges[i]}
+          lead={single ? sinceReadStrip || undefined : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
@@ -798,7 +856,13 @@ function PairedSection({
   after,
   layout,
   reserve,
+  collapsed,
+  lead,
 }: {
+  /** Above the narrative: a single-section explanation's "Since you read" strip, as it has no section 0. */
+  lead?: ReactNode;
+  /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
+  collapsed?: boolean;
   /** The overview's context under the narrative, for a single-section explanation, which has no overview. */
   after?: ReactNode;
   layout: ColumnLayout;
@@ -837,6 +901,22 @@ function PairedSection({
     (element: HTMLDivElement | null) => (element ? layout.column(index, element) : undefined),
     [layout, index]
   );
+  if (collapsed)
+    return (
+      <section
+        ref={host}
+        className="explanation-section explanation-section-collapsed"
+        data-explanation-section={index}
+        data-collapsed=""
+        aria-label={title}
+        tabIndex={-1}
+      >
+        <div className="explanation-section-text">
+          <h2 className="slide-title">{title}</h2>
+          <p className="since-read-collapsed-note">Unchanged since you read</p>
+        </div>
+      </section>
+    );
   return (
     <section
       ref={host}
@@ -850,6 +930,7 @@ function PairedSection({
       style={hasCode ? { containIntrinsicBlockSize: `auto ${Math.max(900, Math.round(reserve) + 56)}px` } : undefined}
     >
       <div ref={column} className="explanation-column explanation-section-text">
+        {lead}
         {narrative}
         {after}
       </div>

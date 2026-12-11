@@ -55,6 +55,8 @@ import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
 import { useViewedFiles } from '../../lib/use-viewed-files';
 import { useViewedParts } from '../../lib/use-viewed-parts';
+import { sectionBadge } from '../../lib/since-read';
+import { sectionStableId } from '../../lib/section-ids';
 import { findBlockElement, focusedViewedNext, readingBlocks, type ReadingBlock } from '../../lib/explanation-viewed-next';
 import {
   sectionChanged,
@@ -122,6 +124,11 @@ interface Props {
   versions?: { list: { id: string; number: number; savedAt: string }[]; current: string; onSelect: (id: string) => void };
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
+  /**
+   * "Since you read" (lib/since-read.ts, components/PrExplanation.tsx): what changed since the version the reader
+   * last opened, and how many commits ago that was. Absent without one.
+   */
+  sinceRead?: Omit<import('../../components/SinceRead').SinceReadView, 'viewed' | 'viewedSettled'>;
   initialSlideId?: string;
   commandDestination?: { destination: Extract<SearchDestination, { kind: 'review' }>; nonce: number };
   exploreInitially?: boolean;
@@ -165,6 +172,7 @@ function ReviewPageContent({
   regenerateBlocked,
   versions,
   onShowDraftProgress,
+  sinceRead,
   initialSlideId,
   commandDestination,
   exploreInitially,
@@ -193,7 +201,7 @@ function ReviewPageContent({
     if (!review.draft) rememberExplanation(review);
   }, [review]);
   const [consumedCommand, setConsumedCommand] = useSessionDraft('review-command', 0);
-  const { viewedFiles, setFileViewed } = useViewedFiles(review);
+  const { viewedFiles, setFileViewed, viewedSettled } = useViewedFiles(review);
   // Viewed by parts (#564): with Focused sections, a section's checkbox marks only its part of a file.
   const viewedParts = useViewedParts(review, viewedFiles, setFileViewed);
   const reader = useRef<ExplanationReaderHandle>(null);
@@ -1431,6 +1439,17 @@ function ReviewPageContent({
             writeBriefSetting={prefs ? prefs.writeBrief !== false : false}
             onWriteBrief={writeBrief}
             onCancelBrief={cancelBrief}
+            sinceRead={
+              sinceRead && {
+                ...sinceRead,
+                viewedSettled,
+                // A section without files has nothing to mark: undefined, it counts once the reader reaches it.
+                viewed: sectionFileLists.map((files, i) => {
+                  const state = viewedParts.sectionState(files, i + 1);
+                  return state === 'empty' ? undefined : state === 'all';
+                }),
+              }
+            }
             viewedFiles={viewedFiles}
             onReadingSection={(index) => {
               readingSection.current = index;
@@ -1450,6 +1469,7 @@ function ReviewPageContent({
                 slide={slide}
                 slideNumber={index}
                 sectionViewed={viewedParts.sectionState(sectionFileLists.at(index - 1) ?? [], index)}
+                sinceReadBadge={sinceRead && sectionBadge(sinceRead.result, sectionStableId(slide))}
                 onSectionViewedChange={changeSectionViewed}
                 onSectionViewedNext={sectionViewedNext}
                 onInspectCode={(path, line, side) => inspectCode(index, path, line, side)}

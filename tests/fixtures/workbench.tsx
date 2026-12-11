@@ -49,7 +49,7 @@ import { applyTheme } from '../../lib/theme';
 import { groupSubjects, snapshot, memberPrefix, type ReviewMember, type QueueItem, type WorkbenchQueue } from '../../lib/workbench';
 import { stampQueue } from '../../lib/workbench-revision';
 import { parsePauseRequest, pauseUntil } from '../../lib/notification-settings';
-import type { Preferences, ReviewGuide, ReviewHistoryEntry } from '../../lib/types';
+import type { Preferences, ReviewGuide, ReviewHistoryEntry, Slide } from '../../lib/types';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '../../lib/models';
 import { review as example, slide, explainer } from './explainer';
 import { hunkTagKey, type HunkTag } from '../../lib/hunk-tags';
@@ -1637,21 +1637,33 @@ for (const item of items) { item.starredUrls=item.subject.members.filter(m=>fixt
 if (new URLSearchParams(location.search).has('threads')) Object.assign(mocks, threadMocks());
 // ?reuse-update (tests/explanation-tab-browser.ts): `window.fixtureReuseUpdate()` finishes an automatic update after a
 // push, as main saves one (lib/explanation-reuse.ts): a new section after the first, the second kept as it was (now the
-// third), and the third rewritten. The explanation it updates was saved before stable ids, so kept ones come from numbers.
+// third), the third rewritten, and the fourth gone. The explanation it updates was saved before stable ids, so kept ones
+// come from numbers. "Since you read" (lib/since-read.ts) compares the update with it: 1 new, 1 rewritten, 2 unchanged,
+// 1 removed; the new and rewritten sections show files of their own, so viewing them is what clears the strip.
 if (new URLSearchParams(location.search).has('reuse-update')) {
   const loadReview = mocks.loadReview;
   const id = 'reuse-update-1';
   const [first, second, third] = review.slides;
+  const onFile = (slide: Slide, path: string): Slide => ({
+    ...slide,
+    diffHunks: slide.diffHunks.map((hunk) => ({ ...hunk, filePath: prefix + path })),
+    affectedFiles: [prefix + path],
+    fileSummaries: [],
+    inlineExplanations: [],
+  });
+  review.slides = [...review.slides, { ...onFile(third, 'src/queue-metrics.ts'), id: 'slide-4', slideNumber: 4, title: 'Log queue depth', narrative: 'The queue logs its depth after each batch.' }];
   const slides = [
     { ...first, stableId: 'n1' },
-    { ...second, id: 'new', title: 'Name the queue limit in one place', narrative: 'The queue limit now lives in one constant.', stableId: 'snew' },
+    { ...onFile(second, 'src/queue-limit.ts'), id: 'new', title: 'Name the queue limit in one place', narrative: 'The queue limit now lives in one constant.', stableId: 'snew' },
     { ...second, stableId: 'n2' },
-    { ...third, narrative: `${third.narrative} It also checks recovery after a timeout.`, stableId: 'srewritten' },
+    { ...onFile(third, 'tests/command-queue.test.ts'), narrative: `${third.narrative} It also checks recovery after a timeout.`, stableId: 'srewritten' },
   ].map((slide, index) => ({ ...slide, id: `slide-${index + 1}`, slideNumber: index + 1 }));
-  const updated: ReviewGuide = { ...review, reviewId: id, slides, reuse: { from: 'workbench-review', kept: 2, written: 2 } };
+  const ideas = (section: number, title: string) => ({ title, text: `${title}, as section ${section} explains.`, section });
+  const brief = fixtureBrief({ whatChanged: [ideas(1, 'A bounded queue'), ideas(2, 'One queue limit'), ideas(4, 'Recovery is tested')] });
+  const updated: ReviewGuide = { ...review, reviewId: id, slides, brief, reuse: { from: 'workbench-review', kept: 2, written: 2 } };
   Object.assign(mocks, { loadReview: (reviewId: string) => (reviewId === id ? Promise.resolve(updated) : loadReview(reviewId)) });
   (window as unknown as { fixtureReuseUpdate: () => void }).fixtureReuseUpdate = () => {
-    const entry: ReviewHistoryEntry = { ...history[0], id, savedAt: new Date(Date.parse(history[0].savedAt) + 60_000).toISOString(), status: 'completed', autoUpdated: true };
+    const entry: ReviewHistoryEntry = { ...history[0], id, savedAt: new Date(Date.parse(history[0].savedAt) + 60_000).toISOString(), status: 'completed', autoUpdated: true, reuse: { from: 'workbench-review', kept: 2, written: 2 } };
     history.unshift(entry);
     items[0].review = entry;
     window.dispatchEvent(new CustomEvent('fixture-workbench-change'));

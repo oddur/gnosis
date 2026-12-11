@@ -5079,6 +5079,8 @@ async function runExplanationGeneration(
       generationDurationMs,
       summary: reviewGuide.summary,
       snapshot: reviewSnapshot,
+      // What the update kept and wrote, for "since you read" and the queue (lib/since-read.ts).
+      ...(reviewGuide.reuse ? { reuse: { from: reviewGuide.reuse.from, kept: reviewGuide.reuse.kept, written: reviewGuide.reuse.written } } : {}),
     });
 
     await checkpoint?.clear().catch((error: unknown) => console.warn('[main] Could not remove generation checkpoint:', error));

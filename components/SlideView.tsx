@@ -1,4 +1,5 @@
 import { DiagramStack } from './ExplanationDiagrams';
+import { SinceReadBadge } from './SinceRead';
 import { DependencyGraphCard } from './DependencyGraphCard';
 import { isLocalUrl } from '../lib/local-url';
 import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
@@ -142,6 +143,8 @@ export interface SlideViewProps {
    * whether its parts of its files are seen. Unset or empty: no checkbox.
    */
   sectionViewed?: SectionViewedState;
+  /** "Since you read" (lib/since-read.ts): the section is New or Rewritten since the version the reader last read. */
+  sinceReadBadge?: 'new' | 'rewritten';
   /** Marks every file (or this section's part of it) viewed, or takes the marks back, as the files' own boxes do. */
   onSectionViewedChange?: (section: number, next: boolean) => void;
   /** Viewed & next section: marks the section viewed and goes to the next one (V). */
@@ -536,6 +539,7 @@ function SlideViewContent({
   onFileViewedChange,
   viewedParts,
   sectionViewed,
+  sinceReadBadge,
   onSectionViewedChange,
   onSectionViewedNext,
   onFileViewedNext,
@@ -949,7 +953,15 @@ function SlideViewContent({
         </div>
       )}
 
-      <h2 className="slide-title select-text">{slide.title}</h2>
+      <h2 className="slide-title select-text">
+        {slide.title}
+        {sinceReadBadge && (
+          <>
+            {' '}
+            <SinceReadBadge change={sinceReadBadge} />
+          </>
+        )}
+      </h2>
 
       <TermSectionContext.Provider value={slide.id}>
         <ExcerptContext.Provider value={renderExcerpt}>
