@@ -271,6 +271,14 @@ function legendItem(mark: LegendMark, view: DependencyDiagramData['view'], folda
           {EDGE()}Unchanged {edge}
         </>
       );
+    case 'edge-moved':
+      return (
+        <>
+          {EDGE('3 3')}
+          {EDGE()}
+          {view === 'modules' ? 'Imports' : 'Calls'} before and after a move
+        </>
+      );
     case 'node-added':
       return (
         <>

@@ -4,6 +4,7 @@ import { dependencyDiagrams, type GraphEdge, type GraphNode } from '../lib/depen
 import {
   FOLD_MIN,
   LEGEND_LIMIT,
+  MOVE_EDGE_MARK,
   changeList,
   changeSummary,
   dependencyMermaid,
@@ -21,7 +22,7 @@ import {
   type ListGroup,
 } from '../lib/dependency-graph-display';
 import { outlineFlowchart } from '../lib/mermaid-diagram';
-import { DIAGRAM_TOKENS, prepareMermaid } from '../lib/diagram-theme';
+import { DIAGRAM_TOKENS, dependencyGraphClassDefs, prepareMermaid, roleClassDefs } from '../lib/diagram-theme';
 import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
 import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { exportFixtureReview } from './fixtures/explanation-export';
@@ -71,8 +72,11 @@ function pictureShape(data: DependencyDiagramData, open: ReadonlySet<string>) {
   for (const line of source.split('\n')) {
     const match = /^\s+(\w+) (==>|-\.->|-->)(?:\|([^|]*)\|)? (\w+)$/.exec(line);
     if (!match) continue;
-    const status = match[2] === '==>' ? 'added' : match[2] === '-.->' ? 'removed' : 'unchanged';
     const moved = match[3] === 'before the move' || match[3] === 'after the move';
+    // A move's edges are drawn neutral: dashed before the move, solid after it, never thick.
+    if (match[3] === 'before the move') assert.equal(match[2], '-.->', `before the move is dashed: ${line}`);
+    if (match[3] === 'after the move') assert.equal(match[2], '-->', `after the move is solid: ${line}`);
+    const status = moved ? (match[3] === 'before the move' ? 'removed' : 'added') : match[2] === '==>' ? 'added' : match[2] === '-.->' ? 'removed' : 'unchanged';
     edges.push(`${ids.get(match[1])}→${ids.get(match[4])}:${status}${moved ? ':moved' : ''}`);
   }
   return { nodes: nodes.sort(), edges: edges.sort() };
@@ -122,7 +126,17 @@ void test('a moved node: its old place is drawn, the edges it had there removed 
   const { source } = dependencyMermaid(data);
   assert.match(source, /m0[0-9a-z]+\["save\(\)<br\/>moved from a\.ts"\]:::changed/, 'the "moved from" note stays');
   assert.match(source, /-\.->\|before the move\|/);
-  assert.match(source, /==>\|after the move\|/);
+  assert.match(source, /%% move\n\s+\w+ -->\|after the move\|/);
+  assert.match(source, /%% move\n\s+\w+ -\.->\|before the move\|/);
+  // A move-only change has no added or removed import to colour: its edges keep the line colour in both themes.
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const styles = prepareMermaid(source, 'architecture', tokens, theme === 'dark')
+      .split('\n')
+      .filter((line) => line.startsWith('linkStyle'));
+    assert.deepEqual(styles, [], `${theme}: no success or danger link styles`);
+  }
+  assert.deepEqual(legendMarks(displayGraph(data)), ['edge-moved', 'node-moved']);
   // A move is counted as a move, not as an added and a removed call.
   assert.deepEqual(parts(data), [
     ['definitions', 2, 0, 0],
@@ -204,8 +218,8 @@ void test('the list as text: glyphs for added, removed, changed and moved, group
       'worker.ts (deps/)',
       '  → sizeBatch() (old place)',
       '    work()',
-      '    + calls sizeBatch() (after the move)',
-      '    − calls sizeBatch() (before the move)',
+      '    → calls sizeBatch() (after the move)',
+      '    → calls sizeBatch() (before the move)',
       'dispatch.ts (deps/)',
       '    dispatch()',
       '    + calls drain()',
@@ -220,7 +234,7 @@ void test('the list as text: glyphs for added, removed, changed and moved, group
 
 void test('the legend names the marks drawn, in a fixed order, and the card folds it past the limit', () => {
   assert.deepEqual(legendMarks(displayGraph(modulesOf())), ['edge-added', 'edge-removed', 'edge-unchanged', 'node-added', 'node-changed', 'fold', 'cycle']);
-  assert.deepEqual(legendMarks(displayGraph(callsOf())), ['edge-added', 'edge-removed', 'node-added', 'node-moved']);
+  assert.deepEqual(legendMarks(displayGraph(callsOf())), ['edge-added', 'edge-removed', 'edge-moved', 'node-added', 'node-moved']);
   assert.ok(legendMarks(displayGraph(modulesOf())).length > LEGEND_LIMIT, 'the fixture has more marks than the legend shows at first');
 });
 
@@ -229,7 +243,7 @@ void test('the picture names each change in words and reserves the row on unchan
   const prepared = prepareMermaid(source, 'architecture', DIAGRAM_TOKENS.light, false);
   assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-added'>Added<\/span>"\]:::added/);
   assert.match(prepared, /m0[0-9a-z]+\[".*<span class='dg-status dg-status-changed'>Moved<\/span>"\]:::changed/);
-  assert.match(prepared, /g0[0-9a-z]+\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::removed/);
+  assert.match(prepared, /g0[0-9a-z]+\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::old/);
   // Unchanged nodes carry the same row, hidden: every node is as tall.
   assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
   const removed = prepareMermaid(dependencyMermaid(modulesOf()).source, 'architecture', DIAGRAM_TOKENS.dark, true);
@@ -240,6 +254,37 @@ void test('the picture names each change in words and reserves the row on unchan
   assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
   // A removed node in any flowchart says so in words too, not only struck and dashed.
   assert.match(prepareMermaid('flowchart LR\n  A["Old cache"]:::removed', 'architecture', DIAGRAM_TOKENS.light, false), /A\["Old cache<br\/><span class='dg-removed'>removed<\/span>"\]:::removed/);
+});
+
+void test('the picture styles its change by role: the graph classes, a link style per added and removed edge, none for a move', () => {
+  const tokens = DIAGRAM_TOKENS.light;
+  for (const data of [modulesOf(), callsOf()]) {
+    const source = dependencyMermaid(data).source;
+    const prepared = prepareMermaid(source, 'architecture', tokens, false).split('\n');
+    // The dependency graph's own classes (green added, red removed, a muted old place), not the model diagrams' roles.
+    assert.deepEqual(prepared.filter((line) => line.startsWith('classDef ')), dependencyGraphClassDefs(tokens).split('\n'));
+    // Each added edge (==>) and removed one (-.->) gets a link style by its index; unchanged edges and a move's edges
+    // (after MOVE_EDGE_MARK) get none.
+    const lines = source.split('\n');
+    const edges = lines.flatMap((line, at) => (/\s(?:==>|-\.->|-->)/.test(line) ? [{ line, moved: lines[at - 1].trim() === MOVE_EDGE_MARK }] : []));
+    const indexes = (pattern: RegExp) => edges.flatMap((edge, index) => (!edge.moved && pattern.test(edge.line) ? [index] : [])).join(',');
+    const styled = prepared.filter((line) => line.startsWith('linkStyle ')).map((line) => line.split(' ')[1]);
+    assert.deepEqual(styled, [indexes(/==>/), indexes(/-\.->/)].filter(Boolean), `${data.view}: a link style for the added, then the removed edges`);
+    const movedIndexes = edges.flatMap((edge, index) => (edge.moved ? [String(index)] : []));
+    assert.ok(!styled.join(',').split(',').some((index) => movedIndexes.includes(index)), `${data.view}: no link style on a move's edge`);
+  }
+  // A moved node's old place is a move, not a removal: its own class, dashed.
+  const moved = prepareMermaid(dependencyMermaid(callsOf()).source, 'architecture', tokens, false);
+  assert.match(moved, /^\s*g0[0-9a-z]+\[.*\]:::old$/m);
+  assert.doesNotMatch(moved, /^\s*g0[0-9a-z]+\[.*\]:::removed$/m);
+  assert.match(moved, /^classDef old .*stroke-dasharray/m);
+  // A source saved before the move mark: its move edges, by their words, get no link style either.
+  const older = 'flowchart LR\n  %% dependency-graph\n  a["A"]:::context\n  b["B"]:::changed\n  a -.->|before the move| b\n  a ==>|after the move| b';
+  assert.doesNotMatch(prepareMermaid(older, 'architecture', tokens, false), /linkStyle/);
+  // The model's diagrams keep their accent roles: their own classes, no link style.
+  const model = prepareMermaid('flowchart LR\n  A["Cache"]:::added ==> B["Old"]:::removed', 'architecture', tokens, false);
+  assert.ok(model.endsWith(roleClassDefs(tokens)));
+  assert.doesNotMatch(model, /linkStyle/);
 });
 
 void test('an export carries each view with its folds drawn open, and reads it back', async () => {

@@ -670,6 +670,11 @@ function MermaidArt({
       if (matched) ends.set(element, [matched.from, matched.to]);
     });
     const edgeEnds = (element: Element) => ends.get(element);
+    // Each edge's label (Mermaid tags it with the edge's data-id): a hot edge's label stays at full strength.
+    const labelOf = (element: Element) => {
+      const id = element.getAttribute('data-id');
+      return id ? svg.querySelector(`.edgeLabel .label[data-id="${CSS.escape(id)}"]`)?.closest('.edgeLabel') : null;
+    };
     const targets =
       kind !== 'sequence'
         ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element, kind) }))
@@ -686,14 +691,18 @@ function MermaidArt({
         const enter = () => {
           svg.dataset.hover = node;
           for (const edge of edgeElements) {
-            const ends = edgeEnds(edge);
-            edge.classList.toggle('dg-hot', !!ends?.includes(node));
+            const hot = !!edgeEnds(edge)?.includes(node);
+            edge.classList.toggle('dg-hot', hot);
+            labelOf(edge)?.classList.toggle('dg-hot', hot);
           }
           element.classList.add('dg-hot');
         };
         const leave = () => {
           delete svg.dataset.hover;
-          for (const edge of edgeElements) edge.classList.remove('dg-hot');
+          for (const edge of edgeElements) {
+            edge.classList.remove('dg-hot');
+            labelOf(edge)?.classList.remove('dg-hot');
+          }
           element.classList.remove('dg-hot');
         };
         element.addEventListener('pointerenter', enter);

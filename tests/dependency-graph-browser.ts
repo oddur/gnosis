@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
 import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { assertDiffHues, diffHues } from './dependency-graph-hues';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
 
 /**
@@ -82,6 +83,7 @@ void app.whenReady().then(async () => {
     assert.equal(words['12 files removeddeps/legacy/'], 'Removed', JSON.stringify(words));
     assert.equal(words['log.tsdeps/'], 'Old place:hidden', JSON.stringify(words));
     assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.removed .nodeLabel')).textDecorationLine`), 'line-through', 'a removed node is struck');
+    assertDiffHues(await js<Record<string, string>>(diffHues(modules)));
     assert.equal(await js(`getComputedStyle(${modules}.querySelector('svg g.node.dg-fold .dg-fold-label')).display`), 'inline-block', "a fold's count label takes no strike-through");
     await capture('changes-dependencies-modules');
 
