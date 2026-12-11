@@ -6206,7 +6206,7 @@ const prMergeMonitor = createPrMergeMonitor({
 });
 handleInteractive('get-pr-action-state', async (_event, url: string, force: boolean) => optimistic.actionState(await prActions.read(discussionClient(), url, force)));
 // Reviewers, assignees, labels and the milestone (src/pr-metadata-write-service.ts), through the optimistic layer and the write refresh.
-const PR_PEOPLE_ACCESS_ACTIONS = new Set<GitHubWriteAction>(['merge', 'merge-queue', 'stack-merged', 'close-pr', 'external']);
+const PR_PEOPLE_ACCESS_ACTIONS = new Set<GitHubWriteAction>(['merge', 'merge-queue', 'stack-merged', 'close-pr', 'reopen-pr', 'external']);
 const prPeople = createPrMetadataWriteService({ optimistic: (url, change, write, narrow) => optimistic.run(url, change, write, undefined, narrow), refresh: gitHubWrite });
 handleInteractive('get-pr-people-access', (_event, url: string) => prPeople.access(discussionClient(), url));
 handleInteractive('get-pr-people-candidates', (_event, request: import('../lib/pr-people').PrPeopleCandidateRequest) => prPeople.candidates(discussionClient(), request));
@@ -6240,7 +6240,8 @@ handleInteractive('perform-pr-action', async (_event, request: PrActionRequest) 
         : request.kind === 'mark-ready' ? 'mark-ready' : request.kind === 'convert-draft' ? 'convert-draft' : request.kind === 'close' ? 'close-pr' : request.kind === 'reopen' ? 'reopen-pr' : request.kind === 'delete-branch' ? 'delete-branch' : 'update-branch';
   try {
     let result: PrActionResult;
-    // Draft state and auto-merge show at once. Merges and branch updates wait for GitHub.
+    // Draft state and auto-merge show at once. Merges and branch updates wait for GitHub; close and reopen show at once
+    // in the PR header alone (lib/optimistic-patches.ts, `OptimisticChange`).
     const change = prActionChange(request.kind, request.method);
     try { result = await (change ? optimistic.run(urls, change, () => prActions.act(client, request)) : prActions.act(client, request)); } catch (error) {
       // A failed write may still have reached GitHub: read once, without a follow-up.
@@ -6249,6 +6250,7 @@ handleInteractive('perform-pr-action', async (_event, request: PrActionRequest) 
     }
     if (result.status === 'merged') confirmedMetadata(urls, { merged: true, state: 'closed' });
     if (request.kind === 'close') confirmedMetadata(urls, { state: 'closed' });
+    if (request.kind === 'reopen') confirmedMetadata(urls, { state: 'open' });
     const refreshed = githubWrites.after(write(result), urls, url => ({ before: before.get(url), viewer: login }));
     if (result.operation) {
       activities.finish(id, 'cancelled', 'Following the submitted merge in Activity.');

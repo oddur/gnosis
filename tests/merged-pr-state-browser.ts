@@ -48,14 +48,91 @@ void app.whenReady().then(async () => {
       // The header's actions (#542) read GitHub's state for the PR; every write is a mock.
       window.writes=[];window.opened=[];window.electronAPI.openExternal=async url=>{window.opened.push(url)};
       window.electronAPI.getPrActionState=async url=>{const q=await queue();const m=q.items.flatMap(i=>i.subject.members).find(m=>m.url===url);const life=window.lifecycle[url];
-        return {...m,account:'oddur',id:'PR_'+m.number,checkedAt:Date.now(),state:life?(life.merged?'MERGED':'CLOSED'):'OPEN',headRepo:m.repo,repository:m.repo,headRepoCanWrite:true,headBranchExists:true,archived:false,canWrite:true,mergeable:'MERGEABLE',mergeState:'CLEAN',reviewDecision:'APPROVED',checkState:'SUCCESS',methods:['SQUASH'],defaultMethod:'SQUASH',autoMerge:null,canEnableAuto:false,canDisableAuto:false,canUpdateBranch:false,canChangeDraft:true,mergeQueue:false,inMergeQueue:false,stack:null};};
-      window.electronAPI.performPrAction=async r=>{window.writes.push(r);return {status:'completed',message:r.kind==='reopen'?'Reopened.':'Deleted fix-0.'}};
+        return {...m,account:'oddur',id:'PR_'+m.number,checkedAt:Date.now(),state:life?(life.merged?'MERGED':life.state==='open'?'OPEN':'CLOSED'):'OPEN',headRepo:m.repo,repository:m.repo,headRepoCanWrite:true,headBranchExists:true,archived:false,canWrite:true,mergeable:'MERGEABLE',mergeState:'CLEAN',reviewDecision:'APPROVED',checkState:'SUCCESS',methods:['SQUASH'],defaultMethod:'SQUASH',autoMerge:null,canEnableAuto:false,canDisableAuto:false,canUpdateBranch:false,canChangeDraft:true,mergeQueue:false,inMergeQueue:false,stack:null};};
+      // Close and reopen stand in for GitHub: a refusal when asked, else the PR's new state, newer than the last.
+      window.failClose=false;window.actionHold=null;window.lifeAt=Date.now();
+      window.electronAPI.performPrAction=async r=>{window.writes.push(r);await window.actionHold;
+        if(r.kind==='close'&&window.failClose)throw Error('Resource not accessible by integration');
+        if(r.kind==='close'||r.kind==='reopen')window.lifecycle[r.url]={state:r.kind==='close'?'closed':'open',merged:false,updatedAt:new Date(window.lifeAt+=1000).toISOString()};
+        return {status:'completed',message:r.kind==='reopen'?'Reopened.':r.kind==='close'?'Closed.':'Deleted fix-0.'}};
     })()`);
     await openRow('Fix reconnect');
     assert.equal(await state(), 'Open');
     const url = await js<string>(
       "(async()=>(await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.title.includes('Fix reconnect')).url)()"
     );
+    const number = await js<number>(
+      "(async()=>(await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.title.includes('Fix reconnect')).number)()"
+    );
+    const menu = `Actions for PR #${number}`;
+    /** Chooses `action` in the PR header's ⋯ menu, once it shows there enabled. */
+    const headerMenu = async (action: string) => {
+      const trigger = `[...document.querySelectorAll('.pr-overview-heading button')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(menu)})`;
+      await wait(`!!${trigger}`);
+      await js(`(()=>{const b=${trigger};b.focus();b.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));return 0})()`);
+      const item = `[...document.querySelectorAll('[role=menuitem]')].find(i=>i.textContent===${JSON.stringify(action)}&&!i.hasAttribute('data-disabled'))`;
+      await wait(`!!${item}`);
+      await js(`${item}.click()`);
+      await wait("!document.querySelector('[role=menu]')");
+    };
+    const closeDialog = `document.querySelector('[data-overview-dialog="close"]')`;
+    const typeComment = (text: string) =>
+      js(`(()=>{const t=${closeDialog}.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify(text)});t.dispatchEvent(new Event('input',{bubbles:true}));return 0})()`);
+    const confirmClose = async () => {
+      await wait(`!!${closeDialog}?.querySelector('[data-overview-confirm]:not(:disabled)')`);
+      await js(`${closeDialog}.querySelector('[data-overview-confirm]').click()`);
+      await wait(`!${closeDialog}`);
+    };
+
+    // The palette's Close PR… opens the same confirmation as the Overview's.
+    await js('document.activeElement?.blur(); 0');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'k', modifiers: ['meta'] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'k', modifiers: ['meta'] });
+    await wait("!!document.querySelector('.global-command-dialog input[role=combobox]')");
+    await js(
+      `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'> close pr');e.dispatchEvent(new Event('input',{bubbles:true}));})()`
+    );
+    const paletteClose = "[...document.querySelectorAll('.global-command-results [cmdk-item]')].find(i=>i.textContent.includes('Close PR'))";
+    await wait(`!!${paletteClose}`);
+    await js(`${paletteClose}.click()`);
+    await wait(`!document.querySelector('.global-command-dialog') && !!${closeDialog}`);
+    assert.equal(await js('window.writes.length'), 0, 'Nothing closes before the confirmation');
+    await js(`[...${closeDialog}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cancel').click()`);
+    await wait(`!${closeDialog}`);
+
+    // GitHub refuses the close: the header shows Open again, with GitHub's reason.
+    await js('window.failClose=true');
+    await headerMenu('Close PR…');
+    await typeComment('Superseded.');
+    await confirmClose();
+    await wait("!!document.querySelector('.write-failure[data-action=close-pr]')");
+    assert.match(await js<string>("document.querySelector('.write-failure[data-action=close-pr]').textContent"), /Resource not accessible/);
+    await wait("document.querySelector('.pr-state')?.textContent==='Open'");
+    assert.equal(await js(`!!window.lifecycle[${JSON.stringify(url)}]`), false, 'The refused close changed nothing');
+
+    // Closed from ⋯ with a comment: the header shows Closed before GitHub answers, and the request carries the comment.
+    await js('window.failClose=false;window.actionHold=new Promise(r=>{window.releaseAction=r});0');
+    await headerMenu('Close PR…');
+    await typeComment('Superseded by #12.');
+    await confirmClose();
+    await wait("document.querySelector('.pr-state')?.textContent==='Closed'");
+    assert.equal(await js(`!!window.lifecycle[${JSON.stringify(url)}]`), false, 'Closed shows before GitHub answers');
+    await js('window.releaseAction();window.actionHold=null;0');
+    const close = await js<{ kind: string; comment?: string; url: string }>('window.writes.at(-1)');
+    assert.deepEqual([close.kind, close.comment, close.url], ['close', 'Superseded by #12.', url]);
+    await wait("!document.querySelector('.write-failure[data-action=close-pr]')");
+    await wait("document.querySelector('.pr-state')?.textContent==='Closed' && !document.querySelector('[data-merge-action]')");
+
+    // Reopen PR from ⋯: Open again, with no confirmation.
+    await headerMenu('Reopen PR');
+    await wait("window.writes.at(-1)?.kind==='reopen'");
+    await wait("document.querySelector('.pr-state')?.textContent==='Open'");
+    // Open again, the menu offers Close PR… again.
+    await headerMenu('Close PR…');
+    await wait(`!!${closeDialog}`);
+    await js(`[...${closeDialog}.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cancel').click()`);
+    await wait(`!${closeDialog}`);
+    const writes = await js<number>('window.writes.length');
 
     // Merged from Gnosis, or on GitHub, while the view is open: the next status read updates it in place.
     await js(`window.lifecycle[${JSON.stringify(url)}]={state:'closed',merged:true,updatedAt:new Date(Date.now()+60000).toISOString()};window.dropMerged=true`);
@@ -73,10 +150,10 @@ void app.whenReady().then(async () => {
     // Deleting the branch asks first.
     await click('Delete branch…');
     await wait("[...document.querySelectorAll('.pr-action-dialog button')].some(b=>b.textContent==='Delete branch'&&!b.disabled)");
-    assert.equal(await js('window.writes.length'), 0, 'Nothing is deleted before the confirmation');
+    assert.equal(await js('window.writes.length'), writes, 'Nothing is deleted before the confirmation');
     await js("[...document.querySelectorAll('.pr-action-dialog button')].find(b=>b.textContent==='Delete branch').click()");
-    await wait("window.writes.length===1&&!document.querySelector('.pr-action-dialog')");
-    assert.equal(await js('window.writes[0].kind'), 'delete-branch');
+    await wait(`window.writes.length===${writes + 1}&&!document.querySelector('.pr-action-dialog')`);
+    assert.equal(await js('window.writes.at(-1).kind'), 'delete-branch');
 
     // Back in the queue, the merged PR has left it.
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");

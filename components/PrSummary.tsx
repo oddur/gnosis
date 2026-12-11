@@ -522,7 +522,10 @@ function PrSummaryContent({
   // New status, or a failed refresh, is aged at once: every status component reads the new time.
   useEffect(() => statusClock.tick(), [statuses, statusErrors]);
   const commonRepo = stacked && new Set(item.subject.members.map(m => m.repo)).size === 1 ? first.repo : undefined;
-  const state = first.merged ? 'Merged' : first.state === 'closed' ? 'Closed' : first.isDraft ? 'Draft' : 'Open';
+  // A close or reopen from the header shows at once, until GitHub answers (PrActions' `onPendingState`).
+  const [pendingState, setPendingState] = useState<'open' | 'closed'>();
+  const shownState = !stacked && pendingState && !first.merged ? pendingState : first.state;
+  const state = first.merged ? 'Merged' : shownState === 'closed' ? 'Closed' : first.isDraft ? 'Draft' : 'Open';
   // When Gnosis last read each PR from GitHub: its signals for the shown head, or its status core.
   const checkedAt = subjectCheckedAt(item.subject.members.map((member) => {
     const status = statuses[member.url];
@@ -652,6 +655,8 @@ function PrSummaryContent({
   );
   // The header's actions (#542): GitHub's actions, then Drafts and the review action, in one place on every tab.
   const [overflow, setOverflow] = useState<EntryActionGroups>([]);
+  // Close PR… or Reopen PR, last in ⋯ (PrActions decides from GitHub's state and permissions).
+  const [lifecycleActions, setLifecycleActions] = useState<EntryActionGroups>([]);
   const [actionsRefresh, setActionsRefresh] = useState(0);
   const [notes, setNotes] = useState<HTMLDivElement | null>(null);
   const [changesReview, setChangesReview] = useChangesHeaderReview(tab === 'changes');
@@ -694,7 +699,7 @@ function PrSummaryContent({
   const draftsLabel = `Pending comments${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
   const headerActions = !stacked && (
     <HeaderPrActions key={first.url} member={first} signals={signals} statusSignals={statuses[first.url]?.signals} onChanged={onRetryStatus}
-      refreshKey={actionsRefresh} collapse={collapse} onOverflow={setOverflow} notes={notes} shortcuts={shortcutsEnabled}
+      refreshKey={actionsRefresh} collapse={collapse} onOverflow={setOverflow} onLifecycle={setLifecycleActions} onPendingState={setPendingState} notes={notes} shortcuts={shortcutsEnabled}
       settingsSlot={settingsSlot} onRevealSettings={() => setStatusOpen(true)}
       review={(primary) => <>
         {openPr && collapse < 2 && <Button data-collapse-at="2" variant="outline" size="sm" disabled={headerReview.draftsDisabled} onClick={headerReview.toggleDrafts}>{draftsLabel}</Button>}
@@ -789,7 +794,7 @@ function PrSummaryContent({
         </div>
         <TriageBar urls={item.subject.members.map((member) => member.url)} onLeave={onQueue ?? onBack} />
         <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
-          busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra}
+          busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra} trailing={stacked ? undefined : lifecycleActions}
           conflictState={conflictStateFrom([...signals, ...item.subject.members.map((m) => statuses[m.url]?.signals)])}
           onRefresh={() => { onRetryStatus(); setActionsRefresh((n) => n + 1); }}>{actions => <header className="pr-overview-heading">
           <div className="pr-heading-row">
@@ -800,6 +805,7 @@ function PrSummaryContent({
               <PrStarMarker members={item.subject.members} starredUrls={starredUrls} />
               {stacked && onRenameStack && !renaming && <button className="workbench-icon" aria-label="Rename stack" title="Rename stack on this computer" onClick={() => { setName(item.subject.name ?? item.subject.title); setNameError(''); setRenaming(true); }}><Pencil size={15} /></button>}
               {account && canSnooze(item.subject.members) && <button className="workbench-icon pr-snooze-button" aria-label={stacked ? 'Snooze stack' : 'Snooze PR'} title={stacked ? 'Snooze stack' : 'Snooze PR'} onClick={() => openSnoozePicker({ groups: [item.subject.members] })}><AlarmClock size={15} /></button>}
+              {/* Once GitHub confirms a close, a clean, pushed worktree offers PR closed · Remove worktree here. */}
               <PrWorktreeHeaderAction subject={item.subject} />
               {actions}
               {stacked && <StackMergeActions subject={item.subject} signals={signals} checks={checks.values} onChanged={onRetryStatus} />}

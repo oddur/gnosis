@@ -5,6 +5,9 @@ import {
   createOptimisticLayer,
   OPTIMISTIC_CONFIRMED_TTL_MS,
   prActionChange,
+  prLifecycleChange,
+  optimisticKinds,
+  failureTitle,
 } from '../lib/optimistic-patches';
 import { createOptimisticService } from '../src/optimistic-service';
 import type { GitHubReviewComment, GitHubReviewThread, GitHubReviewThreads } from '../lib/review-threads';
@@ -456,11 +459,27 @@ void test('draft state and auto-merge apply to metadata and the PR action state'
   layer.begin({ url, viewer, change: { action: 'enable-auto-merge', method: 'SQUASH' } });
   const shown = layer.metadata(member({ isDraft: true }));
   assert.deepEqual([shown.isDraft, shown.autoMerge], [false, { method: 'SQUASH' }]);
-  const state = { isDraft: true, autoMerge: null as string | null, canEnableAuto: true, canDisableAuto: false };
+  const state = { isDraft: true, autoMerge: null as string | null, canEnableAuto: true, canDisableAuto: false, state: 'OPEN' };
   const actions = layer.list(url).reduce((value, patch) => applyToActionState(value, patch.change), state);
-  assert.deepEqual(actions, { isDraft: false, autoMerge: 'SQUASH', canEnableAuto: false, canDisableAuto: true });
+  assert.deepEqual(actions, { isDraft: false, autoMerge: 'SQUASH', canEnableAuto: false, canDisableAuto: true, state: 'OPEN' });
   assert.equal(prActionChange('merge'), undefined, 'merges wait for GitHub');
   assert.deepEqual(prActionChange('disable-auto'), { action: 'disable-auto-merge' });
+});
+
+void test('close and reopen show at once in the PR header’s action state, never through main’s layer', () => {
+  assert.equal(prActionChange('close'), undefined, 'main waits for GitHub: copies merge the state by updatedAt');
+  assert.equal(prActionChange('reopen'), undefined);
+  const close = prLifecycleChange('close');
+  const reopen = prLifecycleChange('reopen');
+  assert.deepEqual([close, reopen, prLifecycleChange('merge')], [{ action: 'close-pr' }, { action: 'reopen-pr' }, undefined]);
+  if (!close || !reopen) throw Error('unreachable');
+  assert.deepEqual(optimisticKinds(close), []);
+  const state = { isDraft: false, autoMerge: null as string | null, canEnableAuto: true, canDisableAuto: false, state: 'OPEN' };
+  assert.equal(applyToActionState(state, close).state, 'CLOSED');
+  assert.equal(applyToActionState({ ...state, state: 'CLOSED' }, reopen).state, 'OPEN');
+  assert.equal(applyToActionState({ ...state, state: 'MERGED' }, close).state, 'MERGED', 'a merged PR stays merged');
+  assert.equal(applyToActionState({ ...state, state: 'MERGED' }, reopen).state, 'MERGED');
+  assert.equal(failureTitle('close-pr') !== failureTitle('reopen-pr'), true, 'each says what did not happen');
 });
 
 void test('a re-requested reviewer shows at once and settles once GitHub lists them', () => {

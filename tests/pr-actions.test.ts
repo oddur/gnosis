@@ -9,7 +9,7 @@ import { createPrActionsService, PrMergeFailure } from '../src/pr-actions-servic
 import { createPrMergeMonitor } from '../src/pr-merge-monitor';
 import { createActivityService } from '../src/activity-service';
 import { GitHubBackoffError } from '../lib/github-client';
-import { singleMergePlan, workflowPermissionReason, type PrActionRequest } from '../lib/pr-actions';
+import { lifecycleAction, singleMergePlan, workflowPermissionReason, type PrActionRequest, type PrActionState } from '../lib/pr-actions';
 import { waitUntil } from './wait-until';
 const url = (n: number) => `https://github.com/o/r/pull/${n}`;
 function fixture(native = false) {
@@ -826,4 +826,77 @@ void test('a packaged build blocks reload, view source and print, but not Cmd+Sh
 void test('delete branch: a ruleset rule of another kind does not refuse it', async () => {
   const f = finishedFixture(() => {}, { rules: ['PULL_REQUEST', 'REQUIRED_STATUS_CHECKS'] });
   assert.equal((await f.service.act(f.client, await f.request(1, 'delete-branch'))).message, 'Deleted branch-1.');
+});
+
+void test('Close PR… and Reopen PR show only for one GitHub PR whose state this sign-in can change', () => {
+  const pr = { url: 'https://github.com/o/r/pull/1', stack: false };
+  const base = { archived: false, state: 'OPEN', canChangeDraft: true, canTriage: false, headBranchExists: true } as PrActionState;
+  const cases: [string, Partial<PrActionState>, 'close' | 'reopen' | undefined][] = [
+    ['open, can update', {}, 'close'],
+    ['open, cannot update', { canChangeDraft: false }, undefined],
+    ['open, archived', { archived: true }, undefined],
+    ['closed, can update', { state: 'CLOSED' }, 'reopen'],
+    ['closed, triage only', { state: 'CLOSED', canChangeDraft: false, canTriage: true }, 'reopen'],
+    ['closed, cannot update', { state: 'CLOSED', canChangeDraft: false }, undefined],
+    ['closed, branch deleted', { state: 'CLOSED', headBranchExists: false }, undefined],
+    ['merged, can update', { state: 'MERGED' }, undefined],
+    ['merged, cannot update', { state: 'MERGED', canChangeDraft: false }, undefined],
+  ];
+  for (const [name, change, expected] of cases) assert.equal(lifecycleAction(pr, { ...base, ...change }), expected, name);
+  assert.equal(lifecycleAction(pr, undefined), undefined, 'not before GitHub’s state is read');
+  for (const state of ['OPEN', 'CLOSED']) {
+    assert.equal(lifecycleAction({ ...pr, stack: true }, { ...base, state }), undefined, 'a whole stack has no single PR');
+    assert.equal(lifecycleAction({ url: 'local:/Users/me/repo#worktree', stack: false }, { ...base, state }), undefined, 'local work');
+  }
+});
+
+/** Close PR (#390, and the PR header's ⋯ › Close PR…), on a fixture whose close GitHub answers with `closed`. */
+function closeFixture(closed: 'CLOSED' | 'OPEN' | 'refuse' = 'CLOSED') {
+  const f = fixture();
+  const graphql = f.client.graphql.bind(f.client) as (query: string, params: Record<string, unknown>) => Promise<unknown>;
+  Object.assign(f.client, {
+    graphql: async (query: string, params: Record<string, unknown>) => {
+      if (!query.includes('ClosePullRequestInput')) return graphql(query, params);
+      f.writes.push({ query, params });
+      if (closed === 'refuse') throw new Error('Resource not accessible by integration');
+      return { closePullRequest: { pullRequest: { state: closed } } };
+    },
+    issues: {
+      createComment: async (params: Record<string, unknown>) => {
+        f.writes.push({ query: 'comment', params });
+        return { data: {} };
+      },
+    },
+  });
+  return f;
+}
+void test('close: the optional comment first, then the close, only on an open PR this sign-in can change', async () => {
+  const f = closeFixture();
+  const result = await f.service.act(f.client, { ...(await f.request(1, 'close')), comment: 'Superseded by #12.' });
+  assert.match(result.message, /Closed #1/);
+  assert.deepEqual(f.writes.map((w) => (w.query === 'comment' ? 'comment' : /closePullRequest/.test(w.query) ? 'close' : w.query)), ['comment', 'close']);
+  assert.deepEqual(f.writes[0].params, { owner: 'o', repo: 'r', issue_number: 1, body: 'Superseded by #12.' });
+  assert.deepEqual(f.writes[1].params.input, { pullRequestId: 'PR_1' });
+  // Without a comment, only the close.
+  const bare = closeFixture();
+  await bare.service.act(bare.client, await bare.request(1, 'close'));
+  assert.equal(bare.writes.length, 1);
+  // Refused after the comment: the error says the comment is on the PR.
+  const refused = closeFixture('refuse');
+  await assert.rejects(refused.service.act(refused.client, { ...(await refused.request(1, 'close')), comment: 'Done.' }), /comment was posted, but GitHub did not close/);
+  const unconfirmed = closeFixture('OPEN');
+  await assert.rejects(unconfirmed.service.act(unconfirmed.client, await unconfirmed.request(1, 'close')), /did not confirm/);
+  // Already closed, merged, or without permission: nothing is sent, not even the comment.
+  const changes: [(g: ReturnType<typeof closeFixture>) => void, RegExp][] = [
+    [(g) => { g.prs[0].state = 'CLOSED'; }, /no longer open/],
+    [(g) => { g.prs[0].state = 'MERGED'; }, /no longer open/],
+    [(g) => { g.repo.viewerPermission = 'READ'; }, /author or someone with write permission/],
+  ];
+  for (const [change, reason] of changes) {
+    const g = closeFixture();
+    const request = { ...(await g.request(1, 'close')), comment: 'Bye.' };
+    change(g);
+    await assert.rejects(g.service.act(g.client, request), reason);
+    assert.equal(g.writes.length, 0);
+  }
 });

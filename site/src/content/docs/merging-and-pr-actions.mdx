@@ -4,7 +4,7 @@ description: Merge, update, turn on auto-merge, and change a PR's state from the
 order: 6
 ---
 
-The PR header has the actions that change a PR on GitHub. You can merge the PR, turn auto-merge on or off, update its branch, change its draft state, reopen it, and delete its branch. The header also tells you if the PR can merge, and what blocks it, in one sentence that names GitHub as its source, for example **Approved, ready to merge**. Select it to see the reasons and the PR's settings: **Draft**, **Auto-merge** and **Update**.
+The PR header has the actions that change a PR on GitHub. You can merge the PR, turn auto-merge on or off, update its branch, change its draft state, close or reopen it, and delete its branch. The header also tells you if the PR can merge, and what blocks it, in one sentence that names GitHub as its source, for example **Approved, ready to merge**. Select it to see the reasons and the PR's settings: **Draft**, **Auto-merge** and **Update**.
 
 ## When to use these actions
 
@@ -69,7 +69,7 @@ The toggles act at once. Gnosis shows the change before GitHub answers. A messag
 - On a merged PR, **Revert…** opens the PR on GitHub. There, Revert makes a new PR that undoes the merge.
 - On a closed PR, **Reopen** opens the PR again.
 
-To close a PR without a merge, use **Close PR** in the **To decide** section of the [Overview](/docs/queue-and-overview/#the-overview). It opens a confirmation, and you can add a comment.
+To close a PR without a merge, select **Close PR…** in the PR header's ⋯ menu, or type "Close PR" in the command palette (<Kbd keys="⌘ K" />). You can also use **Close PR** in the **To decide** section of the [Overview](/docs/queue-and-overview/#the-overview). Each opens the same confirmation, where you can add a comment. On a closed PR, the ⋯ menu and the command palette have **Reopen PR**. Gnosis shows the new state at once. A message then shows the result, with **Undo**. If GitHub refuses, Gnosis shows the error and the PR as GitHub has it. These actions show only when you can close or reopen the PR. In a stack, open one PR of the stack to close it.
 
 ## Review the PR
 
