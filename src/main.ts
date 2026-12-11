@@ -2637,16 +2637,10 @@ registerShareLinks(ipcMain, () => {
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
     postComment: async (prUrl, body) => runFeedbackAction({ prUrl, action: 'comment', body }),
-    deleteComment: async ({ repo, id }) => {
-      const token = getResolvedToken();
-      if (!token) throw new Error('Sign in to GitHub to delete the comment.');
-      const [owner, name] = repo.split('/');
-      try {
-        await getGitHubClient(token).issues.deleteComment({ owner, repo: name, comment_id: id });
-      } catch (error) {
-        // Already gone is done.
-        if ((error as { status?: number }).status !== 404) throw error;
-      }
+    // Through the PR comment path's refresh, as other comment writes are.
+    deleteComment: async ({ repo, pr, id }) => {
+      const prUrl = `https://github.com/${repo}/pull/${pr}`;
+      await gitHubWrite('comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
   }));
 });

@@ -558,7 +558,7 @@ void test('Delete can delete the PR comment that posted the link too; if only th
   const withComment = async () => {
     const made = await service().createLink(value, {}, ['klang/engine']);
     const list = JSON.parse(encryption.decrypt(fs.readFileSync(linksFile))) as StoredShareLink[];
-    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', id: 77 } } : link)))));
+    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', pr: 120, id: 77 } } : link)))));
     return made.id;
   };
 
@@ -575,7 +575,7 @@ void test('Delete can delete the PR comment that posted the link too; if only th
 
   const both = await withComment();
   assert.deepEqual(await service().deleteLink(both, { deleteComment: true }), {});
-  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', id: 77 }]);
+  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', pr: 120, id: 77 }]);
 });
 
 void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
@@ -623,6 +623,6 @@ void test('posting a made link as a PR comment sends the full link and keeps the
   assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
   assert.equal(posts.length, 1);
   assert.ok(posts[0].body.includes(made.url), 'the full link');
-  assert.deepEqual((await service.storedLinks())[0].comment, { repo: 'klang/engine', id: 77 });
+  assert.deepEqual((await service.storedLinks())[0].comment, { repo: 'klang/engine', pr: 120, id: 77 });
   assert.equal((await service.listLinks()).rows[0].hasComment, true);
 });

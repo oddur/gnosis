@@ -62,9 +62,10 @@ export interface StoredShareLink {
   comment?: ShareLinkComment;
 }
 
-/** A PR comment that holds a link: its repository (`owner/name`) and GitHub's comment id. */
+/** A PR comment that holds a link: its PR (`owner/name` and number) and GitHub's comment id. */
 export interface ShareLinkComment {
   repo: string;
+  pr: number;
   id: number;
 }
 
@@ -463,7 +464,7 @@ export function createShareService(deps: {
       const { commentId } = await deps.postComment(prUrl, shareCommentBody(shareLinkUrl(deps.linkOrigin, link.id, link.key)));
       if (!commentId) throw new Error('GitHub didn’t confirm the comment.');
       // The comment is posted; if its id can't be kept, only the later "delete it too" offer is missing.
-      await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, id: commentId } } : item))).catch(() => {});
+      await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item))).catch(() => {});
       return { commentId };
     },
 

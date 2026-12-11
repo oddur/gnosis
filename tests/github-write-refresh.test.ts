@@ -301,6 +301,8 @@ void test('every GitHub write in the app is in the inventory', () => {
     'src/pr-metadata-write-service.ts: .pulls.removeRequestedReviewers(',
     'src/pr-metadata-write-service.ts: .pulls.requestReviewers(',
     'src/review-thread-service.ts: .issues.createComment(',
+    // Settings › Shared links: Delete can delete the PR comment that posted a link, through gitHubWrite.
+    'src/review-thread-service.ts: .issues.deleteComment(',
     'src/review-thread-service.ts: .pulls.requestReviewers(',
     'src/review-thread-service.ts: mutation',
     'src/review-write-service.ts: .pulls.createReview(',

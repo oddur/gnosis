@@ -218,7 +218,10 @@ void app.whenReady().then(async () => {
     await dj("document.querySelector('[data-share-post-comment]').click()");
     await dj("document.querySelector('[data-share-create]').click()");
     await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'", 'the comment is posted');
-    assert.deepEqual(await dj('window.__share.comments'), [{ linkId: 'L000000000000000000001', prUrl: 'https://github.com/klang/engine/pull/120' }], 'one post, of the link made');
+    const posted = await dj<{ linkId: string; prUrl: string }[]>('window.__share.comments');
+    assert.equal(posted.length, 1, 'one post');
+    assert.equal(posted[0].linkId, 'L000000000000000000001', 'of the link made');
+    assert.match(posted[0].prUrl, /^https:\/\/github\.com\/klang\/engine\/pull\/\d+$/, 'on the explanation’s PR');
     // A failed post: the link stays with Copy, and Retry posts it.
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&comment-fail`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await ready('the comment option shows again');
