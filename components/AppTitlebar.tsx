@@ -18,7 +18,7 @@ import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { GitHubIcon } from '../lib/constants';
 import { effortLabels, effortLevels, normalizeEffort, type Effort } from '../lib/effort';
 import { githubAvatarUrl, isGitHubLogin } from '../lib/github-profile';
-import { PROVIDERS, type ModelId, type Provider } from '../lib/models';
+import { modelLabel as labelForModel, PROVIDERS, type ModelId, type Provider } from '../lib/models';
 import type { HistoryDirection } from '../lib/navigation-history';
 import { isMac, rendererPlatform } from '../lib/platform';
 
@@ -171,7 +171,7 @@ export function WorkspaceMenu({
   // Help opens once the menu has returned focus, so that focus change does not dismiss it.
   const helpPending = useRef(false);
   const login = account.login && isGitHubLogin(account.login) ? account.login : null;
-  const modelLabel = model && PROVIDERS[model.provider].models.find((m) => m.id === model.model)?.label;
+  const modelLabel = model && labelForModel(model.provider, model.model);
   const effort = model && normalizeEffort(model.provider, model.model, model.effort);
   const avatar = login ? (
     <Avatar size="sm" className="workspace-menu-avatar">

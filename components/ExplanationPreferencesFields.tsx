@@ -8,7 +8,7 @@ import {
   type ExplanationPreferences,
   type ReviewModel,
 } from '../lib/explanation-options';
-import { PROVIDERS } from '../lib/models';
+import { modelLabel as labelForModel, PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import { ModelEffortSelect } from './ModelEffortSelect';
 import { SearchableSelect } from './SearchableSelect';
@@ -49,7 +49,7 @@ export function ExplanationPreferencesFields({
   const chosen = reviewModel && explanationModel(value, reviewModel);
   const fallback = reviewModel && explanationModel({}, reviewModel);
   const modelLabel = (provider: keyof typeof PROVIDERS, model: string) =>
-    `${PROVIDERS[provider].label} · ${(PROVIDERS[provider].models as readonly { id: string; label: string }[]).find((m) => m.id === model)?.label ?? model}`;
+    `${PROVIDERS[provider].label} · ${labelForModel(provider, model)}`;
   return (
     <div className="explanation-preferences-fields">
       <fieldset className="explanation-style-options">

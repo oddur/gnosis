@@ -43,6 +43,7 @@ export const RETIRED_CLAUDE_MODELS: Record<string, { label: string; successor: C
 
 export const CODEX_MODELS = [
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', quick: false },
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', quick: false },
   { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', quick: false },
   { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', quick: false },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', quick: true },
@@ -63,6 +64,17 @@ export const PROVIDERS = {
   claude: { label: 'Claude', models: CLAUDE_MODELS },
   codex: { label: 'Codex', models: CODEX_MODELS },
 } as const;
+
+/**
+ * Display label for a model id: the current roster first, then the retired tables, so old choices and history
+ * rows read as "GPT-6 Astra" instead of the raw id. Unknown ids come back unchanged.
+ */
+export function modelLabel(provider: Provider, model: string): string {
+  const current = (PROVIDERS[provider].models as readonly { id: string; label: string }[]).find((m) => m.id === model);
+  if (current) return current.label;
+  const retired: Record<string, { label: string }> = provider === 'claude' ? RETIRED_CLAUDE_MODELS : RETIRED_CODEX_MODELS;
+  return Object.hasOwn(retired, model) ? retired[model].label : model;
+}
 
 export const DEFAULT_CODEX_MODEL: CodexModel = 'gpt-6.2-sol';
 export const DEFAULT_BRIEFING_CODEX_MODEL: CodexModel = 'gpt-6.1-terra';
