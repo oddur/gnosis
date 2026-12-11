@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../src/globals.css';
 import { applyTheme } from '../../lib/theme';
@@ -6,6 +7,8 @@ import { QUEUE_DEFINITIONS, exportFixtureReview, exportFixtureSymbols, exportPar
 import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
 import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
 import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
+import { ShareLinkDialog } from '../../components/ShareLinkDialog';
+import { GITHUB_DEVICE_PAGE } from '../../lib/share-client';
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
 import { overviewDependencyDiagrams } from '../../lib/dependency-graph';
 import { dependencyGraphFixture, hubGraphFixture } from './dependency-graph';
@@ -15,12 +18,18 @@ import { fixtureBrief } from './explanation-brief';
  * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
  * with the app's own renderers (Mermaid in both themes, Pierre's highlighting) and the fixture's symbol links, as the
  * Explanation tab's menu does, and
- * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog;
+ * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog,
+ * whose Export records what it would send on `window.__saves` (and reports a save to `window.__savePath` when set);
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code;
  * `?fixture=dependency-hubs` the hub fixture's, with its notes (test files left out, hub imports).
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
+ * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
+ * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
+ * `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build does.
+ * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
+ * `version`, as a changed explanation does.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
  * the grounding check removed claims from section 2 (named in the verification note, not an item). `&cant-tell=removals`
  * keeps the removals and the open question with research finished: no item at all.
@@ -66,7 +75,7 @@ const build = (code: SnapshotCode) =>
         ),
     }
   );
-const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };
+const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string; __saves?: { args: number; passphrase?: string }[]; __savePath?: string };
 build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   (snapshot: ExplanationSnapshot) => {
     state.__snapshotJson = JSON.stringify(snapshot);
@@ -78,6 +87,62 @@ build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   }
 );
 const root = document.getElementById('root');
+const share: { signedIn: boolean; opened: string[]; created: { options: unknown; repos: string[]; title: string }[]; signOuts: number } = {
+  signedIn: params.has('signed-in'),
+  opened: [],
+  created: [],
+  signOuts: 0,
+};
+(window as unknown as { __share: typeof share }).__share = share;
+let release: (() => void) | undefined;
+(window as unknown as { __shareRelease: () => void }).__shareRelease = () => release?.();
+function ShareFixture() {
+  const [version, setVersion] = useState(0);
+  (window as unknown as { __shareBump: () => void }).__shareBump = () => setVersion((n) => n + 1);
+  // After each version renders: the checks wait for it before reading the dialog.
+  useEffect(() => {
+    document.documentElement.dataset.shareVersion = String(version);
+  }, [version]);
+  return (
+    <ShareLinkDialog
+      open
+      onOpenChange={() => {}}
+      review={review}
+      version={String(version)}
+      actions={{
+        build,
+        info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
+        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null, ...(params.has('plaintext') ? { plaintext: true } : {}) }),
+        beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
+        // Approved when the check says so.
+        completeSignIn: () =>
+          new Promise((resolve) => {
+            (window as unknown as { __shareApprove: () => void }).__shareApprove = () => {
+              share.signedIn = true;
+              resolve({ signedIn: true, login: 'octo' });
+            };
+          }),
+        cancelSignIn: () => Promise.resolve(),
+        signOut: () => {
+          share.signOuts++;
+          share.signedIn = false;
+          return Promise.resolve();
+        },
+        resetSignIn: () => Promise.resolve(),
+        create: async (snapshot, options, repos) => {
+          share.created.push({ options, repos, title: snapshot.meta.title });
+          if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));
+          return { id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null };
+        },
+        openExternal: (url) => {
+          share.opened.push(url);
+          return Promise.resolve();
+        },
+      }}
+    />
+  );
+}
+if (root && params.has('share')) createRoot(root).render(<ShareFixture />);
 if (root && params.has('dialog'))
   createRoot(root).render(
     // Stable actions: new ones would build again (components/ExplanationExportDialog.tsx).
@@ -88,7 +153,12 @@ if (root && params.has('dialog'))
       actions={{
         build,
         info: (repos) => Promise.resolve({ readerBytes: 1_890_000, repos: repos.map((repo) => ({ repo, private: params.has('public') ? false : true })) }),
-        save: () => Promise.resolve(null),
+        // What Export sent, for the dialog's checks (tests/explanation-export-browser.ts): how many arguments, and the passphrase.
+        // Cancelled, unless a check sets `__savePath` to stand for a saved file.
+        save: (...args) => {
+          (state.__saves ??= []).push({ args: args.length, passphrase: args[1]?.passphrase });
+          return Promise.resolve(state.__savePath ?? null);
+        },
       }}
     />
   );

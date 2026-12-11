@@ -165,7 +165,18 @@ declare global {
       deleteAllReviews: () => Promise<void>;
       exportReview: (id: string) => Promise<string | null>;
       explanationExportInfo: (repos: string[]) => Promise<import('../lib/explanation-snapshot').ExplanationExportInfo>;
-      exportExplanationHtml: (snapshot: unknown) => Promise<string | null>;
+      exportExplanationHtml: (snapshot: unknown, options?: { passphrase?: string }) => Promise<string | null>;
+      shareStatus: () => Promise<import('./share-service').ShareStatus>;
+      shareBeginSignIn: () => Promise<import('./share-service').ShareSignInPrompt>;
+      shareCompleteSignIn: (id: string) => Promise<import('./share-service').ShareStatus>;
+      shareCancelSignIn: (id?: string) => Promise<void>;
+      shareSignOut: () => Promise<void>;
+      shareResetSignIn: () => Promise<void>;
+      shareCreateLink: (
+        snapshot: unknown,
+        options: import('./share-service').ShareLinkOptions,
+        repos: string[]
+      ) => Promise<import('./share-service').ShareLinkResult>;
       importReview: () => Promise<ReviewHistoryEntry | null>;
       /** Settings › Diagnostics › Sync health. Optional: preview fixtures may leave it out. */
       syncHealth?: () => Promise<import('../lib/sync-health').SyncHealthSnapshot>;

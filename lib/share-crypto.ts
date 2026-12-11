@@ -28,10 +28,18 @@ const TAG_BYTES = 16;
 /** Bound to every envelope as GCM additional data: a v1 ciphertext cannot be read as some other format's. */
 const AAD = new TextEncoder().encode('gnosis-share-v1');
 
+/**
+ * Why an envelope did not open: `key` when the key is wrong or the ciphertext was changed (GCM cannot tell the two
+ * apart), `format` for an envelope of another version, `size` for a payload past the limit, else `damaged`.
+ */
+export type ShareCryptoReason = 'key' | 'format' | 'size' | 'damaged';
+
 export class ShareCryptoError extends Error {
-  constructor(message: string) {
+  readonly reason: ShareCryptoReason;
+  constructor(message: string, reason: ShareCryptoReason = 'damaged') {
     super(message);
     this.name = 'ShareCryptoError';
+    this.reason = reason;
   }
 }
 
@@ -117,7 +125,7 @@ async function pipeBytes(
     total += value.length;
     if (total > limit) {
       await reader.cancel();
-      throw new ShareCryptoError('The explanation is too large to open.');
+      throw new ShareCryptoError('The explanation is too large to open.', 'size');
     }
     chunks.push(value);
   }
@@ -162,7 +170,7 @@ export async function decryptPayload(
   maxBytes = MAX_SHARE_PLAINTEXT_BYTES
 ): Promise<unknown> {
   if (!isShareEnvelope(envelope))
-    throw new ShareCryptoError('This is not a Gnosis shared explanation, or it needs a newer Gnosis.');
+    throw new ShareCryptoError('This is not a Gnosis shared explanation, or it needs a newer Gnosis.', 'format');
   const iv = fromBase64Url(envelope.iv);
   const ct = fromBase64Url(envelope.ct);
   if (iv.length !== IV_BYTES || ct.length < TAG_BYTES) throw new ShareCryptoError('The shared explanation is damaged.');
@@ -170,7 +178,7 @@ export async function decryptPayload(
   try {
     compressed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: AAD }, key, ct);
   } catch {
-    throw new ShareCryptoError('The link’s key does not open this explanation, or it was changed.');
+    throw new ShareCryptoError('The link’s key does not open this explanation, or it was changed.', 'key');
   }
   let bytes: Uint8Array;
   try {

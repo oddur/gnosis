@@ -1,0 +1,459 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check, Copy, ExternalLink, Loader2, TriangleAlert } from 'lucide-react';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
+import { LoadingIndicator } from './LoadingState';
+import { CODE_OPTIONS, ChoiceSwitch, explanationRepos } from './ExplanationExportDialog';
+import { sharePrivacyWarnings, type ExplanationExportInfo, type ExplanationSnapshot, type SnapshotCode } from '../lib/explanation-snapshot';
+import type { ShareExpiryDays } from '../lib/share-client';
+import type { ReviewGuide } from '../lib/types';
+import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus } from '../src/share-service';
+
+export interface ShareLinkActions {
+  /** The snapshot for the open scope, as Export as HTML builds it; no model calls. */
+  build: (code: SnapshotCode) => Promise<ExplanationSnapshot>;
+  /** Which repositories are private (src/explanation-export.ts). */
+  info: (repos: string[]) => Promise<ExplanationExportInfo>;
+  status: () => Promise<ShareStatus>;
+  beginSignIn: () => Promise<ShareSignInPrompt>;
+  completeSignIn: (id: string) => Promise<ShareStatus>;
+  cancelSignIn: (id?: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  /** Forgets a saved sign-in that can't be read (src/share-service.ts `resetSignIn`). */
+  resetSignIn: () => Promise<void>;
+  /** Encrypts and uploads the snapshot (src/share-service.ts); the link once gnosis.to confirmed it. */
+  create: (snapshot: ExplanationSnapshot, options: ShareLinkOptions, repos: string[]) => Promise<ShareLinkResult>;
+  openExternal: (url: string) => Promise<void>;
+}
+
+type Expiry = 'none' | '7' | '30' | '90';
+const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
+  { value: 'none', label: 'No expiry' },
+  { value: '7', label: '7 days' },
+  { value: '30', label: '30 days' },
+  { value: '90', label: '90 days' },
+];
+const expiryDays = (value: Expiry): ShareExpiryDays => (value === 'none' ? null : (Number(value) as ShareExpiryDays));
+
+/** A link that finished after its dialog was closed from outside: shown at the next opening for that explanation. */
+const finished = new Map<string, ShareLinkResult>();
+
+const message = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '');
+
+/**
+ * Share link (the explanation's menu, beside Export as HTML): an encrypted link on gnosis.to.
+ *
+ * The first time, the user signs in to gnosis.to with GitHub (a code to enter on GitHub, no scopes). Then: Code, expiry,
+ * and preview text, which is off by default (link previews then say "Gnosis explanation · private"). The private-repo
+ * warning matches the export dialog's. Create link encrypts the snapshot under a new key in the main process and
+ * uploads it; the link shows only once gnosis.to confirmed it. The key is in the link's fragment, which never reaches
+ * the server.
+ */
+export function ShareLinkDialog({
+  open,
+  onOpenChange,
+  review,
+  version = '',
+  actions,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId'>;
+  /** Changes whenever what the snapshot would hold changes. */
+  version?: string;
+  actions: ShareLinkActions;
+}) {
+  const latest = useRef(actions);
+  latest.current = actions;
+  const id = useId();
+  const [status, setStatus] = useState<ShareStatus>();
+  const [prompt, setPrompt] = useState<ShareSignInPrompt>();
+  const [signingIn, setSigningIn] = useState(false);
+  const [codeCopied, setCodeCopied] = useState(false);
+  const [code, setCode] = useState<SnapshotCode>('diffs');
+  const [expiry, setExpiry] = useState<Expiry>('none');
+  const [preview, setPreview] = useState(false);
+  const [previewTitle, setPreviewTitle] = useState('');
+  const [previewSummary, setPreviewSummary] = useState('');
+  // The snapshot, for the explanation, version and code it was built from.
+  const [built, setBuilt] = useState<{ key: string; snapshot?: ExplanationSnapshot; error?: string }>();
+  const prefilled = useRef(false);
+  const [info, setInfo] = useState<ExplanationExportInfo>();
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<ShareLinkResult>();
+  const [linkCopied, setLinkCopied] = useState(false);
+  const [error, setError] = useState('');
+  // Each opening is a session: an answer that comes after the dialog closed or reopened is dropped.
+  const session = useRef(0);
+  const flow = useRef<string | undefined>(undefined);
+  const repos = explanationRepos(review);
+  const repoKey = repos.join(' ');
+
+  const cancelFlow = () => {
+    if (flow.current) void latest.current.cancelSignIn(flow.current).catch(() => {});
+    flow.current = undefined;
+    setPrompt(undefined);
+    setSigningIn(false);
+    setCodeCopied(false);
+  };
+
+  // Opening, closing or another explanation: a new session, with no sign-in in progress and nothing of the last
+  // explanation. A new version of the same explanation keeps the dialog's state: a link being made, or made, stays.
+  useEffect(() => {
+    const at = ++session.current;
+    cancelFlow();
+    setError('');
+    setCreated(undefined);
+    setLinkCopied(false);
+    setBuilt(undefined);
+    setPreview(false);
+    setPreviewTitle('');
+    setPreviewSummary('');
+    prefilled.current = false;
+    if (!open) {
+      setStatus(undefined);
+      setCode('diffs');
+      setExpiry('none');
+      return;
+    }
+    const done = finished.get(review.reviewId ?? '');
+    if (done) {
+      finished.delete(review.reviewId ?? '');
+      setCreated(done);
+    }
+    latest.current.status().then(
+      (next) => at === session.current && setStatus(next),
+      () => at === session.current && setStatus({ signedIn: false, login: null })
+    );
+  }, [open, review.reviewId]);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setInfo(undefined);
+    latest.current.info(repos).then(
+      (next) => !cancelled && setInfo(next),
+      () => !cancelled && setInfo({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: null })) })
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, repoKey]);
+  // The snapshot builds once signed in, for the chosen code.
+  const signedIn = !!status?.signedIn;
+  const buildKey = `${review.reviewId}\u0000${version}\u0000${code}`;
+  useEffect(() => {
+    if (!open || !signedIn) return;
+    let cancelled = false;
+    const key = buildKey;
+    setBuilt((current) => (current?.key === key ? current : { key }));
+    latest.current.build(code).then(
+      (snapshot) => {
+        if (cancelled) return;
+        setBuilt({ key, snapshot });
+        // Once per opening: a title the user cleared stays cleared when the snapshot builds again.
+        if (!prefilled.current) {
+          prefilled.current = true;
+          setPreviewTitle(snapshot.meta.title);
+        }
+      },
+      (e: unknown) => !cancelled && setBuilt({ key, error: message(e) })
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, signedIn, code, review.reviewId, version]);
+
+  async function signIn() {
+    const at = session.current;
+    setError('');
+    setSigningIn(true);
+    try {
+      const next = await latest.current.beginSignIn();
+      if (at !== session.current) return void latest.current.cancelSignIn(next.id).catch(() => {});
+      flow.current = next.id;
+      setPrompt(next);
+      const result = await latest.current.completeSignIn(next.id);
+      if (at !== session.current || flow.current !== next.id) return;
+      flow.current = undefined;
+      setPrompt(undefined);
+      setStatus(result);
+    } catch (e) {
+      if (at === session.current) {
+        flow.current = undefined;
+        setPrompt(undefined);
+        setError(message(e));
+      }
+    } finally {
+      // Always: a sign-in that ended after the dialog closed must not leave the button busy when it opens again.
+      setSigningIn(false);
+    }
+  }
+
+  async function signOut() {
+    const at = session.current;
+    setError('');
+    try {
+      await latest.current.signOut();
+    } catch (e) {
+      if (at === session.current) setError(message(e));
+    }
+    if (at === session.current) setStatus({ signedIn: false, login: null });
+  }
+
+  // Only a snapshot of this explanation, version and code: never a stale one.
+  const snapshot = built?.key === buildKey ? built.snapshot : undefined;
+  const buildError = built?.key === buildKey ? built.error : undefined;
+  const answers = new Map(info?.repos.map((answer) => [answer.repo, answer.private]));
+  const warnings = info ? sharePrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code) : [];
+  const titleText = previewTitle.replace(/\s+/g, ' ').trim();
+  const previewValid = !preview || (titleText.length > 0 && Array.from(titleText).length <= 200 && Array.from(previewSummary.trim()).length <= 300);
+  // Create waits for the privacy check: its warning must be read first.
+  const ready = signedIn && !!snapshot && !!info && !creating && previewValid;
+
+  async function create() {
+    if (!snapshot || !ready) return;
+    const at = session.current;
+    setCreating(true);
+    setError('');
+    try {
+      const options: ShareLinkOptions = {
+        expiresInDays: expiryDays(expiry),
+        preview: preview ? { title: titleText, ...(previewSummary.trim() ? { summary: previewSummary.replace(/\s+/g, ' ').trim() } : {}) } : null,
+      };
+      const result = await latest.current.create(snapshot, options, repos);
+      // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
+      if (at === session.current) setCreated(result);
+      else finished.set(review.reviewId ?? '', result);
+    } catch (e) {
+      if (at !== session.current) return;
+      setError(message(e));
+      // A refused session reads as signed out: the next step is to sign in again.
+      void latest.current.status().then((next) => at === session.current && setStatus(next), () => {});
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  if (created)
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="share-link-dialog sm:max-w-md" data-share-done="">
+          <DialogHeader>
+            <DialogTitle>Link created</DialogTitle>
+            <DialogDescription>Anyone with this link can read the explanation.</DialogDescription>
+          </DialogHeader>
+          <div className="share-link-result">
+            <input
+              readOnly
+              className="share-link-url"
+              value={created.url}
+              aria-label="Shared link"
+              data-share-url=""
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              autoFocus
+              data-share-copy=""
+              onClick={() => {
+                setError('');
+                void navigator.clipboard.writeText(created.url).then(
+                  () => setLinkCopied(true),
+                  () => setError('Couldn’t copy the link. Select it and copy it yourself.')
+                );
+              }}
+            >
+              {linkCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {linkCopied ? 'Copied' : 'Copy'}
+            </Button>
+          </div>
+          {created.notice && (
+            <p className="explanation-export-warning" role="note" data-share-notice="">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <span>{created.notice}</span>
+            </p>
+          )}
+          {created.expiresAt !== null && (
+            <p className="explanation-export-hint" data-share-expires={created.expiresAt}>
+              Expires {new Date(created.expiresAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}.
+            </p>
+          )}
+          {error && (
+            <p className="explanation-export-error" role="alert">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button onClick={() => onOpenChange(false)} data-share-close="">
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !creating && onOpenChange(next)}>
+      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
+        <DialogHeader>
+          <DialogTitle>Share link</DialogTitle>
+          <DialogDescription>An encrypted link on gnosis.to. The key is in the link, so gnosis.to can’t read the explanation.</DialogDescription>
+        </DialogHeader>
+        {!status ? (
+          <LoadingIndicator announce={false}>Checking sign-in…</LoadingIndicator>
+        ) : prompt ? (
+          <div className="github-device-prompt" data-share-device="">
+            <p>Copy this code, open GitHub, then enter it to sign in to gnosis.to:</p>
+            <code aria-label="GitHub sign-in code" data-share-user-code="">
+              {prompt.userCode}
+            </code>
+            <div className="github-auth-actions">
+              <Button size="sm" data-share-open-github="" onClick={() => void latest.current.openExternal(prompt.verificationUri).catch((e: unknown) => setError(message(e)))}>
+                Open GitHub <ExternalLink size={14} aria-hidden="true" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                data-share-copy-code=""
+                onClick={() => {
+                  void navigator.clipboard.writeText(prompt.userCode).then(
+                    () => setCodeCopied(true),
+                    () => setError('Couldn’t copy the code. Select it and copy it yourself.')
+                  );
+                }}
+              >
+                {codeCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                {codeCopied ? 'Copied' : 'Copy code'}
+              </Button>
+            </div>
+            <p role="status">
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for you to approve on GitHub.
+            </p>
+            <p className="github-auth-hint">
+              Code expires at {new Date(prompt.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+            </p>
+          </div>
+        ) : !signedIn && status.error ? (
+          <div className="share-link-signin" data-share-locked="">
+            <p className="explanation-export-error" role="alert">
+              {status.error}
+            </p>
+            <p className="explanation-export-hint">Reset forgets the saved gnosis.to sign-in on this computer, so you can sign in again. Your links stay.</p>
+            <Button
+              variant="outline"
+              className="justify-self-start"
+              data-share-reset=""
+              onClick={() =>
+                void latest.current.resetSignIn().then(
+                  () => setStatus({ signedIn: false, login: null }),
+                  (e: unknown) => setError(message(e))
+                )
+              }
+            >
+              Reset gnosis.to sign-in
+            </Button>
+          </div>
+        ) : !signedIn ? (
+          <div className="share-link-signin" data-share-signed-out="">
+            <p className="explanation-export-hint">
+              Sign in to gnosis.to with GitHub to create links and delete them later. Gnosis asks GitHub for no access, and doesn’t send your GitHub token.
+            </p>
+            <Button className="justify-self-start" disabled={signingIn} data-share-sign-in="" onClick={() => void signIn()}>
+              {signingIn ? 'Starting…' : 'Sign in with GitHub'}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <p className="share-link-account" data-share-account="">
+              Signed in as <strong>{status.login}</strong>
+              <button type="button" className="workbench-help-link" disabled={creating} data-share-sign-out="" onClick={() => void signOut()}>
+                Sign out
+              </button>
+            </p>
+            {status.plaintext && (
+              <p className="explanation-export-hint" data-share-plaintext="">
+                Saved without keychain encryption (unsigned build).
+              </p>
+            )}
+            <div className="explanation-export-fields">
+              <span id={`${id}-code`} className="explanation-diagrams-label">
+                Code
+              </span>
+              <ChoiceSwitch options={CODE_OPTIONS} value={code} onChange={setCode} labelledBy={`${id}-code`} attribute="data-code" disabled={creating} />
+              <span id={`${id}-expiry`} className="explanation-diagrams-label">
+                Expires
+              </span>
+              <ChoiceSwitch options={EXPIRY_OPTIONS} value={expiry} onChange={setExpiry} labelledBy={`${id}-expiry`} attribute="data-share-expiry" disabled={creating} />
+            </div>
+            <div className="explanation-export-encrypt">
+              <label className="explanation-export-encrypt-toggle">
+                <input type="checkbox" checked={preview} disabled={creating} data-share-preview="" onChange={(event) => setPreview(event.currentTarget.checked)} />
+                <span>Show title in link previews</span>
+              </label>
+              {preview ? (
+                <div className="explanation-export-own">
+                  <label htmlFor={`${id}-title`}>Title</label>
+                  <input id={`${id}-title`} value={previewTitle} maxLength={200} disabled={creating} data-share-preview-title="" onChange={(event) => setPreviewTitle(event.currentTarget.value)} />
+                  <label htmlFor={`${id}-summary`}>Summary</label>
+                  <input
+                    id={`${id}-summary`}
+                    value={previewSummary}
+                    maxLength={300}
+                    placeholder="Optional, one line"
+                    disabled={creating}
+                    data-share-preview-summary=""
+                    onChange={(event) => setPreviewSummary(event.currentTarget.value)}
+                  />
+                  <p className="explanation-export-hint">gnosis.to stores this text unencrypted, so chat apps can show it.</p>
+                </div>
+              ) : (
+                <p className="explanation-export-hint">Link previews say “Gnosis explanation · private”.</p>
+              )}
+            </div>
+            {buildError && (
+              <p className="explanation-export-error" role="alert">
+                {buildError}
+              </p>
+            )}
+            {!info ? (
+              <p className="explanation-export-check" data-export-privacy="pending">
+                <LoadingIndicator announce={false}>Checking whether the repository is private…</LoadingIndicator>
+              </p>
+            ) : (
+              warnings.map((warning) => (
+                <p key={warning} className="explanation-export-warning" role="note" data-share-private="">
+                  <TriangleAlert size={16} aria-hidden="true" />
+                  <span>{warning}</span>
+                </p>
+              ))
+            )}
+          </>
+        )}
+        {error && (
+          <p className="explanation-export-error" role="alert" data-share-error="">
+            {error}
+          </p>
+        )}
+        <DialogFooter>
+          <Button
+            variant="outline"
+            disabled={creating}
+            onClick={() => {
+              cancelFlow();
+              onOpenChange(false);
+            }}
+          >
+            Cancel
+          </Button>
+          {signedIn && !prompt && (
+            <Button onClick={() => void create()} disabled={!ready} data-share-create="">
+              {creating ? 'Creating…' : !snapshot && !buildError ? 'Preparing…' : 'Create link'}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

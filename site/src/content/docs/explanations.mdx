@@ -177,7 +177,10 @@ You can save an explanation as one HTML file and send it to a person who does no
 1. In the explanation's toolbar, open the **Explanation actions** menu (**⋯**) and select **Export as HTML…**.
 2. Under **Code**, select **Diffs** to include the code of each section, or **No code**: no code blocks or diffs; names of functions and files in the prose stay.
 3. Read the estimated size. When the PR is in a private repository, the dialog shows a warning: anyone with the file can read what is in it. When Gnosis can't check whether a repository is private, the dialog says so: treat the file as private code. **Export…** waits for this check.
-4. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`.
+4. To encrypt the file, select **Encrypt with a passphrase**. It is off by default, and off again each time you open the dialog. Then select one:
+   - **Generate a passphrase** (the default): six random words. Select **Regenerate** for others. **Export…** waits until you select **Copy** or **I've saved this passphrase**, because Gnosis forgets the words when the dialog closes.
+   - **Use my own**: type a passphrase of at least 12 characters, then type it again under **Confirm**. When it looks easy to guess, the dialog warns you, and you can still use it.
+5. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`, or `explanation-encrypted.html` for an encrypted file, so that the name does not show the repository.
 
 The file has the overview, the Brief when the explanation has one, the sections and their "What to check" lists, the diagrams in light and dark, the illustrations that were already made, and each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. Diagrams that were not drawn are not in the file. An export never sends anything to an AI model.
 
@@ -190,3 +193,27 @@ In the file:
 - Select the sun or moon button to change between the light and dark theme. The file follows your system's theme until you change it.
 
 The file loads nothing from the network, and bidi-control and invisible characters in code and text show as markers such as `[U+202E]`.
+
+### Encrypted files
+
+An encrypted file opens on a passphrase screen. The browser decrypts it on the reader's computer, also offline; the passphrase is not sent anywhere. A wrong passphrase shows "Wrong passphrase", and the reader can try again. After it opens, the file is the same as an unencrypted export, and `#s=3` links work.
+
+- Everything in the explanation is encrypted: the title, the repository, file names, code and text. Only the file format's version and the encryption settings are not.
+- Anyone with the file and the passphrase can read it. You can't revoke this after you share them. Send the passphrase separately from the file.
+- Gnosis does not keep the passphrase. If you lose it, nobody can open the file.
+- After an encrypted export, select **Copy link ending** to copy `#pass=` and the passphrase. Put it after the file's URL wherever you host it, in place of anything after `#`. The file then opens without the passphrase screen, and the reader removes the passphrase from the address bar, but the browser can still keep the full link in its history and suggestions. Anyone with the full link can read the file.
+- The file uses PBKDF2-SHA256 (600,000 iterations, a random salt) and AES-256-GCM in the browser's Web Crypto. A browser without Web Crypto shows that it can't decrypt the file.
+- Generated passphrases use the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
+
+## Share an explanation as a link
+
+A link on gnosis.to opens the explanation in a browser, for example from a PR description. It shows the same reader as an exported file. The explanation is encrypted on your computer. The key is in the link after `#`, which browsers do not send to a server, so gnosis.to stores only data it can't read.
+
+1. In the **Explanation actions** menu (**⋯**), select **Share link…**.
+2. The first time, select **Sign in with GitHub**. Copy the code, select **Open GitHub**, and enter the code there. Gnosis asks GitHub for no access, and does not send your GitHub token to gnosis.to.
+3. Choose **Code** and when the link **Expires**: no expiry, or after 7, 30 or 90 days.
+4. To let chat apps show a title when someone pastes the link, select **Show title in link previews**. It is off by default. gnosis.to stores this title and summary unencrypted. Without it, previews say "Gnosis explanation · private".
+5. Read the warning when the PR is in a private repository: anyone with the link can read the explanation.
+6. Select **Create link**, then **Copy**.
+
+A link holds up to 10 MB. Gnosis keeps each link's key on this computer, encrypted with your system's keychain. **Sign out** is in the dialog.

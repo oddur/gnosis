@@ -1290,19 +1290,28 @@ export interface ExplanationExportInfo {
 
 /**
  * The warnings the export dialog shows, one per repository that is private or whose privacy is unknown. Fail closed:
- * a repository GitHub could not answer for is treated as private.
+ * a repository GitHub could not answer for is treated as private. An encrypted file still warns: the passphrase opens it.
  */
-export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: SnapshotCode): string[] {
+export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: SnapshotCode, encrypted = false): string[] {
+  const who = encrypted ? 'Anyone with the file and its passphrase can read it.' : 'Anyone with the file can read it.';
   return repos.flatMap(({ repo, private: isPrivate }) =>
     isPrivate === false
       ? []
       : isPrivate === null
         ? [`Couldn’t check whether ${repo} is private. Treat this file as containing private code.`]
-        : [
-            code === 'diffs'
-              ? `This file contains code from ${repo}. Anyone with the file can read it.`
-              : `This file describes changes in ${repo}. Anyone with the file can read it.`,
-          ]
+        : [code === 'diffs' ? `This file contains code from ${repo}. ${who}` : `This file describes changes in ${repo}. ${who}`]
+  );
+}
+
+/** The same warnings for a shared link (components/ShareLinkDialog.tsx): the link, not a file, is what is passed on. */
+export function sharePrivacyWarnings(repos: readonly RepoPrivacy[], code: SnapshotCode): string[] {
+  const who = 'Anyone with the link can read it.';
+  return repos.flatMap(({ repo, private: isPrivate }) =>
+    isPrivate === false
+      ? []
+      : isPrivate === null
+        ? [`Couldn’t check whether ${repo} is private. Treat this link as containing private code.`]
+        : [code === 'diffs' ? `This link contains code from ${repo}. ${who}` : `This link describes changes in ${repo}. ${who}`]
   );
 }
 

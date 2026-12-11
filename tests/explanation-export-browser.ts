@@ -6,8 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, session } from 'electron';
 import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor } from './workbench-ready';
 import { assertDiffHues, diffHues } from './dependency-graph-hues';
-import { explanationExportHtml } from '../lib/explanation-export-html';
+import { explanationExportHtml, SNAPSHOT_SLOT } from '../lib/explanation-export-html';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
+import { encryptWithPassphrase, takePassFragment } from '../lib/passphrase-crypto';
+import { checkSharedReader } from './share-reader-check';
 
 /**
  * Export as HTML (docs: Exporting an explanation): the fixture page builds a snapshot of a synthetic explanation with the
@@ -15,6 +17,11 @@ import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
  * process does it (src/explanation-export.ts), and the file opens from disk in a window of its own. Checks: the
  * sections render, the diagrams draw in both themes, J and K move between sections, `#s=` opens a section, the code and
  * its gaps show, phones fold the code under the prose, and the page makes no network request and breaks no policy.
+ * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
+ * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
+ * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Share link's
+ * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out. Last,
+ * the same snapshot as a shared link, in the share Worker's pages (tests/share-reader-check.ts).
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -22,6 +29,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/explanation-export');
   try {
     const template = fs.readFileSync(process.env.GNOSIS_READER_TEMPLATE ?? '', 'utf8');
+    let lastBuilt: ExplanationSnapshot | undefined;
     const build = async (code: 'diffs' | 'none', fixtureName = '', change: (snapshot: ExplanationSnapshot) => ExplanationSnapshot = (value) => value, name = fixtureName) => {
       await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=${code}${fixtureName ? `&fixture=${fixtureName}` : ''}`, {
         ready: "document.documentElement.dataset.snapshotBuilt !== undefined",
@@ -30,10 +38,22 @@ void app.whenReady().then(async () => {
       assert.equal(error, '', 'the snapshot builds');
       const snapshot = JSON.parse((await fixture.webContents.executeJavaScript('window.__snapshotJson')) as string) as ExplanationSnapshot;
       const file = path.join(out, `${code}${name ? `-${name}` : ''}.html`);
-      fs.writeFileSync(file, explanationExportHtml(template, change(snapshot)));
+      lastBuilt = change(snapshot);
+      fs.writeFileSync(file, explanationExportHtml(template, lastBuilt));
       return pathToFileURL(file).href;
     };
     const fileUrl = await build('diffs');
+    const diffsSnapshot = lastBuilt;
+    // The same snapshot encrypted, as the main process writes it, at a low work factor (the app's is 600k).
+    const PASSPHRASE = 'orbit maple sincere unwind gravy tadpole';
+    const encrypted = await encryptWithPassphrase(lastBuilt, PASSPHRASE, { iterations: 2000 });
+    const encryptedFile = path.join(out, 'diffs-encrypted.html');
+    fs.writeFileSync(encryptedFile, explanationExportHtml(template, encrypted));
+    const encryptedUrl = pathToFileURL(encryptedFile).href;
+    // A browser without what decryption needs: the page's own first script takes DecompressionStream away.
+    const unsupportedFile = path.join(out, 'diffs-encrypted-unsupported.html');
+    fs.writeFileSync(unsupportedFile, explanationExportHtml(template.replace(SNAPSHOT_SLOT, `<script>window.DecompressionStream=undefined;</script>${SNAPSHOT_SLOT}`), encrypted));
+    const unsupportedUrl = pathToFileURL(unsupportedFile).href;
     const noCodeUrl = await build('none');
     // Outlines, the Symbols line, gaps over changes shown elsewhere (#563) and a migration's schema view.
     const parityUrl = await build('diffs', 'parity');
@@ -58,6 +78,139 @@ void app.whenReady().then(async () => {
       (snapshot) => ({ ...snapshot, sections: snapshot.sections.map((section, index) => ({ ...section, stableId: `s${'abc'[index] ?? index}` })) }),
       'stable-ids'
     );
+
+    // The export dialog (components/ExplanationExportDialog.tsx): Encrypt is off at first, and Export then sends the
+    // snapshot alone, as before; on, a generated passphrase or the user's own, typed twice, with a weak warning.
+    await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=diffs&dialog`, {
+      ready: "document.documentElement.dataset.snapshotBuilt !== undefined",
+    });
+    const dj = <T = unknown>(code: string) => fixture.webContents.executeJavaScript(code) as Promise<T>;
+    const dialogDump =
+      "({encrypt:document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt,submit:document.querySelector('[data-export-submit]')?.disabled,mode:document.querySelector('[data-passphrase-mode][aria-checked=true]')?.dataset.passphraseMode,generated:document.querySelector('[data-generated-passphrase]')?.textContent,strength:document.querySelector('[data-passphrase-strength]')?.dataset.passphraseStrength,weak:!!document.querySelector('[data-passphrase-weak]'),mismatch:!!document.querySelector('[data-passphrase-mismatch]'),done:!!document.querySelector('[data-export-done]'),copied:window.__copied,saves:window.__saves})";
+    const dialogWait = (expression: string, label: string) => waitFor(fixture.webContents, expression, { label, dump: dialogDump });
+    const submit = "document.querySelector('[data-export-submit]')";
+    const saves = (n: number) => `(window.__saves??[]).length===${n}`;
+    const typeInto = (selector: string, value: string) =>
+      dj(`(()=>{const i=document.querySelector('${selector}');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await dialogWait(`document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt==='off'&&!document.querySelector('[data-encrypt-toggle]').checked&&!${submit}.disabled`, 'the dialog opens with Encrypt off');
+    assert.equal(await dj("!!document.querySelector('[data-generated-passphrase], [data-own-passphrase]')"), false, 'no passphrase while Encrypt is off');
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(1)}&&window.__saves[0].args===1`, 'Encrypt off: Export sends the snapshot alone');
+    // On: a generated passphrase of six words, a new one on Regenerate, and Export sends the one shown.
+    await dj("document.querySelector('[data-encrypt-toggle]').click()");
+    const sixWords = "/^[a-z-]+( [a-z-]+){5}$/.test(document.querySelector('[data-generated-passphrase]')?.textContent??'')";
+    // Export waits until the user has the words: Copy, or "I've saved this passphrase". New words need it again.
+    await dialogWait(`${sixWords}&&${submit}.disabled&&document.querySelector('[data-passphrase-mode=generate]').getAttribute('aria-checked')==='true'`, 'Encrypt on: a generated passphrase, Export waits');
+    assert.equal(await dj("!!document.querySelector('[data-export-encrypt-note]')&&!!document.querySelector('[data-copy-passphrase]')"), true, 'the notice and Copy');
+    await dj("document.querySelector('[data-passphrase-saved]').click()");
+    await dialogWait(`!${submit}.disabled`, 'saved: Export is ready');
+    const firstPhrase = await dj<string>("document.querySelector('[data-generated-passphrase]').textContent");
+    await dj("document.querySelector('[data-regenerate-passphrase]').click()");
+    await dialogWait(`${sixWords}&&document.querySelector('[data-generated-passphrase]').textContent!==${JSON.stringify(firstPhrase)}&&!document.querySelector('[data-passphrase-saved]').checked&&${submit}.disabled`, 'Regenerate makes another, to be saved again');
+    await dj("document.querySelector('[data-passphrase-saved]').click()");
+    await dialogWait(`!${submit}.disabled`, 'saved again: Export is ready');
+    const shownPhrase = await dj<string>("document.querySelector('[data-generated-passphrase]').textContent");
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(2)}&&window.__saves[1].args===2&&window.__saves[1].passphrase===${JSON.stringify(shownPhrase)}`, 'Export sends the generated passphrase');
+    // Use my own: too short, then a mismatch, both refused; a weak one warns and may still be used.
+    await dj("document.querySelector('[data-passphrase-mode=own]').click()");
+    await dialogWait(`!!document.querySelector('[data-own-passphrase]')&&!document.querySelector('[data-generated-passphrase]')&&${submit}.disabled`, 'Use my own');
+    await typeInto('[data-own-passphrase]', 'short');
+    await dialogWait(`document.querySelector('[data-passphrase-strength]').dataset.passphraseStrength==='too-short'&&${submit}.disabled`, 'too short is refused');
+    await typeInto('[data-own-passphrase]', 'password1234');
+    await typeInto('[data-confirm-passphrase]', 'password1235');
+    await dialogWait(`!!document.querySelector('[data-passphrase-mismatch]')&&!!document.querySelector('[data-passphrase-weak]')&&${submit}.disabled`, 'a mismatch is refused, and the weak one warns');
+    await typeInto('[data-confirm-passphrase]', 'password1234');
+    await dialogWait(`!document.querySelector('[data-passphrase-mismatch]')&&!!document.querySelector('[data-passphrase-weak]')&&!${submit}.disabled`, 'past the warning, a weak passphrase may be used');
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(3)}&&window.__saves[2].passphrase==='password1234'`, 'Export sends the own passphrase');
+    // Off again: the plain export, and the passphrase is gone.
+    await dj("document.querySelector('[data-encrypt-toggle]').click()");
+    await dialogWait(`document.querySelector('[data-export-encrypt]').dataset.exportEncrypt==='off'&&!document.querySelector('[data-own-passphrase]')&&!${submit}.disabled`, 'Encrypt off again');
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(4)}&&window.__saves[3].args===1`, 'Encrypt off: the plain export again');
+    // Encrypted and saved: the dialog stays on its result and offers Copy link ending, `#pass=` with the passphrase
+    // encoded, here one typed with spaces, `&`, `#`, `=` and accents. The passphrase itself is not on the page.
+    const own = 'Tom & Jerry #42 = ünïcode';
+    await dj(
+      "window.__copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copied.push(text)}}});window.__savePath='/tmp/explanation-encrypted.html';void 0"
+    );
+    await dj("document.querySelector('[data-encrypt-toggle]').click()");
+    await dialogWait("document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt==='on'", 'Encrypt on again');
+    await dj("document.querySelector('[data-passphrase-mode=own]').click()");
+    await dialogWait("!!document.querySelector('[data-own-passphrase]')", 'Use my own again');
+    await typeInto('[data-own-passphrase]', own);
+    await typeInto('[data-confirm-passphrase]', own);
+    await dialogWait(`!${submit}.disabled`, 'the own passphrase is usable');
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(5)}&&!!document.querySelector('[data-export-done] [data-copy-link-ending]')`, 'an encrypted export offers Copy link ending');
+    assert.equal(await dj("document.body.textContent.includes('Jerry #42')||document.body.textContent.includes('ünïcode')"), false, 'the passphrase is not on the page');
+    await dj("document.querySelector('[data-copy-link-ending]').click()");
+    await dialogWait('(window.__copied??[]).length===1', 'Copy link ending copies');
+    const ending = await dj<string>('window.__copied[0]');
+    assert.equal(ending, `#pass=${encodeURIComponent(own)}`, 'the link ending');
+    assert.equal(takePassFragment(`${ending}&s=3`).passphrase, own, 'the ending carries the passphrase back');
+
+    // Share link (components/ShareLinkDialog.tsx) on a fake gnosis.to: signed out, then GitHub's code with Copy and
+    // Open, then signed in, then a link with the chosen expiry and no preview text, then Copy.
+    const shareUrl = `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=diffs&share`;
+    const shareDump =
+      "({state:document.querySelector('[data-share-state]')?.dataset.shareState,done:!!document.querySelector('[data-share-done]'),create:document.querySelector('[data-share-create]')?.disabled,error:document.querySelector('[data-share-error]')?.textContent,share:window.__share,copied:window.__copied})";
+    const shareWait = (expression: string, label: string) => waitFor(fixture.webContents, expression, { label, dump: shareDump });
+    const stubClipboard = "window.__copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copied.push(text)}}});void 0";
+    await loadWorkbenchPage(fixture, shareUrl, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await dj(stubClipboard);
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&!!document.querySelector('[data-share-sign-in]')", 'Share link opens signed out');
+    assert.equal(await dj("!!document.querySelector('[data-share-create]')"), false, 'no Create link while signed out');
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='code'&&document.querySelector('[data-share-user-code]')?.textContent==='WXYZ-1234'", 'the sign-in code shows');
+    await dj("document.querySelector('[data-share-copy-code]').click()");
+    await shareWait("window.__copied.includes('WXYZ-1234')", 'Copy code copies the code');
+    await dj("document.querySelector('[data-share-open-github]').click()");
+    await shareWait("window.__share.opened.includes('https://github.com/login/device')", 'Open GitHub opens the device page');
+    await dj('window.__shareApprove()');
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-in'&&document.querySelector('[data-share-account]')?.textContent.includes('octo')&&document.querySelector('[data-share-create]')?.disabled===false", 'signed in, ready to create');
+    // Preview text is off by default; a private repository is named in the warning.
+    assert.equal(await dj("document.querySelector('[data-share-preview]').checked"), false, 'preview text off by default');
+    assert.equal(await dj("[...document.querySelectorAll('[data-share-private]')].some(p=>p.textContent.includes('klang/engine'))"), true, 'the private-repo warning');
+    await dj("document.querySelector('[data-share-expiry=\"30\"]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("!!document.querySelector('[data-share-done]')&&window.__share.created.length===1", 'the link is created');
+    assert.deepEqual(await dj("window.__share.created[0].options"), { expiresInDays: 30, preview: null }, 'expiry sent, no preview text');
+    assert.deepEqual(await dj("window.__share.created[0].repos"), ['klang/engine']);
+    const link = await dj<string>("document.querySelector('[data-share-url]').value");
+    assert.match(link, /^https:\/\/gnosis\.to\/e\/\w{22}#key=/, 'the link shows');
+    await dj("document.querySelector('[data-share-copy]').click()");
+    await shareWait(`window.__copied.at(-1)===${JSON.stringify(link)}`, 'Copy copies the link');
+    // Signed in already: opted-in preview text starts as the explanation's title, and Sign out signs out.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
+    assert.equal(await dj("!!document.querySelector('[data-share-plaintext]')"), false, 'no plaintext line in a signed build');
+    await dj("document.querySelector('[data-share-preview]').click()");
+    await shareWait("document.querySelector('[data-share-preview-title]')?.value.length>0", 'the preview title field shows');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait('window.__share.created.length===1', 'the link with preview text is created');
+    const sent = await dj<{ options: { expiresInDays: number | null; preview: { title: string } | null }; title: string }>('window.__share.created[0]');
+    assert.equal(sent.options.preview?.title, sent.title, 'the preview title is the explanation’s');
+    assert.equal(sent.options.expiresInDays, null, 'no expiry by default');
+    // An unsigned build keeps the sign-in without keychain encryption, and the dialog says so in one quiet line.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&plaintext`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false&&!!document.querySelector('[data-share-plaintext]')", 'the unsigned-build line shows');
+    // The explanation changes while Create link runs, and again after: the dialog finishes and keeps the link.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&hold`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'ready to create');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("window.__share.created.length===1&&document.querySelector('[data-share-create]')?.textContent==='Creating…'", 'Create link runs');
+    await dj('window.__shareBump()');
+    await dj('window.__shareRelease()');
+    await shareWait("!!document.querySelector('[data-share-done]')", 'the link shows after a version change during Create');
+    await dj('window.__shareBump()');
+    await shareWait("document.documentElement.dataset.shareVersion==='2'", 'a second version change is rendered');
+    assert.equal(await dj("!!document.querySelector('[data-share-done]')&&!!document.querySelector('[data-share-url]')?.value"), true, 'the link stays after a version change');
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
+    await dj("document.querySelector('[data-share-sign-out]').click()");
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&window.__share.signOuts===1", 'Sign out signs out');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -77,7 +230,7 @@ void app.whenReady().then(async () => {
         throw new Error(`${code}: ${String(e)}`);
       }) as Promise<T>;
     const dump =
-      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,picker:document.querySelector('.snapshot-section-picker')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,nav:window.__readerNav,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,locked:document.documentElement.dataset.snapshotLocked,unlockError:document.querySelector('[data-unlock-error]')?.dataset.unlockError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,picker:document.querySelector('.snapshot-section-picker')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,nav:window.__readerNav,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
     const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
     const capture = async (name: string) => {
       if (!screenshotsEnabled()) return settleStill(win);
@@ -616,11 +769,101 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`!!${graph}.querySelector('.dependency-graph-full')`), false, 'no link to Changes in an export');
     await capture('export-dependency-hubs');
 
+    // An encrypted file: a passphrase screen with nothing of the explanation on it; a wrong passphrase says so and the
+    // field stays for another try; the right one shows the reader exactly as the plain file shows it.
+    const readerView =
+      "JSON.stringify({title:document.title,sections:[...document.querySelectorAll('[data-snapshot-section]')].map(s=>[s.dataset.snapshotSection,s.querySelector('h2')?.textContent,s.querySelector('.snapshot-prose')?.textContent]),diagrams:document.querySelectorAll('[data-diagram-id]').length})";
+    const settled = `${hunks}.length===2&&${hunks}.every(h=>h.shadowRoot?.querySelector('[data-line]'))&&(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===8&&d.every(e=>e.dataset.rendered&&e.querySelector('svg'))})()`;
+    await open(fileUrl);
+    await wait(settled, 'the plain file settles');
+    const plainView = await js<string>(readerView);
+    const openLocked = async (url: string) => {
+      // A fresh document each time: the same file with another fragment would only scroll the unlocked page.
+      await win.loadURL('about:blank');
+      await win.loadURL(url);
+      await wait("!!document.querySelector('[data-unlock-input]')&&document.documentElement.dataset.snapshotLocked!==undefined", 'the passphrase screen');
+    };
+    const tryPassphrase = (passphrase: string) =>
+      js(`(()=>{const i=document.querySelector('[data-unlock-input]');i.value=${JSON.stringify(passphrase)};i.form.requestSubmit()})()`);
+    await openLocked(encryptedUrl);
+    assert.equal(await js('document.title'), 'Gnosis explanation', 'no title before unlock');
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 0);
+    assert.equal(await js("document.body.textContent.includes('Bound work before it reaches the worker')"), false);
+    assert.equal(await js("document.activeElement===document.querySelector('[data-unlock-input]')"), true, 'the field has focus');
+    await capture('unlock');
+    await js("document.documentElement.classList.toggle('dark')");
+    await capture('unlock-other-theme');
+    await js("document.documentElement.classList.toggle('dark')");
+    await tryPassphrase('orbit maple sincere unwind gravy tadpoles');
+    await wait("document.querySelector('[data-unlock-error]')?.dataset.unlockError==='passphrase'&&!document.querySelector('[data-unlock-input]').disabled", 'a wrong passphrase says so');
+    assert.equal(await js('document.documentElement.dataset.snapshotLocked'), '', 'still locked');
+    await wait("document.activeElement===document.querySelector('[data-unlock-input]')", 'the field is ready for another try');
+    await capture('unlock-wrong');
+    await tryPassphrase(PASSPHRASE);
+    await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.snapshotLocked===undefined", 'the passphrase unlocks');
+    assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
+    await wait(settled, 'the unlocked file settles');
+    assert.equal(await js<string>(readerView), plainView, 'the unlocked reader shows what the plain file shows');
+    // `#s=3` after unlock opens section 3, and J and K still write the fragment.
+    await openLocked(`${encryptedUrl}#s=3`);
+    await tryPassphrase(PASSPHRASE);
+    await wait(
+      `(()=>{const s=document.querySelector('[data-snapshot-section="3"]');if(!s)return false;const top=s.getBoundingClientRect().top;return document.documentElement.dataset.readerSection==='3'&&top>=0&&top<200})()`,
+      'the fragment opens section 3 after unlock'
+    );
+    await key('k');
+    await wait("location.hash==='#s=2'", 'K moves to section 2 after unlock');
+    // A link with the passphrase (`#pass=`, the dialog's Copy link ending): it opens without the passphrase screen, and
+    // `pass` leaves the URL, other keys kept. A wrong one shows the screen, saying so. Nothing keeps the passphrase.
+    const openFresh = async (url: string) => {
+      await win.loadURL('about:blank');
+      await win.loadURL(url);
+    };
+    const byLink = "document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.snapshotLocked===undefined&&document.documentElement.dataset.snapshotUnlockedBy==='link'";
+    const passLink = `${encryptedUrl}#pass=${encodeURIComponent(PASSPHRASE)}`;
+    await openFresh(passLink);
+    await wait(byLink, '#pass= unlocks without the screen');
+    assert.equal(await js("location.href.includes('pass=')"), false, 'pass leaves the URL');
+    assert.equal(await js("!!document.querySelector('[data-unlock-input]')"), false);
+    await wait(settled, 'the file opened by its link settles');
+    assert.equal(await js<string>(readerView), plainView, 'the link opens the same reader');
+    assert.equal(
+      await js(`[document.documentElement.outerHTML,document.title,JSON.stringify({...localStorage}),JSON.stringify({...sessionStorage}),JSON.stringify(history.state)].some(t=>t.includes(${JSON.stringify(PASSPHRASE)})||t.includes(${JSON.stringify(encodeURIComponent(PASSPHRASE))}))`),
+      false,
+      'the passphrase is not in the page, title or storage'
+    );
+    await openFresh(`${passLink}&s=3`);
+    await wait(
+      `${byLink}&&/^#s=3(&|$)/.test(location.hash)&&(()=>{const s=document.querySelector('[data-snapshot-section="3"]');if(!s)return false;const top=s.getBoundingClientRect().top;return document.documentElement.dataset.readerSection==='3'&&top>=0&&top<200})()`,
+      '#pass=…&s=3 opens section 3'
+    );
+    await openFresh(`${encryptedUrl}#pass=${encodeURIComponent('orbit maple')}&s=2`);
+    await wait("document.querySelector('[data-unlock-error]')?.dataset.unlockError==='link'&&!!document.querySelector('[data-unlock-input]')", "a wrong #pass= shows the screen, saying so");
+    assert.equal(await js('location.hash'), '#s=2', 'pass leaves the URL, s stays');
+    assert.equal(await js("document.querySelector('[data-unlock-input]').value"), '', 'the field starts empty');
+    // A `#pass=` added to the open page, after its fragment: taken out and tried while the screen shows.
+    await js(`location.hash=${JSON.stringify(`#s=2#pass=${encodeURIComponent(PASSPHRASE)}`)}`);
+    await wait(`${byLink}&&document.documentElement.dataset.readerSection==='2'&&!location.href.includes('pass=')`, 'a #pass= added to the page unlocks it, at section 2');
+    // A plain file ignores `pass`, and drops it from the URL all the same.
+    await openFresh(`${fileUrl}#pass=x&s=2`);
+    await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.readerSection==='2'&&!location.hash.includes('pass')", 'a plain file ignores pass');
+    // A `#pass=` added after the open reader's fragment: the reader still follows `s` (popstate comes first), and pass goes.
+    await js("location.hash='#s=3#pass=abc'");
+    await wait("document.documentElement.dataset.readerSection==='3'&&location.hash==='#s=3'", 'the open reader lands on section 3, pass removed');
+    // No WebCrypto or gzip streams: a plain "can't decrypt in this browser", and no passphrase field.
+    await win.loadURL(unsupportedUrl);
+    await wait('document.documentElement.dataset.snapshotUnsupported!==undefined', "the browser can't decrypt");
+    assert.equal(await js("!!document.querySelector('[data-unlock-input]')"), false);
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
     assert.deepEqual(remote, [], 'no network requests');
     assert.deepEqual(policy, [], 'no policy violations');
+    win.destroy();
+
+    // The same snapshot as a shared link (gnosis.to/e/<id>#key=…), in the Worker's pages (tests/share-reader-check.ts).
+    if (!diffsSnapshot) throw new Error('The diffs snapshot was not built.');
+    await checkSharedReader(diffsSnapshot, template, process.env.GNOSIS_SHARE_CLIENT ?? '');
     console.log('explanation-export: all checks passed');
     app.exit(0);
   } catch (error) {
