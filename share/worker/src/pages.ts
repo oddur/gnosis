@@ -8,7 +8,7 @@ import { CONTENT_CLIENT } from './generated/content-client';
  *
  *   https://gnosis.to/e/<id>#key=…              the shell: a frame and a few lines of script. It holds no content and
  *                                                no key; its only text is the opt-in preview, for link unfurlers.
- *   https://<content origin>/c/<id>             the reader, in a sandboxed frame on another registrable domain. It gets
+ *   https://<content origin>/c/<id>             the reader, in a sandboxed frame on another origin (share.gnosis.to). It gets
  *                                                the fragment from the shell by postMessage, fetches the envelope from
  *                                                its own origin, decrypts it, and renders it.
  *
