@@ -19,7 +19,7 @@ import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
-import { HUNK_TAGS_SCHEMA_FIELD, HUNK_TAGS_WRITER_DIRECTIVE, normalizeWriterHunkTags, shownHunkIds } from './hunk-tags';
+import { HUNK_TAGS_SCHEMA_FIELD, HUNK_TAGS_WRITER_DIRECTIVE, normalizeWriterHunkTags } from './hunk-tags';
 import { EDUCATIONAL_TERMS_PER_SECTION, normalizeSectionTerms, TERMS_PER_SECTION, termsDirective } from './explanation-terms';
 import {
   fixedShapeDirective,
@@ -665,6 +665,8 @@ function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
 
 export interface GenerateSlideOptions {
   topicContext: string;
+  /** The hunk IDs the context's `<diff_hunks>` show (lib/context-builder.ts `writerShownHunkIds`): its tags may name only these. */
+  shownHunkIds?: readonly string[];
   providerName: Provider;
   model: ModelId;
   instructions?: string;
@@ -757,8 +759,8 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   // Research findings (lib/research-prompt.ts): the directive goes in the user message, after the context and before
   // the schema, only when this section's context carries findings. The system prompt stays the same for every writer.
   const findingsNote = writerFindingsNote(topicContext);
-  // The hunks this section shows: the only ones its tags may name.
-  const shownHunks = shownHunkIds(topicContext);
+  // The hunks this section shows, as its context builder listed them: the only ones its tags may name. None given, no tags.
+  const shownHunks = new Set(opts.shownHunkIds ?? []);
 
   const suffix = WRITER_USER_SUFFIX.replace(
     '{{SVG_FIELD}}',

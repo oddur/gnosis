@@ -1591,6 +1591,7 @@ export function ChangesDiff<A>({
               fileRule: hunkTags.fileRule,
               places: hunkTags.places,
               noise: noise ? changeBlocks([hunk]).map((block) => noise.kinds.get(blockKey(block))) : undefined,
+              toolRead: noise?.toolRead,
               hunk,
             })
           : undefined,
@@ -1598,7 +1599,7 @@ export function ChangesDiff<A>({
     });
     cache.current = next;
     return result;
-  }, [parts, file.name, file.prevName, file.status, quietKinds, noise?.filter.whitespace, noise?.filter.formatting, noise?.filter.comments, noise?.filter.imports, noise?.kinds, hunkTags?.fileRule, hunkTags?.places]);
+  }, [parts, file.name, file.prevName, file.status, quietKinds, noise?.filter.whitespace, noise?.filter.formatting, noise?.filter.comments, noise?.filter.imports, noise?.kinds, noise?.toolRead, hunkTags?.fileRule, hunkTags?.places]);
   // Quiet lines in hunks that also change code: dimmed, not hidden.
   const noiseLines = useMemo(() => {
     const result = new Set<string>();
@@ -2626,7 +2627,7 @@ export function ChangesDiff<A>({
     // Show only: a hunk with another tag is one bar, unless it holds the line to show. Its notes (comments, markers)
     // fold with it: the filter hides the others.
     const only = hunkTags?.only;
-    if (only && block.changed && !shownByTagFilter(block.tag?.entry, only) && !block.slices.some((slice) => slice.key === targetKey)) {
+    if (only && block.changed && !shownByTagFilter(block.tag?.tags, only) && !block.slices.some((slice) => slice.key === targetKey)) {
       current.children.push(<TagFilterBar key={`tag-filter-${block.key}`} only={only} rows={block.rows} lines={block.lines} />);
       return;
     }

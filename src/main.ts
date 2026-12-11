@@ -24,7 +24,7 @@ import {
 
 import { explanationFiles as setupFiles, explanationRepository, loadExplanationSetup, type SourceIdentity } from './explanation-setup';
 import { applyNoise, classifiedNoise, contextOnlyHunks, noiseRequests, normalizeNoiseReduction, ruleNoise, type ClassifiedNoise, type NoiseReduction } from '../lib/explanation-noise';
-import { explanationTagRules, sectionHunkTags, withHunkTags } from '../lib/hunk-tags';
+import { explanationTagRules, savedFileKinds, sectionHunkTags, withHunkTags } from '../lib/hunk-tags';
 import { plannerEvidence } from '../lib/review-planning';
 import { hunkOwners, ownedHunkIds, ownerSections, resolveDiffHunks, shownElsewhere } from '../lib/hunk-ownership';
 import { sliceRequests } from '../lib/explanation-slices';
@@ -212,7 +212,7 @@ import {
   normalizeModelSelection,
 } from '../lib/models';
 import { buildExplanationSource, refineExplanationText } from '../lib/review-refinement';
-import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../lib/context-builder';
+import { buildContextPackage, buildPlannerContext, buildTopicContext, writerShownHunkIds } from '../lib/context-builder';
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
 import { affectedSymbolsSection, prAffectedSymbols } from '../lib/explanation-context';
@@ -4259,6 +4259,15 @@ async function runExplanationGeneration(
           schemaFor(topicHunkIds),
         );
       });
+      // The hunks each writer's <diff_hunks> show, from the same inputs as its context: the IDs its tags may name.
+      const topicShown = sortedTopics.map((topic, idx) =>
+        writerShownHunkIds(
+          topic.hunkIds,
+          hunkMap,
+          focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx, keptCount),
+          focus ? { owned: ownedHunkIds(topic.hunkIds, owners, idx), unitHunk: (id) => focus.units.get(id)?.hunkId } : undefined
+        )
+      );
       const topicHunks = sortedTopics.map((topic, idx) =>
         focus ? focusDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), focus, hunkMap) : resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), hunkMap)
       );
@@ -4342,6 +4351,7 @@ async function runExplanationGeneration(
             if (!saved) explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'writing' });
             const writerOutput = saved ?? await generateSlide({
               topicContext: topicCtx,
+              shownHunkIds: topicShown[idx],
               providerName: provider,
               model,
               instructions,
@@ -4813,6 +4823,8 @@ async function runExplanationGeneration(
       },
       projectClaudeContext: projectClaudeContext ?? undefined,
       changedFiles: fileMetadata,
+      // The kinds the code-class rule tags read, where they differ from the path's (lib/hunk-tags-changes.ts).
+      ...savedFileKinds(inventory),
     };
 
     includeImageChanges(reviewGuide);

@@ -50,6 +50,7 @@ export function RawFileFilters({
               {hidden} hidden
             </span>
           )}
+          {tagOnly && <span className="file-filter-count" data-tag-only={tagOnly}>{hunkTagInfo(tagOnly).label} only</span>}
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -115,14 +116,16 @@ export function RawFileFilters({
             </fieldset>
           )}
           <p>Applies to Changes and Commits. Hidden files still count toward review progress.</p>
-          {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0) && (
+          {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0 || !!tagOnly) && (
             <Button
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() =>
-                void filters.update({ filters: { hideGenerated: false, hideTests: false, hiddenExtensions: [] } })
-              }
+              onClick={() => {
+                onTagOnly?.(undefined);
+                if (state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0)
+                  void filters.update({ filters: { hideGenerated: false, hideTests: false, hiddenExtensions: [] } });
+              }}
             >
               Show hidden files
             </Button>

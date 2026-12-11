@@ -331,6 +331,12 @@ export interface ReviewGuide {
   /** Reduce noise: the level and the hunks left out of the explanation, listed in the overview. */
   noiseReduction?: import('./explanation-noise').NoiseReduction;
   /**
+   * Each file's kinds as generation classified them (Changes' inventory: generated headers, the reader's overrides then),
+   * by the explanation's path, for files whose kinds differ from their path's. The code-class rule tags read them
+   * (lib/hunk-tags-changes.ts `explanationFileRule`). Absent in explanations written before tags.
+   */
+  fileKinds?: Record<string, import('./file-kinds').FileKinds>;
+  /**
    * Public API changes (#397, lib/public-api.ts): the files whose public signatures the change adds, removes or changes,
    * read when the explanation was written. Files without such changes, or in languages without rules, are not listed.
    */

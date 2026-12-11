@@ -758,6 +758,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   terms={snapshot.terms}
                   // One section has no overview: the note and open points close its prose, as in the tab.
                   {...sectionCloser(snapshot, index)}
+                  // One section has no section list: its count line closes its prose, as in the tab.
+                  lookClosely={sections.length === 1 ? <LookCloselyLine counts={lookClosely} onJump={jumpToTag} /> : undefined}
                 />
               ))}
               <footer className="snapshot-footer">
@@ -794,7 +796,9 @@ function SnapshotSectionView({
   terms,
   note,
   openPoints,
+  lookClosely,
 }: {
+  lookClosely?: ReactNode;
   note?: string;
   openPoints?: string[];
   section: SnapshotSection;
@@ -952,6 +956,7 @@ function SnapshotSectionView({
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
         <ExplanationOpenPoints points={openPoints} capped />
+        {lookClosely}
         {note && <p className="explanation-verification">{note}</p>}
         {section.checks.length > 0 && (
           <div className="editorial-callout snapshot-checks">

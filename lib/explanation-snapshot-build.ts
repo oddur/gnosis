@@ -33,7 +33,7 @@ import { imageMimeType } from './review-images';
 import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
 import { fileCategory } from './file-categories';
-import { ruleHunkTag, slideTagPlaces, viewHunkTag } from './hunk-tags';
+import { ruleHunkTag, slideTagPlaces, viewHunkTag, type HunkTagEntry } from './hunk-tags';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
 import { capOpenPoint } from './open-points';
@@ -172,6 +172,11 @@ export interface SnapshotOptions {
    * and the code link as they do in the tab. Without it, nothing links.
    */
   symbols?: SymbolResolver;
+  /**
+   * A file's code-class rule tag, from the kinds and overrides Changes reads (lib/hunk-tags-changes.ts
+   * `explanationFileRule`); its path's by default.
+   */
+  fileRule?: (filePath: string) => HunkTagEntry | undefined;
 }
 
 /** The file blocks a section's code column shows, cut as SlideView and ReviewDiff cut them. */
@@ -211,6 +216,8 @@ export function sectionDiffInputs(
         path: displayPath(review, group.filePath),
         // The diff's own path and patch (ReviewDiff `saved.patch`), for its breadcrumbs and names.
         filePath: group.filePath,
+        // Which block of the file it is in the section, as SlideView numbers them (`data-file-run`).
+        run: group.run,
         patch: shown.patch,
         ...(known?.previousFilename ? { previousPath: displayPath(review, known.previousFilename) } : {}),
         ...(isStatus(status) ? { status } : {}),
@@ -232,6 +239,7 @@ export type SectionDiffInput = SnapshotDiffInput & {
   previousPath?: string;
   /** The diff's own path (a stack's carries its PR's prefix) and its shown hunks' patch. */
   filePath: string;
+  run: number;
   patch: string;
   /** The shown hunks as ReviewDiff has them, before hidden characters become markers: what its gaps and outline read. */
   gapHunks: GapHunk[];
@@ -665,7 +673,7 @@ export async function buildExplanationSnapshot(
       // Code-class tags (lib/hunk-tags.ts), found as the tab finds them: the file's rule, then the section's tags by place.
       const tagPlaces = slideTagPlaces(slide);
       files = await Promise.all(
-        inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
+        inputs.map(async ({ previousPath, filePath, run: _run, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
           themes.add(shown.theme);
           // The inline explanations on this block, placed as the tab's diff places them; the rows they go under are
           // annotated in the highlighted hunks, as the tab's are.
@@ -690,7 +698,7 @@ export async function buildExplanationSnapshot(
             input.status
           );
           const symbols = linker.hunkSymbols(filePath, input.hunks);
-          const fileRule = ruleHunkTag({ category: fileCategory(sourceForPath(review, filePath).path) });
+          const fileRule = options.fileRule ? options.fileRule(filePath) : ruleHunkTag({ category: fileCategory(sourceForPath(review, filePath).path) });
           const tags = input.hunks.map((hunk) => viewHunkTag({ fileRule, places: tagPlaces.get(filePath), hunk }));
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.

@@ -1,5 +1,7 @@
 import { createContext } from 'react';
-import { reviewTagPlaces, type HunkTag, type HunkTagPlace } from './hunk-tags';
+import { reviewTagPlaces, ruleHunkTag, type HunkTag, type HunkTagEntry, type HunkTagPlace } from './hunk-tags';
+import { fileCategory } from './file-categories';
+import { effectiveFileKinds, fileOverrideKey, OVERRIDE_REASON, pathFileKinds, type FileFilterState, type FileKinds } from './file-kinds';
 import type { ReviewGuide } from './types';
 import { sourceForPath } from './workbench';
 
@@ -44,4 +46,28 @@ export function explainedHunkTags(review: ReviewGuide | undefined): ExplainedHun
     },
     files: tags,
   };
+}
+
+/**
+ * An explanation file's code-class rule tag, from the same kinds Changes reads: the kinds generation classified the
+ * file with (`ReviewGuide.fileKinds`, Changes' inventory with its generated headers), else its path's, with the
+ * reader's current overrides on top, as `effectiveFileKinds` applies them in Changes. An override saved then but
+ * removed since no longer counts. The Explanation's diffs, its count line and exports all use this.
+ */
+export function explanationFileRule(
+  review: Pick<ReviewGuide, 'snapshot' | 'prUrl' | 'fileKinds'>,
+  filePath: string,
+  overrides: FileFilterState['overrides']
+): HunkTagEntry | undefined {
+  const { member, path } = sourceForPath(review as ReviewGuide, filePath);
+  const repo = member?.repo ?? /github\.com\/([^/]+\/[^/]+)\//.exec(review.prUrl)?.[1] ?? '';
+  const detected = pathFileKinds(path);
+  const saved = review.fileKinds?.[filePath];
+  const base: FileKinds = saved
+    ? {
+        generated: saved.generated.reason === OVERRIDE_REASON ? detected.generated : saved.generated,
+        test: saved.test.reason === OVERRIDE_REASON ? detected.test : saved.test,
+      }
+    : detected;
+  return ruleHunkTag({ category: fileCategory(path, effectiveFileKinds(base, overrides[fileOverrideKey(repo, path)])) });
 }

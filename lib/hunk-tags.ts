@@ -2,7 +2,6 @@ import { fileCategory, type FileCategory } from './file-categories';
 import { pathFileKinds, type FileKinds } from './file-kinds';
 import type { NoiseKind } from './semantic-noise';
 import { hunkRows, rangeRows, type Row } from './explanation-ranges';
-import { groupSlideHunks } from './slide-file-groups';
 import type { DiffHunk, Slide } from './types';
 
 /**
@@ -300,45 +299,76 @@ export interface PlacedHunk {
   rows: readonly { type: ' ' | '+' | '-' }[];
 }
 
-/** The first place whose line is one of this hunk's changed lines; undefined when none is. */
-export function placeInHunk<P extends Pick<HunkTagPlace, 'side' | 'line'>>(places: readonly P[], hunk: PlacedHunk): P | undefined {
-  if (!places.length) return undefined;
-  const lines = new Set<string>();
+/** A hunk's changed lines, as places in row order: `a41` for an added line, `b12` for a deleted one. */
+function changedPlaces(hunk: PlacedHunk): { side: 'after' | 'before'; line: number }[] {
+  const out: { side: 'after' | 'before'; line: number }[] = [];
   let oldLine = hunk.oldStart,
     newLine = hunk.newStart;
   for (const row of hunk.rows) {
-    if (row.type === '+') lines.add(`a${newLine}`);
-    if (row.type === '-') lines.add(`b${oldLine}`);
+    if (row.type === '+') out.push({ side: 'after', line: newLine });
+    if (row.type === '-') out.push({ side: 'before', line: oldLine });
     if (row.type !== '+') oldLine++;
     if (row.type !== '-') newLine++;
   }
-  return places.find((place) => lines.has(placeId(place)));
+  return out;
+}
+
+/** Every place whose line is one of this hunk's changed lines, in the hunk's row order. */
+export function placesInHunk<P extends Pick<HunkTagPlace, 'side' | 'line'>>(places: readonly P[], hunk: PlacedHunk): P[] {
+  if (!places.length) return [];
+  const byId = new Map<string, P>();
+  for (const place of places) if (!byId.has(placeId(place))) byId.set(placeId(place), place);
+  return changedPlaces(hunk).flatMap((line) => {
+    const place = byId.get(placeId(line));
+    return place ? [place] : [];
+  });
+}
+
+/** The first place whose line is one of this hunk's changed lines; undefined when none is. */
+export const placeInHunk = <P extends Pick<HunkTagPlace, 'side' | 'line'>>(places: readonly P[], hunk: PlacedHunk): P | undefined =>
+  placesInHunk(places, hunk)[0];
+
+const GROUP_RANK: Record<HunkTagGroup, number> = { look: 0, main: 1, supporting: 2 };
+
+/** A view's tag for one hunk, with every tag the hunk holds (the filter's) and the place a count line jumps to. */
+export interface ViewHunkTag {
+  entry: HunkTagEntry;
+  at?: string;
+  /** Every tag the hunk holds: the rule's alone, or each place's (a Changes hunk can hold several sliced units). */
+  tags: HunkTag[];
 }
 
 /**
- * A view's tag for one hunk: the file's rule wins; else the explanation's saved tag at one of its changed lines (merged
- * with the rules when it was written, which knew the comments a tool reads); else the change's rule, when the view
- * knows its quiet changes; else none. Changes and the Explanation both call this, so a hunk reads the same in both.
+ * A view's tag for one hunk: the file's rule wins; else the explanation's saved tags at its changed lines (merged
+ * with the rules when they were written): the riskiest group's, the first in line order on a tie; else the change's
+ * rule, when the view knows its quiet changes and no changed line is a comment a tool reads (`toolRead`; unknown
+ * reads as read); else none. Changes, the Explanation and exports all call this, so a hunk reads the same in each.
  */
 export function viewHunkTag(input: {
   fileRule?: HunkTagEntry;
   noise?: readonly (NoiseKind | undefined)[];
   places?: readonly HunkTagPlace[];
   hunk: PlacedHunk;
-}): { entry: HunkTagEntry; at?: string } | undefined {
-  const place = input.places && placeInHunk(input.places, input.hunk);
-  const at = place ? { at: placeId(place) } : {};
-  if (input.fileRule) return { entry: input.fileRule, ...at };
-  if (place) return { entry: place.entry, ...at };
+  toolRead?: (side: 'after' | 'before', line: number) => boolean;
+}): ViewHunkTag | undefined {
+  const found = input.places ? placesInHunk(input.places, input.hunk) : [];
+  let lead: HunkTagPlace | undefined;
+  for (const place of found) if (!lead || GROUP_RANK[hunkTagInfo(place.entry.tag).group] < GROUP_RANK[hunkTagInfo(lead.entry.tag).group]) lead = place;
+  const at = lead ? { at: placeId(lead) } : {};
+  if (input.fileRule) return { entry: input.fileRule, ...at, tags: [input.fileRule.tag] };
+  if (lead) return { entry: lead.entry, ...at, tags: [...new Set(found.map((place) => place.entry.tag))] };
   const rule = ruleHunkTag({ noise: input.noise });
-  return rule ? { entry: rule } : undefined;
+  if (!rule) return undefined;
+  const toolRead = input.toolRead;
+  if (!toolRead || changedPlaces(input.hunk).some((line) => toolRead(line.side, line.line))) return undefined;
+  return { entry: rule, tags: [rule.tag] };
 }
 
 // ── Changes' filter ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/** "Show only: <tag>": whether a hunk with this tag shows. No filter shows every hunk; an untagged hunk only then. */
-export const shownByTagFilter = (entry: Pick<HunkTagEntry, 'tag'> | undefined, only: HunkTag | undefined): boolean =>
-  !only || entry?.tag === only;
+/** "Show only: <tag>": whether a hunk holding these tags shows. No filter shows every hunk; an untagged one only then. */
+export const shownByTagFilter = (tags: readonly HunkTag[] | undefined, only: HunkTag | undefined): boolean =>
+  !only || !!tags?.includes(only);
 
 /**
  * Whether a file can hold a hunk the filter shows, from what is known before its diff is read: the file's rule tag,
@@ -369,25 +399,27 @@ export interface LookCloselyCount {
   targets: HunkTagTarget[];
 }
 
+/** A hunk a view draws, with the tag its chip shows (`viewHunkTag`): what the count line counts. */
+export interface DrawnHunkTag {
+  section: number;
+  filePath: string;
+  run: number;
+  tag?: { entry: Pick<HunkTagEntry, 'tag'>; at?: string };
+}
+
 /**
- * The count line under the section list: "Look closely: 2 Security · 1 Data · 3 API". Each "look closely" tag the
- * explanation's shown hunks carry, in list order, with its hunks in reading order. Empty when there are none.
+ * The count line under the section list: "Look closely: 2 Security · 1 Data · 3 API". It counts the hunks the view
+ * draws by the tag each chip shows, so it always agrees with the chips: each "look closely" tag, in list order, with
+ * its hunks in reading order. A hunk with no place to jump to is not counted. Empty when there are none.
  */
-export function lookCloselyCounts(slides: readonly Pick<Slide, 'diffHunks' | 'hunkTags'>[]): LookCloselyCount[] {
+export function lookCloselyFrom(hunks: Iterable<DrawnHunkTag>): LookCloselyCount[] {
   const targets = new Map<HunkTag, HunkTagTarget[]>();
-  slides.forEach((slide, index) => {
-    const tags = readHunkTags(slide.hunkTags);
-    if (!tags) return;
-    for (const group of groupSlideHunks(slide.diffHunks))
-      for (const entry of group.hunks) {
-        const tag = tags[hunkTagKey(entry)];
-        const place = tag && LOOK_CLOSELY_TAGS.includes(tag.tag) ? entryPlace(entry) : undefined;
-        if (!tag || !place) continue;
-        const list = targets.get(tag.tag) ?? [];
-        list.push({ section: index + 1, filePath: group.filePath, run: group.run, at: placeId(place) });
-        targets.set(tag.tag, list);
-      }
-  });
+  for (const { section, filePath, run, tag } of hunks) {
+    if (!tag?.at || !LOOK_CLOSELY_TAGS.includes(tag.entry.tag)) continue;
+    const list = targets.get(tag.entry.tag) ?? [];
+    list.push({ section, filePath, run, at: tag.at });
+    targets.set(tag.entry.tag, list);
+  }
   return LOOK_CLOSELY_TAGS.flatMap((tag) => {
     const list = targets.get(tag);
     return list?.length ? [{ tag, label: hunkTagInfo(tag).label, count: list.length, targets: list }] : [];
@@ -405,8 +437,14 @@ export const nextTarget = <T>(targets: readonly T[], jumps: number): T | undefin
 
 // ── The writer's instruction ─────────────────────────────────────────────────────────────────────────────────────
 
+/** What the writer is told beyond a tag's meaning: the tag eval's timeout-like-config trap. */
+const WRITER_EXTRA: Partial<Record<HunkTag, string>> = {
+  concurrency: '; timeout, retry-limit and backoff values too, even in a settings or config object in code',
+};
 const WRITER_TAG_LIST = HUNK_TAGS.map((tag) =>
-  tag.id === 'behaviour' || tag.id === 'fix' || tag.id === 'tests' ? tag.label : `${tag.label} (${tag.meaning[0].toLowerCase()}${tag.meaning.slice(1).replace(/\.$/, '')})`
+  tag.id === 'behaviour' || tag.id === 'fix' || tag.id === 'tests'
+    ? tag.label
+    : `${tag.label} (${tag.meaning[0].toLowerCase()}${tag.meaning.slice(1).replace(/\.$/, '')}${WRITER_EXTRA[tag.id] ?? ''})`
 ).join('; ');
 
 /**
@@ -418,18 +456,20 @@ export const HUNK_TAGS_WRITER_DIRECTIVE = `HUNK TAGS: In "hunkTags", give each h
 /** The schema line for `hunkTags`. */
 export const HUNK_TAGS_SCHEMA_FIELD = `"hunkTags": { "<hunk-id>": "<tag>" }`;
 
-/** The IDs of the hunks a writer's context shows: the `[id]` of each block in its `<diff_hunks>`. */
-export function shownHunkIds(context: string): Set<string> {
-  const ids = new Set<string>();
-  for (const block of context.matchAll(/<diff_hunks>([\s\S]*?)<\/diff_hunks>/g))
-    for (const match of block[1].matchAll(/^--- .*?\) \[([^\]\s]+)\]/gm)) ids.add(match[1]);
-  return ids;
-}
-
 /** What a diff view needs to tag its hunks: the file's rule tag, the explanation's places, and Changes' filter. */
 export interface DiffHunkTags {
   fileRule?: HunkTagEntry;
   places?: readonly HunkTagPlace[];
   /** "Show only: <tag>" (Changes): hunks with another tag, or none, fold to one bar. */
   only?: HunkTag;
+}
+
+/** `ReviewGuide.fileKinds`: the files whose classified kinds differ from their path's, or nothing when none do. */
+export function savedFileKinds(files: readonly { path: string; kinds: FileKinds }[]): { fileKinds?: Record<string, FileKinds> } {
+  const out: Record<string, FileKinds> = {};
+  for (const { path, kinds } of files) {
+    const detected = pathFileKinds(path);
+    if (kinds.generated.value !== detected.generated.value || kinds.test.value !== detected.test.value) out[path] = kinds;
+  }
+  return Object.keys(out).length ? { fileKinds: out } : {};
 }

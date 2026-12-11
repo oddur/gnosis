@@ -67,7 +67,7 @@ async function main() {
     for (const { item, context, hunks } of prepared) {
       console.log(`[eval:hunk-tags] run ${run}/${runs} ${item.id}`);
       try {
-        const slide = await generateSlide({ topicContext: context, providerName: provider, model, effort });
+        const slide = await generateSlide({ topicContext: context, shownHunkIds: hunks.map((hunk) => hunk.id), providerName: provider, model, effort });
         const writer = new Set(hunks.filter((hunk) => !hunk.rule).map((hunk) => hunk.id));
         for (const prediction of predictions(hunks, slide.hunkTags))
           all.push({ ...prediction, id: `${item.id} ${prediction.id} (run ${run})`, writer: writer.has(prediction.id) });

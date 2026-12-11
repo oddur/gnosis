@@ -474,6 +474,12 @@ export function PrChangesView({
   // Code-class tags (lib/hunk-tags.ts): each file's category gives its rule tag; the explanation tags the hunks its
   // sections show. The filter menu offers the tags these hold, with how many files hold each.
   const explainedTags = useContext(HunkTagsContext);
+  // "Show only" filters the PR's own diff, where the explanation's tags apply: a commit, the stack's combined diff or a
+  // comparison offers no filter, and one chosen before is cleared (it would hide hunks by rule tags alone).
+  const tagFilterOn = !commit && !combined && !snapshots.some((snapshot) => snapshot.comparison);
+  useEffect(() => {
+    if (!tagFilterOn) setTagOnly(undefined);
+  }, [tagFilterOn]);
   const categories = new Map(entries.map((e) => [e.key, fileCategory(e.file.path, kinds.get(e.key))]));
   const ownChangesOf = (e: Entry) => !commit && !combined && !e.snapshot.comparison;
   const tagPlacesOf = (e: Entry) =>
@@ -490,7 +496,7 @@ export function PrChangesView({
     (e) =>
       !hiddenByFileFilters(filters.kind(e.snapshot, e.file), filters.state) &&
       !hiddenByFileExtensions(e.file.path, filters.state.hiddenExtensions) &&
-      fileShownByTagFilter(ruleHunkTag({ category: categories.get(e.key) }), tagPlacesOf(e), tagOnly)
+      fileShownByTagFilter(ruleHunkTag({ category: categories.get(e.key) }), tagPlacesOf(e), tagFilterOn ? tagOnly : undefined)
   );
   const hidden = entries.length - allowed.length;
   // A file its ticks just marked Viewed stays listed under Unviewed only until the reader moves on from it.
@@ -1696,9 +1702,9 @@ export function PrChangesView({
           hidden={hidden}
           generated={[...kinds.values()].filter((k) => k.generated.value).length}
           tests={[...kinds.values()].filter((k) => k.test.value).length}
-          tags={tagFiles}
-          tagOnly={tagOnly}
-          onTagOnly={setTagOnly}
+          tags={tagFilterOn ? tagFiles : []}
+          tagOnly={tagFilterOn ? tagOnly : undefined}
+          onTagOnly={tagFilterOn ? setTagOnly : undefined}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
         {ownGraph && graphRequest && (
@@ -2062,7 +2068,7 @@ export function PrChangesView({
                     filesHidden={hidden > 0}
                     autoViewSymbols={autoViewSymbols}
                     category={categories.get(e.key)}
-                    tagOnly={tagOnly}
+                    tagOnly={tagFilterOn ? tagOnly : undefined}
                     onAsk={(text) => {
                       setChatEntry(e);
                       setSelection(text);

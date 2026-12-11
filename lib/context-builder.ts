@@ -372,6 +372,25 @@ Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines d
  * Build scoped context for a single topic's writer call — only the hunks and file contents
  * relevant to that topic.
  */
+/**
+ * The hunk IDs a writer's `<diff_hunks>` show, as buildTopicContext writes them: the topic's hunks less those an earlier
+ * section shows; with Focused sections, the units focusedTopicDiff writes (`focused.owned`, each whose hunk is known).
+ * The writer's code-class tags may name only these (lib/hunk-tags.ts).
+ */
+export function writerShownHunkIds(
+  topicHunkIds: readonly string[],
+  hunkMap: ReadonlyMap<string, unknown>,
+  shownElsewhere: ReadonlyMap<string, number>,
+  focused?: { owned: readonly string[]; unitHunk: (id: string) => string | undefined }
+): string[] {
+  if (focused)
+    return focused.owned.filter((id) => {
+      const hunk = focused.unitHunk(id);
+      return hunk !== undefined && hunkMap.has(hunk);
+    });
+  return [...new Set(topicHunkIds)].filter((id) => hunkMap.has(id) && !shownElsewhere.has(id));
+}
+
 export function buildTopicContext(
   topic: TopicPlan,
   hunkMap: Map<string, IndexedHunk>,

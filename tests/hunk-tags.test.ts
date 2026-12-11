@@ -9,7 +9,9 @@ import {
   fileShownByTagFilter,
   hunkTagKey,
   hunkTagTitle,
-  lookCloselyCounts,
+  lookCloselyFrom,
+  placesInHunk,
+  slideTagPlaces,
   lookCloselyText,
   mergeHunkTag,
   nextTarget,
@@ -21,11 +23,15 @@ import {
   ruleHunkTag,
   sectionHunkTags,
   shownByTagFilter,
-  shownHunkIds,
   viewHunkTag,
   type HunkTagEntry,
 } from '../lib/hunk-tags';
 import { generateSlide } from '../lib/agent';
+import { writerShownHunkIds } from '../lib/context-builder';
+import { explanationFileRule } from '../lib/hunk-tags-changes';
+import { OVERRIDE_REASON, fileOverrideKey } from '../lib/file-kinds';
+import { reviewLookClosely } from '../lib/hunk-tags-reader';
+import type { ReviewGuide } from '../lib/types';
 import { keptSections } from '../lib/local-explanation';
 import { pathFileKinds } from '../lib/file-kinds';
 import type { GenerateOptions } from '../lib/provider';
@@ -182,14 +188,51 @@ void test('a place is the first changed line a view shows, and finds the same hu
 void test('a view: the file rule wins, then the explanation, then a quiet change; else no tag', () => {
   const hunk = { oldStart: 1, newStart: 1, rows: [{ type: '+' as const }] };
   const places = [{ side: 'after' as const, line: 1, entry: { tag: 'security' as const, source: 'explanation' as const } }];
+  const notRead = () => false;
   assert.deepEqual(viewHunkTag({ fileRule: { tag: 'tests', source: 'file' }, places, hunk }), {
     entry: { tag: 'tests', source: 'file' },
     at: 'a1',
+    tags: ['tests'],
   });
-  assert.deepEqual(viewHunkTag({ places, hunk, noise: ['comments'] }), { entry: places[0].entry, at: 'a1' });
-  assert.deepEqual(viewHunkTag({ hunk, noise: ['comments'] }), { entry: { tag: 'chore', source: 'change' } });
-  assert.equal(viewHunkTag({ hunk, noise: ['code'] }), undefined);
+  assert.deepEqual(viewHunkTag({ places, hunk, noise: ['comments'], toolRead: notRead }), { entry: places[0].entry, at: 'a1', tags: ['security'] });
+  assert.deepEqual(viewHunkTag({ hunk, noise: ['comments'], toolRead: notRead }), { entry: { tag: 'chore', source: 'change' }, tags: ['chore'] });
+  assert.equal(viewHunkTag({ hunk, noise: ['code'], toolRead: notRead }), undefined);
   assert.equal(viewHunkTag({ hunk }), undefined);
+});
+
+void test('a quiet change in a comment a tool reads is never Chore', () => {
+  const hunk = { oldStart: 1, newStart: 1, rows: [{ type: ' ' as const }, { type: '+' as const }] };
+  // A JSDoc type, a doctest, a fenced example: the tool reads line 2.
+  assert.equal(viewHunkTag({ hunk, noise: ['comments'], toolRead: (side, line) => side === 'after' && line === 2 }), undefined);
+  // Unknown text: read as read, so no Chore.
+  assert.equal(viewHunkTag({ hunk, noise: ['comments'] }), undefined);
+  assert.equal(viewHunkTag({ hunk, noise: ['comments'], toolRead: () => false })?.entry.tag, 'chore');
+});
+
+void test('a Changes hunk holding several sliced units: every tag filters, the riskiest group draws the chip', () => {
+  // Focused sections slice one whole-file hunk into units; Changes shows the hunk once.
+  const whole = entry('src/a.ts', '@@ -1,6 +1,6 @@', ' a\n-b\n+B\n c\n-d\n+D\n e\n-f\n+F\n');
+  const ui = entry('src/a.ts', whole.hunkHeader, whole.content, { sliceId: 'hunk-1:ui', lineRanges: [{ start: 1, end: 2 }] });
+  const fix = entry('src/a.ts', whole.hunkHeader, whole.content, { sliceId: 'hunk-1:fix', lineRanges: [{ start: 4, end: 5 }] });
+  const api = entry('src/a.ts', whole.hunkHeader, whole.content, { sliceId: 'hunk-1:api', lineRanges: [{ start: 7, end: 8 }] });
+  const places = slideTagPlaces(
+    slide([ui, fix, api], {
+      'hunk-1:ui': { tag: 'ui', source: 'explanation' },
+      'hunk-1:fix': { tag: 'fix', source: 'explanation' },
+      'hunk-1:api': { tag: 'api', source: 'explanation' },
+    })
+  ).get('src/a.ts') ?? [];
+  const hunk = { oldStart: 1, newStart: 1, rows: [' ', '-', '+', ' ', '-', '+', ' ', '-', '+'].map((type) => ({ type: type as ' ' | '+' | '-' })) };
+  assert.deepEqual(placesInHunk(places, hunk).map((p) => p.entry.tag), ['ui', 'fix', 'api'], 'in line order');
+  const tag = viewHunkTag({ places, hunk });
+  assert.equal(tag?.entry.tag, 'api', 'look closely beats main logic');
+  assert.equal(tag.at, 'b6');
+  assert.deepEqual(tag.tags, ['ui', 'fix', 'api']);
+  assert.equal(shownByTagFilter(tag.tags, 'fix'), true, 'any unit with the tag shows the hunk');
+  assert.equal(shownByTagFilter(tag.tags, 'security'), false);
+  // Within one group, the first in line order.
+  const mains = places.filter((p) => p.entry.tag !== 'api');
+  assert.equal(viewHunkTag({ places: mains, hunk })?.entry.tag, 'ui');
 });
 
 void test('the hover names the meaning, the secondary tag and the source', () => {
@@ -200,20 +243,17 @@ void test('the hover names the meaning, the secondary tag and the source', () =>
   assert.match(hunkTagTitle({ tag: 'tests', source: 'file' }), /file type/i);
 });
 
-void test('the count line: look-closely tags in list order, with jumps in reading order', () => {
-  const a = entry('src/auth.ts', '@@ -1,2 +1,3 @@', ' a\n+b\n c\n');
-  const b = entry('src/store.ts', '@@ -4,2 +4,3 @@', ' a\n+b\n c\n');
-  const c = entry('src/auth.ts', '@@ -20,2 +20,3 @@', ' a\n+b\n c\n');
-  const d = entry('src/ui.tsx', '@@ -1,1 +1,2 @@', ' a\n+b\n');
-  const first = slide([a, b], {
-    [hunkTagKey(a)]: { tag: 'security', source: 'explanation' },
-    [hunkTagKey(b)]: { tag: 'data', source: 'explanation' },
-  });
-  const second = slide([d, c], {
-    [hunkTagKey(c)]: { tag: 'security', source: 'explanation' },
-    [hunkTagKey(d)]: { tag: 'ui', source: 'explanation' },
-  });
-  const counts = lookCloselyCounts([first, second, slide([])]);
+void test('the count line counts the drawn hunks by their chips, in list order, with jumps in reading order', () => {
+  const security = { entry: { tag: 'security' as const }, at: 'a2' };
+  const counts = lookCloselyFrom([
+    { section: 1, filePath: 'src/auth.ts', run: 0, tag: security },
+    { section: 1, filePath: 'src/store.ts', run: 0, tag: { entry: { tag: 'data' as const }, at: 'a5' } },
+    { section: 2, filePath: 'src/ui.tsx', run: 0, tag: { entry: { tag: 'ui' as const }, at: 'a2' } },
+    { section: 2, filePath: 'src/auth.ts', run: 1, tag: { entry: { tag: 'security' as const }, at: 'a21' } },
+    // No place to jump to, or no tag: not counted.
+    { section: 2, filePath: 'src/x.ts', run: 0, tag: { entry: { tag: 'security' as const } } },
+    { section: 3, filePath: 'src/y.ts', run: 0 },
+  ]);
   assert.deepEqual(
     counts.map(({ tag, count }) => [tag, count]),
     [
@@ -223,11 +263,10 @@ void test('the count line: look-closely tags in list order, with jumps in readin
   );
   assert.deepEqual(counts[0].targets, [
     { section: 1, filePath: 'src/auth.ts', run: 0, at: 'a2' },
-    { section: 2, filePath: 'src/auth.ts', run: 0, at: 'a21' },
+    { section: 2, filePath: 'src/auth.ts', run: 1, at: 'a21' },
   ]);
   assert.equal(lookCloselyText(counts), 'Look closely: 2 Security · 1 Data');
   assert.equal(lookCloselyText([]), '');
-  assert.deepEqual(lookCloselyCounts([slide([a])]), []);
   // Each click goes to the next hunk, and round again.
   assert.equal(nextTarget(counts[0].targets, 0), counts[0].targets[0]);
   assert.equal(nextTarget(counts[0].targets, 1), counts[0].targets[1]);
@@ -235,11 +274,43 @@ void test('the count line: look-closely tags in list order, with jumps in readin
   assert.equal(nextTarget<string>([], 0), undefined);
 });
 
+void test('the tab counts the hunks its code columns draw, with the chips’ tags: a file rule hides a saved tag', () => {
+  const a = entry('src/auth.ts', '@@ -1,2 +1,3 @@', ' a\n+b\n c\n');
+  const t = entry('tests/auth.test.ts', '@@ -1,2 +1,3 @@', ' a\n+b\n c\n');
+  const review = {
+    prUrl: 'https://github.com/o/r/pull/1',
+    slides: [slide([a, t], { [hunkTagKey(a)]: { tag: 'security', source: 'explanation' }, [hunkTagKey(t)]: { tag: 'security', source: 'explanation' } })],
+  } as unknown as ReviewGuide;
+  const counts = reviewLookClosely(review, undefined, (filePath) => explanationFileRule(review, filePath, {}));
+  assert.deepEqual(counts.map(({ tag, count }) => [tag, count]), [['security', 1]]);
+  assert.deepEqual(counts[0].targets, [{ section: 1, filePath: 'src/auth.ts', run: 0, at: 'a2' }]);
+});
+
+void test('the Explanation reads file kinds and overrides as Changes does', () => {
+  const review = { prUrl: 'https://github.com/o/r/pull/1' } as ReviewGuide;
+  assert.equal(explanationFileRule(review, 'src/a.ts', {}), undefined);
+  assert.deepEqual(explanationFileRule(review, 'tests/a.test.ts', {}), { tag: 'tests', source: 'file' });
+  // The reader's "not a test file" for this repository and path wins, as in Changes.
+  assert.equal(explanationFileRule(review, 'tests/a.test.ts', { [fileOverrideKey('o/r', 'tests/a.test.ts')]: { test: false } }), undefined);
+  // A generated header Changes' inventory found, saved with the explanation.
+  const saved = {
+    ...review,
+    fileKinds: { 'src/gen.ts': { generated: { value: true, reason: 'Generated header' }, test: { value: false, reason: 'No test-file signal' } } },
+  } as ReviewGuide;
+  assert.deepEqual(explanationFileRule(saved, 'src/gen.ts', {}), { tag: 'chore', source: 'file' });
+  // An override saved then but removed since no longer counts.
+  const overridden = {
+    ...review,
+    fileKinds: { 'src/b.ts': { generated: { value: true, reason: OVERRIDE_REASON }, test: { value: false, reason: 'No test-file signal' } } },
+  } as ReviewGuide;
+  assert.equal(explanationFileRule(overridden, 'src/b.ts', {}), undefined);
+});
+
 void test('Show only: a hunk shows with its tag; a file shows when it can hold one', () => {
   assert.equal(shownByTagFilter(undefined, undefined), true);
-  assert.equal(shownByTagFilter({ tag: 'api' }, undefined), true);
-  assert.equal(shownByTagFilter({ tag: 'security' }, 'security'), true);
-  assert.equal(shownByTagFilter({ tag: 'api' }, 'security'), false);
+  assert.equal(shownByTagFilter(['api'], undefined), true);
+  assert.equal(shownByTagFilter(['security'], 'security'), true);
+  assert.equal(shownByTagFilter(['api'], 'security'), false);
   assert.equal(shownByTagFilter(undefined, 'security'), false);
   const places = [{ side: 'after' as const, line: 1, entry: { tag: 'security' as const, source: 'explanation' as const } }];
   assert.equal(fileShownByTagFilter(undefined, places, 'security'), true);
@@ -269,10 +340,17 @@ void test('the writer is told the tag directives, and its tags are cleaned', asy
   for (const directive of [/hunkTags/, /Security/, /Config & build/, /Chore/, /only hunks in <diff_hunks>/i, /unsure, omit/i, /never tag .*test.*(config|build).*generated/i])
     assert.match(HUNK_TAGS_WRITER_DIRECTIVE, directive);
   const context = `<diff_hunks>\n--- src/auth.ts (modified) [hunk-1]\n@@ -1 +1 @@\n+x\n\n--- src/b.ts (modified) [hunk-2:abc] fn b\n+y\n</diff_hunks>\n<shown_in_other_sections>\n--- src/c.ts [hunk-3] (shown in section 1)\n</shown_in_other_sections>`;
-  assert.deepEqual([...shownHunkIds(context)], ['hunk-1', 'hunk-2:abc']);
+  // The context builder lists what <diff_hunks> shows: not hunks an earlier section shows; with Focused sections, the units.
+  const hunkMap = new Map([['hunk-1', {}], ['hunk-2', {}], ['hunk-3', {}]]);
+  assert.deepEqual(writerShownHunkIds(['hunk-1', 'hunk-3', 'hunk-9'], hunkMap, new Map([['hunk-3', 1]])), ['hunk-1']);
+  assert.deepEqual(
+    writerShownHunkIds([], hunkMap, new Map(), { owned: ['hunk-1', 'hunk-2:abc', 'hunk-7:x'], unitHunk: (id) => id.split(':')[0] }),
+    ['hunk-1', 'hunk-2:abc']
+  );
   const calls: GenerateOptions[] = [];
   const output = await generateSlide({
     topicContext: context,
+    shownHunkIds: ['hunk-1', 'hunk-2:abc'],
     providerName: 'codex',
     model: 'gpt-5.2' as never,
     generate: (options) => {
