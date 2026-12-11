@@ -170,6 +170,7 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: hint.x, y: hint.y });
     await wait("[...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the cache share tooltip');
     win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+    await wait("![...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the tooltip to close');
 
     // ── Daily bars: one per day, cached and uncached segments where reported, tallest where most input. ──
     assert.equal(await js(`${panel}.querySelectorAll('.usage-bar').length`), 30);
@@ -185,6 +186,9 @@ void app.whenReady().then(async () => {
     const busiest = sums.indexOf(Math.max(...sums));
     await js(`${panel}.querySelectorAll('.usage-bar')[${busiest}].dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))`);
     await wait(`${panel}.querySelector('.usage-chart-readout').textContent.includes(${JSON.stringify(formatTokens(sums[busiest]))})`, 'the bar readout');
+    // Leaving the bars clears the readout's day, so the captures show every bar undimmed.
+    await js(`${panel}.querySelectorAll('.usage-bar')[${busiest}].dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:document.body}))`);
+    await wait(`!${panel}.querySelector('.usage-bar[data-active]')`, 'the bars to clear');
     // The text alternative: a table of the same days.
     assert.equal(await js(`${panel}.querySelectorAll('.usage-chart table.sr-only tbody tr').length`), 30);
     assert.equal(await js(`${panel}.querySelector('.usage-legend').children.length >= 2`), true);

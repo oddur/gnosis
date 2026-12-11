@@ -135,7 +135,7 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
           <Button
             size="sm"
             variant="outline"
-            disabled={!!busy || confirmingClear || !api.clearUsageHistory}
+            disabled={!!busy || confirmingClear || !api.clearUsageHistory || empty}
             onClick={() => setConfirmingClear(true)}
           >
             Clear usage history…
