@@ -433,7 +433,15 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
  */
 async function snapshotDependency(data: DependencyDiagramData, code: SnapshotCode, kind: MermaidKind, renderers: SnapshotRenderers): Promise<SnapshotDependency> {
   const nodes = code === 'diffs' ? data.nodes : data.nodes.map(({ path: _path, line: _line, ...node }) => node);
-  const view: SnapshotDependency = { view: data.view, nodes, edges: data.edges, ...(data.cycles ? { cycles: data.cycles } : {}) };
+  const view: SnapshotDependency = {
+    view: data.view,
+    nodes,
+    edges: data.edges,
+    ...(data.cycles ? { cycles: data.cycles } : {}),
+    ...(data.summary ? { summary: data.summary } : {}),
+    ...(data.notes?.length ? { notes: data.notes } : {}),
+    ...(data.listOnly ? { listOnly: true as const } : {}),
+  };
   const folds = foldGroups(view);
   if (!folds.length || folds.length > EXPORT_FOLDS) return view;
   const variants: NonNullable<SnapshotDependency['variants']> = [];

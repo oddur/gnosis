@@ -944,6 +944,7 @@ function PrSummaryContent({
                 line: current ? target.line : undefined,
                 endLine: current ? target.endLine : undefined,
                 side: target.side,
+                ...(target.dependencies ? { dependencies: true as const } : {}),
               });
               onTabChange('changes');
             }}

@@ -880,8 +880,12 @@ function SlideViewContent({
     graphScroller,
     `${singleReview?.prUrl ?? ''}\u0000${singleReview?.baseSha ?? ''}\u0000${singleReview?.headSha ?? ''}`
   );
+  const openFullGraph = useMemo(
+    () => (onOpenChangesFile && singleReview ? () => onOpenChangesFile({ url: singleReview.prUrl, headSha: singleReview.headSha, path: '', dependencies: true }) : undefined),
+    [onOpenChangesFile, singleReview]
+  );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (
-    <DependencyGraphCard graph={graphState.graph} canShowCode={canShowDiagramCode} onShowCode={showDiagramCode} onOpenInChanges={openDiagramInChanges} />
+    <DependencyGraphCard graph={graphState.graph} canShowCode={canShowDiagramCode} onShowCode={showDiagramCode} onOpenInChanges={openDiagramInChanges} onOpenFull={openFullGraph} />
   );
   const diagramStack = (schemaCard || dependencyCard || diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan)) && (
     <DiagramStack

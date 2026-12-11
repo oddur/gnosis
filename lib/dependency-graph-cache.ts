@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { dependencyDiagrams, dependencyGraphKey, GRAPH_CAPS, type DependencyGraph, type DependencyGraphRequest } from './dependency-graph';
+import { dependencyGraphKey, overviewDependencyDiagrams, GRAPH_CAPS, type DependencyGraph, type DependencyGraphRequest } from './dependency-graph';
 import { isGraphLanguage } from './dependency-graph-facts';
 import { syntaxLanguage } from './syntax-scope';
 import type { ExplanationDiagram } from './explanation-diagrams';
@@ -173,7 +173,7 @@ export async function exportDependencyDiagrams(review: ReviewGuide, budgetMs = E
   try {
     const read = reviewGraphRequest(review).then((request) => (request ? loadDependencyGraph(request) : undefined)).catch(() => undefined);
     const graph = await Promise.race([read, late]);
-    return graph?.overview ? dependencyDiagrams(graph) : [];
+    return graph?.overview ? overviewDependencyDiagrams(graph) : [];
   } finally {
     clearTimeout(timer);
   }

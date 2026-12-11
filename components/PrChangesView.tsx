@@ -176,6 +176,8 @@ export interface ChangesInitialFile {
   item?: string;
   /** Where that item's definition is (a symbol link read from the patch): the line to go to when no row has its id. */
   itemAt?: { name: string; side: 'before' | 'after'; line: number };
+  /** Open the Dependencies view, the full graph (the Explanation overview's "Full graph in Changes"); `path` is empty. */
+  dependencies?: true;
 }
 export interface CommitWorkspace {
   breadcrumbs?: ReviewCrumb[];
@@ -635,7 +637,7 @@ export function PrChangesView({
     savePreferences({ diffAppearance });
   };
   useEffect(() => {
-    if (!initialFile) return;
+    if (!initialFile || initialFile.dependencies) return;
     const match = entries.find(
       (e) =>
         // The combined diff has one source; its tip may have changed since a brief comment was written.
@@ -1561,6 +1563,13 @@ export function PrChangesView({
   const [graphOpen, setGraphOpen] = useState(false);
   const graphSnapshot = !commit && !combined && snapshots.length === 1 && !snapshots[0].comparison && !snapshots[0].stackComparison ? snapshots[0] : undefined;
   const graphRequest = useMemo<DependencyGraphRequest | undefined>(() => graphSnapshot && snapshotGraphRequest(graphSnapshot), [graphSnapshot]);
+  // The Explanation overview's "Full graph in Changes" opens the Dependencies view once its PR's changes are here.
+  const graphAsked = useRef<ChangesInitialFile>(undefined);
+  useEffect(() => {
+    if (!initialFile?.dependencies || !graphRequest || graphAsked.current === initialFile || graphRequest.url !== initialFile.url) return;
+    graphAsked.current = initialFile;
+    setGraphOpen(true);
+  }, [initialFile, graphRequest]);
   // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
   const graphJump = useRef(jumpToLines);
   graphJump.current = jumpToLines;

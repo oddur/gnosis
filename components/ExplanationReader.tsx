@@ -321,8 +321,12 @@ export function ExplanationReader({
     () => reading.node.current,
     `${review.prUrl}\u0000${review.baseSha ?? ''}\u0000${review.headSha ?? ''}`
   );
+  const openFullGraph = useMemo(
+    () => (onOpenChangesFile ? () => onOpenChangesFile({ url: review.prUrl, headSha: review.headSha, path: '', dependencies: true }) : undefined),
+    [onOpenChangesFile, review.prUrl, review.headSha]
+  );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (
-    <DependencyGraphCard graph={graphState.graph} onOpenInChanges={openOverviewLink} />
+    <DependencyGraphCard graph={graphState.graph} onOpenInChanges={openOverviewLink} onOpenFull={openFullGraph} />
   );
   const briefText = useCallback(
     (text: string) => explanationMarkdown(text, { findings: review.findings }, terms),
