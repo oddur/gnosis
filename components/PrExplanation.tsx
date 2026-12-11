@@ -117,9 +117,11 @@ export function PrExplanation({
   const crossCheckedAt = item.review?.id === review?.reviewId ? item.review?.crossCheckedAt : undefined;
   // A diagram was drawn into the saved explanation (Draw): show it in place.
   const diagramsAt = item.review?.id === review?.reviewId ? item.review?.diagramsAt : undefined;
+  // Write Brief saved a Brief, or the reason there is none (src/brief-service.ts): section 0 changes in place.
+  const briefAt = item.review?.id === review?.reviewId ? item.review?.briefAt : undefined;
   useEffect(() => {
     const id = review?.reviewId;
-    if (!(crossCheckedAt || diagramsAt) || !id) return;
+    if (!(crossCheckedAt || diagramsAt || briefAt) || !id) return;
     let cancelled = false;
     void reloadExplanation(id)
       .then((next) => {
@@ -129,7 +131,13 @@ export function PrExplanation({
     return () => {
       cancelled = true;
     };
-  }, [crossCheckedAt, diagramsAt]);
+  }, [crossCheckedAt, diagramsAt, briefAt]);
+  // Write Brief saved into the explanation on screen (src/brief-service.ts): an older version too, whose history entry
+  // is not the one `briefAt` follows.
+  const reloadShown = useCallback(async (id: string) => {
+    const next = await reloadExplanation(id);
+    setReview((current) => (current?.reviewId === id ? next : current));
+  }, []);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;
     let cancelled = false;
@@ -587,6 +595,7 @@ export function PrExplanation({
             regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
+            onExplanationSaved={reloadShown}
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
             localCodeChanged={local ? shownReview.reviewId !== local.reviewId || local.changedFiles > 0 : undefined}

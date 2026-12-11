@@ -6,7 +6,7 @@ import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { mermaidKindOf, readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
 import { singleSection } from './explanation-shape';
-import { readSavedBrief, type ExplanationBrief, type ExplanationView } from './explanation-brief';
+import { readSavedBrief, type ExplanationBrief } from './explanation-brief';
 import { normalizeReviewTerms } from './explanation-terms';
 import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
 import { withoutCheckMarks } from './narrative-review';
@@ -170,8 +170,6 @@ export interface SnapshotOptions {
    * and the code link as they do in the tab. Without it, nothing links.
    */
   symbols?: SymbolResolver;
-  /** The view on screen when exporting: a snapshot with a Brief opens on it (`ExplanationSnapshot.view`). */
-  view?: ExplanationView;
 }
 
 /** The file blocks a section's code column shows, cut as SlideView and ReviewDiff cut them. */
@@ -788,7 +786,7 @@ export async function buildExplanationSnapshot(
       code,
     },
     ...(overview ? { overview } : {}),
-    ...(brief ? { brief, ...(options.view === 'brief' ? { view: 'brief' as const } : {}) } : {}),
+    ...(brief ? { brief } : {}),
     ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
     ...(terms && Object.keys(terms).length

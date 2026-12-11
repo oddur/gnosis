@@ -256,8 +256,8 @@ export function useExplanationScroll(key: string, active = true) {
     element.scrollTo({ top: position.current.top, left: position.current.left, behavior: 'instant' });
     return () => {
       stopRestore.current?.();
-      // Only a pass that was active took the reader's place: an inactive one ends as the document shows again (the
-      // Brief hid it), and capturing then would replace a place `aim` set with the top of the page.
+      // Only a pass that was active took the reader's place: an inactive one ends as the document shows again (its tab
+      // was hidden), and capturing then would replace the saved place with wherever the shown document starts.
       if (active && element.clientHeight > 0) {
         capture(element);
         positions.set(key, { ...position.current });
@@ -272,15 +272,7 @@ export function useExplanationScroll(key: string, active = true) {
     },
     [save]
   );
-  /**
-   * Aim the next restore at a section's top: for a document that is hidden now (the Brief is shown) and will show
-   * again, so it opens there instead of at the saved place.
-   */
-  const aim = useCallback((section: number) => {
-    stopRestore.current?.();
-    position.current = { top: position.current.top, left: 0, anchor: { section, offset: 0 } };
-  }, []);
-  return { node, ref, onScroll, preserve, aim };
+  return { node, ref, onScroll, preserve };
 }
 
 const positions = new Map<string, ExplanationPosition>();

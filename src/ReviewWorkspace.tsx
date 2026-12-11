@@ -27,7 +27,7 @@ import { normalizeQueueFilters } from '../lib/queue-filters';
 import { workbenchStore } from '../lib/workbench-store';
 import type { WorkbenchQueue } from '../lib/workbench';
 import { isLocalUrl } from '../lib/local-url';
-import { rememberExplanation, loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
+import { rememberExplanation, loadExplanation, peekExplanation, reloadExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { navigationStart, predictor } from '../lib/predictions';
 import {
   createNavigationHistory,
@@ -591,6 +591,11 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
               initialSlideId={destination.slideId}
               exploreInitially={destination.explore}
               onShowActivity={() => setActivityOpen(true)}
+              // Write Brief saved into this explanation: show it here too.
+              onExplanationSaved={async (id) => {
+                const next = await reloadExplanation(id);
+                setReview((current) => (current?.reviewId === id ? next : current));
+              }}
             />
             </Suspense>
           </ReviewDraftBoundary>

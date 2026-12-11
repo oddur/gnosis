@@ -989,8 +989,9 @@ void app.whenReady().then(async () => {
     await waitPage(
       `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
     );
-    // The Brief (lib/explanation-brief.ts): a Brief · Full toggle for a saved explanation of two or more sections with
-    // a Brief, Full by default and remembered per repository. Each idea's "Read section N" opens Full at that section.
+    // The Brief (lib/explanation-brief.ts) is section 0 when a valid one is saved, in place of the Change overview: the
+    // headline and lede across both columns, its parts beside the outline, the diagrams under both. Each idea's "§ N"
+    // goes to its section in the page.
     const openSavedExplanation = async (query: string) => {
       await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&keep-progress&${query}`);
       await waitPage("[...document.querySelectorAll('.workbench-sidebar button')].some(b=>b.textContent.startsWith('Saved reviews'))");
@@ -1001,63 +1002,87 @@ void app.whenReady().then(async () => {
     };
     const briefState = () =>
       js<string>(
-        "JSON.stringify({view:document.querySelector('.explanation-reading-toolbar')?.dataset.explanationView,checked:document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent,brief:!!document.querySelector('[data-explanation-brief]'),split:document.querySelector('.explanation-split')?.hidden,top:[...document.querySelectorAll('[data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+Math.round(s.getBoundingClientRect().top-document.querySelector('.explanation-document').getBoundingClientRect().top)),saved:window.__briefPrefs})"
+        "JSON.stringify({intro:document.querySelector('[data-explanation-section=\"0\"]')?.outerHTML.slice(0,600),picker:document.querySelector('[aria-label=\"Explanation section\"]')?.title,offer:document.querySelector('[data-brief-offer]')?.textContent,calls:window.__writeBrief,top:[...document.querySelectorAll('[data-explanation-section]')].map(s=>s.dataset.explanationSection+':'+Math.round(s.getBoundingClientRect().top-document.querySelector('.explanation-document').getBoundingClientRect().top))})"
       );
     const waitBrief = (expression: string) =>
       wait(expression).catch(async (error: unknown) => {
         throw Error(`${error instanceof Error ? error.message : String(error)}\nBrief state: ${await briefState()}`);
       });
+    const intro = "document.querySelector('[data-explanation-section=\"0\"]')";
+    // The picker's label for section 0: go there with the picker (a saved place may have opened another section).
+    const pickerAtStart = async (label: string) => {
+      await js(`window.selectOption('[aria-label="Explanation section"]','0')`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitBrief(`document.querySelector('[aria-label="Explanation section"]').title===${JSON.stringify(label)}`);
+    };
     await openSavedExplanation('brief');
-    await waitBrief("!!document.querySelector('[data-explanation-view-toggle]')");
-    assert.deepEqual(await js("[...document.querySelectorAll('.explanation-view-switch [role=radio]')].map(b=>b.textContent+':'+b.getAttribute('aria-checked'))"), ['Brief:false', 'Full:true'], 'Full by default');
-    assert.equal(await js("!!document.querySelector('[data-explanation-brief]')"), false);
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
-    await waitBrief("!!document.querySelector('[data-explanation-brief]') && document.querySelector('.explanation-split').hidden");
-    // Its parts, in order, as a reading page: the headline is the page's title; no code column.
-    assert.equal(await js("document.querySelector('.explanation-brief-headline').tagName+':'+document.querySelector('.explanation-brief-headline').textContent"), 'H1:Commands now wait for a free queue slot before they run');
-    assert.deepEqual(await js("[...document.querySelectorAll('.explanation-brief-part > h2')].map(h=>h.textContent)"), ['What changed', 'Why', 'What it means', 'Key takeaways']);
-    assert.equal(await js("document.querySelectorAll('.explanation-brief-ideas > li').length"), 2);
-    assert.equal(await js("document.querySelectorAll('.explanation-brief-takeaways li').length"), 3);
-    assert.match(await js<string>("document.querySelector('.explanation-brief-lede').textContent"), /waits for a free slot/);
-    assert.equal(await js("!!document.querySelector('.explanation-brief-document .explanation-section-code, .explanation-brief-document pre')"), false, 'no code in the Brief');
-    assert.equal(await js("document.querySelector('.explanation-section-navigation').checkVisibility()"), false, 'section navigation is for Full');
+    await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]')`);
+    assert.equal(await js(`${intro}.hasAttribute('data-brief')`), true);
+    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], .explanation-view-switch')"), false, 'no Brief · Full toggle');
+    assert.equal(await js(`[...${intro}.querySelectorAll('h2')].map(h=>h.textContent).join('|')`), 'Commands now wait for a free queue slot before they run', 'the headline is the heading; no Change overview');
+    assert.deepEqual(await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3, .explanation-brief-takeaways > h3')].map(h=>h.textContent)`), ['What changed', 'Why', 'What it means', 'Key takeaways']);
+    assert.equal(await js(`${intro}.querySelectorAll('.explanation-brief-ideas > li').length`), 2);
+    assert.equal(await js(`${intro}.querySelectorAll('.explanation-brief-takeaways li').length`), 3);
+    assert.match(await js<string>(`${intro}.querySelector('.explanation-brief-lede').textContent`), /waits for a free slot/);
+    // The 60–100-word overview is not shown when there is a Brief.
+    assert.equal(await js(`${intro}.textContent.includes(${JSON.stringify('Change overview')})`), false);
+    // The picker names section 0 for what it shows.
+    await pickerAtStart('Brief');
+    // Layout: the headline and lede span both columns; the outline sits beside the parts, on the first screen, with
+    // Key takeaways after it; the headline is the largest text in section 0.
+    const layout = await js<{ header: number; text: number; section: number; asideLeft: number; textRight: number; outlineTop: number; outlineInView: boolean; takeawaysBelow: boolean; headline: number; largest: number; lede: number }>(
+      `(()=>{const s=${intro};const r=(q)=>s.querySelector(q).getBoundingClientRect();const doc=document.querySelector('.explanation-document').getBoundingClientRect();const outline=r('.explanation-outline');const size=(e)=>parseFloat(getComputedStyle(e).fontSize);return {header:r('.explanation-brief-header').width,text:r('.explanation-brief-body').width,section:s.getBoundingClientRect().width,asideLeft:r('.explanation-overview-aside').left,textRight:r('.explanation-brief-body').right,outlineTop:outline.top-doc.top,outlineInView:outline.top<doc.bottom&&outline.top>=doc.top,takeawaysBelow:r('.explanation-brief-takeaways').top>=outline.bottom,headline:size(s.querySelector('.explanation-brief-headline')),largest:Math.max(...[...s.querySelectorAll('*')].filter(e=>e.childElementCount===0&&e.textContent.trim()&&!e.closest('.explanation-brief-headline')).map(size)),lede:r('.explanation-brief-lede').width}})()`
+    );
+    assert.ok(layout.header > layout.text + 100, `the header spans both columns: ${JSON.stringify(layout)}`);
+    assert.ok(layout.asideLeft >= layout.textRight, `the outline is beside the parts: ${JSON.stringify(layout)}`);
+    assert.ok(layout.outlineInView, `the outline is on the first screen: ${JSON.stringify(layout)}`);
+    assert.ok(layout.takeawaysBelow, 'Key takeaways follow the outline');
+    assert.ok(layout.headline > layout.largest, `the headline is the largest text: ${JSON.stringify(layout)}`);
+    assert.ok(layout.lede < layout.header, 'the lede keeps its reading width');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await capture('brief');
     await js("document.documentElement.classList.add('dark')");
     await capture('brief-dark');
     await js("document.documentElement.classList.remove('dark')");
-    // The choice is saved for the repository.
-    await waitBrief("window.electronAPI.loadPreferences().then(p=>(window.__briefPrefs=p.explanationViews,Object.values(p.explanationViews??{}).includes('brief')))");
-    // "Read section 2": Full, at section 2, with its heading focused.
-    await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
-    await waitBrief("!document.querySelector('[data-explanation-brief]') && !document.querySelector('.explanation-split').hidden && document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Full'");
-    await waitSettled(win.webContents, 'explanation-scroll');
+    // "§ 2": section 2, in the same page, with its heading focused.
+    assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').textContent`), '§ 2');
+    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').click()`);
+    await waitSettled(win.webContents, 'explanation-navigation');
     await waitBrief("(()=>{const d=document.querySelector('.explanation-document');const s=d.querySelector('[data-explanation-section=\"2\"]');const top=s.getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(top>0&&d.scrollTop>=d.scrollHeight-d.clientHeight-1)})()");
+    await waitBrief("document.querySelector('[aria-label=\"Explanation section\"]').value==='2'");
     await waitBrief("document.activeElement?.closest('[data-explanation-section]')?.dataset.explanationSection==='2'");
-    // A reload opens this repository's explanations in Brief: the jump did not change the remembered view.
-    await openSavedExplanation('brief');
-    await waitBrief("!!document.querySelector('[data-explanation-brief]') && document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Brief'");
-    // Full again, and that is remembered too.
-    await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await waitBrief("!document.querySelector('[data-explanation-brief]')");
-    await waitBrief("window.electronAPI.loadPreferences().then(p=>(window.__briefPrefs=p.explanationViews,!Object.values(p.explanationViews??{}).includes('brief')))");
-    // A Brief that failed its checks: Brief is disabled, and says why.
+    // An older explanation, with no Brief: the Change overview, and a quiet Write Brief line under it. Write Brief runs
+    // the Brief pass on the saved explanation; once it is saved, section 0 is the Brief. `brief-older`: no `briefAt`
+    // reaches the reader, as for an older version, so the Brief shows because the reader loads it again itself.
+    await openSavedExplanation('brief-older');
+    await waitBrief("!!document.querySelector('[data-brief-offer=missing]')");
+    assert.equal(await js(`${intro}.querySelector('h2').textContent`), 'Change overview');
+    await pickerAtStart('Change overview');
+    assert.equal(await js("!!document.querySelector('[data-write-brief]')"), true);
+    assert.equal(await js(`!!${intro}.querySelector('.explanation-introduction-text > .reading-prose + .explanation-brief-offer')`), true, 'under the summary');
+    await capture('brief-offer');
+    await js("document.querySelector('[data-write-brief]').click()");
+    await waitBrief("window.__writeBrief?.length===1 && document.querySelector('[data-write-brief]').disabled && document.querySelector('[data-write-brief]').textContent.includes('Writing Brief')");
+    await js('window.__finishBrief()');
+    await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]') && !document.querySelector('[data-brief-offer]')`);
+    await pickerAtStart('Brief');
+    // A Brief that failed: the reason, and Write Brief.
     await openSavedExplanation('brief=unavailable');
-    await waitBrief("!!document.querySelector('[data-brief-unavailable]')");
-    assert.match(await js<string>("document.querySelector('[data-brief-unavailable]').textContent"), /^Brief unavailable.*812 words/);
-    assert.equal(await js("document.querySelector('.explanation-view-switch [data-view=brief]').getAttribute('aria-disabled')"), 'true');
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
-    await waitBrief("document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Full'");
-    assert.equal(await js("!!document.querySelector('[data-explanation-brief]')"), false);
-    await capture('brief-unavailable');
-    // One section: no Brief and no toggle, even with one saved.
+    await waitBrief("!!document.querySelector('[data-brief-offer=failed]')");
+    assert.match(await js<string>("document.querySelector('.explanation-brief-offer-text').textContent"), /812 words/, 'the reason');
+    assert.equal(await js("!!document.querySelector('[data-write-brief]')"), true);
+    await capture('brief-failed');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('brief-failed-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    // "Write a Brief" off: the Change overview alone.
+    await openSavedExplanation('brief=unavailable&brief-setting=off');
+    await waitBrief(`${intro}?.querySelector('h2')?.textContent==='Change overview'`);
+    assert.equal(await js("!!document.querySelector('[data-brief-offer], [data-write-brief]')"), false, 'no Write Brief with the setting off');
+    // One section: no Brief and no offer, even with one saved.
     await openSavedExplanation('brief=single');
     await waitBrief("!!document.querySelector('.explanation-section')");
-    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle]')"), false);
-    // An older explanation, with no Brief: no toggle.
-    await openSavedExplanation('');
-    await waitBrief("!!document.querySelector('.explanation-section')");
-    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle]')"), false);
+    assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer]')"), false);
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);

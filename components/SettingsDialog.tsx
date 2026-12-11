@@ -810,7 +810,7 @@ export function SettingsDialog({
 
               <SettingRow
                 label="Write a Brief"
-                description="Write a one-page Brief of each explanation with two or more sections, for readers who don’t read the code. Open it with Brief at the top of the Explanation tab. This uses one more AI request per explanation."
+                description="Write a one-page Brief of each explanation with two or more sections, for readers who don’t read the code. It shows at the top of the explanation, in place of the change overview. This uses one more AI request per explanation."
               >
                 <Toggle
                   checked={writeBrief}

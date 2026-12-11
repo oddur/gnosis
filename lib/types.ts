@@ -353,9 +353,9 @@ export interface ReviewGuide {
   /** The overview's planned diagrams not drawn yet, for Draw. */
   overviewDiagramPlan?: DiagramPlan;
   /**
-   * The Brief (lib/explanation-brief.ts): a one-page view for a reviewer who will not read the code, shown by the
-   * Explanation tab's Brief · Full toggle. Written only for two or more sections with "Write a Brief" on. Absent in
-   * older explanations, and when it was not written.
+   * The Brief (lib/explanation-brief.ts): a one-page summary for a reviewer who will not read the code, shown as section
+   * 0 of the Explanation in place of the Change overview. Written only for two or more sections with "Write a Brief"
+   * on, or later with Write Brief. Absent in older explanations, and when it was not written.
    */
   brief?: import('./explanation-brief').ExplanationBrief;
   /** Why the Brief is not there although it was wanted: it failed its checks, timed out or its call failed. */
@@ -527,6 +527,8 @@ export interface ReviewHistoryEntry {
   crossCheckedAt?: string;
   /** When a diagram was drawn into the saved explanation (Draw, lib/explanation-diagrams.ts): the reader reloads it. */
   diagramsAt?: string;
+  /** When Write Brief saved a Brief, or the reason there is none, into the saved explanation: the reader reloads it. */
+  briefAt?: string;
 }
 
 export interface StartReviewResult {
@@ -637,11 +639,6 @@ export interface Preferences {
    * explanation with two or more sections.
    */
   writeBrief?: boolean;
-  /**
-   * The Explanation tab's Brief · Full choice, per repository (`lib/explanation-view.ts`): only Brief is saved, as Full
-   * is the default. Keys are `owner/name` in lower case, or `local:<path>` for local work.
-   */
-  explanationViews?: Record<string, 'brief'>;
   analytics: boolean;
   /** Settings › Updates (#404). Missing or unknown values mean `'stable'`; see `normalizeUpdateChannel`. */
   updateChannel?: import('./update-channel').UpdateChannel;

@@ -6018,46 +6018,39 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-next-section { white-space:nowrap; }
 .explanation-reading-toolbar .explanation-file-progress { margin-left:0; }
 
-/* The Brief · Full toggle (components/ExplanationBrief.tsx), first in the reading toolbar. Brief is disabled with its
-   reason when the Brief failed its checks. */
-.explanation-split[hidden],.explanation-section-navigation[hidden],.explanation-file-progress[hidden] { display:none; }
-.explanation-view-toggle { display:inline-flex;align-items:center;gap:8px;min-width:0;flex-shrink:1; }
-.explanation-view-switch { display:inline-flex;align-items:center;flex:none;border:1px solid var(--border);border-radius:6px;padding:2px;gap:2px;background:var(--background); }
-.explanation-view-switch button { height:26px;padding:0 12px;border-radius:4px;font-size:var(--type-control);font-weight:500;color:var(--muted-foreground); }
-.explanation-view-switch button:hover:not([aria-disabled]) { color:var(--foreground); }
-.explanation-view-switch button[aria-checked=true] { background:var(--secondary);color:var(--secondary-foreground);font-weight:600; }
-.explanation-view-switch button[aria-disabled] { cursor:not-allowed;opacity:.55; }
-.explanation-view-switch button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
-.explanation-view-unavailable { display:inline-flex;align-items:baseline;gap:6px;min-width:0;max-width:44ch;font-size:var(--type-caption);color:var(--muted-foreground); }
-.explanation-view-unavailable strong { flex:none;font-weight:600;color:var(--color-warning); }
-.explanation-view-unavailable-reason { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-@media (forced-colors: active) { .explanation-view-switch button[aria-checked=true] { outline:1px solid Highlight; } }
-/* The Brief: one page of prose in the 72ch reading column, centred, with no code column (DESIGN.md's Reading Rule). */
-.explanation-brief-document { flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:32px 24px 48px; }
-.explanation-brief-document:focus { outline:none; }
-.explanation-brief-document:focus-visible { outline:2px solid var(--ring);outline-offset:-3px; }
-.explanation-brief { max-width:72ch;margin-inline:auto;display:flex;flex-direction:column;gap:32px;color:var(--foreground); }
-.explanation-brief-header { display:flex;flex-direction:column;gap:12px; }
+/* The Brief (components/ExplanationBrief.tsx) as section 0: a reading page on the sections' grid. The headline is the
+   section's largest text; the parts step down from it; ideas are prose, not cards. */
+.explanation-brief-header { display:flex;flex-direction:column;gap:10px;min-width:0; }
 .explanation-brief-eyebrow { margin:0;font-size:var(--type-caption);font-weight:600;color:var(--muted-foreground); }
-.explanation-brief-headline { margin:0;font-size:var(--type-overview-title);line-height:1.3;font-weight:650;letter-spacing:-.02em;text-wrap:pretty; }
+.explanation-introduction .explanation-brief-headline { margin:0;max-width:40ch;font-size:var(--type-overview-title);line-height:1.25;font-weight:650;letter-spacing:-.015em;text-wrap:balance; }
 .explanation-brief-headline:focus { outline:none; }
-.explanation-brief-lede { font-size:var(--type-section-title);line-height:1.6;color:var(--foreground); }
-.explanation-brief-map { min-width:0; }
-.explanation-brief-part { display:flex;flex-direction:column;gap:12px; }
-.explanation-brief-part > h2 { margin:0;font-size:var(--type-panel-title);line-height:1.4;font-weight:650; }
-.explanation-brief-ideas { display:flex;flex-direction:column;gap:20px;margin:0;padding:0;list-style:none; }
-.explanation-brief-ideas > li { display:flex;flex-direction:column;gap:6px;padding:16px 18px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card); }
-.explanation-brief-ideas h3 { margin:0;font-size:var(--type-prose);line-height:1.45;font-weight:650; }
-.explanation-brief-link { display:inline-flex;align-items:baseline;gap:6px;align-self:flex-start;margin-top:4px;padding:2px 0;font-size:var(--type-control);font-weight:500;color:var(--ring);text-decoration:none;text-align:left;border-radius:var(--radius-sm); }
-.explanation-brief-link:hover { text-decoration:underline;text-underline-offset:3px; }
-.explanation-brief-link:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
-.explanation-brief-link-title { color:var(--muted-foreground);font-weight:400;overflow-wrap:anywhere; }
-.explanation-brief-link > svg { flex:none;align-self:center; }
-@media(max-width:620px) {
-  .explanation-brief-document { padding:24px 16px 40px; }
-  .explanation-brief-headline { font-size:var(--type-page-title); }
-  .explanation-view-unavailable { max-width:100%; }
-}
+.explanation-brief-headline:focus-visible { outline:2px solid var(--ring);outline-offset:4px;border-radius:var(--radius-sm); }
+.explanation-brief-lede { max-width:60ch;font-size:var(--type-section-title);line-height:1.6;color:var(--foreground); }
+.explanation-brief-body { display:flex;flex-direction:column;gap:28px; }
+.explanation-brief-part { display:flex;flex-direction:column;gap:10px; }
+.explanation-introduction .explanation-brief-part > h3 { margin:0;font-size:var(--type-section-title);line-height:1.4;font-weight:650; }
+.explanation-brief-ideas { display:flex;flex-direction:column;gap:18px;margin:0;padding:0;list-style:none; }
+.explanation-brief-ideas > li { display:flex;flex-direction:column;gap:4px;min-width:0; }
+.explanation-brief-idea-head { display:flex;align-items:baseline;gap:10px; }
+.explanation-brief-idea-head h4 { margin:0;min-width:0;font-size:var(--type-prose);line-height:1.45;font-weight:650; }
+/* "§ N": a jump to the section, quiet beside the idea's title. */
+.explanation-brief-section-link { flex:none;padding:0 6px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:var(--type-caption);line-height:1.6;font-variant-numeric:tabular-nums;color:var(--muted-foreground);text-decoration:none;white-space:nowrap; }
+.explanation-brief-section-link:hover { color:var(--foreground);border-color:var(--ring); }
+.explanation-brief-section-link:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+/* Key takeaways, under the outline in the code column: the one card in section 0. */
+.explanation-brief-takeaways { margin-top:20px;padding:12px 16px 14px;border:1px solid var(--border);border-radius:var(--radius-lg);background:var(--card);color:var(--card-foreground); }
+.explanation-brief-takeaways > h3 { margin:0 0 8px;font-size:var(--type-control);font-weight:600;color:var(--muted-foreground); }
+.explanation-overview-aside .explanation-brief-takeaways .reading-prose { font-size:var(--type-body); }
+/* Open points, shape, provenance and verification close section 0, small, under the diagrams. */
+.explanation-brief-end { max-width:min(72ch, var(--explanation-text-width));font-size:var(--type-caption); }
+.explanation-brief-end > :first-child { margin-top:0; }
+/* No Brief: one quiet line under the Change overview, with Write Brief. */
+.explanation-brief-offer { display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:16px;font-size:var(--type-control);line-height:1.5;color:var(--muted-foreground); }
+.explanation-brief-offer-text { min-width:0;flex:0 1 auto;overflow-wrap:anywhere; }
+.explanation-brief-offer-label { font-weight:600; }
+.explanation-brief-offer-actions { display:flex;gap:4px;flex:none; }
+.explanation-brief-offer-status { flex-basis:100%;font-size:var(--type-caption); }
+.explanation-brief-offer-status:empty { display:none; }
 
 /* A section's Section viewed checkbox and Viewed & next section: one quiet row under its file list. */
 .explanation-section-viewed { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:var(--type-control);color:var(--muted-foreground); }
@@ -7400,11 +7393,21 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-introduction[data-has-outline] > .explanation-introduction-text { grid-column:1;grid-row:1; }
 .explanation-introduction[data-has-outline] > .explanation-overview-aside { grid-column:2;grid-row:1; }
 .explanation-introduction[data-has-outline] > .explanation-overview-diagrams { grid-column:1 / -1;grid-row:2;margin-top:8px; }
+/* The Brief: the headline and lede across both columns, the parts beside the outline, the diagrams under both, and the
+   end lines last. */
+.explanation-introduction[data-brief] { row-gap:28px; }
+.explanation-introduction[data-brief] > .explanation-brief-header { grid-column:1 / -1;grid-row:1; }
+.explanation-introduction[data-has-outline][data-brief] > .explanation-introduction-text { grid-column:1;grid-row:2; }
+.explanation-introduction[data-has-outline][data-brief] > .explanation-overview-aside { grid-column:2;grid-row:2; }
+.explanation-introduction[data-has-outline][data-brief] > .explanation-overview-diagrams { grid-column:1 / -1;grid-row:3;margin-top:0; }
+.explanation-introduction[data-brief] > .explanation-brief-end { grid-column:1 / -1;grid-row:4; }
 @container explanation-reader (max-width:850px) {
   .explanation-introduction[data-has-outline]:not(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
+  .explanation-introduction[data-has-outline][data-brief]:not(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
 }
 @container explanation-reader (max-width:798px) {
   .explanation-introduction[data-has-outline]:is(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
+  .explanation-introduction[data-has-outline][data-brief]:is(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
 }
 
 /* Schema diff for Postgres migrations (components/SchemaDiffCards.tsx): the same cards in Changes and the Explanation.

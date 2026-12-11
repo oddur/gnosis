@@ -7,6 +7,7 @@ import {
   briefProblemReason,
   briefWords,
   checkBrief,
+  explanationTop,
   normalizeBrief,
   readBriefUnavailable,
   readSavedBrief,
@@ -15,11 +16,16 @@ import {
 } from '../lib/explanation-brief';
 import { removeUngroundedFromBrief, writeExplanationBrief, type BriefInput } from '../lib/explanation-brief-pass';
 import { buildGroundingMaterial } from '../lib/explanation-grounding';
-import { explanationViewFor, explanationViewRepository, normalizeExplanationViews, withExplanationView } from '../lib/explanation-view';
 import { explanationSteps, initialExplanationProgress, reduceExplanationProgress } from '../lib/explanation-progress';
 import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
-import type { GenerateOptions } from '../lib/provider';
+import type { GenerateOptions, LLMProvider } from '../lib/provider';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createBriefService } from '../src/brief-service';
+import { createActivityService } from '../src/activity-service';
+import type { Preferences, ReviewGuide } from '../lib/types';
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { fixtureBrief } from './fixtures/explanation-brief';
 
@@ -224,23 +230,236 @@ void test('ungrounded sentences are removed after the rewrite; a failed call mea
   );
 });
 
-void test('the view is remembered per repository; only Brief is saved', () => {
-  assert.equal(explanationViewRepository('https://github.com/Klang/Engine/pull/12'), 'klang/engine');
-  assert.equal(explanationViewRepository('local:/Users/me/app#main..head'), 'local:/Users/me/app');
-  assert.equal(explanationViewRepository('nonsense'), undefined);
-  const saved = withExplanationView({ 'other/repo': 'brief' }, 'klang/engine', 'brief');
-  assert.deepEqual(saved, { 'other/repo': 'brief', 'klang/engine': 'brief' });
-  assert.equal(explanationViewFor(saved, 'klang/engine'), 'brief');
-  assert.equal(explanationViewFor(saved, 'new/repo'), 'full');
-  assert.deepEqual(withExplanationView(saved, 'klang/engine', 'full'), { 'other/repo': 'brief' });
-  assert.deepEqual(normalizeExplanationViews({ a: 'brief', b: 'full', c: 3 }), { a: 'brief' });
-  // Past the limit, the newest choices are kept, and a new one is never dropped.
-  const many = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`r/${i}`, 'brief' as const]));
-  const kept = withExplanationView(many, 'new/repo', 'brief');
-  assert.equal(Object.keys(kept).length, 1000);
-  assert.equal(explanationViewFor(kept, 'new/repo'), 'brief');
-  assert.equal(explanationViewFor(kept, 'r/0'), 'full');
-  assert.deepEqual(normalizeExplanationViews('x'), {});
+void test('section 0 is the Brief when a valid one is saved, else the overview with Write Brief when the setting is on', () => {
+  const two = { slides: [{}, {}] };
+  const brief = fixtureBrief();
+  assert.deepEqual(explanationTop({ ...two, brief }, undefined), { kind: 'brief', brief });
+  // The setting decides only whether to offer Write Brief: a saved Brief shows with it off.
+  assert.equal(explanationTop({ ...two, brief }, false).kind, 'brief');
+  // An older explanation: the overview, and Write Brief with no reason.
+  assert.deepEqual(explanationTop(two, true), { kind: 'overview', offer: {} });
+  // A Brief that failed: the overview, and Write Brief with the reason.
+  assert.deepEqual(explanationTop({ ...two, briefUnavailable: '  The Brief took too long to write. ' }, undefined), {
+    kind: 'overview',
+    offer: { reason: 'The Brief took too long to write.' },
+  });
+  // Setting off: the overview alone.
+  assert.deepEqual(explanationTop({ ...two, briefUnavailable: 'x' }, false), { kind: 'overview' });
+  // A malformed Brief (an idea's section out of range) is no Brief.
+  assert.deepEqual(explanationTop({ ...two, brief: { ...brief, whatChanged: [{ ...brief.whatChanged[0], section: 7 }, brief.whatChanged[1]] } }, true), {
+    kind: 'overview',
+    offer: {},
+  });
+  // One section, or a draft: no Brief and no offer.
+  assert.deepEqual(explanationTop({ slides: [{}], brief }, true), { kind: 'overview' });
+  assert.deepEqual(explanationTop({ ...two, brief, draft: { completed: 1, total: 2 } }, true), { kind: 'overview' });
+});
+
+/** A saved explanation of two sections, in a folder of its own, for Write Brief. */
+function savedExplanation(t: { after: (fn: () => void) => void }, change: (review: ReviewGuide) => void = () => {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-test-brief-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const review = exportFixtureReview();
+  review.reviewId = 'review-1';
+  review.generatedWith = { provider: 'codex', model: 'gpt-6.2-sol' } as ReviewGuide['generatedWith'];
+  change(review);
+  const file = path.join(dir, 'review-1.json');
+  fs.writeFileSync(file, JSON.stringify(review));
+  return { dir, file, read: () => JSON.parse(fs.readFileSync(file, 'utf8')) as ReviewGuide };
+}
+const fakeProvider = (generate: LLMProvider['generate']): LLMProvider => ({ name: 'codex', models: [], quick: () => Promise.resolve(''), generate });
+function briefService(dir: string, provider: LLMProvider, extra: Partial<Parameters<typeof createBriefService>[0]> = {}) {
+  const activity = createActivityService();
+  const saved: string[] = [];
+  const service = createBriefService({
+    reviewsDir: () => dir,
+    preferences: () => ({ provider: 'claude', model: 'claude-fable-5', instructions: '' }) as unknown as Preferences,
+    activity,
+    provider: () => provider,
+    installed: () => true,
+    paused: () => undefined,
+    pauseFrom: () => false,
+    saved: (id) => saved.push(id),
+    ...extra,
+  });
+  return { service, activity, saved };
+}
+
+void test('Write Brief saves the Brief into the saved explanation, with its own provider and model', async (t) => {
+  const { dir, read } = savedExplanation(t, (review) => (review.briefUnavailable = 'The Brief took too long to write.'));
+  const calls: GenerateOptions[] = [];
+  const { service, activity, saved } = briefService(
+    dir,
+    fakeProvider((options) => {
+      calls.push(options);
+      return Promise.resolve(JSON.stringify(fixtureBrief()));
+    })
+  );
+  const running = service.write('review-1');
+  assert.equal(service.write('review-1'), running, 'a second click shares the run');
+  assert.deepEqual(await running, { status: 'written' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'gpt-6.2-sol', "the explanation's model, not the one in Settings");
+  assert.ok(calls[0].content.includes('"sections"'), 'written from the sections, as generation writes it');
+  const review = read();
+  assert.equal(review.brief?.headline, fixtureBrief().headline);
+  assert.equal(review.briefUnavailable, undefined);
+  assert.deepEqual(saved, ['review-1']);
+  const [task] = activity.list();
+  assert.deepEqual([task.title, task.status], ['Write Brief', 'completed']);
+});
+
+void test('Write Brief saves the reason when the Brief fails its checks', async (t) => {
+  const { dir, read } = savedExplanation(t);
+  let calls = 0;
+  const { service, activity, saved } = briefService(
+    dir,
+    fakeProvider(() => {
+      calls++;
+      // Too short, both times: the draft and its one tighten.
+      return Promise.resolve(JSON.stringify(fixtureBrief({ why: 'Short.', whatItMeans: 'Short.', lede: 'Short.', whatChanged: [{ title: 'a', text: 'b', section: 1 }, { title: 'c', text: 'd', section: 2 }] })));
+    })
+  );
+  const result = await service.write('review-1');
+  assert.equal(calls, 2, 'one draft and one tighten');
+  const review = read();
+  assert.equal(review.brief, undefined);
+  assert.match(review.briefUnavailable ?? '', /words/);
+  assert.deepEqual(result, { status: 'unavailable', reason: review.briefUnavailable });
+  assert.deepEqual(saved, ['review-1']);
+  const [task] = activity.list();
+  assert.equal(task.status, 'completed');
+  assert.deepEqual(task.warnings, [review.briefUnavailable]);
+});
+
+void test("Write Brief without the explanation's own model uses the repository default, then Settings", async (t) => {
+  const ownless = () =>
+    savedExplanation(t, (review) => {
+      delete review.generatedWith;
+      delete review.explanationOptions;
+    }).dir;
+  const models: unknown[] = [];
+  const provider = fakeProvider((options) => (models.push(options.model), Promise.resolve(JSON.stringify(fixtureBrief()))));
+  await briefService(ownless(), provider, { repositoryModel: () => ({ provider: 'codex', model: 'gpt-6.2-sol' }) }).service.write('review-1');
+  await briefService(ownless(), provider).service.write('review-1');
+  assert.deepEqual(models, ['gpt-6.2-sol', 'claude-fable-5']);
+});
+
+void test('cancelAll stops every running Write Brief', async (t) => {
+  const { dir } = savedExplanation(t);
+  const { service } = briefService(
+    dir,
+    fakeProvider((options) => new Promise((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('GNOSIS_CANCELLED')))))
+  );
+  const running = service.write('review-1');
+  service.cancelAll();
+  assert.deepEqual(await running, { status: 'cancelled' });
+});
+
+void test('Write Brief never replaces a valid saved Brief, and respects the setting', async (t) => {
+  const failing = () => Promise.resolve(JSON.stringify(fixtureBrief({ why: 'Short.', whatItMeans: 'Short.', lede: 'Short.' })));
+  // Already valid when it starts (Retry on an old Activity row, a second window): no call, nothing saved.
+  const saved = savedExplanation(t, (review) => (review.brief = fixtureBrief()));
+  const before = fs.readFileSync(saved.file, 'utf8');
+  let calls = 0;
+  const counting = fakeProvider(() => (calls++, failing()));
+  assert.deepEqual(await briefService(saved.dir, counting).service.write('review-1'), { status: 'written' });
+  assert.equal(calls, 0);
+  assert.equal(fs.readFileSync(saved.file, 'utf8'), before);
+  // Saved valid while it ran (another window): the failed run does not delete it.
+  const racing = savedExplanation(t);
+  const other = briefService(
+    racing.dir,
+    fakeProvider(() => {
+      const review = racing.read();
+      review.brief = fixtureBrief();
+      fs.writeFileSync(racing.file, JSON.stringify(review));
+      return failing();
+    })
+  );
+  assert.deepEqual(await other.service.write('review-1'), { status: 'written' });
+  assert.equal(racing.read().brief?.headline, fixtureBrief().headline);
+  assert.equal(racing.read().briefUnavailable, undefined);
+  assert.deepEqual(other.saved, []);
+  // "Write a Brief" off: nothing is written or saved, and the outcome says why.
+  const off = savedExplanation(t);
+  const offBefore = fs.readFileSync(off.file, 'utf8');
+  const result = await briefService(off.dir, counting, {
+    preferences: () => ({ provider: 'claude', model: 'claude-fable-5', instructions: '', writeBrief: false }) as unknown as Preferences,
+  }).service.write('review-1');
+  assert.deepEqual(result, { status: 'skipped', reason: 'Write a Brief is off in Settings.' });
+  assert.equal(calls, 0);
+  assert.equal(fs.readFileSync(off.file, 'utf8'), offBefore);
+});
+
+void test('a cancelled Write Brief saves nothing', async (t) => {
+  const { dir, file } = savedExplanation(t);
+  const before = fs.readFileSync(file, 'utf8');
+  let started!: () => void;
+  const called = new Promise<void>((resolve) => (started = resolve));
+  const { service, activity, saved } = briefService(
+    dir,
+    fakeProvider(
+      (options) =>
+        new Promise((_, reject) => {
+          started();
+          options.signal?.addEventListener('abort', () => reject(new Error('GNOSIS_CANCELLED')));
+        })
+    )
+  );
+  const running = service.write('review-1');
+  await called;
+  assert.equal(service.isRunning('review-1'), true);
+  service.cancel('review-1');
+  assert.deepEqual(await running, { status: 'cancelled' }, 'a cancel is an outcome, not an error');
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(saved, []);
+  assert.equal(activity.list()[0].status, 'cancelled');
+  assert.equal(service.isRunning('review-1'), false);
+});
+
+void test('Write Brief respects the usage pause and saves nothing at a limit', async (t) => {
+  const { dir, file } = savedExplanation(t);
+  const before = fs.readFileSync(file, 'utf8');
+  let calls = 0;
+  const provider = fakeProvider(() => {
+    calls++;
+    return Promise.reject(new Error('usage limit reached'));
+  });
+  // Paused: it does not start.
+  const paused = briefService(dir, provider, { paused: () => 'Codex is paused until 14:00.' });
+  await assert.rejects(paused.service.write('review-1'), /paused until 14:00/);
+  assert.equal(calls, 0);
+  // A limit reached while it runs pauses the provider; the reason is not saved as the Brief's.
+  const pauses: string[] = [];
+  const limited = briefService(dir, provider, {
+    pauseFrom: (name, error) => (pauses.push(`${name}:${String(error)}`), true),
+  });
+  await assert.rejects(limited.service.write('review-1'), /usage limit/);
+  assert.equal(calls, 1);
+  assert.deepEqual(pauses, ['codex:Error: usage limit reached']);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(limited.saved, []);
+  assert.equal(limited.activity.list()[0].status, 'failed');
+});
+
+void test('Write Brief refuses one section, a bad id, and an explanation that changed while it ran', async (t) => {
+  const single = savedExplanation(t, (review) => (review.slides = review.slides.slice(0, 1)));
+  const ok = () => Promise.resolve(JSON.stringify(fixtureBrief()));
+  await assert.rejects(briefService(single.dir, fakeProvider(ok)).service.write('review-1'), /two or more sections/);
+  assert.throws(() => briefService(single.dir, fakeProvider(ok)).service.write('../outside'), /Invalid/);
+  const { dir, file, read } = savedExplanation(t);
+  const changing = briefService(
+    dir,
+    fakeProvider(() => {
+      const review = read();
+      review.slides[0].narrative = 'Regenerated.';
+      fs.writeFileSync(file, JSON.stringify(review));
+      return ok();
+    })
+  );
+  await assert.rejects(changing.service.write('review-1'), /changed while its Brief was being written/);
+  assert.equal(read().brief, undefined);
 });
 
 void test('Activity shows the Brief row after the overview, with the reason when it is unavailable', () => {
@@ -266,26 +485,30 @@ function renderers(): SnapshotRenderers {
 }
 const NOW = new Date('2026-12-10T12:00:00Z');
 
-void test('an export holds the Brief and opens on the view it was exported from; old files still validate', async () => {
+void test('an export holds the Brief; old files with a view still validate, and the view is ignored', async () => {
   const review = { ...exportFixtureReview(), brief: fixtureBrief() };
-  const brief = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '0.43.0', now: NOW, view: 'brief' }, renderers());
-  assert.equal(brief.view, 'brief');
+  const brief = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '0.43.0', now: NOW }, renderers());
   const exported = brief.brief;
   assert.ok(exported);
   assert.equal(exported.headline, fixtureBrief().headline);
   assert.deepEqual(exported.whatChanged.map((idea) => idea.section), [1, 2]);
+  assert.ok(brief.overview, 'the overview stays, for its diagrams and older readers');
+  assert.equal('view' in brief, false, 'one document: no view');
   const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(brief)));
   assert.ok(read.ok);
-  assert.equal(read.snapshot.view, 'brief');
-  // Exported from Full: the Brief is there, and the file opens on Full.
-  const full = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '0.43.0', now: NOW, view: 'full' }, renderers());
-  assert.ok(full.brief && full.view === undefined);
+  // A file exported with Brief · Full (`view`) still opens; the field is dropped.
+  for (const view of ['brief', 'full', 'other']) {
+    const old = validateExplanationSnapshot({ ...(JSON.parse(JSON.stringify(brief)) as object), view });
+    assert.ok(old.ok, `view ${view}`);
+    assert.equal('view' in old.snapshot, false);
+  }
+  const oldWithout = validateExplanationSnapshot({ ...(JSON.parse(JSON.stringify(brief)) as object), brief: undefined, view: 'brief' });
+  assert.ok(oldWithout.ok && !oldWithout.snapshot.brief, 'a view without a Brief is ignored too');
   // Without a Brief (an older explanation), the snapshot is as before and validates.
-  const old = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '0.43.0', now: NOW, view: 'brief' }, renderers());
+  const old = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '0.43.0', now: NOW }, renderers());
   assert.equal(old.brief, undefined);
-  assert.equal(old.view, undefined);
   assert.ok(validateExplanationSnapshot(JSON.parse(JSON.stringify(old))).ok);
-  // A malformed Brief, a section out of range, or a view without a Brief rejects the file.
+  // A malformed Brief, or a section out of range, rejects the file.
   const json = JSON.parse(JSON.stringify(brief)) as Record<string, unknown>;
   const broken = (change: (value: Record<string, unknown>) => void) => {
     const copy = structuredClone(json);
@@ -294,8 +517,6 @@ void test('an export holds the Brief and opens on the view it was exported from;
   };
   assert.equal(broken((value) => ((value.brief as ExplanationBrief).whatChanged[0].section = 9)), false);
   assert.equal(broken((value) => ((value.brief as Record<string, unknown>).headline = 4)), false);
-  assert.equal(broken((value) => delete value.brief), false, 'view brief without a Brief');
-  assert.equal(broken((value) => (value.view = 'other')), false);
   // Unknown fields in a Brief are dropped.
   const extra = structuredClone(json);
   (extra.brief as Record<string, unknown>).secret = 'dropped';
@@ -306,8 +527,7 @@ void test('an export holds the Brief and opens on the view it was exported from;
 void test('a single-section explanation exports no Brief', async () => {
   const base = exportFixtureReview();
   const review = { ...base, slides: base.slides.slice(0, 1), brief: fixtureBrief({ whatChanged: [{ title: 'a', text: 'b', section: 1 }, { title: 'c', text: 'd', section: 1 }] }) };
-  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '0.43.0', now: NOW, view: 'brief' }, renderers());
+  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '0.43.0', now: NOW }, renderers());
   assert.equal(snapshot.overview, undefined);
   assert.equal(snapshot.brief, undefined);
-  assert.equal(snapshot.view, undefined);
 });
