@@ -1,3 +1,8 @@
+import { CLASS_LIMITS } from '../class-diagram';
+import { DECISION_LIMITS } from '../decision-diagram';
+import { MERMAID_LIMITS } from '../mermaid-diagram';
+import { STATE_LIMITS } from '../state-diagram';
+
 /** Rules every diagram prompt shares (lib/diagram-prompts/*.ts). */
 export const DIAGRAM_FAITHFUL_RULES = `FAITHFUL
 - Every node, edge, participant and message must be supported by the code you are given. An import is not a call. Leave out anything you cannot verify; never invent behaviour, timings or guarantees.
@@ -22,3 +27,44 @@ export const DIAGRAM_OMIT_RULE = `If the code does not support the intended diag
  * never an interactive explainer or an animated mechanism. Every prompt that can propose a simulation carries it.
  */
 export const DECISION_NOT_SIMULATION = `A fixed, ordered set of checks or branches (guards, validation, permission checks, routing, fallback chains, feature-flag branching) is a static decision diagram, never a simulation. Use a simulation only when state changes over time (queues, races, retries, rate limits).`;
+
+/** The Mermaid diagram kinds, each with its own free checks. */
+export type MermaidDiagramKind = 'sequence' | 'architecture' | 'decision' | 'state' | 'class';
+
+/**
+ * The label lengths the kind's free checks enforce, and only those (lib/mermaid-diagram.ts `lintMermaid`,
+ * lib/decision-diagram.ts `lintDecision`, lib/state-diagram.ts `lintState`, lib/class-diagram.ts `lintClass`), from
+ * their constants. Each Mermaid prompt states it, and the one shortening call after the fix restates it
+ * (lib/diagram-pipeline.ts). State and type names are the code's names, so no advice here shortens them.
+ */
+export function diagramLabelLimits(kind: MermaidDiagramKind, options: { lineBreaks?: boolean } = {}): string {
+  // A <br/> break helps only a per-line limit; every other limit counts the whole text.
+  const lineTip = (options.lineBreaks ?? true) ? ' A line over it can break with <br/>.' : '';
+  const nodes = [
+    `- Each line of a node label fits in ${MERMAID_LIMITS.labelLine} characters.${lineTip}`,
+    `- A whole node label, all its lines together, fits in ${MERMAID_LIMITS.label} characters; a <br/> break does not shorten it.`,
+  ];
+  const lines = {
+    architecture: [
+      ...nodes,
+      `- An edge label: 1–${MERMAID_LIMITS.edgeWords} words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.`,
+    ],
+    decision: [...nodes, `- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`],
+    sequence: [
+      `- Each line of a participant label fits in ${MERMAID_LIMITS.labelLine} characters.${lineTip}`,
+      `- A message fits in ${MERMAID_LIMITS.message} characters, a note in ${MERMAID_LIMITS.note}.`,
+    ],
+    state: [
+      `- A state name is at most ${MERMAID_LIMITS.labelLine} characters in total.`,
+      `- A trigger is at most ${STATE_LIMITS.triggerWords} words, its tag and guard aside, and at most ${STATE_LIMITS.triggerChars} characters with its guard.`,
+    ],
+    class: [
+      `- A member line fits in ${CLASS_LIMITS.member} characters: shorten its parameters, never its name.`,
+      `- A relation label is 1–${CLASS_LIMITS.relationWords} words.`,
+      "- Type names are exactly the code's names, whatever their length.",
+    ],
+  }[kind];
+  return `LABEL LENGTH (checked by code; a label over a limit fails the diagram)
+${lines.join('\n')}
+- Over a limit? Keep the code's names and drop the other words. Never put a full call with all its arguments in a label.`;
+}

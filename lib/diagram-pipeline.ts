@@ -28,6 +28,7 @@ import { ILLUSTRATION_DIAGRAM_PROMPT } from './diagram-prompts/illustration';
 import { DECISION_DIAGRAM_PROMPT } from './diagram-prompts/decision';
 import { STATE_DIAGRAM_PROMPT } from './diagram-prompts/state';
 import { CLASS_DIAGRAM_PROMPT } from './diagram-prompts/class';
+import { diagramLabelLimits } from './diagram-prompts/shared';
 import { readContextSource, type ContextSource, type DefinitionsIn } from './diagram-context-source';
 import { outlineState, stateLinkIssues, stateWithinLimits } from './state-diagram';
 import { classLinkIssues, classWithinLimits, outlineClass } from './class-diagram';
@@ -112,9 +113,10 @@ export interface DiagramPipelineDeps {
 export interface DiagramAttempt {
   /**
    * `format`: one retry that only corrects an answer that was not valid JSON. `fallback`: the one smaller redraw after
-   * a repair that stayed wrong, or the overview's high-level map when nothing else was shown.
+   * a repair that stayed wrong, or the overview's high-level map when nothing else was shown. `shorten`: one more call
+   * after the fix, when only labels were too long, that only shortens them.
    */
-  stage: 'generate' | 'fix' | 'repair' | 'format' | 'review-format' | 'review' | 'fallback';
+  stage: 'generate' | 'fix' | 'shorten' | 'repair' | 'format' | 'review-format' | 'review' | 'fallback';
   /** Mermaid only: Mermaid's parser accepted it. Unset when it never reached the parser. */
   mermaidParsed?: boolean;
   /** Illustration only: the sanitize, render and layout lint passed. */
@@ -147,6 +149,8 @@ export interface DiagramOutcome {
   calls: number;
   /** The automatic fix after the free checks ran. */
   fixed: boolean;
+  /** After the fix, only labels were too long, and one more call shortened them (stage `shorten`). */
+  shortened?: boolean;
   /** The reviewer asked for a repair. */
   repaired: boolean;
   /** A smaller fallback was drawn (at most one per diagram), shown only when it passed. */
@@ -236,7 +240,10 @@ const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string):
   attempts: [],
 });
 
-/** Draw one diagram: generate, free checks with one fix, review with at most one repair, then at most one fallback. */
+/**
+ * Draw one diagram: generate, free checks with one fix (and one shortening call when only labels are still too long),
+ * review with at most one repair, then at most one fallback.
+ */
 export async function drawDiagram(
   place: Pick<DiagramPlace, 'placeId' | 'context' | 'inScope' | 'linkable' | 'definitionOf' | 'definitionsIn'>,
   intent: DiagramIntent,
@@ -254,6 +261,13 @@ export async function drawDiagram(
     if (checked.issues.length) {
       outcome.fixed = true;
       checked = await respond('fix', `${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`);
+      // Only labels too long: one more call that only shortens them. Any other problem drops it as before.
+      if (checked.issues.length && checked.diagram && diagramFormat(intent) === 'mermaid' && onlyLengthIssues(checked.issues)) {
+        outcome.shortened = true;
+        checked = await respond('shorten', `${base}\n\n${previousBlock(checked.diagram)}${shortenNote(checked.issues, intent.kind)}`);
+        if (checked.issues.length)
+          throw new Dropped(`Failed its checks after one fix and shortening labels once more: ${checked.issues.slice(0, 3).join('; ')}`, true);
+      }
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`, true);
     }
     const first = await review(checked);
@@ -281,6 +295,45 @@ export async function drawDiagram(
     return settle(outcome, error);
   }
 }
+
+/**
+ * The free checks' length issues: a label, label line, name, message, note, condition, trigger, member or edge label
+ * over its limit (lib/mermaid-diagram.ts, lib/decision-diagram.ts, lib/state-diagram.ts, lib/class-diagram.ts). The
+ * checks return plain messages, so their openings are matched here, in one place; tests/diagram-pipeline.test.ts runs
+ * each check on an over-long label to keep this list in step with them. Not here: "Source too long" (too much was
+ * drawn, not a long label) and "State name too long" (a state is named as the code names it, so shortening can't help;
+ * type names have no length check).
+ */
+const LENGTH_ISSUES = [
+  /^Node label (?:line )?too long: /,
+  /^Participant label too long: /,
+  /^Message text too long: /,
+  /^Note too long: /,
+  /^Edge label "[^]*" \([^]*\) has (?:\d+ words|\d+ characters|a condition of \d+ characters)/,
+  /^Condition "[^]*" is longer than \d+ words/,
+  /^Trigger "[^]*" is longer than \d+ (?:words|characters)/,
+  /^Member "[^]*" of \S+ is too long/,
+  /^Relation label "[^]*" must be 1–\d+ words/,
+];
+
+export const isLengthIssue = (issue: string) => LENGTH_ISSUES.some((pattern) => pattern.test(issue));
+
+/** Whether every issue left is a length issue, and there is at least one: then one call to shorten the labels may fix it. */
+export const onlyLengthIssues = (issues: readonly string[]) => issues.length > 0 && issues.every(isLengthIssue);
+
+/**
+ * The shortening call's request: shorten only the labels the checks named, keep the code's names, change nothing else,
+ * and the kind's limits again. Never cut in code: a label cut mid-name would misname the code.
+ */
+export function shortenNote(issues: readonly string[], kind: DiagramIntent['kind']): string {
+  return `\n\nThese labels are still too long:\n${issues
+    .slice(0, 12)
+    .map((issue) => `- ${issue.replace(/\n/g, '<br/>')}`)
+    .join('\n')}\n\nShorten only these labels so each fits its limit. Keep the names that identify code (functions, types, fields, routes, constants) and drop the other words. Change nothing else: the same nodes, edges, order, roles and links.\n\n${diagramLabelLimits(kind === 'illustration' ? 'architecture' : kind, { lineBreaks: issues.some(isLineIssue) })}`;
+}
+
+/** A per-line limit, the one a <br/> break can help. */
+const isLineIssue = (issue: string) => /^(?:Node label line|Participant label) too long: /.test(issue);
 
 /** A Dropped or Unreviewed error as the outcome's status and reason; anything else is rethrown. */
 function settle(outcome: DiagramOutcome, error: unknown): DiagramOutcome {
@@ -636,6 +689,8 @@ function diagramSession(
  */
 async function rescueOverviewMap(place: DiagramPlace, dropped: DiagramOutcome, deps: DiagramPipelineDeps): Promise<DiagramOutcome> {
   const outcome: DiagramOutcome = { ...dropped, attempts: [...dropped.attempts] };
+  // The high-level map is a new drawing: the dropped map's shortening is not its own.
+  delete outcome.shortened;
   const reason = dropped.reason ?? 'It did not pass its checks.';
   try {
     return await diagramSession(place, dropped.intent, deps, outcome).fallback(reason, [reason]);
@@ -866,7 +921,15 @@ export async function generateExplanationDiagrams(
     concurrency: deps.concurrency,
     onStart: (placeId, intent) => deps.onEvent?.({ type: 'start', placeId, diagramId: intent.id, kind: intent.kind }),
     onResult: (outcome) =>
-      deps.onEvent?.({ type: 'result', placeId: outcome.placeId, diagramId: outcome.intent.id, status: outcome.status, reason: outcome.reason, calls: outcome.calls }),
+      deps.onEvent?.({
+        type: 'result',
+        placeId: outcome.placeId,
+        diagramId: outcome.intent.id,
+        status: outcome.status,
+        reason: outcome.reason,
+        calls: outcome.calls,
+        ...(outcome.shortened ? { shortened: true } : {}),
+      }),
   });
   const shown = (placeId: string) =>
     outcomes.flatMap((o) => (o.placeId === placeId && o.status === 'ready' && o.diagram ? [o.diagram] : []));

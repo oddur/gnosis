@@ -134,7 +134,7 @@ void test('limits and label lengths are enforced', () => {
   const crowded = `sequenceDiagram\n${Array.from({ length: 8 }, (_, i) => `  P${i}->>P${i + 1}: call ${i}`).join('\n')}`;
   assert.ok(lintMermaid(crowded, 'sequence').issues.some((issue) => /participants/.test(issue)));
   const chatty = `flowchart LR\n  A[One]:::changed -->|reads the whole cache from disk| B[Two]`;
-  assert.ok(lintMermaid(chatty, 'architecture').issues.some((issue) => /1–3 words/.test(issue)));
+  assert.ok(lintMermaid(chatty, 'architecture').issues.some((issue) => /^Edge label .* has \d+ words/.test(issue)));
   // A condition in parentheses is not counted as words: a conditional call carries it.
   const conditional = `flowchart LR\n  A[get]:::changed -->|upsert on miss (prefsReadFromTable)| B[table]\n  A -->|reads (flag off)| C[cache]`;
   assert.deepEqual(lintMermaid(conditional, 'architecture').issues, []);

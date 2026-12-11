@@ -194,8 +194,10 @@ export function lintState(source: string): { outline: StateOutline; issues: stri
       issues.push(`Transition ${transition.from} --> ${transition.to} has no trigger: label it with the code name that makes it (a function, event or condition).`);
     // A guard in brackets ("handler throws [attempt < MAX_ATTEMPTS]") does not count toward the trigger's words.
     const said = transition.trigger?.replace(/\[[^\]]*\]/g, ' ').trim();
-    if (transition.trigger && said !== undefined && (words(said) > STATE_LIMITS.triggerWords || transition.trigger.length > STATE_LIMITS.triggerChars))
+    if (transition.trigger && said !== undefined && words(said) > STATE_LIMITS.triggerWords)
       issues.push(`Trigger "${transition.trigger.slice(0, 60)}" is longer than ${STATE_LIMITS.triggerWords} words: use the code's name for it.`);
+    else if (transition.trigger && transition.trigger.length > STATE_LIMITS.triggerChars)
+      issues.push(`Trigger "${transition.trigger.slice(0, 60)}" is longer than ${STATE_LIMITS.triggerChars} characters with its guard: use the code's name for it and a shorter guard.`);
   }
   for (const [key, count] of pairs)
     if (count > 1) issues.push(`Transition ${key.replace('->', ' --> ')} is drawn ${count} times: draw it once, with its triggers joined ("a or b").`);

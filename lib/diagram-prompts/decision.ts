@@ -1,7 +1,7 @@
 import { DECISION_LIMITS } from '../decision-diagram';
 import { MERMAID_LIMITS } from '../mermaid-diagram';
 import { PROSE_STYLE_RULES } from '../prose-style';
-import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
+import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE, diagramLabelLimits } from './shared';
 
 /** The prompt for one decision diagram (a Mermaid `flowchart TD` of an ordered chain of checks, lib/decision-diagram.ts). */
 export const DECISION_DIAGRAM_PROMPT = `You draw ONE Mermaid decision diagram (a flowchart, top to bottom) for a code review explanation. It answers the question in <diagram_intent>: which check refuses first, and with what. It shows an ordered chain of checks (guards, validation, permission checks, routing, fallbacks, feature-flag branches) as the code makes them.
@@ -36,12 +36,14 @@ What it shows:
 
 SIZE
 - 3 to ${DECISION_LIMITS.decisions} checks. With more, group related checks into one diamond ("body fields valid?") linked to the first of them, or draw the first ${DECISION_LIMITS.decisions} and end the title with "(first ${DECISION_LIMITS.decisions} checks)". Never drop a check from the middle without saying so.
-- No subgraphs. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
+- No subgraphs.
 
 LINKS (checked by code; a diagram that fails is not shown)
 - links: one for EVERY diamond, to the new-side line of the code you were given where that check is made (the "if", the "match" arm, the guard call). One for every outcome and the success action where the code produces it, when that line is in the code you were given.
 - Use exact paths and new-side line numbers from the code you were given. Never guess a line.
 - Checks in the same function must appear in the order of their lines. A check made in a helper the function calls sits where the call is made.
+
+${diagramLabelLimits('decision')}
 
 ${DIAGRAM_NO_STYLE_RULE}
 

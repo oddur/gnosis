@@ -84,6 +84,8 @@ export interface SequenceOutline {
   participants: { id: string; label: string }[];
   messages: SequenceMessage[];
   notes: string[];
+  /** Where each note sits, as written ("A,B"), beside `notes`. */
+  noteOver: string[];
   blocks: string[];
 }
 export type MermaidOutline = FlowOutline | SequenceOutline;
@@ -298,6 +300,7 @@ export function outlineSequence(source: string): SequenceOutline {
   const participants = new Map<string, { id: string; label: string }>();
   const messages: SequenceMessage[] = [];
   const notes: string[] = [];
+  const noteOver: string[] = [];
   const blocks: string[] = [];
   const stack: { kind: string; label: string; band?: 'new' | 'changed' }[] = [];
   const participant = (id: string) => {
@@ -332,6 +335,7 @@ export function outlineSequence(source: string): SequenceOutline {
     if (note) {
       const text = labelText(note[2]);
       notes.push(text);
+      noteOver.push(note[1].trim());
       const band = stack.at(-1);
       if (band?.kind === 'rect' && !band.band) {
         const mark = /^(new|changed)\b/i.exec(text)?.[1].toLowerCase();
@@ -357,7 +361,7 @@ export function outlineSequence(source: string): SequenceOutline {
       });
     }
   }
-  return { kind: 'sequence', participants: [...participants.values()], messages, notes, blocks };
+  return { kind: 'sequence', participants: [...participants.values()], messages, notes, noteOver, blocks };
 }
 
 /** The prefix Mermaid gives a node's DOM id, by diagram kind: "flowchart-<id>-<n>", "state-<id>-<n>", "classId-<id>-<n>". */
@@ -533,14 +537,20 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
  * counted as words ("upsert on miss (prefsReadFromTable)"). A conditional call carries its condition.
  */
 function edgeLabelFits(label: string): boolean {
+  return !edgeLabelProblem(label);
+}
+
+/** Which edge-label limit a label fails, in words for a fix call, or undefined when it fits. */
+function edgeLabelProblem(label: string): string | undefined {
   const match = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(label);
   const verb = (match ? match[1] : label).trim();
   const condition = match ? match[2].trim() : '';
-  return (
-    words(verb) <= MERMAID_LIMITS.edgeWords &&
-    verb.length <= MERMAID_LIMITS.edgeChars &&
-    condition.length <= MERMAID_LIMITS.edgeCondition
-  );
+  if (words(verb) > MERMAID_LIMITS.edgeWords)
+    return `has ${words(verb)} words before its condition (limit ${MERMAID_LIMITS.edgeWords}; a short condition in parentheses is not counted)`;
+  if (verb.length > MERMAID_LIMITS.edgeChars) return `has ${verb.length} characters before its condition (limit ${MERMAID_LIMITS.edgeChars})`;
+  if (condition.length > MERMAID_LIMITS.edgeCondition)
+    return `has a condition of ${condition.length} characters (limit ${MERMAID_LIMITS.edgeCondition})`;
+  return undefined;
 }
 
 /**
@@ -588,12 +598,14 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
       issues.push(`Too many messages (${outline.messages.length}, limit ${limits.messages}). Omit what does not serve the takeaway.`);
     for (const p of outline.participants)
       for (const line of p.label.split('\n'))
-        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Participant label too long: "${line.slice(0, 50)}".`);
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Participant label too long: ${p.id} "${line.slice(0, 50)}".`);
     for (const m of outline.messages) {
       if (!m.text) issues.push(`Message ${m.from} → ${m.to} has no text.`);
-      if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: "${m.text.slice(0, 50)}…".`);
+      if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: ${m.from} → ${m.to} "${m.text.slice(0, 50)}…".`);
     }
-    for (const n of outline.notes) if (n.length > MERMAID_LIMITS.note) issues.push(`Note too long: "${n.slice(0, 50)}…".`);
+    outline.notes.forEach((n, i) => {
+      if (n.length > MERMAID_LIMITS.note) issues.push(`Note too long: over ${outline.noteOver[i]} "${n.slice(0, 50)}…".`);
+    });
     // Every band says what it marks, so colour is never the only signal: its first line is the note. A sequence
     // here explains a change, so it has at least one band, as an architecture diagram has a changed node.
     const lines = source.split('\n').map((line) => line.trim()).filter(Boolean);
@@ -625,13 +637,14 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
       issues.push(`Too many subgraphs (${outline.subgraphs.length}, limit ${limits.subgraphs}).`);
     if (outline.edges.length > limits.edges) issues.push(`Too many edges (${outline.edges.length}, limit ${limits.edges}).`);
     for (const node of outline.nodes) {
-      if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: "${node.label.slice(0, 50)}…".`);
+      if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: ${node.id} "${node.label.slice(0, 50)}…".`);
       for (const line of node.label.split('\n'))
-        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: ${node.id} "${line.slice(0, 50)}".`);
     }
-    for (const edge of outline.edges)
-      if (edge.label && !edgeLabelFits(edge.label))
-        issues.push(`Edge label "${edge.label}" must be 1–3 words, plus an optional short condition in parentheses.`);
+    for (const edge of outline.edges) {
+      const problem = edge.label ? edgeLabelProblem(edge.label) : undefined;
+      if (problem) issues.push(`Edge label "${edge.label}" (${edge.from} → ${edge.to}) ${problem}.`);
+    }
     // Sibling edges from one node, some labelled and some not, read as different relationships. Dashed edges (an old
     // path, a removed call) already look different, so they don't count.
     const outgoing = new Map<string, FlowEdge[]>();

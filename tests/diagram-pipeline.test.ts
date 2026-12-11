@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawDiagram, drawDiagrams, generateExplanationDiagrams, repairRequest, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import {
+  drawDiagram,
+  drawDiagrams,
+  generateExplanationDiagrams,
+  isLengthIssue,
+  shortenNote,
+  onlyLengthIssues,
+  repairRequest,
+  UNREVIEWED,
+  type DiagramPipelineDeps,
+  type DiagramPlace,
+} from '../lib/diagram-pipeline';
+import { MERMAID_LIMITS, lintMermaid } from '../lib/mermaid-diagram';
+import { DECISION_LIMITS, lintDecision } from '../lib/decision-diagram';
+import { STATE_LIMITS, lintState } from '../lib/state-diagram';
+import { CLASS_LIMITS, lintClass } from '../lib/class-diagram';
+import { diagramLabelLimits, type MermaidDiagramKind } from '../lib/diagram-prompts/shared';
+import { DECISION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/decision';
+import { STATE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/state';
+import { CLASS_DIAGRAM_PROMPT } from '../lib/diagram-prompts/class';
 import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
 import { normalizeDiagramIntent, type DiagramIntent, type ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
@@ -370,18 +389,20 @@ void test('the eval hook plans with the injected model, then draws, checks and r
 });
 
 void test('fail closed: a candidate whose final attempt fails a free check is never shown', async () => {
-  // An edge label over the limit (4 words before the condition), at the first draw and after the fix: dropped.
+  // An edge label over the limit (4 words before the condition), at the first draw, after the fix and after the one
+  // shortening call: dropped.
   const long = JSON.stringify({
     title: 'Cache first',
     mermaid: 'flowchart LR\n  H[handleRequest]:::changed -->|"load: upsert on miss (flag)"| C[SnapshotCache]:::added',
   });
-  let run = stub([long, long], [accept]);
+  let run = stub([long, long, long], [accept]);
   let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   assert.equal(outcome.diagram, undefined);
   assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.withinLimits]), [
     ['generate', false],
     ['fix', false],
+    ['shorten', false],
   ]);
   assert.ok(outcome.attempts.every((a) => !a.shown));
 
@@ -732,4 +753,146 @@ void test('only a sequence repair quotes order findings, and only for findings a
     'The store occurs after the release here.',
   ])
     assert.match(repairRequest('base', diagram, [{ severity: 'wrong', text }], 'sequence'), /order of events/i, text);
+});
+
+const long = (n: number, letter = 'x') => letter.repeat(n);
+const wordsOf = (n: number, word: string) => Array.from({ length: n }, () => word).join(' ');
+
+void test('the length classifier knows every length issue the free checks report, and nothing else', () => {
+  const name = long(MERMAID_LIMITS.labelLine + 4, 'n');
+  const cases: { issues: string[]; expect: RegExp }[] = [
+    { issues: lintMermaid(`flowchart LR\n  A[${name}]:::changed --> B[b]`, 'architecture').issues, expect: /^Node label line too long/ },
+    { issues: lintMermaid(`flowchart LR\n  A["${name}<br/>${name}"]:::changed --> B[b]`, 'architecture').issues, expect: /^Node label too long/ },
+    // Each edge-label limit says which one failed, and where.
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|${wordsOf(MERMAID_LIMITS.edgeWords + 1, 'reads')}| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* \\(A → B\\) has ${MERMAID_LIMITS.edgeWords + 1} words`),
+    },
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|${long(MERMAID_LIMITS.edgeChars + 1, 'r')}| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* has ${MERMAID_LIMITS.edgeChars + 1} characters`),
+    },
+    {
+      issues: lintMermaid(`flowchart LR\n  A[a]:::changed -->|reads (${long(MERMAID_LIMITS.edgeCondition + 1, 'c')})| B[b]`, 'architecture').issues,
+      expect: new RegExp(`^Edge label .* has a condition of ${MERMAID_LIMITS.edgeCondition + 1} characters`),
+    },
+    { issues: lintMermaid(`sequenceDiagram\n  participant A as ${name}\n  A->>B: go`, 'sequence').issues, expect: /^Participant label too long/ },
+    { issues: lintMermaid(`sequenceDiagram\n  A->>B: ${long(MERMAID_LIMITS.message + 1)}`, 'sequence').issues, expect: /^Message text too long/ },
+    { issues: lintMermaid(`sequenceDiagram\n  A->>B: go\n  Note over A: ${long(MERMAID_LIMITS.note + 1)}`, 'sequence').issues, expect: /^Note too long: over A / },
+    { issues: lintDecision(`flowchart TD\n  C1{${name}?} -->|yes| R1[no]`).issues, expect: /^Node label line too long/ },
+    { issues: lintDecision(`flowchart TD\n  C1{${wordsOf(DECISION_LIMITS.conditionWords + 2, 'w')}?} -->|yes| R1[no]`).issues, expect: /^Condition/ },
+    {
+      issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : ${wordsOf(STATE_LIMITS.triggerWords + 2, 'go')}`).issues,
+      expect: new RegExp(`^Trigger .* longer than ${STATE_LIMITS.triggerWords} words`),
+    },
+    {
+      issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : go [${long(STATE_LIMITS.triggerChars, 'g')}]`).issues,
+      expect: new RegExp(`^Trigger .* longer than ${STATE_LIMITS.triggerChars} characters`),
+    },
+    { issues: lintClass(`classDiagram\n  class A {\n    +${long(CLASS_LIMITS.member + 1, 'm')}()\n  }\n  A --> B`).issues, expect: /^Member .* too long/ },
+    { issues: lintClass(`classDiagram\n  A --> B : ${wordsOf(CLASS_LIMITS.relationWords + 2, 'uses')}`).issues, expect: /^Relation label/ },
+  ];
+  for (const { issues, expect } of cases) {
+    const found = issues.filter((issue) => expect.test(issue));
+    assert.ok(found.length, `the check reports ${String(expect)}: ${issues.join(' | ')}`);
+    assert.ok(found.every(isLengthIssue), `${found.join(' | ')} is a length issue`);
+  }
+  for (const issue of [
+    'Too many nodes (12, limit 10). Keep the smallest connected slice.',
+    `Source too long (7000 characters, limit ${MERMAID_LIMITS.source}).`,
+    'Mark the changed, added or removed nodes with :::changed, :::added or :::removed.',
+    'Member "+x()" of A is not in the code you were given.',
+    'Check C1 ("x?") has no link: add one to the line of the code that makes this check.',
+    'Mermaid could not parse or render it: Parse error on line 2',
+    'The answer was not valid JSON. Return only the JSON object.',
+    // A state is named as the code names it: shortening can't help.
+    ...lintState(`stateDiagram-v2\n  [*] --> ${name}\n  ${name} --> B : go`).issues.filter((issue) => /^State name too long/.test(issue)),
+  ])
+    assert.equal(isLengthIssue(issue), false, issue);
+  assert.equal(onlyLengthIssues([]), false);
+  assert.equal(onlyLengthIssues(['Node label too long: "x…".', 'Node label line too long: "x".']), true);
+  assert.equal(onlyLengthIssues(['Node label too long: "x…".', 'Too many nodes (12, limit 10).']), false);
+});
+
+void test('only labels still too long after the fix get one shortening call; anything else drops as before', async () => {
+  const unmarked = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
+  const label = long(MERMAID_LIMITS.labelLine + 4, 'n');
+  const tooLong = JSON.stringify({ title: 'Cache first', mermaid: `flowchart LR\n  H[handleRequest]:::changed --> C[${label}]:::added` });
+  // Length only after the fix: one shortening call, then the usual review.
+  let run = stub([unmarked, tooLong, ARCH], [accept]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.shortened, true);
+  assert.equal(outcome.calls, 4);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix', 'shorten']);
+  const shorten = run.calls[2].content;
+  assert.match(shorten, /<previous_diagram>/);
+  assert.ok(shorten.includes(label), 'it quotes the label to shorten');
+  assert.match(shorten, /\bC "n+"/, 'and names its node');
+  assert.ok(shorten.includes(diagramLabelLimits('architecture')), 'it restates the limits');
+  // Mixed issues: dropped after the fix, with no extra call.
+  const mixed = JSON.stringify({ title: 'x', mermaid: `flowchart LR\n  A[${label}] --> B[Two]` });
+  run = stub([unmarked, mixed], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.calls, 2);
+  assert.equal(outcome.shortened, undefined);
+  assert.equal(outcome.failedChecks, true);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix']);
+  assert.ok(outcome.reason?.includes(label.slice(0, 30)), 'the reason names the long label');
+  // Still too long after shortening: dropped.
+  run = stub([unmarked, tooLong, tooLong], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.shortened, true);
+  assert.equal(outcome.calls, 3);
+  assert.equal(outcome.failedChecks, true);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix', 'shorten']);
+  assert.ok(outcome.reason?.includes(label.slice(0, 30)), 'the reason names the label still too long');
+});
+
+void test("every Mermaid prompt states its label limits from the checks' constants", () => {
+  const prompts: [MermaidDiagramKind, string, number[]][] = [
+    ['architecture', ARCHITECTURE_DIAGRAM_PROMPT, [MERMAID_LIMITS.edgeWords, MERMAID_LIMITS.edgeChars, MERMAID_LIMITS.edgeCondition]],
+    ['sequence', SEQUENCE_DIAGRAM_PROMPT, [MERMAID_LIMITS.message, MERMAID_LIMITS.note]],
+    ['decision', DECISION_DIAGRAM_PROMPT, [DECISION_LIMITS.conditionWords]],
+    ['state', STATE_DIAGRAM_PROMPT, [STATE_LIMITS.triggerWords, STATE_LIMITS.triggerChars]],
+    ['class', CLASS_DIAGRAM_PROMPT, [CLASS_LIMITS.member, CLASS_LIMITS.relationWords]],
+  ];
+  for (const [kind, prompt, own] of prompts) {
+    const limits = diagramLabelLimits(kind);
+    assert.ok(prompt.includes(limits), `the ${kind} prompt carries its label limits`);
+    for (const value of own) assert.match(limits, new RegExp(`(?<!\\d)${value}(?!\\d)`), `the ${kind} limits state ${value}`);
+  }
+});
+
+void test('each kind\'s limits block states only what its checks enforce', () => {
+  const states = (text: string, value: number) => new RegExp(`(?<!\\d)${value}(?!\\d)`).test(text);
+  const { labelLine, label } = MERMAID_LIMITS;
+  // Flowcharts check every node label's lines and its whole length, and allow <br/> breaks.
+  for (const kind of ['architecture', 'decision'] as const) {
+    const limits = diagramLabelLimits(kind);
+    assert.ok(states(limits, labelLine) && states(limits, label), kind);
+    assert.match(limits, /<br\/>/, kind);
+  }
+  // A sequence checks each line of a participant label, not its whole length.
+  const sequence = diagramLabelLimits('sequence');
+  assert.ok(states(sequence, labelLine));
+  assert.ok(!states(sequence, label), 'no whole-label limit for a sequence');
+  // A state name is checked whole against the line limit, and is the code's name: no <br/> advice.
+  const state = diagramLabelLimits('state');
+  assert.ok(states(state, labelLine));
+  assert.doesNotMatch(state, /<br\/>/);
+  // Type names have no length check: the class block states no name limit and no <br/> advice.
+  const klass = diagramLabelLimits('class');
+  assert.ok(!states(klass, labelLine) && !states(klass, label), 'no name limit for a class diagram');
+  assert.doesNotMatch(klass, /<br\/>/);
+  // A <br/> break helps only a per-line limit: the shortening call suggests it only when a line is too long.
+  const breakTip = /can break with <br\/>/;
+  assert.match(diagramLabelLimits('architecture'), breakTip);
+  assert.doesNotMatch(diagramLabelLimits('architecture', { lineBreaks: false }), breakTip);
+  assert.doesNotMatch(shortenNote(['Node label too long: C "x…".'], 'architecture'), breakTip);
+  assert.doesNotMatch(shortenNote(['Message text too long: A → B "x…".'], 'sequence'), breakTip);
+  assert.match(shortenNote(['Node label line too long: C "x".'], 'decision'), breakTip);
+  assert.match(shortenNote(['Participant label too long: A "x".'], 'sequence'), breakTip);
 });
