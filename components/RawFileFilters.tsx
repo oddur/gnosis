@@ -8,6 +8,7 @@ import { fileOverrideKey, fileSource, type FileKinds } from '../lib/file-kinds';
 import type { PrChanges, PrChangeFile } from '../lib/pr-changes';
 import type { useRawFileFilters } from '../lib/use-raw-file-filters';
 import { hunkTagInfo, type HunkTag } from '../lib/hunk-tags';
+import type { CollapseKind } from '../lib/changes-folds';
 export type RawFilters = ReturnType<typeof useRawFileFilters>;
 export function RawFileFilters({
   filters,
@@ -18,6 +19,7 @@ export function RawFileFilters({
   tags = [],
   tagOnly,
   onTagOnly,
+  collapse,
 }: {
   filters: RawFilters;
   generated: number;
@@ -28,6 +30,8 @@ export function RawFileFilters({
   tags?: readonly { tag: HunkTag; files: number }[];
   tagOnly?: HunkTag;
   onTagOnly?: (tag: HunkTag | undefined) => void;
+  /** One-shot folds of the files shown now (lib/changes-folds.ts), with how many each would fold. */
+  collapse?: { viewed: number; tests: number; run: (kind: CollapseKind) => void };
 }) {
   const { state, busy } = filters;
   const countId = useId();
@@ -116,6 +120,20 @@ export function RawFileFilters({
             </fieldset>
           )}
           <p>Applies to Changes and Commits. Hidden files still count toward review progress.</p>
+          {collapse && (
+            <div className="raw-file-filter-collapse" data-collapse-files="">
+              <strong>Collapse now</strong>
+              <div>
+                <Button variant="outline" size="sm" disabled={!collapse.viewed} onClick={() => collapse.run('viewed')}>
+                  Collapse viewed files <span>{collapse.viewed}</span>
+                </Button>
+                <Button variant="outline" size="sm" disabled={!collapse.tests} onClick={() => collapse.run('tests')}>
+                  Collapse test files <span>{collapse.tests}</span>
+                </Button>
+              </div>
+              <p>Folds the files shown now, once. Show file opens a folded file again.</p>
+            </div>
+          )}
           {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0 || !!tagOnly) && (
             <Button
               variant="outline"

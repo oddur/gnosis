@@ -10,6 +10,8 @@ import {
   keptSectionsBlock,
   keptUnits,
   matchPushSections,
+  NOT_COVERED_NARRATIVE,
+  notCoveredHunks,
   placeSections,
   pruneHeads,
   plannedPlacement,
@@ -31,6 +33,7 @@ import { claudeProvider } from '../lib/providers/claude';
 import { carriedParts, explanationFileParts, unitId } from '../lib/viewed-parts';
 import type { DiffHunk, Slide } from '../lib/types';
 import { hunkTagKey, slideTagPlaces } from '../lib/hunk-tags';
+import { hunkOwners, ownedHunkIds } from '../lib/hunk-ownership';
 
 const BODY = ' function total(items) {\n-  return items.length;\n+  return items.reduce((sum, item) => sum + item.price, 0);\n }';
 const hunk = (filePath: string, header: string, content = BODY): DiffHunk => ({
@@ -315,4 +318,39 @@ void test('section numbers in the text move with the sections; a kept section na
   const written = [slide(4, [], { narrative: 'New; see section 4.' })];
   const placed = placeSections(kept.map((section) => section.slide).slice(0, 2), written, [1]);
   assert.deepEqual(placed.slides.map((s) => s.narrative), ['Builds on section 3.', 'New; see section 4.', 'The `total` function now sums `price`.']);
+});
+
+void test('after a push, every changed hunk is in a section or in the not-covered group, but those cut as noise', () => {
+  // As src/main.ts runs an update: kept sections, then the planner's topics over the other hunks, then "Other changes".
+  const body = (n: number) => ` function f${n}() {\n-  return ${n};\n+  return ${n + 1};\n }`;
+  const header = (n: number) => `@@ -${n * 10 + 1},4 +${n * 10 + 1},4 @@`;
+  const hunks = Array.from({ length: 9 }, (_, n) => current(`h${n}`, `src/f${n}.ts`, header(n), body(n)));
+  const earlier = [
+    // Its hunks only moved: kept.
+    slide(1, [hunk('src/f0.ts', '@@ -3,4 +3,4 @@', body(0)), hunk('src/f1.ts', '@@ -5,4 +5,4 @@', body(1))]),
+    // Its second hunk changed in the push: written again, and its first hunk with it.
+    slide(2, [hunk('src/f2.ts', header(2), body(2)), hunk('src/f3.ts', header(3), ' changed before the push')]),
+    // Names section 2, which is written again: written again too, though its hunk did not change.
+    slide(3, [hunk('src/f4.ts', header(4), body(4))], { narrative: 'Builds on section 2.' }),
+    { ...slide(4, [hunk('src/f5.ts', header(5), body(5))]), id: 'other-changes' },
+  ];
+  const matched = matchPushSections(earlier, hunks);
+  assert.deepEqual([...matched.hunkIds].sort(), ['h0', 'h1', 'h4']);
+  const kept = withoutDanglingRefs(matched.kept);
+  const keptIds = new Set(kept.flatMap((section) => section.hunkIds));
+  assert.deepEqual([...keptIds].sort(), ['h0', 'h1'], 'a section dropped after matching gives its hunks back');
+  // The noise rules cut h8 on purpose; it keeps its own treatment (left out and listed).
+  const cut = new Set(['h8']);
+  const planning = hunks.filter((h) => !keptIds.has(h.id) && !cut.has(h.id));
+  assert.ok(planning.some((h) => h.id === 'h4'), "the dropped section's hunk is planned again");
+  // The planner lists a kept hunk, an unknown id and a cut hunk too, and leaves h5 and h7 out.
+  const topics = [['h2', 'h3', 'h0', 'nope'], ['h4', 'h6', 'h8', 'h3']];
+  const owners = hunkOwners(topics, new Map(hunks.map((h) => [h.id, h])), cut);
+  const written = topics.map((ids, index) => ownedHunkIds(ids, owners, index));
+  const notCovered = notCoveredHunks(hunks, new Set([...cut, ...owners.keys(), ...keptIds])).map((h) => h.id);
+  assert.deepEqual(notCovered, ['h5', 'h7']);
+  const shown = [...keptIds, ...written.flat(), ...notCovered];
+  assert.deepEqual([...new Set(shown)].sort(), hunks.map((h) => h.id).filter((id) => !cut.has(id)).sort());
+  assert.ok(!shown.includes('h8'), 'a hunk the noise rules cut is not shown as not covered');
+  assert.match(NOT_COVERED_NARRATIVE, /^Not covered by the sections above/);
 });

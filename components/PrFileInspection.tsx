@@ -64,6 +64,7 @@ import { ruleHunkTag, type DiffHunkTags, type HunkTag } from '../lib/hunk-tags';
 import type { FileCategory } from '../lib/file-categories';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
+import { unfoldFile, useFold } from '../lib/changes-folds';
 import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
@@ -175,11 +176,19 @@ export function PrFileInspection({
   // A file its last symbol tick marked Viewed stays open while the reader is on it (lib/symbol-file-sync.ts), and
   // collapses once they move on. A file marked Viewed by hand collapses at once, as always.
   const heldOpen = useHeldOpen(activeKey);
-  const collapsed = viewed && !jumpedOpen && !focusThreadId && !(symbolTree && heldOpen);
+  // Collapse viewed files or Collapse test files folded it (lib/changes-folds.ts): it shows collapsed, as a Viewed
+  // file does, and each fold closes it again, also when a jump had opened it.
+  const fold = useFold(activeKey);
+  useEffect(() => {
+    if (fold) setJumpedOpen(false);
+  }, [fold]);
+  const collapsed = (viewed || fold > 0) && !jumpedOpen && !focusThreadId && !(symbolTree && heldOpen);
   // A symbol chosen in the file tree opens a file shown collapsed, as a jump to a line does: its diff takes the jump.
   const symbolJump = usePendingSymbolJump(symbolTree ? activeKey : '');
   useEffect(() => {
-    if (symbolJump && collapsed) setJumpedOpen(true);
+    if (!symbolJump || !collapsed) return;
+    unfoldFile(activeKey);
+    setJumpedOpen(true);
   }, [symbolJump, collapsed]);
   const opened = useRef(!collapsed);
   if (!collapsed) opened.current = true;
@@ -963,6 +972,7 @@ export function PrFileInspection({
   function mark(andNext: boolean) {
     // The reader marked a file by hand, and may be going on: files their ticks held open collapse.
     releaseHeld({ except: andNext ? undefined : activeKey });
+    unfoldFile(activeKey);
     setJumpedOpen(false);
     // Viewed & next with nothing after it stays: the header keeps its place as the file folds, as in the Explanation.
     const stopKeeping = andNext && headerRef.current ? keepInPlace(headerRef.current) : undefined;
@@ -997,6 +1007,7 @@ export function PrFileInspection({
   useEffect(() => {
     if (sourceLine || focusThreadId) {
       opened.current = true;
+      unfoldFile(activeKey);
       setJumpedOpen(true);
       if (sourceLine) {
         openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
@@ -1093,7 +1104,21 @@ export function PrFileInspection({
         tags={classificationTags}
         actions={
           <>
-          {compactMove && !viewed && (
+          {collapsed && !viewed && (
+            // Folded by a collapse action: it opens again here, as a jump into it opens it.
+            <Button
+              variant="ghost"
+              size="sm"
+              data-folded-show=""
+              onClick={() => {
+                if (headerRef.current) keepInPlace(headerRef.current);
+                unfoldFile(activeKey);
+              }}
+            >
+              Show file
+            </Button>
+          )}
+          {compactMove && !viewed && !collapsed && (
             <Button variant="ghost" size="sm" onClick={() => setRevealedMove(activeKey)}>
               Show file
             </Button>
@@ -1150,8 +1175,9 @@ export function PrFileInspection({
                   mark(false);
                   return;
                 }
-                // Unviewed by hand: its symbol ticks stay as the reader left them.
+                // Unviewed by hand: its symbol ticks stay as the reader left them, and it opens, folded or not.
                 releaseHeld({ only: activeKey });
+                unfoldFile(activeKey);
                 void progress.markFileViewed(activeKey, false);
               }}
             />

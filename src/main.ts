@@ -232,7 +232,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
-import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
+import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, notCoveredHunks, NOT_COVERED_NARRATIVE, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
 import { findingRefs, type GroundingSources } from '../lib/explanation-grounding';
 import { withStableIds } from '../lib/section-ids';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
@@ -4887,8 +4887,9 @@ async function runExplanationGeneration(
       }
     }
 
-    // Catch-all slide for unassigned hunks
-    const unassigned = indexedHunks.filter((h) => !assignedIds.has(h.id));
+    // Catch-all slide for unassigned hunks: every changed hunk no section shows and no noise rule cut, kept sections'
+    // included after an update (lib/explanation-reuse.ts `notCoveredHunks`).
+    const unassigned = notCoveredHunks(indexedHunks, assignedIds);
     if (unassigned.length > 0 || focusOther.length > 0) {
       // Focused sections: the small leftovers (focusLeftovers) come first; nothing else is unassigned then.
       const otherHunks = [...focusOther, ...resolveDiffHunks(unassigned.map((h) => h.id), hunkMap)];
@@ -4898,7 +4899,7 @@ async function runExplanationGeneration(
         slideNumber: resolvedSlides.length + 1,
         title: 'Other changes',
         slideType: 'refactor',
-        narrative: 'Additional changes not covered in previous topics.',
+        narrative: NOT_COVERED_NARRATIVE,
         reviewFocus: null,
         diffHunks: sortDiffHunks(otherHunks),
         contextSnippets: [],

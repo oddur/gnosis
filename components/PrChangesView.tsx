@@ -46,7 +46,7 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ChevronDown, ChevronRight, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { lazyComponent } from '../lib/lazy-component';
 import type { DependencyGraphRequest } from '../lib/dependency-graph';
@@ -79,6 +79,7 @@ import { useCommandCenter, type AppCommand } from '../lib/command-center';
 import { inFrontPanel } from './GitHubReviewThread';
 import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
+import { collapseTargets, foldFiles, type CollapseKind } from '../lib/changes-folds';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
 import type { FileSymbols } from '../lib/tree-symbol-paths';
@@ -558,7 +559,51 @@ export function PrChangesView({
           },
         ]
       : [];
+  // Collapse viewed files and Collapse test files (lib/changes-folds.ts): one-shot folds of the files shown now. A
+  // file held open by its ticks folds too.
+  const collapseRead = {
+    key: viewKey,
+    viewed: (e: Entry) => progress.isFileViewed(viewKey(e)),
+    // The shared test signal, with the reader's own classification (lib/file-kinds.ts).
+    test: (e: Entry) => !!kinds.get(e.key)?.test.value,
+  };
+  const collapseCount = (kind: CollapseKind) => collapseTargets(visible, kind, collapseRead).length;
+  const collapseFiles = (kind: CollapseKind) => {
+    const keys = collapseTargets(visible, kind, collapseRead);
+    for (const key of keys) releaseHeld({ only: key });
+    foldFiles(keys);
+  };
+  const collapseCommands = useRef<AppCommand[]>([]);
+  collapseCommands.current = visible.length
+    ? [
+        {
+          id: 'changes:collapse-viewed',
+          icon: FoldVertical,
+          label: 'Collapse viewed files',
+          keywords: 'fold close hide viewed files changes diff',
+          group: 'Changes',
+          perform: () => collapseFiles('viewed'),
+        },
+        {
+          id: 'changes:collapse-tests',
+          icon: FoldVertical,
+          label: 'Collapse test files',
+          keywords: 'fold close hide test tests spec files changes diff',
+          group: 'Changes',
+          perform: () => collapseFiles('tests'),
+        },
+      ]
+    : [];
   const commandCenter = useCommandCenter();
+  const collapseScope = useId();
+  useEffect(
+    () =>
+      commandCenter?.register(`collapse-files:${collapseScope}`, () => {
+        const element = workspace.current;
+        return element?.checkVisibility() && inFrontPanel(element) ? collapseCommands.current : [];
+      }),
+    [commandCenter, collapseScope]
+  );
   const editorScope = useId();
   useEffect(
     () =>
@@ -1705,6 +1750,7 @@ export function PrChangesView({
           tags={tagFilterOn ? tagFiles : []}
           tagOnly={tagFilterOn ? tagOnly : undefined}
           onTagOnly={tagFilterOn ? setTagOnly : undefined}
+          collapse={{ viewed: collapseCount('viewed'), tests: collapseCount('tests'), run: collapseFiles }}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
         {ownGraph && graphRequest && (
