@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
-import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { explanationExportHtml } from '../lib/explanation-export-html';
 import { validateExplanationSnapshot, type ExplanationSnapshot } from '../lib/explanation-snapshot';
 import { FENCE_CARDS, FENCES_FILE } from './fixtures/fences';
@@ -30,6 +30,18 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const e=[...document.querySelectorAll('button')].find(b=>b.checkVisibility({visibilityProperty:true})&&b.textContent.trim()===${JSON.stringify(label)});if(!e)throw Error('Missing button '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
+  const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/review/fences');
+  /** With screenshots on, the view in light and in dark; the theme is the page's `dark` class. */
+  const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.mkdirSync(shots, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
+      await settleStill(win);
+      fs.writeFileSync(path.join(shots, `${name}-${theme}.png`), (await captureStill(win)).toPNG());
+    }
+    await js("document.documentElement.classList.remove('dark')");
+  };
   const [first, second] = FENCE_CARDS;
   const note = (id: string, within = 'document') => `${within}.querySelector('[data-fence=${JSON.stringify(id)}]')`;
   /** The open card's parts, as text. */
@@ -73,6 +85,7 @@ void app.whenReady().then(async () => {
     await js(`${button}.click()`);
     await wait(`!!document.querySelector('[data-fence-card=${JSON.stringify(first.id)}]')`, 'the card opens');
     await checkCard(first.id, first);
+    await capture('changes-card');
     await js(`${button}.click()`);
     await wait(`!document.querySelector('[data-fence-card=${JSON.stringify(first.id)}]')`, 'the note closes it again');
 
@@ -89,6 +102,9 @@ void app.whenReady().then(async () => {
     await wait(`!!${note(first.id, section)}&&!!${note(second.id, section)}`, 'the notes in the explanation diff');
     await wait(`!!document.querySelector('[data-fence-card=${JSON.stringify(second.id)}]')`, 'the line opens the card');
     await checkCard(second.id, second);
+    await capture('explanation-card');
+    await js(`${line}.scrollIntoView({block:'center'})`);
+    await capture('explanation-line');
     assert.deepEqual(await js<string[]>(`[...${section}.querySelectorAll('[data-fence]')].map(e=>e.dataset.fenceAt)`), ['old:2', 'old:6'], 'diff parity');
 
     // ── An export: the cards' data, and the line ──

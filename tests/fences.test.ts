@@ -5,8 +5,11 @@ import {
   fenceAge,
   fenceLineItems,
   fenceLineText,
+  firstClause,
   fixReason,
   followDecision,
+  isBugLabel,
+  titleIsFix,
   hasFixWord,
   originPull,
   patchLines,
@@ -80,8 +83,24 @@ void test('the fix filter: fix words in the title or branch as whole words, or a
   for (const text of ['Add prefix option', 'fixture cleanup', 'Debugger panel', 'Prefixed names', 'securityguard', '', undefined]) assert.ok(!hasFixWord(text), String(text));
   assert.equal(fixReason({ title: 'Fix: x' }), 'title');
   assert.equal(fixReason({ title: 'Tidy', headRefName: 'hotfix/x' }), 'branch');
-  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy', closingIssues: 1 }), 'issue');
-  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy', closingIssues: 0 }), undefined);
+  // A closed issue counts only with a bug-like label.
+  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy', closingIssueLabels: [['enhancement'], ['type: Regression']] }), 'issue');
+  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy', closingIssueLabels: [['enhancement', 'ui']] }), undefined, 'a feature issue');
+  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy', closingIssueLabels: [[]] }), undefined, 'an unlabelled issue');
+  assert.equal(fixReason({ title: 'Tidy', headRefName: 'tidy' }), undefined);
+});
+
+void test('bug labels and grab-bag titles', () => {
+  for (const label of ['bug', 'Bug', 'type: bug', 'regression', 'P1-crash', 'Security', 'defect', 'incident', 'hotfix', 'kind/bugs']) assert.ok(isBugLabel(label), label);
+  for (const label of ['enhancement', 'debug-tools', 'feature', 'securityguard', 'documentation']) assert.ok(!isBugLabel(label), label);
+  // A fix word counts only in the first clause of a title.
+  assert.equal(firstClause('Overview morning page, GitHub permission handling, and stall fixes'), 'Overview morning page');
+  assert.ok(!titleIsFix('Overview morning page, GitHub permission handling, and stall fixes'));
+  assert.ok(!titleIsFix('Add triage page; fix spacing'));
+  assert.ok(titleIsFix('Fix crash on resume, and add a test'));
+  assert.ok(titleIsFix('Hotfix: reject expired tokens'));
+  assert.ok(titleIsFix('Revert "Add cache"'));
+  assert.equal(fixReason({ title: 'Overview page, and stall fixes', headRefName: 'fix-stalls' }), 'branch', 'branch words stay');
 });
 
 const card = (number: number, line: number, extra: Partial<FenceCard['origin']> = {}): FenceCard => ({

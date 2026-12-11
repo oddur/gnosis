@@ -41,7 +41,7 @@ const PULLS_QUERY = `query($owner: String!, $name: String!, $oid: GitObjectID!) 
             author { login }
             mergeCommit { oid }
             baseRepository { nameWithOwner }
-            closingIssuesReferences(first: 1) { totalCount }
+            closingIssuesReferences(first: 5) { nodes { labels(first: 20) { nodes { name } } } }
           }
         }
       }
@@ -72,8 +72,10 @@ function lru<V>(limit = KEPT) {
   };
 }
 
+/** Kept PRs from before issue labels were read (`closingIssues`, a count) are read again. */
 const isPulls = (value: unknown): value is CommitPull[] =>
-  Array.isArray(value) && value.every((pull) => !!pull && typeof pull === 'object' && typeof (pull as CommitPull).number === 'number');
+  Array.isArray(value) &&
+  value.every((pull) => !!pull && typeof pull === 'object' && typeof (pull as CommitPull).number === 'number' && Array.isArray((pull as CommitPull).closingIssueLabels));
 
 export function gitHubFenceHistory(client: Octokit, repo: string, store?: FenceStore): Pick<FenceSources, 'blame' | 'commit' | 'pulls'> {
   const [owner, name] = repo.split('/');
@@ -120,7 +122,7 @@ export function gitHubFenceHistory(client: Octokit, repo: string, store?: FenceS
       });
     },
     async pulls(sha) {
-      const key = `fences-pulls:v1:${repo.toLowerCase()}:${sha}`;
+      const key = `fences-pulls:v2:${repo.toLowerCase()}:${sha}`;
       const kept = store?.get(key);
       if (isPulls(kept)) return kept;
       const data = await client.graphql<{
@@ -137,7 +139,7 @@ export function gitHubFenceHistory(client: Octokit, repo: string, store?: FenceS
                 author?: { login?: string } | null;
                 mergeCommit?: { oid?: string } | null;
                 baseRepository?: { nameWithOwner?: string } | null;
-                closingIssuesReferences?: { totalCount?: number } | null;
+                closingIssuesReferences?: { nodes?: ({ labels?: { nodes?: ({ name?: string } | null)[] } | null } | null)[] } | null;
               } | null)[];
             };
           } | null;
@@ -158,7 +160,9 @@ export function gitHubFenceHistory(client: Octokit, repo: string, store?: FenceS
                 ...(node.author?.login ? { author: node.author.login } : {}),
                 ...(node.mergeCommit?.oid ? { mergeCommit: node.mergeCommit.oid } : {}),
                 ...(node.baseRepository?.nameWithOwner ? { baseRepo: node.baseRepository.nameWithOwner } : {}),
-                closingIssues: node.closingIssuesReferences?.totalCount ?? 0,
+                closingIssueLabels: (node.closingIssuesReferences?.nodes ?? []).map((issue) =>
+                  (issue?.labels?.nodes ?? []).flatMap((label) => (label?.name ? [label.name] : []))
+                ),
               },
             ]
           : []

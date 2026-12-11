@@ -92,7 +92,7 @@ void test('blame on a reformat or move is followed to the commit that wrote the 
       ] },
       [origin]: introduced(origin, 'src/old.ts'),
     },
-    pulls: { [format]: [merged(400, 'Run prettier')], [origin]: [merged(200, 'Guard against a missing user', { closingIssues: 1 })] },
+    pulls: { [format]: [merged(400, 'Run prettier')], [origin]: [merged(200, 'Guard against a missing user', { closingIssueLabels: [['bug']] })] },
   });
   const result = await detectFences(request(), s, { repo: 'o/r' });
   assert.deepEqual(result.cards.map((card) => [card.origin.number, card.origin.reason]), [[200, 'issue']]);

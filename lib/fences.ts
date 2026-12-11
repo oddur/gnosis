@@ -242,8 +242,8 @@ export interface CommitPull {
   mergeCommit?: string;
   /** The repository the PR merges into, `owner/name`. */
   baseRepo?: string;
-  /** Issues the PR closes. */
-  closingIssues?: number;
+  /** The labels of each issue the PR closes, one list per issue. */
+  closingIssueLabels?: string[][];
 }
 
 /**
@@ -264,13 +264,27 @@ const FIX_WORD = /(?:^|[^a-z0-9])(fix(?:e[sd]|ing)?|bug(?:s|fix(?:es)?)?|crash(?
 export const hasFixWord = (text: string | undefined) => !!text && FIX_WORD.test(text);
 
 /**
- * Whether an origin PR looks like a fix: a fix word in its title or branch (fix, bug, crash, hotfix, revert,
- * regression, security, CVE), or an issue it closes. The reason, or undefined for no card.
+ * A title's first clause: the text before its first comma or semicolon. A title that lists several parts ("Overview
+ * page, permission handling, and stall fixes") is a grab-bag; only its lead says what the PR is.
  */
-export function fixReason(pull: Pick<CommitPull, 'title' | 'headRefName' | 'closingIssues'>): FenceOrigin['reason'] | undefined {
-  if (hasFixWord(pull.title)) return 'title';
+export const firstClause = (title: string) => title.split(/[,;]/)[0];
+
+/** Whether a title says the PR is a fix: a fix word in its first clause. */
+export const titleIsFix = (title: string | undefined) => !!title && hasFixWord(firstClause(title));
+
+/** Issue labels that mark a bug, as whole words, any case: `bug`, `type: regression`, `P1-crash`, `Security`. */
+const BUG_LABEL = /(?:^|[^a-z0-9])(bugs?|regressions?|crash(?:es)?|security|defects?|incidents?|hotfix(?:es)?)(?=$|[^a-z0-9])/i;
+export const isBugLabel = (label: string) => BUG_LABEL.test(label);
+
+/**
+ * Whether an origin PR looks like a fix: a fix word in its title's first clause or in its branch (fix, bug, crash,
+ * hotfix, revert, regression, security, CVE), or an issue it closes that carries a bug-like label. A feature PR that
+ * merely closes an issue does not count. The reason, or undefined for no card.
+ */
+export function fixReason(pull: Pick<CommitPull, 'title' | 'headRefName' | 'closingIssueLabels'>): FenceOrigin['reason'] | undefined {
+  if (titleIsFix(pull.title)) return 'title';
   if (hasFixWord(pull.headRefName)) return 'branch';
-  if ((pull.closingIssues ?? 0) > 0) return 'issue';
+  if (pull.closingIssueLabels?.some((labels) => labels.some(isBugLabel))) return 'issue';
   return undefined;
 }
 
