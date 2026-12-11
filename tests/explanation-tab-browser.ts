@@ -1045,8 +1045,8 @@ void app.whenReady().then(async () => {
     await capture('brief-dark');
     await js("document.documentElement.classList.remove('dark')");
     // "§ 2": section 2, in the same page, with its heading focused.
-    assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').textContent`), '§ 2');
-    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').click()`);
+    assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').textContent`), '§ 2');
+    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').click()`);
     await waitSettled(win.webContents, 'explanation-navigation');
     await waitBrief("(()=>{const d=document.querySelector('.explanation-document');const s=d.querySelector('[data-explanation-section=\"2\"]');const top=s.getBoundingClientRect().top-d.getBoundingClientRect().top;return Math.abs(top)<=2||(top>0&&d.scrollTop>=d.scrollHeight-d.clientHeight-1)})()");
     await waitBrief("document.querySelector('[aria-label=\"Explanation section\"]').value==='2'");

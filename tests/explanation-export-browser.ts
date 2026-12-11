@@ -425,7 +425,7 @@ void app.whenReady().then(async () => {
       assert.equal(await js(`${intro}.querySelectorAll('.explanation-outline li').length`), 3, 'the outline beside the Brief');
       assert.equal(await js(`${intro}.querySelector('.explanation-overview-aside').getBoundingClientRect().left>=${intro}.querySelector('.explanation-brief-body').getBoundingClientRect().right`), true, 'beside the parts');
       assert.equal(await js(`${intro}.querySelector('.explanation-brief-header').getBoundingClientRect().width>${intro}.querySelector('.explanation-brief-body').getBoundingClientRect().width+100`), true, 'the header spans both columns');
-      assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').getAttribute('href')`), '#s=2');
+      assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').getAttribute('href')`), '#s=2');
       assert.equal(await js("document.querySelector('.snapshot-section-picker').textContent"), 'Brief');
     };
     await open(briefUrl);
@@ -437,7 +437,7 @@ void app.whenReady().then(async () => {
     await wait(`!!${intro}.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`, 'the map draws after the theme toggles');
     await capture('brief-desktop-other-theme');
     await js("document.querySelector('[data-theme-toggle]').click()");
-    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').click()`);
+    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section="2"]').click()`);
     await wait("document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", '§ 2 goes to section 2');
     assert.equal(await js(`!!${intro}.querySelector('[data-explanation-brief]')`), true, 'the Brief stays in the page');
     // A link to a section opens there.
@@ -446,6 +446,33 @@ void app.whenReady().then(async () => {
     // An export made with Brief · Full, which saved `view: brief`: it still opens, as one document.
     await open(oldBriefUrl);
     await briefChecks('an old export with a view');
+
+    // The dependency graph's change, as the app shows it (components/DependencyChange.tsx): the summary line, the
+    // change named in words on the nodes, the fold opening and closing from the export's own drawings, and the list.
+    await open(dependenciesUrl);
+    const graph = "document.querySelector('[data-diagram-id=dependencies-modules]')";
+    const graphDrawn = `!!${graph}?.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`;
+    await wait(graphDrawn, 'the exported dependency graph');
+    const summary = await js<string[][]>(`[...${graph}.querySelectorAll('.dependency-summary-part')].map(p=>[p.dataset.kind,p.dataset.count,p.dataset.added,p.dataset.removed])`);
+    assert.deepEqual(summary.slice(0, 2), [
+      ['modules', '5', '1', '12'],
+      ['imports', '5', '3', '13'],
+    ], 'the summary line');
+    assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
+    assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
+    await js(`${graph}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
+    await wait(`${graphDrawn}&&!${graph}.querySelector('svg g.node.dg-fold')&&${graph}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens from its exported drawing');
+    await js(`[...${graph}.querySelectorAll('.dependency-fold-controls button')].find(b=>b.textContent.startsWith('Hide 12')).click()`);
+    await wait(`${graphDrawn}&&!!${graph}.querySelector('svg g.node.dg-fold')`, 'Hide closes it again');
+    const pictureNodes = await js<number>(`${graph}.querySelectorAll('svg g.node').length`);
+    const pictureEdges = await js<number>(`${graph}.querySelectorAll('svg path[data-edge]').length`);
+    await js(`${graph}.querySelector('.dependency-list-switch').click()`);
+    await wait(`!!${graph}.querySelector('.dependency-list')`, 'the list');
+    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-group').length`), pictureNodes, 'a group per module drawn');
+    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-row').length`), pictureEdges, 'a row per import drawn');
+    assert.equal(await js(`[...${graph}.querySelectorAll('.dependency-glyph')].every(g=>g.getAttribute('aria-hidden')==='true'&&g.nextElementSibling?.classList.contains('sr-only'))`), true, 'each glyph has its word');
+    await capture('export-dependencies-list');
+
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
