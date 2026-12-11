@@ -658,14 +658,20 @@ if (briefScenario === '') review.brief = fixtureBrief();
 if (briefScenario === 'unavailable') review.briefUnavailable = 'The Brief failed its checks: The Brief has 812 words; it must have 150–700.';
 if (briefScenario === 'single') Object.assign(review, { slides: [review.slides[0]], brief: fixtureBrief() });
 // "Can't tell" (lib/explanation-cant-tell.ts), with `&cant-tell`: research timed out, left one open question, and the
-// grounding check removed claims from section 2. Without it the explanation has no items, and shows no line.
-if (new URLSearchParams(location.search).has('cant-tell')) {
+// grounding check removed claims from section 2. The timeout is the one item: the open question is in Open points and
+// the removals in the verification line. `&cant-tell=removals` finishes research: no item, so no line. Without it the
+// explanation has no items, and shows no line.
+const cantTellScenario = new URLSearchParams(location.search).get('cant-tell');
+if (cantTellScenario !== null) {
   review.openPoints = ['Does any caller rely on the old queue limit?'];
   review.verification = {
     context: { definitions: true },
     grounding: { checked: 3, grounded: 2, rewritten: 0, removed: 2, ungrounded: 2 },
     research: true,
-    researchRun: { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
+    researchRun:
+      cantTellScenario === 'removals'
+        ? { topics: 2, planned: 2, lookups: 3, kept: 2, dropped: 0, downgraded: 0 }
+        : { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
   };
   if (review.slides[1]) review.slides[1].groundingRemoved = 2;
 }

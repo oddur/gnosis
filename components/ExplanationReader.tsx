@@ -9,7 +9,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { ArrowUp, ArrowDown, Check } from 'lucide-react';
+import { ArrowUp, ArrowDown, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
 import { Markdown } from './Markdown';
 import { Button } from './ui/button';
@@ -48,7 +48,7 @@ import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
 import { explanationTop } from '../lib/explanation-brief';
-import { cantTellTop, explanationCantTell } from '../lib/explanation-cant-tell';
+import { explanationCantTell } from '../lib/explanation-cant-tell';
 import { ExplanationCantTell } from './ExplanationCantTell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -120,13 +120,8 @@ export function ExplanationReader({
   const opening = useMemo(() => explanationTop(review, writeBriefSetting), [review, writeBriefSetting]);
   const brief = opening.kind === 'brief' ? opening.brief : undefined;
   // What the explanation as a whole could not determine (lib/explanation-cant-tell.ts): in the Brief, else in the
-  // Change overview, else after a single section's text (with the overview's removals when its summary shows there).
-  const cantTell = useMemo(() => {
-    const singleSummary = review.slides.length === 1 && !!singleSectionSummary(review.summary, review.slides[0].narrative);
-    return explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length, singleSummary)).explanation.map(
-      (item) => item.text
-    );
-  }, [brief, review]);
+  // Change overview, else after a single section's text. Removed claims are in the verification line instead.
+  const cantTell = useMemo(() => explanationCantTell(review).explanation.map((item) => item.text), [review]);
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
   const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), active);
   useBeforeDiffLayoutChange(() => {
@@ -332,11 +327,33 @@ export function ExplanationReader({
   // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
   // the strip, with its toggle, stays while it holds.
   const [onlyChanges, setOnlyChanges] = useState(false);
+  // A folded section's heading opens it on its own (by index), until Show only changes turns off or on again. The fold
+  // control that was pressed keeps focus as it changes between the heading and the section's Hide.
+  // Kept by the explanation's id (`id`: review and snapshot), not the review object, which a reload replaces.
+  const [unfolded, setUnfolded] = useState<{ id: string; sections: ReadonlySet<number> }>(() => ({ id, sections: new Set() }));
+  const unfoldedSections = unfolded.id === id ? unfolded.sections : undefined;
+  const foldFocus = useRef<string>(undefined);
+  const showOnlyChanges = (next: boolean) => {
+    setOnlyChanges(next);
+    setUnfolded({ id, sections: new Set() });
+  };
+  const fold = (index: number, open: boolean) => {
+    const sections = new Set(unfoldedSections);
+    if (open) sections.add(index);
+    else sections.delete(index);
+    foldFocus.current = `[data-explanation-section="${index}"] [data-since-read-fold]`;
+    setUnfolded({ id, sections });
+  };
+  useEffect(() => {
+    if (!foldFocus.current) return;
+    reading.node.current?.querySelector<HTMLElement>(foldFocus.current)?.focus({ preventScroll: true });
+    foldFocus.current = undefined;
+  }, [unfolded]);
   // One section is never collapsed: it is all there is.
   const canCollapse = sinceRead?.result.kind === 'sections' && !single;
   const collapseUnchanged = onlyChanges && canCollapse;
   const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
-    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} canCollapse={canCollapse} />
+    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={showOnlyChanges} canCollapse={canCollapse} />
   );
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
@@ -345,7 +362,7 @@ export function ExplanationReader({
     [review, diffAppearance, kindOverrides]
   );
   // A count line's jump keeps focus on its button: the reader may press it again for the next hunk.
-  const lookCloselyLine = <LookCloselyLine counts={lookClosely} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
+  const lookCloselyLine = <LookCloselyLine counts={lookClosely} scope={id} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
@@ -597,7 +614,7 @@ export function ExplanationReader({
                 <ExplanationOpenPoints points={review.openPoints} />
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
-                <ExplanationVerificationLine review={review} />
+                <ExplanationVerificationLine review={review} overviewShown={false} />
               </>
             }
           />
@@ -622,7 +639,7 @@ export function ExplanationReader({
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
-          <ExplanationVerificationLine review={review} />
+          <ExplanationVerificationLine review={review} overviewShown />
         </div>
         {overviewStack}
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
@@ -642,7 +659,8 @@ export function ExplanationReader({
           index={i + 1}
           title={s.title}
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
-          collapsed={collapseUnchanged && !badges[i]}
+          collapsed={collapseUnchanged && !badges[i] && !unfoldedSections?.has(i + 1)}
+          onFold={collapseUnchanged && !badges[i] ? (open) => fold(i + 1, open) : undefined}
           lead={single ? sinceReadStrip || undefined : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
@@ -660,7 +678,7 @@ export function ExplanationReader({
                 {overviewContext}
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
-                <ExplanationVerificationLine review={review} />
+                <ExplanationVerificationLine review={review} overviewShown={!!singleSectionSummary(review.summary, s.narrative)} />
               </div>
             ) : undefined
           }
@@ -738,13 +756,31 @@ export function ExplanationReader({
             variant="outline"
             size="sm"
             className="explanation-next-section"
-            title={section < review.slides.length ? `Next: ${review.slides[section]?.title}` : 'Last section'}
+            title={section < review.slides.length ? `Next: ${review.slides[section]?.title} (→ / J)` : 'Last section'}
             disabled={section >= review.slides.length}
             onClick={() => navigate(section + 1)}
           >
             Next section <ArrowDown size={16} aria-hidden="true" />
           </Button>
         </nav>
+        {collapseUnchanged && (
+          <span className="explanation-only-changes" data-only-changes="">
+            Only changes
+            <span aria-hidden="true"> · </span>
+            <Button
+              variant="link"
+              size="xs"
+              className="explanation-only-changes-all"
+              onClick={() => {
+                showOnlyChanges(false);
+                // The control goes with the filter: focus moves to the document, which stays.
+                reading.node.current?.focus({ preventScroll: true });
+              }}
+            >
+              Show all
+            </Button>
+          </span>
+        )}
         <span className="explanation-file-progress">
           {files.filter((f) => viewedFiles.has(f)).length.toLocaleString()}/
           {Math.max(files.length, review.totalFilesChanged).toLocaleString()} files viewed
@@ -870,12 +906,18 @@ function PairedSection({
   layout,
   reserve,
   collapsed,
+  onFold,
   lead,
 }: {
   /** Above the narrative: a single-section explanation's "Since you read" strip, as it has no section 0. */
   lead?: ReactNode;
   /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
   collapsed?: boolean;
+  /**
+   * An unchanged section under Show only changes: its folded heading is a disclosure that opens it on its own, and once
+   * open, Hide folds it again.
+   */
+  onFold?: (open: boolean) => void;
   /** The overview's context under the narrative, for a single-section explanation, which has no overview. */
   after?: ReactNode;
   layout: ColumnLayout;
@@ -889,6 +931,7 @@ function PairedSection({
   tool?: ReactNode;
 }) {
   const host = useRef<HTMLElement>(null);
+  const noteId = useId();
   const [ready, setReady] = useState(forceReady);
   const mounted = ready || forceReady;
   useEffect(() => {
@@ -909,7 +952,8 @@ function PairedSection({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ready, forceReady]);
+    // A folded section and an open one render different elements: observe the one now shown.
+  }, [ready, forceReady, collapsed]);
   const column = useCallback(
     (element: HTMLDivElement | null) => (element ? layout.column(index, element) : undefined),
     [layout, index]
@@ -925,8 +969,23 @@ function PairedSection({
         tabIndex={-1}
       >
         <div className="explanation-section-text">
-          <h2 className="slide-title">{title}</h2>
-          <p className="since-read-collapsed-note">Unchanged since you read</p>
+          <h2 className="slide-title">
+            <button
+              type="button"
+              className="since-read-unfold"
+              aria-expanded={false}
+              aria-describedby={`${noteId}-note`}
+              title="Show this section"
+              data-since-read-fold=""
+              onClick={() => onFold?.(true)}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+              {title}
+            </button>
+          </h2>
+          <p id={`${noteId}-note`} className="since-read-collapsed-note">
+            Unchanged since you read
+          </p>
         </div>
       </section>
     );
@@ -944,6 +1003,19 @@ function PairedSection({
     >
       <div ref={column} className="explanation-column explanation-section-text">
         {lead}
+        {onFold && (
+          <button
+            type="button"
+            className="since-read-fold"
+            aria-expanded={true}
+            aria-label={`Unchanged since you read · Hide ${title}`}
+            data-since-read-fold=""
+            onClick={() => onFold(false)}
+          >
+            <ChevronDown size={14} aria-hidden="true" />
+            Unchanged since you read · Hide
+          </button>
+        )}
         {narrative}
         {after}
       </div>

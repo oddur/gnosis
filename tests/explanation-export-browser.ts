@@ -43,6 +43,8 @@ void app.whenReady().then(async () => {
     const oldBriefUrl = await build('diffs', 'brief', (snapshot) => ({ ...snapshot, view: 'brief' }) as ExplanationSnapshot, 'brief-old');
     // With "Can't tell" items (lib/explanation-cant-tell.ts): an open question, a research timeout and a removal.
     const cantTellUrl = await build('diffs', 'brief&cant-tell', undefined, 'brief-cant-tell');
+    // Removals and an open question with research finished: no "Can't tell" item.
+    const removalsUrl = await build('diffs', 'brief&cant-tell=removals', undefined, 'brief-removals');
     // The same without a Brief: the items show in the overview.
     const cantTellOverviewUrl = await build('diffs', 'plain&cant-tell', undefined, 'overview-cant-tell');
     // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
@@ -153,6 +155,8 @@ void app.whenReady().then(async () => {
       ['Concurrency', '']
     );
     assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').title"), /^Concurrency: .*Also: Behaviour.*explanation/s);
+    assert.equal(await js("document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').tabIndex"), 0, 'the chip is in the tab order');
+    assert.match(await js<string>("document.getElementById(document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').getAttribute('aria-describedby'))?.textContent ?? ''"), /^Concurrency: /);
     // One Concurrency button, counting one hunk.
     assert.deepEqual(
       await js("[...document.querySelectorAll('.snapshot-outline .look-closely-line [data-look-tag]')].map(b=>[b.dataset.lookTag,parseInt(b.textContent,10)])"),
@@ -282,6 +286,7 @@ void app.whenReady().then(async () => {
       "document.documentElement.dataset.readerSection==='1'&&(()=>{const c=document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').getBoundingClientRect();const d=document.querySelector('.snapshot-document').getBoundingClientRect();return c.top>=d.top&&c.bottom<=d.bottom})()",
       'the count line goes to the tagged hunk'
     );
+    assert.match(await js<string>("document.querySelector('.snapshot-outline .look-closely-line [data-look-position]').textContent"), /Concurrency 1 of \d/);
     await capture('hunk-tags');
 
     // Back returns to where the reader was: a late section, reached by scrolling, with no fragment.
@@ -480,6 +485,11 @@ void app.whenReady().then(async () => {
     };
     await open(briefUrl);
     await briefChecks('a new export');
+    // The header's left edge lines up with the text under it.
+    const edges = await js<number[]>(
+      `[document.querySelector('.snapshot-header-text').getBoundingClientRect().left, ${intro}.getBoundingClientRect().left + parseFloat(getComputedStyle(${intro}).paddingLeft)]`
+    );
+    assert.ok(Math.abs(edges[0] - edges[1]) <= 1, `header and body share a left edge: ${JSON.stringify(edges)}`);
     assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, "no items: no Can't tell line");
     await wait(`!!${intro}.querySelector('.explanation-overview-diagrams [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')`, 'the architecture map draws under the Brief');
     assert.equal(await js(`${intro}.querySelector('.explanation-overview-diagrams').getBoundingClientRect().top>=${intro}.querySelector('.explanation-overview-aside').getBoundingClientRect().bottom`), true, 'the diagrams sit below');
@@ -497,8 +507,8 @@ void app.whenReady().then(async () => {
     // An export made with Brief · Full, which saved `view: brief`: it still opens, as one document.
     await open(oldBriefUrl);
     await briefChecks('an old export with a view');
-    // "Can't tell", as the tab shows it: the Brief lists the explanation's items after What it means, and section 2,
-    // which lost claims to the grounding check, ends its text with its own line.
+    // "Can't tell", as the tab shows it: the Brief lists the research timeout after What it means. The open question
+    // shows only in Open points and the removals only in the verification note, which leaves the timeout to the item.
     await open(cantTellUrl);
     await wait(`!!${intro}?.querySelector('[data-cant-tell=brief]')`, "the Brief's Can't tell part");
     assert.deepEqual(
@@ -506,22 +516,24 @@ void app.whenReady().then(async () => {
       ['What changed', 'Why', 'What it means', "What this can't tell you"]
     );
     const exportedItems = await js<string[]>(`[...${intro}.querySelectorAll('[data-cant-tell=brief] li')].map(li=>li.textContent)`);
-    assert.ok(exportedItems.some((item) => /^Research ran out of time/.test(item)), JSON.stringify(exportedItems));
-    assert.ok(exportedItems.some((item) => /Research left this open: Does any caller rely on the old queue limit\?/.test(item)), JSON.stringify(exportedItems));
-    assert.ok(exportedItems.some((item) => /were removed because the code didn't support them/.test(item)), JSON.stringify(exportedItems));
-    const exportedLine = (section: number) => `document.querySelector('[data-snapshot-section="${section}"] [data-cant-tell=section]')`;
-    await wait(`!!${exportedLine(2)}`, "section 2's Can't tell line");
-    assert.equal(await js(`${exportedLine(2)}.querySelector('h3').textContent`), "Can't tell");
-    assert.match(await js<string>(`${exportedLine(2)}.textContent`), /Some claims in this section were removed/);
-    assert.equal(await js(`!!${exportedLine(1)}`), false, 'section 1 has no items');
+    assert.equal(exportedItems.length, 1, JSON.stringify(exportedItems));
+    assert.match(exportedItems[0], /^Research ran out of time/);
+    assert.equal(await js<number>(`${intro}.textContent.split('old queue limit').length - 1`), 1, 'the open question shows once');
+    const exportedNote = await js<string>(`${intro}.querySelector('.explanation-verification')?.textContent ?? ''`);
+    assert.match(exportedNote, /2 claims removed/);
+    assert.match(exportedNote, /\(from “/);
+    assert.doesNotMatch(exportedNote, /Research/);
+    assert.equal(await js("!!document.querySelector('[data-cant-tell=section]')"), false, 'removals are not unknowns');
     await js(`${intro}.querySelector('[data-cant-tell=brief]').scrollIntoView({block:'center'})`);
     await capture('cant-tell-brief');
     await js("document.querySelector('[data-theme-toggle]').click()");
     await capture('cant-tell-brief-other-theme');
-    await js(`${exportedLine(2)}.scrollIntoView({block:'center'})`);
-    await capture('cant-tell-section-other-theme');
     await js("document.querySelector('[data-theme-toggle]').click()");
-    await capture('cant-tell-section');
+    // Removals but no unknowns: no "Can't tell" at all.
+    await open(removalsUrl);
+    await wait(`!!${intro}?.querySelector('[data-explanation-brief]') && !!${intro}.querySelector('.explanation-verification')`, 'the Brief and its note');
+    assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, "removals only: no Can't tell");
+    assert.match(await js<string>(`${intro}.querySelector('.explanation-verification').textContent`), /2 claims removed/);
     await open(cantTellOverviewUrl);
     await wait(`!!${intro}?.querySelector('[data-cant-tell=overview]')`, "the overview's Can't tell line without a Brief");
     assert.equal(await js(`${intro}.querySelector('[data-cant-tell=overview] h3').textContent`), "What this can't tell you");

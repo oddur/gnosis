@@ -50,9 +50,10 @@ export function SinceReadStrip({
   const strip = sinceReadStrip(view.result, view.commits);
   const sections = canCollapse;
   return (
-    <div className="since-read-strip" data-since-read="" role="status">
+    // A labelled region; only the summary is a live region, so the toggle and the removed list are never announced.
+    <section className="since-read-strip" data-since-read="" aria-label="Since you read">
       <div className="since-read-strip-line">
-        <p className="since-read-summary">
+        <p className="since-read-summary" role="status">
           <strong>{strip.lead}</strong>
           {strip.counts.length > 0 && `: ${strip.counts.join(' · ')}`}
         </p>
@@ -73,6 +74,6 @@ export function SinceReadStrip({
           {strip.removed.label}: {strip.removed.titles.join(', ')}
         </p>
       )}
-    </div>
+    </section>
   );
 }

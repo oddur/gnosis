@@ -939,7 +939,8 @@ function SlideViewContent({
     ),
     [slide.diffHunks, excerptScope, review, fileMetadataMap, diffAppearance, onInspectCode]
   );
-  // What this section could not determine (lib/explanation-cant-tell.ts), at the end of its text.
+  // What this section could not determine (lib/explanation-cant-tell.ts), at the end of its text. Empty from saved
+  // facts today: the hook a per-section research coverage source will feed through `explanationCantTell`'s `extra`.
   const cantTell = useMemo(
     () =>
       presentation !== 'code' && review

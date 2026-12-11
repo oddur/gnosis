@@ -72,7 +72,9 @@
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px var(--snapshot-gutter);
+  /* The document's sections' inline padding (globals.css .explanation-document > section), so the header's left edge
+     lines up with the text under it. */
+  padding: 12px 24px;
   background: color-mix(in srgb, var(--background) 94%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--border);
@@ -214,6 +216,11 @@
 .snapshot-diff { background: var(--diff-code-bg, oklch(0.2 0.01 260)); }
 .snapshot-gap .diff-gap-message { font-size: var(--type-caption); color: var(--diff-code-muted, var(--muted-foreground)); }
 .snapshot-gap { min-height: 28px; }
+
+/* The sections narrow their padding with the reader (globals.css `@container explanation-reader`): the header follows. */
+@container explanation-reader (max-width: 850px) {
+  .snapshot-header { padding-inline: 20px; }
+}
 
 /* A phone: the header scrolls away, so the prose has the screen; its title wraps instead of being cut. */
 @media (max-width: 640px) {
