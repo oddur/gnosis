@@ -241,6 +241,11 @@ export function PrActions({
   const sending = sendingChanges.at(0);
   const sendingRef = useRef(sendingChanges.length);
   sendingRef.current = sendingChanges.length;
+  // A close or reopen being sent: Merge and Update wait for it, as the PR may not be open when GitHub answers. A Draft or
+  // auto-merge change does not hold them: their confirmations read GitHub's state again once it lands.
+  const lifecycleSending = !!sendingBySetting.state;
+  const lifecycleSendingRef = useRef(lifecycleSending);
+  lifecycleSendingRef.current = lifecycleSending;
   const state = loaded && sendingChanges.reduce((value, change) => applyToActionState(value, change), loaded);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -314,7 +319,7 @@ export function PrActions({
     if (refreshKey && header && !pending.current) void refresh();
   }, [refreshKey]);
   async function open(kind: PrActionKind, preferred?: MergeMethod) {
-    if (pending.current || sendingRef.current) return;
+    if (pending.current || lifecycleSendingRef.current) return;
     const n = ++version.current;
     chosenMethod.current = preferred;
     setDialog({ kind });
@@ -538,12 +543,12 @@ export function PrActions({
   shortcut.current = (key) => {
     if (key === 'u') {
       // Update lives in the merge-status popover: open it, then the menu inside it.
-      if (!updateBlocked && !busy && !anySending) {
+      if (!updateBlocked && !busy && !lifecycleSending) {
         onRevealSettings?.();
         setUpdateOpen(true);
       }
     } else if (conflicted) openConflictWorkspace(member.url);
-    else if (!blocked && !busy && !loading && !anySending) void open('merge');
+    else if (!blocked && !busy && !loading && !lifecycleSending) void open('merge');
   };
   useEffect(() => {
     if (!shortcuts || !header) return;
@@ -901,7 +906,7 @@ export function PrActions({
               {conflictLine?.state === 'ready' && conflictLine.merged ? 'Review and push…' : 'Resolve conflicts…'}
             </Button>
           ) : (
-            <MergeSplit label={mergeLabel} primary={mergePrimary && !header} reason={loading && !state ? CHECKING : (blocked ?? (anySending ? 'Waiting for GitHub…' : undefined))} busy={busy && kind === 'merge'}
+            <MergeSplit label={mergeLabel} primary={mergePrimary && !header} reason={loading && !state ? CHECKING : (blocked ?? (lifecycleSending ? 'Waiting for GitHub…' : undefined))} busy={busy && kind === 'merge'}
               shortcut={mergeShortcut} methods={mergeMethods} current={state?.defaultMethod} icon={<GitMerge size={14} aria-hidden="true" />}
               onMerge={(preferred) => void open('merge', preferred)} />
           )}
@@ -995,7 +1000,7 @@ export function PrActions({
                   reason={autoMerge ? 'Turn auto-merge off to change its method.' : (autoReason ?? (busy ? CHECKING : undefined))} onPick={(picked) => void quick('enable-auto', picked)} />
               </ActionToggle>
               <UpdateMenu reason={updateBlocked} rebaseReason={rebaseBlocked} baseBranch={state?.baseBranch ?? member.baseBranch} headBranch={state?.headBranch ?? member.headBranch}
-                busy={busy || anySending} open={updateOpen} onOpenChange={setUpdateOpen} shortcut={shortcuts ? shortcutLabel('U') : undefined}
+                busy={busy || lifecycleSending} open={updateOpen} onOpenChange={setUpdateOpen} shortcut={shortcuts ? shortcutLabel('U') : undefined}
                 onUpdate={(next) => void open(next)} />
             </div>,
             settingsSlot
