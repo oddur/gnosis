@@ -8,7 +8,7 @@ import type { GenerateOptions, LLMProvider } from '../provider';
 import { resolveBinaryPath, spawnCliStreaming } from './shared';
 import { codexItemToolCall } from '../chat-trace';
 import { addUsage, codexUsage, type ModelUsage } from '../model-usage';
-import { reportModelUsage } from '../model-usage-scope';
+import { beginModelCall } from '../model-usage-scope';
 
 const INSTALL_HINT = 'Install with `npm install -g @openai/codex`, then sign in with `codex login`.';
 
@@ -100,6 +100,8 @@ async function generate(opts: GenerateOptions): Promise<string> {
       schemaArgs.push('--output-schema', schemaPath);
     }
     const events = createCodexEventHandler(opts.onChunk, opts.onToolCall, opts.onToolResult);
+    const env = { ...(await harnessEnvironment('codex')), ...opts.researchTools?.env };
+    const report = beginModelCall(opts);
     await spawnCliStreaming({
       binPath: resolveBinaryPath('codex', [path.join(os.homedir(), '.volta/bin/codex')]),
       cliName: 'Codex',
@@ -146,7 +148,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
       ],
       stdinContent: opts.content,
       cwd: dir,
-      env: { ...(await harnessEnvironment('codex')), ...opts.researchTools?.env },
+      env,
       installHint: INSTALL_HINT,
       processLine: events.processLine,
       signal: opts.signal,
@@ -158,7 +160,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
         return opts.jsonSchema && /--output-schema/.test(stderr) ? new Error(stderr.trim().slice(0, 300)) : undefined;
       },
       // A failed or cancelled call used tokens too: whatever its events reported is counted.
-    }).finally(() => reportModelUsage(opts, events.getUsage()));
+    }).finally(() => report(events.getUsage()));
     const failure = events.getFailure();
     if (failure) throw new Error(failure);
     // The final-message file excludes commentary and reasoning, which must

@@ -135,22 +135,50 @@ export function createClaudeEventHandler({
   };
 }
 
+/** The result event of `claude -p --output-format json`: the answer, or the error that ended the call; and its usage. */
+export interface ClaudeJsonResult {
+  text?: string;
+  error?: string;
+  usage?: ModelUsage;
+}
+
+const isEvent = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value) && typeof (value as { type?: unknown }).type === 'string';
+
 /**
- * `claude -p --output-format json`: one result object (or, from some versions, an array of events ending with it).
- * Its text and usage; output that is not such JSON is returned as the text, unchanged.
+ * The result in JSON output: one result object (or, from some versions, an array of events ending with it). Undefined
+ * when the output is not the CLI's JSON at all. An error result (`is_error`, or a subtype other than success) or JSON
+ * events without a result give `error`, never the envelope as an answer.
  */
-export function readClaudeJsonResult(stdout: string): { text: string; usage?: ModelUsage } {
+export function claudeJsonResult(stdout: string): ClaudeJsonResult | undefined {
   let value: unknown;
   try {
     value = JSON.parse(stdout);
   } catch {
-    return { text: stdout };
+    return undefined;
   }
   const events: unknown[] = Array.isArray(value) ? value : [value];
-  const result = [...events]
-    .reverse()
-    .find((event): event is Record<string, unknown> => !!event && typeof event === 'object' && (event as { type?: unknown }).type === 'result');
-  if (!result || typeof result.result !== 'string') return { text: stdout };
+  if (!events.length || !events.every(isEvent)) return undefined;
+  const result = [...events].reverse().find((event) => event.type === 'result');
+  if (!result) return { error: 'Claude returned no result.' };
   const usage = claudeUsage(result.usage);
+  const text = typeof result.result === 'string' ? result.result.trim() : '';
+  const failed = result.is_error === true || (result.subtype !== undefined && result.subtype !== 'success');
+  if (failed || typeof result.result !== 'string')
+    return {
+      error: text || `Claude returned no answer${typeof result.subtype === 'string' ? ` (${result.subtype})` : ''}.`,
+      ...(usage ? { usage } : {}),
+    };
   return { text: result.result, ...(usage ? { usage } : {}) };
+}
+
+/**
+ * The answer of JSON output and its usage. Throws the result's own message for an error result. Output that is not
+ * the CLI's JSON is returned as the text, unchanged.
+ */
+export function readClaudeJsonResult(stdout: string): { text: string; usage?: ModelUsage } {
+  const result = claudeJsonResult(stdout);
+  if (!result) return { text: stdout };
+  if (result.error !== undefined) throw new Error(result.error);
+  return { text: result.text ?? '', ...(result.usage ? { usage: result.usage } : {}) };
 }

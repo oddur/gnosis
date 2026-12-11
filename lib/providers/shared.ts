@@ -260,7 +260,8 @@ export interface QuickCliOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   installHint: string;
-  handleExitError?: (stderr: string) => Error | undefined;
+  /** The error for a non-zero exit, from its stderr and stdout (a JSON result carries its own error). */
+  handleExitError?: (stderr: string, stdout: string) => Error | undefined;
 }
 
 /**
@@ -319,7 +320,7 @@ export function spawnCliQuick(opts: QuickCliOptions): Promise<string> {
       if (code === 0) {
         resolve(stdout.trim());
       } else {
-        const custom = opts.handleExitError?.(stderr);
+        const custom = opts.handleExitError?.(stderr, stdout);
         reject(custom ?? new Error(`${opts.cliName} CLI exited with code ${String(code)}: ${stderr.slice(0, 300)}`));
       }
     });

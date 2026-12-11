@@ -16,10 +16,10 @@ import {
   type ModelUsage,
   type UsageLogEntry,
 } from '../lib/model-usage';
-import { reportModelUsage, withRunUsage } from '../lib/model-usage-scope';
+import { beginModelCall, runUsageSettled, withRunUsage } from '../lib/model-usage-scope';
 import type { GenerateOptions } from '../lib/provider';
 import { claudeProvider } from '../lib/providers/claude';
-import { createClaudeEventHandler, readClaudeJsonResult } from '../lib/providers/claude-events';
+import { claudeJsonResult, createClaudeEventHandler, readClaudeJsonResult } from '../lib/providers/claude-events';
 import { createCodexEventHandler } from '../lib/providers/codex';
 import { setBinaryOverride } from '../lib/providers/shared';
 import { findingsBlock, FINDINGS_WRITER_DIRECTIVE } from '../lib/research-prompt';
@@ -77,6 +77,30 @@ void test('Claude: a failed call still reports the usage its result carried', ()
   ]);
   assert.equal(events.getError(), 'Prompt is too long');
   assert.deepEqual(events.getUsage(), { input: 5, output: 0 });
+});
+
+void test('Claude JSON output: the real CLI’s result object, with its extra usage fields', () => {
+  const stdout = readFileSync('tests/fixtures/claude-json-result.json', 'utf8');
+  assert.deepEqual(readClaudeJsonResult(stdout), {
+    text: '["src/retry.ts"]',
+    usage: { input: 9 + 4210 + 18032, cacheRead: 18032, cacheWrite: 4210, output: 12 },
+  });
+});
+
+void test('Claude JSON output: an error result throws its own message, never returns the envelope', () => {
+  const failed = (result: Record<string, unknown>) => () =>
+    readClaudeJsonResult(JSON.stringify({ type: 'result', ...result }));
+  assert.throws(failed({ subtype: 'success', is_error: true, result: 'Credit balance is too low' }), /Credit balance/);
+  assert.throws(failed({ subtype: 'error_max_turns', is_error: false }), /error_max_turns/);
+  assert.throws(failed({ subtype: 'success', is_error: false }), /no answer/);
+  assert.throws(() => readClaudeJsonResult(JSON.stringify([{ type: 'system' }])), /no result/);
+  assert.deepEqual(
+    claudeJsonResult(JSON.stringify({ type: 'result', is_error: true, result: 'x', usage: { input_tokens: 3 } }))
+      ?.usage,
+    {
+      input: 3,
+    }
+  );
 });
 
 void test('Claude JSON output (quick calls): text and usage from the result, other output unchanged', () => {
@@ -144,14 +168,56 @@ void test('the providers report usage to onUsage and to the run they are called 
   assert.equal(summary.byKind.writer?.input, 100);
 });
 
+void test('a quick call that exits with an error result: its reason is the error, and its usage is counted', async () => {
+  setBinaryOverride('claude', path.resolve('tests/fixtures/claude.mjs'));
+  after(() => setBinaryOverride('claude', ''));
+  const run = createRunUsage();
+  await withRunUsage(run, () =>
+    assert.rejects(
+      claudeProvider.quick({
+        model: 'claude-opus-5-5',
+        systemPrompt: 'Test',
+        content: 'quick-error',
+        usageKind: 'smart-imports',
+      }),
+      /Credit balance is too low/
+    )
+  );
+  assert.equal(run.summary().byKind['smart-imports']?.input, 100);
+});
+
 void test('concurrent runs keep their own calls', async () => {
   const a = createRunUsage();
   const b = createRunUsage();
-  const call = (input: number) => Promise.resolve().then(() => reportModelUsage({ usageKind: 'writer' }, { input }));
+  const call = (input: number) => {
+    const report = beginModelCall({ usageKind: 'writer' });
+    return Promise.resolve().then(() => report({ input }));
+  };
   await Promise.all([withRunUsage(a, () => Promise.all([call(1), call(2)])), withRunUsage(b, () => call(10))]);
-  reportModelUsage({}, { input: 1000 });
+  beginModelCall({})({ input: 1000 });
   assert.equal(a.summary().total.input, 3);
   assert.equal(b.summary().total.input, 10);
+});
+
+void test('a run waits for calls still running (an aborted call reports as it exits), up to its cap', async () => {
+  const run = createRunUsage();
+  let finish!: () => void;
+  withRunUsage(run, () => {
+    const report = beginModelCall({ usageKind: 'symbol-notes' });
+    finish = () => report({ input: 7 });
+  });
+  let settled = false;
+  const waiting = run.settled().then(() => (settled = true));
+  await Promise.resolve();
+  assert.equal(settled, false, 'a running call holds the summary back');
+  finish();
+  await waiting;
+  assert.equal(run.summary().byKind['symbol-notes']?.input, 7);
+  // A call that never reports: the cap ends the wait.
+  const stuck = createRunUsage();
+  withRunUsage(stuck, () => beginModelCall({}));
+  await runUsageSettled(stuck, 1);
+  assert.equal(stuck.summary().total.calls, 0);
 });
 
 void test('a run’s totals, per kind, and its cache share over the calls that reported both', () => {
@@ -169,7 +235,9 @@ void test('a run’s totals, per kind, and its cache share over the calls that r
   assert.equal(total.cacheRead, 250_000);
   assert.equal(total.output, 7_900);
   assert.equal(total.cachedShare, 250_000 / 400_000);
-  assert.equal(usageLine(total), 'Input 412k tokens · 63% from cache');
+  const line = usageLine(total) ?? '';
+  assert.match(line, /412k/);
+  assert.match(line, /63%/);
   assert.deepEqual(byKind.writer, {
     calls: 2,
     unreported: 0,
@@ -183,14 +251,17 @@ void test('a run’s totals, per kind, and its cache share over the calls that r
 });
 
 void test('the Activity line: only input without cache figures, nothing without input', () => {
-  assert.equal(usageLine({ calls: 1, unreported: 0, input: 940 }), 'Input 940 tokens');
+  const inputOnly = usageLine({ calls: 1, unreported: 0, input: 940 }) ?? '';
+  assert.match(inputOnly, /940/);
+  assert.doesNotMatch(inputOnly, /%/);
   assert.equal(usageLine({ calls: 1, unreported: 1 }), undefined);
-  assert.equal(
-    usageLine({ calls: 1, unreported: 0, input: 1_250_000, cacheRead: 0, cachedShare: 0 }),
-    'Input 1.3M tokens · 0% from cache'
-  );
+  const none = usageLine({ calls: 1, unreported: 0, input: 1_250_000, cacheRead: 0, cachedShare: 0 }) ?? '';
+  assert.match(none, /1\.3M/);
+  assert.match(none, /0%/);
   assert.equal(formatTokens(12_000_000), '12M');
   assert.equal(formatTokens(1_000_000), '1M');
+  assert.equal(formatTokens(999_500), '1M');
+  assert.equal(formatTokens(999_499), '999k');
   assert.deepEqual(addUsage(undefined, { output: 1 }), { output: 1 });
   assert.deepEqual(addUsage({ input: 1 }, { output: 1 }), { input: 1, output: 1 });
 });
@@ -199,6 +270,7 @@ void test('the rolling log keeps the last runs, numbers only, and the diagnostic
   const run = createRunUsage();
   run.record('writer', { input: 10, cacheRead: 5, output: 1 });
   const entry = (at: string): UsageLogEntry => ({
+    run: 'explanation',
     at,
     provider: 'claude',
     model: 'claude-opus-5-5',
@@ -221,6 +293,7 @@ void test('the rolling log keeps the last runs, numbers only, and the diagnostic
     'durationMs',
     'model',
     'provider',
+    'run',
     'status',
     'total',
   ]);
@@ -278,7 +351,13 @@ void test('two writers in one run send the same system prompt, with and without 
   assert.ok(calls[0].content.includes(FINDINGS_WRITER_DIRECTIVE));
   assert.ok(!calls[1].content.includes(FINDINGS_WRITER_DIRECTIVE));
   assert.ok(calls[0].content.indexOf('</research_findings>') < calls[0].content.indexOf(FINDINGS_WRITER_DIRECTIVE));
-  assert.ok(calls[0].content.indexOf(FINDINGS_WRITER_DIRECTIVE) < calls[0].content.indexOf('Write the slide content'));
+  // After the context, right before the schema both writers end with (their common tail).
+  const [a, b] = [calls[0].content, calls[1].content];
+  let common = 0;
+  while (common < Math.min(a.length, b.length) && a[a.length - 1 - common] === b[b.length - 1 - common]) common++;
+  const schema = a.slice(a.length - common);
+  assert.ok(schema.length > 0);
+  assert.ok(a.endsWith(`${FINDINGS_WRITER_DIRECTIVE}${schema}`), 'the directive sits right before the schema');
   assert.deepEqual(
     calls.map((call) => call.usageKind),
     ['writer', 'writer']

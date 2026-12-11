@@ -164,8 +164,8 @@ import { createSearchIndexer } from './command-search-service';
 import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
-import { appendUsageLog, createRunUsage, usageDiagnostics, usageLine, type UsageLogEntry } from '../lib/model-usage';
-import { withRunUsage } from '../lib/model-usage-scope';
+import { appendUsageLog, createRunUsage, usageDiagnostics, usageLine, type RunUsageSummary, type UsageLogEntry } from '../lib/model-usage';
+import { runUsageSettled, withRunUsage } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
 import { createReviewComment, submitPrReview } from './review-write-service';
 import type { ReviewThreadAction, ReviewCommentAction, CreateReviewCommentRequest, GitHubReviewThreads } from '../lib/review-threads';
@@ -3665,34 +3665,46 @@ async function writeSymbolNotes(options: {
 /** The rolling log of explanation runs' token usage (lib/model-usage.ts): numbers only, in the diagnostics export. */
 const MODEL_USAGE_LOG_KEY = 'model-usage-log';
 
+/** How long a finished run waits for its aborted calls (symbol notes, diagrams) to exit and report their usage. */
+const USAGE_SETTLE_MS = 5_000;
+
 /**
- * One explanation run, with the token usage of every model call in it counted (lib/model-usage-scope.ts). The total
- * goes on the run's Activity row as one line, and the run, per kind of call, into the rolling log.
+ * Runs `fn` with the token usage of every model call in it counted (lib/model-usage-scope.ts). Once its calls have
+ * settled, the summary goes to `done` and, per kind of call, into the rolling log. Neither holds the caller back.
  */
-async function runBackgroundGeneration(...args: Parameters<typeof runExplanationGeneration>): Promise<void> {
-  const [reviewId, request] = args;
+async function countModelUsage<T>(
+  run: UsageLogEntry['run'],
+  choice: { provider: Provider; model: ModelId },
+  fn: () => Promise<T>,
+  statusOf: (value: T) => UsageLogEntry['status'],
+  done?: (summary: RunUsageSummary) => void
+): Promise<T> {
   const usage = createRunUsage();
   const started = Date.now();
-  const status = await withRunUsage(usage, () => runExplanationGeneration(...args));
-  const summary = usage.summary();
-  // Every call answered from the checkpoint: nothing to show or log.
-  if (!summary.total.calls) return;
-  const line = usageLine(summary.total);
-  if (line) activities.usage(`review:${reviewId}`, line);
-  try {
-    const entry: UsageLogEntry = {
-      at: new Date().toISOString(),
-      provider: request.provider,
-      model: request.model,
-      status,
-      durationMs: Date.now() - started,
-      ...summary,
-    };
-    const saved = appData.read(MODEL_USAGE_LOG_KEY) as { runs?: unknown } | undefined;
-    appData.write(MODEL_USAGE_LOG_KEY, { runs: appendUsageLog(saved?.runs, entry) });
-  } catch (error) {
-    console.warn('[usage] Could not log the run’s token usage:', error instanceof Error ? error.message : error);
-  }
+  const value = await withRunUsage(usage, fn);
+  void runUsageSettled(usage, USAGE_SETTLE_MS).then(() => {
+    const summary = usage.summary();
+    // Every call answered from a checkpoint: nothing to show or log.
+    if (!summary.total.calls) return;
+    done?.(summary);
+    try {
+      const entry: UsageLogEntry = { run, at: new Date().toISOString(), provider: choice.provider, model: choice.model, status: statusOf(value), durationMs: Date.now() - started, ...summary };
+      const saved = appData.read(MODEL_USAGE_LOG_KEY) as { runs?: unknown } | undefined;
+      appData.write(MODEL_USAGE_LOG_KEY, { runs: appendUsageLog(saved?.runs, entry) });
+    } catch (error) {
+      console.warn('[usage] Could not log the run’s token usage:', error instanceof Error ? error.message : error);
+    }
+  });
+  return value;
+}
+
+/** One explanation run, its token usage counted: the total goes on its Activity row as one line. */
+async function runBackgroundGeneration(...args: Parameters<typeof runExplanationGeneration>): Promise<void> {
+  const [reviewId, request] = args;
+  await countModelUsage('explanation', request, () => runExplanationGeneration(...args), (status) => status, (summary) => {
+    const line = usageLine(summary.total);
+    if (line) activities.usage(`review:${reviewId}`, line);
+  });
 }
 
 async function runExplanationGeneration(
@@ -4832,7 +4844,9 @@ async function runExplanationGeneration(
 
     console.log(`[main] Review ${reviewId} completed in ${formatMs(generationDurationMs)}`);
     // Optional prose cross-check: after the explanation is saved and shown, never before. Not awaited.
-    if (options.crossCheck) void runNarrativeCrossCheck(reviewId, { provider, model, effort });
+    // Its calls are counted as a run of their own: they finish after this one is summed.
+    if (options.crossCheck)
+      void countModelUsage('cross-check', { provider, model }, () => runNarrativeCrossCheck(reviewId, { provider, model, effort }), () => 'completed');
     return 'completed';
   } catch (err) {
     const isCancelled = signal.aborted || (err instanceof Error && err.message === 'GNOSIS_CANCELLED');

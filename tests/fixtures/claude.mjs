@@ -43,6 +43,10 @@ const usage = { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_in
 const format = args[args.indexOf('--output-format') + 1];
 if (format === 'stream-json') {
   process.stdout.write(JSON.stringify({ type: 'result', result, is_error: false, usage }) + '\n');
+} else if (format === 'json' && stdin.includes('quick-error')) {
+  // A failed call: the CLI exits non-zero, and its result on stdout says why.
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Credit balance is too low', usage }));
+  process.exit(1);
 } else if (format === 'json') {
   process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result, is_error: false, usage }));
 } else {

@@ -158,12 +158,38 @@ export interface RunUsageSummary {
 export function createRunUsage() {
   const all = emptyTally();
   const kinds = new Map<ModelCallKind, Tally>();
+  /** Calls started and not yet reported, and who waits for them to finish. */
+  let pending = 0;
+  const waiting = new Set<() => void>();
+  const record = (kind: ModelCallKind, usage: ModelUsage | undefined) => {
+    tally(all, usage);
+    let entry = kinds.get(kind);
+    if (!entry) kinds.set(kind, (entry = emptyTally()));
+    tally(entry, usage);
+  };
   return {
-    record(kind: ModelCallKind, usage: ModelUsage | undefined) {
-      tally(all, usage);
-      let entry = kinds.get(kind);
-      if (!entry) kinds.set(kind, (entry = emptyTally()));
-      tally(entry, usage);
+    record,
+    /** A call starts: the returned function records it once it ends (only the first report counts). */
+    begin(kind: ModelCallKind): (usage: ModelUsage | undefined) => void {
+      pending++;
+      let done = false;
+      return (usage) => {
+        if (done) return;
+        done = true;
+        record(kind, usage);
+        if (--pending === 0) for (const resolve of [...waiting]) resolve();
+      };
+    },
+    /** Resolves once every started call has reported (at once when none is running). */
+    settled(): Promise<void> {
+      if (!pending) return Promise.resolve();
+      return new Promise((resolve) => {
+        const done = () => {
+          waiting.delete(done);
+          resolve();
+        };
+        waiting.add(done);
+      });
     },
     summary(): RunUsageSummary {
       return {
@@ -179,7 +205,9 @@ export type RunUsage = ReturnType<typeof createRunUsage>;
 
 /** "412k", "1.2M", "940": token counts for one line of text. */
 export function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
+  // 999,500 rounds to 1,000k: it reads as 1M.
+  if (Math.round(value / 1_000) >= 1_000)
+    return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
   if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
   return String(Math.round(value));
 }
@@ -196,6 +224,8 @@ export function usageLine(total: UsageTotals): string | undefined {
 
 /** One run in the rolling usage log (diagnostics export). Numbers and model ids only: no prompt text, no PR. */
 export interface UsageLogEntry {
+  /** What ran: an explanation, or the prose cross-check that runs after one is saved. */
+  run: 'explanation' | 'cross-check';
   at: string;
   provider: string;
   model: string;
@@ -227,6 +257,7 @@ function isUsageLogEntry(value: unknown): value is UsageLogEntry {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return (
+    typeof v.run === 'string' &&
     typeof v.at === 'string' &&
     typeof v.provider === 'string' &&
     typeof v.model === 'string' &&

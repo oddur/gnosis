@@ -3,8 +3,9 @@ import { harnessEnvironment } from './environment';
 import os from 'os';
 import { CLAUDE_MODELS } from '../models';
 import type { LLMProvider } from '../provider';
-import { createClaudeEventHandler, readClaudeJsonResult } from './claude-events';
-import { reportModelUsage } from '../model-usage-scope';
+import { claudeJsonResult, createClaudeEventHandler, readClaudeJsonResult } from './claude-events';
+import { beginModelCall } from '../model-usage-scope';
+import type { ModelUsage } from '../model-usage';
 
 export { createClaudeEventHandler };
 import { resolveBinaryPath, spawnCliStreaming, spawnCliQuick } from './shared';
@@ -65,6 +66,8 @@ export const claudeProvider: LLMProvider = {
       toolArgs.push('--tools', '');
     }
 
+    const env = { ...(await harnessEnvironment('claude')), ...researchTools?.env };
+    const report = beginModelCall({ usageKind, onUsage });
     await spawnCliStreaming({
       binPath: claudePath,
       cliName: 'Claude',
@@ -106,7 +109,7 @@ export const claudeProvider: LLMProvider = {
           }) + '\n'
         : content,
       processLine,
-      env: { ...(await harnessEnvironment('claude')), ...researchTools?.env },
+      env,
       installHint: INSTALL_HINT,
       signal,
       handleExitError: (stderr: string) => {
@@ -120,7 +123,7 @@ export const claudeProvider: LLMProvider = {
         return undefined;
       },
       // A failed or cancelled call used tokens too: whatever its stream reported is counted.
-    }).finally(() => reportModelUsage({ usageKind, onUsage }, events.getUsage()));
+    }).finally(() => report(events.getUsage()));
 
     // A structured answer is returned as its JSON text, so callers parse one shape either way.
     const structured = jsonSchema ? events.getStructured() : undefined;
@@ -129,31 +132,45 @@ export const claudeProvider: LLMProvider = {
 
   async quick({ content, systemPrompt, model, cwd, usageKind, onUsage }) {
     const claudePath = resolveClaudePath();
-    // JSON rather than text: the same answer, with the call's usage beside it.
-    const stdout = await spawnCliQuick({
-      binPath: claudePath,
-      cliName: 'Claude',
-      cwd,
-      args: [
-        '-p',
-        '--model',
-        model,
-        '--system-prompt',
-        systemPrompt,
-        '--tools',
-        '',
-        '--output-format',
-        'json',
-        '--no-session-persistence',
-        '--effort',
-        'low',
-      ],
-      stdinContent: content,
-      env: await harnessEnvironment('claude'),
-      installHint: INSTALL_HINT,
-    });
-    const { text, usage } = readClaudeJsonResult(stdout);
-    reportModelUsage({ usageKind, onUsage }, usage);
-    return text;
+    const env = await harnessEnvironment('claude');
+    const report = beginModelCall({ usageKind, onUsage });
+    let usage: ModelUsage | undefined;
+    try {
+      // JSON rather than text: the same answer, with the call's usage beside it.
+      const stdout = await spawnCliQuick({
+        binPath: claudePath,
+        cliName: 'Claude',
+        cwd,
+        args: [
+          '-p',
+          '--model',
+          model,
+          '--system-prompt',
+          systemPrompt,
+          '--tools',
+          '',
+          '--output-format',
+          'json',
+          '--no-session-persistence',
+          '--effort',
+          'low',
+        ],
+        stdinContent: content,
+        env,
+        installHint: INSTALL_HINT,
+        // A failed call's JSON result says why, on stdout.
+        handleExitError: (stderr, stdout) => {
+          const result = claudeJsonResult(stdout);
+          usage = result?.usage;
+          if (result?.error) return new Error(result.error);
+          return stderr.trim() ? new Error(stderr.trim().slice(0, 300)) : undefined;
+        },
+      });
+      usage = claudeJsonResult(stdout)?.usage;
+      return readClaudeJsonResult(stdout).text;
+    } finally {
+      // Failed calls used tokens too: whatever the result reported is counted.
+      report(usage);
+    }
   },
 };
