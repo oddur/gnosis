@@ -147,3 +147,14 @@ void test('conflict outcomes stay inline only for their visible workspace and no
   service.finish('merge', 'completed', 'Merged');
   assert.deepEqual(completions(service.list(), active).map(t => t.id), ['merge'], 'Other PR actions still notify');
 });
+
+void test('a finished explanation keeps its token usage line; a retry starts without it', () => {
+  const service = createActivityService();
+  service.start({ id: 'review:1', kind: 'review', title: 'PR', detail: 'Preparing review' }, { retry: () => Promise.resolve() });
+  service.finish('review:1', 'completed', 'Explanation ready');
+  service.usage('review:1', 'Input 412k tokens · 61% from cache');
+  service.usage('review:missing', 'Input 1k tokens');
+  assert.deepEqual(service.list().map((task) => [task.id, task.usage]), [['review:1', 'Input 412k tokens · 61% from cache']]);
+  service.start({ id: 'review:1', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  assert.equal(service.list()[0].usage, undefined);
+});

@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
         failed('briefing:a', 'ci: rebuild the CI runner images', 'Codex did not finish the briefing within 90 seconds. Retry this briefing.'),
         failed('briefing:b', 'Bound the worker queue', 'GitHub was too slow to load this PR for a briefing. Retry this briefing.'),
         failed('review:c', 'Boot checks for the published images', '1 of 2 topics saved. Retry this explanation to reuse completed topics.', 'review'),
-        { id: 'review:done', kind: 'review', title: 'Review transport shutdown', detail: 'Review ready', reviewId: 'workbench-review', model: 'gpt-6.2-astra', status: 'completed', updatedAt: at, canCancel: false, canRetry: false },
+        { id: 'review:done', kind: 'review', title: 'Review transport shutdown', detail: 'Review ready', reviewId: 'workbench-review', model: 'gpt-6.2-astra', status: 'completed', usage: 'Input 412k tokens · 61% from cache', updatedAt: at, canCancel: false, canRetry: false },
       ];
       window.fixtureActions = [];
       window.electronAPI.listActivity = () => Promise.resolve(structuredClone(window.fixtureTasks));
@@ -52,6 +52,9 @@ void app.whenReady().then(async () => {
     assert.equal(notices.length, 1, 'one limit notice, not a failed row per PR');
     assert.match(notices[0], /Automatic briefings paused.*Codex usage limit reached\. Automatic briefings resume at 1:25 PM\./);
     assert.equal(await js("document.querySelector('.activity-summary').textContent"), '1 paused · 3 failed · 1 ready');
+    // A finished explanation's token usage: one quiet line on its row, and on no other row.
+    const usage = await js<string[]>("[...document.querySelectorAll('.activity-task-usage')].map(line=>line.closest('.activity-task').textContent.includes('Review transport shutdown') + ':' + line.textContent)");
+    assert.deepEqual(usage, ['true:Input 412k tokens · 61% from cache']);
     // The pause can last hours, so it never shows as running work in the title bar capsule.
     assert.doesNotMatch(await js<string>("document.querySelector('.activity-capsule')?.getAttribute('aria-label') ?? ''"), /running/);
     const clear = "[...document.querySelectorAll('.activity-drawer header button')].find(b=>b.textContent==='Clear failed')";
@@ -66,7 +69,7 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.activity-task')].find(row=>row.textContent.includes('usage limit')).querySelector('.activity-actions button').click()");
     await wait("![...document.querySelectorAll('.activity-task')].some(row=>row.textContent.includes('usage limit'))");
     assert.deepEqual(await js("window.fixtureActions"), ['clear-failed', 'briefing-pause:codex:retry']);
-    console.log('AI job Activity passed: one usage-limit notice, quiet capsule, Clear failed, resume from the notice.');
+    console.log('AI job Activity passed: one usage-limit notice, quiet capsule, token usage line, Clear failed, resume from the notice.');
     win.destroy();
     app.exit(0);
   } catch (error) {

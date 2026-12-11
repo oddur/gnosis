@@ -3,7 +3,8 @@ import { harnessEnvironment } from './environment';
 import os from 'os';
 import { CLAUDE_MODELS } from '../models';
 import type { LLMProvider } from '../provider';
-import { createClaudeEventHandler } from './claude-events';
+import { createClaudeEventHandler, readClaudeJsonResult } from './claude-events';
+import { reportModelUsage } from '../model-usage-scope';
 
 export { createClaudeEventHandler };
 import { resolveBinaryPath, spawnCliStreaming, spawnCliQuick } from './shared';
@@ -37,6 +38,8 @@ export const claudeProvider: LLMProvider = {
     images,
     jsonSchema,
     researchTools,
+    usageKind,
+    onUsage,
   }) {
     const claudePath = resolveClaudePath();
     const events = createClaudeEventHandler({ onChunk, onToolUse, onToolCall, onToolResult });
@@ -116,16 +119,18 @@ export const claudeProvider: LLMProvider = {
         if (stderrTrimmed) return new Error(stderrTrimmed.slice(0, 300));
         return undefined;
       },
-    });
+      // A failed or cancelled call used tokens too: whatever its stream reported is counted.
+    }).finally(() => reportModelUsage({ usageKind, onUsage }, events.getUsage()));
 
     // A structured answer is returned as its JSON text, so callers parse one shape either way.
     const structured = jsonSchema ? events.getStructured() : undefined;
     return structured !== undefined ? JSON.stringify(structured) : events.getText().trim();
   },
 
-  async quick({ content, systemPrompt, model, cwd }) {
+  async quick({ content, systemPrompt, model, cwd, usageKind, onUsage }) {
     const claudePath = resolveClaudePath();
-    return spawnCliQuick({
+    // JSON rather than text: the same answer, with the call's usage beside it.
+    const stdout = await spawnCliQuick({
       binPath: claudePath,
       cliName: 'Claude',
       cwd,
@@ -138,7 +143,7 @@ export const claudeProvider: LLMProvider = {
         '--tools',
         '',
         '--output-format',
-        'text',
+        'json',
         '--no-session-persistence',
         '--effort',
         'low',
@@ -147,5 +152,8 @@ export const claudeProvider: LLMProvider = {
       env: await harnessEnvironment('claude'),
       installHint: INSTALL_HINT,
     });
+    const { text, usage } = readClaudeJsonResult(stdout);
+    reportModelUsage({ usageKind, onUsage }, usage);
+    return text;
   },
 };

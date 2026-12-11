@@ -1,3 +1,4 @@
+import { addUsage, claudeUsage, type ModelUsage } from '../model-usage';
 import type { GenerateOptions } from '../provider';
 
 // No Node imports: browser fixtures replay recorded streams through this parser.
@@ -21,6 +22,10 @@ export function createClaudeEventHandler({
   let structured: unknown;
   let lastStructuredCall: unknown;
   const calls = new Set<string>();
+  /** The final result's usage: the whole call, every turn included. */
+  let resultUsage: ModelUsage | undefined;
+  /** Each message's usage from its stream events, for a result without usage: input at the start, output updated by deltas. */
+  const messageUsage: Record<string, unknown>[] = [];
   return {
     processLine: (line: string): void => {
       const trimmed = line.trim();
@@ -28,6 +33,7 @@ export function createClaudeEventHandler({
       try {
         const outer = JSON.parse(trimmed) as Record<string, unknown>;
         if (outer.type === 'result') {
+          resultUsage = claudeUsage(outer.usage) ?? resultUsage;
           if (outer.is_error === true && typeof outer.result === 'string') {
             streamError = outer.result;
           } else if (typeof outer.result === 'string') {
@@ -85,6 +91,18 @@ export function createClaudeEventHandler({
         if (outer.type !== 'stream_event') return;
         const inner = outer.event as Record<string, unknown> | undefined;
         if (!inner) return;
+        if (inner.type === 'message_start') {
+          const usage = (inner.message as { usage?: unknown } | undefined)?.usage;
+          messageUsage.push(usage && typeof usage === 'object' ? { ...(usage as Record<string, unknown>) } : {});
+          return;
+        }
+        if (inner.type === 'message_delta') {
+          // A delta's counts are cumulative for its message: they replace the start's.
+          const usage = inner.usage;
+          if (usage && typeof usage === 'object' && messageUsage.length)
+            Object.assign(messageUsage[messageUsage.length - 1], usage);
+          return;
+        }
         if (inner.type === 'content_block_start') {
           const block = inner.content_block as Record<string, unknown> | undefined;
           if (block?.type === 'tool_use' && typeof block.name === 'string') {
@@ -108,5 +126,31 @@ export function createClaudeEventHandler({
     getText: () => fullText,
     getStructured: () => structured,
     getError: () => streamError,
+    /**
+     * The call's token usage: the final result's, else the sum of its messages' stream events. Undefined when the
+     * stream reported none; never estimated.
+     */
+    getUsage: (): ModelUsage | undefined =>
+      resultUsage ?? messageUsage.reduce<ModelUsage | undefined>((sum, usage) => addUsage(sum, claudeUsage(usage)), undefined),
   };
+}
+
+/**
+ * `claude -p --output-format json`: one result object (or, from some versions, an array of events ending with it).
+ * Its text and usage; output that is not such JSON is returned as the text, unchanged.
+ */
+export function readClaudeJsonResult(stdout: string): { text: string; usage?: ModelUsage } {
+  let value: unknown;
+  try {
+    value = JSON.parse(stdout);
+  } catch {
+    return { text: stdout };
+  }
+  const events: unknown[] = Array.isArray(value) ? value : [value];
+  const result = [...events]
+    .reverse()
+    .find((event): event is Record<string, unknown> => !!event && typeof event === 'object' && (event as { type?: unknown }).type === 'result');
+  if (!result || typeof result.result !== 'string') return { text: stdout };
+  const usage = claudeUsage(result.usage);
+  return { text: result.result, ...(usage ? { usage } : {}) };
 }

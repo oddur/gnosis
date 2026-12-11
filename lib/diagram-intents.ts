@@ -85,7 +85,7 @@ export async function extractDiagramIntents(
     .filter(Boolean)
     .join('\n\n');
   const ask = (text: string) =>
-    deps.generate({ content: text, systemPrompt: DIAGRAM_INTENT_PROMPT, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal: deps.signal });
+    deps.generate({ usageKind: 'diagram-intents', content: text, systemPrompt: DIAGRAM_INTENT_PROMPT, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal: deps.signal });
   let raw = await ask(content);
   const read = (text: string): { result: DiagramIntentsResult | null; error?: string } => {
     try {

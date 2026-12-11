@@ -108,6 +108,7 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
   const content = briefContent(input);
   const call = async (systemPrompt: string, extra = '') => {
     const response = await options.generate({
+      usageKind: extra ? 'brief-tighten' : 'brief',
       model: options.model,
       effort: options.effort,
       thinking: false,

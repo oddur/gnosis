@@ -122,6 +122,7 @@ async function rewriteSection(
     ...(text.details ? { details: text.details } : {}),
   };
   const response = await options.generate({
+    usageKind: 'grounding',
     model: options.model,
     effort: options.effort,
     thinking: false,

@@ -7,6 +7,8 @@ import { CODEX_MODELS } from '../models';
 import type { GenerateOptions, LLMProvider } from '../provider';
 import { resolveBinaryPath, spawnCliStreaming } from './shared';
 import { codexItemToolCall } from '../chat-trace';
+import { addUsage, codexUsage, type ModelUsage } from '../model-usage';
+import { reportModelUsage } from '../model-usage-scope';
 
 const INSTALL_HINT = 'Install with `npm install -g @openai/codex`, then sign in with `codex login`.';
 
@@ -18,6 +20,8 @@ export function createCodexEventHandler(
 ) {
   let failure: string | undefined;
   let hasAgentMessage = false;
+  /** Each turn's `turn.completed` usage, summed: input includes the cached input. */
+  let usage: ModelUsage | undefined;
   const seen = new Set<string>();
   const calls = new Set<string>();
   return {
@@ -30,6 +34,7 @@ export function createCodexEventHandler(
       } catch {
         return; // Ignore non-JSON diagnostics from CLI wrappers.
       }
+      if (event.type === 'turn.completed') usage = addUsage(usage, codexUsage(event.usage));
       if (event.type === 'turn.failed') {
         const error = event.error as { message?: unknown } | undefined;
         failure = typeof error?.message === 'string' ? error.message : 'Codex generation failed.';
@@ -69,6 +74,7 @@ export function createCodexEventHandler(
       if (item.type === 'reasoning') onChunk?.(item.text, true);
     },
     getFailure: () => failure,
+    getUsage: () => usage,
   };
 }
 
@@ -151,7 +157,8 @@ async function generate(opts: GenerateOptions): Promise<string> {
         // An older Codex rejects --output-schema before it starts; its usage error names the flag.
         return opts.jsonSchema && /--output-schema/.test(stderr) ? new Error(stderr.trim().slice(0, 300)) : undefined;
       },
-    });
+      // A failed or cancelled call used tokens too: whatever its events reported is counted.
+    }).finally(() => reportModelUsage(opts, events.getUsage()));
     const failure = events.getFailure();
     if (failure) throw new Error(failure);
     // The final-message file excludes commentary and reasoning, which must

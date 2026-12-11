@@ -378,6 +378,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({
                 {progress}
               </p>
             )}
+            {task.usage && !isActiveTask(task) && <p className="activity-task-usage tabular-nums">{task.usage}</p>}
             {!!task.warnings?.length && (
               <details className="activity-failure">
                 <summary>What could not be updated</summary>

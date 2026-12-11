@@ -38,8 +38,13 @@ const result = JSON.stringify({
   effortOverride: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null,
   thinkingBudget: process.env.MAX_THINKING_TOKENS ?? null,
 });
-if (args[args.indexOf('--output-format') + 1] === 'stream-json') {
-  process.stdout.write(JSON.stringify({ type: 'result', result, is_error: false }) + '\n');
+// The CLI's usage on its result, as the provider reads it (lib/model-usage.ts).
+const usage = { input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 70, output_tokens: 5 };
+const format = args[args.indexOf('--output-format') + 1];
+if (format === 'stream-json') {
+  process.stdout.write(JSON.stringify({ type: 'result', result, is_error: false, usage }) + '\n');
+} else if (format === 'json') {
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', result, is_error: false, usage }));
 } else {
   process.stdout.write(result);
 }

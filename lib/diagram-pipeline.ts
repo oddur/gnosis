@@ -185,6 +185,9 @@ export function capDiagramContext(context: string, budget = DIAGRAM_CONTEXT_BUDG
     : `${kept.slice(0, budget)}\n<truncated>The rest of the code was cut to fit. Draw only what the code above shows.</truncated>`;
 }
 
+/** The drawing calls' stages, each counted as its own kind of call (lib/model-usage.ts). */
+type DiagramCallStage = 'generate' | 'fix' | 'shorten' | 'repair' | 'fallback' | 'format';
+
 function promptFor(intent: DiagramIntent): string {
   if (diagramFormat(intent) === 'svg') return ILLUSTRATION_DIAGRAM_PROMPT;
   if (intent.kind === 'decision') return DECISION_DIAGRAM_PROMPT;
@@ -438,10 +441,10 @@ function diagramSession(
       ? stateLinkIssues(outlineState(diagram.mermaid), diagram.links ?? [], context)
       : classLinkIssues(outlineClass(diagram.mermaid), diagram.links ?? [], context);
   };
-  const call = async (content: string, images?: GenerationImage[]) => {
+  const call = async (stage: DiagramCallStage, content: string, images?: GenerationImage[]) => {
     signal?.throwIfAborted();
     outcome.calls++;
-    return deps.generate({ content, systemPrompt: system, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
+    return deps.generate({ usageKind: `diagram-${stage}`, content, systemPrompt: system, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
   };
   /** The model's answer as a diagram, or the reason it can't be one. */
   const read = (response: string): { diagram?: ExplanationDiagram; issues: string[]; parseError?: string } => {
@@ -545,13 +548,14 @@ function diagramSession(
    * One model answer, checked. An answer that is not valid JSON gets one format-only retry (stage `format`): the
    * parse error and the answer itself, asking for the corrected JSON and no other change.
    */
-  const respond = async (stage: DiagramAttempt['stage'], content: string, images?: GenerationImage[]) => {
-    const raw = await call(content, images);
+  const respond = async (stage: Exclude<DiagramCallStage, 'format'>, content: string, images?: GenerationImage[]) => {
+    const raw = await call(stage, content, images);
     const draft = read(raw);
     if (!draft.parseError) return check(stage, draft);
     outcome.attempts.push({ stage, issues: draft.issues });
     const corrected = read(
       await call(
+        'format',
         `<previous_answer>\n${raw.slice(0, 60_000)}\n</previous_answer>\n\nThat answer was not valid JSON (${draft.parseError}). Return only the corrected JSON object, with no other change.`
       )
     );
@@ -563,6 +567,7 @@ function diagramSession(
     const ask = (content: string, images?: GenerationImage[]) => {
       outcome.calls++;
       return deps.generate({
+        usageKind: 'diagram-review',
         content,
         systemPrompt: DIAGRAM_CRITIC_PROMPT,
         model: deps.model,
