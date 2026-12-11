@@ -1122,6 +1122,13 @@ void app.whenReady().then(async () => {
     await capture('cant-tell-section-dark');
     await js("document.documentElement.classList.remove('dark')");
     await capture('cant-tell-section');
+    // No Brief: the explanation's items show in the Change overview instead, so they never vanish.
+    await openSavedExplanation('cant-tell');
+    await waitBrief(`${intro}?.querySelector('h2')?.textContent==='Change overview' && !!${intro}.querySelector('[data-cant-tell=overview]')`);
+    assert.equal(await js(`${intro}.querySelector('[data-cant-tell=overview] h3').textContent`), "What this can't tell you");
+    assert.match(await js<string>(`${intro}.querySelector('[data-cant-tell=overview]').textContent`), /Research ran out of time/);
+    await js(`${intro}.querySelector('[data-cant-tell=overview]').scrollIntoView({block:'center'})`);
+    await capture('cant-tell-overview');
     // Code-class tags (lib/hunk-tags.ts), with `hunk-tags`: the first two sections' first hunks are Concurrency. Each
     // shows its chip first in its hunk header, with the meaning and source on hover; the count line under the section
     // list counts them, and its name goes to the first, then the next.

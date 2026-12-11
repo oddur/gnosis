@@ -943,9 +943,9 @@ function SlideViewContent({
   const cantTell = useMemo(
     () =>
       presentation !== 'code' && review
-        ? explanationCantTell(review).sections[slideNumber - 1]?.map((item) => item.text)
+        ? explanationCantTell(review).sections[sectionNumber - 1]?.map((item) => item.text)
         : undefined,
-    [presentation, review, slideNumber]
+    [presentation, review, sectionNumber]
   );
 
   const narrativeContent = (

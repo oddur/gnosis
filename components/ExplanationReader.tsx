@@ -48,7 +48,8 @@ import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
 import { explanationTop } from '../lib/explanation-brief';
-import { explanationCantTell } from '../lib/explanation-cant-tell';
+import { cantTellTop, explanationCantTell } from '../lib/explanation-cant-tell';
+import { ExplanationCantTell } from './ExplanationCantTell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
@@ -118,9 +119,11 @@ export function ExplanationReader({
   // Brief under it when the setting is on.
   const opening = useMemo(() => explanationTop(review, writeBriefSetting), [review, writeBriefSetting]);
   const brief = opening.kind === 'brief' ? opening.brief : undefined;
-  // What the explanation as a whole could not determine (lib/explanation-cant-tell.ts), in the Brief.
+  // What the explanation as a whole could not determine (lib/explanation-cant-tell.ts): in the Brief, else in the
+  // Change overview, else after a single section's text.
   const cantTell = useMemo(
-    () => (brief ? explanationCantTell(review).explanation.map((item) => item.text) : undefined),
+    () =>
+      explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length)).explanation.map((item) => item.text),
     [brief, review]
   );
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
@@ -613,6 +616,7 @@ export function ExplanationReader({
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
           )}
+          <ExplanationCantTell items={cantTell} variant="overview" />
           <ExplanationOpenPoints points={review.openPoints} />
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
@@ -649,6 +653,7 @@ export function ExplanationReader({
                 {singleSectionSummary(review.summary, s.narrative) && (
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
+                <ExplanationCantTell items={cantTell} variant="overview" />
                 <ExplanationOpenPoints points={review.openPoints} />
                 {lookCloselyLine}
                 {overviewContext}

@@ -43,6 +43,8 @@ void app.whenReady().then(async () => {
     const oldBriefUrl = await build('diffs', 'brief', (snapshot) => ({ ...snapshot, view: 'brief' }) as ExplanationSnapshot, 'brief-old');
     // With "Can't tell" items (lib/explanation-cant-tell.ts): an open question, a research timeout and a removal.
     const cantTellUrl = await build('diffs', 'brief&cant-tell', undefined, 'brief-cant-tell');
+    // The same without a Brief: the items show in the overview.
+    const cantTellOverviewUrl = await build('diffs', 'plain&cant-tell', undefined, 'overview-cant-tell');
     // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
     const dependenciesUrl = await build('diffs', 'dependencies');
     // The overview's own view of a large app's PR: test files left out and hub imports named in quiet notes.
@@ -520,6 +522,13 @@ void app.whenReady().then(async () => {
     await capture('cant-tell-section-other-theme');
     await js("document.querySelector('[data-theme-toggle]').click()");
     await capture('cant-tell-section');
+    await open(cantTellOverviewUrl);
+    await wait(`!!${intro}?.querySelector('[data-cant-tell=overview]')`, "the overview's Can't tell line without a Brief");
+    assert.equal(await js(`${intro}.querySelector('[data-cant-tell=overview] h3').textContent`), "What this can't tell you");
+    assert.match(await js<string>(`${intro}.querySelector('[data-cant-tell=overview]').textContent`), /Research ran out of time/);
+    assert.equal(await js(`!!${intro}.querySelector('[data-explanation-brief]')`), false);
+    await js(`${intro}.querySelector('[data-cant-tell=overview]').scrollIntoView({block:'center'})`);
+    await capture('cant-tell-overview');
 
     // The dependency graph's change, as the app shows it (components/DependencyChange.tsx): the summary line, the
     // change named in words on the nodes, the fold opening and closing from the export's own drawings, and the list.

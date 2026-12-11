@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cantTellItems,
+  cantTellTop,
   explanationCantTell,
+  shortQuestion,
+  type CantTellItem,
   groupCantTell,
   MAX_EXPLANATION_CANT_TELL,
   MAX_SECTION_CANT_TELL,
   type CantTellInput,
 } from '../lib/explanation-cant-tell';
-import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { sectionCloser, validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
 import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
 import type { ResearchSummary } from '../lib/explanation-verification';
@@ -25,6 +28,8 @@ const verification = (research?: Partial<ResearchSummary>, removed = 0) => ({
 const slides = (count: number, removed: Record<number, number> = {}): CantTellInput['slides'] =>
   Array.from({ length: count }, (_, i) => ({ title: `Section ${i + 1} title`, ...(removed[i] ? { groundingRemoved: removed[i] } : {}) }));
 
+const summary = (items: readonly CantTellItem[]) => items.map((item) => [item.source, item.section]);
+
 void test('no items: nothing anywhere', () => {
   const none = explanationCantTell({ slides: slides(3), verification: verification({ topics: 2, planned: 2 }) });
   assert.deepEqual(none.explanation, []);
@@ -33,49 +38,88 @@ void test('no items: nothing anywhere', () => {
   assert.deepEqual(explanationCantTell({ slides: slides(1) }).explanation, []);
 });
 
-void test('open questions: explanation-level items that name research, cut to their first sentence', () => {
-  const long = `Does any caller rely on the old limit? ${'More context. '.repeat(40)}`;
-  const items = cantTellItems({ slides: slides(2), openPoints: [long, '  ', 4, 'Is the retry safe for `flush`?'] });
-  assert.deepEqual(
-    items.map((item) => [item.source, item.section, item.text]),
-    [
-      ['open-question', undefined, 'Research left this open: Does any caller rely on the old limit?'],
-      ['open-question', undefined, 'Research left this open: Is the retry safe for `flush`?'],
-    ]
-  );
+void test('open questions: explanation-level items that name research', () => {
+  const items = cantTellItems({ slides: slides(2), openPoints: ['Does any caller rely on the old limit?', '  ', 4] });
+  assert.deepEqual(summary(items), [['open-question', undefined]]);
+  assert.match(items[0].text, /^Research left this open: /);
+  assert.match(items[0].text, /old limit\?$/);
 });
 
-void test('research skipped, timed out or failed: one item that says what was not checked', () => {
-  const text = (run: Partial<ResearchSummary>) => cantTellItems({ slides: slides(2), verification: verification(run) }).map((item) => item.text);
-  assert.match(text({ skipped: 'tiny' })[0], /^Research was skipped, so effects outside the diff weren't checked\.$/);
-  assert.match(text({ skipped: 'timeout' })[0], /ran out of time/);
-  assert.match(text({ skipped: 'failed' })[0], /didn't run/);
-  assert.match(text({ skipped: 'timeout', topics: 2, planned: 5 })[0], /after 2 of 5 topics/);
-  assert.match(text({ topics: 3, planned: 3, failed: 1 })[0], /failed for 1 topic,/);
-  assert.deepEqual(text({ topics: 3, planned: 3 }), [], 'research that finished leaves nothing');
-  // Research off: no research step is a choice, not something the explanation could not tell.
+void test('an open question is cut at its first question mark, never inside code or a link', () => {
+  // A leading statement or "e.g." does not end it: only a question mark does.
+  assert.equal(shortQuestion('The limit moved, e.g. to 8. Does any caller rely on it? More context.'), 'The limit moved, e.g. to 8. Does any caller rely on it?');
+  // A question mark inside a code span or a link is not the end.
+  assert.equal(shortQuestion('Is `a?.b` ever null? Then more.'), 'Is `a?.b` ever null?');
+  assert.equal(shortQuestion('Does [this?](https://x.test/?q=1) apply? Rest.'), 'Does [this?](https://x.test/?q=1) apply?');
+  // No question mark: the whole point.
+  assert.equal(shortQuestion('Callers outside the diff were not read. Check them.'), 'Callers outside the diff were not read. Check them.');
+  // Too long: cut with an ellipsis, and a code span that would be cut is left out whole.
+  const long = shortQuestion(`${'word '.repeat(46)}\`${'x'.repeat(30)}\` tail?`);
+  assert.ok(long.endsWith('…') && long.length <= 240, long);
+  assert.equal((long.match(/`/g) ?? []).length % 2, 0, `no open code span: ${long}`);
+  const link = shortQuestion(`${'word '.repeat(46)}[a link](https://x.test/${'p'.repeat(30)}) tail?`);
+  assert.ok(!link.includes('[') && link.endsWith('…'), link);
+});
+
+void test('research: an item only when it was meant to run and did not finish', () => {
+  const items = (run: Partial<ResearchSummary>) => cantTellItems({ slides: slides(2), verification: verification(run) });
+  const text = (run: Partial<ResearchSummary>) => items(run).map((item) => item.text).join(' | ');
+  assert.match(text({ skipped: 'timeout' }), /ran out of time/);
+  assert.match(text({ skipped: 'failed' }), /didn't run/);
+  assert.match(text({ skipped: 'unavailable' }), /didn't run/);
+  assert.match(text({ skipped: 'timeout', topics: 2, planned: 5 }), /after 2 of 5 topics/);
+  // A timeout is reported even when every planned topic was counted.
+  assert.match(text({ skipped: 'timeout', topics: 3, planned: 3 }), /time limit/);
+  // A timeout and failed topics: both.
+  const both = text({ skipped: 'timeout', topics: 2, planned: 4, failed: 1 });
+  assert.match(both, /time limit/);
+  assert.match(both, /failed for 1 topic/);
+  assert.match(text({ topics: 3, planned: 3, failed: 2 }), /failed for 2 topics/);
+  assert.ok(items({ skipped: 'timeout' }).every((item) => item.source === 'research' && item.section === undefined));
+  // Finished, or skipped by design (the note says why): nothing.
+  for (const skipped of ['no-questions', 'tiny', 'docs-only', 'single-pass', 'local'] as const)
+    assert.deepEqual(items({ skipped }), [], skipped);
+  assert.deepEqual(items({ topics: 3, planned: 3 }), []);
+  // Research off: no research step is a choice.
   assert.deepEqual(cantTellItems({ slides: slides(2), verification: verification() }), []);
-  assert.ok(cantTellItems({ slides: slides(2), verification: verification({ skipped: 'tiny' }) }).every((item) => item.source === 'research'));
 });
 
 void test('grounding removals: a line in each section that lost claims, and one naming them for the explanation', () => {
-  const result = explanationCantTell({ slides: slides(4, { 0: 2, 2: 1 }), verification: verification(undefined, 3) });
-  assert.deepEqual(result.sections[0].map((item) => item.source), ['grounding']);
-  assert.match(result.sections[0][0].text, /removed because the code didn't support them/);
+  const result = explanationCantTell({ slides: slides(4, { 0: 2, 2: 1 }), verification: verification(undefined, 3), overviewGroundingRemoved: 0 });
+  assert.deepEqual(summary(result.sections[0]), [['grounding', 1]]);
+  assert.match(result.sections[0][0].text, /removed/);
   assert.deepEqual(result.sections[1], []);
-  assert.equal(result.sections[2].length, 1);
-  assert.equal(result.explanation.length, 1);
-  assert.match(result.explanation[0].text, /“Section 1 title” and “Section 3 title”/);
+  assert.deepEqual(summary(result.sections[2]), [['grounding', 3]]);
+  assert.deepEqual(summary(result.explanation), [['grounding', undefined]]);
+  assert.match(result.explanation[0].text, /Section 1 title.*Section 3 title/);
   // More than two sections: the rest are counted.
   const many = explanationCantTell({ slides: slides(4, { 0: 1, 1: 1, 2: 1, 3: 1 }) });
-  assert.match(many.explanation[0].text, /“Section 1 title”, “Section 2 title” and 2 other sections/);
-  // A count saved only in the note (an older explanation, or the overview): one line without places.
-  const old = explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) });
-  assert.deepEqual(old.explanation.map((item) => item.text), ["Some claims were removed because the code didn't support them."]);
-  assert.deepEqual(old.sections, [[], []]);
+  assert.match(many.explanation[0].text, /2 other sections/);
+  // A single section says it in its own line: no explanation-level line naming it.
+  const single = explanationCantTell({ slides: slides(1, { 0: 1 }), overviewGroundingRemoved: 0 }, [], 'single');
+  assert.deepEqual(single.explanation, []);
+  assert.deepEqual(summary(single.sections[0]), [['grounding', 1]]);
   // A draft section is not counted.
   assert.deepEqual(explanationCantTell({ slides: [{ title: 'Draft', groundingRemoved: 2, draftStatus: 'writing' }] }).explanation, []);
 });
+
+void test('overview removals: listed only where the overview text shows; older explanations get one line', () => {
+  const input = { slides: slides(2), verification: verification(undefined, 2), overviewGroundingRemoved: 2 };
+  assert.deepEqual(explanationCantTell(input, [], 'brief').explanation, [], 'the Brief hides the overview');
+  const overview = explanationCantTell(input, [], 'overview').explanation;
+  assert.deepEqual(summary(overview), [['grounding', undefined]]);
+  assert.match(overview[0].text, /overview/);
+  // Saved before the counts: one line without places, wherever section 0 shows it.
+  for (const top of ['brief', 'overview', 'single'] as const) {
+    const old = explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) }, [], top);
+    assert.deepEqual(summary(old.explanation), [['grounding', undefined]], top);
+    assert.deepEqual(old.sections, [[], []]);
+  }
+  assert.equal(cantTellTop(true, 3), 'brief');
+  assert.equal(cantTellTop(false, 3), 'overview');
+  assert.equal(cantTellTop(true, 1), 'single');
+});
+
 
 void test('items are deduplicated per place and capped: 3 per section, 4 for the explanation', () => {
   const grouped = groupCantTell(
@@ -128,10 +172,16 @@ void test('an export holds the lines where the tab shows them, and they validate
   // Too many items, or one that is not text, rejects the file.
   assert.equal(validateExplanationSnapshot({ ...snapshot, cantTell: ['a', 'b', 'c', 'd', 'e'] }).ok, false);
   assert.equal(validateExplanationSnapshot({ ...snapshot, cantTell: [4] }).ok, false);
-  // Without a Brief, the explanation's items are not exported: only the Brief shows them.
-  const plain = await buildExplanationSnapshot({ ...review, brief: undefined }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
-  assert.equal(plain.cantTell, undefined);
+  // Without a Brief, the explanation's items still go in, for the overview; the overview's removals only there.
+  const plain = await buildExplanationSnapshot({ ...review, brief: undefined, overviewGroundingRemoved: 1 }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(plain.cantTell?.some((item) => /overview/.test(item)), JSON.stringify(plain.cantTell));
   assert.ok(plain.sections[1].cantTell?.length);
+  const withBrief = await buildExplanationSnapshot({ ...review, overviewGroundingRemoved: 1 }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(!withBrief.cantTell?.some((item) => /overview/.test(item)), 'the Brief hides the overview: no line for it');
+  // One section, no overview: the items close its prose (lib/explanation-snapshot.ts sectionCloser).
+  const one = await buildExplanationSnapshot({ ...review, brief: undefined, slides: [review.slides[0]] }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(one.cantTell?.length && !one.overview);
+  assert.deepEqual(sectionCloser(one, 0).cantTell, one.cantTell);
   // None at all: no field.
   const none = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
   assert.ok(!('cantTell' in none) && none.sections.every((section) => !('cantTell' in section)));

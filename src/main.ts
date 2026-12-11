@@ -4785,6 +4785,8 @@ async function runExplanationGeneration(
       else delete slide.details;
     }
     let groundingStats = groundedSections.stats;
+    // The overview's own removals, apart from the sections': its "Can't tell" item shows only where its text does.
+    let overviewGroundingRemoved = 0;
     const sectionsNote = groundingActivityNote(groundingStats);
     if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
     // Kept sections join after the text check, which reads only the sections written now.
@@ -4838,6 +4840,7 @@ async function runExplanationGeneration(
       );
       finalSummary = groundedOverview.sections[0].narrative;
       groundingStats = addGroundingStats(groundingStats, groundedOverview.stats);
+      overviewGroundingRemoved = groundedOverview.stats.removed;
       const note = groundingActivityNote(groundingStats);
       if (note) explanationBuilds.event(reviewId, { type: 'grounding', note });
     }
@@ -5045,6 +5048,7 @@ async function runExplanationGeneration(
       webSources: aiResult?.webSources,
       ...(savedFindings.length ? { findings: savedFindings } : {}),
       ...(reviewOpenPoints.length ? { openPoints: reviewOpenPoints } : {}),
+      overviewGroundingRemoved,
       // The verification note (lib/explanation-verification.ts), built from what was read and checked.
       verification: {
         ...(worktree ? { worktree: true } : {}),

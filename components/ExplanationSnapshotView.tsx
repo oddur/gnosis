@@ -771,6 +771,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                       Change overview
                     </h2>
                     <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                    <ExplanationCantTell items={snapshot.cantTell?.map((item) => termMarkdown(item, snapshot.terms))} variant="overview" />
                     <ExplanationOpenPoints points={snapshot.openPoints} capped />
                     {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   </div>
@@ -830,11 +831,14 @@ function SnapshotSectionView({
   terms,
   note,
   openPoints,
+  cantTell,
   lookClosely,
 }: {
   lookClosely?: ReactNode;
   note?: string;
   openPoints?: string[];
+  /** One section has no overview: the explanation's "Can't tell" items close its prose. */
+  cantTell?: string[];
   section: SnapshotSection;
   index: number;
   desktop: boolean;
@@ -990,6 +994,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
+        <ExplanationCantTell items={cantTell?.map((item) => termMarkdown(item, terms))} variant="overview" />
         <ExplanationOpenPoints points={openPoints} capped />
         {lookClosely}
         {note && <p className="explanation-verification">{note}</p>}

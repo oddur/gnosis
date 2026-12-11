@@ -1333,12 +1333,12 @@ export const holdsPlace = (held: number, scrollTop: number): boolean => Math.abs
 
 /**
  * What closes a section's prose in the reader: with no overview (one section), the first section carries the
- * verification note and the open points, as the tab does.
+ * verification note, the open points and the explanation's "Can't tell" items, as the tab does.
  */
 export function sectionCloser(
-  snapshot: Pick<ExplanationSnapshot, 'overview' | 'verification' | 'openPoints'>,
+  snapshot: Pick<ExplanationSnapshot, 'overview' | 'verification' | 'openPoints' | 'cantTell'>,
   index: number
-): { note?: string; openPoints?: string[] } {
+): { note?: string; openPoints?: string[]; cantTell?: string[] } {
   if (snapshot.overview || index !== 0) return {};
-  return { note: snapshot.verification, openPoints: snapshot.openPoints };
+  return { note: snapshot.verification, openPoints: snapshot.openPoints, ...(snapshot.cantTell ? { cantTell: snapshot.cantTell } : {}) };
 }

@@ -444,6 +444,12 @@ export interface ReviewGuide {
   findings?: import('./research-findings').SavedFinding[];
   /** "Open points a reviewer may want to raise": research's open questions, never stated as facts. */
   openPoints?: string[];
+  /**
+   * What the grounding check removed from the overview (lib/explanation-grounding-pass.ts), apart from the sections'
+   * `groundingRemoved`: a "Can't tell" item only where the overview's text shows (lib/explanation-cant-tell.ts). Saved by
+   * every new explanation, 0 included; absent in older ones.
+   */
+  overviewGroundingRemoved?: number;
   projectClaudeContext?: ProjectClaudeContext;
   // Full list of changed files with metadata (age, churn). Used by
   // the Remaining Changes section (files not in any slide) and by
