@@ -333,5 +333,6 @@
   padding: 6px 10px;
   font-size: 12px;
   color: var(--muted-foreground);
-  border-left: 2px solid var(--color-warning, currentColor);
+  background: var(--muted);
+  border-radius: var(--radius-md);
 }

@@ -158,7 +158,8 @@ void app.whenReady().then(async () => {
       {type:'plan',topics:[{id:'slide-1',title:'Retry scheduling moves to the consumer'},{id:'slide-2',title:'Delivery counts no longer burn on transient errors'},{id:'slide-3',title:'Backoff configuration'},{id:'slide-4',title:'Metrics and alerts'},{id:'slide-5',title:'Tests'}]},
       {type:'phase',phase:'Writing topics',completed:0,total:5},
       {type:'topic',id:'slide-1',status:'writing'},{type:'topic',id:'slide-2',status:'writing'},{type:'topic',id:'slide-3',status:'writing'},
-      {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'done'})`);
+      {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'done'},
+      {type:'reuse',note:'Kept 3 of 5 sections · rewrote 2'})`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows > .task-row').length===5");
     assert.deepEqual(
       await js(
@@ -166,6 +167,8 @@ void app.whenReady().then(async () => {
       ),
       [
         'done:Read PR and context:48 files · 12 imports',
+        // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR.
+        'done:Kept 3 of 5 sections · rewrote 2:',
         'done:Planned 5 topics:',
         'running:Write topics:2 of 5',
         'queued:Check explanation text:',
@@ -254,11 +257,6 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await click('Retry Metrics and alerts. Topics already written are reused.');
     await wait("window.retries[0]==='review:failed-build:retry'");
-    // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR.
-    await js("window.emit({type:'reuse',note:'Kept 3 of 5 sections · rewrote 2'})");
-    await wait(
-      "[...document.querySelectorAll('.explanation-build-rows > .task-row')].map(r=>r.querySelector('.task-row-title')?.textContent??'').findIndex(t=>t.startsWith('Kept 3 of 5 sections'))===1"
-    );
     // Back to the running build.
     await js(`(async()=>{
       window.electronAPI.activityAction=window.originalActivityAction;
