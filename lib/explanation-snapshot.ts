@@ -1,5 +1,6 @@
 import type { DefinitionKind } from './syntax-scope';
 import { MAX_OPEN_POINT_LENGTH } from './open-points';
+import { MAX_EXPLANATION_CANT_TELL, MAX_SECTION_CANT_TELL } from './explanation-cant-tell';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
 import type { DependencyDiagramData, SummaryPart } from './dependency-graph-display';
 import type { GraphEdge, GraphNode } from './dependency-graph';
@@ -335,6 +336,8 @@ export interface SnapshotSection {
    * drawn by code, and from the model path only what code verified. Absent with `code: 'none'`.
    */
   schema?: MigrationReport[];
+  /** What the section could not determine (lib/explanation-cant-tell.ts): Markdown sentences at the end of its text. */
+  cantTell?: string[];
 }
 
 export interface ExplanationSnapshot {
@@ -348,6 +351,11 @@ export interface ExplanationSnapshot {
   verification?: string;
   /** "Open points a reviewer may want to raise" (lib/research-pipeline.ts): Markdown questions, shown under the overview. */
   openPoints?: string[];
+  /**
+   * What the explanation as a whole could not determine (lib/explanation-cant-tell.ts): Markdown sentences, shown in the
+   * Brief as "What this can't tell you". Absent when there are none, and in files exported before them.
+   */
+  cantTell?: string[];
   /**
    * The Brief (lib/explanation-brief.ts), its prose prepared as the overview's is: section 0 shows it in place of the
    * overview's summary. Absent when the explanation has none; a file exported before the Brief has none either and
@@ -721,6 +729,17 @@ export const SECTION_SYMBOL_NAME_MAX = 1000;
  * most 10 long, `[U+10FFFF]`), and room for symbol link targets.
  */
 export const OPEN_POINT_MAX = MAX_OPEN_POINT_LENGTH * 10 + 4000;
+/**
+ * The longest "Can't tell" item a snapshot holds (lib/explanation-cant-tell.ts): a sentence that may quote two section
+ * titles or a cut open question, each character possibly a hidden-character marker, and room for symbol link targets.
+ */
+export const CANT_TELL_MAX = 30_000;
+/** A list of "Can't tell" items: absent stays absent, an empty list reads as none. */
+const cantTellList = (v: unknown, what: string, limit: number): string[] | undefined => {
+  if (v === undefined) return undefined;
+  const items = list(v, what, limit).map((item) => string(item, `${what} item`, CANT_TELL_MAX));
+  return items.length ? items : undefined;
+};
 
 function symbolTarget(v: unknown, links: LinkScope): string {
   const target = string(v, 'symbol target', SYMBOL_TARGET_MAX);
@@ -1048,6 +1067,7 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
     shownIn: shownIn?.length ? shownIn : undefined,
     symbols: symbols?.length ? symbols : undefined,
     schema: schema?.length ? schema : undefined,
+    cantTell: cantTellList(section.cantTell, "section can't tell", MAX_SECTION_CANT_TELL),
   });
 }
 
@@ -1197,6 +1217,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
           ? undefined
           : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
       fences: root.fences === undefined ? undefined : validateFences(root.fences),
+      cantTell: cantTellList(root.cantTell, "can't tell", MAX_EXPLANATION_CANT_TELL),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
@@ -1338,12 +1359,12 @@ export const holdsPlace = (held: number, scrollTop: number): boolean => Math.abs
 
 /**
  * What closes a section's prose in the reader: with no overview (one section), the first section carries the
- * verification note and the open points, as the tab does.
+ * verification note, the open points and the explanation's "Can't tell" items, as the tab does.
  */
 export function sectionCloser(
-  snapshot: Pick<ExplanationSnapshot, 'overview' | 'verification' | 'openPoints'>,
+  snapshot: Pick<ExplanationSnapshot, 'overview' | 'verification' | 'openPoints' | 'cantTell'>,
   index: number
-): { note?: string; openPoints?: string[] } {
+): { note?: string; openPoints?: string[]; cantTell?: string[] } {
   if (snapshot.overview || index !== 0) return {};
-  return { note: snapshot.verification, openPoints: snapshot.openPoints };
+  return { note: snapshot.verification, openPoints: snapshot.openPoints, ...(snapshot.cantTell ? { cantTell: snapshot.cantTell } : {}) };
 }

@@ -2,13 +2,15 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Bot } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { Button } from './ui/button';
+import { ExplanationCantTell } from './ExplanationCantTell';
 import type { ExplanationBrief as Brief } from '../lib/explanation-brief';
 
 /**
  * The Brief (lib/explanation-brief.ts) as section 0 of an explanation, in place of the Change overview. Its parts sit
  * on the sections' prose/code grid:
  * - the headline and lede across both columns;
- * - What changed (each idea with a "§ N" jump to its section), Why and What it means in the prose column;
+ * - What changed (each idea with a "§ N" jump to its section), Why, What it means and What this can't tell you in the
+ *   prose column;
  * - in the code column, the caller's outline ("In this explanation"), then Key takeaways, then the caller's context;
  * - the caller's overview diagrams, full width, and then its end lines (open points, shape, provenance, verification).
  * Shared by the Explanation tab (components/ExplanationReader.tsx) and the exported reader
@@ -27,7 +29,10 @@ export function ExplanationBriefTop({
   end,
   sectionBadge,
   afterHeadline,
+  cantTell,
 }: {
+  /** The explanation's "Can't tell" items (lib/explanation-cant-tell.ts), after What it means; none shows nothing. */
+  cantTell?: readonly string[];
   /** A "What changed" idea's badge for its section: New or Rewritten since the reader last read (lib/since-read.ts). */
   sectionBadge?: (section: number) => ReactNode;
   /** Under the headline: the tab's "Since you read" strip. */
@@ -88,6 +93,7 @@ export function ExplanationBriefTop({
           <h3 id={`${id}-means`}>What it means</h3>
           <Markdown className="reading-prose">{text(brief.whatItMeans)}</Markdown>
         </section>
+        <ExplanationCantTell items={cantTell?.map(text)} variant="brief" />
       </div>
       <div className="explanation-overview-aside">
         {outline}

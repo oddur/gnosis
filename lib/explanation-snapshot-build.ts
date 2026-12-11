@@ -42,9 +42,11 @@ import { reviewDiffSource } from './review-threads';
 import { snapshotLinker, snapshotScopes, type SnapshotLinker } from './explanation-snapshot-symbols';
 import type { SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
+import { cantTellTop, explanationCantTell, type CantTellItem } from './explanation-cant-tell';
 import {
   SNAPSHOT_FORMAT,
   OPEN_POINT_MAX,
+  CANT_TELL_MAX,
   SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
   isPlainDiffHtml,
@@ -567,6 +569,12 @@ export async function buildExplanationSnapshot(
   const parses = createLimit(DEFINITIONS_AT_ONCE);
   // The sections' schema reads start together, before any section is built.
   const schemas = code === 'diffs' ? sectionSchemas(review, written, renderers) : [];
+  // What the explanation could not determine (lib/explanation-cant-tell.ts), as the tab builds it: each section's items
+  // at the end of its text, the explanation's in the Brief, else the overview, else after a single section's text.
+  const cantTell = explanationCantTell(review);
+  const cantTellText = (items: readonly CantTellItem[] | undefined) =>
+    // Prepared as the Brief's prose is: finding references as links, symbol links, hidden characters as markers.
+    (items ?? []).map((item) => showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(item.text, review.findings, repos), code), CANT_TELL_MAX)));
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
@@ -663,6 +671,7 @@ export async function buildExplanationSnapshot(
     const diagrams = single && index === 0 ? withComputed([...readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), ...own], await computedWork, SNAPSHOT_LIMITS.diagramsMerged) : own;
     const d2 = await snapshotD2({ ...slide, d2Diagram: withDisplayPaths(legacy.d2Diagram ?? null, review) }, code, renderers);
     const checks = sectionChecks(slide);
+    const sectionCantTell = cantTellText(cantTell.sections[number - 1]);
     sections.push({
       id: slide.id,
       // Only an id of its own: an explanation saved before ids keeps plain `#s=N` links.
@@ -679,6 +688,7 @@ export async function buildExplanationSnapshot(
       ...(code === 'diffs' && shownIn(slide, review.slides, written).length ? { shownIn: shownIn(slide, review.slides, written) } : {}),
       ...(symbols.length ? { symbols } : {}),
       ...(schema.length ? { schema } : {}),
+      ...(sectionCantTell.length ? { cantTell: sectionCantTell } : {}),
     });
   }
   if (!sections.length) throw new Error('This explanation has no written sections yet.');
@@ -713,6 +723,8 @@ export async function buildExplanationSnapshot(
   const palette = found && (Object.fromEntries(Object.entries(found).filter(([, value]) => typeof value === 'string')) as unknown as CodePalette);
   const first = prs[0];
   const fences = (await fencesWork).slice(0, FENCE_CAPS.candidates);
+  // Built for where section 0 shows it, as the tab builds it.
+  const explanationCantTellText = cantTellText(explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length)).explanation);
   // Built from saved facts by code, as the tab builds it; a malformed saved note reads as none.
   const verification = readVerification(review.verification);
   // Research's open points, as the tab shows them: questions, never facts.
@@ -744,6 +756,7 @@ export async function buildExplanationSnapshot(
     ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
     ...(fences.length ? { fences } : {}),
+    ...(explanationCantTellText.length ? { cantTell: explanationCantTellText } : {}),
     ...(terms && Object.keys(terms).length
       ? { terms: Object.fromEntries(Object.entries(terms).map(([id, term]) => [id, { ...term, text: withoutCodeBlocks(term.text, code) }])) }
       : {}),

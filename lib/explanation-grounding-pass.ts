@@ -338,13 +338,13 @@ async function groundSection<T extends GroundedText>(
 }
 
 /**
- * Grounds every section, rewrites running a few at a time. Returns the sections in order and the totals. One extra
+ * Grounds every section, rewrites running a few at a time. Returns the sections in order, each one's counts and the totals. One extra
  * model call at most per section that names ungrounded code; none for a grounded one.
  */
 export async function groundExplanationSections<T extends GroundedText>(
   sections: readonly GroundingSection<T>[],
   options: GroundingPassOptions
-): Promise<{ sections: T[]; stats: GroundingStats }> {
+): Promise<{ sections: T[]; stats: GroundingStats; perSection: GroundingStats[] }> {
   options.signal?.throwIfAborted();
   const results: { text: T; stats: GroundingStats }[] = new Array<{ text: T; stats: GroundingStats }>(sections.length);
   let next = 0;
@@ -360,6 +360,8 @@ export async function groundExplanationSections<T extends GroundedText>(
   await Promise.all(Array.from({ length: Math.min(options.concurrency ?? 4, sections.length) }, worker));
   return {
     sections: results.map((result) => result.text),
+    // Each section's own counts, in order: what was removed shows as its "Can't tell" line (lib/explanation-cant-tell.ts).
+    perSection: results.map((result) => result.stats),
     stats: results.reduce((total, result) => addGroundingStats(total, result.stats), emptyGroundingStats()),
   };
 }

@@ -23,6 +23,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=dependency-hubs` the hub fixture's, with its notes (test files left out, hub imports).
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?fixture=fences` adds Fences' cards (lib/fences.ts, tests/fences-browser.ts): the overview's fence line.
+ * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
+ * the grounding check removed claims from section 2.
  */
 applyTheme('system');
 applyFixtureTheme();
@@ -30,6 +32,16 @@ const params = new URLSearchParams(location.search);
 const parity = params.get('fixture') === 'parity';
 const brief = params.get('fixture') === 'brief';
 const review = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
+if (params.has('cant-tell')) {
+  review.openPoints = ['Does any caller rely on the old queue limit?'];
+  review.verification = {
+    context: { definitions: true },
+    grounding: { checked: 3, grounded: 2, rewritten: 0, removed: 2, ungrounded: 2 },
+    research: true,
+    researchRun: { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
+  };
+  review.slides[1].groundingRemoved = 2;
+}
 const build = (code: SnapshotCode) =>
   buildExplanationSnapshot(
     review,

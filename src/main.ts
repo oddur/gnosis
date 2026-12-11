@@ -4940,12 +4940,18 @@ async function runExplanationGeneration(
     // A rewrite may move or drop an excerpt: they show only the section's own lines again.
     resolvedSlides = groundedSections.sections;
     for (const [index, slide] of resolvedSlides.entries()) {
+      // What the check removed from this section: its "Can't tell" line (lib/explanation-cant-tell.ts).
+      const removed = groundedSections.perSection[index]?.removed ?? 0;
+      if (removed) slide.groundingRemoved = removed;
+      else delete slide.groundingRemoved;
       const text = excerptPass(slide, index);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
     }
     let groundingStats = groundedSections.stats;
+    // The overview's own removals, apart from the sections': its "Can't tell" item shows only where its text does.
+    let overviewGroundingRemoved = 0;
     const sectionsNote = groundingActivityNote(groundingStats);
     if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
     // Kept sections join after the text check, which reads only the sections written now.
@@ -4999,6 +5005,7 @@ async function runExplanationGeneration(
       );
       finalSummary = groundedOverview.sections[0].narrative;
       groundingStats = addGroundingStats(groundingStats, groundedOverview.stats);
+      overviewGroundingRemoved = groundedOverview.stats.removed;
       const note = groundingActivityNote(groundingStats);
       if (note) explanationBuilds.event(reviewId, { type: 'grounding', note });
     }
@@ -5206,6 +5213,9 @@ async function runExplanationGeneration(
       webSources: aiResult?.webSources,
       ...(savedFindings.length ? { findings: savedFindings } : {}),
       ...(reviewOpenPoints.length ? { openPoints: reviewOpenPoints } : {}),
+      // Kept sections from an explanation saved before the counts: their removals are unknown, so it stays unset and the
+      // older one-line fallback still applies (lib/explanation-cant-tell.ts).
+      ...(update?.kept.length && typeof update.previous.overviewGroundingRemoved !== 'number' ? {} : { overviewGroundingRemoved }),
       // The verification note (lib/explanation-verification.ts), built from what was read and checked.
       verification: {
         ...(worktree ? { worktree: true } : {}),

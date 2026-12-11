@@ -660,6 +660,18 @@ let briefWritten = false;
 if (briefScenario === '') review.brief = fixtureBrief();
 if (briefScenario === 'unavailable') review.briefUnavailable = 'The Brief failed its checks: The Brief has 812 words; it must have 150–700.';
 if (briefScenario === 'single') Object.assign(review, { slides: [review.slides[0]], brief: fixtureBrief() });
+// "Can't tell" (lib/explanation-cant-tell.ts), with `&cant-tell`: research timed out, left one open question, and the
+// grounding check removed claims from section 2. Without it the explanation has no items, and shows no line.
+if (new URLSearchParams(location.search).has('cant-tell')) {
+  review.openPoints = ['Does any caller rely on the old queue limit?'];
+  review.verification = {
+    context: { definitions: true },
+    grounding: { checked: 3, grounded: 2, rewritten: 0, removed: 2, ungrounded: 2 },
+    research: true,
+    researchRun: { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
+  };
+  if (review.slides[1]) review.slides[1].groundingRemoved = 2;
+}
 // Code-class tags (lib/hunk-tags.ts), with `?hunk-tags`: the explanation tags some hunks it shows. With the parity
 // fixture, src/scope.ts's first hunk is Security and its second API (tests/pr-changes-browser.ts); else the first two
 // sections' first hunks are Concurrency (tests/explanation-tab-browser.ts), for the count line's two jumps.
