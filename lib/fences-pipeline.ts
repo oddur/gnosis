@@ -78,7 +78,7 @@ export function fenceFiles(request: Pick<FencesRequest, 'files' | 'added' | 'add
     if (file.status === 'added' || file.status === 'deleted' || file.status === 'removed') return [];
     const basePath = file.previousPath ?? file.path;
     const language = syntaxLanguage(basePath);
-    if (!language || !guardLanguage(language) || pathFileKinds(basePath).test.value || pathFileKinds(basePath).generated.value) return [];
+    if (!language || !guardLanguage(language) || pathFileKinds(basePath).test.value || TEST_FOLDER.test(basePath) || pathFileKinds(basePath).generated.value) return [];
     if (!lines.removed.size) return [];
     return [{ path: file.path, basePath, removed: [...lines.removed.keys()] }];
   });
@@ -87,6 +87,29 @@ export function fenceFiles(request: Pick<FencesRequest, 'files' | 'added' | 'add
 }
 
 class Skip extends Error {}
+
+/**
+ * At most `cap` candidates, by importance when there are more: guards in files that hold the most removed guards first,
+ * then larger guards, then reading order. The chosen keep the files' order, so cards read top to bottom.
+ */
+export function chooseCandidates<C extends { file: { path: string }; guard: Pick<GuardCandidate, 'start' | 'end'> }>(candidates: readonly C[], cap: number): C[] {
+  if (candidates.length <= cap) return [...candidates];
+  const perFile = new Map<string, number>();
+  for (const { file } of candidates) perFile.set(file.path, (perFile.get(file.path) ?? 0) + 1);
+  const ranked = candidates
+    .map((candidate, index) => ({ candidate, index }))
+    .sort(
+      (a, b) =>
+        (perFile.get(b.candidate.file.path) ?? 0) - (perFile.get(a.candidate.file.path) ?? 0) ||
+        b.candidate.guard.end - b.candidate.guard.start - (a.candidate.guard.end - a.candidate.guard.start) ||
+        a.index - b.index
+    )
+    .slice(0, cap);
+  return ranked.sort((a, b) => a.index - b.index).map(({ candidate }) => candidate);
+}
+
+/** Folders whose code is test material, whatever the file is named: cases, fixtures, test data, agent skills. */
+const TEST_FOLDER = /(?:^|\/)(?:cases|fixtures?|__fixtures__|testdata|test-data|skills)\//i;
 
 export async function detectFences(request: FencesRequest, sources: FenceSources, run: FenceRun): Promise<FencesResult> {
   const caps = { ...FENCE_CAPS, ...run.caps };
@@ -99,12 +122,14 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
     if (run.signal?.aborted || now() > deadline) throw new Skip();
   };
 
-  // ── Candidates, in the files' order ──
+  // ── Candidates ──
+  // Past the file cap, the files that remove the most lines are read first: a 500-file PR's guards are in its larger
+  // rewrites more than in its first files by name.
   const files = fenceFiles(request);
   if (files.length > caps.files) capped = true;
+  const read = files.length > caps.files ? [...files].sort((a, b) => b.removed.length - a.removed.length).slice(0, caps.files) : files;
   const candidates: { file: (typeof files)[number]; guard: GuardCandidate }[] = [];
-  for (const file of files.slice(0, caps.files)) {
-    if (candidates.length > caps.candidates) break;
+  for (const file of read) {
     try {
       go();
       const text = await sources.readBase(file.basePath);
@@ -119,7 +144,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
     }
   }
   if (candidates.length > caps.candidates) capped = true;
-  const chosen = candidates.slice(0, caps.candidates);
+  const chosen = chooseCandidates(candidates, caps.candidates);
 
   // ── Each candidate's trail ──
   const follow = async ({ file, guard }: (typeof chosen)[number]): Promise<{ trail: FenceTrail; card?: FenceCard }> => {
@@ -137,6 +162,8 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
         const decision = followDecision(info, at.text, hit.path ?? at.path);
         if (decision.kind === 'unclear') return { trail: { ...trail, commit: hit.commit, ...(hops ? { hops } : {}) } };
         if (decision.kind === 'introduced') {
+          // A merge (a catch-up of one branch into another) did not write the line, whatever its patch shows: unclear.
+          if (info.parents.length !== 1) return { trail: { ...trail, commit: hit.commit, ...(hops ? { hops } : {}) } };
           origin = hit.commit;
           if (hops) trail.hops = hops;
           break;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { detectFences, fenceFiles, type FenceSources } from '../lib/fences-pipeline';
+import { chooseCandidates, detectFences, fenceFiles, type FenceSources } from '../lib/fences-pipeline';
 import { buildFencesRequest, keepFencesResult, type CommitInfo, type CommitPull, type FencesRequest, type GuardCandidate } from '../lib/fences';
 
 /**
@@ -118,6 +118,13 @@ void test('fail closed: an unclear trail, a merge parent, too many hops, no PR, 
   assert.equal(await outcome({ ...base, pulls: { [a]: [merged(1, 'Fix a'), merged(2, 'Fix b')] } }), 'no-pr');
   // A PR that is not a fix.
   assert.equal(await outcome({ ...base, pulls: { [a]: [merged(3, 'Add a dashboard')] } }), 'not-fix');
+  // A merge commit (a catch-up of develop into a branch) that "introduced" the line did not write it: unclear, and its
+  // PR is never asked for.
+  const catchUp = { ...introduced(a), parents: [p, sha('7')] };
+  assert.equal(await outcome({ blame: base.blame, commits: { [a]: catchUp }, pulls: { [a]: [merged(186, 'Fix: develop catch-up 186')] } }), 'unclear');
+  // A squashed catch-up or a test-only PR is not a fix, even with "fix" in it.
+  assert.equal(await outcome({ ...base, pulls: { [a]: [merged(186, 'chore: develop catch-up 186 (fixes)')] } }), 'not-fix');
+  assert.equal(await outcome({ ...base, pulls: { [a]: [merged(9, 'test: fix 6 smoke cases', { headRefName: 'fix/smoke' })] } }), 'not-fix');
 });
 
 void test('caps: at most 15 candidates per PR, then capped and kept; a failed read or the time limit is partial and not kept', async () => {
@@ -126,8 +133,8 @@ void test('caps: at most 15 candidates per PR, then capped and kept; a failed re
   assert.equal(result.candidates, 15);
   // Past a cap the same request gives the same result: kept, so an over-cap PR is not read again on every file.
   assert.deepEqual([result.capped, result.partial, keepFencesResult(result)], [true, undefined, true]);
-  // Two files read: the third is past the cap before it is read.
-  assert.deepEqual(many.calls.filter((call) => call.startsWith('read')), ['read src/f0.ts', 'read src/f1.ts']);
+  // Every file under the file cap is read, so the 15 are chosen from all their guards.
+  assert.deepEqual(many.calls.filter((call) => call.startsWith('read')), ['read src/f0.ts', 'read src/f1.ts', 'read src/f2.ts']);
 
   const failing = await detectFences(request(), sources({ fail: 'blame' }), { repo: 'o/r' });
   assert.deepEqual([failing.partial, failing.trails?.[0].outcome, failing.cards.length, keepFencesResult(failing)], [true, 'skipped', 0, false]);
@@ -185,6 +192,39 @@ void test('the request carries every other file\'s added lines: a guard moved in
   assert.deepEqual(fenceFiles(unknown), []);
   // A file without a patch in a language with no guard rules (a lockfile) changes nothing.
   assert.equal(buildFencesRequest({ url: 'u', baseSha: BASE, headSha: sha('h') }, [changes[0], { path: 'pnpm-lock.yaml', status: 'modified', additions: 9 }], guardTs).addedUnknown, undefined);
+});
+
+void test('past the caps, the files that remove the most lines are read, and the files with the most guards win', async () => {
+  // Three files under a cap of two: the two that remove most are read, whatever their order.
+  const removing = (path: string, lines: number) => ({ path, status: 'modified', patch: `@@ -1,${lines} +1,0 @@\n${Array.from({ length: lines }, (_, i) => `-x${i}();`).join('\n')}` });
+  const s = sources({ guards: (path) => (path === 'src/big.ts' ? [guard(1), guard(3), guard(5)] : [guard(2)]) });
+  const result = await detectFences(
+    { ...request(), files: [removing('src/a.ts', 1), removing('src/big.ts', 9), removing('src/mid.ts', 4)] },
+    s,
+    { repo: 'o/r', caps: { files: 2, candidates: 3 } }
+  );
+  assert.deepEqual(s.calls.filter((call) => call.startsWith('read')), ['read src/big.ts', 'read src/mid.ts']);
+  assert.equal(result.capped, true);
+  // Four guards for three places: big.ts's three, the file with the most guards.
+  assert.deepEqual(result.trails?.map((trail) => `${trail.path}:${trail.line}`), ['src/big.ts:1', 'src/big.ts:3', 'src/big.ts:5']);
+  // Within a file, larger guards first; the chosen keep reading order.
+  const pick = chooseCandidates(
+    [
+      { file: { path: 'a' }, guard: { start: 1, end: 1 } },
+      { file: { path: 'a' }, guard: { start: 5, end: 9 } },
+      { file: { path: 'b' }, guard: { start: 2, end: 2 } },
+    ],
+    1
+  );
+  assert.deepEqual(pick.map((c) => c.guard.start), [5]);
+});
+
+void test('code under test-like folders is test material: no candidates there', () => {
+  const patch = '@@ -1,1 +1,0 @@\n-if (x) return;';
+  const files = fenceFiles({
+    files: ['.claude/skills/smoke/cases/helper.py', 'src/fixtures/user.ts', 'pkg/testdata/a.go', 'src/cases.ts', 'src/user.ts'].map((path) => ({ path, status: 'modified', patch })),
+  });
+  assert.deepEqual(files.map((file) => file.path), ['src/cases.ts', 'src/user.ts']);
 });
 
 void test('two guards on one line get different card ids', async () => {

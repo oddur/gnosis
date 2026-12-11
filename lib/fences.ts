@@ -364,6 +364,13 @@ export const firstClause = (title: string) => title.split(/[,;]/)[0];
 /** Whether a title says the PR is a fix: a fix word in its first clause. */
 export const titleIsFix = (title: string | undefined) => !!title && hasFixWord(firstClause(title));
 
+/**
+ * Titles that say the PR is not a fix to the code, whatever words follow: a conventional-commit `test:`, `chore:`,
+ * `docs:`, `style:`, `ci:` or `build:` (with a scope or `!`), and a merge ("Merge branch…", a catch-up).
+ */
+const NOT_A_FIX = /^\s*(?:(?:test|tests|chore|docs|style|ci|build)(?:\([^)]*\))?!?:|merge\b)/i;
+export const notAFix = (title: string | undefined) => !!title && NOT_A_FIX.test(title);
+
 /** Issue labels that mark a bug, as whole words, any case: `bug`, `type: regression`, `P1-crash`, `Security`. */
 const BUG_LABEL = /(?:^|[^a-z0-9])(bugs?|regressions?|crash(?:es)?|security|defects?|incidents?|hotfix(?:es)?)(?=$|[^a-z0-9])/i;
 export const isBugLabel = (label: string) => BUG_LABEL.test(label);
@@ -371,9 +378,11 @@ export const isBugLabel = (label: string) => BUG_LABEL.test(label);
 /**
  * Whether an origin PR looks like a fix: a fix word in its title's first clause or in its branch (fix, bug, crash,
  * hotfix, revert, regression, security, CVE), or an issue it closes that carries a bug-like label. A feature PR that
- * merely closes an issue does not count. The reason, or undefined for no card.
+ * merely closes an issue does not count, and neither does a `test:`, `chore:` or `docs:` PR or a merge (notAFix).
+ * The reason, or undefined for no card.
  */
 export function fixReason(pull: Pick<CommitPull, 'title' | 'headRefName' | 'closingIssueLabels'>): FenceOrigin['reason'] | undefined {
+  if (notAFix(pull.title)) return undefined;
   if (titleIsFix(pull.title)) return 'title';
   if (hasFixWord(pull.headRefName)) return 'branch';
   if (pull.closingIssueLabels?.some((labels) => labels.some(isBugLabel))) return 'issue';

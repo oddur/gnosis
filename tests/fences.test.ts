@@ -103,6 +103,11 @@ void test('bug labels and grab-bag titles', () => {
   assert.ok(titleIsFix('Hotfix: reject expired tokens'));
   assert.ok(titleIsFix('Revert "Add cache"'));
   assert.equal(fixReason({ title: 'Overview page, and stall fixes', headRefName: 'fix-stalls' }), 'branch', 'branch words stay');
+  // Conventional test, chore and docs PRs and merges are not fixes, whatever else they say.
+  for (const title of ['test: fix 6 smoke cases', 'chore: develop catch-up 186', 'docs(api): fix typo', 'chore!: bump', 'Merge branch develop into release', 'ci: fix flaky job'])
+    assert.equal(fixReason({ title, headRefName: 'fix/x', closingIssueLabels: [['bug']] }), undefined, title);
+  assert.equal(fixReason({ title: 'fix(api): crash on empty body' }), 'title');
+  assert.equal(fixReason({ title: 'Merged fixes are kept' }), 'title', 'a word that starts with merge is no merge');
 });
 
 const card = (number: number, line: number, extra: Partial<FenceCard['origin']> = {}): FenceCard => ({

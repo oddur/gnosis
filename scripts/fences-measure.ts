@@ -10,11 +10,11 @@ import { buildFencesRequest, type FenceOutcome, type FencesResult } from '../lib
 import { guardLanguage } from '../lib/fences-guards';
 
 /**
- * npm run fences:measure -- --repo <owner/name> [--limit 30] [--json]
+ * npm run fences:measure -- --repo <owner/name> [--limit 30] [--pr <n>] [--json]
  *
  * Runs Fences' detection (lib/fences-pipeline.ts) on the last N merged PRs of a repository, as the app would on each:
  * guard candidates among the removed lines, their origins and the cards that would show. Reports per PR and in total,
- * with every card, so the noise can be judged before Fences is on broadly. GitHub API only (a token from GITHUB_TOKEN
+ * with every card, so the noise can be judged before Fences is on broadly. `--pr <n>` runs it on that one PR. GitHub API only (a token from GITHUB_TOKEN
  * or `gh auth token`); no model calls. Parsing runs here with the bundled grammars.
  */
 const args = process.argv.slice(2);
@@ -27,7 +27,7 @@ async function main() {
   const repo = option('--repo');
   const limit = Math.max(1, Math.min(100, Number(option('--limit') ?? 30) || 30));
   if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    console.error('Usage: npm run fences:measure -- --repo <owner/name> [--limit 30] [--json]');
+    console.error('Usage: npm run fences:measure -- --repo <owner/name> [--limit 30] [--pr <n>] [--json]');
     process.exit(2);
   }
   const token = process.env.GITHUB_TOKEN || execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
@@ -42,9 +42,18 @@ async function main() {
   const store = new Map<string, unknown>();
   const history = gitHubFenceHistory(client, repo, { get: (key) => store.get(key), set: (key, value) => store.set(key, value) });
 
-  // The last merged PRs, newest merge first.
+  // The last merged PRs, newest merge first; or the one PR asked for, merged or not.
   const merged: { number: number; title: string; base: string; head: string; mergedAt: string }[] = [];
-  for (let page = 1; merged.length < limit && page <= 10; page++) {
+  const one = Number(option('--pr'));
+  if (option('--pr') !== undefined) {
+    if (!Number.isSafeInteger(one) || one < 1) {
+      console.error('--pr takes a PR number.');
+      process.exit(2);
+    }
+    const { data: pr } = await client.pulls.get({ owner, repo: name, pull_number: one });
+    merged.push({ number: pr.number, title: pr.title, base: pr.base.sha, head: pr.head.sha, mergedAt: pr.merged_at ?? '' });
+  }
+  for (let page = 1; option('--pr') === undefined && merged.length < limit && page <= 10; page++) {
     const { data } = await client.pulls.list({ owner, repo: name, state: 'closed', sort: 'updated', direction: 'desc', per_page: 100, page });
     if (!data.length) break;
     for (const pr of data) if (pr.merged_at) merged.push({ number: pr.number, title: pr.title, base: pr.base.sha, head: pr.head.sha, mergedAt: pr.merged_at });
