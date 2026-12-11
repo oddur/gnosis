@@ -564,7 +564,7 @@ export function createPrActionsService(now = Date.now) {
         }
         if (closed.closePullRequest?.pullRequest?.state !== 'CLOSED')
           throw new Error('GitHub did not confirm that this PR closed. Check it on GitHub before trying again.');
-        return { status: 'completed', message: `Closed #${state.number}. You can reopen it on GitHub.` };
+        return { status: 'completed', message: `Closed #${state.number}. You can reopen it later.` };
       }
       if (req.kind === 'mark-ready' || req.kind === 'convert-draft') {
         const reason = draftActionBlockedReason(state, req.kind);

@@ -335,7 +335,7 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
         if (failNext) { failNext = false; return Promise.reject(new Error('Error invoking remote method \'perform-pr-action\': Error: GitHub refused the request.')); }
         if (member) member.state = 'closed';
         setTimeout(changed, 50);
-        return Promise.resolve({ status: 'completed', message: `Closed #${member?.number ?? ''}. You can reopen it on GitHub.` });
+        return Promise.resolve({ status: 'completed', message: `Closed #${member?.number ?? ''}. You can reopen it later.` });
       }
       if (request.kind === 'merge' && member) {
         member.merged = true;

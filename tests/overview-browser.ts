@@ -555,7 +555,7 @@ void app.whenReady().then(async () => {
     await key('c');
     await wait(`!!document.querySelector('[data-overview-dialog="close"] [data-overview-confirm]:not([disabled])')`);
     assert.equal(await js(`document.querySelector('[data-overview-dialog="close"] h2').textContent`), 'Close #305?');
-    assert.match(await js<string>(`document.querySelector('[data-overview-dialog="close"]').textContent`), /You can reopen it on GitHub later/);
+    assert.match(await js<string>(`document.querySelector('[data-overview-dialog="close"]').textContent`), /reopen it later/);
     await typeComment('Superseded by the new resolver.');
     await both('close-confirmation');
     await js('window.fixtureOverview.failNext()');
@@ -568,7 +568,7 @@ void app.whenReady().then(async () => {
     await typeComment('Superseded by the new resolver.');
     await js(`document.querySelector('[data-overview-dialog="close"] [data-overview-confirm]').click()`);
     await wait(`!document.querySelector('${row(decide305)}')`, 10);
-    await wait(`[...document.querySelectorAll('.app-toast')].some(t=>t.textContent.includes('Closed #305. You can reopen it on GitHub.'))`);
+    await wait(`[...document.querySelectorAll('.app-toast')].some(t=>t.textContent.includes('Closed #305'))`);
     assert.deepEqual((await writes()).filter((w) => w.kind === 'close'), [
       { kind: 'close', url: url('klang/engine', 305), comment: 'Superseded by the new resolver.' },
       { kind: 'close', url: url('klang/engine', 305), comment: 'Superseded by the new resolver.' },

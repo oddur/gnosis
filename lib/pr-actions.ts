@@ -299,7 +299,7 @@ export function closeRequest(
 export function closeConfirmation(member: { number: number; title: string; repo: string }): { title: string; body: string; action: string } {
   return {
     title: `Close #${member.number}?`,
-    body: `${member.repo} #${member.number} “${member.title}” closes without merging. You can reopen it on GitHub later.`,
+    body: `${member.repo} #${member.number} “${member.title}” closes without merging. You can reopen it later.`,
     action: 'Close PR',
   };
 }

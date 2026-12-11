@@ -11,8 +11,10 @@ import { closeBlockedReason, closeConfirmation, closeRequest, type PrActionState
 import { writeErrorDetail } from '../lib/write-failures';
 import type { ReviewMember } from '../lib/workbench';
 
-export function ClosePrDialog({ member, onClose, onConfirm }: {
+export function ClosePrDialog({ member, initialComment = '', onClose, onConfirm }: {
   member: ReviewMember | null;
+  /** The comment to start with, such as the one a refused close kept for Retry. */
+  initialComment?: string;
   onClose: () => void;
   /** The confirmed request. The page closes the dialog, hides the PR and sends it. */
   onConfirm: (request: ReturnType<typeof closeRequest>, member: ReviewMember) => void;
@@ -24,7 +26,7 @@ export function ClosePrDialog({ member, onClose, onConfirm }: {
   useEffect(() => {
     setState(undefined);
     setError('');
-    setComment('');
+    setComment(initialComment);
     if (!member) return;
     let cancelled = false;
     // Permissions and the current revision, read fresh, as Merge does.
@@ -33,7 +35,7 @@ export function ClosePrDialog({ member, onClose, onConfirm }: {
       (cause: unknown) => { if (!cancelled) setError(writeErrorDetail(cause)); }
     );
     return () => { cancelled = true; };
-  }, [member]);
+  }, [member, initialComment]);
   const words = member ? closeConfirmation(member) : undefined;
   const blocked = state ? closeBlockedReason(state) : undefined;
   return (

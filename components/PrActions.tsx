@@ -6,7 +6,7 @@ import { ConflictUndo } from './ConflictUndo';
 import { conflictHeaderLine } from '../lib/conflict-header';
 import { PrStateIcon } from './PrStateIcon';
 import { PrBadge, BranchBadge, CommitBadge } from './EntityBadge';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { GitMerge, Loader2, ExternalLink, Trash2, Undo2, GitPullRequestArrow, GitPullRequestClosed } from 'lucide-react';
 import { conflictIcon as ConflictIcon } from '../lib/interface-icons';
@@ -43,7 +43,7 @@ import {
 } from '../lib/pr-actions';
 import type { ReviewMember } from '../lib/workbench';
 import { applyToActionState, prActionChange, prLifecycleChange, type OptimisticChange } from '../lib/optimistic-patches';
-import { optimisticWrite } from '../lib/write-failures';
+import { optimisticWrite, writeFailure } from '../lib/write-failures';
 import { WriteFailureNotice } from './WriteFailureNotice';
 import { startGitHubSignIn, startGitHubTokenSignIn as requestTokenSignIn, useGitHubAccess } from '../lib/use-github-access';
 import { useWorkflowFiles } from '../lib/use-workflow-files';
@@ -225,8 +225,9 @@ export function PrActions({
     [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
-  // The PR Close PR… confirms, as it was when the reader asked: a newer copy of the PR must not reset the dialog.
-  const [closing, setClosing] = useState<ReviewMember | null>(null);
+  // The PR Close PR… confirms, as it was when the reader asked: a newer copy of the PR must not reset the dialog. After a
+  // failed close, Retry brings back the comment that was typed.
+  const [closing, setClosing] = useState<{ member: ReviewMember; comment?: string } | null>(null);
   // Merging several PRs is paged: review, method, then the merge itself.
   const [page, setPage] = useState<StackMergePage>('review');
   const [errorStep, setErrorStep] = useState<'load' | 'submit'>('load');
@@ -330,7 +331,7 @@ export function PrActions({
    * Sends a change GitHub shows at once. A failure rolls it back and keeps a retry (`WriteFailureNotice`): by default the
    * same request again, or `retry`.
    */
-  function sendOptimistic(change: OptimisticChange, request: PrActionRequest, done?: string, undo?: () => void, retry?: () => Promise<unknown>) {
+  function sendOptimistic(change: OptimisticChange, request: PrActionRequest, done?: string, undo?: () => void, retry?: () => Promise<unknown>, body?: string) {
     const started = current.current;
     const setting = settingOf(change);
     const same = () => (setting === 'state' ? currentUrl.current === request.url : current.current === started);
@@ -338,6 +339,7 @@ export function PrActions({
       key: `pr-action:${request.url}:${change.action}`,
       action: change.action,
       ...(retry ? { retry } : {}),
+      ...(body ? { body } : {}),
       write: async () => {
         setSending(setting, change);
         try {
@@ -443,7 +445,8 @@ export function PrActions({
   const rebaseBlocked = updateBlocked ?? (state ? workflowReason(state, 'update-rebase') : undefined);
   // Either copy saying merged or closed is enough: Merge never shows for a PR that may be done.
   const merged = member.merged || state?.state === 'MERGED';
-  const closed = !merged && (member.state === 'closed' || state?.state === 'CLOSED');
+  // A close or reopen being sent decides, so Reopen shows and waits with it.
+  const closed = !merged && (sendingBySetting.state ? sendingBySetting.state.action === 'close-pr' : member.state === 'closed' || state?.state === 'CLOSED');
   const active = !merged && !closed && !state?.archived;
   // "Merged main into this PR · Undo this update", while your pushed merge commit is the head (#445 item 25).
   const [pushedUpdate, rereadPushed] = useConflictPushed(member.url, state?.headSha ?? member.headSha, active && header);
@@ -529,25 +532,30 @@ export function PrActions({
     onOverflow?.(latestOverflow.current);
   }, [overflowKey, onOverflow]);
   useEffect(() => () => onOverflow?.([]), [onOverflow]);
-  /** Sends a confirmed Close PR. Retry opens the confirmation again: GitHub may have taken the comment, not the close. */
+  /**
+   * Sends a confirmed Close PR. Retry opens the confirmation again with the typed comment, empty only when GitHub
+   * already took the comment and refused the close.
+   */
   function sendClose(request: ReturnType<typeof closeRequest>, confirmed: ReviewMember) {
     if (pending.current || sendingRef.current) {
       toast.add({ type: 'error', title: 'Nothing changed', description: 'Another change to this PR is still being sent. Try again once it finishes.' });
       return;
     }
+    const key = `pr-action:${request.url}:close-pr`;
     sendOptimistic({ action: 'close-pr' }, request, `Closed #${confirmed.number}`,
       () => void quick('reopen', undefined, (now) => now.state === 'CLOSED'),
       () => {
-        setClosing(confirmed);
+        const posted = /comment was posted/i.test(writeFailure(key)?.detail ?? '');
+        setClosing({ member: confirmed, ...(request.comment && !posted ? { comment: request.comment } : {}) });
         return Promise.resolve();
-      });
+      }, request.comment);
   }
   // Close PR… or Reopen PR: in the header's ⋯ menu and the palette, only while GitHub's state allows it.
   const lifecycle = header ? lifecycleAction({ url: member.url, stack: false }, state) : undefined;
   const lifecycleBusy = busy || anySending;
   // The menu keeps the groups from when they last changed: its items run this render's PR and state.
   const lifecycleRun = useRef({ close: () => {}, reopen: () => {} });
-  lifecycleRun.current = { close: () => setClosing(member), reopen: () => void quick('reopen') };
+  lifecycleRun.current = { close: () => setClosing({ member }), reopen: () => void quick('reopen') };
   const closePr = () => lifecycleRun.current.close();
   const reopenPr = () => lifecycleRun.current.reopen();
   const lifecycleGroups: EntryActionGroups =
@@ -568,7 +576,9 @@ export function PrActions({
     onPendingState?.(pendingState);
   }, [pendingState, onPendingState]);
   useEffect(() => () => onPendingState?.(undefined), [onPendingState]);
-  useCommandScope('pr-lifecycle', shortcuts && lifecycle && !lifecycleBusy ? [
+  // Each instance its own scope, so a PR's other PrActions (Summary's readiness) never replace the header's commands.
+  const commandScope = `pr-lifecycle:${useId()}`;
+  useCommandScope(commandScope, header && shortcuts && lifecycle && !lifecycleBusy ? [
     lifecycle === 'close'
       ? { id: 'pr-close', icon: GitPullRequestClosed, label: 'Close PR…', keywords: 'close abandon decline reject discard pull request', group: `PR #${member.number}`, afterClose: true, perform: closePr }
       : { id: 'pr-reopen', icon: GitPullRequestArrow, label: 'Reopen PR', keywords: 'reopen restore open again pull request', group: `PR #${member.number}`, perform: reopenPr },
@@ -951,7 +961,7 @@ export function PrActions({
             </HeaderAction>
           )}
           {closed && (
-            <HeaderAction reason={state ? reopenBlockedReason(state) : CHECKING} busy={busy} onClick={() => void quick('reopen')}>
+            <HeaderAction reason={state ? reopenBlockedReason(state) : CHECKING} busy={busy || anySending} onClick={() => void quick('reopen')}>
               <GitPullRequestArrow size={14} aria-hidden="true" />
               Reopen
             </HeaderAction>
@@ -964,7 +974,7 @@ export function PrActions({
       )}
       {header && notes ? createPortal(noteContent, notes) : noteContent}
       {header && (
-        <ClosePrDialog member={closing} onClose={() => setClosing(null)}
+        <ClosePrDialog member={closing?.member ?? null} initialComment={closing?.comment} onClose={() => setClosing(null)}
           onConfirm={(request, confirmed) => {
             setClosing(null);
             sendClose(request, confirmed);
