@@ -356,47 +356,54 @@ const FIX_WORD = /(?:^|[^a-z0-9])(fix(?:e[sd]|ing)?|bug(?:s|fix(?:es)?)?|crash(?
 export const hasFixWord = (text: string | undefined) => !!text && FIX_WORD.test(text);
 
 /** A conventional-commit type at the start of a title: `fix:`, `fix(api):`, `feat!:`. */
-const COMMIT_TYPE = /^\s*([a-z]+)(?:\([^)]*\))?!?:\s/i;
-/** The types that say a PR is a fix. Every other type (`feat`, `refactor`, `test`, `chore`…) never does by its title. */
+const COMMIT_TYPE = /^\s*([a-z]+)(?:\([^)]*\))?!?:\s*/i;
+/** Types that are themselves a fix: `fix:`, `hotfix:`, `revert:`, `security:`. */
 const FIX_TYPES = new Set(['fix', 'fixes', 'bugfix', 'bug', 'hotfix', 'revert', 'security']);
-/** A title that starts with a fix word, as a verb or a label: "Fix crash…", "Fixes #3", "Revert…", "Hotfix…". */
+/**
+ * A clause that starts with a fix word, as a verb or a label: "Fix crash…", "Fixes #3", "Revert…", "Hotfix…". A fix word
+ * after another word ("add fix desk", "stall fixes") or inside one ("fixdesk", "fixture") is part of a name.
+ */
 const LEADING_FIX = /^\s*(?:fix(?:e[sd]|ing)?|bug(?:fix(?:es)?)?|crash(?:e[sd]|ing)?|hotfix(?:e[sd])?|revert(?:s|ed|ing)?|regressions?|security|cve)(?=$|[^a-z0-9])/i;
 
 /**
- * Whether a title says the PR is a fix. With a conventional-commit type, only the type decides: `fix:`, `fix(api):`,
- * `hotfix:`, `revert:` or `security:` count, and "feat: … fix desk" (fix as a noun) does not. Without one, the title
- * must start with a fix word ("Fix crash on resume, and add a test"); a fix word later in it ("Overview page, and stall
- * fixes") does not count.
+ * Whether a title says the PR is a fix: a fix type (`fix:`, `fix(api):`, `hotfix:`), or a fix word that starts the title
+ * after any type prefix ("Fix crash when…", "test: fix 6 smoke cases"). A prefix is not trusted beyond that: many repos
+ * use none, and many PRs that do are mislabelled. "feat: add fix desk triage" and "Overview page, and stall fixes" do
+ * not count: their fix word follows another word.
  */
 export function titleIsFix(title: string | undefined): boolean {
   if (!title) return false;
-  const type = COMMIT_TYPE.exec(title)?.[1];
-  return type ? FIX_TYPES.has(type.toLowerCase()) : LEADING_FIX.test(title);
+  const typed = COMMIT_TYPE.exec(title);
+  if (typed && FIX_TYPES.has(typed[1].toLowerCase())) return true;
+  return LEADING_FIX.test(typed ? title.slice(typed[0].length) : title);
 }
 
-/**
- * Titles that say the PR is not a fix to the code, whatever else it says or closes: a conventional-commit `test:`,
- * `chore:`, `docs:`, `style:`, `ci:` or `build:` (with a scope or `!`), and a merge ("Merge branch…", a catch-up).
- */
-const NOT_A_FIX = /^\s*(?:(?:test|tests|chore|docs|style|ci|build)(?:\([^)]*\))?!?:|merge\b)/i;
-export const notAFix = (title: string | undefined) => !!title && NOT_A_FIX.test(title);
+/** A typed title whose type is not a fix (`feat:`, `chore:`…): a weak hint, which only settles a branch word. */
+const typedNotFix = (title: string) => {
+  const typed = COMMIT_TYPE.exec(title);
+  return !!typed && !FIX_TYPES.has(typed[1].toLowerCase());
+};
+
+/** A merge ("Merge branch…", "Merge pull request…"): a catch-up, never the PR that wrote a line. */
+const MERGE_TITLE = /^\s*merge\b/i;
+export const notAFix = (title: string | undefined) => !!title && MERGE_TITLE.test(title);
 
 /** Issue labels that mark a bug, as whole words, any case: `bug`, `type: regression`, `P1-crash`, `Security`. */
 const BUG_LABEL = /(?:^|[^a-z0-9])(bugs?|regressions?|crash(?:es)?|security|defects?|incidents?|hotfix(?:es)?)(?=$|[^a-z0-9])/i;
 export const isBugLabel = (label: string) => BUG_LABEL.test(label);
 
 /**
- * Whether an origin PR looks like a fix: its title (titleIsFix), a fix word in its branch when the title has no
- * conventional-commit type (fix, bug, crash, hotfix, revert, regression, security, CVE), or an issue it closes that
- * carries a bug-like label. A feature PR that
- * merely closes an issue does not count, and neither does a `test:`, `chore:` or `docs:` PR or a merge (notAFix).
+ * Whether an origin PR's words say it is a fix: its title (titleIsFix), a fix word in its branch unless the title is
+ * typed as something else, or an issue it closes that carries a bug-like label. A feature PR that merely closes an
+ * issue does not count, and neither does a merge. What the PR changed weighs more: the pipeline drops an origin whose
+ * commit touched only tests or tooling (productPath in lib/fences-pipeline.ts), whatever its words.
  * The reason, or undefined for no card.
  */
 export function fixReason(pull: Pick<CommitPull, 'title' | 'headRefName' | 'closingIssueLabels'>): FenceOrigin['reason'] | undefined {
   if (notAFix(pull.title)) return undefined;
   if (titleIsFix(pull.title)) return 'title';
-  // A typed title has said what the PR is: its branch (`feat/fix-desk`) does not overrule it.
-  if (!COMMIT_TYPE.test(pull.title) && hasFixWord(pull.headRefName)) return 'branch';
+  // The tiebreak: a title typed as something else (`feat:`) with no fix word of its own outweighs a branch word.
+  if (!typedNotFix(pull.title) && hasFixWord(pull.headRefName)) return 'branch';
   if (pull.closingIssueLabels?.some((labels) => labels.some(isBugLabel))) return 'issue';
   return undefined;
 }

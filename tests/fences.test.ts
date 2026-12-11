@@ -101,9 +101,13 @@ void test('bug labels and grab-bag titles', () => {
   assert.ok(titleIsFix('Hotfix: reject expired tokens'));
   assert.ok(titleIsFix('revert!: undo the cache'));
   assert.ok(!titleIsFix('feat: add the fix desk to triage'), 'fix as a noun in a feature');
-  assert.ok(!titleIsFix('test: fix 6 smoke cases'));
+  // A prefix is only a hint: a fix verb after it counts (what the origin changed decides, in the pipeline).
+  assert.ok(titleIsFix('test: fix 6 smoke cases'));
+  assert.ok(!titleIsFix('feat: add fix desk triage'), 'fix as part of a name');
+  assert.ok(!titleIsFix('Add fixdesk bot'));
+  assert.ok(titleIsFix('Fix crash when the session is missing'), 'no prefix');
   assert.ok(!titleIsFix('refactor(fix): split the fix desk'));
-  assert.equal(fixReason({ title: 'feat: fix desk', headRefName: 'feat/fix-desk' }), undefined, 'the branch does not overrule a typed title');
+  assert.equal(fixReason({ title: 'feat: add fix desk', headRefName: 'feat/fix-desk' }), undefined, 'the branch does not overrule a typed title');
   // Without one, the title must start with a fix word.
   assert.ok(titleIsFix('Fix crash on resume, and add a test'));
   assert.ok(titleIsFix('Fixes #3'));
@@ -112,9 +116,11 @@ void test('bug labels and grab-bag titles', () => {
   assert.ok(!titleIsFix('Add triage page and fix spacing'));
   assert.ok(!titleIsFix('Fixture cleanup'));
   assert.equal(fixReason({ title: 'Overview page, and stall fixes', headRefName: 'fix-stalls' }), 'branch', 'branch words stay');
-  // Conventional test, chore and docs PRs and merges are not fixes, whatever else they say.
-  for (const title of ['test: fix 6 smoke cases', 'chore: develop catch-up 186', 'docs(api): fix typo', 'chore!: bump', 'Merge branch develop into release', 'ci: fix flaky job'])
-    assert.equal(fixReason({ title, headRefName: 'fix/x', closingIssueLabels: [['bug']] }), undefined, title);
+  // A merge is never a fix; a prefix typed as something else only outweighs a branch word.
+  assert.equal(fixReason({ title: 'Merge branch develop into release', headRefName: 'fix/x', closingIssueLabels: [['bug']] }), undefined);
+  assert.equal(fixReason({ title: 'chore: develop catch-up 186', headRefName: 'fix/catch-up' }), undefined, 'a typed title outweighs the branch');
+  assert.equal(fixReason({ title: 'Develop catch-up 186', headRefName: 'fix/catch-up' }), 'branch', 'without a type the branch counts');
+  assert.equal(fixReason({ title: 'chore: develop catch-up 186', closingIssueLabels: [['bug']] }), 'issue', 'a hint, not a veto');
   assert.equal(fixReason({ title: 'fix(api): crash on empty body' }), 'title');
   assert.ok(!notAFix('Merged fixes are kept'), 'a word that starts with merge is no merge');
 });

@@ -89,8 +89,8 @@ export function fenceFiles(request: Pick<FencesRequest, 'files' | 'added' | 'add
 class Skip extends Error {}
 
 /**
- * At most `cap` candidates, by importance when there are more: guards in files that hold the most removed guards first,
- * then larger guards, then reading order. The chosen keep the files' order, so cards read top to bottom.
+ * At most `cap` candidates, by importance when there are more: product source first (productPath), then guards in files
+ * that hold the most removed guards, then larger guards, then reading order. The chosen keep the files' order, so cards read top to bottom.
  */
 export function chooseCandidates<C extends { file: { path: string }; guard: Pick<GuardCandidate, 'start' | 'end'> }>(candidates: readonly C[], cap: number): C[] {
   if (candidates.length <= cap) return [...candidates];
@@ -100,6 +100,7 @@ export function chooseCandidates<C extends { file: { path: string }; guard: Pick
     .map((candidate, index) => ({ candidate, index }))
     .sort(
       (a, b) =>
+        Number(productPath(b.candidate.file.path)) - Number(productPath(a.candidate.file.path)) ||
         (perFile.get(b.candidate.file.path) ?? 0) - (perFile.get(a.candidate.file.path) ?? 0) ||
         b.candidate.guard.end - b.candidate.guard.start - (a.candidate.guard.end - a.candidate.guard.start) ||
         a.index - b.index
@@ -110,6 +111,14 @@ export function chooseCandidates<C extends { file: { path: string }; guard: Pick
 
 /** Folders whose code is test material, whatever the file is named: cases, fixtures, test data, agent skills. */
 const TEST_FOLDER = /(?:^|\/)(?:cases|fixtures?|__fixtures__|testdata|test-data|skills)\//i;
+/** Folders and files of tooling, bots, CI, editor and agent setup, and prose. */
+const TOOLING = /(?:^|\/)(?:\.github|\.claude|\.vscode|\.devcontainer|\.husky|scripts?|tools?|ci|bots?|docs?)\/|\.(?:md|mdx|rst|txt)$/i;
+
+/** Whether a path is product source: not a test, test material, tooling, a bot or docs. */
+export function productPath(path: string): boolean {
+  const kinds = pathFileKinds(path);
+  return !kinds.test.value && !kinds.generated.value && !TEST_FOLDER.test(path) && !TOOLING.test(path);
+}
 
 export async function detectFences(request: FencesRequest, sources: FenceSources, run: FenceRun): Promise<FencesResult> {
   const caps = { ...FENCE_CAPS, ...run.caps };
@@ -127,7 +136,9 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
   // rewrites more than in its first files by name.
   const files = fenceFiles(request);
   if (files.length > caps.files) capped = true;
-  const read = files.length > caps.files ? [...files].sort((a, b) => b.removed.length - a.removed.length).slice(0, caps.files) : files;
+  // Product source before tooling, then the most removed lines.
+  const rank = (file: (typeof files)[number]) => (productPath(file.basePath) ? 1 : 0);
+  const read = files.length > caps.files ? [...files].sort((a, b) => rank(b) - rank(a) || b.removed.length - a.removed.length).slice(0, caps.files) : files;
   const candidates: { file: (typeof files)[number]; guard: GuardCandidate }[] = [];
   for (const file of read) {
     try {
@@ -165,6 +176,14 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
           // A merge (a catch-up of one branch into another) did not write the line, whatever its patch shows: unclear.
           if (info.parents.length !== 1) return { trail: { ...trail, commit: hit.commit, ...(hops ? { hops } : {}) } };
           origin = hit.commit;
+          // What the origin changed weighs more than its words: a commit that touched only tests, tooling, bots or
+          // docs fixed no product code, whatever its title says.
+          if (!info.files.some((changed) => productPath(changed.path))) {
+            trail.commit = origin;
+            if (hops) trail.hops = hops;
+            const pull = originPull((await sources.pulls(origin)) ?? [], origin, run.repo);
+            return { trail: { ...trail, outcome: pull ? 'not-fix' : 'no-pr', ...(pull ? { pr: { number: pull.number, title: pull.title } } : {}) } };
+          }
           if (hops) trail.hops = hops;
           break;
         }

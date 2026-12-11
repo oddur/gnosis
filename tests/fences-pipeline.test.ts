@@ -122,9 +122,8 @@ void test('fail closed: an unclear trail, a merge parent, too many hops, no PR, 
   // PR is never asked for.
   const catchUp = { ...introduced(a), parents: [p, sha('7')] };
   assert.equal(await outcome({ blame: base.blame, commits: { [a]: catchUp }, pulls: { [a]: [merged(186, 'Fix: develop catch-up 186')] } }), 'unclear');
-  // A squashed catch-up or a test-only PR is not a fix, even with "fix" in it.
+  // A squashed catch-up whose title has no fix verb is not a fix, even with "fixes" in it.
   assert.equal(await outcome({ ...base, pulls: { [a]: [merged(186, 'chore: develop catch-up 186 (fixes)')] } }), 'not-fix');
-  assert.equal(await outcome({ ...base, pulls: { [a]: [merged(9, 'test: fix 6 smoke cases', { headRefName: 'fix/smoke' })] } }), 'not-fix');
 });
 
 void test('caps: at most 15 candidates per PR, then capped and kept; a failed read or the time limit is partial and not kept', async () => {
@@ -217,6 +216,27 @@ void test('past the caps, the files that remove the most lines are read, and the
     1
   );
   assert.deepEqual(pick.map((c) => c.guard.start), [5]);
+});
+
+void test('what the origin changed weighs more than its title: a commit that touched only tests and tooling is no fix', async () => {
+  const a = sha('8');
+  const smoke = { ...request(), files: [{ path: 'scripts/smoke.ts', status: 'modified', patch: `@@ -10,1 +10,0 @@\n-${GUARD}` }] };
+  const toolingOnly: CommitInfo = { sha: a, parents: [sha('0')], files: [
+    { path: 'scripts/smoke.ts', status: 'modified', patch: `@@ -1,0 +1,1 @@\n+${GUARD}` },
+    { path: 'tests/smoke.test.ts', status: 'modified', patch: '@@ -1,0 +1,1 @@\n+x' },
+  ] };
+  const history = { blame: { [`${BASE}:scripts/smoke.ts:10`]: { commit: a } }, commits: { [a]: toolingOnly }, pulls: { [a]: [merged(9, 'test: fix 6 smoke cases')] } };
+  const result = await detectFences(smoke, sources(history), { repo: 'o/r' });
+  assert.deepEqual([result.trails?.[0].outcome, result.trails?.[0].pr?.number, result.cards.length], ['not-fix', 9, 0]);
+  // The same title over a product change is a fix.
+  const product: CommitInfo = { ...toolingOnly, files: [...toolingOnly.files, { path: 'src/session.ts', status: 'modified', patch: '@@ -1,0 +1,1 @@\n+y' }] };
+  const fixed = await detectFences(smoke, sources({ ...history, commits: { [a]: product } }), { repo: 'o/r' });
+  assert.equal(fixed.cards.length, 1);
+  // Past the caps, product source is read and chosen first.
+  const s = sources({ guards: () => [guard()] });
+  const capped = await detectFences({ ...request(), files: [{ path: 'tools/gen.ts', status: 'modified', patch: '@@ -1,3 +1,0 @@\n-a\n-b\n-c' }, { path: 'src/app.ts', status: 'modified', patch: '@@ -1,1 +1,0 @@\n-a' }] }, s, { repo: 'o/r', caps: { files: 1 } });
+  assert.deepEqual([s.calls.find((call) => call.startsWith('read')), capped.capped], ['read src/app.ts', true]);
+  assert.deepEqual(chooseCandidates([{ file: { path: 'scripts/a.ts' }, guard: { start: 1, end: 9 } }, { file: { path: 'src/b.ts' }, guard: { start: 1, end: 1 } }], 1).map((c) => c.file.path), ['src/b.ts']);
 });
 
 void test('code under test-like folders is test material: no candidates there', () => {
