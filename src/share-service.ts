@@ -59,6 +59,45 @@ export interface StoredShareLink {
   repos: string[];
   createdAt: number;
   expiresAt: number | null;
+  /** The gnosis.to account (GitHub user id) that made it: its list tells whether the link still exists. */
+  owner?: number;
+  /** The PR comment that posted this link, if one did: Delete offers to delete it too. */
+  comment?: ShareLinkComment;
+}
+
+/** A PR comment that holds a link: its PR (`owner/name` and number) and GitHub's comment id. */
+export interface ShareLinkComment {
+  repo: string;
+  pr: number;
+  id: number;
+}
+
+/** One row of Settings › Shared links. No key: Copy link asks for the URL on its own. */
+export interface SharedLinkRow {
+  id: string;
+  title: string;
+  repos: string[];
+  createdAt: number | null;
+  expiresAt: number | null;
+  expired: boolean;
+  /** The owner-only view count, when gnosis.to gave the list. */
+  views: number | null;
+  /** Whether this device has the link's key, so its full URL can be rebuilt. */
+  hasKey: boolean;
+  /** Whether a PR comment posted this link (Delete can delete it too). */
+  hasComment: boolean;
+  /** This account's link that gnosis.to's list doesn't have: kept, with its key, until a delete says it's gone. */
+  notFound?: boolean;
+}
+
+export interface SharedLinksList {
+  signedIn: boolean;
+  login: string | null;
+  rows: SharedLinkRow[];
+  /** Why this device's list of links can't be read (the keychain refused it); the rows are then gnosis.to's only. */
+  localError?: string;
+  /** Why gnosis.to's list could not be read; the rows are then this device's only. */
+  error?: string;
 }
 
 export interface ShareLinkResult {
@@ -71,6 +110,8 @@ export interface ShareLinkResult {
 
 const PREVIEW_TITLE_MAX = 200;
 const PREVIEW_SUMMARY_MAX = 300;
+/** A link this young may not be in gnosis.to's list yet, so a missing one isn't flagged. */
+const NOT_LISTED_GRACE_MS = 10 * 60 * 1000;
 /** The longest wait between sign-in polls while gnosis.to can't be reached. */
 const MAX_POLL_BACKOFF_MS = 60_000;
 /** An access token this close to expiry is refreshed before use. */
@@ -125,6 +166,10 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
+  /** Copies text to the system clipboard (main process), so no IPC answer carries a link's key. */
+  copyText?: (text: string) => void;
+  /** Deletes a PR comment through the app's GitHub client. */
+  deleteComment?: (comment: ShareLinkComment) => Promise<void>;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
@@ -345,6 +390,7 @@ export function createShareService(deps: {
         notice = 'The keys of links made before couldn’t be read on this computer, so they were set aside. New links work as usual.';
       }
       const created = await authed((token) => deps.client.createLink(token, { envelope, expiresInDays: options.expiresInDays, preview: options.preview }));
+      const owner = (await stored().catch(() => null))?.account.id;
       const record: StoredShareLink = {
         id: created.id,
         key: keyText,
@@ -353,6 +399,7 @@ export function createShareService(deps: {
         repos: [...new Set(repos.filter((repo) => typeof repo === 'string'))].slice(0, 50),
         createdAt: now(),
         expiresAt: created.expiresAt,
+        ...(owner === undefined ? {} : { owner }),
       };
       try {
         await links.update((current) => [...current.filter((link) => link.id !== record.id), record]);
@@ -364,8 +411,139 @@ export function createShareService(deps: {
       return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt, ...(notice ? { notice } : {}) };
     },
 
-    /** The links this device made, with their keys. Main process only (the Settings list, later). */
+    /** The links this device made, with their keys. Main process only. */
     storedLinks: () => links.load(),
+
+    /**
+     * Settings › Shared links: the account's links from gnosis.to when signed in, with titles and keys from this
+     * device, and the links this device made that gnosis.to did not list (signed out, or made with another account).
+     */
+    async listLinks(): Promise<SharedLinksList> {
+      // A list the keychain can't open: gnosis.to's links still show, and can still be deleted.
+      let local: StoredShareLink[] = [];
+      let localError: string | undefined;
+      try {
+        local = await links.load();
+      } catch (e) {
+        if (!(e instanceof SecureStoreLockedError)) throw e;
+        localError = e.message;
+      }
+      const current: ShareSession | null = await stored().catch(() => null);
+      let remote: Awaited<ReturnType<ShareClient['listLinks']>> | undefined;
+      let error: string | undefined;
+      if (current) {
+        try {
+          remote = await authed((token) => deps.client.listLinks(token));
+        } catch (e) {
+          error = e instanceof Error ? e.message : String(e);
+        }
+      }
+      const byId = new Map(local.map((link) => [link.id, link]));
+      const rows: SharedLinkRow[] = (remote ?? []).map((link) => {
+        const mine = byId.get(link.id);
+        byId.delete(link.id);
+        return {
+          id: link.id,
+          title: mine?.title ?? link.previewTitle ?? 'Untitled link',
+          repos: mine?.repos ?? [],
+          createdAt: link.createdAt ?? mine?.createdAt ?? null,
+          expiresAt: link.expiresAt,
+          expired: link.expired,
+          views: link.views,
+          hasKey: !!mine,
+          hasComment: !!mine?.comment,
+        };
+      });
+      // gnosis.to listed this account's links. One of them it doesn't list is marked, never forgotten: only a delete's
+      // own "gone" forgets a link. A link made in the last 10 minutes may not be listed yet.
+      const account = current?.account.id;
+      const notListed = new Set<string>();
+      if (remote && account !== undefined) {
+        for (const link of byId.values()) if (link.owner === account && now() - link.createdAt > NOT_LISTED_GRACE_MS) notListed.add(link.id);
+        // Links listed for this account that this device kept without an owner (made before it was recorded).
+        const listed = new Set(remote.map((link) => link.id));
+        const unowned = local.filter((link) => link.owner === undefined && listed.has(link.id)).map((link) => link.id);
+        if (unowned.length) await links.update((list) => list.map((link) => (unowned.includes(link.id) ? { ...link, owner: account } : link))).catch(() => {});
+      }
+      for (const link of byId.values())
+        rows.push({
+          id: link.id,
+          title: link.title,
+          repos: link.repos,
+          createdAt: link.createdAt,
+          expiresAt: link.expiresAt,
+          expired: link.expiresAt !== null && link.expiresAt <= now(),
+          views: null,
+          hasKey: true,
+          hasComment: !!link.comment,
+          ...(notListed.has(link.id) ? { notFound: true } : {}),
+        });
+      rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      // A refused refresh signed the user out while listing.
+      const after: ShareSession | null = current ? await stored().catch(() => null) : null;
+      return { signedIn: !!after, login: after?.account.login ?? null, rows, ...(localError ? { localError } : {}), ...(error ? { error } : {}) };
+    },
+
+    /**
+     * Copies a link's full URL to the clipboard, here in the main process: no IPC answer carries the key. It is on the
+     * system clipboard afterwards, as any copied link is.
+     */
+    async copyLink(id: string): Promise<void> {
+      if (!deps.copyText) throw new Error('The clipboard is not available.');
+      deps.copyText(await this.linkUrl(id));
+    },
+
+    /** A link's full URL, rebuilt from the key this device kept. */
+    async linkUrl(id: string): Promise<string> {
+      const link = (await links.load()).find((item) => item.id === id);
+      if (!link) throw new Error('The link key is not on this device.');
+      return shareLinkUrl(deps.linkOrigin, link.id, link.key);
+    },
+
+    /**
+     * Deletes a link and every version of it on gnosis.to, then forgets it here: with the session when signed in,
+     * else (or for a link of another account) with the delete token this device kept. A link gnosis.to no longer has
+     * is forgotten too. With `deleteComment`, the PR comment that posted it goes too, after the link; if only that
+     * fails, the link stays deleted and the answer says so.
+     */
+    async deleteLink(id: string, options: { deleteComment?: boolean } = {}): Promise<{ commentError?: string }> {
+      // A list the keychain can't open: the link is deleted with the session, and nothing local is changed.
+      const local: StoredShareLink[] | null = await links.load().catch((e: unknown) => {
+        if (e instanceof SecureStoreLockedError) return null;
+        throw e;
+      });
+      const mine = local?.find((item) => item.id === id);
+      const current: ShareSession | null = await stored().catch(() => null);
+      const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
+      // With the delete token this device kept: it works signed out, for another account's link, and when the
+      // session has lapsed. Only its "gone" lets a link be forgotten here.
+      const withToken = async (token: string) => {
+        try {
+          await deps.client.deleteLink(id, { deleteToken: token });
+        } catch (error) {
+          if (!gone(error)) throw error;
+        }
+      };
+      if (current) {
+        try {
+          await authed((token) => deps.client.deleteLink(id, { accessToken: token }));
+        } catch (error) {
+          const fallback = error instanceof ShareApiError && ['forbidden', 'not_found', 'unauthorized'].includes(error.code);
+          if (mine && fallback) await withToken(mine.deleteToken);
+          else if (!gone(error)) throw error;
+        }
+      } else if (mine) await withToken(mine.deleteToken);
+      else throw new ShareApiError('unauthorized', 'Sign in to gnosis.to to delete this link.');
+      if (mine) await links.update((list) => list.filter((item) => item.id !== id));
+      if (!options.deleteComment || !mine?.comment) return {};
+      try {
+        if (!deps.deleteComment) throw new Error('GitHub is not available.');
+        await deps.deleteComment(mine.comment);
+        return {};
+      } catch (error) {
+        return { commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
+      }
+    },
   };
 }
 
@@ -379,6 +557,11 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));
   ipcMain.handle('share-sign-out', () => service().signOut());
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
+  ipcMain.handle('share-links-list', () => service().listLinks());
+  ipcMain.handle('share-link-copy', (_event, id: unknown) => service().copyLink(String(id)));
+  ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
+    service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
+  );
   ipcMain.handle('share-create-link', (_event, snapshot: unknown, options: unknown, repos: unknown) =>
     service().createLink(snapshot, options, Array.isArray(repos) ? repos.filter((repo): repo is string => typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)) : [])
   );

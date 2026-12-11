@@ -147,6 +147,7 @@ void test('each follow-up condition matches the change it waits for', () => {
   assert.equal(seen('thread-reply', { metadata: metadata({ reviewCommentCount: 3 }) }), true);
   assert.equal(seen('comment-delete', { metadata: metadata({ reviewCommentCount: 1 }) }), true);
   assert.equal(seen('feedback-reply', { metadata: metadata({ commentCount: 2 }) }), true);
+  assert.equal(seen('pr-comment-delete', { metadata: metadata({ commentCount: 0 }) }), true);
   assert.equal(seen('request-review', { metadata: metadata() }, { reviewer: 'Ana' }), false);
   assert.equal(seen('request-review', { metadata: metadata({ requestedReviewers: ['ana'] }) }, { reviewer: 'Ana' }), true);
   assert.equal(seen('rerun-checks', { signals: signals() }), false);
@@ -301,6 +302,8 @@ void test('every GitHub write in the app is in the inventory', () => {
     'src/pr-metadata-write-service.ts: .pulls.removeRequestedReviewers(',
     'src/pr-metadata-write-service.ts: .pulls.requestReviewers(',
     'src/review-thread-service.ts: .issues.createComment(',
+    // Settings › Shared links: Delete can delete the PR comment that posted a link, through gitHubWrite.
+    'src/review-thread-service.ts: .issues.deleteComment(',
     'src/review-thread-service.ts: .pulls.requestReviewers(',
     'src/review-thread-service.ts: mutation',
     'src/review-write-service.ts: .pulls.createReview(',

@@ -6278,6 +6278,18 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .share-link-result { display:flex;align-items:center;gap:8px; }
 .share-link-url { flex:1;min-width:0;padding:6px 10px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--background);color:var(--foreground);font-family:var(--font-mono);font-size:var(--type-control); }
 .share-link-url:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+/* Settings › Shared links (components/SharedLinksSettings.tsx): one row per link, its text beside its actions. */
+.shared-links { display:flex;flex-direction:column;gap:14px;min-width:0; }
+.shared-links-account { margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:var(--type-control);color:var(--muted-foreground); }
+.shared-links-account strong { color:var(--foreground);font-weight:600; }
+.shared-links-list { display:flex;flex-direction:column;margin:0;padding:0;list-style:none;border-top:1px solid var(--border); }
+.shared-links-row { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:10px 0;border-bottom:1px solid var(--border); }
+.shared-links-text { display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 16rem; }
+.shared-links-title { font-size:var(--type-control);font-weight:600;color:var(--foreground);overflow-wrap:anywhere; }
+.shared-links-details { font-size:var(--type-caption);color:var(--muted-foreground); }
+.shared-links-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.shared-links-also { display:inline-flex;align-items:center;gap:6px;cursor:pointer; }
+.shared-links-also input { accent-color:var(--primary); }
 
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }

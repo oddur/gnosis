@@ -361,6 +361,17 @@ export function createReviewThreadService(now = Date.now) {
       cacheFor(client).delete(prUrl);
       githubCacheFor(client)?.delete(`review-threads:${prUrl}`);
     },
+    /** Deletes a top-level PR comment by id (Share link's comment, from Settings › Shared links). Gone is done. */
+    async deleteIssueComment(client: Octokit, prUrl: string, commentId: number): Promise<void> {
+      const { owner, repo } = parseUrl(prUrl);
+      if (!Number.isSafeInteger(commentId) || commentId <= 0) throw new Error('This is not a GitHub comment.');
+      try {
+        await client.issues.deleteComment({ owner, repo, comment_id: commentId });
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) throw commentError(error);
+      }
+      service.markStale(client, prUrl);
+    },
     async comment(client: Octokit, req: ReviewCommentAction): Promise<GitHubReviewThread> {
       parseUrl(req.prUrl);
       if (!['edit', 'delete'].includes(req.action)) throw new Error('Unknown comment action.');

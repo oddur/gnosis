@@ -30,6 +30,7 @@ export type GitHubWriteAction =
   | 'comment-delete'
   | 'feedback-reply'
   | 'pr-comment'
+  | 'pr-comment-delete'
   | 'request-review'
   | 'edit-reviewers'
   | 'edit-assignees'
@@ -131,6 +132,7 @@ export const COUNTED_WRITES: ReadonlySet<GitHubWriteAction> = new Set<GitHubWrit
   'comment-delete',
   'feedback-reply',
   'pr-comment',
+  'pr-comment-delete',
 ]);
 
 /**
@@ -281,6 +283,17 @@ export const GITHUB_WRITE_EFFECTS: Record<GitHubWriteAction, WriteEffect> = {
     kinds: ['metadata', 'signals', 'discussion'],
     probes: ['metadata'],
     seen: commentsAdded('commentCount'),
+  },
+  // A top-level PR comment deleted (Settings › Shared links deletes the comment that posted a link): one comment fewer.
+  'pr-comment-delete': {
+    kinds: ['metadata', 'signals', 'discussion'],
+    probes: ['metadata'],
+    seen: ({ metadata }, details) => {
+      if (!metadata) return false;
+      if (!before(details)) return true;
+      const baseline = countBaseline(metadata, details);
+      return !!baseline && count(metadata.commentCount) < count(baseline.commentCount);
+    },
   },
   'request-review': {
     kinds: ['metadata', 'signals', 'discussion'],

@@ -20,8 +20,9 @@ import { checkSharedReader } from './share-reader-check';
  * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
  * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
  * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Share link's
- * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out. Last,
- * the same snapshot as a shared link, in the share Worker's pages (tests/share-reader-check.ts).
+ * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out;
+ * Settings › Shared links lists links with Copy link and Delete. Last, the same snapshot as a shared link, in the share
+ * Worker's pages (tests/share-reader-check.ts).
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -211,6 +212,30 @@ void app.whenReady().then(async () => {
     await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
     await dj("document.querySelector('[data-share-sign-out]').click()");
     await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&window.__share.signOuts===1", 'Sign out signs out');
+
+    // Settings › Shared links (components/SharedLinksSettings.tsx): each link with its title and views, Copy link for a
+    // link whose key is here, "Link key not on this device" for one whose key isn't, and Delete after a confirmation.
+    await loadWorkbenchPage(fixture, `${shareUrl.replace('&share', '')}&shared-links`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await dj(stubClipboard);
+    await shareWait("document.querySelector('[data-testid=shared-links]')?.dataset.state==='ready'&&document.querySelectorAll('[data-shared-link]').length===2", 'the shared links list');
+    const row = (id: string) => `document.querySelector('[data-shared-link=${id}]')`;
+    assert.equal(await dj(`${row('L000000000000000000001')}.textContent.includes('12 views')`), true, 'the view count');
+    assert.equal(await dj(`!!${row('L000000000000000000002')}.querySelector('[data-shared-link-no-key]')&&${row('L000000000000000000002')}.querySelector('[data-shared-link-copy]').disabled`), true, 'no key, no Copy link');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-copy]').click()`);
+    await shareWait("window.__copied.at(-1)?.startsWith('https://gnosis.to/e/L000000000000000000001#key=')", 'Copy link copies the full link');
+    await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-delete]').click()`);
+    await shareWait(`!!${row('L000000000000000000002')}?.querySelector('[data-shared-link-confirm-delete]')`, 'Delete asks first');
+    assert.equal(await dj(`!!${row('L000000000000000000002')}.querySelector('[data-shared-link-delete-comment]')`), false, 'no comment, no offer');
+    assert.deepEqual(await dj('window.__shareDeleted'), [], 'nothing deleted before the confirmation');
+    await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-confirm-delete]').click()`);
+    await shareWait("document.querySelectorAll('[data-shared-link]').length===1&&window.__shareDeleted.length===1", 'Delete removes the link');
+    assert.deepEqual(await dj('window.__shareDeleted'), ['L000000000000000000002']);
+    // A link posted in a PR comment: Delete offers to delete the comment too, on by default.
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete]').click()`);
+    await shareWait(`${row('L000000000000000000001')}?.querySelector('[data-shared-link-delete-comment]')?.checked===true`, 'the comment offer, on');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-confirm-delete]').click()`);
+    await shareWait('window.__shareDeleted.length===2', 'the commented link is deleted');
+    assert.deepEqual(await dj('window.__shareDeleteOptions'), [null, { deleteComment: true }], 'the comment goes too');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
