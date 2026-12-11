@@ -9,7 +9,7 @@ import { ReviewPage, type ChangesFileTarget } from '../src/pages/ReviewPage';
 import { ReviewDraftBoundary, useSessionDraft } from '../lib/session-drafts';
 import { loadExplanation, peekExplanation, reloadExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { fingerprint, subjectForReview, type QueueItem } from '../lib/workbench';
-import { PROVIDERS } from '../lib/models';
+import { modelLabel, PROVIDERS } from '../lib/models';
 import type { GenerateReviewRequest, Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { ExplanationSetupForm } from './ExplanationSetupDialog';
 import { Button } from './ui/button';
@@ -454,7 +454,7 @@ export function PrExplanation({
   const setupKey = setupRequest ? JSON.stringify(setupRequest) : '';
   const setupRequests = useMemo(() => (setupRequest ? [setupRequest] : undefined), [setupKey]);
   const provider = preferences && PROVIDERS[preferences.provider];
-  const model = provider?.models.find((m) => m.id === preferences?.model)?.label ?? preferences?.model;
+  const model = preferences && modelLabel(preferences.provider, preferences.model);
   const unavailableNotice = progressUnavailable && (
     <p className="explanation-build-notice" role="status">
       Progress unavailable. Generation may still be running; retry to check its progress.

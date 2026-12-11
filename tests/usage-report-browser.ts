@@ -51,7 +51,7 @@ function seedRows(now: number, review: { id: string; prUrl: string }): { rows: M
     rows.push({
       at,
       provider: claude ? 'claude' : 'codex',
-      model: claude ? (i % 5 === 1 ? 'claude-sonnet-5' : 'claude-opus-5-5') : 'gpt-6.3-astra',
+      model: claude ? (i % 5 === 1 ? 'claude-sonnet-5' : 'claude-opus-5-5') : 'gpt-6.2-astra',
       feature,
       kind,
       ...(i % 13 === 0 ? { worktree: '/Users/maya/src/engine.worktrees/fix-reconnect' } : { repo: repos[group % repos.length], prNumber: 100 + (group % 400) }),

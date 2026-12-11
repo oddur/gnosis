@@ -4,7 +4,8 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { codexProvider, createCodexEventHandler } from '../lib/providers/codex';
 import { setBinaryOverride } from '../lib/providers/shared';
-import { normalizeModelSelection } from '../lib/models';
+import { effortLevels } from '../lib/effort';
+import { modelLabel, normalizeModelSelection, RETIRED_CLAUDE_MODELS, RETIRED_CODEX_MODELS } from '../lib/models';
 
 setBinaryOverride('codex', path.resolve('tests/fixtures/codex.mjs'));
 after(() => setBinaryOverride('codex', ''));
@@ -161,7 +162,7 @@ void test('saved model selections keep current models and move retired or mismat
     ['codex', 'gpt-6.1-terra', codex('gpt-6.1-terra')],
     // A model of the other provider falls back to the provider's default.
     ['codex', 'claude-opus-5-5', codex('gpt-6.2-sol')],
-    ['claude', 'gpt-6.3-astra', claude('claude-opus-5-5')],
+    ['claude', 'gpt-6.2-astra', claude('claude-opus-5-5')],
     // Unknown or missing selections get a default.
     ['gemini', 'removed', claude('claude-opus-5-5')],
     [undefined, undefined, claude('claude-opus-5-5')],
@@ -175,8 +176,7 @@ void test('saved model selections keep current models and move retired or mismat
     ['claude', 'claude-opus-4-7', claude('claude-opus-5-5')],
     ['claude', 'claude-sonnet-4-6', claude('claude-sonnet-5-5')],
     ['codex', 'gpt-6.1-sol', codex('gpt-6.2-sol')],
-    ['codex', 'gpt-6-astra', codex('gpt-6.3-astra')],
-    ['codex', 'gpt-6.2-astra', codex('gpt-6.3-astra')],
+    ['codex', 'gpt-6-astra', codex('gpt-6.2-astra')],
   ] as const) {
     assert.deepEqual(normalizeModelSelection(provider, saved), expected, `${provider} ${saved}`);
     // The successor itself is stable.
@@ -186,4 +186,21 @@ void test('saved model selections keep current models and move retired or mismat
   assert.deepEqual(normalizeModelSelection('gemini', 'removed', true), claude('claude-sonnet-5-5'));
   // A proactive request still upgrades a retired Claude model within its family.
   assert.deepEqual(normalizeModelSelection('claude', 'claude-opus-4-6', true), claude('claude-opus-5-5'));
+});
+
+void test('GPT-6.3 Astra is offered next to GPT-6.2 Astra and a saved choice of either is kept', () => {
+  const ids = codexProvider.models.map((m) => m.id);
+  assert.ok(ids.includes('gpt-6.3-astra'));
+  assert.ok(ids.includes('gpt-6.2-astra'));
+  assert.deepEqual(normalizeModelSelection('codex', 'gpt-6.3-astra'), { provider: 'codex', model: 'gpt-6.3-astra' });
+  assert.deepEqual(normalizeModelSelection('codex', 'gpt-6.2-astra'), { provider: 'codex', model: 'gpt-6.2-astra' });
+  assert.ok(!Object.hasOwn(RETIRED_CODEX_MODELS, 'gpt-6.2-astra'));
+  assert.equal(effortLevels('codex', 'gpt-6.3-astra').at(-1), 'ultra');
+});
+
+void test('model labels cover current, retired and unknown ids', () => {
+  assert.equal(modelLabel('codex', 'gpt-6.3-astra'), 'GPT-6.3 Astra');
+  assert.equal(modelLabel('codex', 'gpt-6-astra'), RETIRED_CODEX_MODELS['gpt-6-astra'].label);
+  assert.equal(modelLabel('claude', 'claude-opus-4-7'), RETIRED_CLAUDE_MODELS['claude-opus-4-7'].label);
+  assert.equal(modelLabel('codex', 'no-such-model'), 'no-such-model');
 });

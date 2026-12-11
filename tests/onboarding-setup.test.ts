@@ -72,13 +72,13 @@ void test('replaying and resuming setup preserve independent model choices', () 
     ...prefs,
     firstRunSeen: true,
     provider: 'codex' as const,
-    model: 'gpt-6.3-astra' as const,
+    model: 'gpt-6.2-astra' as const,
     proactiveReviewOverrides: true,
     proactiveProvider: 'claude' as const,
     proactiveModel: 'claude-haiku-5-5' as const,
   };
   const draft = setupForInstalledProviders(initialSetup(saved), ['claude', 'codex']);
-  assert.equal(draft.model, 'gpt-6.3-astra');
+  assert.equal(draft.model, 'gpt-6.2-astra');
   assert.equal(draft.briefingProvider, 'claude');
   assert.equal(draft.briefingModel, 'claude-haiku-5-5');
   assert.deepEqual(normalizeSetup(normalizeSetup(draft)), normalizeSetup(draft));
@@ -86,7 +86,7 @@ void test('replaying and resuming setup preserve independent model choices', () 
   assert.equal(next.model, saved.model);
   assert.equal(next.proactiveModel, saved.proactiveModel);
   const codexOnly = setupForInstalledProviders(draft, ['codex']);
-  assert.equal(codexOnly.model, 'gpt-6.3-astra');
+  assert.equal(codexOnly.model, 'gpt-6.2-astra');
   assert.equal(codexOnly.briefingModel, 'gpt-6.1-terra');
   assert.equal(codexOnly.briefingProvider, 'codex');
   const skipped = setupPreferences(saved, { ...codexOnly, configureAI: false });
@@ -100,9 +100,9 @@ void test('missing tools leave AI unconfigured and old setup drafts migrate safe
   delete legacy.briefingProvider;
   delete legacy.briefingModel;
   assert.equal(normalizeSetup(legacy).briefingModel, 'claude-sonnet-5-5');
-  const chosen = normalizeSetup({ ...legacy, configureAI: true, provider: 'codex', model: 'gpt-6.3-astra' });
+  const chosen = normalizeSetup({ ...legacy, configureAI: true, provider: 'codex', model: 'gpt-6.2-astra' });
   assert.equal(chosen.briefingProvider, 'codex');
-  assert.equal(chosen.briefingModel, 'gpt-6.3-astra', 'keep an explicitly chosen model in older drafts');
+  assert.equal(chosen.briefingModel, 'gpt-6.2-astra', 'keep an explicitly chosen model in older drafts');
 });
 void test('personal review presets are distinct and do not depend on AI attention status', () => {
   const setup = initialSetup(prefs);

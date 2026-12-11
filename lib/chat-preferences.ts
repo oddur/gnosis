@@ -13,6 +13,7 @@ import {
   RETIRED_CODEX_MODELS,
   type ModelId,
   type Provider,
+  modelLabel,
 } from './models';
 import type { Preferences } from './types';
 import { normalizeChatContextBudget } from './chat-pr-context';
@@ -89,7 +90,7 @@ export function chatModelChoice(
 }
 
 export function chatModelLabel(choice: ChatModelChoice): string {
-  return PROVIDERS[choice.provider].models.find((m) => m.id === choice.model)?.label ?? choice.model;
+  return modelLabel(choice.provider, choice.model);
 }
 
 /** Every model the providers offer, grouped by provider, in the order the model settings list them. */

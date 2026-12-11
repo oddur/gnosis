@@ -18,7 +18,7 @@ import {
   type ExplanationSetupUpdate,
 } from '../lib/explanation-options';
 import { fileExtension } from '../lib/file-kinds';
-import { PROVIDERS } from '../lib/models';
+import { modelLabel, PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
 import { shapeChoiceChanges } from '../lib/explanation-shape';
@@ -518,7 +518,7 @@ export function ExplanationSetupForm({
   const plan = (() => {
     if (!setup || !options) return '';
     const { provider, model, effort } = explanationModel(options, requests[selected] ?? requests[0]);
-    const name = (PROVIDERS[provider].models as readonly { id: string; label: string }[]).find((m) => m.id === model)?.label ?? model;
+    const name = modelLabel(provider, model);
     const style = EXPLANATION_STYLES.find((value) => value.value === options.style)?.label ?? options.style;
     const included = setup.files.filter((file) => !explanationExclusion(file, options)).length;
     return `${style} · ${PROVIDERS[provider].label} · ${name}, ${effortLabels[effort].toLowerCase()} effort · ${included.toLocaleString()} of ${setup.files.length.toLocaleString()} files. Runs on your AI tool and shows in Activity; it does not use the daily briefing limit.`;

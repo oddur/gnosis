@@ -54,8 +54,8 @@ void test('each surface keeps its own width, written into the latest saved prefe
 });
 
 void test('a surface defaults to the chat model preference until it has its own choice', () => {
-  const preferences = { provider: 'codex', model: 'gpt-6.3-astra' } as const;
-  assert.deepEqual(chatModelChoice(preferences, 'topic'), { provider: 'codex', model: 'gpt-6.3-astra' });
+  const preferences = { provider: 'codex', model: 'gpt-6.2-astra' } as const;
+  assert.deepEqual(chatModelChoice(preferences, 'topic'), { provider: 'codex', model: 'gpt-6.2-astra' });
   assert.deepEqual(
     chatModelChoice(
       { ...preferences, chatModels: { file: { provider: 'claude', model: 'claude-haiku-5-5' } } },
