@@ -10,6 +10,12 @@ import { resolveBinaryPath, spawnCliStreaming, spawnCliQuick } from './shared';
 
 const INSTALL_HINT = 'Install it from claude.ai/code and authenticate with `claude auth`.';
 
+/**
+ * No tools and no MCP servers. `--tools ''` alone still loads every MCP server from the user's
+ * Claude Code settings and plugins and sends their tool schemas with each call (~144k input tokens).
+ */
+const NO_TOOLS_ARGS = ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
+
 function resolveClaudePath(): string {
   return resolveBinaryPath('claude', [`${os.homedir()}/.volta/bin/claude`]);
 }
@@ -48,7 +54,7 @@ export const claudeProvider: LLMProvider = {
       toolArgs.push(...researchTools.args);
       if (isolated) toolArgs.push('--setting-sources', '');
     } else if (isolated) {
-      toolArgs.push('--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '');
+      toolArgs.push(...NO_TOOLS_ARGS, '--setting-sources', '');
     } else if (mcpConfigPath) {
       toolArgs.push('--mcp-config', mcpConfigPath);
       if (!nonStrictMcp) toolArgs.push('--strict-mcp-config');
@@ -58,8 +64,8 @@ export const claudeProvider: LLMProvider = {
     } else if (!isolated && allowedTools && allowedTools.length > 0) {
       toolArgs.push('--allowedTools', allowedTools.join(','));
     } else if (!isolated && !mcpConfigPath && !nonStrictMcp) {
-      // No explicit tool set AND no project-local MCP discovery → lock tools off.
-      toolArgs.push('--tools', '');
+      // No explicit tool set AND no project-local MCP discovery → lock tools and user MCP servers off.
+      toolArgs.push(...NO_TOOLS_ARGS);
     }
 
     await spawnCliStreaming({
@@ -135,8 +141,7 @@ export const claudeProvider: LLMProvider = {
         model,
         '--system-prompt',
         systemPrompt,
-        '--tools',
-        '',
+        ...NO_TOOLS_ARGS,
         '--output-format',
         'text',
         '--no-session-persistence',
