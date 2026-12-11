@@ -9,6 +9,7 @@ import { assertDiffHues, diffHues } from './dependency-graph-hues';
 import { explanationExportHtml, SNAPSHOT_SLOT } from '../lib/explanation-export-html';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
 import { encryptWithPassphrase, takePassFragment } from '../lib/passphrase-crypto';
+import { checkSharedReader } from './share-reader-check';
 
 /**
  * Export as HTML (docs: Exporting an explanation): the fixture page builds a snapshot of a synthetic explanation with the
@@ -19,8 +20,9 @@ import { encryptWithPassphrase, takePassFragment } from '../lib/passphrase-crypt
  * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
  * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
  * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Share link's
- * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out; and
- * Settings › Shared links lists links with Copy link and Delete.
+ * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out;
+ * Settings › Shared links lists links with Copy link and Delete. Last, the same snapshot as a shared link, in the share
+ * Worker's pages (tests/share-reader-check.ts).
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -42,6 +44,7 @@ void app.whenReady().then(async () => {
       return pathToFileURL(file).href;
     };
     const fileUrl = await build('diffs');
+    const diffsSnapshot = lastBuilt;
     // The same snapshot encrypted, as the main process writes it, at a low work factor (the app's is 600k).
     const PASSPHRASE = 'orbit maple sincere unwind gravy tadpole';
     const encrypted = await encryptWithPassphrase(lastBuilt, PASSPHRASE, { iterations: 2000 });
@@ -836,6 +839,11 @@ void app.whenReady().then(async () => {
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
     assert.deepEqual(remote, [], 'no network requests');
     assert.deepEqual(policy, [], 'no policy violations');
+    win.destroy();
+
+    // The same snapshot as a shared link (gnosis.to/e/<id>#key=…), in the Worker's pages (tests/share-reader-check.ts).
+    if (!diffsSnapshot) throw new Error('The diffs snapshot was not built.');
+    await checkSharedReader(diffsSnapshot, template, process.env.GNOSIS_SHARE_CLIENT ?? '');
     console.log('explanation-export: all checks passed');
     app.exit(0);
   } catch (error) {
