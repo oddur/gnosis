@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { CLAUDE_MODELS } from '../lib/models';
+import type { GenerateOptions } from '../lib/provider';
 import { claudeProvider } from '../lib/providers/claude';
 import { setBinaryOverride } from '../lib/providers/shared';
 
@@ -46,6 +47,52 @@ void test('a research run gives Claude only the research server’s tools', asyn
   assert.equal(result.args.filter((arg) => arg === '--tools').length, 1);
   assert.equal(result.args.filter((arg) => arg === '--allowedTools').length, 1);
   assert.ok(!result.args.includes('must-not-load.json') && !result.args.includes('Bash'));
+});
+
+const generateArgs = async (options: Partial<GenerateOptions>) =>
+  (
+    JSON.parse(
+      await claudeProvider.generate({ model: 'claude-opus-5-5', thinking: false, content: 'Explain.', systemPrompt: 'Return JSON.', ...options })
+    ) as Invocation
+  ).args;
+const NO_USER_MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
+const hasNoUserMcp = (args: string[]) => {
+  const at = args.indexOf('--strict-mcp-config');
+  return at >= 0 && NO_USER_MCP.every((arg, i) => args[at + i] === arg);
+};
+
+void test('Claude requests without tools load no MCP servers from the user’s settings', async () => {
+  const args = await generateArgs({});
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.ok(hasNoUserMcp(args));
+  assert.ok(!args.includes('--setting-sources'));
+});
+
+void test('Claude smart imports load no tools and no MCP servers from the user’s settings', async () => {
+  const quickModel = CLAUDE_MODELS.find((m) => m.quick);
+  assert.ok(quickModel);
+  const output = await claudeProvider.quick({ model: quickModel.id, systemPrompt: 'Find imports.', content: '+hello' });
+  const { args } = JSON.parse(output) as Invocation;
+  assert.equal(args[args.indexOf('--tools') + 1], '');
+  assert.ok(hasNoUserMcp(args));
+});
+
+void test('Claude requests with tools keep their own MCP setup', async () => {
+  const local = await generateArgs({ nonStrictMcp: true, allowedTools: ['Read'] });
+  assert.ok(!local.includes('--strict-mcp-config') && !local.includes('--mcp-config') && !local.includes('--tools'));
+  assert.equal(local[local.indexOf('--allowedTools') + 1], 'Read');
+
+  const explicit = await generateArgs({ mcpConfigPath: '/tmp/gnosis-mcp.json' });
+  assert.equal(explicit[explicit.indexOf('--mcp-config') + 1], '/tmp/gnosis-mcp.json');
+  assert.ok(explicit.includes('--strict-mcp-config') && !explicit.includes('{"mcpServers":{}}') && !explicit.includes('--tools'));
+
+  const explicitLocal = await generateArgs({ mcpConfigPath: '/tmp/gnosis-mcp.json', nonStrictMcp: true });
+  assert.equal(explicitLocal[explicitLocal.indexOf('--mcp-config') + 1], '/tmp/gnosis-mcp.json');
+  assert.ok(!explicitLocal.includes('--strict-mcp-config'));
+
+  const allowed = await generateArgs({ allowedTools: ['Read', 'Grep'] });
+  assert.equal(allowed[allowed.indexOf('--allowedTools') + 1], 'Read,Grep');
+  assert.ok(!allowed.includes('--strict-mcp-config') && !allowed.includes('--tools'));
 });
 
 interface Invocation {
