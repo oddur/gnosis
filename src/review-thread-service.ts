@@ -574,7 +574,9 @@ export function createReviewThreadService(now = Date.now) {
       }
       return { saved, incomplete };
     },
-    async feedbackAction(client: Octokit, req: FeedbackAction): Promise<void> {
+    /** A top-level comment answers with GitHub's id for it (Share link keeps it, so Delete can delete the comment). */
+    async feedbackAction(client: Octokit, req: FeedbackAction): Promise<{ commentId?: number }> {
+      let commentId: number | undefined;
       const { owner, repo, number: pull_number } = parseUrl(req.prUrl);
       // IPC payloads are runtime inputs even when the preload types are narrow.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
@@ -611,7 +613,7 @@ export function createReviewThreadService(now = Date.now) {
         if (!body || body.length > 65000) throw commentFailure('comment-length', 'Enter a comment of at most 65,000 characters.');
         if (commentLocked(feedback)) throw commentFailure('conversation-locked', LOCKED_CONVERSATION);
         try {
-          await client.issues.createComment({ owner, repo, issue_number: pull_number, body });
+          commentId = (await client.issues.createComment({ owner, repo, issue_number: pull_number, body })).data.id;
         } catch (error) {
           throw commentError(error);
         }
@@ -634,10 +636,11 @@ export function createReviewThreadService(now = Date.now) {
           .at(0);
         if (latest?.state !== 'CHANGES_REQUESTED')
           throw new Error('This reviewer no longer has a changes-requested review. Refresh feedback.');
-        if (feedback.requestedReviewers.some((login) => login.toLowerCase() === req.reviewer.toLowerCase())) return;
+        if (feedback.requestedReviewers.some((login) => login.toLowerCase() === req.reviewer.toLowerCase())) return {};
         await client.pulls.requestReviewers({ owner, repo, pull_number, reviewers: [req.reviewer] });
       }
       service.markStale(client, req.prUrl);
+      return commentId === undefined ? {} : { commentId };
     },
     async act(client: Octokit, req: ReviewThreadAction): Promise<GitHubReviewThread> {
       parseUrl(req.prUrl);

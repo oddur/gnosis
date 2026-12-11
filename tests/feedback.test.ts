@@ -99,6 +99,7 @@ function harness({
           throw Object.assign(new Error('Resource not accessible by integration'), { status: refuse });
         if (refuse) throw Object.assign(new Error(String(refuse.message)), refuse);
         writes.push(input);
+        return { data: { id: 900 + writes.length } };
       },
     },
     pulls: {
@@ -133,8 +134,9 @@ void test('general replies validate ownership and link their source without pret
 });
 void test('a PR comment posts its text as written, with no reply prefix, to the PR asked for', async () => {
   const h = harness();
-  await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: '  Rebased on main.\n' });
+  const posted = await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: '  Rebased on main.\n' });
   assert.deepEqual(h.writes, [{ owner: 'o', repo: 'r', issue_number: 1, body: 'Rebased on main.' }]);
+  assert.deepEqual(posted, { commentId: 901 }, 'GitHub’s id for the comment');
   assert.equal(h.reads.length, 1, 'the snapshot is read again before the write');
 });
 /** The refusal's stable `code` (src/review-thread-service.ts commentFailure), never its wording. */

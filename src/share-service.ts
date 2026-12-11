@@ -14,6 +14,7 @@ import {
 } from '../lib/share-client';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
+import { prOfUrl, shareCommentBody } from '../lib/share-comment';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -155,6 +156,8 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
+  /** Posts a top-level PR comment through the app's comment path; GitHub's id for it. */
+  postComment?: (prUrl: string, body: string) => Promise<{ commentId?: number }>;
   /** Deletes a PR comment through the app's GitHub client. */
   deleteComment?: (comment: ShareLinkComment) => Promise<void>;
   now?: () => number;
@@ -447,6 +450,23 @@ export function createShareService(deps: {
       return { signedIn: !!after, login: after?.account.login ?? null, rows, ...(error ? { error } : {}) };
     },
 
+    /**
+     * Posts a made link as a comment on the PR, with the full link, and keeps the comment's id with the link so Delete
+     * can delete it too. Only for a link this device made, so never before gnosis.to confirmed the upload.
+     */
+    async postLinkComment(id: string, prUrl: string): Promise<{ commentId: number }> {
+      const pr = prOfUrl(prUrl);
+      if (!pr) throw new Error('This explanation is not of a GitHub PR.');
+      const link = (await links.load()).find((item) => item.id === id);
+      if (!link) throw new Error('The link key is not on this device.');
+      if (!deps.postComment) throw new Error('GitHub is not available.');
+      const { commentId } = await deps.postComment(prUrl, shareCommentBody(shareLinkUrl(deps.linkOrigin, link.id, link.key)));
+      if (!commentId) throw new Error('GitHub didn’t confirm the comment.');
+      // The comment is posted; if its id can't be kept, only the later "delete it too" offer is missing.
+      await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, id: commentId } } : item))).catch(() => {});
+      return { commentId };
+    },
+
     /** A link's full URL, rebuilt from the key this device kept. */
     async linkUrl(id: string): Promise<string> {
       const link = (await links.load()).find((item) => item.id === id);
@@ -501,6 +521,7 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-sign-out', () => service().signOut());
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
   ipcMain.handle('share-links-list', () => service().listLinks());
+  ipcMain.handle('share-link-comment', (_event, id: unknown, prUrl: unknown) => service().postLinkComment(String(id), String(prUrl)));
   ipcMain.handle('share-link-url', (_event, id: unknown) => service().linkUrl(String(id)));
   ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
     service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })

@@ -28,7 +28,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
- * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
+ * `&public` makes the repository public; `&comment-fail` makes posting the link as a PR comment fail until
+ * `window.__commentFix()`. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
@@ -90,11 +91,22 @@ build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   }
 );
 const root = document.getElementById('root');
-const share: { signedIn: boolean; opened: string[]; created: { options: unknown; repos: string[]; title: string }[]; signOuts: number } = {
+let commentFails = params.has('comment-fail');
+(window as unknown as { __commentFix: () => void }).__commentFix = () => {
+  commentFails = false;
+};
+const share: {
+  signedIn: boolean;
+  opened: string[];
+  created: { options: unknown; repos: string[]; title: string }[];
+  signOuts: number;
+  comments: { linkId: string; prUrl: string }[];
+} = {
   signedIn: params.has('signed-in'),
   opened: [],
   created: [],
   signOuts: 0,
+  comments: [],
 };
 (window as unknown as { __share: typeof share }).__share = share;
 let release: (() => void) | undefined;
@@ -114,7 +126,7 @@ function ShareFixture() {
       version={String(version)}
       actions={{
         build,
-        info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
+        info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: !params.has('public') })) }),
         status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null }),
         beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
         // Approved when the check says so.
@@ -132,6 +144,15 @@ function ShareFixture() {
           return Promise.resolve();
         },
         resetSignIn: () => Promise.resolve(),
+        // A fake GitHub for "Post the link as a comment": records each post; `&comment-fail` refuses until
+        // `window.__commentFix()`.
+        postComment: (linkId, prUrl) => {
+          if (commentFails) return Promise.reject(new Error('GitHub refused the comment'));
+          share.comments.push({ linkId, prUrl });
+          return Promise.resolve({ commentId: 77 });
+        },
+        commentChoice: () => Promise.resolve(false),
+        saveCommentChoice: () => Promise.resolve(),
         create: async (snapshot, options, repos) => {
           share.created.push({ options, repos, title: snapshot.meta.title });
           if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));

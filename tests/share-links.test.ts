@@ -7,6 +7,7 @@ import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explana
 import { GITHUB_DEVICE_PAGE, createShareClient } from '../lib/share-client';
 import { decryptPayload, importShareKey, parseShareFragment } from '../lib/share-crypto';
 import { checkShareOptions, createShareService, type StoredShareLink } from '../src/share-service';
+import { prOfUrl, shareCommentBody, shareCommentHint } from '../lib/share-comment';
 import { exportFixtureReview } from './fixtures/explanation-export';
 
 /**
@@ -575,4 +576,53 @@ void test('Delete can delete the PR comment that posted the link too; if only th
   const both = await withComment();
   assert.deepEqual(await service().deleteLink(both, { deleteComment: true }), {});
   assert.deepEqual(deletedComments, [{ repo: 'klang/engine', id: 77 }]);
+});
+
+void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
+  const url = `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`;
+  const body = shareCommentBody(url);
+  assert.ok(body.includes(url), 'the full link, key included');
+  assert.match(body, /<sub>[^<]*Gnosis[^<]*<\/sub>/, 'one muted line naming Gnosis');
+  assert.equal(body.split('\n').filter(Boolean).length, 2);
+  assert.equal(/\p{Extended_Pictographic}/u.test(body), false, 'no emoji');
+  assert.equal(shareCommentHint(true).confirm, false, 'private: a hint');
+  assert.equal(shareCommentHint(false).confirm, true, 'public: a confirmation');
+  assert.match(shareCommentHint(false).text, /public/);
+  assert.equal(shareCommentHint(null).confirm, true, 'unknown: treated as public');
+  assert.deepEqual(prOfUrl('https://github.com/klang/engine/pull/120'), { repo: 'klang/engine', number: 120 });
+  assert.equal(prOfUrl('https://github.com/klang/engine/issues/120'), null);
+});
+
+void test('posting a made link as a PR comment sends the full link and keeps the comment id with it', async () => {
+  const posts: { prUrl: string; body: string }[] = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const worker = fakeWorker();
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    postComment: (prUrl, body) => {
+      posts.push({ prUrl, body });
+      return Promise.resolve({ commentId: 77 });
+    },
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, []);
+  // Only links this device made, so never before the upload was confirmed; only GitHub PRs.
+  await assert.rejects(service.postLinkComment('X00000000000000000000A', 'https://github.com/klang/engine/pull/120'), /not on this device/);
+  await assert.rejects(service.postLinkComment(made.id, 'https://example.com/pull/1'), /not of a GitHub PR/);
+  assert.equal(posts.length, 0);
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].body.includes(made.url), 'the full link');
+  assert.deepEqual((await service.storedLinks())[0].comment, { repo: 'klang/engine', id: 77 });
+  assert.equal((await service.listLinks()).rows[0].hasComment, true);
 });

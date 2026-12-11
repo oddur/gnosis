@@ -2636,6 +2636,7 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
+    postComment: async (prUrl, body) => runFeedbackAction({ prUrl, action: 'comment', body }),
     deleteComment: async ({ repo, id }) => {
       const token = getResolvedToken();
       if (!token) throw new Error('Sign in to GitHub to delete the comment.');
@@ -2648,6 +2649,17 @@ registerShareLinks(ipcMain, () => {
       }
     },
   }));
+});
+
+// Share link's "Post the link as a comment on the PR": the last choice per repository. Only the choice, never a link.
+ipcMain.handle('share-comment-choice', (_event, repo: unknown) => (typeof repo === 'string' ? loadPreferences().shareCommentRepos?.[repo] === true : false));
+ipcMain.handle('save-share-comment-choice', (_event, repo: unknown, on: unknown) => {
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
+  const current = loadPreferences();
+  const choices = { ...current.shareCommentRepos, [repo]: on === true };
+  // The 200 most recent repositories.
+  const kept = Object.fromEntries(Object.entries(choices).slice(-200));
+  savePreferencesFile({ ...current, shareCommentRepos: kept });
 });
 
 ipcMain.handle('import-review', async (event): Promise<ReviewHistoryEntry | null> => {
@@ -6248,10 +6260,11 @@ async function runFeedbackAction(req: import('../lib/review-threads').FeedbackAc
       ? typeof req.body === 'string' && req.body.trim() ? { action: 'pr-comment', body: req.body.trim() } : undefined
       : source && typeof req.body === 'string' ? { action: 'feedback-reply', body: feedbackReplyBody(source, req.body.trim()) } : undefined;
   const action = req.action === 'request-review' || req.action === 'nudge' ? 'request-review' : req.action === 'comment' ? 'pr-comment' : 'feedback-reply';
-  await gitHubWrite(action, [req.prUrl],
+  const result = await gitHubWrite(action, [req.prUrl],
     () => change ? optimistic.run(req.prUrl, change, () => reviewThreads.feedbackAction(discussionClient(), req)) : reviewThreads.feedbackAction(discussionClient(), req),
     () => (req.action === 'request-review' || req.action === 'nudge' ? { reviewer: req.reviewer } : {}));
   if (account && (req.action === 'reply' || req.action === 'comment')) workbench.noteOwnReview(account, req.prUrl, 1);
+  return result;
 }
 ipcMain.handle('get-review-threads', async (_event, prUrl: string, refresh: boolean, options?: { revalidate?: boolean }) => {
   // Refreshing a displayed saved copy runs ahead of background work but leaves the interactive slots free.

@@ -6,6 +6,7 @@ import { LoadingIndicator } from './LoadingState';
 import { CODE_OPTIONS, ChoiceSwitch, explanationRepos } from './ExplanationExportDialog';
 import { sharePrivacyWarnings, type ExplanationExportInfo, type ExplanationSnapshot, type SnapshotCode } from '../lib/explanation-snapshot';
 import type { ShareExpiryDays } from '../lib/share-client';
+import { prOfUrl, shareCommentHint } from '../lib/share-comment';
 import type { ReviewGuide } from '../lib/types';
 import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus } from '../src/share-service';
 
@@ -21,6 +22,11 @@ export interface ShareLinkActions {
   signOut: () => Promise<void>;
   /** Forgets a saved sign-in that can't be read (src/share-service.ts `resetSignIn`). */
   resetSignIn: () => Promise<void>;
+  /** Posts a made link as a comment on the PR (src/share-service.ts `postLinkComment`). */
+  postComment: (linkId: string, prUrl: string) => Promise<{ commentId: number }>;
+  /** The last "Post the link as a comment" choice for a repository, and saving it. Only the choice is kept. */
+  commentChoice: (repo: string) => Promise<boolean>;
+  saveCommentChoice: (repo: string, on: boolean) => Promise<void>;
   /** Encrypts and uploads the snapshot (src/share-service.ts); the link once gnosis.to confirmed it. */
   create: (snapshot: ExplanationSnapshot, options: ShareLinkOptions, repos: string[]) => Promise<ShareLinkResult>;
   openExternal: (url: string) => Promise<void>;
@@ -79,6 +85,12 @@ export function ShareLinkDialog({
   // The snapshot, for the explanation, version and code it was built from.
   const [built, setBuilt] = useState<{ key: string; snapshot?: ExplanationSnapshot; error?: string }>();
   const prefilled = useRef(false);
+  // "Post the link as a comment on the PR": off unless chosen; a public repository needs a second confirmation.
+  const [postComment, setPostComment] = useState(false);
+  const [confirmPublic, setConfirmPublic] = useState(false);
+  const [comment, setComment] = useState<{ state: 'posting' | 'posted' | 'failed'; error?: string }>();
+  const pr = prOfUrl(review.prUrl);
+  const prRepo = pr?.repo ?? '';
   const [info, setInfo] = useState<ExplanationExportInfo>();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<ShareLinkResult>();
@@ -105,6 +117,9 @@ export function ShareLinkDialog({
     cancelFlow();
     setError('');
     setCreated(undefined);
+    setComment(undefined);
+    setPostComment(false);
+    setConfirmPublic(false);
     setLinkCopied(false);
     setBuilt(undefined);
     setPreview(false);
@@ -209,7 +224,35 @@ export function ShareLinkDialog({
   const titleText = previewTitle.replace(/\s+/g, ' ').trim();
   const previewValid = !preview || (titleText.length > 0 && Array.from(titleText).length <= 200 && Array.from(previewSummary.trim()).length <= 300);
   // Create waits for the privacy check: its warning must be read first.
-  const ready = signedIn && !!snapshot && !!info && !creating && previewValid;
+  // The comment option's warning, from the PR's repository's privacy; it shows once the check is done.
+  const commentHint = pr && info ? shareCommentHint(answers.get(pr.repo) ?? null) : undefined;
+  const commentReady = !postComment || (!!commentHint && (!commentHint.confirm || confirmPublic));
+  const ready = signedIn && !!snapshot && !!info && !creating && previewValid && commentReady;
+
+  // The last choice for this repository, once its privacy is known. One that needs a confirmation starts off.
+  useEffect(() => {
+    if (!open || !prRepo || !commentHint || commentHint.confirm) return;
+    let cancelled = false;
+    latest.current.commentChoice(prRepo).then(
+      (on) => !cancelled && setPostComment(on),
+      () => {}
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, prRepo, commentHint?.confirm]);
+
+  /** Posts the made link as a PR comment. Separate from the link: a failure leaves the link, with Retry. */
+  async function post(result: ShareLinkResult, at: number) {
+    if (!pr) return;
+    setComment({ state: 'posting' });
+    try {
+      await latest.current.postComment(result.id, review.prUrl);
+      if (at === session.current) setComment({ state: 'posted' });
+    } catch (e) {
+      if (at === session.current) setComment({ state: 'failed', error: message(e) });
+    }
+  }
 
   async function create() {
     if (!snapshot || !ready) return;
@@ -225,6 +268,8 @@ export function ShareLinkDialog({
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
       if (at === session.current) setCreated(result);
       else finished.set(review.reviewId ?? '', result);
+      // Only after gnosis.to confirmed the link.
+      if (postComment && commentReady) void post(result, at);
     } catch (e) {
       if (at !== session.current) return;
       setError(message(e));
@@ -273,6 +318,22 @@ export function ShareLinkDialog({
             <p className="explanation-export-warning" role="note" data-share-notice="">
               <TriangleAlert size={16} aria-hidden="true" />
               <span>{created.notice}</span>
+            </p>
+          )}
+          {comment && (
+            <p className={comment.state === 'failed' ? 'explanation-export-error' : 'explanation-export-hint'} role="status" data-share-comment={comment.state}>
+              {comment.state === 'posting' ? (
+                'Posting the comment on the PR…'
+              ) : comment.state === 'posted' ? (
+                'Posted the link as a comment on the PR.'
+              ) : (
+                <>
+                  Couldn’t post the comment{comment.error ? `: ${comment.error}` : '.'}{' '}
+                  <button type="button" className="workbench-help-link" data-share-comment-retry="" onClick={() => void post(created, session.current)}>
+                    Retry
+                  </button>
+                </>
+              )}
             </p>
           )}
           {created.expiresAt !== null && (
@@ -407,6 +468,41 @@ export function ShareLinkDialog({
                 <p className="explanation-export-hint">Link previews say “Gnosis explanation · private”.</p>
               )}
             </div>
+            {pr && commentHint && (
+              <div className="explanation-export-encrypt" data-share-comment-option="">
+                <label className="explanation-export-encrypt-toggle">
+                  <input
+                    type="checkbox"
+                    checked={postComment}
+                    disabled={creating}
+                    data-share-post-comment=""
+                    onChange={(event) => {
+                      const on = event.currentTarget.checked;
+                      setPostComment(on);
+                      setConfirmPublic(false);
+                      void latest.current.saveCommentChoice(pr.repo, on).catch(() => {});
+                    }}
+                  />
+                  <span>Post the link as a comment on the PR</span>
+                </label>
+                {commentHint.confirm ? (
+                  <p className="explanation-export-warning" role="note" data-share-comment-public="">
+                    <TriangleAlert size={16} aria-hidden="true" />
+                    <span>{commentHint.text}</span>
+                  </p>
+                ) : (
+                  <p className="explanation-export-hint" data-share-comment-hint="">
+                    {commentHint.text}
+                  </p>
+                )}
+                {postComment && commentHint.confirm && (
+                  <label className="explanation-export-kept">
+                    <input type="checkbox" checked={confirmPublic} disabled={creating} data-share-comment-confirm="" onChange={(event) => setConfirmPublic(event.currentTarget.checked)} />
+                    <span>Post it anyway</span>
+                  </label>
+                )}
+              </div>
+            )}
             {buildError && (
               <p className="explanation-export-error" role="alert">
                 {buildError}
