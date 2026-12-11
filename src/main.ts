@@ -6264,7 +6264,7 @@ registerResearchDeps({
     repos: researchRepos,
     github: () => getGitHubClient(getResolvedToken() ?? ''),
     generate: (name) => {
-      if (!(name in PROVIDERS)) return undefined;
+      if (!Object.hasOwn(PROVIDERS, name)) return undefined;
       const chosen = providerFor(name, 'research');
       return (options) => chosen.generate(options);
     },

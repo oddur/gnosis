@@ -280,8 +280,13 @@ export function createAppDataStore() {
       .then((result) => {
         retryDelay = 0;
         // A refused item is never retried: it would be refused again, and hold back nothing else.
-        for (const [name, message] of result?.refused ?? [])
-          console.warn(`Saved work refused a ${kind(name)} state and dropped it: ${message.split(name).join(kind(name))}`);
+        let usageRefused = 0;
+        for (const [name, message] of result?.refused ?? []) {
+          if (name === 'model-usage' || name === 'model-usage-run') usageRefused++;
+          else console.warn(`Saved work refused a ${kind(name)} state and dropped it: ${message.split(name).join(kind(name))}`);
+        }
+        // Usage rows are not saved work: one line for all of them.
+        if (usageRefused) console.warn(`The usage history skipped ${usageRefused} token usage ${usageRefused === 1 ? 'entry' : 'entries'} it could not store.`);
       })
       .catch((error: unknown) => {
         // A value that can't be sent to the worker: each item is cloned alone to find it, and only it is dropped.
@@ -317,6 +322,7 @@ export function createAppDataStore() {
       opened = directory;
       closed = false;
       closeFailed = false;
+      usageDropNoted = false;
       // Forge builds the worker alongside main.js. tsx is only used by source-level tests.
       worker = __filename.endsWith('.ts')
         ? new Worker(`require('tsx/cjs'); require(${JSON.stringify(path.join(__dirname, 'app-data-worker.ts'))})`, {
@@ -455,7 +461,8 @@ export function createAppDataStore() {
     },
     /**
      * Stores one model call's usage row (src/model-usage-store.ts) with the next write: never waited on, and never
-     * fails the caller. After a clean close it is counted as lost.
+     * fails the caller. Usage rows are not saved work: once saved work has failed or closed, they are dropped with one
+     * log line, never counted as lost writes.
      */
     recordUsage(row: ModelCallRecord) {
       // Saved work failed, or its worker is gone (closed): dropped quietly, never queued for a later write.
@@ -525,7 +532,9 @@ export function createAppDataStore() {
         try {
           await flush();
         } catch (error) {
-          failed = error;
+          // Only usage rows were left: they are not saved work, so they are dropped and the close goes on.
+          if (dirty()) failed = error;
+          else dropUsage();
         }
       } while (!failed && dirty());
       // Set with `closed`, so a write during the close request below is queued, not lost.

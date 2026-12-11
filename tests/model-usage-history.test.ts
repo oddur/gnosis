@@ -386,7 +386,7 @@ void test('saved work: the old log is imported once and removed; rows are writte
     // A row the worker refuses is dropped alone.
     store.recordUsage(row({ feature: 'nope' as never }));
     await store.flush();
-    assert.equal((await store.usageSize()).calls, 3);
+    assert.equal((await store.usageSize()).calls, 2, 'the imported summary row is not a call');
     assert.equal(await store.pruneUsage(NOW), 1);
     await store.close();
     // Opened again: nothing is imported twice.
@@ -450,4 +450,29 @@ void test('performance: 20k rows insert, and summing 90 days stays fast', () => 
   assertPerf('usage history: insert 20k rows', insertMs, perfBudget(1_000));
   assertPerf('usage history: sum 90 days by feature and kind (20k rows)', sumMs, perfBudget(150));
   assertPerf('usage history: diagnostics (20k rows)', diagnosticsMs, perfBudget(400));
+});
+
+void test('a final save that fails on usage rows alone never holds back a close', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-usage-close-'));
+  const store = createAppDataStore();
+  try {
+    await store.open(dir);
+    const db = new DatabaseSync(path.join(dir, 'workbench.sqlite'));
+    db.exec("CREATE TRIGGER fail_usage BEFORE INSERT ON model_usage BEGIN SELECT RAISE(ABORT,'simulated disk failure'); END");
+    db.close();
+    store.recordUsage(row());
+    await assert.rejects(store.flush(), /simulated disk failure/);
+    // Only the usage row is left: the close drops it and succeeds, so quitting does not ask about unsaved work.
+    await store.close();
+    await store.close();
+  } finally {
+    await store.close().catch(() => undefined);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('the size of the usage history counts calls, never imported summary rows', () => {
+  const db = memory();
+  insertModelUsage(db, [row(), row({ outcome: 'imported' })]);
+  assert.equal(modelUsageSize(db).calls, 1);
 });

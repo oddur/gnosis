@@ -148,7 +148,8 @@ export function clearModelUsage(db: DatabaseSync): void {
 
 /** The calls stored and the table's size on disk, with its indexes. */
 export function modelUsageSize(db: DatabaseSync): { calls: number; bytes: number } {
-  const { calls } = db.prepare('SELECT COUNT(*) AS calls FROM model_usage').get() as { calls: number };
+  // Real calls only: summary rows imported from the old log are not calls.
+  const { calls } = db.prepare("SELECT COUNT(*) AS calls FROM model_usage WHERE outcome <> 'imported'").get() as { calls: number };
   let bytes: number;
   try {
     const row = db

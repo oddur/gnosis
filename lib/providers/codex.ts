@@ -165,7 +165,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
       },
       // A failed or cancelled call used tokens too: whatever its events reported is counted.
     }).catch((error: unknown) => {
-      report(events.getUsage(), error);
+      report(events.getUsage(), error ?? new Error('The call failed.'));
       throw error;
     });
     const failure = events.getFailure();

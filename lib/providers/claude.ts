@@ -133,7 +133,7 @@ export const claudeProvider: LLMProvider = {
     }).then(
       () => report(events.getUsage()),
       (error: unknown) => {
-        report(events.getUsage(), error);
+        report(events.getUsage(), error ?? new Error('The call failed.'));
         throw error;
       }
     );
