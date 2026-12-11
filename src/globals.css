@@ -6277,6 +6277,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .shared-links-title { font-size:var(--type-control);font-weight:600;color:var(--foreground);overflow-wrap:anywhere; }
 .shared-links-details { font-size:var(--type-caption);color:var(--muted-foreground); }
 .shared-links-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.shared-links-also { display:inline-flex;align-items:center;gap:6px;cursor:pointer; }
+.shared-links-also input { accent-color:var(--primary); }
 
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }

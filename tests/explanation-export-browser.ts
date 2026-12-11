@@ -221,10 +221,17 @@ void app.whenReady().then(async () => {
     await shareWait("window.__copied.at(-1)?.startsWith('https://gnosis.to/e/L000000000000000000001#key=')", 'Copy link copies the full link');
     await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-delete]').click()`);
     await shareWait(`!!${row('L000000000000000000002')}?.querySelector('[data-shared-link-confirm-delete]')`, 'Delete asks first');
+    assert.equal(await dj(`!!${row('L000000000000000000002')}.querySelector('[data-shared-link-delete-comment]')`), false, 'no comment, no offer');
     assert.deepEqual(await dj('window.__shareDeleted'), [], 'nothing deleted before the confirmation');
     await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-confirm-delete]').click()`);
     await shareWait("document.querySelectorAll('[data-shared-link]').length===1&&window.__shareDeleted.length===1", 'Delete removes the link');
     assert.deepEqual(await dj('window.__shareDeleted'), ['L000000000000000000002']);
+    // A link posted in a PR comment: Delete offers to delete the comment too, on by default.
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete]').click()`);
+    await shareWait(`${row('L000000000000000000001')}?.querySelector('[data-shared-link-delete-comment]')?.checked===true`, 'the comment offer, on');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-confirm-delete]').click()`);
+    await shareWait('window.__shareDeleted.length===2', 'the commented link is deleted');
+    assert.deepEqual(await dj('window.__shareDeleteOptions'), [null, { deleteComment: true }], 'the comment goes too');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.

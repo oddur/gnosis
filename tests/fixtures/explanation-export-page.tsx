@@ -31,7 +31,8 @@ import { fixtureBrief } from './explanation-brief';
  * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
- * not on this device; Delete records on `window.__shareDeleted`.
+ * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
+ * `window.__shareDeleteOptions`.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
  * the grounding check removed claims from section 2 (named in the verification note, not an item). `&cant-tell=removals`
  * keeps the removals and the open question with research finished: no item at all.
@@ -148,18 +149,21 @@ if (root && params.has('share')) createRoot(root).render(<ShareFixture />);
 if (root && params.has('shared-links')) {
   const deleted: string[] = [];
   (window as unknown as { __shareDeleted: string[] }).__shareDeleted = deleted;
+  const deleteOptions: unknown[] = [];
+  (window as unknown as { __shareDeleteOptions: unknown[] }).__shareDeleteOptions = deleteOptions;
   const rows = [
-    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true },
-    { id: 'L000000000000000000002', title: 'Untitled link', repos: [], createdAt: Date.UTC(2026, 10, 20), expiresAt: Date.UTC(2026, 11, 20), expired: false, views: 0, hasKey: false },
+    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true, hasComment: true },
+    { id: 'L000000000000000000002', title: 'Untitled link', repos: [], createdAt: Date.UTC(2026, 10, 20), expiresAt: Date.UTC(2026, 11, 20), expired: false, views: 0, hasKey: false, hasComment: false },
   ];
   createRoot(root).render(
     <SharedLinksSettings
       actions={{
         list: () => Promise.resolve({ signedIn: true, login: 'octo', rows: rows.filter((row) => !deleted.includes(row.id)) }),
         linkUrl: (id) => (id.endsWith('1') ? Promise.resolve(`https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`) : Promise.reject(new Error('The link key is not on this device.'))),
-        delete: (id) => {
+        delete: (id, options) => {
           deleted.push(id);
-          return Promise.resolve();
+          deleteOptions.push(options ?? null);
+          return Promise.resolve({});
         },
         signOut: () => Promise.resolve(),
       }}

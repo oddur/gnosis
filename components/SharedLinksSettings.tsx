@@ -8,14 +8,15 @@ export interface SharedLinksActions {
   list: () => Promise<SharedLinksList>;
   /** The link's full URL, from the key this device kept; throws when it has none. */
   linkUrl: (id: string) => Promise<string>;
-  delete: (id: string) => Promise<void>;
+  /** With `deleteComment`, the PR comment that posted the link too; `commentError` when only that failed. */
+  delete: (id: string, options?: { deleteComment?: boolean }) => Promise<{ commentError?: string }>;
   signOut: () => Promise<void>;
 }
 
 export const defaultSharedLinksActions: SharedLinksActions = {
   list: () => window.electronAPI.shareLinks(),
   linkUrl: (id) => window.electronAPI.shareLinkUrl(id),
-  delete: (id) => window.electronAPI.shareDeleteLink(id),
+  delete: (id, options) => window.electronAPI.shareDeleteLink(id, options),
   signOut: () => window.electronAPI.shareSignOut(),
 };
 
@@ -44,6 +45,9 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
   const [copied, setCopied] = useState<string>();
   const [confirming, setConfirming] = useState<string>();
   const [busy, setBusy] = useState<string>();
+  // For a link a PR comment posted: delete the comment too (on by default).
+  const [alsoComment, setAlsoComment] = useState(true);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState<{ id?: string; text: string }>();
   const read = useCallback(() => {
     setReadError('');
@@ -67,7 +71,8 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
     setBusy(row.id);
     setError(undefined);
     try {
-      await latest.current.delete(row.id);
+      const result = await latest.current.delete(row.id, row.hasComment ? { deleteComment: alsoComment } : undefined);
+      setNotice(result?.commentError ?? '');
       setConfirming(undefined);
       setList((current) => current && { ...current, rows: current.rows.filter((item) => item.id !== row.id) });
     } catch (e) {
@@ -143,6 +148,12 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                   {confirming === row.id ? (
                     <div className="shared-links-actions" role="group" aria-label={`Delete ${row.title}?`}>
                       <span className="shared-links-details">People with the link can no longer open it.</span>
+                      {row.hasComment && (
+                        <label className="shared-links-details shared-links-also">
+                          <input type="checkbox" checked={alsoComment} disabled={busy === row.id} data-shared-link-delete-comment="" onChange={(event) => setAlsoComment(event.currentTarget.checked)} />
+                          Also delete the PR comment with this link
+                        </label>
+                      )}
                       <Button size="sm" variant="destructive" disabled={busy === row.id} data-shared-link-confirm-delete="" onClick={() => void remove(row)}>
                         {busy === row.id ? 'Deleting…' : 'Delete link'}
                       </Button>
@@ -156,7 +167,16 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                         {copied === row.id ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                         {copied === row.id ? 'Copied' : 'Copy link'}
                       </Button>
-                      <Button size="sm" variant="outline" data-shared-link-delete="" aria-label={`Delete ${row.title}`} onClick={() => setConfirming(row.id)}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        data-shared-link-delete=""
+                        aria-label={`Delete ${row.title}`}
+                        onClick={() => {
+                          setAlsoComment(true);
+                          setConfirming(row.id);
+                        }}
+                      >
                         <Trash2 aria-hidden="true" />
                         Delete
                       </Button>
@@ -167,6 +187,11 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
             </ul>
           )}
         </>
+      )}
+      {notice && (
+        <p className="explanation-export-error" role="alert" data-shared-links-notice="">
+          {notice}
+        </p>
       )}
       {error && !error.id && (
         <p className="explanation-export-error" role="alert">

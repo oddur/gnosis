@@ -373,7 +373,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Settings › Shared links: the rows (no keys), a link's full URL from the key kept here, and Delete. */
   shareLinks: (): Promise<import('./share-service').SharedLinksList> => ipcRenderer.invoke('share-links-list'),
   shareLinkUrl: (id: string): Promise<string> => ipcRenderer.invoke('share-link-url', id),
-  shareDeleteLink: (id: string): Promise<void> => ipcRenderer.invoke('share-link-delete', id),
+  shareDeleteLink: (id: string, options?: { deleteComment?: boolean }): Promise<{ commentError?: string }> => ipcRenderer.invoke('share-link-delete', id, options),
   /** Encrypts the snapshot under a new key and uploads it; the link (`…#key=…`) once gnosis.to confirmed it. */
   shareCreateLink: (snapshot: unknown, options: import('./share-service').ShareLinkOptions, repos: string[]): Promise<import('./share-service').ShareLinkResult> =>
     ipcRenderer.invoke('share-create-link', snapshot, options, repos),

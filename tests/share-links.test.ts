@@ -523,3 +523,56 @@ void test('a sign-in that can’t be saved is not kept in memory: still signed o
     fs.chmodSync(context.dir, 0o700);
   }
 });
+
+void test('Delete can delete the PR comment that posted the link too; if only that fails, the link stays deleted', async () => {
+  const deletedComments: unknown[] = [];
+  let failComment = false;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const linksFile = path.join(dir, 'share-links.enc');
+  const worker = fakeWorker();
+  // A new service per step reads the list again, after the test wrote a comment into it.
+  const service = () =>
+    createShareService({
+      client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+      linkOrigin: ORIGIN,
+      encryption,
+      sessionFile: path.join(dir, 'share-session.enc'),
+      linksFile,
+      version: '9.9.9',
+      now: () => worker.clock.now,
+      wait: (ms) => {
+        worker.clock.now += ms;
+        return Promise.resolve();
+      },
+      deleteComment: (comment) => {
+        if (failComment) return Promise.reject(new Error('GitHub said no'));
+        deletedComments.push(comment);
+        return Promise.resolve();
+      },
+    });
+  const first = service();
+  await first.completeSignIn((await first.beginSignIn()).id);
+  const value = await snapshot();
+  // A link with the comment that posted it, as the PR comment option records it.
+  const withComment = async () => {
+    const made = await service().createLink(value, {}, ['klang/engine']);
+    const list = JSON.parse(encryption.decrypt(fs.readFileSync(linksFile))) as StoredShareLink[];
+    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', id: 77 } } : link)))));
+    return made.id;
+  };
+
+  const kept = await withComment();
+  assert.equal((await service().listLinks()).rows.find((row) => row.id === kept)?.hasComment, true);
+  assert.deepEqual(await service().deleteLink(kept), {}, 'not asked: the comment stays');
+  assert.deepEqual(deletedComments, []);
+
+  const failing = await withComment();
+  failComment = true;
+  assert.match((await service().deleteLink(failing, { deleteComment: true })).commentError ?? '', /link was deleted, but the PR comment couldn’t be/);
+  assert.equal(worker.links.has(failing), false, 'the link is deleted all the same');
+  failComment = false;
+
+  const both = await withComment();
+  assert.deepEqual(await service().deleteLink(both, { deleteComment: true }), {});
+  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', id: 77 }]);
+});

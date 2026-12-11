@@ -57,6 +57,14 @@ export interface StoredShareLink {
   repos: string[];
   createdAt: number;
   expiresAt: number | null;
+  /** The PR comment that posted this link, if one did: Delete offers to delete it too. */
+  comment?: ShareLinkComment;
+}
+
+/** A PR comment that holds a link: its repository (`owner/name`) and GitHub's comment id. */
+export interface ShareLinkComment {
+  repo: string;
+  id: number;
 }
 
 /** One row of Settings › Shared links. No key: Copy link asks for the URL on its own. */
@@ -71,6 +79,8 @@ export interface SharedLinkRow {
   views: number | null;
   /** Whether this device has the link's key, so its full URL can be rebuilt. */
   hasKey: boolean;
+  /** Whether a PR comment posted this link (Delete can delete it too). */
+  hasComment: boolean;
 }
 
 export interface SharedLinksList {
@@ -145,6 +155,8 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
+  /** Deletes a PR comment through the app's GitHub client. */
+  deleteComment?: (comment: ShareLinkComment) => Promise<void>;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
@@ -414,6 +426,7 @@ export function createShareService(deps: {
           expired: link.expired,
           views: link.views,
           hasKey: !!mine,
+          hasComment: !!mine?.comment,
         };
       });
       for (const link of byId.values())
@@ -426,6 +439,7 @@ export function createShareService(deps: {
           expired: link.expiresAt !== null && link.expiresAt <= now(),
           views: null,
           hasKey: true,
+          hasComment: !!link.comment,
         });
       rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       // A refused refresh signed the user out while listing.
@@ -443,9 +457,10 @@ export function createShareService(deps: {
     /**
      * Deletes a link and every version of it on gnosis.to, then forgets it here: with the session when signed in,
      * else (or for a link of another account) with the delete token this device kept. A link gnosis.to no longer has
-     * is forgotten too.
+     * is forgotten too. With `deleteComment`, the PR comment that posted it goes too, after the link; if only that
+     * fails, the link stays deleted and the answer says so.
      */
-    async deleteLink(id: string): Promise<void> {
+    async deleteLink(id: string, options: { deleteComment?: boolean } = {}): Promise<{ commentError?: string }> {
       const mine = (await links.load()).find((item) => item.id === id);
       const current: ShareSession | null = await stored().catch(() => null);
       const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
@@ -463,6 +478,14 @@ export function createShareService(deps: {
         if (!gone(error)) throw error;
       }
       if (mine) await links.update((list) => list.filter((item) => item.id !== id));
+      if (!options.deleteComment || !mine?.comment) return {};
+      try {
+        if (!deps.deleteComment) throw new Error('GitHub is not available.');
+        await deps.deleteComment(mine.comment);
+        return {};
+      } catch (error) {
+        return { commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
+      }
     },
   };
 }
@@ -479,7 +502,9 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
   ipcMain.handle('share-links-list', () => service().listLinks());
   ipcMain.handle('share-link-url', (_event, id: unknown) => service().linkUrl(String(id)));
-  ipcMain.handle('share-link-delete', (_event, id: unknown) => service().deleteLink(String(id)));
+  ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
+    service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
+  );
   ipcMain.handle('share-create-link', (_event, snapshot: unknown, options: unknown, repos: unknown) =>
     service().createLink(snapshot, options, Array.isArray(repos) ? repos.filter((repo): repo is string => typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)) : [])
   );

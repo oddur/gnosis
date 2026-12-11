@@ -2636,6 +2636,17 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
+    deleteComment: async ({ repo, id }) => {
+      const token = getResolvedToken();
+      if (!token) throw new Error('Sign in to GitHub to delete the comment.');
+      const [owner, name] = repo.split('/');
+      try {
+        await getGitHubClient(token).issues.deleteComment({ owner, repo: name, comment_id: id });
+      } catch (error) {
+        // Already gone is done.
+        if ((error as { status?: number }).status !== 404) throw error;
+      }
+    },
   }));
 });
 
