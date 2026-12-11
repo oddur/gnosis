@@ -1,7 +1,8 @@
 import type { CallFact, DefinitionFact, FileFacts, GraphLanguage, ImportFact } from './dependency-graph-facts';
 import { TS_EXTENSIONS } from './import-paths';
 import type { ExplanationDiagram } from './explanation-diagrams';
-import { dependencyMermaid, type DependencyDiagramData } from './dependency-graph-display';
+import { changeSummary, dependencyMermaid, displayGraph, type DependencyDiagramData } from './dependency-graph-display';
+import { pathFileKinds } from './file-kinds';
 
 /**
  * The dependency and call-graph diff of a PR (docs: Dependencies), built only from the code: no model call.
@@ -19,6 +20,8 @@ import { dependencyMermaid, type DependencyDiagramData } from './dependency-grap
  * - New import cycles: a strongly connected group of modules on the head side that was not one group at the base.
  * - Bounded: at most `GRAPH_CAPS.modules` modules and `GRAPH_CAPS.functions` functions are shown, the changed part
  *   first and then one hop of context, and the view says what it left out.
+ * - The Explanation's overview has its own, smaller view (`overviewView`): only what changed, without test files, with
+ *   widely imported modules (hubs) noted rather than drawn, grouped by folder or shown as a list past `OVERVIEW_CAPS`.
  *
  * Pure: the main process reads the files (src/dependency-graph-service.ts) and a worker parses and builds
  * (src/dependency-graph-worker.ts).
@@ -114,6 +117,8 @@ export interface GraphEdge {
   status: 'added' | 'removed' | 'unchanged';
   /** On a new import cycle. */
   cycle?: boolean;
+  /** An overview edge between two folders: how many imports (or calls) it stands for, when more than one. */
+  count?: number;
 }
 export interface GraphView {
   nodes: GraphNode[];
@@ -124,6 +129,8 @@ export interface GraphView {
   omitted: { nodes: number; edges: number };
   added: number;
   removed: number;
+  /** Of `added` and `removed`, the edges to or from a test file (Changes' Show tests counts without them). */
+  tests?: { added: number; removed: number };
 }
 export interface DependencyGraph {
   modules: GraphView;
@@ -143,8 +150,13 @@ export interface DependencyGraph {
   languages: GraphLanguage[];
   /** What was left out, and why. */
   notes: string[];
-  /** The Explanation's overview shows it: imports changed in 3 or more files, or definitions moved between files. */
+  /**
+   * The Explanation's overview shows it: outside test files, imports changed in 3 or more files or definitions moved
+   * between files, and its overview view has a change to show.
+   */
   overview: boolean;
+  /** What the Explanation's overview shows of each view (`overviewView`). */
+  overviewViews: { modules: OverviewView; calls: OverviewView };
   /** Cut short (the time budget, or files that were not parsed in time): shown, never kept, and read again next time. */
   partial?: true;
 }
@@ -157,8 +169,10 @@ export const emptyGraph = (notes: string[] = []): DependencyGraph => ({
   languages: [],
   notes,
   overview: false,
+  overviewViews: { modules: emptyOverview(), calls: emptyOverview() },
 });
 const emptyView = (): GraphView => ({ nodes: [], edges: [], total: { nodes: 0, edges: 0 }, omitted: { nodes: 0, edges: 0 }, added: 0, removed: 0 });
+const emptyOverview = (): OverviewView => ({ shape: 'graph', nodes: [], edges: [], counted: { nodes: [], edges: [] }, tests: 0, notes: [] });
 
 // ── Paths ───────────────────────────────────────────────────────────────────
 
@@ -800,6 +814,9 @@ export function capView(nodes: ReadonlyMap<string, Omit<GraphNode, 'id'>>, edges
       reachable.add(edge.to);
     }
   const candidateEdges = edges.filter((edge) => reachable.has(edge.from) && reachable.has(edge.to));
+  const testEdges = edges.filter((edge) => edge.status !== 'unchanged' && (isTestNode(edge.from) || isTestNode(edge.to)));
+  const testAdded = testEdges.filter((edge) => edge.status === 'added').length;
+  const testRemoved = testEdges.length - testAdded;
   return {
     nodes: shownNodes,
     edges: shownEdges,
@@ -807,8 +824,256 @@ export function capView(nodes: ReadonlyMap<string, Omit<GraphNode, 'id'>>, edges
     omitted: { nodes: Math.max(0, reachable.size - shownNodes.length), edges: Math.max(0, candidateEdges.length - shownEdges.length) },
     added: edges.filter((edge) => edge.status === 'added').length,
     removed: edges.filter((edge) => edge.status === 'removed').length,
+    ...(testAdded + testRemoved ? { tests: { added: testAdded, removed: testRemoved } } : {}),
   };
 }
+
+// ── The overview's view ────────────────────────────────────────────────────
+
+export const OVERVIEW_CAPS = {
+  /** Nodes and edges the overview draws; past either, modules group by folder, and past that it shows a list. */
+  nodes: 14,
+  edges: 16,
+  /**
+   * A node with this many unchanged incoming edges is a hub (a logger, a settings module): the overview notes the
+   * changed edges into it ("also imports log.ts") rather than drawing them, unless one of its own edges changed.
+   */
+  hub: 8,
+  /** Hub notes named one by one; the rest are counted. */
+  hubNotes: 6,
+  /** Names in one hub note (the nodes, and the hubs), past which it says "and N more". */
+  noteNames: 4,
+  /** The list shown when it is too large to draw: at most this many nodes and edges, then "N more not listed". */
+  listNodes: 200,
+  listEdges: 300,
+};
+export type OverviewCaps = typeof OVERVIEW_CAPS;
+
+/** The file a node stands for: a module's path, a file in a Go package's folder, a definition's file. */
+export function nodeFile(id: string): string {
+  const hash = id.indexOf('#');
+  if (hash >= 0) return id.slice(0, hash);
+  if (id.endsWith('/')) return id === './' ? 'package.go' : `${id}package.go`;
+  return id;
+}
+/** A node in a test file, by the rules Changes uses to mark tests (lib/file-kinds.ts). */
+export const isTestNode = (id: string) => pathFileKinds(nodeFile(id)).test.value;
+
+/** A view without its test files: their nodes, and the edges to or from them (Changes' Show tests switch). */
+export function withoutTests(view: GraphView): GraphView {
+  const edges = view.edges.filter((edge) => !isTestNode(edge.from) && !isTestNode(edge.to));
+  // A context node only a test file reached goes too.
+  const touched = new Set(edges.flatMap((edge) => [edge.from, edge.to]));
+  const nodes = view.nodes.filter((node) => !isTestNode(node.id) && (node.status !== 'context' || touched.has(node.id)));
+  // The counts are the whole view's, before the cap, less its test edges.
+  const { tests, ...rest } = view;
+  return { ...rest, nodes, edges, added: view.added - (tests?.added ?? 0), removed: view.removed - (tests?.removed ?? 0) };
+}
+
+/** What the Explanation's overview shows of one view. */
+export interface OverviewView {
+  /** The changed part drawn as it is; grouped by folder (by file, for definitions); or too large to draw: a list. */
+  shape: 'graph' | 'folders' | 'list';
+  /** What it shows: the changed part, or its folders when grouped. */
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** What the summary counts: the changed part outside test files, with the edges noted at hubs. */
+  counted: { nodes: GraphNode[]; edges: GraphEdge[] };
+  /** Test files left out. */
+  tests: number;
+  /** Quiet lines under the summary: the grouping, the test files left out, and the edges noted at hubs. */
+  notes: string[];
+  /** The new cycles still whole without test files and hubs, as node ids, the first repeated at the end. */
+  cycles?: string[][];
+}
+
+const folderOf = (id: string, view: 'modules' | 'calls') => (view === 'calls' ? nodeFile(id) : id.endsWith('/') ? dirname(id.slice(0, -1)) : dirname(id));
+const tail = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/**
+ * The Explanation's overview of one view (modules or calls), from the whole graph before `capView`'s cap: only what
+ * changed, sized to read at a glance.
+ *
+ * - New and removed edges, edges on a new cycle, and moved nodes with their edges (drawn before and after the move),
+ *   with the nodes at their ends. No unchanged edges and no context.
+ * - Test files (`isTestNode`) are left out, nodes and edges, and counted in a note.
+ * - A hub, a node with `caps.hub` or more unchanged incoming edges, is not drawn unless one of its own edges changed:
+ *   the changed edges into it are counted in the summary and named in a note on the nodes they come from.
+ * - Past `caps.nodes` nodes or `caps.edges` edges as drawn (folds closed, moves drawn), nodes group by folder (by file,
+ *   for definitions): one node per folder with its count, edges joined with theirs. Still past it: a list.
+ */
+export function overviewView(
+  nodes: ReadonlyMap<string, Omit<GraphNode, 'id'>>,
+  edges: readonly GraphEdge[],
+  view: 'modules' | 'calls',
+  caps: OverviewCaps = OVERVIEW_CAPS,
+  /** The graph's new cycles (node ids): those whose every edge is drawn are kept. */
+  cycles: readonly string[][] = []
+): OverviewView {
+  const changed = (edge: GraphEdge) => edge.status !== 'unchanged' || !!edge.cycle;
+  const unchangedIn = new Map<string, number>();
+  const ownChange = new Set<string>();
+  for (const edge of edges) {
+    if (edge.status === 'unchanged') unchangedIn.set(edge.to, (unchangedIn.get(edge.to) ?? 0) + 1);
+    if (changed(edge)) ownChange.add(edge.from);
+  }
+  const moved = new Set([...nodes].filter(([id, node]) => node.status === 'moved' && !isTestNode(id)).map(([id]) => id));
+  const hub = (id: string) => (unchangedIn.get(id) ?? 0) >= caps.hub && !ownChange.has(id) && !moved.has(id);
+  const tests = new Set<string>();
+  // Counted by file: a call view's test nodes are definitions, several to a file.
+  for (const [id, node] of nodes) if (node.status !== 'context' && isTestNode(id)) tests.add(nodeFile(id));
+  const drawn: GraphEdge[] = [];
+  const noted: GraphEdge[] = [];
+  for (const edge of edges) {
+    const touchesMoved = moved.has(edge.from) || moved.has(edge.to);
+    if (!changed(edge) && !touchesMoved) continue;
+    const testEnds = [edge.from, edge.to].filter(isTestNode);
+    if (testEnds.length) {
+      for (const id of testEnds) tests.add(nodeFile(id));
+      continue;
+    }
+    // A hub's unchanged import of a moved node stays out with the hub.
+    if (hub(edge.to) || hub(edge.from)) {
+      if (changed(edge) && hub(edge.to)) noted.push(edge);
+      continue;
+    }
+    drawn.push(edge);
+  }
+  const nodeList = (list: readonly GraphEdge[], extra: Iterable<string> = []) => {
+    const ids = new Set<string>(extra);
+    for (const edge of list) ids.add(edge.from).add(edge.to);
+    return [...ids]
+      .filter((id) => nodes.has(id))
+      .sort()
+      .map((id): GraphNode => ({ id, ...(nodes.get(id) as Omit<GraphNode, 'id'>) }));
+  };
+  const drawnMoved = [...moved].filter((id) => drawn.some((edge) => edge.from === id || edge.to === id));
+  const shown = nodeList(drawn, drawnMoved);
+  const counted = { nodes: nodeList([...drawn, ...noted], drawnMoved), edges: [...drawn, ...noted] };
+  // A note names a node by its label, with its folder when another node has the same label ("audio/player.ts").
+  const sameLabel = new Map<string, number>();
+  for (const node of nodes.values()) sameLabel.set(node.label, (sameLabel.get(node.label) ?? 0) + 1);
+  const labelOf = (id: string) => {
+    const label = nodes.get(id)?.label ?? id;
+    const folder = tail(folderOf(id, view));
+    return (sameLabel.get(label) ?? 0) > 1 && folder && view === 'modules' ? `${folder}/${label}` : label;
+  };
+
+  // ── Notes ──
+  const notes: string[] = [];
+  if (tests.size) notes.push(`${tests.size} test ${tests.size === 1 ? 'file' : 'files'} left out.`);
+  const verb = view === 'modules' ? { now: 'imports', stopped: 'stopped importing' } : { now: 'calls', stopped: 'stopped calling' };
+  const byFrom = new Map<string, { added: string[]; removed: string[] }>();
+  for (const edge of [...noted].sort((a, b) => labelOf(a.to).localeCompare(labelOf(b.to)))) {
+    const entry = byFrom.get(edge.from) ?? { added: [], removed: [] };
+    (edge.status === 'removed' ? entry.removed : entry.added).push(labelOf(edge.to));
+    byFrom.set(edge.from, entry);
+  }
+  // A note names a few, then counts the rest: "a.ts, b.ts and 40 more". Each stays short (an export keeps 2,000 characters).
+  const names = (list: string[]) =>
+    list.length > caps.noteNames ? `${list.slice(0, caps.noteNames).join(', ')} and ${list.length - caps.noteNames} more` : list.join(', ');
+  // Nodes that note the same hubs share a line: "a.ts, b.ts: also imports log.ts, errors.ts (new)".
+  const lines = new Map<string, string[]>();
+  for (const [from, { added, removed }] of byFrom) {
+    const text = [added.length ? `also ${verb.now} ${names(added)} (new)` : '', removed.length ? `${verb.stopped} ${names(removed)}` : ''].filter(Boolean).join('; ');
+    const same = lines.get(text);
+    if (same) same.push(labelOf(from));
+    else lines.set(text, [labelOf(from)]);
+  }
+  const ordered = [...lines].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  for (const [text, froms] of ordered.slice(0, caps.hubNotes)) notes.push(`${names(froms.sort())}: ${text}.`.slice(0, 1000));
+  if (ordered.length > caps.hubNotes) {
+    const rest = ordered.slice(caps.hubNotes).reduce((sum, [, froms]) => sum + froms.length, 0);
+    const what = view === 'modules' ? ['module', 'modules', 'imports', 'import', 'shared modules'] : ['definition', 'definitions', 'calls', 'call', 'shared definitions'];
+    notes.push(`${rest} more ${rest === 1 ? what[0] : what[1]} also ${rest === 1 ? what[2] : what[3]} ${what[4]}.`);
+  }
+
+  const result = (shape: OverviewView['shape'], shownNodes: GraphNode[], shownEdges: GraphEdge[], first: string[] = []): OverviewView => ({
+    shape,
+    nodes: shownNodes,
+    edges: shownEdges,
+    counted,
+    tests: tests.size,
+    notes: [...first, ...notes],
+    ...(kept.length ? { cycles: kept } : {}),
+  });
+  const drawnKeys = new Set(drawn.map((edge) => key(edge.from, edge.to)));
+  const kept = cycles.filter((cycle) => cycle.slice(1).every((to, i) => drawnKeys.has(key(cycle[i], to))));
+  const fits = (n: GraphNode[], e: GraphEdge[]) => {
+    const display = displayGraph({ view, nodes: n, edges: e });
+    return display.nodes.length <= caps.nodes && display.edges.length <= caps.edges;
+  };
+  if (fits(shown, drawn)) return result('graph', shown, drawn);
+
+  // ── Grouped by folder ──
+  const groups = new Map<string, GraphNode[]>();
+  for (const node of shown) {
+    const key = folderOf(node.id, view);
+    const members = groups.get(key);
+    if (members) members.push(node);
+    else groups.set(key, [node]);
+  }
+  // A file's group in the call view keeps the `file#` form, so the list and folds read its file as for a definition.
+  const groupId = (key: string) => (view === 'calls' ? `${key}#` : `folder:${key}`);
+  const inside = new Map<string, number>();
+  const joined = new Map<string, GraphEdge>();
+  for (const edge of drawn) {
+    // A moved node's unchanged edges stay, joined: who imports or calls what moved.
+    const from = folderOf(edge.from, view),
+      to = folderOf(edge.to, view);
+    if (from === to) {
+      inside.set(from, (inside.get(from) ?? 0) + 1);
+      continue;
+    }
+    const key = [from, to, edge.status].join('\u0000');
+    const seen = joined.get(key);
+    if (seen) {
+      seen.count = (seen.count ?? 1) + 1;
+      if (edge.cycle) seen.cycle = true;
+    } else joined.set(key, { from: groupId(from), to: groupId(to), status: edge.status, ...(edge.cycle ? { cycle: true } : {}) });
+  }
+  const noun = view === 'modules' ? ['module', 'modules'] : ['definition', 'definitions'];
+  const inner = view === 'modules' ? ['import', 'imports'] : ['call', 'calls'];
+  const folders = [...groups]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([key, members]): GraphNode => {
+      const statuses = new Set(members.map((member) => member.status));
+      const only = members[0].status;
+      const status: GraphNodeStatus =
+        statuses.size === 1 && (only === 'added' || only === 'removed') ? only : statuses.has('moved') ? 'moved' : [...statuses].some((s) => s !== 'context') ? 'changed' : 'context';
+      const count = inside.get(key) ?? 0;
+      return {
+        id: groupId(key),
+        label: view === 'calls' ? tail(key) : key ? `${tail(key)}/` : '(root)',
+        detail: [dirname(key) ? `${dirname(key)}/` : '', `${members.length} ${noun[members.length === 1 ? 0 : 1]}`, count ? `${count} changed ${inner[count === 1 ? 0 : 1]} inside` : '']
+          .filter(Boolean)
+          .join(' · '),
+        status,
+      };
+    });
+  const folderEdges = [...joined.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to) || a.status.localeCompare(b.status));
+  const where = view === 'modules' ? ['folder', 'folders'] : ['file', 'files'];
+  if (groups.size > 1 && fits(folders, folderEdges)) return result('folders', folders, folderEdges, [`Grouped by ${where[0]}: ${shown.length} ${noun[1]} in ${groups.size} ${where[1]}.`]);
+  // The list keeps within an export's limits: its first edges, in order, while their nodes fit.
+  const listed = new Set<string>(drawnMoved.slice(0, caps.listNodes));
+  const listEdges: GraphEdge[] = [];
+  for (const edge of drawn) {
+    if (listEdges.length >= caps.listEdges) break;
+    const extra = [edge.from, edge.to].filter((id) => !listed.has(id));
+    if (listed.size + new Set(extra).size > caps.listNodes) continue;
+    for (const id of extra) listed.add(id);
+    listEdges.push(edge);
+  }
+  const listNodes = shown.filter((n) => listed.has(n.id));
+  const left = drawn.length - listEdges.length;
+  return result('list', listNodes, listEdges, [
+    `Too many changes to draw: ${shown.length} ${noun[1]} in ${groups.size} ${groups.size === 1 ? where[0] : where[1]}, as a list.`,
+    ...(left ? [`${left} more ${left === 1 ? inner[0] : inner[1]} not listed: see the full graph.`] : []),
+  ]);
+}
+
+/** A note on what the full view's cap left out: Changes shows it, the overview (its own, smaller view) does not. */
+export const isCapNote = (note: string) => /^Showing \d+ (?:modules|functions) \(the cap is \d+\)/.test(note);
 
 /** The PR's dependency and call-graph diff from its files' facts. */
 export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
@@ -1000,9 +1265,15 @@ export function buildDependencyGraph(input: GraphBuildInput): DependencyGraph {
     languages: [...languages].sort(),
     notes,
     overview: false,
+    // From the whole graph, before the cap: a hub's importers are all counted, and every change is there.
+    overviewViews: { modules: overviewView(moduleNodes, moduleEdges, 'modules', OVERVIEW_CAPS, cycles), calls: overviewView(callNodes, callEdges, 'calls') },
   };
-  // The overview shows it only with something to draw.
-  graph.overview = (importFiles >= 3 || movedBetweenFiles > 0) && dependencyDiagrams(graph).length > 0;
+  // The overview shows it outside test files only, and only with a change to show: a test-only change stays in Changes.
+  const overviewImportFiles = new Set(
+    moduleEdges.filter((edge) => edge.status !== 'unchanged' && changedSources.has(edge.from) && !isTestNode(edge.from) && !isTestNode(edge.to)).map((edge) => edge.from)
+  ).size;
+  const overviewMoves = moves.filter((move) => (renamed.get(move.from.path) ?? move.from.path) !== move.to.path && !isTestNode(move.to.path)).length;
+  graph.overview = (overviewImportFiles >= 3 || overviewMoves > 0) && overviewDependencyDiagrams(graph).length > 0;
   return graph;
 }
 
@@ -1069,6 +1340,68 @@ export function dependencyDiagrams(
       question: 'Which definitions call which, and what this PR changes.',
       takeaway: `${viewSummary(graph.calls, 'call')}${movedCount ? ` ${plural(movedCount, 'moved definition')}.` : ''}${legend}`,
       mermaid: source,
+      ...(links.length ? { links } : {}),
+      status: 'ready',
+      computed: true,
+      dependency,
+    });
+  }
+  return out;
+}
+
+/**
+ * Whether an overview view shows a change: a drawn (or listed) new or removed edge, or a moved node, outside test files.
+ * A change only to hubs' imports draws nothing, so it shows no card.
+ */
+export const overviewChanged = (view: OverviewView) =>
+  // Grouped, a change can sit inside one folder, or be a move: what the folders stand for counts.
+  view.shape === 'folders'
+    ? view.nodes.some((node) => node.status !== 'context')
+    : view.edges.some((edge) => edge.status !== 'unchanged' || !!edge.cycle) || view.nodes.some((node) => node.status === 'moved');
+
+/**
+ * The Explanation's overview of the graph, as diagrams (the app's overview card and an export alike): each view's
+ * `overviewView`, the module view first, each only when it shows a change. A view too large to draw is its list.
+ */
+export function overviewDependencyDiagrams(graph: DependencyGraph): ExplanationDiagram[] {
+  const out: ExplanationDiagram[] = [];
+  const legend = ' Thick arrows are added, dotted ones removed.';
+  for (const kind of ['modules', 'calls'] as const) {
+    const overview = graph.overviewViews[kind];
+    if (!overviewChanged(overview)) continue;
+    const noun = kind === 'modules' ? 'import' : 'call';
+    const added = overview.counted.edges.filter((edge) => edge.status === 'added').length;
+    const removed = overview.counted.edges.filter((edge) => edge.status === 'removed').length;
+    const movedCount = overview.counted.nodes.filter((node) => node.status === 'moved').length;
+    const changes = [added ? plural(added, `new ${noun}`) : '', removed ? `${removed} removed` : ''].filter(Boolean).join(', ');
+    // Only the cycles still whole without test files and hubs, named as the graph names them.
+    const byId = new Map(overview.counted.nodes.map((node) => [node.id, node]));
+    const name = (id: string) => {
+      const node = byId.get(id);
+      return node ? (node.detail && !id.endsWith('/') ? `${node.detail}${node.label}` : node.label) : id;
+    };
+    const kept = kind === 'modules' ? (overview.cycles ?? []) : [];
+    const cycles = kept.length ? ` New import ${kept.length === 1 ? 'cycle' : 'cycles'}: ${kept.map((cycle) => cycle.map(name).join(' → ')).join('; ')}.` : '';
+    const moved = kind === 'calls' && movedCount ? ` ${plural(movedCount, 'moved definition')}.` : '';
+    const listOnly = overview.shape === 'list';
+    const dependency: DependencyDiagramData = {
+      view: kind,
+      nodes: overview.nodes,
+      edges: overview.edges,
+      ...(kept.length ? { cycles: kept.length } : {}),
+      summary: changeSummary({ view: kind, nodes: overview.counted.nodes, edges: overview.counted.edges, ...(kept.length ? { cycles: kept.length } : {}) }),
+      ...(overview.notes.length ? { notes: overview.notes } : {}),
+      ...(listOnly ? { listOnly: true as const } : {}),
+    };
+    // A list has no picture: an export carries its view, not a drawing.
+    const { source, links } = listOnly ? { source: '', links: [] } : dependencyMermaid(dependency);
+    out.push({
+      id: `dependencies-${kind}`,
+      kind: 'architecture',
+      title: kind === 'modules' ? 'Module dependencies this PR changes' : 'Calls this PR changes',
+      question: kind === 'modules' ? 'Which imports this PR adds and removes.' : 'Which calls between definitions this PR adds, removes or moves.',
+      takeaway: `${changes ? `${changes}.` : ''}${moved}${cycles}${listOnly ? '' : legend}`.trim(),
+      ...(source ? { mermaid: source } : {}),
       ...(links.length ? { links } : {}),
       status: 'ready',
       computed: true,

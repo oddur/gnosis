@@ -42,6 +42,8 @@ void app.whenReady().then(async () => {
     const oldBriefUrl = await build('diffs', 'brief', (snapshot) => ({ ...snapshot, view: 'brief' }) as ExplanationSnapshot, 'brief-old');
     // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
     const dependenciesUrl = await build('diffs', 'dependencies');
+    // The overview's own view of a large app's PR: test files left out and hub imports named in quiet notes.
+    const hubsUrl = await build('diffs', 'dependency-hubs');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -454,9 +456,10 @@ void app.whenReady().then(async () => {
     const graphDrawn = `!!${graph}?.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`;
     await wait(graphDrawn, 'the exported dependency graph');
     const summary = await js<string[][]>(`[...${graph}.querySelectorAll('.dependency-summary-part')].map(p=>[p.dataset.kind,p.dataset.count,p.dataset.added,p.dataset.removed])`);
+    // The overview's view: only what changed, so log.ts and the unchanged imports are not counted.
     assert.deepEqual(summary.slice(0, 2), [
-      ['modules', '5', '1', '12'],
-      ['imports', '5', '3', '13'],
+      ['modules', '4', '1', '12'],
+      ['imports', '3', '3', '13'],
     ], 'the summary line');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
@@ -472,6 +475,17 @@ void app.whenReady().then(async () => {
     assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-row').length`), pictureEdges, 'a row per import drawn');
     assert.equal(await js(`[...${graph}.querySelectorAll('.dependency-glyph')].every(g=>g.getAttribute('aria-hidden')==='true'&&g.nextElementSibling?.classList.contains('sr-only'))`), true, 'each glyph has its word');
     await capture('export-dependencies-list');
+
+    // The overview of a large app's PR: the three changes drawn, its notes under the summary, as in the app.
+    await open(hubsUrl);
+    await wait(graphDrawn, 'the exported hub overview');
+    assert.equal(await js<number>(`${graph}.querySelectorAll('svg g.node').length`), 6, 'six modules drawn');
+    const notes = await js<string[]>(`[...${graph}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`);
+    assert.equal(notes.length, 2, notes.join(' | '));
+    assert.match(notes[0], /^2 test files\b/);
+    assert.ok(notes[1].includes('audio/player.ts') && notes[1].includes('settings.ts'), notes[1]);
+    assert.equal(await js(`!!${graph}.querySelector('.dependency-graph-full')`), false, 'no link to Changes in an export');
+    await capture('export-dependency-hubs');
 
 
     // Nothing but the files themselves was requested, and the policy refused nothing.

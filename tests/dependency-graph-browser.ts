@@ -10,7 +10,9 @@ import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
  * `?dependency-graph` scenario (tests/fixtures/dependency-graph.ts): Changes' Dependencies view draws the module graph
  * with its legend, its summary line and its changes named in words, folds the 12 removed files and opens them in
  * place, shows the same graph as a list, switches to the call graph, and a node opens its file; the Explanation's overview shows the same
- * graph, marked as built from the code; and an export carries it drawn in light and dark.
+ * graph, marked as built from the code; and an export carries it drawn in light and dark. On a large app's PR
+ * (`?dependency-graph=hubs`), the overview draws only the three real changes, small, with tests and hubs as notes, and
+ * "Full graph in Changes" opens the full view, where Show tests takes the tests out.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -148,6 +150,52 @@ void app.whenReady().then(async () => {
       await wait(`${card('dependencies-modules', overview)}?.querySelector('.explanation-diagram-mermaid')?.dataset.rendered==='${theme}'`, `the overview graph in ${theme}`);
       await capture(`explanation-dependencies-${theme}`);
     }
+
+    // ── The overview's own view of a large app's PR (`?dependency-graph=hubs`, tests/fixtures/dependency-graph.ts) ──
+    // 40 modules with hubs and test files, three real import changes: the overview draws those three, small; tests and
+    // hubs are notes. "Full graph in Changes" opens the full view, where Show tests takes the tests out.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph=hubs&theme=light`);
+    await js("localStorage.removeItem('gnosis-explanation-diagrams-collapsed')");
+    await waitForWorkbenchQueue(win.webContents);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
+    await press('Open PR');
+    await wait("[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()==='Explanation')", 'the Explanation tab');
+    await press('Explanation');
+    await wait(drawn('dependencies-modules', overview), 'the overview of the hub fixture');
+    const hubs = card('dependencies-modules', overview);
+    const hubNodes = await js<string[]>(`[...${hubs}.querySelectorAll('svg g.node .nodeLabel')].map(l=>l.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].trim())`);
+    assert.equal(hubNodes.length, 6, `the three changes and their six modules: ${hubNodes.join(', ')}`);
+    assert.ok(hubNodes.every((label) => !/\.test\.ts|^(?:log|errors|settings)\.ts/.test(label)), `no test file and no hub: ${hubNodes.join(', ')}`);
+    assert.equal(await js<number>(`${hubs}.querySelectorAll('svg path[data-edge]').length`), 3, 'only the changed imports');
+    const height = await js<number>(`${hubs}.querySelector('.explanation-diagram-mermaid svg').getBoundingClientRect().height`);
+    const screen = await js<number>('innerHeight');
+    assert.ok(height > 0 && height < screen, `the picture fits one screen: ${height}px of ${screen}px`);
+    const notes = await js<string[]>(`[...${hubs}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`);
+    assert.equal(notes.length, 2, notes.join(' | '));
+    assert.match(notes[0], /^2 test files\b/);
+    assert.ok(notes[1].includes('audio/player.ts') && notes[1].includes('settings.ts'), notes[1]);
+    await js(`${hubs}.scrollIntoView({block:'start'})`);
+    for (const theme of ['dark', 'light'] as const) {
+      await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
+      await wait(`${hubs}?.querySelector('.explanation-diagram-mermaid')?.dataset.rendered==='${theme}'`, `the hub overview in ${theme}`);
+      await capture(`explanation-dependency-hubs-${theme}`);
+    }
+    // "Full graph in Changes": the Dependencies view, with one hop of context, the hubs and the tests.
+    await press('Full graph in Changes', overview);
+    await wait(drawn('dependencies-modules', dialog), 'the full graph in Changes');
+    const full = card('dependencies-modules', dialog);
+    const testNodes = `[...${full}.querySelectorAll('svg g.node')].filter(n=>n.textContent.includes('.test.ts')).length`;
+    assert.ok((await js<number>(`${full}.querySelectorAll('svg g.node').length`)) > 6, 'the full view draws more than the overview');
+    assert.ok((await js<number>(testNodes)) > 0, 'with the tests');
+    const testsSwitch = `${dialog}.querySelector('.dependency-tests-switch')`;
+    assert.equal(await js(`${testsSwitch}.getAttribute('aria-checked')`), 'true', 'Show tests is on in Changes');
+    await capture('changes-dependency-hubs');
+    await js(`${testsSwitch}.click()`);
+    await wait(`${testsSwitch}.getAttribute('aria-checked')==='false'&&${drawn('dependencies-modules', dialog)}&&${testNodes}===0`, 'Show tests off takes the tests out');
+    await capture('changes-dependency-hubs-no-tests');
+    await js(`${testsSwitch}.click()`);
+    await wait(`${testsSwitch}.getAttribute('aria-checked')==='true'&&${drawn('dependencies-modules', dialog)}&&${testNodes}>0`, 'and on again brings them back');
 
     // ── Export: the overview graph, drawn in both themes ──
     await loadWorkbenchPage(win, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=diffs&fixture=dependencies`, {

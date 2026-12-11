@@ -83,17 +83,20 @@ export function useDependencyView(diagram: ExplanationDiagram): DependencyView |
       diagram: { ...diagram, mermaid: source, ...(links.length ? { links } : {}) },
       foldNodes: new Map(folds.map(({ node, fold }) => [node, fold])),
       folds: displayGraph(data, open).folds,
-      // The Text version: the summary line, then the list as text, glyphs and all.
-      text: [summaryText(changeSummary(data)), listText(changeList(data, open))].filter(Boolean).join('\n\n'),
+      // The Text version: the summary line and its notes, then the list as text, glyphs and all.
+      text: [summaryText(changeSummary(data)), (data.notes ?? []).join('\n'), listText(changeList(data, open))].filter(Boolean).join('\n\n'),
     };
   }, [data, diagram, open]);
   if (!data || !drawn) return undefined;
-  return { data, ...drawn, open, toggle, asList, setAsList: switchList, foldable: data.foldable !== false, focus, focused };
+  // Too large to draw (the overview's list fallback): only the list.
+  return { data, ...drawn, open, toggle, asList: asList || !!data.listOnly, setAsList: switchList, foldable: data.foldable !== false, focus, focused };
 }
 
 /** Above the picture: the Show as list switch and the legend. */
 export function DependencyChangeBar({ view }: { view: DependencyView }) {
   const marks = useMemo(() => legendMarks(displayGraph(view.data, view.open)), [view.data, view.open]);
+  // A list with no picture to switch to: its glyphs say each change, so there is no legend either.
+  if (view.data.listOnly) return null;
   return (
     <div className="dependency-change-bar">
       <button
@@ -121,6 +124,13 @@ export function DependencyChangeFooter({ view }: { view: DependencyView }) {
   return (
     <div className="dependency-change-footer">
       <DependencySummary parts={parts} />
+      {!!view.data.notes?.length && (
+        <ul className="dependency-change-notes" data-testid="dependency-notes">
+          {view.data.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
       {!view.asList && opened.length > 0 && (
         <div className="dependency-fold-controls">
           {opened.map((fold) => (

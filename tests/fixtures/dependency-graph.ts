@@ -98,3 +98,63 @@ export function withDependencyFixture(member: { url: string; baseSha: string; he
     changedFiles: DEPENDENCY_FIXTURE_FILES.map((filename) => ({ filename, status: filename.endsWith('batch.ts') ? 'added' : 'modified', additions: 3, deletions: 1 })),
   };
 }
+
+/** An import from one file of the hub fixture to another, as a relative specifier without its extension. */
+function relative(from: string, to: string): string {
+  const up = from.split('/').slice(0, -1);
+  const target = to.replace(/\.ts$/, '').split('/');
+  let common = 0;
+  while (common < up.length && up[common] === target[common]) common++;
+  const climb = up.length - common;
+  return `${climb ? '../'.repeat(climb) : './'}${target.slice(common).join('/')}`;
+}
+
+/** The hub fixture's three widely imported modules. */
+export const HUB_FILES = ['core/log.ts', 'core/errors.ts', 'core/settings.ts'];
+/** Its six test files. */
+export const HUB_TEST_FILES = ['tests/audio.test.ts', 'tests/video.test.ts', 'tests/network.test.ts', 'tests/storage.test.ts', 'tests/launch.test.ts', 'tests/app.test.ts'];
+const HUB_AREAS = ['audio', 'video', 'network', 'storage', 'launch'];
+const HUB_FEATURES = HUB_AREAS.flatMap((area) => ['player', 'store', 'view', 'service', 'model'].map((name) => `features/${area}/${name}.ts`));
+const HUB_APP = ['app/main.ts', 'app/window.ts', 'app/menu.ts', 'app/tray.ts', 'ui/panel.ts', 'ui/theme.ts'];
+
+/**
+ * A PR shaped like a large app's (tests/dependency-graph-overview.test.ts, and `?dependency-graph=hubs` in the
+ * workbench): 40 modules, three hubs (log.ts, errors.ts, settings.ts) that nearly every module imports, six test files
+ * that import several modules each, and three real import changes: the audio player now imports network's service.ts,
+ * the launch player stops importing menu.ts, and window.ts now imports theme.ts. The audio player also starts importing
+ * settings.ts, a hub, and two test files add an import. The full view in Changes draws the lot; the overview draws the
+ * three changes. With `testsOnly`, only three test files change their imports.
+ */
+export function hubGraphFixture({ testsOnly = false }: { testsOnly?: boolean } = {}): DependencyGraph {
+  const imports = new Map<string, string[]>();
+  const add = (from: string, ...to: string[]) => imports.set(from, [...(imports.get(from) ?? []), ...to]);
+  for (const path of HUB_FEATURES) {
+    add(path, 'core/log.ts', 'core/errors.ts');
+    const area = path.split('/')[1];
+    if (path.endsWith('player.ts')) add(path, `features/${area}/store.ts`, 'core/settings.ts');
+    if (path.endsWith('view.ts')) add(path, `features/${area}/model.ts`, 'ui/panel.ts');
+    if (path.endsWith('service.ts')) add(path, 'core/settings.ts');
+  }
+  // The audio player starts importing settings.ts in this PR, so it does not already.
+  imports.set('features/audio/player.ts', ['core/log.ts', 'core/errors.ts', 'features/audio/store.ts']);
+  add('features/launch/player.ts', 'app/menu.ts');
+  for (const path of HUB_APP) add(path, 'core/log.ts', 'core/settings.ts');
+  add('app/main.ts', 'app/window.ts', 'app/menu.ts', 'app/tray.ts');
+  HUB_TEST_FILES.forEach((path, i) => add(path, 'core/log.ts', ...[0, 1, 2, 3].map((k) => HUB_FEATURES[(i * 4 + k) % HUB_FEATURES.length])));
+  const after = new Map([...imports].map(([path, list]) => [path, [...list]]));
+  const now = (path: string) => imports.get(path) ?? [];
+  if (!testsOnly) {
+    after.set('features/audio/player.ts', [...now('features/audio/player.ts'), 'features/network/service.ts', 'core/settings.ts']);
+    after.set('features/launch/player.ts', now('features/launch/player.ts').filter((path) => path !== 'app/menu.ts'));
+    after.set('app/window.ts', [...now('app/window.ts'), 'ui/theme.ts']);
+  }
+  for (const path of HUB_TEST_FILES.slice(0, testsOnly ? 3 : 2)) after.set(path, [...now(path), 'app/tray.ts']);
+  const all = [...HUB_FILES, ...HUB_FEATURES, ...HUB_APP, ...HUB_TEST_FILES];
+  const changed = new Set(all.filter((path) => JSON.stringify(now(path)) !== JSON.stringify(after.get(path) ?? [])));
+  const factsOf = (path: string, list: string[] | undefined) => facts((list ?? []).map((to) => relative(path, to)));
+  return buildDependencyGraph({
+    changed: [...changed].map((path) => ({ path, status: 'modified', language: 'typescript' as const, before: factsOf(path, imports.get(path)), after: factsOf(path, after.get(path)) })),
+    neighbours: all.filter((path) => !changed.has(path)).map((path) => ({ path, language: 'typescript' as const, facts: factsOf(path, imports.get(path)) })),
+    files: { base: all, head: all },
+  });
+}

@@ -22,6 +22,12 @@ export interface DependencyDiagramData {
   cycles?: number;
   /** An export without a drawing for every fold opened: its folds stay closed. */
   foldable?: false;
+  /** The summary line, when it counts more than is drawn (the overview: the edges noted at hubs). */
+  summary?: SummaryPart[];
+  /** Quiet lines under the summary (the overview: test files left out, edges noted at hubs, the grouping). */
+  notes?: string[];
+  /** Too large to draw: shown as the list only (the overview, lib/dependency-graph.ts `overviewView`). */
+  listOnly?: true;
 }
 
 /** A node as drawn: a graph node, the old place of a moved one, or a fold. */
@@ -210,7 +216,8 @@ export const nodeNote = (node: GraphNode) => (node.movedFrom ? `${node.renamed ?
 /** An edge's words: "added", "removed", "before the move", "after the move", with "cycle" on a new cycle. */
 export function edgeWords(edge: DisplayEdge): string {
   if (edge.moved) return edge.status === 'removed' ? 'before the move' : 'after the move';
-  const word = edge.status === 'unchanged' ? '' : edge.status;
+  // An edge between two folders stands for each import it joins: "3 added".
+  const word = [edge.count && edge.count > 1 ? String(edge.count) : '', edge.status === 'unchanged' ? '' : edge.status].filter(Boolean).join(' ');
   return edge.cycle ? (word ? `${word}, cycle` : 'cycle') : word;
 }
 
@@ -293,6 +300,7 @@ export interface SummaryPart {
  * moved node, and the edges that changed only because a node moved, are counted as the move.
  */
 export function changeSummary(data: DependencyDiagramData): SummaryPart[] {
+  if (data.summary) return data.summary;
   const parts: SummaryPart[] = [];
   const nodes = data.nodes;
   const nodeKind = data.view === 'modules' ? 'modules' : 'definitions';
@@ -381,7 +389,8 @@ export function changeList(data: DependencyDiagramData, open: ReadonlySet<string
     display.edges
       .filter((edge) => edge.from === id)
       .map((edge): ListRow => {
-        const words = edge.moved ? edgeWords(edge) : edge.cycle ? 'cycle' : undefined;
+        const many = edge.count && edge.count > 1 ? `${edge.count} ${data.view === 'modules' ? 'imports' : 'calls'}` : '';
+        const words = [many, edge.moved ? edgeWords(edge) : edge.cycle ? 'cycle' : ''].filter(Boolean).join(', ') || undefined;
         return { mark: edgeMark(edge), text: `${data.view === 'modules' ? 'imports' : 'calls'} ${name(edge.to, edge.moved)}`, ...(words ? { note: words } : {}), nested: data.view === 'calls', ref: `${edge.from}→${edge.to}:${edge.status}${edge.moved ? ':moved' : ''}` };
       });
   if (data.view === 'modules')

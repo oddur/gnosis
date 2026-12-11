@@ -1,7 +1,7 @@
 import type { DefinitionKind } from './syntax-scope';
 import { MAX_OPEN_POINT_LENGTH } from './open-points';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
-import type { DependencyDiagramData } from './dependency-graph-display';
+import type { DependencyDiagramData, SummaryPart } from './dependency-graph-display';
 import type { GraphEdge, GraphNode } from './dependency-graph';
 import type { SvgIllustration } from './svg-illustration';
 import { normalizeMechanism, type MechanismScene } from './mechanism';
@@ -370,6 +370,9 @@ export const SNAPSHOT_LIMITS = {
   dependencyNodes: 400,
   dependencyEdges: 4000,
   dependencyVariants: 8,
+  /** A dependency graph view's quiet notes (the overview's tests left out, hub notes) and summary parts. */
+  dependencyNotes: 20,
+  dependencySummary: 8,
   /** A section's migrations with a schema view. */
   schemaReports: 50,
   /** A hunk's inline explanations, and the linked code spans of one (lib/symbol-notes.ts keeps 120 per explanation). */
@@ -492,6 +495,8 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
   const value = object(v, 'diagram');
   const kind = (DIAGRAM_KINDS as readonly unknown[]).includes(value.kind) ? (value.kind as DiagramKind) : fail('diagram kind is unknown');
   const mermaid = value.mermaid === undefined ? undefined : object(value.mermaid, 'diagram drawing');
+  // The overview's dependency list, too large to draw, has its view and no drawing (lib/dependency-graph.ts).
+  const listOnly = value.computed === true && isObject(value.dependency) && value.dependency.listOnly === true && !mermaid && value.illustration === undefined;
   // The app's own checks: a Mermaid source that could configure the renderer, or an illustration out of bounds, is out.
   const checked = normalizeExplanationDiagram({
     id: value.id,
@@ -500,7 +505,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     question: value.question,
     takeaway: value.takeaway,
     status: 'ready',
-    ...(mermaid ? { mermaid: mermaid.source } : {}),
+    ...(mermaid ? { mermaid: mermaid.source } : listOnly ? { mermaid: 'flowchart LR' } : {}),
     ...(value.illustration !== undefined ? { svgIllustration: value.illustration } : {}),
     ...(code === 'diffs' && value.links !== undefined ? { links: value.links } : {}),
     ...(value.computed === true ? { computed: true } : {}),
@@ -515,7 +520,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     title: checked.title,
     question: checked.question,
     takeaway: checked.takeaway,
-    mermaid: checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
+    mermaid: !listOnly && checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
     illustration: checked.svgIllustration && (code === 'none' ? withoutEvidence(checked.svgIllustration) : checked.svgIllustration),
     links: code === 'diffs' && checked.links?.length ? checked.links : undefined,
     computed: checked.computed,
@@ -525,6 +530,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
 
 const NODE_STATUSES = ['added', 'removed', 'moved', 'changed', 'context'] as const;
 const EDGE_STATUSES = ['added', 'removed', 'unchanged'] as const;
+const SUMMARY_KINDS = ['modules', 'definitions', 'imports', 'calls', 'moved', 'cycles'] as const;
 const oneOf = <T extends string>(v: unknown, values: readonly T[], what: string): T => ((values as readonly unknown[]).includes(v) ? (v as T) : fail(`${what} is unknown`));
 
 /** A dependency graph view: known fields only, within limits; no file or line to link to without code. */
@@ -551,6 +557,7 @@ function validateDependency(v: unknown, code: SnapshotCode): SnapshotDependency 
       to: string(edge.to, 'dependency edge', 2000),
       status: oneOf(edge.status, EDGE_STATUSES, 'dependency edge status'),
       cycle: edge.cycle === true ? true : undefined,
+      count: edge.count === undefined ? undefined : count(edge.count, 'dependency edge count'),
     });
   });
   const variants =
@@ -568,6 +575,21 @@ function validateDependency(v: unknown, code: SnapshotCode): SnapshotDependency 
     nodes,
     edges,
     cycles: value.cycles === undefined ? undefined : count(value.cycles, 'dependency cycles'),
+    summary:
+      value.summary === undefined
+        ? undefined
+        : list(value.summary, 'dependency summary', SNAPSHOT_LIMITS.dependencySummary).map((raw): SummaryPart => {
+            const part = object(raw, 'dependency summary part');
+            return {
+              kind: oneOf(part.kind, SUMMARY_KINDS, 'dependency summary kind'),
+              count: count(part.count, 'dependency summary count'),
+              noun: string(part.noun, 'dependency summary noun', 40),
+              added: count(part.added, 'dependency summary count'),
+              removed: count(part.removed, 'dependency summary count'),
+            };
+          }),
+    notes: value.notes === undefined ? undefined : list(value.notes, 'dependency notes', SNAPSHOT_LIMITS.dependencyNotes).map((note) => string(note, 'dependency note', 2000)),
+    listOnly: value.listOnly === true ? (true as const) : undefined,
     variants,
   });
 }

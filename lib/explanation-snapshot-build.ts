@@ -398,6 +398,14 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
     ...(diagram.computed ? { computed: true as const } : {}),
   };
   const links = code === 'diffs' && diagram.links?.length ? { links: diagram.links } : {};
+  // A dependency view past an export's limits is left out, never failing the export (lib/dependency-graph.ts keeps the
+  // overview's within them).
+  if (diagram.dependency && (diagram.dependency.nodes.length > SNAPSHOT_LIMITS.dependencyNodes || diagram.dependency.edges.length > SNAPSHOT_LIMITS.dependencyEdges)) return undefined;
+  // The overview's list, too large to draw: its view only, no drawing.
+  if (diagram.dependency?.listOnly && !diagram.mermaid) {
+    const dependency = await snapshotDependency(diagram.dependency, code, 'architecture', renderers);
+    return { ...base, dependency };
+  }
   if (diagram.mermaid) {
     const kind: MermaidKind = mermaidKindOf(diagram.kind);
     try {
@@ -433,9 +441,17 @@ async function snapshotDiagram(diagram: ExplanationDiagram, code: SnapshotCode, 
  */
 async function snapshotDependency(data: DependencyDiagramData, code: SnapshotCode, kind: MermaidKind, renderers: SnapshotRenderers): Promise<SnapshotDependency> {
   const nodes = code === 'diffs' ? data.nodes : data.nodes.map(({ path: _path, line: _line, ...node }) => node);
-  const view: SnapshotDependency = { view: data.view, nodes, edges: data.edges, ...(data.cycles ? { cycles: data.cycles } : {}) };
+  const view: SnapshotDependency = {
+    view: data.view,
+    nodes,
+    edges: data.edges,
+    ...(data.cycles ? { cycles: data.cycles } : {}),
+    ...(data.summary ? { summary: data.summary } : {}),
+    ...(data.notes?.length ? { notes: data.notes } : {}),
+    ...(data.listOnly ? { listOnly: true as const } : {}),
+  };
   const folds = foldGroups(view);
-  if (!folds.length || folds.length > EXPORT_FOLDS) return view;
+  if (data.listOnly || !folds.length || folds.length > EXPORT_FOLDS) return view;
   const variants: NonNullable<SnapshotDependency['variants']> = [];
   try {
     for (let mask = 1; mask < 1 << folds.length; mask++) {

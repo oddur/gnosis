@@ -93,6 +93,7 @@ The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
 - Mermaid renders again when the theme switches.
 - Status colours are never used, and colour is never the only signal.
 - The dependency graph, built from the code (`lib/dependency-graph-display.ts`), names every node's change in a chip (Added, Removed, Changed, Moved, Old place) and reserves that row on unchanged nodes, so the marks never move the layout. A summary line, a list view and folds for 10 or more siblings added or removed together sit around it (`components/DependencyChange.tsx`).
+- The Explanation's overview, and its export, show the dependency graph's own small view (`overviewView` in `lib/dependency-graph.ts`): only the new and removed edges, moved definitions and new cycles, with the modules at their ends. Test files are left out and counted in a note. A module with 8 or more unchanged importers (a hub) is not drawn unless its own imports changed; the new imports of it are counted in the summary and named in a note ("player.ts: also imports log.ts (new)"). Past 14 nodes or 16 edges, modules group by folder; past that, the summary and the list show instead of a picture. The card shows only when a change outside test files remains, and "Full graph in Changes" opens the Dependencies view, which keeps the full view with one hop of context and a Show tests switch.
 
 Chat reads each diagram's text version. Exports include the saved Mermaid source or SVG.
 

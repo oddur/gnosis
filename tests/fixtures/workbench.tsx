@@ -11,7 +11,7 @@ import { setupViews, setupPreferences, type OnboardingState, type SetupDraft } f
 import { checksMocks } from './pr-checks';
 import { markdownBefore, markdownAfter, markdownFiles } from './markdown-review';
 import { schemaDiffContents, schemaDiffFiles, schemaReportFor, withSchemaFixture } from './schema-diff';
-import { dependencyContents, dependencyFiles, dependencyGraphFixture, withDependencyFixture } from './dependency-graph';
+import { dependencyContents, dependencyFiles, dependencyGraphFixture, hubGraphFixture, withDependencyFixture } from './dependency-graph';
 import { prBadgePreview } from '../../lib/pr-badge-preview';
 import { fileFilterMocks, filterFixtureFiles } from './file-filters';
 import { diffGapContents, diffGapFiles, staleDiffFiles } from './diff-gaps';
@@ -228,6 +228,7 @@ const schemaScenario = new URLSearchParams(location.search).has('schema-diff');
 if (schemaScenario) Object.assign(review, withSchemaFixture(review, prefix));
 // The dependency graph (tests/dependency-graph-browser.ts), with `?dependency-graph`: the explanation is one PR's.
 const dependencyScenario = new URLSearchParams(location.search).has('dependency-graph');
+const dependencyHubs = new URLSearchParams(location.search).get('dependency-graph') === 'hubs';
 if (dependencyScenario) Object.assign(review, withDependencyFixture(members[0]));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
@@ -1201,7 +1202,8 @@ const mocks = {
     schemaScenario ? Promise.resolve(schemaReportFor(request)) : Promise.reject(new Error('This fixture reads no schema.')),
   // Only `?dependency-graph` builds a graph; elsewhere a read fails as a read, never a throw.
   dependencyGraph: () =>
-    dependencyScenario ? Promise.resolve(dependencyGraphFixture('', { legacy: true })) : Promise.reject(new Error('This fixture builds no dependency graph.')),
+    // `?dependency-graph=hubs`: a large app's PR, with hubs and test files (the overview's own view).
+    dependencyScenario ? Promise.resolve(dependencyHubs ? hubGraphFixture() : dependencyGraphFixture('', { legacy: true })) : Promise.reject(new Error('This fixture builds no dependency graph.')),
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];
@@ -1622,6 +1624,19 @@ if (regenerateVersions) {
       return Promise.resolve({ reviewId, prUrl: review.prUrl, prTitle: review.prTitle, author: review.author });
     },
     loadReview: (id: string) => (versions.has(id) ? Promise.resolve(versions.get(id)) : loadReview(id)),
+  });
+}
+// ?dependency-graph=hubs (tests/dependency-graph-browser.ts): "Fix reconnect" gets an explanation of its own, one PR's,
+// so its overview's "Full graph in Changes" opens that PR's Dependencies view.
+if (dependencyHubs) {
+  const url = 'https://github.com/klang/engine/pull/150';
+  const explained: ReviewGuide = { ...review, reviewId: 'dependency-hubs-review', prUrl: url, prTitle: otherTitles[0], snapshot: undefined, headSha: members[0].headSha, baseSha: members[0].baseSha };
+  const entry: ReviewHistoryEntry = { id: 'dependency-hubs-review', prTitle: otherTitles[0], prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+  const listReviews = mocks.listReviews;
+  const loadReview = mocks.loadReview;
+  Object.assign(mocks, {
+    listReviews: async () => [...(await listReviews()), entry],
+    loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
   });
 }
 // ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).

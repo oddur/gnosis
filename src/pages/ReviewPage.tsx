@@ -86,6 +86,8 @@ export interface ChangesFileTarget {
   line?: number;
   endLine?: number;
   side?: 'before' | 'after';
+  /** Open Changes' Dependencies view, the full graph, rather than a file (`path` is empty). */
+  dependencies?: true;
 }
 
 interface Props {

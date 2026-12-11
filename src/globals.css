@@ -7386,6 +7386,11 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
   .dependency-list-switch[data-on] .dependency-list-switch-thumb { background:Highlight; }
 }
 .dependency-graph-notes { margin:8px 0 0;padding:0 16px 0 32px;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+/* The overview's own view (lib/dependency-graph.ts overviewView): the link to the full graph at the bar's end, quiet
+   notes under the summary (tests left out, imports of widely used modules), and a picture never taller than a screen. */
+.dependency-graph-full { margin-left:auto; }
+.dependency-change-notes { flex-basis:100%;margin:0;padding:0;list-style:none;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5;overflow-wrap:anywhere; }
+.dependency-graph[data-mode='overview'] .explanation-diagram-mermaid svg { max-height:min(60vh, 560px); }
 .dependency-graph-status { display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;color:var(--muted-foreground);font-size:var(--type-control); }
 .dependency-graph-status p { margin:0; }
 .dependency-graph-dialog-body { flex:1;min-height:0;overflow:auto;padding:0 16px 16px; }
