@@ -748,6 +748,9 @@ void app.whenReady().then(async () => {
     // A plain file ignores `pass`, and drops it from the URL all the same.
     await openFresh(`${fileUrl}#pass=x&s=2`);
     await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.readerSection==='2'&&!location.hash.includes('pass')", 'a plain file ignores pass');
+    // A `#pass=` added after the open reader's fragment: the reader still follows `s` (popstate comes first), and pass goes.
+    await js("location.hash='#s=3#pass=abc'");
+    await wait("document.documentElement.dataset.readerSection==='3'&&location.hash==='#s=3'", 'the open reader lands on section 3, pass removed');
     // No WebCrypto or gzip streams: a plain "can't decrypt in this browser", and no passphrase field.
     await win.loadURL(unsupportedUrl);
     await wait('document.documentElement.dataset.snapshotUnsupported!==undefined', "the browser can't decrypt");

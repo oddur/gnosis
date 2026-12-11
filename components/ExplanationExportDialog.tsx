@@ -151,6 +151,8 @@ export function ExplanationExportDialog({
   const session = useRef(0);
   const isOpen = useRef(open);
   isOpen.current = open;
+  const showingResult = useRef(false);
+  showingResult.current = exported !== undefined;
   // Each wordlist request has a number; a result for an older one (closed, Encrypt off, another mode) is dropped.
   const wordsRequest = useRef(0);
   // Every passphrase is dropped when the dialog closes or Encrypt goes off: the next export starts plain.
@@ -186,7 +188,7 @@ export function ExplanationExportDialog({
       setEncrypt(false);
       setMode('generate');
       forget();
-    }
+    } else if (showingResult.current) forget(); // Another explanation or version: the old link ending goes.
     setGeneration((n) => n + 1);
   }, [open, review.reviewId, version]);
   const repos = explanationRepos(review);

@@ -231,7 +231,7 @@ void test('a link ending carries any passphrase, and taking it out keeps the oth
   // Added after a URL that already had a fragment: still found, and every other key kept.
   assert.deepEqual(takePassFragment(`#s=3${passFragment('a & b')}`), { passphrase: 'a & b', hash: '#s=3' });
   assert.deepEqual(takePassFragment(`#s=3${passFragment('a & b')}&line=R1`), { passphrase: 'a & b', hash: '#s=3&line=R1' });
-  assert.deepEqual(takePassFragment(`#key=abc&s=2#pass=x#line=R4`), { passphrase: 'x', hash: '#key=abc&s=2&line=R4' });
+  assert.deepEqual(takePassFragment(`#key=abc&s=2#pass=x#line=R4`), { passphrase: 'x', hash: '#key=abc&s=2#line=R4' });
   // More than one: the first non-empty counts, and all are removed.
   assert.deepEqual(takePassFragment('#pass=&s=1&pass=first&pass=second'), { passphrase: 'first', hash: '#s=1' });
   // No pass anywhere: the fragment is not rewritten, a `#` in it included.

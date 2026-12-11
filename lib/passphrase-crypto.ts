@@ -156,24 +156,27 @@ export function passFragment(passphrase: string): string {
 }
 
 /**
- * The passphrase a fragment carries, if any, and the fragment without it: every other pair kept as it was written, so
- * `#pass=…&s=3` leaves `#s=3`, and an empty result is `''`. A `#` inside the fragment also separates pairs, so a link
- * ending added after a URL that already had one (`#s=3#pass=…`) still works. With more than one `pass`, the first
- * non-empty one counts; every `pass` is removed. With none, the fragment comes back unchanged.
+ * The passphrase a fragment carries, if any, and the fragment without it. Only each `pass` pair and the separator
+ * before it are removed; the rest stays exactly as written, so `#pass=…&s=3` leaves `#s=3`, and an empty result is
+ * `''`. A `#` inside the fragment also separates pairs, so a link ending added after a URL that already had one
+ * (`#s=3#pass=…`) still works. With more than one `pass`, the first non-empty one counts. With none, the fragment comes
+ * back unchanged.
  */
 export function takePassFragment(hash: string): { passphrase?: string; hash: string } {
   let passphrase: string | undefined;
   let found = false;
-  const kept: string[] = [];
-  for (const part of hash.replace(/^#/, '').split(/[&#]/)) {
-    if (!part) continue;
-    const pass = parseShareFragment(part).get(PASS_FRAGMENT_KEY);
-    if (pass === undefined) kept.push(part);
+  let kept = '';
+  // Pairs and the separators between them: [pair, separator, pair, …].
+  const pieces = hash.replace(/^#/, '').split(/([&#])/);
+  for (let at = 0; at < pieces.length; at += 2) {
+    const part = pieces[at];
+    const pass = part ? parseShareFragment(part).get(PASS_FRAGMENT_KEY) : undefined;
+    if (pass === undefined) kept += (kept ? (pieces[at - 1] ?? '') : '') + part;
     else {
       found = true;
       if (passphrase === undefined && normalizePassphrase(pass)) passphrase = pass;
     }
   }
   if (!found) return { hash };
-  return { ...(passphrase === undefined ? {} : { passphrase }), hash: kept.length ? `#${kept.join('&')}` : '' };
+  return { ...(passphrase === undefined ? {} : { passphrase }), hash: kept ? `#${kept}` : '' };
 }

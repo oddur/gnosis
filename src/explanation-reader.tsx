@@ -61,22 +61,46 @@ function start() {
   const linkPassphrase = takeLinkPassphrase();
   // The system's theme before the first render: diagrams read it when they mount.
   document.documentElement.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
+  // A `#pass=` added to the open page, whatever the file: taken out at once, on popstate (which comes first, and which
+  // the reader follows: registered here, before it mounts) and on hashchange. A locked file then tries it.
+  let onLinkPassphrase: ((passphrase: string) => void) | undefined;
+  const takeOut = () => {
+    const passphrase = takeLinkPassphrase();
+    if (passphrase !== undefined) onLinkPassphrase?.(passphrase);
+  };
+  window.addEventListener('popstate', takeOut);
+  window.addEventListener('hashchange', takeOut);
   const result = read();
   const root = createRoot(container);
-  if (result.ok === true) {
-    show(root, result.snapshot);
-    // A plain file ignores a passphrase, but still keeps it out of the URL.
-    window.addEventListener('hashchange', () => void takeLinkPassphrase());
-  } else if (result.ok === 'locked') {
+  if (result.ok === true) show(root, result.snapshot);
+  else if (result.ok === 'locked') {
     const file = result.file;
     document.documentElement.dataset.snapshotLocked = '';
     const locked = () => document.documentElement.dataset.snapshotLocked !== undefined;
+    // One try at a time: a link's passphrase that comes during a try (a link's or a typed one) waits, the newest only,
+    // and is tried when that one fails.
     let trying = false;
+    let typing = false;
+    let pending: string | undefined;
     // A new screen each time, so a link's message is announced again.
     let screens = 0;
     const ask = (initialError?: UnlockError) =>
-      root.render(<ExplanationUnlock key={screens++} file={file} initialError={initialError} onUnlock={(snapshot) => locked() && show(root, snapshot)} />);
-    const tryLink = (passphrase: string) => {
+      root.render(
+        <ExplanationUnlock
+          key={screens++}
+          file={file}
+          initialError={initialError}
+          onUnlock={(snapshot) => locked() && show(root, snapshot)}
+          onBusyChange={(busy) => {
+            typing = busy;
+            if (!busy) next();
+          }}
+        />
+      );
+    const next = () => {
+      if (pending === undefined || trying || typing || !locked()) return;
+      const passphrase = pending;
+      pending = undefined;
       trying = true;
       root.render(<ExplanationUnlocking />);
       openEncrypted(file, passphrase).then(
@@ -88,17 +112,19 @@ function start() {
         },
         (e: unknown) => {
           trying = false;
-          if (locked()) ask(unlockError(e, true));
+          if (!locked()) return;
+          if (pending !== undefined) next();
+          else ask(unlockError(e, true));
         }
       );
     };
+    onLinkPassphrase = (passphrase) => {
+      if (!locked()) return;
+      pending = passphrase;
+      next();
+    };
     if (linkPassphrase === undefined) ask();
-    else tryLink(linkPassphrase);
-    // A `#pass=` added to the open page: taken out at once, and tried while the passphrase screen shows.
-    window.addEventListener('hashchange', () => {
-      const passphrase = takeLinkPassphrase();
-      if (passphrase !== undefined && locked() && !trying) tryLink(passphrase);
-    });
+    else onLinkPassphrase(linkPassphrase);
   } else {
     document.documentElement.dataset.snapshotError = result.error;
     if (result.unsupported) document.documentElement.dataset.snapshotUnsupported = '';

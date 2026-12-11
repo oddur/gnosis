@@ -54,10 +54,13 @@ export function ExplanationUnlock({
   file,
   onUnlock,
   initialError,
+  onBusyChange,
 }: {
   file: EncryptedExport;
   onUnlock: (snapshot: ExplanationSnapshot) => void;
   initialError?: UnlockError;
+  /** Whether a typed passphrase is being tried: a link's passphrase waits for it (src/explanation-reader.tsx). */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -78,6 +81,7 @@ export function ExplanationUnlock({
     const passphrase = input.current?.value ?? '';
     if (busy || !passphrase.trim()) return;
     setBusy(true);
+    onBusyChange?.(true);
     setError(undefined);
     try {
       const snapshot = await openEncrypted(file, passphrase);
@@ -87,6 +91,7 @@ export function ExplanationUnlock({
       setError(unlockError(e));
       setAttempt((n) => n + 1);
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
   // After a failed try, the field is ready for the next: focused, its text selected.
