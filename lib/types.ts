@@ -274,6 +274,11 @@ export interface TopicPlan {
   diagrams?: import('./explanation-diagrams').DiagramIntent[];
   /** Questions the diff alone cannot answer, for research (lib/research-prompt.ts). Absent in older plans. */
   openQuestions?: string[];
+  /**
+   * Cross-file research: the same questions typed, each with its kind and target (lib/research-questions.ts). Absent
+   * when the planner was not asked for kinds.
+   */
+  typedQuestions?: import('./research-questions').TypedQuestion[];
   /** An update's planner: the kept section this topic follows ("K2") or "end" (lib/explanation-reuse.ts). */
   after?: string;
 }
