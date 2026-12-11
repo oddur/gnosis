@@ -43,6 +43,7 @@ import { WorktreeRemoveDialog } from '../components/WorktreeRemoveDialog';
 import { isOverviewTab, workspaceTabTitle } from '../lib/workspace-listings';
 import { dedupeRestoredOverviews, defaultHomeTab } from '../lib/home-tab';
 import { linkErrorNotice, linkSupport, prLinkBlock, prMetadataItem, queueItemFor, routeDeepLink, type LinkAction, type LinkNotice } from '../lib/deep-link-routing';
+import type { OpenExplanationRequest } from '../lib/open-explanation';
 import { formatDeepLink, githubUrl, parseDeepLinkError, parseDeepLinkTarget, prRef, prUrl, targetFromLocation, type DeepLinkTarget } from '../lib/deep-link';
 import type { DeepLinkDelivery } from './deep-link-service';
 import type { QueueItem } from '../lib/workbench';
@@ -430,6 +431,30 @@ export function App() {
     };
     window.addEventListener('gnosis-resolve-conflicts', resolve);
     return () => window.removeEventListener('gnosis-resolve-conflicts', resolve);
+  }, [openTarget]);
+  // Settings › Usage opens a run's saved explanation, or its PR's Explanation when that one is gone (lib/open-explanation.ts).
+  useEffect(() => {
+    const opened = (event: Event) => {
+      const request = (event as CustomEvent<OpenExplanationRequest | undefined>).detail;
+      if (request && 'reviewId' in request) {
+        void openTarget({ kind: 'review', reviewId: request.reviewId }).catch((error: unknown) =>
+          toast.add({ type: 'error', title: 'Could not open the explanation', description: error instanceof Error ? error.message : String(error) })
+        );
+        return;
+      }
+      const url = request && 'url' in request ? request.url : undefined;
+      const pr = typeof url === 'string' ? prRef(url) : undefined;
+      if (!pr || typeof url !== 'string') return;
+      void (async () => {
+        let subject: QueueItem | undefined;
+        if (!queueItemFor(url, workbenchStore.getQueue())) subject = prMetadataItem(pr, await window.electronAPI.getPrMetadata(url));
+        await openTarget({ kind: 'pr', pr, tab: 'explanation' }, subject);
+      })().catch((error: unknown) =>
+        toast.add({ type: 'error', title: 'Could not open the explanation', description: error instanceof Error ? error.message : String(error) })
+      );
+    };
+    window.addEventListener('gnosis-open-explanation', opened);
+    return () => window.removeEventListener('gnosis-open-explanation', opened);
   }, [openTarget]);
   useEffect(() => {
     if (!account) return;

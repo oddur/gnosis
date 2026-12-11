@@ -4,6 +4,7 @@ import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import type { MaintainResult } from './sqlite-maintain';
 import type { ModelCallRecord, ModelRunRecord } from '../lib/model-usage';
 import type { UsageDiagnostics } from './model-usage-store';
+import type { UsagePeriod, UsageReport } from '../lib/model-usage-report';
 import type { SearchRequest, LocalSearchResponse, SearchOp } from './command-search-service';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
@@ -490,6 +491,16 @@ export function createAppDataStore() {
     async usageDiagnostics(includeTargets: boolean, now = Date.now()) {
       await flush().catch(() => undefined);
       return call<UsageDiagnostics>('usage-diagnostics', { includeTargets, now });
+    },
+    /** Settings › Usage's report for the last `days` local days. Queued rows are written first. */
+    async usageReport(days: UsagePeriod, now = Date.now()) {
+      await flush().catch(() => undefined);
+      return call<UsageReport>('usage-report', { days, now });
+    },
+    /** The last `days` local days' calls as CSV. Queued rows are written first. */
+    async usageCsv(days: UsagePeriod, now = Date.now()) {
+      await flush().catch(() => undefined);
+      return call<string>('usage-csv', { days, now });
     },
     /** Removes usage rows older than the retention period, as of `now`. */
     pruneUsage: (now = Date.now()) => call<number>('usage-prune', { now }),

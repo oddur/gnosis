@@ -549,6 +549,8 @@ export interface ReviewHistoryEntry {
   error?: string;
   model?: ModelId;
   generationDurationMs?: number;
+  /** How many sections the generated explanation has, for Settings › Usage. Unset before it completes, and on older entries. */
+  sections?: number;
   savedAt: string; // ISO date string
   unread?: boolean;
   prState?: 'open' | 'merged' | 'closed';

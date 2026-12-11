@@ -216,8 +216,13 @@ export function createRunUsage(id: string = globalThis.crypto.randomUUID()) {
 }
 export type RunUsage = ReturnType<typeof createRunUsage>;
 
-/** "412k", "1.2M", "940": token counts for one line of text. */
+/** "412k", "1.2M", "2.0B", "940": token counts for one line of text. */
 export function formatTokens(value: number): string {
+  // Settings › Usage sums 90 days: 1,959M reads as 2B, 1,450M as 1.5B. Decimals follow the rounded value.
+  if (Math.round(value / 1_000_000) >= 1_000) {
+    const billions = value / 1_000_000_000;
+    return `${billions.toFixed(Math.round(billions * 10) / 10 >= 10 ? 0 : 1).replace(/\.0$/, '')}B`;
+  }
   // 999,500 rounds to 1,000k: it reads as 1M.
   if (Math.round(value / 1_000) >= 1_000)
     return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;

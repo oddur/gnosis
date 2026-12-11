@@ -10,6 +10,18 @@ import {
   type ModelRunRecord,
   type RunStatus,
 } from '../lib/model-usage';
+import {
+  USAGE_TOP_RUNS,
+  usageCsv,
+  usageDayBounds,
+  type UsageCsvRow,
+  type UsagePeriod,
+  type UsageReport,
+  type UsageReportDay,
+  type UsageReportGroup,
+  type UsageReportRun,
+  type UsageReportTotals,
+} from '../lib/model-usage-report';
 
 /**
  * The usage history: one row per model call, in workbench.sqlite, written by its worker (src/app-data-worker.ts).
@@ -319,4 +331,207 @@ export function modelUsageDiagnostics(db: DatabaseSync, options: { includeTarget
       ...(options.includeTargets && run.worktree ? { worktree: run.worktree } : {}),
     })),
   };
+}
+
+// ── Settings › Usage (lib/model-usage-report.ts) ──
+// The cache share is over `cache_calls` exactly: real calls that reported both figures, never imported summary rows.
+
+const REPORT_TOTALS_SQL = `
+  COALESCE(SUM(outcome<>'imported'),0) AS calls,
+  COALESCE(SUM(outcome='failed'),0) AS failed,
+  COALESCE(SUM(outcome='cancelled'),0) AS cancelled,
+  SUM(input) AS input, SUM(cache_read) AS cache_read, SUM(output) AS output,
+  COALESCE(SUM(outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL),0) AS cache_calls,
+  SUM(CASE WHEN outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL THEN input END) AS paired_input,
+  SUM(CASE WHEN outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL THEN cache_read END) AS paired_read`;
+
+interface ReportTotalsRow {
+  calls: number;
+  failed: number;
+  cancelled: number;
+  input: number | null;
+  cache_read: number | null;
+  output: number | null;
+  cache_calls: number;
+  paired_input: number | null;
+  paired_read: number | null;
+}
+
+function reportTotals(row: ReportTotalsRow): UsageReportTotals {
+  return {
+    calls: row.calls,
+    failed: row.failed,
+    cancelled: row.cancelled,
+    ...(row.input !== null ? { input: row.input } : {}),
+    ...(row.cache_read !== null ? { cacheRead: row.cache_read } : {}),
+    ...(row.output !== null ? { output: row.output } : {}),
+    cacheCalls: row.cache_calls,
+    ...(row.paired_input ? { cachedShare: Math.min(1, (row.paired_read ?? 0) / row.paired_input) } : {}),
+  };
+}
+
+/** What each table groups by: for repositories, a repository, else `local` for a worktree's calls, else `''`. */
+const GROUP_KEYS = {
+  feature: 'feature',
+  kind: 'kind',
+  model: 'model',
+  repo: "COALESCE(repo, CASE WHEN worktree IS NOT NULL THEN 'local' ELSE '' END)",
+} as const;
+
+/** Totals in [since, until) grouped by `by`, most input first (unknown input last), then by name. */
+export function usageReportGroups(
+  db: DatabaseSync,
+  by: keyof typeof GROUP_KEYS,
+  since: number,
+  until: number
+): UsageReportGroup[] {
+  const rows = db
+    .prepare(
+      `SELECT ${GROUP_KEYS[by]} AS key, ${REPORT_TOTALS_SQL} FROM model_usage WHERE at >= ? AND at < ?
+       GROUP BY 1 ORDER BY SUM(input) IS NULL, SUM(input) DESC, key`
+    )
+    .all(since, until) as unknown as (ReportTotalsRow & { key: string })[];
+  return rows.map((row) => ({ key: row.key, ...reportTotals(row) }));
+}
+
+/**
+ * Input per local day between the bounds (`usageDayBounds`): cached, uncached, and input whose split is unknown. Each
+ * row is compared against the day bounds themselves, so a day of any length, in any time zone, gets exactly its rows.
+ * Imported summary rows are not calls the cache share counts, so their input shows as unsplit, as the share has it.
+ */
+export function usageReportDaily(db: DatabaseSync, bounds: readonly number[]): UsageReportDay[] {
+  const days: UsageReportDay[] = bounds.slice(0, -1).map((start) => ({ start }));
+  if (!days.length) return days;
+  const split = "u.cache_read IS NOT NULL AND u.outcome <> 'imported'";
+  const sums = db
+    .prepare(
+      `WITH b(day, lo, hi) AS (
+         SELECT CAST(j.key AS INTEGER), j.value, (SELECT n.value FROM json_each(?1) n WHERE n.key = j.key + 1)
+         FROM json_each(?1) j)
+       SELECT b.day AS day,
+        SUM(CASE WHEN ${split} THEN MIN(u.cache_read, u.input) END) AS cached,
+        SUM(CASE WHEN ${split} THEN u.input - MIN(u.cache_read, u.input) END) AS uncached,
+        SUM(CASE WHEN NOT (${split}) THEN u.input END) AS unsplit
+       FROM b JOIN model_usage u ON u.at >= b.lo AND u.at < b.hi
+       WHERE b.hi IS NOT NULL AND u.input IS NOT NULL GROUP BY b.day`
+    )
+    .all(JSON.stringify(bounds)) as { day: number; cached: number | null; uncached: number | null; unsplit: number | null }[];
+  for (const sum of sums) {
+    const day = days[sum.day];
+    if (!day) continue;
+    for (const key of ['cached', 'uncached', 'unsplit'] as const) {
+      const value = sum[key];
+      if (value !== null) day[key] = value;
+    }
+  }
+  return days;
+}
+
+/** The explanation and briefing runs in [since, until) with the most input, most first. Imported runs are left out. */
+export function usageReportTopRuns(db: DatabaseSync, since: number, until: number, limit = USAGE_TOP_RUNS): UsageReportRun[] {
+  const rows = db
+    .prepare(
+      `SELECT u.run_id AS run_id, MIN(u.at) AS started, MAX(u.repo) AS repo, MAX(u.pr_number) AS pr_number,
+        MAX(u.worktree) AS worktree, r.status AS status,
+        COALESCE(r.feature, MAX(CASE WHEN u.feature IN ('explanation','briefing') THEN u.feature END)) AS run_feature,
+        ${REPORT_TOTALS_SQL}
+       FROM model_usage u LEFT JOIN model_usage_runs r ON r.run_id = u.run_id
+       WHERE u.run_id IS NOT NULL AND u.at >= ? AND u.at < ? AND u.outcome <> 'imported'
+       GROUP BY u.run_id HAVING run_feature IN ('explanation','briefing')
+       ORDER BY SUM(u.input) IS NULL, SUM(u.input) DESC, started DESC LIMIT ?`
+    )
+    .all(since, until, limit) as unknown as (ReportTotalsRow & {
+    run_id: string;
+    started: number;
+    repo: string | null;
+    pr_number: number | null;
+    worktree: string | null;
+    status: string | null;
+    run_feature: 'explanation' | 'briefing';
+  })[];
+  return rows.map((row) => ({
+    runId: row.run_id,
+    feature: row.run_feature,
+    at: row.started,
+    ...(row.status && RUN_STATUSES.has(row.status as RunStatus) ? { status: row.status as RunStatus } : {}),
+    ...(row.repo ? { repo: row.repo } : {}),
+    ...(row.pr_number !== null ? { prNumber: row.pr_number } : {}),
+    ...(row.worktree ? { worktree: row.worktree } : {}),
+    ...reportTotals(row),
+  }));
+}
+
+/** Settings › Usage: the period's totals, daily input, the four tables and the top runs, as of `now`. */
+export function usageReport(db: DatabaseSync, options: { days: UsagePeriod; now: number }): UsageReport {
+  const bounds = usageDayBounds(options.now, options.days);
+  const since = bounds[0];
+  const until = bounds[bounds.length - 1];
+  const totals = db
+    .prepare(`SELECT ${REPORT_TOTALS_SQL} FROM model_usage WHERE at >= ? AND at < ?`)
+    .get(since, until) as unknown as ReportTotalsRow;
+  const { stored } = db.prepare('SELECT COUNT(*) AS stored FROM model_usage').get() as { stored: number };
+  return {
+    days: options.days,
+    since,
+    stored,
+    totals: reportTotals(totals),
+    daily: usageReportDaily(db, bounds),
+    byFeature: usageReportGroups(db, 'feature', since, until),
+    byKind: usageReportGroups(db, 'kind', since, until),
+    byModel: usageReportGroups(db, 'model', since, until),
+    byRepo: usageReportGroups(db, 'repo', since, until),
+    topRuns: usageReportTopRuns(db, since, until),
+  };
+}
+
+interface StoredRow {
+  at: number;
+  provider: string;
+  model: string;
+  effort: string | null;
+  feature: string;
+  kind: string;
+  repo: string | null;
+  pr_number: number | null;
+  worktree: string | null;
+  run_id: string | null;
+  input: number | null;
+  cache_read: number | null;
+  cache_write: number | null;
+  output: number | null;
+  duration_ms: number | null;
+  outcome: string;
+}
+
+/** The period's calls as CSV (`usageCsv`): the stored fields, oldest first. */
+export function usageReportCsv(db: DatabaseSync, options: { days: UsagePeriod; now: number }): string {
+  const bounds = usageDayBounds(options.now, options.days);
+  const rows = db
+    .prepare(
+      `SELECT at, provider, model, effort, feature, kind, repo, pr_number, worktree, run_id, input, cache_read,
+        cache_write, output, duration_ms, outcome FROM model_usage WHERE at >= ? AND at < ? ORDER BY at, id`
+    )
+    .iterate(bounds[0], bounds[bounds.length - 1]) as Iterable<StoredRow>;
+  function* lines(): Iterable<UsageCsvRow> {
+    for (const row of rows)
+      yield {
+        time: new Date(row.at).toISOString(),
+        provider: row.provider,
+        model: row.model,
+        effort: row.effort,
+        feature: row.feature,
+        kind: row.kind,
+        repository: row.repo,
+        pr: row.pr_number,
+        worktree: row.worktree,
+        run: row.run_id,
+        input: row.input,
+        cache_read: row.cache_read,
+        cache_write: row.cache_write,
+        output: row.output,
+        duration_ms: row.duration_ms,
+        outcome: row.outcome,
+      };
+  }
+  return usageCsv(lines());
 }
