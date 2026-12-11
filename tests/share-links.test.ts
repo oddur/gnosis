@@ -89,9 +89,30 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
       deleteTokens.set(id, deleteToken);
       return json({ id, version: 1, deleteToken, expiresAt: input.expiresInDays ? new Date(Date.UTC(2026, 11, 14)).toISOString() : null }, 201);
     }
+    if (route === 'GET /api/me/links') {
+      if (!authed) return error(401, 'unauthorized');
+      return json({
+        account: { id: 1001, login: 'octo' },
+        bytesUsed: 0,
+        bytesLimit: 1e9,
+        links: [...links].map(([id, link]) => ({
+          id,
+          createdAt: new Date(Date.UTC(2026, 11, 7, 12)).toISOString(),
+          updatedAt: new Date(Date.UTC(2026, 11, 7, 12)).toISOString(),
+          expiresAt: null,
+          expired: false,
+          preview: link.preview,
+          versions: 1,
+          latest: 1,
+          bytes: 100,
+          views: 3,
+        })),
+      });
+    }
     const remove = /^DELETE \/api\/links\/(\w+)$/.exec(route);
     if (remove) {
       const id = remove[1];
+      if (!links.has(id)) return error(404, 'not_found');
       if (authed) deleted.push({ id, by: 'owner' });
       else if (headers['x-delete-token'] && headers['x-delete-token'] === deleteTokens.get(id)) deleted.push({ id, by: 'token' });
       else return error(401, 'unauthorized');
@@ -292,6 +313,57 @@ void test('an expired access token is refreshed once; a refused refresh signs ou
   await assert.rejects(revoked.service.createLink(value, {}, []), /Sign in to gnosis.to again/);
   assert.deepEqual(await revoked.service.status(), { signedIn: false, login: null });
   assert.equal(revoked.worker.links.size, 0);
+});
+
+void test('Settings › Shared links: titles and keys from this device, views from gnosis.to, Copy link and Delete', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  const first = await context.service.createLink(value, {}, ['klang/engine']);
+  const second = await context.service.createLink(value, {}, []);
+  // A link of this account that another device made: gnosis.to lists it, with no title and no key here.
+  context.worker.links.set('X00000000000000000000A', { envelope: {}, preview: null, expiresInDays: null });
+
+  const list = await context.service.listLinks();
+  assert.equal(list.signedIn, true);
+  assert.equal(list.login, 'octo');
+  const byId = new Map(list.rows.map((row) => [row.id, row]));
+  assert.equal(byId.get(first.id)?.title, value.meta.title);
+  assert.deepEqual(byId.get(first.id)?.repos, ['klang/engine']);
+  assert.equal(byId.get(first.id)?.views, 3);
+  assert.equal(byId.get(first.id)?.hasKey, true);
+  assert.equal(byId.get('X00000000000000000000A')?.hasKey, false);
+  assert.equal(byId.get('X00000000000000000000A')?.title, 'Untitled link');
+  // The rows carry no key; Copy link asks for the URL, rebuilt from the key kept here.
+  assert.equal(JSON.stringify(list).includes(parseShareFragment(new URL(first.url).hash).get('key') ?? '?'), false);
+  assert.equal(await context.service.linkUrl(first.id), first.url);
+  await assert.rejects(context.service.linkUrl('X00000000000000000000A'), /not on this device/);
+
+  // Delete, signed in: gone from gnosis.to and from this device.
+  await context.service.deleteLink(first.id);
+  assert.equal(context.worker.links.has(first.id), false);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: first.id, by: 'owner' });
+  assert.equal((await context.service.listLinks()).rows.some((row) => row.id === first.id), false);
+
+  // Signed out: this device's links still list, without views, and Delete uses the link's delete token.
+  await context.service.signOut();
+  const offline = await context.service.listLinks();
+  assert.equal(offline.signedIn, false);
+  assert.deepEqual(offline.rows.map((row) => [row.id, row.views]), [[second.id, null]]);
+  await context.service.deleteLink(second.id);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: second.id, by: 'token' });
+  assert.deepEqual((await context.service.listLinks()).rows, []);
+});
+
+void test('a link gnosis.to no longer has is forgotten on Delete; one with no token here needs sign-in', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  context.worker.links.delete(made.id);
+  await context.service.deleteLink(made.id);
+  assert.deepEqual(await context.service.storedLinks(), []);
+  await context.service.signOut();
+  await assert.rejects(context.service.deleteLink('X00000000000000000000A'), /Sign in to gnosis.to/);
 });
 
 void test('sign out ends the session on gnosis.to and here; the links and their keys stay', async () => {

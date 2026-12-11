@@ -22,6 +22,7 @@ import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { UsageHistorySettings } from './UsageHistorySettings';
 import { UsageReportSettings } from './UsageReportSettings';
+import { SharedLinksSettings } from './SharedLinksSettings';
 import { UpdateSettings } from './UpdateSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { useSystemSettingsPanes } from './DesktopSetup';
@@ -55,7 +56,7 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
 import type { ModelId, Preferences, Provider, RepoSearchResult } from '@/lib/types';
 import { isMac } from '../lib/platform';
 
-export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'usage' | 'updates' | 'diagnostics';
+export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'sharing' | 'usage' | 'updates' | 'diagnostics';
 
 interface Props {
   initialSection?: SettingsSection;
@@ -554,6 +555,7 @@ export function SettingsDialog({
               <Tabs.Trigger value="appearance">Appearance</Tabs.Trigger>
               <Tabs.Trigger value="notifications">Notifications</Tabs.Trigger>
               <Tabs.Trigger value="integrations">Integrations</Tabs.Trigger>
+              <Tabs.Trigger value="sharing">Shared links</Tabs.Trigger>
               <Tabs.Trigger value="usage">Usage</Tabs.Trigger>
               <Tabs.Trigger value="updates">Updates</Tabs.Trigger>
               <Tabs.Trigger value="diagnostics">Diagnostics</Tabs.Trigger>
@@ -1304,6 +1306,10 @@ export function SettingsDialog({
                 Open logs directory →
               </button>
               {logsError && <p role="alert" className="text-sm text-destructive">{logsError}</p>}
+            </Tabs.Content>
+            {/* Not force-mounted: the list is read from gnosis.to each time the tab opens. */}
+            <Tabs.Content value="sharing" className="settings-panel">
+              <SharedLinksSettings />
             </Tabs.Content>
             {/* Not force-mounted: the report is read each time the tab opens, and again as new usage lands. */}
             <Tabs.Content value="usage" className="settings-panel">

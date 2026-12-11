@@ -57,6 +57,28 @@ export interface StoredShareLink {
   expiresAt: number | null;
 }
 
+/** One row of Settings › Shared links. No key: Copy link asks for the URL on its own. */
+export interface SharedLinkRow {
+  id: string;
+  title: string;
+  repos: string[];
+  createdAt: number | null;
+  expiresAt: number | null;
+  expired: boolean;
+  /** The owner-only view count, when gnosis.to gave the list. */
+  views: number | null;
+  /** Whether this device has the link's key, so its full URL can be rebuilt. */
+  hasKey: boolean;
+}
+
+export interface SharedLinksList {
+  signedIn: boolean;
+  login: string | null;
+  rows: SharedLinkRow[];
+  /** Why gnosis.to's list could not be read; the rows are then this device's only. */
+  error?: string;
+}
+
 export interface ShareLinkResult {
   id: string;
   url: string;
@@ -285,8 +307,88 @@ export function createShareService(deps: {
       return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt };
     },
 
-    /** The links this device made, with their keys. Main process only (the Settings list, later). */
+    /** The links this device made, with their keys. Main process only. */
     storedLinks: () => links.load(),
+
+    /**
+     * Settings › Shared links: the account's links from gnosis.to when signed in, with titles and keys from this
+     * device, and the links this device made that gnosis.to did not list (signed out, or made with another account).
+     */
+    async listLinks(): Promise<SharedLinksList> {
+      const local = await links.load();
+      const current: ShareSession | null = await sessions.load().catch(() => null);
+      let remote: Awaited<ReturnType<ShareClient['listLinks']>> | undefined;
+      let error: string | undefined;
+      if (current) {
+        try {
+          remote = await authed((token) => deps.client.listLinks(token));
+        } catch (e) {
+          error = e instanceof Error ? e.message : String(e);
+        }
+      }
+      const byId = new Map(local.map((link) => [link.id, link]));
+      const rows: SharedLinkRow[] = (remote ?? []).map((link) => {
+        const mine = byId.get(link.id);
+        byId.delete(link.id);
+        return {
+          id: link.id,
+          title: mine?.title ?? link.previewTitle ?? 'Untitled link',
+          repos: mine?.repos ?? [],
+          createdAt: link.createdAt ?? mine?.createdAt ?? null,
+          expiresAt: link.expiresAt,
+          expired: link.expired,
+          views: link.views,
+          hasKey: !!mine,
+        };
+      });
+      for (const link of byId.values())
+        rows.push({
+          id: link.id,
+          title: link.title,
+          repos: link.repos,
+          createdAt: link.createdAt,
+          expiresAt: link.expiresAt,
+          expired: link.expiresAt !== null && link.expiresAt <= now(),
+          views: null,
+          hasKey: true,
+        });
+      rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+      // A refused refresh signed the user out while listing.
+      const after: ShareSession | null = current ? await sessions.load().catch(() => null) : null;
+      return { signedIn: !!after, login: after?.account.login ?? null, rows, ...(error ? { error } : {}) };
+    },
+
+    /** A link's full URL, rebuilt from the key this device kept. */
+    async linkUrl(id: string): Promise<string> {
+      const link = (await links.load()).find((item) => item.id === id);
+      if (!link) throw new Error('The link key is not on this device.');
+      return shareLinkUrl(deps.linkOrigin, link.id, link.key);
+    },
+
+    /**
+     * Deletes a link and every version of it on gnosis.to, then forgets it here: with the session when signed in,
+     * else (or for a link of another account) with the delete token this device kept. A link gnosis.to no longer has
+     * is forgotten too.
+     */
+    async deleteLink(id: string): Promise<void> {
+      const mine = (await links.load()).find((item) => item.id === id);
+      const current: ShareSession | null = await sessions.load().catch(() => null);
+      const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
+      try {
+        if (current) {
+          try {
+            await authed((token) => deps.client.deleteLink(id, { accessToken: token }));
+          } catch (error) {
+            if (!(error instanceof ShareApiError && error.code === 'forbidden' && mine)) throw error;
+            await deps.client.deleteLink(id, { deleteToken: mine.deleteToken });
+          }
+        } else if (mine) await deps.client.deleteLink(id, { deleteToken: mine.deleteToken });
+        else throw new ShareApiError('unauthorized', 'Sign in to gnosis.to to delete this link.');
+      } catch (error) {
+        if (!gone(error)) throw error;
+      }
+      if (mine) await links.update((list) => list.filter((item) => item.id !== id));
+    },
   };
 }
 
@@ -299,6 +401,9 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-sign-in-complete', (_event, id: unknown) => service().completeSignIn(String(id)));
   ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));
   ipcMain.handle('share-sign-out', () => service().signOut());
+  ipcMain.handle('share-links-list', () => service().listLinks());
+  ipcMain.handle('share-link-url', (_event, id: unknown) => service().linkUrl(String(id)));
+  ipcMain.handle('share-link-delete', (_event, id: unknown) => service().deleteLink(String(id)));
   ipcMain.handle('share-create-link', (_event, snapshot: unknown, options: unknown, repos: unknown) =>
     service().createLink(snapshot, options, Array.isArray(repos) ? repos.filter((repo): repo is string => typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)) : [])
   );

@@ -7,6 +7,7 @@ import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
 import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
 import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
 import { ShareLinkDialog } from '../../components/ShareLinkDialog';
+import { SharedLinksSettings } from '../../components/SharedLinksSettings';
 import { GITHUB_DEVICE_PAGE } from '../../lib/share-client';
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
 import { overviewDependencyDiagrams } from '../../lib/dependency-graph';
@@ -26,6 +27,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
+ * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
+ * not on this device; Delete records on `window.__shareDeleted`.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
  * the grounding check removed claims from section 2 (named in the verification note, not an item). `&cant-tell=removals`
  * keeps the removals and the open question with research finished: no item at all.
@@ -126,6 +129,27 @@ if (root && params.has('share'))
       }}
     />
   );
+if (root && params.has('shared-links')) {
+  const deleted: string[] = [];
+  (window as unknown as { __shareDeleted: string[] }).__shareDeleted = deleted;
+  const rows = [
+    { id: 'L000000000000000000001', title: 'Bound work before it reaches the worker', repos: ['klang/engine'], createdAt: Date.UTC(2026, 11, 1), expiresAt: null, expired: false, views: 12, hasKey: true },
+    { id: 'L000000000000000000002', title: 'Untitled link', repos: [], createdAt: Date.UTC(2026, 10, 20), expiresAt: Date.UTC(2026, 11, 20), expired: false, views: 0, hasKey: false },
+  ];
+  createRoot(root).render(
+    <SharedLinksSettings
+      actions={{
+        list: () => Promise.resolve({ signedIn: true, login: 'octo', rows: rows.filter((row) => !deleted.includes(row.id)) }),
+        linkUrl: (id) => (id.endsWith('1') ? Promise.resolve(`https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`) : Promise.reject(new Error('The link key is not on this device.'))),
+        delete: (id) => {
+          deleted.push(id);
+          return Promise.resolve();
+        },
+        signOut: () => Promise.resolve(),
+      }}
+    />
+  );
+}
 if (root && params.has('dialog'))
   createRoot(root).render(
     // Stable actions: new ones would build again (components/ExplanationExportDialog.tsx).
