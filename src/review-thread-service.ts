@@ -58,6 +58,7 @@ interface FeedbackPage {
   reviewRequests?: Page<ReviewRequest>;
   timelineItems?: { nodes: TimelineNode[]; pageInfo: { hasPreviousPage: boolean } };
   viewerCanUpdate?: boolean;
+  locked?: boolean;
   state?: string;
 }
 const pageFields = 'pageInfo { hasNextPage endCursor }';
@@ -69,7 +70,7 @@ interface Page<T> {
 const requestedReviewerFields = 'requestedReviewer { ... on User { login } }';
 /** The first page of a PR's discussion. `include` limits the feedback summary to the first page of a paginated read. */
 const pullFields = (include: string, after: string) =>
-  `headRefOid baseRefOid viewerCanUpdate state comments(first:50)${include} { nodes { ${bodyFields} } ${pageFields} } reviews(first:50)${include} { nodes { ${reviewFields} } ${pageFields} } reviewRequests(first:100)${include} { nodes { ${requestedReviewerFields} } ${pageFields} } ${timelineFields.replace(') {', `)${include} {`)} reviewThreads(first:50${after}) { nodes { ${threadFields} } ${pageFields} }`;
+  `headRefOid baseRefOid viewerCanUpdate locked state comments(first:50)${include} { nodes { ${bodyFields} } ${pageFields} } reviews(first:50)${include} { nodes { ${reviewFields} } ${pageFields} } reviewRequests(first:100)${include} { nodes { ${requestedReviewerFields} } ${pageFields} } ${timelineFields.replace(') {', `)${include} {`)} reviewThreads(first:50${after}) { nodes { ${threadFields} } ${pageFields} }`;
 function feedbackOf(
   pr: FeedbackPage,
   comments: GitHubReviewComment[],
@@ -81,6 +82,7 @@ function feedbackOf(
     reviews,
     requestedReviewers: requests.flatMap((r) => (r.requestedReviewer?.login ? [r.requestedReviewer.login] : [])),
     viewerCanUpdate: pr.viewerCanUpdate === true,
+    ...(pr.locked === true ? { locked: true } : {}),
     state: pr.state ?? 'OPEN',
     ...(pr.timelineItems
       ? { events: feedbackEvents(pr.timelineItems.nodes), earlierEvents: pr.timelineItems.pageInfo.hasPreviousPage }
@@ -92,6 +94,14 @@ interface Pull extends FeedbackPage {
   headRefOid: string;
   baseRefOid: string;
   reviewThreads: Page<ThreadNode>;
+}
+/** GitHub's refusal of a conversation comment, in words. Other errors pass through unchanged. */
+export function commentError(error: unknown): unknown {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 403) return new Error('GitHub refused the comment: your account cannot comment on this PR, or its conversation is locked.');
+  if (status === 404) return new Error('GitHub could not find this PR, or your account cannot see it.');
+  if (status === 422) return new Error('GitHub refused the comment. The conversation may be locked, or the text is not valid.');
+  return error;
 }
 /** A saved discussion older than this is never shown; the PR waits for GitHub instead. */
 export const REVIEW_THREADS_MAX_STALE_MS = 24 * 60 * 60_000;
@@ -547,8 +557,9 @@ export function createReviewThreadService(now = Date.now) {
       const { owner, repo, number: pull_number } = parseUrl(req.prUrl);
       // IPC payloads are runtime inputs even when the preload types are narrow.
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-      if (req.action !== 'reply' && req.action !== 'request-review' && req.action !== 'nudge') throw new Error('Unknown feedback action.');
-      if (req.action !== 'reply' && (typeof req.reviewer !== 'string' || !/^[A-Za-z0-9][\w-]{0,38}$/.test(req.reviewer)))
+      if (req.action !== 'reply' && req.action !== 'comment' && req.action !== 'request-review' && req.action !== 'nudge')
+        throw new Error('Unknown feedback action.');
+      if ((req.action === 'request-review' || req.action === 'nudge') && (typeof req.reviewer !== 'string' || !/^[A-Za-z0-9][\w-]{0,38}$/.test(req.reviewer)))
         throw new Error('Choose a GitHub user to request a review from.');
       // Refresh mutable permissions/review state before a write; never replay the write.
       const snapshot = await service.list(client, req.prUrl, true);
@@ -568,6 +579,18 @@ export function createReviewThreadService(now = Date.now) {
           issue_number: pull_number,
           body: feedbackReplyBody(source.url, body),
         });
+      } else if (req.action === 'comment') {
+        // A top-level comment on the conversation, posted as written.
+        const body = typeof req.body === 'string' ? req.body.trim() : '';
+        if (!body || body.length > 65000) throw new Error('Enter a comment of at most 65,000 characters.');
+        // A locked conversation takes comments only from collaborators, who can update the PR.
+        if (feedback.locked && !feedback.viewerCanUpdate)
+          throw new Error('This conversation is locked. Only collaborators can comment.');
+        try {
+          await client.issues.createComment({ owner, repo, issue_number: pull_number, body });
+        } catch (error) {
+          throw commentError(error);
+        }
       } else if (req.action === 'nudge') {
         if (!feedback.viewerCanUpdate || feedback.state !== 'OPEN')
           throw new Error('Your account cannot request a review on this PR.');

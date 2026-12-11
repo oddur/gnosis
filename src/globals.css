@@ -6737,6 +6737,11 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .feedback-entry-body .github-comment-body, .feedback-entry-body .markdown-body { max-width:var(--measure-prose); }
 .feedback-message .feedback-reply-actions, .feedback-message > [role=status], .feedback-reply-form { padding:0 14px 12px; }
 .feedback-reply-form label { display:block; margin-bottom:6px; font-weight:600; font-size:var(--type-control); }
+/* The PR comment composer under the timeline, where GitHub places it. */
+.feedback-comment-composer { margin:16px 0 24px; outline:none; }
+.feedback-comment-composer form { display:flex; flex-direction:column; gap:8px; }
+.feedback-comment-actions { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+.feedback-comment-blocked { padding:10px 14px; border:1px dashed var(--border); border-radius:8px; color:var(--muted-foreground); font-size:var(--type-control); }
 .feedback-message[data-quiet] { background:transparent; border-style:dashed; }
 .feedback-message[data-quiet] .github-comment-body { font-size:var(--type-body); color:var(--muted-foreground); }
 .feedback-bot-tag { padding:0 5px; border:1px solid var(--border); border-radius:4px; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }

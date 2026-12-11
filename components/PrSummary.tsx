@@ -57,7 +57,9 @@ import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { useSymbolLinkChanges } from '../lib/use-symbol-link-changes';
 import { usePrMoves } from '../lib/use-pr-moves';
 import type { PrFocus } from '../lib/deep-link';
-import { AlarmClock, Bot, ChevronLeft, ChevronRight, Layers, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
+import { AlarmClock, Bot, ChevronLeft, ChevronRight, Layers, MessageSquare, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
+import { useCommandScope } from '../lib/command-center';
+import { isLocalUrl } from '../lib/local-url';
 import { canSnooze, openSnoozePicker } from '../lib/snooze-picker';
 import { backLine } from '../lib/snooze';
 import { Markdown } from './Markdown';
@@ -456,6 +458,17 @@ function PrSummaryContent({
   const scopeStack = stacked ? item.subject : parentStack;
   const first = item.subject.members[0];
   const activeMember = item.subject.members.find(m => m.url === activeUrl) ?? first;
+  // The palette's Comment on PR: open Conversation, then scroll to the composer under the timeline and focus it.
+  const [composeRequest, setComposeRequest] = useState(false);
+  useCommandScope('pr-comment', shortcutsEnabled && !stacked && !isLocalUrl(first.url) ? [{
+    id: 'pr-comment',
+    icon: MessageSquare,
+    label: 'Comment on PR',
+    keywords: 'comment conversation discussion timeline write post',
+    group: `PR #${first.number}`,
+    afterClose: true,
+    perform: () => { setComposeRequest(true); onTabChange('summary'); },
+  }] : []);
   // Capture the revision the menu targeted, even if discovery advances while opening the dialog.
   const reviewMember = reviewRequest?.member.url === activeUrl ? reviewRequest.member : activeMember;
   const summaryReview = useChangesComments({
@@ -963,6 +976,8 @@ function PrSummaryContent({
               intent={feedbackIntent}
               scroller={page}
               onOpenChanges={() => onTabChange('changes')}
+              composeRequest={composeRequest}
+              onComposeHandled={() => setComposeRequest(false)}
               onIntentHandled={() => { setFeedbackIntent(undefined); setFeedbackThread(undefined); }}
               onSource={feedbackItem => {
                 if (!feedbackItem.thread) return;

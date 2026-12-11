@@ -29,6 +29,7 @@ export type GitHubWriteAction =
   | 'comment-edit'
   | 'comment-delete'
   | 'feedback-reply'
+  | 'pr-comment'
   | 'request-review'
   | 'edit-reviewers'
   | 'edit-assignees'
@@ -129,6 +130,7 @@ export const COUNTED_WRITES: ReadonlySet<GitHubWriteAction> = new Set<GitHubWrit
   'thread-reply',
   'comment-delete',
   'feedback-reply',
+  'pr-comment',
 ]);
 
 /**
@@ -271,6 +273,11 @@ export const GITHUB_WRITE_EFFECTS: Record<GitHubWriteAction, WriteEffect> = {
     },
   },
   'feedback-reply': {
+    kinds: ['metadata', 'signals', 'discussion'],
+    probes: ['metadata'],
+    seen: commentsAdded('commentCount'),
+  },
+  'pr-comment': {
     kinds: ['metadata', 'signals', 'discussion'],
     probes: ['metadata'],
     seen: commentsAdded('commentCount'),

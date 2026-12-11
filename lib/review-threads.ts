@@ -75,6 +75,8 @@ export interface PrFeedback {
   reviews: FeedbackReview[];
   requestedReviewers: string[];
   viewerCanUpdate: boolean;
+  /** The conversation is locked: only collaborators can comment. Absent when not locked, and in older saved discussions. */
+  locked?: boolean;
   state: string;
   /** The latest timeline events, oldest first. Absent in older saved discussions. */
   events?: FeedbackEvent[];
@@ -83,6 +85,8 @@ export interface PrFeedback {
 }
 export type FeedbackAction =
   | { prUrl: string; action: 'reply'; sourceId: string; body: string }
+  /** A top-level comment on the PR's conversation, posted as written. */
+  | { prUrl: string; action: 'comment'; body: string }
   | { prUrl: string; action: 'request-review'; reviewer: string }
   /** The Overview's Nudge (#390): request a requested or past reviewer's review again on your PR. */
   | { prUrl: string; action: 'nudge'; reviewer: string };

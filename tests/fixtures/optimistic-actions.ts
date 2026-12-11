@@ -258,9 +258,15 @@ export function installOptimisticActionsFixture(mocks: Record<string, unknown>, 
         return write('request-review', req.prUrl, { action: 'request-review', reviewer: req.reviewer }, () => {
           feedback?.requestedReviewers.push(req.reviewer);
         });
-      const source = [...(feedback?.comments ?? []), ...(feedback?.reviews ?? [])].find((c) => c.id === req.sourceId);
-      const body = feedbackReplyBody(source?.url ?? '', req.body.trim());
-      return write('feedback-reply', req.prUrl, source ? { action: 'feedback-reply', body } : undefined, () => {
+      // A PR comment posts its text as written; a reply links its source.
+      const source =
+        req.action === 'reply'
+          ? [...(feedback?.comments ?? []), ...(feedback?.reviews ?? [])].find((c) => c.id === req.sourceId)
+          : undefined;
+      const body = req.action === 'comment' ? req.body.trim() : feedbackReplyBody(source?.url ?? '', req.body.trim());
+      const change: OptimisticChange | undefined =
+        req.action === 'comment' ? { action: 'pr-comment', body } : source ? { action: 'feedback-reply', body } : undefined;
+      return write(change?.action ?? 'feedback-reply', req.prUrl, change, () => {
         feedback?.comments.push({ ...comment(`gh-${++ids}`, body, 'oddur'), createdAt: new Date().toISOString() });
         githubComments.set(req.prUrl, (githubComments.get(req.prUrl) ?? 0) + 1);
         githubMember.set(req.prUrl, {
@@ -340,6 +346,13 @@ export function installOptimisticActionsFixture(mocks: Record<string, unknown>, 
         publish(prUrl, ['discussion', 'metadata', 'signals']);
       },
       patches: () => service.layer.list().map((patch) => `${patch.change.action}:${patch.status}`),
+      /** Locks or unlocks the conversation on GitHub for a reader who is not a collaborator; shown on the next `refresh`. */
+      lock: (prUrl: string, locked: boolean) => {
+        const feedback = github.get(prUrl)?.feedback;
+        if (!feedback) throw Error(`No discussion for ${prUrl}`);
+        feedback.locked = locked || undefined;
+        feedback.viewerCanUpdate = !locked;
+      },
     },
   });
 }

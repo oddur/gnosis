@@ -76,6 +76,7 @@ import { timeAgo } from '../lib/utils';
 import { countRender } from '../lib/render-count';
 import { replyDraftSent, useKeptReplyDraft } from '../lib/notification-drafts';
 import { optimisticWrite } from '../lib/write-failures';
+import { isLocalUrl } from '../lib/local-url';
 import { WriteFailureNotice } from './WriteFailureNotice';
 
 type Filter = 'all' | 'unresolved' | 'unread' | 'mentions';
@@ -210,6 +211,8 @@ export function PrFeedbackView({
   sidebar,
   scroller,
   onOpenChanges,
+  composeRequest,
+  onComposeHandled,
 }: {
   subject: ReviewSubject;
   account: string | null;
@@ -226,6 +229,9 @@ export function PrFeedbackView({
   /** The page that scrolls, when the timeline is part of one; otherwise the timeline scrolls itself. */
   scroller?: RefObject<HTMLElement | null>;
   onOpenChanges?: () => void;
+  /** Set by the command palette's Comment on PR: scroll to the comment composer and focus it, then call back. */
+  composeRequest?: boolean;
+  onComposeHandled?: () => void;
 }) {
   countRender('PrFeedbackView');
   const discussions = useEvidenceDiscussions(subject, account, true, true);
@@ -1058,6 +1064,24 @@ export function PrFeedbackView({
       setWriteError('Reply posted. Could not refresh feedback; your reply was sent.')
     );
   }
+  // The PR a top-level comment goes to: the one shown, or the stack member chosen in Filter by PR.
+  const commentUrl = prUrl || (subject.members.length === 1 ? subject.members[0].url : '');
+  const commentFeedback = commentUrl ? discussions.values[commentUrl]?.feedback : undefined;
+  const commentBlocked = !commentUrl
+    ? 'Choose a PR in Filter by PR to comment on it.'
+    : isLocalUrl(commentUrl)
+      ? 'Local work has no GitHub conversation to comment on.'
+      : !account
+        ? 'Connect GitHub to comment on this PR.'
+        : commentFeedback?.locked && !commentFeedback.viewerCanUpdate
+          ? 'This conversation is locked. Only collaborators can comment.'
+          : undefined;
+  async function postComment(body: string) {
+    await window.electronAPI.feedbackAction({ prUrl: commentUrl, action: 'comment', body });
+    void refreshDiscussion(commentUrl).catch(() =>
+      setWriteError('Comment posted. Could not refresh feedback; your comment was sent.')
+    );
+  }
   const filterLabels: Record<Filter, string> = { all: 'All', unresolved: 'Unresolved', unread: 'Unread', mentions: 'Mentions' };
   return (
     <ReviewDraftBoundary value={`feedback:${account}`}>
@@ -1371,6 +1395,13 @@ export function PrFeedbackView({
             </div>
           )}
         </div>
+        <PrCommentComposer
+          prUrl={commentUrl}
+          blocked={commentBlocked}
+          focusRequest={composeRequest}
+          onFocusHandled={onComposeHandled}
+          onPost={postComment}
+        />
         </div>
         {sidebar && <div className="conversation-side">{sidebar(discussions.values)}</div>}
         </div>
@@ -1858,5 +1889,97 @@ function MessageEntry({
         )
       )}
     </article>
+  );
+}
+
+/**
+ * A top-level comment on the PR's conversation, under its timeline as on GitHub. The comment shows in the timeline at
+ * once as the reader's, marked as sending; a failure brings the text back with the error and Retry. The draft is kept
+ * per PR for the session. ⌘↩ posts it; Esc leaves the field and keeps the draft.
+ */
+function PrCommentComposer({
+  prUrl,
+  blocked,
+  focusRequest,
+  onFocusHandled,
+  onPost,
+}: {
+  prUrl: string;
+  /** Why the reader can't comment here; this line shows instead of the composer. */
+  blocked?: string;
+  focusRequest?: boolean;
+  onFocusHandled?: () => void;
+  onPost: (body: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useSessionDraft(`pr-comment:${prUrl}`, '');
+  const [sending, setSending] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const failureKey = `pr-comment:${prUrl}`;
+  useEffect(() => {
+    if (!focusRequest) return;
+    section.current?.scrollIntoView({ block: 'center' });
+    (field.current ?? section.current)?.focus({ preventScroll: true });
+    onFocusHandled?.();
+  }, [focusRequest]);
+  function send() {
+    const body = draft;
+    if (blocked || sending || !body.trim()) return;
+    setSending(true);
+    void optimisticWrite({
+      key: failureKey,
+      action: 'pr-comment',
+      body,
+      clear: () => setDraft(''),
+      restore: (text) => setDraft((current) => (current.trim() ? current : text)),
+      write: () => onPost(body),
+    }).finally(() => setSending(false));
+  }
+  return (
+    <section ref={section} className="feedback-comment-composer" aria-label="Comment on this PR" tabIndex={-1}>
+      {blocked ? (
+        <p className="feedback-comment-blocked">{blocked}</p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <MarkdownCommentEditor
+            textareaRef={field}
+            value={draft}
+            onValueChange={setDraft}
+            maxLength={65000}
+            rows={4}
+            placeholder="Comment on this PR"
+            aria-label="Comment on this PR"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                send();
+              } else if (e.key === 'Escape') {
+                // Leave the field; the draft stays.
+                e.preventDefault();
+                e.stopPropagation();
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />
+          <div className="feedback-comment-actions">
+            {sending && (
+              <span role="status" className="github-sending">
+                Sending comment…
+              </span>
+            )}
+            <Button type="submit" size="sm" disabled={sending || !draft.trim()}>
+              Comment
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

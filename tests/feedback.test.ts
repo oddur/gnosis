@@ -53,7 +53,14 @@ const page = <T>(nodes: T[], cursor: string | null = null) => ({
   nodes,
   pageInfo: { hasNextPage: !!cursor, endCursor: cursor },
 });
-function harness({ paginate = false, denied = false, requested = false, approved = false } = {}) {
+function harness({
+  paginate = false,
+  denied = false,
+  requested = false,
+  approved = false,
+  locked = false,
+  refuse,
+}: { paginate?: boolean; denied?: boolean; requested?: boolean; approved?: boolean; locked?: boolean; refuse?: number } = {}) {
   const writes: unknown[] = [],
     reads: string[] = [];
   const client = {
@@ -70,6 +77,7 @@ function harness({ paginate = false, denied = false, requested = false, approved
             reviews: page([{ ...review, state: approved ? 'APPROVED' : review.state }]),
             reviewRequests: page(requested ? [{ requestedReviewer: { login: 'maya' } }] : []),
             viewerCanUpdate: !denied,
+            locked,
             state: 'OPEN',
           };
       return { data: { data: { repository: { pullRequest: pr } } } };
@@ -77,6 +85,7 @@ function harness({ paginate = false, denied = false, requested = false, approved
     issues: {
       createComment: async (input: unknown) => {
         await Promise.resolve();
+        if (refuse) throw Object.assign(new Error('Resource not accessible by integration'), { status: refuse });
         writes.push(input);
       },
     },
@@ -109,6 +118,47 @@ void test('general replies validate ownership and link their source without pret
   assert.deepEqual(h.writes, [
     { owner: 'o', repo: 'r', issue_number: 1, body: `In reply to [this feedback](${review.url}):\n\nGuard retained.` },
   ]);
+});
+void test('a PR comment posts its text as written, with no reply prefix, to the PR asked for', async () => {
+  const h = harness();
+  await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: '  Rebased on main.\n' });
+  assert.deepEqual(h.writes, [{ owner: 'o', repo: 'r', issue_number: 1, body: 'Rebased on main.' }]);
+  assert.equal(h.reads.length, 1, 'the snapshot is read again before the write');
+});
+void test('a PR comment is refused before any write when its text, PR or action is wrong', async () => {
+  const h = harness();
+  const comment = (body: unknown, prUrl = url) =>
+    h.service.feedbackAction(h.client, { prUrl, action: 'comment', body } as never);
+  await assert.rejects(comment('   '), /Enter a comment/);
+  await assert.rejects(comment(undefined), /Enter a comment/);
+  await assert.rejects(comment('x'.repeat(65001)), /at most 65,000/);
+  await assert.rejects(comment('Hi', 'https://github.com/o/r/issues/1'), /pull request URL/);
+  await assert.rejects(comment('Hi', `${url}/files`), /pull request URL/);
+  await assert.rejects(
+    h.service.feedbackAction(h.client, { prUrl: url, action: 'post', body: 'Hi' } as never),
+    /Unknown feedback action/
+  );
+  assert.deepEqual(h.writes, []);
+  await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'x'.repeat(65000) });
+  assert.equal(h.writes.length, 1, '65,000 characters is allowed');
+});
+void test('a locked conversation or GitHub’s refusal reads as a reason, not a status code', async () => {
+  const locked = harness({ locked: true, denied: true });
+  await assert.rejects(
+    locked.service.feedbackAction(locked.client, { prUrl: url, action: 'comment', body: 'Hi' }),
+    /locked\. Only collaborators/
+  );
+  assert.deepEqual(locked.writes, []);
+  const collaborator = harness({ locked: true });
+  await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'comment', body: 'Hi' });
+  assert.equal(collaborator.writes.length, 1, 'a collaborator can comment on a locked conversation');
+  for (const [status, reason] of [
+    [403, /cannot comment on this PR/],
+    [422, /may be locked/],
+  ] as const) {
+    const h = harness({ refuse: status });
+    await assert.rejects(h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }), reason);
+  }
 });
 void test('review requests refresh permissions and decisions, target one reviewer, and avoid duplicate requests', async () => {
   for (const config of [{ denied: true }, { approved: true }]) {
