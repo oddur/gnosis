@@ -326,3 +326,12 @@
 .snapshot-peek-changes button { padding: 0; color: var(--foreground); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
 .snapshot-peek-changes button:hover { text-decoration-color: var(--ring); }
 :is(.snapshot-peek-go, .snapshot-peek-changes button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* A link to a section this export no longer has: one quiet line above the document (lib/section-ids.ts). */
+.snapshot-moved-notice {
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  border-left: 2px solid var(--color-warning, currentColor);
+}

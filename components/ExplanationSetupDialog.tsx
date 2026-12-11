@@ -31,6 +31,11 @@ import { changeSummary, defaultedText, regenerateChanges, setupSubmitLabel } fro
  * following the repository's new choices.
  */
 export type ExplanationSetupFocus = 'shape' | 'settings' | 'regenerate';
+/**
+ * How a start asks for the setup: a setup focus, or `update`, the stale banner's Refresh, which opens it as a plain
+ * start and keeps the sections whose code did not change (lib/explanation-reuse.ts).
+ */
+export type ExplanationStartFocus = ExplanationSetupFocus | 'update';
 
 function FileCheckbox({
   checked,

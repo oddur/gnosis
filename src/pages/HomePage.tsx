@@ -1,6 +1,6 @@
 import { useRenderSpan } from '../../lib/perf-spans';
 import { useWorkspaceNavigation, activeWorkspaceRoot } from '../../lib/workspace-navigation';
-import { ExplanationSetupDialog, type ExplanationSetupFocus } from '../../components/ExplanationSetupDialog';
+import { ExplanationSetupDialog, type ExplanationSetupFocus, type ExplanationStartFocus } from '../../components/ExplanationSetupDialog';
 import type { GenerateReviewRequest } from '../../lib/types';
 import type { FeedbackRequest, ResponseIntent } from '../../lib/feedback';
 import type { PrLanding } from '../../components/PrSummary';
@@ -180,7 +180,7 @@ interface Props {
   prefillPrUrl?: string;
   prefillReviewId?: string;
   /** The option the prefilled setup focuses: "Change" on the standalone review page's shape line focuses Shape. */
-  prefillFocus?: ExplanationSetupFocus;
+  prefillFocus?: ExplanationStartFocus;
   initialSubjectId?: string;
   /** The tab is opening onto a PR: the queue renders while it shows, but is not kept behind the PR (#355). */
   deferQueue?: boolean;
@@ -1265,10 +1265,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (request && previousReviewId) request.previousReviewId = previousReviewId;
     return request;
   };
-  const start = (...args: [...Parameters<typeof startRequest>, focus?: ExplanationSetupFocus]) => {
+  const start = (...args: [...Parameters<typeof startRequest>, focus?: ExplanationStartFocus]) => {
     const [target, subject, localTools, standalone, previousReviewId, focus] = args;
     const request = startRequest(target, subject, localTools, standalone, previousReviewId);
-    return request ? configureExplanations([request], focus) : Promise.resolve(false);
+    // Refresh after a push keeps the sections whose code did not change (lib/explanation-reuse.ts); Regenerate never does.
+    if (request && focus === 'update' && request.previousReviewId) request.reuseSections = true;
+    return request ? configureExplanations([request], focus === 'update' ? undefined : focus) : Promise.resolve(false);
   };
 
   /** `inline`: the empty tab's form shows a failure itself, so the page keeps no error for it. */

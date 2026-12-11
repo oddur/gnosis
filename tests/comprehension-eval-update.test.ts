@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { CASE_SETS, caseDiff, casePreviousDiff, loadComprehensionCases } from '../scripts/comprehension-eval/cases';
+import { parseComprehensionArgs } from '../scripts/comprehension-eval/cli';
+import { armCost, callSaving, updateCaseCost, updateRegressions, type UpdateRun } from '../scripts/comprehension-eval/update';
+import type { GradedRun } from '../scripts/comprehension-eval/metrics';
+import { buildIndexedHunks } from '../lib/diff-parse';
+import { hunkBodyKey, matchPushSections } from '../lib/explanation-reuse';
+import { resolveDiffHunks } from '../lib/hunk-ownership';
+import type { Slide } from '../lib/types';
+
+const cases = loadComprehensionCases(CASE_SETS.update);
+const files = (diff: string) => new Set(buildIndexedHunks(diff, {}, {}).map((hunk) => hunk.filePath)).size;
+
+void test('the update set: about six two-push cases, with the pushes the design names', () => {
+  assert.ok(cases.length >= 5 && cases.length <= 8, String(cases.length));
+  const pushes = cases.map((item) => item.push);
+  for (const push of ['line-shift', 'cross-file-callee', 'rename']) assert.ok(pushes.includes(push), push);
+  for (const item of cases) {
+    assert.ok(item.previousDiffPath, item.id);
+    assert.ok(buildIndexedHunks(casePreviousDiff(item), {}, {}).length, item.id);
+  }
+});
+
+/** The first push explained one section per file, as a stand-in for a planner: what the matcher keeps is fixed. */
+function firstExplanation(diff: string): Slide[] {
+  const hunks = buildIndexedHunks(diff, {}, {});
+  const map = new Map(hunks.map((hunk) => [hunk.id, hunk]));
+  const paths = [...new Set(hunks.map((hunk) => hunk.filePath))];
+  return paths.map((filePath, index) => ({
+    id: `slide-${index + 1}`,
+    slideNumber: index + 1,
+    title: filePath,
+    slideType: 'feature',
+    narrative: `Changes ${filePath}.`,
+    reviewFocus: null,
+    diffHunks: resolveDiffHunks(hunks.filter((hunk) => hunk.filePath === filePath).map((hunk) => hunk.id), map),
+    contextSnippets: [],
+    affectedFiles: [filePath],
+    dependsOn: [],
+  }));
+}
+
+void test('each case’s second push keeps some sections of the first and changes others, as its push says', () => {
+  for (const item of cases) {
+    const slides = firstExplanation(casePreviousDiff(item));
+    const second = buildIndexedHunks(caseDiff(item), {}, {});
+    const { kept } = matchPushSections(
+      slides,
+      second.map((hunk) => ({ id: hunk.id, filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+    );
+    assert.ok(kept.length >= 1, `${item.id}: something is kept`);
+    assert.ok(kept.length < slides.length || second.length > slides.flatMap((s) => s.diffHunks).length, `${item.id}: something changed`);
+    if (item.push === 'line-shift') {
+      const moved = kept.flatMap((section) => section.slide.diffHunks.filter((hunk, at) => hunk.hunkHeader !== section.previous.diffHunks[at].hunkHeader));
+      assert.ok(moved.length, `${item.id}: a kept hunk took new line numbers`);
+    }
+    if (item.push === 'context-change') {
+      const before = new Set(slides.flatMap((slide) => slide.diffHunks.map(hunkBodyKey)));
+      assert.ok(second.some((hunk) => !before.has(hunkBodyKey({ filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))), item.id);
+    }
+  }
+});
+
+void test('--update runs on the update set, alone', () => {
+  const options = parseComprehensionArgs(['--update', '--dry-run']);
+  assert.equal(options.update, true);
+  assert.equal(options.set, 'update');
+  assert.equal(parseComprehensionArgs([]).update, false);
+  assert.throws(() => parseComprehensionArgs(['--update', '--set', 'context']), /update set/);
+  assert.throws(() => parseComprehensionArgs(['--set', 'update']), /--update/);
+  assert.throws(() => parseComprehensionArgs(['--update', '--research']), /alone/);
+});
+
+void test('the estimate for the update set is about 120–180 calls', () => {
+  const total = cases.reduce((sum, item) => sum + updateCaseCost(files(casePreviousDiff(item)), files(caseDiff(item))).typical, 0);
+  assert.ok(total >= 100 && total <= 180, String(total));
+});
+
+const graded = (verdicts: Record<string, 'correct' | 'wrong' | 'partial'>): GradedRun => ({
+  caseId: 'c',
+  run: 1,
+  answers: Object.entries(verdicts).map(([id, verdict]) => ({ id, kind: 'what', answer: '', passages: [], verdict, keyFacts: [], wrongFacts: [] })),
+  rendered: { markdown: '', marked: '', words: 0, passages: [] },
+});
+
+void test('the bar: no mislead where the full rewrite was right, and 40% fewer explanation calls', () => {
+  const call = (stage: string) => ({ stage, inputChars: 400, outputChars: 0, ms: 0 });
+  const run: UpdateRun = {
+    caseId: 'c',
+    run: 1,
+    full: graded({ a: 'correct', b: 'correct', c: 'wrong' }),
+    reuse: graded({ a: 'wrong', b: 'partial', c: 'wrong' }),
+    calls: {
+      full: ['planner', 'writers', 'writers', 'text-edit', 'overview', 'reader', 'judge'].map(call),
+      first: ['planner'].map(call),
+      reuse: ['planner', 'overview', 'reader', 'judge'].map(call),
+    },
+  };
+  assert.deepEqual(updateRegressions([run]), [{ caseId: 'c', run: 1, question: 'a' }]);
+  const full = armCost(run.calls.full);
+  const reuse = armCost(run.calls.reuse);
+  assert.equal(full.explanationCalls, 5);
+  assert.equal(reuse.explanationCalls, 2);
+  assert.equal(callSaving(full, reuse), 0.6);
+});

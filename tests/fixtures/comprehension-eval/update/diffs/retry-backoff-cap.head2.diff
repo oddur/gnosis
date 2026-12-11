@@ -1,0 +1,92 @@
+diff --git a/internal/httpclient/client.go b/internal/httpclient/client.go
+index a226af6..bda40ba 100644
+--- a/internal/httpclient/client.go
++++ b/internal/httpclient/client.go
+@@ -22,7 +22,7 @@
+ 	var err error
+ 	for attempt := 0; attempt < MaxAttempts; attempt++ {
+ 		if attempt > 0 {
+-			c.Sleep(retry.Delay(attempt - 1))
++			c.Sleep(retry.Delay(attempt))
+ 		}
+ 		resp, err = c.HTTP.Do(req)
+ 		if err != nil || !retry.Retryable(resp.StatusCode) {
+diff --git a/internal/retry/backoff.go b/internal/retry/backoff.go
+index 30be336..7ac1b95 100644
+--- a/internal/retry/backoff.go
++++ b/internal/retry/backoff.go
+@@ -1,16 +1,26 @@
+ package retry
+ 
+ import (
+-	"math"
+ 	"time"
+ )
+ 
+ // BaseDelay is the wait before the first retry.
+ const BaseDelay = 100 * time.Millisecond
+ 
+-// Delay is how long to wait before retry number attempt, counting from 0: BaseDelay doubled each attempt.
++// MaxDelay caps the wait between two tries.
++const MaxDelay = 5 * time.Second
++
++// Delay is how long to wait before retry number attempt, counting from 1: BaseDelay doubled each attempt, at most
++// MaxDelay. An attempt below 1 waits 0. A shift so large that it overflows also gives MaxDelay.
+ func Delay(attempt int) time.Duration {
+-	return BaseDelay * time.Duration(math.Pow(2, float64(attempt)))
++	if attempt < 1 {
++		return 0
++	}
++	d := BaseDelay << (attempt - 1)
++	if d <= 0 || d > MaxDelay {
++		return MaxDelay
++	}
++	return d
+ }
+ 
+ // Retryable reports whether a response status is worth another try.
+diff --git a/internal/retry/backoff_test.go b/internal/retry/backoff_test.go
+new file mode 100644
+index 0000000..f64c093
+--- /dev/null
++++ b/internal/retry/backoff_test.go
+@@ -0,0 +1,39 @@
++package retry
++
++import (
++	"testing"
++	"time"
++)
++
++func TestDelayDoubles(t *testing.T) {
++	want := map[int]time.Duration{
++		1: 100 * time.Millisecond,
++		2: 200 * time.Millisecond,
++		3: 400 * time.Millisecond,
++	}
++	for attempt, d := range want {
++		if got := Delay(attempt); got != d {
++			t.Errorf("Delay(%d) = %v, want %v", attempt, got, d)
++		}
++	}
++}
++
++func TestDelayCapped(t *testing.T) {
++	if got := Delay(10); got != MaxDelay {
++		t.Errorf("Delay(10) = %v, want MaxDelay", got)
++	}
++}
++
++func TestDelayBelowOne(t *testing.T) {
++	for _, attempt := range []int{0, -3} {
++		if got := Delay(attempt); got != 0 {
++			t.Errorf("Delay(%d) = %v, want 0", attempt, got)
++		}
++	}
++}
++
++func TestDelayOverflow(t *testing.T) {
++	if got := Delay(70); got != MaxDelay {
++		t.Errorf("Delay(70) = %v, want MaxDelay after the shift overflows", got)
++	}
++}

@@ -9,7 +9,7 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 | Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 | Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
-| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9), `context/` (7) | below |
+| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9), `context/` (7), `update/` (6) | below |
 
 All six make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
@@ -192,6 +192,16 @@ A soft rubric judge reads the Brief alone and scores 1–5 for "readable without
 **The bar:** the Brief answers more (higher accuracy than the overview) and misleads on none (0 wrong answers). The report prints both arms per case, pooled and by kind, the Brief's wrong answers, the rubric means, how many Briefs were written and their length, and PASS or FAIL.
 
 **Cost:** per case, the explanation as above, the Brief (1 call, plus 1 tighten rewrite when a check fails), 2 readers, 2 judges and the rubric: about 107 calls for the nine cases (typical range 98–133), about 680k input and 130k output tokens. `--dry-run` prints the estimate and the questions and makes no call.
+
+### Section reuse after a push (`--update`)
+
+`npm run eval:comprehension -- --update` checks section reuse after a push (lib/explanation-reuse.ts) before it ships. The update set (`tests/fixtures/comprehension-eval/update/<id>.json`) has six synthetic PRs with two pushes each, from the same base: `previousDiffPath` is the first push and `diffPath` the second. `push` names what the second push does: a line shift only, a callee changed in another file, a rename a kept section names, a new file, a change in a hunk's context lines, and a test-only change. The questions ask about the second push.
+
+Two arms explain the second push. The full rewrite runs the pipeline on the second diff. The reuse update runs it on the first diff, then on the second as an update (`previous` in `scripts/comprehension-eval/pipeline.ts`): sections whose hunks are unchanged and that still ground are kept, the planner sees them as fixed, and the overview is written again. The reader and judge grade both arms.
+
+**The bar:** the update misleads on no question that the full rewrite answers correctly, and it makes at least 40% fewer explanation calls (the reader's and judge's calls are left out; the first push's explanation is reported apart, since the app pays for it once whatever happens next). The report prints both arms' metrics, calls and input tokens, what each update kept, and pass or FAIL for each part of the bar.
+
+**Cost:** about 123 calls for the six cases (typical range 105–150), about 950k input and 170k output tokens. `--dry-run` prints the estimate and makes no call.
 
 ### First baseline, 2026-12-08
 

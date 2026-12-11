@@ -1,0 +1,66 @@
+{
+  "id": "rate-limit-rejects",
+  "change": "bugfix",
+  "push": "context-change",
+  "diffPath": "diffs/rate-limit-rejects.head2.diff",
+  "previousDiffPath": "diffs/rate-limit-rejects.head1.diff",
+  "title": "Rate limiter: stop counting rejected requests",
+  "description": "allow appended every request, including the ones it rejected, so a client that kept retrying stayed blocked. It now records only allowed requests, and a request exactly one window old no longer counts. Over-limit clients get 429 instead of 503, and a team plan is added.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "allow no longer records a rejected request: it returns False when len(hits) >= limit, before appending. Eviction uses >= window, so a hit exactly one window old drops. The middleware answers 429 {\"error\": \"rate_limited\"} instead of 503 \"busy\", and PLAN_LIMITS gains \"team\": 2000.",
+      "keyFacts": ["429", ["team", "2000"]]
+    },
+    {
+      "id": "window-length",
+      "kind": "edge",
+      "question": "How long does an allowed request count against a client's limit?",
+      "expected": "30 seconds: window = 30.0 in allow, and a hit 30 seconds old or older is dropped (now - hits[0] >= window).",
+      "keyFacts": [["30", "30.0", "30 seconds"]],
+      "wrongFacts": ["\\b60(\\.0)?\\b"]
+    },
+    {
+      "id": "retry-storm",
+      "kind": "before-after",
+      "question": "A free-plan client sends 100 requests at t=0, then retries 10 times a second. When is a request allowed again, before and after this change?",
+      "expected": "Before: never while it keeps retrying at that rate, because every rejected retry is appended and the last 30 seconds always hold about 300 hits. After: the first request at or after t=30 s is allowed, because rejected retries are not recorded and the t=0 hits drop once they are 30 seconds old.",
+      "keyFacts": [["30", "30 seconds", "t=30"]],
+      "wrongFacts": ["\\b60(\\.0)?\\b", "t ?= ?60"]
+    },
+    {
+      "id": "where-decision",
+      "kind": "where",
+      "question": "Which code decides whether a request is allowed?",
+      "expected": "allow in ratelimit/limiter.py; the rate_limit middleware in api/middleware.py calls it and answers 429 when it returns False.",
+      "keyFacts": [["limiter.py", "ratelimit/limiter"]]
+    },
+    {
+      "id": "unknown-plan",
+      "kind": "edge",
+      "question": "What limit does a client get whose plan is not in PLAN_LIMITS, such as \"trial\"?",
+      "expected": "The free plan's limit, 100 requests per window: limit = PLAN_LIMITS.get(plan, PLAN_LIMITS[\"free\"]).",
+      "keyFacts": ["100"]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What should a reviewer watch out for in this change?",
+      "expected": "_hits lives in this process's memory, so with several worker processes each one counts separately and a client gets the limit per process; the deques are changed without a lock; and _hits keeps an entry for every client id. Clients that treated 503 as a retry signal now get 429.",
+      "acceptable": ["The limit is per process, because the hits are kept in process memory."],
+      "keyFacts": [["process", "memory", "lock", "429"]]
+    },
+    {
+      "id": "old-reject",
+      "kind": "old-behaviour",
+      "question": "What did allow do with a request over the limit, before this change?",
+      "expected": "It appended the request to the client's hits anyway and returned len(hits) <= limit, which was False; the middleware then answered 503 {\"error\": \"busy\"}.",
+      "keyFacts": [
+        ["appended", "recorded", "counted", "hits.append"],
+        ["503", "busy"]
+      ]
+    }
+  ]
+}

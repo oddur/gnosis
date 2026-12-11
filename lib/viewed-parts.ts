@@ -210,6 +210,28 @@ export function readViewedParts(value: unknown, revision: string): SavedParts {
   return { seen: strings(saved.units), viewed: strings(saved.viewed) };
 }
 
+/**
+ * Seen parts carried to an updated explanation (lib/explanation-reuse.ts): the parts of kept hunks seen in the version
+ * it updated, under their new ids (`kept`, old to new), and only those the updated explanation still has. A part not
+ * kept never carries: its code may read differently under the same id. No file counts as Viewed when they were saved,
+ * so the new head's Viewed marks, which reset for changed files, never clear them.
+ */
+export function carriedParts(
+  previous: SavedParts,
+  kept: readonly (readonly [string, string])[],
+  files: ReadonlyMap<string, FileParts> | undefined
+): SavedParts {
+  const rename = new Map(kept);
+  const units = new Set([...(files?.values() ?? [])].flatMap((file) => file.sections.flatMap((part) => part.units)));
+  const seen = new Set(
+    [...previous.seen].flatMap((unit) => {
+      const now = rename.get(unit);
+      return now !== undefined && units.has(now) ? [now] : [];
+    })
+  );
+  return { seen, viewed: new Set() };
+}
+
 /** The value saved for seen parts; null when none are seen. */
 export const viewedPartsValue = (revision: string, parts: SavedParts) =>
   parts.seen.size ? { revision, units: [...parts.seen], viewed: [...parts.viewed] } : null;

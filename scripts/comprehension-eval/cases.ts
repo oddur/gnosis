@@ -14,10 +14,14 @@ export const DEFAULT_CASES_DIR = path.resolve(__dirname, '../../tests/fixtures/c
  * The case sets, by folder. `default` is the original nine, whose diffs show the old code a question asks about.
  * `context` holds cases whose key answers live outside the diff (a caller, a config file, the old mechanism), in the
  * case's research repository: they measure whether research helps. Its cases carry their own diffs in `diffs/`.
+ * `update` holds two-revision cases for `--update` (section reuse after a push, lib/explanation-reuse.ts): each has the
+ * diff of its first push (`previousDiffPath`) and of its second (`diffPath`), from the same base, and asks about the
+ * second.
  */
 export const CASE_SETS = {
   default: DEFAULT_CASES_DIR,
   context: path.join(DEFAULT_CASES_DIR, 'context'),
+  update: path.join(DEFAULT_CASES_DIR, 'update'),
 } as const;
 export type CaseSet = keyof typeof CASE_SETS;
 export const CASE_SET_NAMES = Object.keys(CASE_SETS) as CaseSet[];
@@ -108,6 +112,13 @@ export interface ComprehensionCase {
   questions: ComprehensionQuestion[];
   /** Research mode's repository (scripts/comprehension-eval/repo.ts). Invented content only. */
   research?: CaseResearch;
+  /**
+   * Update cases (`--update`): the diff of the PR's first push, absolute after loading. `diffPath` is the second push,
+   * which the questions ask about.
+   */
+  previousDiffPath?: string;
+  /** Update cases: what the second push does, such as `line-shift` or `rename`. */
+  push?: string;
 }
 
 export interface CaseResearch {
@@ -226,7 +237,14 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
   const missing = QUESTION_KINDS.filter((kind) => !item.questions?.some((question) => question.kind === kind));
   if (missing.length) throw new Error(`${where}: no question of kind ${missing.join(', ')}`);
   checkResearch(where, item.research);
-  return { ...(item as ComprehensionCase), diffPath };
+  let previousDiffPath: string | undefined;
+  if (item.previousDiffPath !== undefined) {
+    if (typeof item.previousDiffPath !== 'string' || !item.previousDiffPath.trim()) throw new Error(`${where}: "previousDiffPath" must be a path`);
+    previousDiffPath = path.resolve(path.dirname(file), item.previousDiffPath);
+    if (!fs.existsSync(previousDiffPath)) throw new Error(`${where}: no diff at ${previousDiffPath}`);
+    if (typeof item.push !== 'string' || !ID.test(item.push)) throw new Error(`${where}: an update case names its "push"`);
+  }
+  return { ...(item as ComprehensionCase), diffPath, ...(previousDiffPath ? { previousDiffPath } : {}) };
 }
 
 /** Every case in a folder, sorted by id. */
@@ -242,6 +260,12 @@ export function loadComprehensionCases(dir = DEFAULT_CASES_DIR): ComprehensionCa
 /** The case's diff, with Windows line ends made Unix. */
 export function caseDiff(item: ComprehensionCase): string {
   return fs.readFileSync(item.diffPath, 'utf8').replace(/\r\n/g, '\n');
+}
+
+/** An update case's first push. Throws for a case without one. */
+export function casePreviousDiff(item: ComprehensionCase): string {
+  if (!item.previousDiffPath) throw new Error(`${item.id} is not an update case: it has no "previousDiffPath"`);
+  return fs.readFileSync(item.previousDiffPath, 'utf8').replace(/\r\n/g, '\n');
 }
 
 /** How many hunks the case's diff parses into; the pipeline plans over them. */

@@ -17,7 +17,18 @@ import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../
 import { findingsBlock } from '../../lib/research-prompt';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
 import { writeExplanationBrief, type BriefResult } from '../../lib/explanation-brief-pass';
-import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck } from '../../lib/types';
+import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide } from '../../lib/types';
+import {
+  countedSections,
+  matchPushSections,
+  placeSections,
+  plannedPlacement,
+  staleNames,
+  tooFewKept,
+  type KeptSection,
+} from '../../lib/explanation-reuse';
+import { findingRefs } from '../../lib/explanation-grounding';
+import { keptText } from '../../lib/research-findings';
 import type { EvalExplanation } from './render';
 
 /**
@@ -41,6 +52,12 @@ import type { EvalExplanation } from './render';
  * With `brief` (`--brief`), the Brief follows the overview as main writes it (lib/explanation-brief-pass.ts): one call
  * from the finished text, its fixed checks, one tighten rewrite, fail closed. Unlike main, it is written for a single
  * section too, so every case compares the Brief with the overview.
+ *
+ * With `previous` (`--update`), it explains the diff as an update after a push, as main does for a PR
+ * (lib/explanation-reuse.ts): the previous explanation's sections whose hunks are unchanged, and that still ground
+ * against the new diff, are kept as they are; the planner sees them as fixed and plans only the other hunks; the
+ * written sections are placed among the kept ones; the overview is written again from all of them. Fewer than
+ * `REUSE_MIN_SHARE` kept writes everything, as main does.
  */
 export interface PipelineInput {
   title: string;
@@ -56,6 +73,8 @@ export interface PipelineInput {
   research?: { deps: ResearchDeps; pr: ResearchPr };
   /** Write the Brief after the overview. */
   brief?: boolean;
+  /** An update after a push: the explanation of the previous revision, whose unchanged sections are kept. */
+  previous?: { slides: Slide[]; overview: string; description: string };
 }
 
 export interface PipelineResult {
@@ -65,6 +84,10 @@ export interface PipelineResult {
   research?: { summary: ResearchSummary; findings: Finding[]; openQuestions: Finding[] };
   /** With `brief`: the Brief, or why there is none. */
   brief?: BriefResult;
+  /** The sections as main would save them, for a later update (`previous`). */
+  slides: Slide[];
+  /** With `previous`: what the update kept and wrote, or why it wrote every section. */
+  reuse?: { kept: number; total: number; written: number; reason?: string };
 }
 
 export async function explainCase(input: PipelineInput): Promise<PipelineResult> {
@@ -94,25 +117,51 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     baseBranch: 'main',
   } as PrMetadata;
   const instructions = explanationInstructions(DEFAULT_EXPLANATION_PREFERENCES);
-  const hunkIndex = formatHunkIndexForPrompt(hunks);
+  // An update keeps the earlier sections whose hunks did not change and that still ground (src/main.ts
+  // `pushUpdateSections`). The cases have no file contents: the diff and the description are the current code.
+  let kept: KeptSection[] = [];
+  let reuse: PipelineResult['reuse'];
+  if (input.previous) {
+    const total = countedSections(input.previous.slides);
+    const matched = matchPushSections(
+      input.previous.slides,
+      hunks.map((hunk) => ({ id: hunk.id, filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+    );
+    const sources = { diff: hunks.map((hunk) => ({ filePath: hunk.filePath, content: hunk.expandedContent })), author: [input.description] };
+    const descriptionChanged = input.previous.description !== input.description;
+    kept = matched.kept.filter(
+      ({ slide }) => !(descriptionChanged && findingRefs(keptText(slide)).length) && !staleNames(slide, sources).length
+    );
+    if (tooFewKept(kept.length, total)) {
+      reuse = { kept: 0, total, written: 0, reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
+      kept = [];
+    } else reuse = { kept: kept.length, total, written: 0 };
+  }
+  const keptCount = kept.length;
+  const keptHunks = new Set(kept.flatMap((section) => section.hunkIds));
+  const planning = hunks.filter((hunk) => !keptHunks.has(hunk.id));
+  const hunkIndex = formatHunkIndexForPrompt(planning);
   const publicApi = explanationPublicApi(hunks, new Map());
 
   const plannerContext =
-    buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, hunks, [], publicApi) +
+    buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, planning, [], publicApi) +
     `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
-  const plan = await stage('planner', () =>
-    planReview(
-      hunkIndex,
-      plannerContext,
-      provider,
-      model,
-      undefined,
-      false,
-      signal,
-      { effort, openQuestions: !!input.research },
-      'off'
-    )
-  );
+  const plan: PlannerOutput =
+    keptCount && !planning.length
+      ? { summary: input.previous?.overview ?? '', riskLevel: 'low', riskRationale: '', storyArc: '', topics: [] }
+      : await stage('planner', () =>
+          planReview(
+            hunkIndex,
+            plannerContext,
+            provider,
+            model,
+            undefined,
+            false,
+            signal,
+            { effort, openQuestions: !!input.research, ...(keptCount ? { kept: kept.map((section) => section.slide) } : {}) },
+            'off'
+          )
+        );
   const topics = [...plan.topics].sort((a, b) => a.order - b.order);
   const writerShape = plan.shapeInfo ?? GENERAL_DETECTED;
   const owners = hunkOwners(
@@ -132,7 +181,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       topics,
       null,
       [],
-      shownElsewhere(topic.hunkIds, owners, index),
+      shownElsewhere(topic.hunkIds, owners, index, keptCount),
       undefined,
       undefined,
       publicApi,
@@ -142,7 +191,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     )
   );
 
-  const topicId = (index: number) => `slide-${index + 1}`;
+  const topicId = (index: number) => `slide-${keptCount + index + 1}`;
   const research = input.research;
   const outcome = research
     ? await stage('research', () =>
@@ -193,8 +242,8 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
         const diffHunks = resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, index), hunkMap);
         return {
           slide: {
-            id: `slide-${index + 1}`,
-            slideNumber: index + 1,
+            id: topicId(index),
+            slideNumber: keptCount + index + 1,
             title: output.title || topic.title,
             slideType: topic.slideType,
             narrative: output.narrative,
@@ -212,7 +261,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       })
     )
   );
-  let slides = written.map((item) => item.slide);
+  let slides: Slide[] = written.map((item) => item.slide);
 
   // The excerpt check, as main runs it before and after the text passes.
   const tally = excerptTally();
@@ -240,13 +289,28 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           ...findingSources(outcome?.sources.get(topicId(index))),
         },
         fallbackTitle: topics[index].title,
-        position: index + 1,
+        position: keptCount + index + 1,
       })),
       groundingOptions
     )
   );
   slides = grounded.sections;
   excerptPass(true);
+  // The written sections' terms and findings, by the id they were written under.
+  const writtenTerms = new Map(slides.map((slide, index) => [slide.id, written[index].terms]));
+  const writtenFindings = new Map(slides.map((slide, index) => [slide.id, outcome?.findings.get(topicId(index)) ?? []]));
+  const writtenId = new Map<string, string>();
+  if (input.previous) {
+    if (reuse) reuse.written = slides.length;
+    // Kept sections keep their order; each written one goes after the kept section the planner named.
+    const placed = placeSections(
+      kept.map((section) => section.slide),
+      slides,
+      topics.map((topic) => plannedPlacement(topic.after, keptCount))
+    );
+    for (const slide of slides) writtenId.set(placed.ids.get(slide) ?? slide.id, slide.id);
+    slides = placed.slides;
+  } else for (const slide of slides) writtenId.set(slide.id, slide.id);
 
   let overview = await stage('overview', () =>
     finalizeReviewOverview({
@@ -303,6 +367,8 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   const rev = (sha: string) => (research && sha === research.pr.baseSha ? 'base' : 'head');
   return {
     plan,
+    slides,
+    ...(reuse ? { reuse } : {}),
     ...(brief ? { brief } : {}),
     ...(outcome
       ? {
@@ -315,7 +381,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       : {}),
     explanation: {
       overview,
-      sections: slides.map((slide, index) => ({
+      sections: slides.map((slide) => ({
         title: slide.title,
         narrative: slide.narrative,
         ...(slide.details ? { details: slide.details } : {}),
@@ -324,10 +390,10 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           .filter((check): check is ReviewCheck => !!check && typeof check === 'object')
           .map((check) => anchoredCheck(check, slide.diffHunks)),
         diffHunks: slide.diffHunks,
-        ...(written[index].terms ? { terms: written[index].terms } : {}),
-        ...(outcome?.findings.get(topicId(index))?.length
+        ...(writtenTerms.get(writtenId.get(slide.id) ?? '') ? { terms: writtenTerms.get(writtenId.get(slide.id) ?? '') } : {}),
+        ...(writtenFindings.get(writtenId.get(slide.id) ?? '')?.length
           ? {
-              findings: (outcome.findings.get(topicId(index)) ?? []).map((finding) => ({
+              findings: (writtenFindings.get(writtenId.get(slide.id) ?? '') ?? []).map((finding) => ({
                 id: finding.id,
                 claim: finding.claim,
                 where: finding.citations.map(

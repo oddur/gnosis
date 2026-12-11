@@ -1,0 +1,102 @@
+diff --git a/internal/coupons/handler.go b/internal/coupons/handler.go
+index 93d5642..2245f12 100644
+--- a/internal/coupons/handler.go
++++ b/internal/coupons/handler.go
+@@ -13,13 +13,16 @@
+ 	OrderID string `json:"orderId"`
+ }
+ 
+-// parseRedeemRequest reads the JSON body of a redeem call and tidies the code.
++// parseRedeemRequest reads the JSON body of a redeem call, tidies the code and checks its format.
+ func parseRedeemRequest(r *http.Request) (redeemRequest, error) {
+ 	var req redeemRequest
+ 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+ 		return req, err
+ 	}
+ 	req.Code = strings.ToUpper(strings.TrimSpace(req.Code))
++	if err := ValidateCode(req.Code); err != nil {
++		return req, err
++	}
+ 	return req, nil
+ }
+ 
+@@ -45,7 +48,16 @@
+ 		http.Error(w, "lookup failed", http.StatusInternalServerError)
+ 		return
+ 	}
+-	if err := h.Store.MarkRedeemed(r.Context(), coupon.ID, req.OrderID); err != nil {
++	if coupon.ExpiresAt != nil && !h.Now().Before(*coupon.ExpiresAt) {
++		http.Error(w, "coupon expired", http.StatusGone)
++		return
++	}
++	err = h.Store.MarkRedeemed(r.Context(), coupon.ID, req.OrderID)
++	if errors.Is(err, ErrAlreadyRedeemed) {
++		http.Error(w, "coupon already used", http.StatusConflict)
++		return
++	}
++	if err != nil {
+ 		http.Error(w, "redeem failed", http.StatusInternalServerError)
+ 		return
+ 	}
+diff --git a/internal/coupons/store.go b/internal/coupons/store.go
+index 3dec548..5ebac74 100644
+--- a/internal/coupons/store.go
++++ b/internal/coupons/store.go
+@@ -9,15 +9,27 @@
+ // ErrNotFound means no coupon has the code.
+ var ErrNotFound = errors.New("coupon not found")
+ 
++// ErrAlreadyRedeemed means another order used the coupon first.
++var ErrAlreadyRedeemed = errors.New("coupon already redeemed")
++
+ // Store reads and writes coupons in Postgres.
+ type Store struct {
+ 	DB *sql.DB
+ }
+ 
+-// MarkRedeemed records that the order used the coupon.
++// MarkRedeemed records that the order used the coupon. Only the first call for a coupon succeeds: the update
++// matches only while redeemed_at is NULL, so two orders racing for one coupon cannot both use it.
+ func (s *Store) MarkRedeemed(ctx context.Context, couponID int64, orderID string) error {
+-	_, err := s.DB.ExecContext(ctx,
+-		`UPDATE coupons SET redeemed_at = now(), order_id = $2 WHERE id = $1`,
++	res, err := s.DB.ExecContext(ctx,
++		`UPDATE coupons SET redeemed_at = now(), order_id = $2 WHERE id = $1 AND redeemed_at IS NULL`,
+ 		couponID, orderID)
+-	return err
++	if err != nil {
++		return err
++	}
++	if n, err := res.RowsAffected(); err != nil {
++		return err
++	} else if n == 0 {
++		return ErrAlreadyRedeemed
++	}
++	return nil
+ }
+diff --git a/internal/coupons/validate.go b/internal/coupons/validate.go
+new file mode 100644
+index 0000000..1973cf6
+--- /dev/null
++++ b/internal/coupons/validate.go
+@@ -0,0 +1,20 @@
++package coupons
++
++import (
++	"errors"
++	"regexp"
++)
++
++// ErrBadCodeFormat means the text cannot be a coupon code, so the store is not asked.
++var ErrBadCodeFormat = errors.New("coupon codes are 8 letters or digits")
++
++// codeFormat is the shape of every coupon code: 8 characters, A-Z or 0-9.
++var codeFormat = regexp.MustCompile(`^[A-Z0-9]{8}$`)
++
++// ValidateCode checks a tidied (trimmed, upper-case) code before any database lookup.
++func ValidateCode(code string) error {
++	if !codeFormat.MatchString(code) {
++		return ErrBadCodeFormat
++	}
++	return nil
++}

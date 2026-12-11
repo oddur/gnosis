@@ -1,0 +1,148 @@
+import { CALL_TOKENS, estimatedTopics, type CaseCost } from './cli';
+import type { CallRecord } from './calls';
+import { computeMetrics, formatMetrics, type GradedRun } from './metrics';
+
+/**
+ * The update comparison (`--update`, design: section reuse after a push, §6). Each update case has two pushes. Two arms
+ * explain the second push: the full rewrite (the pipeline on the second diff), and the reuse update (the pipeline on
+ * the first diff, then on the second as an update that keeps the unchanged sections, scripts/comprehension-eval/
+ * pipeline.ts `previous`). The reader answers the case's questions from each, and the judge grades them.
+ *
+ * The bar for section reuse: the update misleads on no question the full rewrite answers correctly, and it makes at
+ * least 40% fewer explanation calls than the full rewrite. Explanation calls are the app's own: the reader's and the
+ * judge's are the eval's, the same in both arms, and are left out. The first push's explanation is paid once per PR in
+ * the app whatever happens next, so it is reported apart and not counted against the update.
+ */
+
+/** The bar: the share of explanation calls the update must save. */
+export const UPDATE_CALL_SAVING = 0.4;
+
+/** The eval's own stages: the same in both arms, so not part of what an explanation costs. */
+const EVAL_STAGES = new Set(['reader', 'judge']);
+
+/** One case run of the comparison. */
+export interface UpdateRun {
+  caseId: string;
+  run: number;
+  push?: string;
+  full?: GradedRun;
+  reuse?: GradedRun;
+  /** What the update kept and wrote, or why it wrote every section. */
+  kept?: { kept: number; total: number; written: number; reason?: string };
+  calls: { full: CallRecord[]; first: CallRecord[]; reuse: CallRecord[] };
+}
+
+/** A question the full rewrite answered correctly and the update got wrong: the update misled the reader. */
+export interface UpdateRegression {
+  caseId: string;
+  run: number;
+  question: string;
+}
+
+export function updateRegressions(runs: readonly UpdateRun[]): UpdateRegression[] {
+  const out: UpdateRegression[] = [];
+  for (const run of runs) {
+    if (!run.full || !run.reuse) continue;
+    const reuse = new Map(run.reuse.answers.map((answer) => [answer.id, answer.verdict]));
+    for (const answer of run.full.answers)
+      if (answer.verdict === 'correct' && reuse.get(answer.id) === 'wrong')
+        out.push({ caseId: run.caseId, run: run.run, question: answer.id });
+  }
+  return out;
+}
+
+/** Calls and input tokens (characters / 4), in all and for the explanation alone. */
+export function armCost(calls: readonly CallRecord[]) {
+  const explanation = calls.filter((call) => !EVAL_STAGES.has(call.stage));
+  const tokens = (list: readonly CallRecord[]) => Math.round(list.reduce((sum, call) => sum + call.inputChars, 0) / 4);
+  return { calls: calls.length, inputTokens: tokens(calls), explanationCalls: explanation.length, explanationInputTokens: tokens(explanation) };
+}
+
+/** The share of explanation calls the update saved against the full rewrite; 0 when the full rewrite made none. */
+export function callSaving(full: { explanationCalls: number }, reuse: { explanationCalls: number }): number {
+  return full.explanationCalls ? 1 - reuse.explanationCalls / full.explanationCalls : 0;
+}
+
+/**
+ * The estimate for one update case, from its pushes' changed files: the full rewrite of the second push (planner 1,
+ * writers T2, text edit 1, a grounding rewrite, overview 1, reader 1, judge 1); the first push's explanation (the same
+ * without the reader and judge); and the update (planner 1, one writer, text edit 1, a grounding rewrite, overview 1,
+ * reader 1, judge 1). The low end has no grounding rewrites; the high end rewrites every written section and overview.
+ */
+export function updateCaseCost(firstFiles: number, secondFiles: number): CaseCost {
+  const t1 = estimatedTopics(firstFiles);
+  const t2 = estimatedTopics(secondFiles);
+  const t = CALL_TOKENS;
+  const explanation = (topics: number, key: 'input' | 'output') =>
+    t.planner[key] + topics * t.writer[key] + t.textEdit[key] + t.rewrite[key] + t.overview[key];
+  const graded = (key: 'input' | 'output') => t.reader[key] + t.judge[key];
+  const sum = (key: 'input' | 'output') => explanation(t2, key) + explanation(t1, key) + explanation(1, key) + 2 * graded(key);
+  const low = 5 + t2 + (3 + t1) + (5 + 1);
+  return {
+    low,
+    typical: low + 3,
+    high: low + t2 + 1 + (t1 + 1) + 2,
+    typicalInputTokens: sum('input'),
+    typicalOutputTokens: sum('output'),
+  };
+}
+
+/** The whole run's estimate. */
+export function updateRunCost(cases: readonly { firstFiles: number; secondFiles: number }[], runs: number): CaseCost {
+  const total: CaseCost = { low: 0, typical: 0, high: 0, typicalInputTokens: 0, typicalOutputTokens: 0 };
+  for (const item of cases) {
+    const cost = updateCaseCost(item.firstFiles, item.secondFiles);
+    for (const key of Object.keys(total) as (keyof CaseCost)[]) total[key] += cost[key] * runs;
+  }
+  return total;
+}
+
+export function formatUpdateCost(cost: CaseCost, cases: number, runs: number, provider: string, model: string): string {
+  const k = (tokens: number) => `${Math.round(tokens / 1000)}k`;
+  return (
+    `The update comparison explains ${cases} update case${cases === 1 ? '' : 's'} × ${runs} run${runs === 1 ? '' : 's'} with ${provider} ${model}, within your usage limits.\n` +
+    'Per case: the second push explained whole, then read and judged; the first push explained; the second push explained as an update of it, then read and judged.\n' +
+    `About ${cost.typical} model calls (typical range ${cost.low}–${cost.high}; the typical high is not a maximum), about ${k(cost.typicalInputTokens)} input and ${k(cost.typicalOutputTokens)} output tokens.`
+  );
+}
+
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+
+/** The report: each arm's metrics and cost, what each update kept, and the bar. */
+export function formatUpdateReport(runs: readonly UpdateRun[]): string {
+  const full = runs.flatMap((run) => (run.full ? [run.full] : []));
+  const reuse = runs.flatMap((run) => (run.reuse ? [run.reuse] : []));
+  const cost = (arm: 'full' | 'first' | 'reuse') => armCost(runs.flatMap((run) => run.calls[arm]));
+  const fullCost = cost('full');
+  const firstCost = cost('first');
+  const reuseCost = cost('reuse');
+  const regressions = updateRegressions(runs);
+  const saving = callSaving(fullCost, reuseCost);
+  const costLine = (label: string, value: ReturnType<typeof armCost>) =>
+    `${label.padEnd(34)} ${value.explanationCalls} explanation calls (${value.calls} with reader and judge) · about ${Math.round(value.explanationInputTokens / 1000)}k explanation input tokens (${Math.round(value.inputTokens / 1000)}k in all)`;
+  const lines = [
+    'Update comparison: the second push explained whole, and as an update of the first push’s explanation.',
+    '',
+    formatMetrics('Full rewrite', computeMetrics(full)),
+    formatMetrics('Reuse update', computeMetrics(reuse)),
+    '',
+    costLine('Full rewrite', fullCost),
+    costLine('Reuse update', reuseCost),
+    costLine('First push (paid once, not counted)', firstCost),
+    '',
+    'Per case (reuse update):',
+    ...runs.map((run) => {
+      const kept = run.kept
+        ? run.kept.reason
+          ? `wrote all sections: ${run.kept.reason}`
+          : `kept ${run.kept.kept} of ${run.kept.total} sections · rewrote ${run.kept.written}`
+        : 'failed';
+      const own = (arm: 'full' | 'reuse') => armCost(run.calls[arm]).explanationCalls;
+      return `  ${`${run.caseId}${run.run > 1 ? ` (run ${run.run})` : ''}`.padEnd(30)} ${(run.push ?? '').padEnd(18)} ${kept} · calls ${own('full')} → ${own('reuse')}`;
+    }),
+    '',
+    `Misled where the full rewrite was correct: ${regressions.length}${regressions.length ? ` (${regressions.map((r) => `${r.caseId}/${r.question}`).join(', ')})` : ''}. Bar: 0. ${regressions.length ? 'FAIL' : 'pass'}`,
+    `Explanation calls saved: ${percent(saving)}. Bar: at least ${percent(UPDATE_CALL_SAVING)}. ${saving >= UPDATE_CALL_SAVING ? 'pass' : 'FAIL'}`,
+  ];
+  return lines.join('\n');
+}

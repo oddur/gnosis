@@ -3,6 +3,7 @@ import { readReviewState, scheduleReviewStateWrite, writeReviewState } from './r
 import { subjectForReview } from './workbench';
 import type { ReviewGuide } from './types';
 import {
+  carriedParts,
   explanationFileParts,
   partCheckbox,
   readViewedParts,
@@ -38,7 +39,11 @@ export function useViewedParts(
   const key = viewedPartsKey(subjectForReview(review), revision);
   const read = (): SavedParts => {
     try {
-      return readViewedParts(readReviewState(key), revision);
+      const saved = readViewedParts(readReviewState(key), revision);
+      // An update after a push starts with the parts seen in the version it updated (lib/explanation-reuse.ts).
+      const from = review.reuse?.fromRevision;
+      if (saved.seen.size || !from || from === revision || !parts) return saved;
+      return carriedParts(readViewedParts(readReviewState(viewedPartsKey(subjectForReview(review), from)), from), review.reuse?.units ?? [], parts);
     } catch {
       // Saved progress may still be loading: start with no parts seen (fail closed).
       return { seen: new Set(), viewed: new Set() };

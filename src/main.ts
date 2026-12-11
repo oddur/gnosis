@@ -198,7 +198,7 @@ import {
 import { createDiffSource } from '../lib/diffSource';
 import type { DiffSource } from '../lib/diffSource';
 import { isLocalUrl } from '../lib/local-url';
-import type { PrMetadata, PrSearchResult, PrStatus, PrStatusOptions } from '../lib/types';
+import type { PrMetadata, PrSearchResult, PrStatus, PrStatusOptions, TopicPlan } from '../lib/types';
 import { createPrStatusService, PR_STATUS_MAX_STALE_MS } from './pr-status-service';
 import { createStatCache } from './stat-cache';
 import { setTimedSink, timed } from '../lib/perf-trace';
@@ -230,7 +230,10 @@ import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, 
 import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
-import { wantsBrief, briefActivityNote } from '../lib/explanation-brief';
+import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
+import { autoUpdateDue, countedSections, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNames, tooFewKept, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
+import { findingRefs, type GroundingSources } from '../lib/explanation-grounding';
+import { withStableIds } from '../lib/section-ids';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { definitionKey } from '../lib/decision-diagram';
@@ -752,11 +755,13 @@ function saveProactiveSeen(seen: Set<string>) {
 }
 
 let proactiveSeen = new Set<string>();
+/** When the poll first saw each PR's new head (lib/explanation-reuse.ts `autoUpdateDue`). In memory: a restart starts over. */
+const proactiveHeads = new Map<string, HeadSeen>();
 
 async function triggerProactiveReview(
   prUrl: string,
   prefs: Preferences,
-  opts: { autoUpdated?: boolean; prData?: PrMetadata } = {}
+  opts: { autoUpdated?: boolean; prData?: PrMetadata; previousReviewId?: string } = {}
 ): Promise<void> {
   console.log(`[proactive] Starting ${opts.autoUpdated ? 'update' : 'new'} review for ${prUrl}`);
   const reviewId = crypto.randomUUID();
@@ -799,6 +804,8 @@ async function triggerProactiveReview(
       // repository's default, then Settings. `generatedWith` shows the model used.
       explanationOptions: withoutModelChoice(explanationDefaults(source)),
       claudeContext: prefs.claudeContext,
+      // An automatic update after a push keeps the sections whose code did not change (lib/explanation-reuse.ts).
+      ...(opts.autoUpdated && opts.previousReviewId ? { previousReviewId: opts.previousReviewId, reuseSections: true } : {}),
     };
 
     updateHistoryEntry(reviewId, {explanationOptions:request.explanationOptions});
@@ -916,8 +923,13 @@ async function runProactiveCheck() {
           const { prData } = read;
 
           if (!prData.repoArchived && prData.headSha !== entry.prHeadSha) {
+            // Pushes in a row give one update, of the latest head: it waits until the head has been still a while.
+            if (!autoUpdateDue(proactiveHeads, { url: prUrl, headSha: prData.headSha, updatedAt: prData.updatedAt }, Date.now())) {
+              console.log(`[proactive] PR head changed for ${prUrl}; waiting for pushes to settle before updating`);
+              continue;
+            }
             console.log(`[proactive] PR head changed for ${prUrl} (${entry.prHeadSha?.slice(0, 7)} → ${prData.headSha.slice(0, 7)}), re-reviewing`);
-            void triggerProactiveReview(prUrl, prefs, { autoUpdated: true, prData });
+            void triggerProactiveReview(prUrl, prefs, { autoUpdated: true, prData, previousReviewId: entry.id });
             updateCount++;
           }
         } catch (err) {
@@ -3487,6 +3499,100 @@ function previousLocalReview(request: GenerateReviewRequest, source: WorktreeDif
   const previous = savedReview(request.previousReviewId);
   return previous && previous.prUrl === source.key && previous.local ? previous : undefined;
 }
+/**
+ * The explanation an update after a push starts from (lib/explanation-reuse.ts): the saved explanation the request
+ * names, when it explains the same PR or stack. Undefined for anything else, or for a request that is no update.
+ */
+function previousPushReview(request: GenerateReviewRequest, reviewSnapshot?: ReviewSnapshot): ReviewGuide | undefined {
+  if (!request.reuseSections || !request.previousReviewId || request.localWork) return undefined;
+  const previous = savedReview(request.previousReviewId);
+  if (!previous || previous.prUrl !== request.prUrl || previous.local || !Array.isArray(previous.slides)) return undefined;
+  if ((previous.snapshot?.subject.id ?? '') !== (reviewSnapshot?.subject.id ?? '')) return undefined;
+  return previous;
+}
+
+/** The settings the sections were written with, and the ones this run writes with, for `reuseBlocker`. */
+function pushReuseSettings(
+  previous: ReviewGuide,
+  options: ExplanationOptions,
+  choice: { provider: Provider; model: ModelId; effort?: Effort },
+  writeBrief: boolean | undefined
+): { previous: ReuseSettings; current: ReuseSettings } {
+  const saved = normalizeExplanationOptions(previous.explanationOptions ?? {});
+  const counted = countedSections(previous.slides);
+  const current: ReuseSettings = {
+    provider: choice.provider,
+    model: choice.model,
+    effort: choice.effort,
+    style: options.style,
+    customInstructions: options.style === 'custom' ? options.customInstructions : '',
+    shape: options.shape,
+    brief: writeBrief !== false,
+    reduceNoise: options.reduceNoise,
+    focusedSections: options.focusedSections,
+    diagrams: normalizeDiagramsMode(options.diagrams),
+  };
+  return {
+    current,
+    previous: {
+      provider: previous.generatedWith?.provider ?? saved.provider,
+      model: previous.generatedWith?.model ?? saved.model,
+      // An explanation that saved no effort (a briefing before #573) is read as written with this one.
+      effort: saved.effort ?? choice.effort,
+      style: saved.style,
+      customInstructions: saved.style === 'custom' ? saved.customInstructions : '',
+      shape: saved.shape,
+      // Whether it wanted a Brief: it has one or says why not. With too few sections for one, the setting can't show.
+      brief: previous.brief || previous.briefUnavailable ? true : counted >= BRIEF_MIN_SECTIONS ? false : current.brief,
+      reduceNoise: saved.reduceNoise,
+      focusedSections: saved.focusedSections,
+      diagrams: normalizeDiagramsMode(saved.diagrams),
+    },
+  };
+}
+
+/**
+ * An update after a push (lib/explanation-reuse.ts, design §2–3): the earlier sections that stay as they are, or why
+ * every section is written. A kept section's hunks are the current hunks with the same lines; it is checked again
+ * against the current code with the grounding check, and dropped when it names code that is gone. A kept section that
+ * cites research findings is written again when the PR description changed, since research reads it. Fewer than
+ * `REUSE_MIN_SHARE` of the earlier sections kept writes them all.
+ */
+function pushUpdateSections(input: {
+  previous: ReviewGuide;
+  hunks: ReturnType<typeof buildIndexedHunks>;
+  description: string;
+  headFiles: Record<string, string>;
+  neighbors: Record<string, string>;
+}): { kept: KeptSection[]; hunkIds: Set<string>; total: number } | { reason: string } {
+  const { previous, hunks } = input;
+  const total = countedSections(previous.slides);
+  const matched = matchPushSections(
+    previous.slides,
+    hunks.map((hunk) => ({ id: hunk.id, filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent })),
+  );
+  // The current code: every hunk, the changed files at head and their unchanged imports. Never the base files: a name
+  // the push removed must not ground.
+  const sources: GroundingSources = {
+    diff: hunks.map((hunk) => ({ filePath: hunk.filePath, content: hunk.expandedContent })),
+    context: [
+      ...Object.entries(input.headFiles).map(([file, text]) => `<file path="${file}">\n${text}\n</file>`),
+      ...Object.entries(input.neighbors).map(([file, text]) => `<file path="${file}">\n${text}\n</file>`),
+    ],
+    author: [input.description],
+  };
+  const descriptionChanged = (previous.prDescription ?? '') !== input.description;
+  const kept = matched.kept.filter(({ slide }) => {
+    if (descriptionChanged && findingRefs(keptText(slide)).length) return false;
+    const stale = staleNames(slide, sources);
+    if (stale.length) console.log(`[main] Update rewrites "${slide.title}": it names ${stale.slice(0, 3).join(', ')}, gone from the code`);
+    return !stale.length;
+  });
+  if (tooFewKept(kept.length, total))
+    return { reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
+  return { kept, hunkIds: new Set(kept.flatMap((section) => section.hunkIds)), total };
+}
+
 /** A saved explanation by id, or undefined when it can't be read. */
 function savedReview(reviewId: string): ReviewGuide | undefined {
   try {
@@ -3876,8 +3982,43 @@ async function runExplanationGeneration(
     // not kept under the new label.
     // The reader's Shape setting wins. Else an update keeps the explanation's detected shapes and does not detect again;
     // one the reader had set, now Detect, detects. Else the planner detects them in the call that plans.
-    const localShape = localUpdateShape(worktree ? previousLocalReview(request, worktree) : undefined, options.shape);
-    const update = worktree && prefs.parallelReview && localShape.reuseSections ? previousLocalSections(request, worktree, indexedHunks) : undefined;
+    // An update after a push (lib/explanation-reuse.ts) keeps the sections whose code did not change, as a local Update
+    // does, unless the reader asked for Regenerate, a setting or the base branch differs, or too few survive. Activity
+    // says which, in one line. The two-phase path only.
+    const pushPrevious = worktree ? undefined : previousPushReview(request, reviewSnapshot);
+    let pushBlock: string | undefined;
+    if (pushPrevious) {
+      const settings = pushReuseSettings(pushPrevious, options, { provider, model, effort }, prefs.writeBrief);
+      pushBlock = !prefs.parallelReview
+        ? 'sections are written in one pass'
+        : reuseBlocker({
+            previous: settings.previous,
+            current: settings.current,
+            previousBase: { branch: pushPrevious.baseBranch, sha: pushPrevious.baseSha },
+            currentBase: { branch: prData.baseBranch, sha: prData.baseSha },
+          });
+    }
+    const pushOutcome = pushPrevious && !pushBlock
+      ? pushUpdateSections({ previous: pushPrevious, hunks: indexedHunks, description: prData.description ?? '', headFiles: headFileContents, neighbors: neighborFiles })
+      : undefined;
+    const pushKept = pushOutcome && 'kept' in pushOutcome ? pushOutcome : undefined;
+    const localShape = localUpdateShape(worktree ? previousLocalReview(request, worktree) : pushKept ? pushPrevious : undefined, options.shape);
+    const update: { previous: ReviewGuide; kept: Slide[]; hunkIds: Set<string>; push?: KeptSection[] } | undefined =
+      worktree && prefs.parallelReview && localShape.reuseSections
+        ? previousLocalSections(request, worktree, indexedHunks)
+        : pushKept && pushPrevious && localShape.reuseSections
+          ? { previous: pushPrevious, kept: pushKept.kept.map((section) => section.slide), hunkIds: pushKept.hunkIds, push: pushKept.kept }
+          : undefined;
+    // Activity's line: what the update keeps (the sections it rewrites are counted once written), or why it writes all.
+    if (pushPrevious)
+      explanationBuilds.event(reviewId, {
+        type: 'reuse',
+        note: reuseActivityLine(
+          update?.push && pushKept
+            ? { kept: update.kept.length, total: pushKept.total }
+            : { reason: pushBlock ?? (pushOutcome && 'reason' in pushOutcome ? pushOutcome.reason : 'the shape changed') },
+        ),
+      });
     const keptShape = localShape.kept;
     const presetShape = localShape.preset;
     const savedShape = (detected?: ShapeInfo): SavedShapeFields =>
@@ -3982,6 +4123,8 @@ async function runExplanationGeneration(
     let plan: Awaited<ReturnType<typeof planReview>> | null = null;
 
     const hunkMap = new Map(indexedHunks.map((h) => [h.id, h]));
+    // An update after a push: where each written section goes among the kept ones, by the id it is written under.
+    const placements = new Map<string, number | 'end'>();
     // The terms each section's writer defined, by section id; they become the review's map (lib/explanation-terms.ts).
     const sectionTerms = new Map<string, SectionTerms>();
     // Hunks left out as noise are never placed, in a topic or in "Other changes".
@@ -4060,6 +4203,8 @@ async function runExplanationGeneration(
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
         diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}),
+        // An update's planner also sees the kept sections, and places its topics among them.
+        ...(update?.push ? { kept: update.kept.map((slide) => [slide.stableId, slide.title]) } : {}),
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
         summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
@@ -4072,7 +4217,12 @@ async function runExplanationGeneration(
         thinking ?? false,
         signal,
         // A tiny PR, or one of only docs, config or tests, is never researched: its planner is not asked for questions.
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths) },
+        {
+          cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort,
+          openQuestions: researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths),
+          // An update after a push: the kept sections are fixed; the planner places its topics among them.
+          ...(update?.push ? { kept: update.kept } : {}),
+        },
         noiseLevel,
         presetShape,
       ));
@@ -4093,6 +4243,9 @@ async function runExplanationGeneration(
 
       // Sort topics by planner's order
       const sortedTopics = [...noise.topics].sort((a, b) => a.order - b.order);
+      // An update's topics each follow a kept section, or go at the end (checked: anything else is the end).
+      if (update?.push)
+        for (const [idx, topic] of sortedTopics.entries()) placements.set(`slide-${keptCount + idx + 1}`, plannedPlacement(topic.after, keptCount));
       const storyArc = plan.storyArc;
       // The writers' recipe: the set shapes, or the planner's detection; General when it found none.
       const writerShape = presetShape ?? plan.shapeInfo ?? GENERAL_DETECTED;
@@ -4194,17 +4347,31 @@ async function runExplanationGeneration(
       // Diagram intents (lib/diagram-intents.ts): one focused call once the plan exists. The writers wait for it, since
       // they are told their section's diagrams; it is short. A failed call means no diagrams, never a failed explanation.
       let intents: DiagramIntentsResult | undefined;
-      if (diagramsMode !== 'off' && sortedTopics.length) {
-        const intentKey = reviewFingerprint({ intents: 1, plannerContext, topics: sortedTopics.map((topic) => [topic.title, topic.hunkIds]), provider, model, effort });
+      // An update after a push draws the overview again from every section, kept ones first: the plan for diagrams
+      // lists them as topics too. Kept sections keep their own diagrams, so only the new topics' intents are drawn.
+      const keptTopics: TopicPlan[] = update?.push
+        ? update.push.map((section, idx) => ({
+            title: section.slide.title,
+            slideType: section.slide.slideType,
+            importance: section.slide.importance ?? 'important',
+            hunkIds: section.hunkIds,
+            dependsOn: [],
+            order: idx,
+            narrativeBrief: sectionGist(section.slide),
+          }))
+        : [];
+      const diagramTopics = [...keptTopics, ...sortedTopics];
+      if (diagramsMode !== 'off' && sortedTopics.length + keptTopics.length) {
+        const intentKey = reviewFingerprint({ intents: 1, plannerContext, topics: diagramTopics.map((topic) => [topic.title, topic.hunkIds]), provider, model, effort });
         intents = checkpoint.intents(intentKey);
         if (!intents) {
           reportReviewPhase({ reviewId, phase: 'Planning diagrams' });
           intents = await extractDiagramIntents(
             {
-              plan: { ...plan, topics: sortedTopics },
+              plan: { ...plan, topics: diagramTopics },
               plannerContext,
               affectedSymbols: affectedSymbolsSection(affectedSymbols),
-              files: sortedTopics.map((topic) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]),
+              files: diagramTopics.map((topic) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]),
             },
             { generate: (generateOptions) => getProvider(provider).generate(generateOptions), model, effort, signal }
           ).catch((error: unknown) => {
@@ -4218,7 +4385,7 @@ async function runExplanationGeneration(
       // Diagram intents per place, capped for the whole explanation (lib/explanation-diagrams.ts).
       const plannedPlaces = diagramsMode === 'off' || !intents ? [] : capDiagramIntents([
         { placeId: 'overview', title: 'Change overview', diagrams: intents.overview },
-        ...sortedTopics.map((topic, idx) => ({ placeId: `slide-${keptCount + idx + 1}`, title: topic.title, diagrams: intents.sections[idx] ?? [] })),
+        ...sortedTopics.map((topic, idx) => ({ placeId: `slide-${keptCount + idx + 1}`, title: topic.title, diagrams: intents.sections[keptTopics.length + idx] ?? [] })),
       ]);
       // Writers are told the diagrams drawn beside their section, so they neither repeat nor contradict them.
       const sectionDiagrams = (idx: number) =>
@@ -4258,14 +4425,14 @@ async function runExplanationGeneration(
       );
       if (plannedPlaces.some((place) => place.diagrams.length)) {
         const prFiles = new Set(indexedHunks.map((hunk) => hunk.filePath));
-        const allHunks = topicHunks.flat();
+        const allHunks = [...(update?.push ? update.kept.flatMap((slide) => slide.diffHunks) : []), ...topicHunks.flat()];
         // The overview's diagrams read every planned topic's code, without the optional context that does not fit.
         const planSummary = plan.summary;
         const overviewContext = () => {
-          const ids = [...new Set(sortedTopics.flatMap((topic) => (focus ? unitHunkIds(topic.hunkIds, focus) : topic.hunkIds)))];
+          const ids = [...new Set(diagramTopics.flatMap((topic) => (focus ? unitHunkIds(topic.hunkIds, focus) : topic.hunkIds)))];
           return capDiagramContext(buildTopicContext(
             { title: 'Change overview', slideType: 'feature', importance: 'important', hunkIds: ids, dependsOn: [], order: 0, narrativeBrief: planSummary },
-            hunkMap, fileContents, headFileContents, neighborFiles, prData.title, prData.description, storyArc, sortedTopics,
+            hunkMap, fileContents, headFileContents, neighborFiles, prData.title, prData.description, storyArc, diagramTopics,
             projectClaudeContext, [], new Map(), undefined, undefined, publicApi, outlines, affectedSymbols, [],
           ));
         };
@@ -4564,11 +4731,30 @@ async function runExplanationGeneration(
     if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
     // Kept sections join after the text check, which reads only the sections written now.
     const written = resolvedSlides.length;
-    // Kept sections keep the terms they define or mark, under their new ids; the written ones add theirs after.
-    const keptTerms = update ? carriedTerms(update.previous.terms, update.kept) : undefined;
-    if (update) resolvedSlides = numberSections(update.kept, resolvedSlides);
+    // Each written section's place in the order it was written: the excerpt check judges by it.
+    const writtenIndex = new Map(resolvedSlides.map((slide, index) => [slide.id, index]));
+    // The ids the written sections had while written, by their final ids: terms, diagram places and the excerpt check
+    // were keyed by them.
+    const writtenIds = new Map<string, string>();
+    let keptTerms: ReturnType<typeof carriedTerms>;
+    if (update?.push) {
+      // After a push, kept sections keep their order and each new one goes after the kept section it was placed after.
+      const placed = placeSections(update.kept, resolvedSlides, resolvedSlides.map((slide) => placements.get(slide.id) ?? 'end'));
+      keptTerms = carriedTerms(update.previous.terms, update.kept, new Map(update.kept.map((slide) => [slide.id, placed.ids.get(slide) ?? slide.id])));
+      for (const slide of resolvedSlides) writtenIds.set(placed.ids.get(slide) ?? slide.id, slide.id);
+      resolvedSlides = placed.slides;
+      explanationBuilds.event(reviewId, {
+        type: 'reuse',
+        note: reuseActivityLine({ kept: update.kept.length, total: countedSections(update.previous.slides), written }),
+      });
+    } else {
+      // Kept sections keep the terms they define or mark, under their new ids; the written ones add theirs after.
+      keptTerms = update ? carriedTerms(update.previous.terms, update.kept) : undefined;
+      if (update) resolvedSlides = numberSections(update.kept, resolvedSlides);
+      for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) writtenIds.set(slide.id, slide.id);
+    }
     const terms = mergeSectionTerms(
-      resolvedSlides.map((slide) => ({ sectionId: slide.id, terms: sectionTerms.get(slide.id) })),
+      resolvedSlides.map((slide) => ({ sectionId: slide.id, terms: sectionTerms.get(writtenIds.get(slide.id) ?? '') })),
       keptTerms
     );
     reportReviewPhase({ reviewId, phase: 'Writing overview' });
@@ -4695,15 +4881,18 @@ async function runExplanationGeneration(
     }
 
     const fileMetadata = optionalMetadata.finish();
-    for (const [index, slide] of resolvedSlides.slice(update?.kept.length ?? 0).entries()) {
+    // The sections written now, "Other changes" included; kept sections are as they were.
+    const writtenSlides = resolvedSlides.filter((slide) => writtenIds.has(slide.id) || slide.id === 'other-changes');
+    for (const slide of writtenSlides) {
       // Again after the text edit, which may have changed an excerpt; the details share the section's limit.
-      const text = excerptPass(slide, index, true);
+      const text = excerptPass(slide, writtenIndex.get(writtenIds.get(slide.id) ?? '') ?? written, true);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
-      // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
-      Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
+    // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
+    // Kept sections too: their lines moved with their hunks.
+    for (const slide of resolvedSlides) Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     // Activity shows what the excerpt check trimmed or dropped beside the grounding note, on the check step.
     const excerptCounts = excerptTally.counts();
     const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
@@ -4723,7 +4912,9 @@ async function runExplanationGeneration(
       run: diagramRun,
       mode: diagramsMode,
       // Only sections written by the planned path save diagrams; single-shot sections keep their own fields.
-      written: prefs.parallelReview ? resolvedSlides.slice(update?.kept.length ?? 0).filter((slide) => slide.id !== 'other-changes') : [],
+      written: prefs.parallelReview ? writtenSlides.filter((slide) => slide.id !== 'other-changes') : [],
+      // After a push the sections were numbered again: each place is the section written under its id.
+      ...(update?.push ? { placeIds: new Map([...writtenIds].map(([finalId, writtenId]) => [writtenId, finalId])) } : {}),
     });
 
     // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
@@ -4772,7 +4963,20 @@ async function runExplanationGeneration(
       generationDurationMs,
       generatedWith: { provider, model },
       generatedAt: new Date().toISOString(),
-      slides: resolvedSlides,
+      // Every section has a stable id: kept ones keep theirs, the rest get fresh ones (lib/section-ids.ts).
+      slides: withStableIds(resolvedSlides),
+      ...(update?.push
+        ? {
+            reuse: {
+              from: request.previousReviewId ?? '',
+              fromRevision: update.previous.snapshot?.fingerprint ?? update.previous.headSha ?? request.previousReviewId,
+              kept: update.kept.length,
+              written,
+              ...(keptUnits(update.push).length ? { units: keptUnits(update.push) } : {}),
+            } satisfies ReuseInfo,
+          }
+        : {}),
+      baseBranch: prData.baseBranch,
       ...(symbolNotes.length ? { symbolNotes } : {}),
       headSha: prData.headSha,
       baseSha: prData.baseSha,

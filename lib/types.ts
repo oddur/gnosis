@@ -109,6 +109,12 @@ export interface D2DiagramSpec {
 export interface Slide {
   id: string;
   slideNumber: number;
+  /**
+   * The section's id across versions (lib/section-ids.ts): a section kept after a push keeps it, a new or rewritten one
+   * gets a fresh one. Links, the reading position and viewed state resolve through it. Absent in older explanations:
+   * their ids come from their numbers (`sectionStableId`).
+   */
+  stableId?: string;
   title: string;
   slideType: SlideType;
   narrative: string;
@@ -263,6 +269,8 @@ export interface TopicPlan {
   diagrams?: import('./explanation-diagrams').DiagramIntent[];
   /** Questions the diff alone cannot answer, for research (lib/research-prompt.ts). Absent in older plans. */
   openQuestions?: string[];
+  /** An update's planner: the kept section this topic follows ("K2") or "end" (lib/explanation-reuse.ts). */
+  after?: string;
 }
 
 export interface PlannerOutput {
@@ -393,6 +401,14 @@ export interface ReviewGuide {
    */
   terms?: import('./explanation-terms').ExplanationTerms;
   slides: Slide[];
+  /**
+   * Set when this explanation updated an earlier one after a push (lib/explanation-reuse.ts): the explanation it
+   * updated, its revision, and how many sections were kept or written. `units` maps the viewed-part ids of the kept
+   * hunks, old to new, so parts seen there stay seen. Absent for an explanation written whole.
+   */
+  reuse?: import('./explanation-reuse').ReuseInfo;
+  /** The PR's base branch when the explanation was written: an update onto another base writes every section. */
+  baseBranch?: string;
   /** A short note above each changed symbol, in Explanation diffs and Changes (lib/symbol-notes.ts). */
   symbolNotes?: import('./symbol-notes').SymbolNote[];
   headSha?: string;
@@ -696,6 +712,11 @@ export interface GenerateReviewRequest {
   /** The reader chose the model in Generate explanation (#573): only then does "Remember" save it for the repository. */
   explanationModelChosen?: boolean;
   previousReviewId?: string;
+  /**
+   * An update after a push (lib/explanation-reuse.ts): keep the sections of `previousReviewId` whose code did not
+   * change. Set by the automatic update and the stale banner's Refresh; never by Regenerate.
+   */
+  reuseSections?: boolean;
   standalone?: boolean;
   subjectId?: string;
   memberUrls?: string[];

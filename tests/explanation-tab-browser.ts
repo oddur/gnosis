@@ -254,6 +254,11 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await click('Retry Metrics and alerts. Topics already written are reused.');
     await wait("window.retries[0]==='review:failed-build:retry'");
+    // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR.
+    await js("window.emit({type:'reuse',note:'Kept 3 of 5 sections · rewrote 2'})");
+    await wait(
+      "[...document.querySelectorAll('.explanation-build-rows > .task-row')].map(r=>r.querySelector('.task-row-title')?.textContent??'').findIndex(t=>t.startsWith('Kept 3 of 5 sections'))===1"
+    );
     // Back to the running build.
     await js(`(async()=>{
       window.electronAPI.activityAction=window.originalActivityAction;
@@ -1083,6 +1088,37 @@ void app.whenReady().then(async () => {
     await openSavedExplanation('brief=single');
     await waitBrief("!!document.querySelector('.explanation-section')");
     assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer]')"), false);
+    // An automatic update after a push keeps the sections whose code did not change (lib/explanation-reuse.ts): the
+    // section the reader was at is found again by its stable id after it moves from 2 to 3, its text is as it was, and
+    // its Viewed state stays.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&reuse-update`);
+    await wait("!!document.querySelector('.queue-row-main')");
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    const sectionTitle = `document.querySelector('[aria-label="Explanation section"]').title`;
+    const proseOf = (n: number) =>
+      `[...document.querySelectorAll('[data-explanation-section="${n}"] .explanation-section-text .reading-prose')].map(p=>p.textContent).join('|')`;
+    const viewedOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed')?.dataset.state`;
+    const keptTitle = await js<string>(sectionTitle);
+    await wait(`${proseOf(2)}.length>0`);
+    const keptProse = await js<string>(proseOf(2));
+    await wait(`!!document.querySelector('[data-explanation-section="2"] .explanation-section-viewed input')`);
+    if ((await js(viewedOf(2))) !== 'all')
+      await js(`document.querySelector('[data-explanation-section="2"] .explanation-section-viewed input').click()`);
+    await wait(`${viewedOf(2)}==='all'`);
+    await js('window.fixtureReuseUpdate()');
+    await click('Open updated explanation');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`${sectionTitle}===${JSON.stringify(keptTitle)}&&${proseOf(3)}.length>0`);
+    const titleOf3 = `document.querySelector('[data-explanation-section="3"] .explanation-section-text h2')?.textContent`;
+    assert.equal(await js(titleOf3), keptTitle, 'the kept section is now third');
+    assert.equal(await js<string>(proseOf(3)), keptProse, 'a kept section’s text is unchanged');
+    assert.equal(await js("!!document.querySelector('.explanation-moved-notice')"), false, 'no notice: the section was kept');
+    await wait(`!!document.querySelector('[data-explanation-section="3"] .explanation-section-viewed')`);
+    assert.equal(await js(viewedOf(3)), 'all', 'the kept section stays viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);
