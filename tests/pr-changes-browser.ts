@@ -893,8 +893,13 @@ void app.whenReady().then(async () => {
     await waitFold(`${folded('src/new.ts')}===false && !${fileRow('src/new.ts')}.querySelector('[data-folded-show]')`);
     // A symbol chosen in the tree opens the Viewed store.ts; Collapse viewed files, from the palette, folds it again.
     const store = 'src/symbols/store.ts';
+    // Opened unviewed first, so its symbols are read and its tree row lists them, as tree-symbols-browser.ts does.
+    await setViewed('store.ts', store, false);
+    await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')");
     await setViewed('store.ts', store, true);
     await waitFold(`${folded(store)}===true`);
+    // Its tree row keeps its symbols; one closed meanwhile opens with its chevron.
+    await js("(()=>{const r=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts');if(r?.getAttribute('aria-expanded')==='false')r.querySelector('[data-item-section=icon]').click()})()");
     await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')");
     await js("window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='flush').querySelector('[data-item-section=content]').click()");
     await waitFold(`${folded(store)}===false`);
