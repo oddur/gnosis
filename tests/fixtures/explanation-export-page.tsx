@@ -160,7 +160,12 @@ if (root && params.has('shared-links')) {
     <SharedLinksSettings
       actions={{
         list: () => Promise.resolve({ signedIn: true, login: 'octo', rows: rows.filter((row) => !deleted.includes(row.id)) }),
-        linkUrl: (id) => (id.endsWith('1') ? Promise.resolve(`https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`) : Promise.reject(new Error('The link key is not on this device.'))),
+        // The main process copies; here the fake records what it would copy.
+        copy: (id) => {
+          if (!id.endsWith('1')) return Promise.reject(new Error('The link key is not on this device.'));
+          (window as unknown as { __copied: string[] }).__copied.push(`https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`);
+          return Promise.resolve();
+        },
         delete: (id, options) => {
           deleted.push(id);
           deleteOptions.push(options ?? null);

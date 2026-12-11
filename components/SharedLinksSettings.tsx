@@ -6,8 +6,8 @@ import type { SharedLinkRow, SharedLinksList } from '../src/share-service';
 
 export interface SharedLinksActions {
   list: () => Promise<SharedLinksList>;
-  /** The link's full URL, from the key this device kept; throws when it has none. */
-  linkUrl: (id: string) => Promise<string>;
+  /** Copies the link's full URL to the clipboard in the main process (its key never comes here); throws without a key. */
+  copy: (id: string) => Promise<void>;
   /** With `deleteComment`, the PR comment that posted the link too; `commentError` when only that failed. */
   delete: (id: string, options?: { deleteComment?: boolean }) => Promise<{ commentError?: string }>;
   signOut: () => Promise<void>;
@@ -15,7 +15,7 @@ export interface SharedLinksActions {
 
 export const defaultSharedLinksActions: SharedLinksActions = {
   list: () => window.electronAPI.shareLinks(),
-  linkUrl: (id) => window.electronAPI.shareLinkUrl(id),
+  copy: (id) => window.electronAPI.shareCopyLink(id),
   delete: (id, options) => window.electronAPI.shareDeleteLink(id, options),
   signOut: () => window.electronAPI.shareSignOut(),
 };
@@ -57,11 +57,17 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
       .then(setList, (e: unknown) => setReadError(message(e)));
   }, []);
   useEffect(read, [read]);
+  // "Copied" for a moment, then Copy link again.
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
 
   async function copy(row: SharedLinkRow) {
     setError(undefined);
     try {
-      await navigator.clipboard.writeText(await latest.current.linkUrl(row.id));
+      await latest.current.copy(row.id);
       setCopied(row.id);
     } catch (e) {
       setError({ id: row.id, text: message(e) });
@@ -72,8 +78,8 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
     setError(undefined);
     try {
       const result = await latest.current.delete(row.id, row.hasComment ? { deleteComment: alsoComment } : undefined);
-      setNotice(result?.commentError ?? '');
-      setConfirming(undefined);
+      setNotice(result.commentError ?? '');
+      setConfirming((open) => (open === row.id ? undefined : open));
       setList((current) => current && { ...current, rows: current.rows.filter((item) => item.id !== row.id) });
     } catch (e) {
       setError({ id: row.id, text: message(e) });
@@ -118,6 +124,11 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
         <LoadingIndicator announce={false}>Loading shared links…</LoadingIndicator>
       ) : (
         <>
+          {list.localError && (
+            <p className="explanation-export-error" role="alert" data-shared-links-local-error="">
+              {list.localError} Showing the links gnosis.to lists.
+            </p>
+          )}
           {list.error && (
             <p className="explanation-export-hint" role="status" data-shared-links-remote-error="">
               {list.error} Showing the links on this computer.
@@ -170,6 +181,7 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={!!busy}
                         data-shared-link-delete=""
                         aria-label={`Delete ${row.title}`}
                         onClick={() => {

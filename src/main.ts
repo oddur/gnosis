@@ -175,7 +175,7 @@ import type { ActivityAction } from '../lib/activity';
 import { createWorkbenchService } from './workbench-service';
 import { fingerprint, type ReviewSubject, type ReviewSnapshot, type GroupingOverride, type WorkbenchQueue } from '../lib/workbench';
 import type { WorkbenchRevisions } from '../lib/workbench-revision';
-import { app, autoUpdater, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell, session, net, powerMonitor, webContents } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell, session, net, powerMonitor, webContents } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
@@ -2641,10 +2641,11 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
+    copyText: (text) => clipboard.writeText(text),
     // Through the PR comment path's refresh, as other comment writes are.
     deleteComment: async ({ repo, pr, id }) => {
       const prUrl = `https://github.com/${repo}/pull/${pr}`;
-      await gitHubWrite('comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
+      await gitHubWrite('pr-comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
   }));
 });
