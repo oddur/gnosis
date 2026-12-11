@@ -439,6 +439,19 @@ void app.whenReady().then(async () => {
     );
     assert.equal(limits.chipInLead || limits.rangeInLead, false, 'the hunk heads its own part of the bar');
     assert.equal(limits.chipAfterLead && limits.beside, true, 'the chip follows the hidden constants');
+    // Pinned, the bar is where the reader is: what the gap leaves out goes, and its chip starts where the chip of the
+    // file's first bar, which has no lead, does. Room below, so the last file of the last section can scroll under.
+    const limitsFile = `document.querySelector('[data-snapshot-section="3"] [data-snapshot-file="src/limits.rs"]')`;
+    await js("document.querySelector('.snapshot-document').style.paddingBottom='2000px'");
+    await js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${limitsFile}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10})()`);
+    await wait(`${limitsBar}?.hasAttribute('data-stuck')`, 'the bar over the constants pins');
+    const pinned = await js<{ lead: string; chip: number; first: number }>(
+      `(()=>{const b=${limitsBar};const first=${limitsFile}.querySelector('.diff-gap[data-hunk-header] .hunk-tag');
+        return {lead:getComputedStyle(b.querySelector('.diff-gap-lead')).display,chip:Math.round(b.querySelector('.hunk-tag').getBoundingClientRect().left),first:Math.round(first.getBoundingClientRect().left)}})()`
+    );
+    assert.equal(pinned.lead, 'none', 'pinned, the lead goes');
+    assert.ok(Math.abs(pinned.chip - pinned.first) <= 1, `pinned, the chip lines up with a bar without a lead: ${JSON.stringify(pinned)}`);
+    await js("document.querySelector('.snapshot-document').style.paddingBottom=''");
 
     // The migration's schema view, first in the section's diagram stack, as the tab's: its table, the table it
     // references with the edge between them, and a row that opens its statement's line in the section's code.

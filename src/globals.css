@@ -2210,12 +2210,14 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    controls keep their space, so pinning changes nothing's size, stay in the tab order, and come back while focus is
    inside the bar. */
 .diff-gap[data-stuck] { box-shadow:var(--diff-header-shadow); }
-.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-gutter > *, .diff-gap-act > *, .diff-gap-lead > *, .diff-gap-controls > :not(.diff-gap-structure)) { opacity:0; pointer-events:none; }
+.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-gutter > *, .diff-gap-act > *, .diff-gap-controls > :not(.diff-gap-structure)) { opacity:0; pointer-events:none; }
 /* Following the reader, the pinned breadcrumb takes the room of the hidden action and controls, so outer levels fold
    only when the bar is truly narrow. They keep their place in the tab order, and come back with focus. A bar showing a
    message keeps its room: the message may wrap, and pinning never changes the bar's height. */
 .diff-gap[data-stuck][data-live]:not([data-message]):is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-act, .diff-gap-controls) { max-width:0; overflow:hidden; }
-.diff-gap[data-stuck][data-live]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { max-width:0; padding:0; border:0; }
+/* Pinned, a bar is where the reader is, not a gap: what the gap leaves out goes, so the crumbs start at the code's
+   column as on a bar without it. One line either way, so the bar's height holds. */
+.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { display:none; }
 /* The hunk's own crumbs reveal; pinned, only the reader's crumbs act, and they only scroll. */
 .diff-gap[data-stuck]:not(:focus-within) .diff-gap-scope button.diff-gap-crumb { pointer-events:none; }
 .changes-diff :is(button, a, input, textarea, select, [tabindex]) { scroll-margin-top:var(--diff-sticky-offset); }

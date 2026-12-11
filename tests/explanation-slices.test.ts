@@ -294,6 +294,7 @@ void describe('slicing other files', () => {
       'use std::sync::Arc;',
       '',
       'const LIMIT_CODE: &str = "LIMIT_REACHED";',
+      'const RETRY_CODE: &str = "RETRY, LATER";',
       '',
       '/// Said when the queue is full.',
       'pub const LIMIT_MESSAGE: &str = "The queue is full, so try again later";',
@@ -314,7 +315,8 @@ void describe('slicing other files', () => {
     const sliced = await slices(files);
     const names = (file: string) => ofFile(sliced, file).slices.flatMap((slice) => slice.symbols.map((symbol) => symbol.label));
     const queue = names('src/queue.rs');
-    for (const name of ['const LIMIT_CODE', 'const LIMIT_MESSAGE', 'static mut COUNTER', 'struct Queue']) assert.ok(queue.includes(name), `${name} in ${queue.join(' | ')}`);
+    // Two declarations in one run of lines: both go by name.
+    for (const name of ['const LIMIT_CODE, const RETRY_CODE', 'const LIMIT_MESSAGE', 'static mut COUNTER', 'struct Queue']) assert.ok(queue.includes(name), `${name} in ${queue.join(' | ')}`);
     assert.ok(!queue.some((name) => /=|"/.test(name)), queue.join(' | '));
     const root = names('src/root.ts');
     assert.ok(root.includes('const ROOT'), root.join(' | '));
@@ -332,6 +334,12 @@ void describe('slicing other files', () => {
     assert.equal(declarationName('const (', 'go'), undefined);
     assert.equal(declarationName('TIMEOUT: float = 2.5', 'python'), 'TIMEOUT');
     assert.equal(declarationName('if a == b:', 'python'), undefined);
+    for (const keyword of ['else', 'try', 'finally', 'except']) assert.equal(declarationName(`${keyword}: x = 1`, 'python'), undefined, keyword);
+    // More than one name keeps the line's text; a comma inside a value is not another name.
+    assert.equal(declarationName('var a, b = 1', 'javascript'), undefined);
+    assert.equal(declarationName('let x = 1, y = 2;', 'typescript'), undefined);
+    assert.equal(declarationName('var a, b = 1, 2', 'go'), undefined);
+    assert.equal(declarationName('const TEXT = f("a, b", [c, d]);', 'typescript'), 'const TEXT');
     assert.equal(declarationName('const MAX: usize = 4;', undefined), undefined);
   });
 

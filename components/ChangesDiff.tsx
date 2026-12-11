@@ -658,8 +658,9 @@ function GapBar({
               onReveal &&
               gapControls({ ...part, hidden: undefined, above: !!part.more?.down, below: !!part.more?.up }, status, reveal)
                 .gutter,
-            body: undefined,
-            lead: <span className="diff-gap-count">{opaque}</span>,
+            // Feedback's "N lines hidden" is the bar's own count, not changes left out: it stays with the controls.
+            body: plain ? <span className="diff-gap-count">{opaque}</span> : undefined,
+            lead: plain ? undefined : <span className="diff-gap-count">{opaque}</span>,
           }
         : onReveal
           ? { ...gapControls(part, status, reveal, onRetry), lead: undefined }
@@ -757,10 +758,10 @@ function diffOnScreen(
     const r = slice.getBoundingClientRect();
     if (r.bottom > top && r.top < bottom) return undefined;
   }
-  const column = element.querySelector('[data-hunk-header] .diff-gap-where');
-  if (!column) return undefined;
+  const column = codeColumn(element.querySelector<HTMLElement>('[data-hunk-header]'));
+  if (column === undefined) return undefined;
   // The code's text column; in the split diff, the new side's too, for rows that only add.
-  const xs = [column.getBoundingClientRect().left + 2, ...(split ? [box.left + box.width * 0.75] : [])];
+  const xs = [column + 2, ...(split ? [box.left + box.width * 0.75] : [])];
   const edge = (y: number, toward: 1 | -1, limit: number) => {
     const found = xs.map((x) => probe(x, y, toward, limit)).filter((value) => value !== undefined);
     return found.length ? (toward === 1 ? Math.min(...found) : Math.max(...found)) : undefined;
@@ -768,6 +769,13 @@ function diffOnScreen(
   const first = edge(top, 1, bottom);
   const last = edge(bottom, -1, top);
   return first !== undefined && last !== undefined && first <= last ? [first, last] : undefined;
+}
+/**
+ * The code's text column, from a hunk header: where its gutter ends (globals.css `.diff-gap-gutter`). Not the
+ * breadcrumb's left edge, which a tag or what a gap leaves out pushes right.
+ */
+function codeColumn(bar: HTMLElement | null): number | undefined {
+  return bar?.querySelector('.diff-gap-gutter')?.getBoundingClientRect().right;
 }
 /** Below the file's sticky header and the hunk header pinned under it: lines above this are covered. */
 function codeTop(element: HTMLElement, view: DOMRect, header: HTMLElement | null | undefined) {
@@ -817,11 +825,11 @@ function followReader(
   /** Hears the definitions around the reader's line whenever they change: the Changes tree follows them. */
   onPlace?: (chain: readonly SyntaxDefinition[], line?: string) => void
 ): boolean {
-  const where = bar.querySelector<HTMLElement>('.diff-gap-where');
+  const column = codeColumn(bar);
   const section = bar.parentElement;
-  if (!where || !section) return true;
+  if (column === undefined || !section) return true;
   // Two reads of the pinned bar's own boxes: the code's text column, and the bar's bottom edge.
-  const x = where.getBoundingClientRect().left + 2;
+  const x = column + 2;
   // Half a code line below the bar: the first line mostly in view, not one sliding out under the bar.
   const y = bar.getBoundingClientRect().bottom + 10;
   const point = lineAtPoint(x, y, section);
