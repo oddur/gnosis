@@ -30,6 +30,13 @@ Return {"edits":[]} when no correction is needed. Chapter indices are zero-based
 Return at most one edit per chapter. Each edit must stand on its own: do not rely on another proposed edit being accepted.
 Cite the numbered SOURCE lines that support what the edit changes. Prefer a small set of decisive references; do not cite every unchanged fact or adjacent line in the chapter. SOURCE marks citable lines as [S42], [S43], and so on. Return their integer IDs in evidence; copy the IDs, do not count lines or reconstruct quotations. The source references are checked and stay internal. Cite the code establishing the relationship even when the edit only removes repetition. Never cite draft text as source. Return only necessary edits.`;
 
+/**
+ * The edit's rule when the source carries research (`research`): a finding is evidence, so a claim it backs is not
+ * unsupported, and its reference stays.
+ */
+export const RESEARCH_EDIT_RULE =
+  '- SOURCE also holds <research_findings>, facts checked against code outside the diff, and may hold <impact_map>, code outside the diff found by search. A sentence that ends with a finding reference such as [F3] is supported by that finding: keep the claim and the reference byte-for-byte. Never remove, renumber or invent a [F#] reference, and do not narrow a claim a finding or the impact map supports just because the diff does not show it.';
+
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -145,6 +152,11 @@ export function buildExplanationSource(hunks: IndexedHunk[]): string | null {
 export async function refineExplanationText<T extends ExplanationText>(options: {
   drafts: T[];
   source: string | null;
+  /**
+   * Research the writers had beside the source: the checked findings (`<research_findings>`) and the impact map. The
+   * edit reads them as evidence too, so it never strips a claim a finding backs, or its [F#] reference.
+   */
+  research?: string;
   model: GenerateOptions['model'];
   effort?: GenerateOptions['effort'];
   instructions?: string;
@@ -163,10 +175,13 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
       /<(diff_hunks|full_diff|file_contents_before|file_contents_after|neighbor_files)>[\s\S]*?<\/\1>/g
     ),
   ];
-  const source = prioritizeDiff(
-    sections.length ? sections.map((match) => match[0]).join('\n\n') : options.source,
-    REVIEW_CONTEXT_BUDGET
-  );
+  // At most a fifth of the budget: the diff stays the main evidence.
+  const research = (options.research?.trim() ?? '').slice(0, Math.floor(REVIEW_CONTEXT_BUDGET / 5));
+  const source =
+    prioritizeDiff(
+      sections.length ? sections.map((match) => match[0]).join('\n\n') : options.source,
+      REVIEW_CONTEXT_BUDGET - research.length
+    ) + (research ? `\n\n${research}` : '');
   const draft = JSON.stringify(
     options.drafts.map((chapter, index) => ({
       chapter: index,
@@ -192,6 +207,7 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
       signal,
       systemPrompt:
         REFINEMENT_DIRECTIVE +
+        (research ? `\n${RESEARCH_EDIT_RULE}` : '') +
         (options.instructions?.trim()
           ? `\nReviewer preferences take priority over default writing style:\n${options.instructions.trim()}`
           : ''),

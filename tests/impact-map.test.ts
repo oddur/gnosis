@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { AffectedSymbol } from '../lib/explanation-context';
+import { buildGroundingMaterial, checkGrounding } from '../lib/explanation-grounding';
 import { cloneImpactLookups, innermostName } from '../lib/impact-lookups';
 import {
   changedKeys,
@@ -20,6 +21,9 @@ import {
   memoryImpactLookups,
   topicImpactSection,
   topicImpactSignals,
+  IMPACT_WRITER_DIRECTIVE,
+  WRITER_IMPACT_LINES,
+  writerImpactSection,
   type ImpactLookups,
   type ImpactMap,
   type ImpactSite,
@@ -443,6 +447,63 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
   await assert.rejects(lookups.search('x', 'head'), /Too many matches/);
   assert.equal(await lookups.enclosing?.('src/c.ts', 3, 'head'), 'Cart.add');
   assert.equal(innermostName([], 3), undefined);
+});
+
+// ── Writers' impact slice ───────────────────────────────────────────────────
+
+const TTL_MAP: ImpactMap = {
+  scope: 'repository',
+  gaps: ['Go types satisfy interfaces without naming them: their implementers are not found.'],
+  entries: [
+    {
+      label: 'CacheStore',
+      name: 'CacheStore',
+      path: 'src/cache/store.ts',
+      kind: 'interface',
+      change: 'modified',
+      callers: [],
+      implementers: [
+        site('src/cache/redis-store.ts', 4, 'export class RedisStore implements CacheStore {', { in: 'RedisStore' }),
+        site('src/cache/memory-store.ts', 3, 'export class MemoryStore implements CacheStore {', { in: 'MemoryStore' }),
+      ],
+      tests: [],
+      readers: [],
+      dependents: [],
+      totals: { callers: 0, implementers: 2, tests: 0, readers: 0, dependents: 0 },
+      testsChecked: false,
+      usesChecked: true,
+    },
+  ],
+};
+
+void test('a writer gets its topic’s slice of the map with the gaps, capped, and nothing for other files', () => {
+  const slice = writerImpactSection(TTL_MAP, ['src/cache/store.ts']);
+  assert.match(slice, /^\n\n<impact>/);
+  assert.match(slice, /src\/cache\/redis-store\.ts:4 RedisStore/);
+  assert.match(slice, /Not checked: Go types/);
+  assert.equal(writerImpactSection(TTL_MAP, ['src/other.ts']), '');
+  assert.equal(writerImpactSection(undefined, ['src/cache/store.ts']), '');
+  const many: ImpactMap = { ...TTL_MAP, gaps: Array.from({ length: 30 }, (_, index) => `gap ${index}`) };
+  assert.ok(writerImpactSection(many, ['src/cache/store.ts']).split('\n').length <= WRITER_IMPACT_LINES + 5);
+});
+
+void test('the grounding check accepts what a writer’s impact slice names, as it does code in the context', () => {
+  const sentence = '`RedisStore` and `MemoryStore` implement `CacheStore` (src/cache/redis-store.ts:4).';
+  const without = buildGroundingMaterial({ diff: ['+  set(key: string, value: string, ttlSeconds: number): Promise<void>;'], context: ['<topic>TTL</topic>'] });
+  assert.ok(checkGrounding(sentence, without).some((item) => item.text.includes('RedisStore')), 'not grounded without the slice');
+  const withSlice = buildGroundingMaterial({
+    diff: ['+  set(key: string, value: string, ttlSeconds: number): Promise<void>;'],
+    context: [`<topic>TTL</topic>${writerImpactSection(TTL_MAP, ['src/cache/store.ts'])}`],
+  });
+  assert.deepEqual(checkGrounding(sentence, withSlice), []);
+});
+
+void test('writers read the slice by one shared directive: state with file:line, raise the rest, never invent', () => {
+  assert.match(IMPACT_WRITER_DIRECTIVE, /<impact>/);
+  assert.match(IMPACT_WRITER_DIRECTIVE, /file:line/);
+  assert.match(IMPACT_WRITER_DIRECTIVE, /open question/);
+  assert.match(IMPACT_WRITER_DIRECTIVE, /Never name a caller/);
+  assert.equal(IMPACT_WRITER_DIRECTIVE.split('\n').length, 1);
 });
 
 // ── Review round 1 ──────────────────────────────────────────────────────────

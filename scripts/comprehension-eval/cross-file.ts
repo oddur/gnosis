@@ -152,18 +152,40 @@ export function formatCrossFileReport(all: readonly CrossFileRun[]): string {
       `  ${ARM_LABEL[arm].padEnd(28)} research ${research.calls} calls, ${research.lookups} lookups · ${cost.explanationCalls} explanation calls (${cost.calls} with reader and judge) · about ${k(cost.explanationInputTokens)} explanation input tokens (${k(cost.inputTokens)} in all)`
     );
   }
-  lines.push('', 'Per case (cross-file questions: misled baseline → on · accuracy baseline → on · explanation calls):');
-  for (const run of all) {
-    const name = `${run.caseId}${run.run > 1 ? ` (run ${run.run})` : ''}`.padEnd(32);
-    if (!run.baseline || !run.crossFile) {
+  // With several runs: each run's numbers per arm, so the spread between runs shows beside the pooled numbers above.
+  const runNumbers = [...new Set(all.map((run) => run.run))].sort((a, b) => a - b);
+  if (runNumbers.length > 1) {
+    lines.push('', 'Per run (cross-file accuracy · misled · all-question accuracy):');
+    for (const number of runNumbers)
+      for (const arm of CROSS_FILE_ARMS) {
+        const summary = armSummary(
+          runs.filter((run) => run.run === number),
+          arm
+        );
+        lines.push(
+          `  run ${number} ${ARM_LABEL[arm].padEnd(28)} ${percent(summary.crossFile.accuracy).padStart(4)} · ${summary.crossFile.wrong} · ${percent(summary.all.accuracy).padStart(4)}`
+        );
+      }
+  }
+  lines.push(
+    '',
+    `Per case${runNumbers.length > 1 ? `, over ${runNumbers.length} runs` : ''} (cross-file questions: misled baseline → on · accuracy baseline → on · explanation calls):`
+  );
+  const cross = (graded: readonly GradedRun[]) =>
+    computeMetrics(graded.map((one) => only(one, (answer) => !!answer.crossFile)));
+  for (const caseId of [...new Set(all.map((run) => run.caseId))]) {
+    const name = caseId.padEnd(32);
+    const done = runs.filter((run) => run.caseId === caseId);
+    const failedRuns = all.filter((run) => run.caseId === caseId).length - done.length;
+    if (!done.length) {
       lines.push(`  ${name} failed`);
       continue;
     }
-    const cross = (graded: GradedRun) => computeMetrics([only(graded, (answer) => !!answer.crossFile)]);
-    const before = cross(run.baseline);
-    const after = cross(run.crossFile);
+    const before = cross(done.flatMap((run) => (run.baseline ? [run.baseline] : [])));
+    const after = cross(done.flatMap((run) => (run.crossFile ? [run.crossFile] : [])));
+    const calls = (arm: CrossFileArm) => armCost(done.flatMap((run) => run.calls[arm])).explanationCalls;
     lines.push(
-      `  ${name} misled ${before.wrong} → ${after.wrong} · accuracy ${percent(before.accuracy)} → ${percent(after.accuracy)} · calls ${armCost(run.calls.baseline).explanationCalls} → ${armCost(run.calls.crossFile).explanationCalls}`
+      `  ${name} misled ${before.wrong} → ${after.wrong} · accuracy ${percent(before.accuracy)} → ${percent(after.accuracy)} · calls ${calls('baseline')} → ${calls('crossFile')}${failedRuns ? ` · ${failedRuns} failed` : ''}`
     );
   }
   if (regressions.length)

@@ -3,7 +3,8 @@ import test from 'node:test';
 import { planReview, plannerUserSuffix, writerSystemPrompt } from '../lib/agent';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import type { GenerateOptions } from '../lib/provider';
-import type { ImpactMap } from '../lib/impact-map';
+import { IMPACT_WRITER_DIRECTIVE, type ImpactMap } from '../lib/impact-map';
+import { refineExplanationText, RESEARCH_EDIT_RULE } from '../lib/review-refinement';
 import type { RawFindings, ReadAtRev, RunResearch } from '../lib/research-findings';
 import {
   allocateLookups,
@@ -372,4 +373,26 @@ void test('writers read the coverage by one shared directive: an unresolved cros
   // One line, the same for every writer of a run.
   assert.equal(RESEARCH_COVERED_DIRECTIVE.split('\n').length, 1);
   assert.equal(writerSystemPrompt({ researchCovered: true }), on);
+});
+
+void test('writers with cross-file research also get the impact directive, in the shared system prompt', () => {
+  assert.ok(writerSystemPrompt({ researchCovered: true }).includes(IMPACT_WRITER_DIRECTIVE));
+  assert.ok(!writerSystemPrompt({}).includes(IMPACT_WRITER_DIRECTIVE));
+});
+
+void test('the text edit reads the findings as evidence and is told to keep their references', async () => {
+  const seen: GenerateOptions[] = [];
+  const generate = (options: GenerateOptions) => (seen.push(options), Promise.resolve('{"edits":[]}'));
+  const drafts = [{ title: 'TTL', narrative: '`RedisStore.set` ignores the TTL [F1].' }];
+  const source = '<diff_hunks>\n+  set(key: string, value: string, ttlSeconds: number): Promise<void>;\n</diff_hunks>';
+  const research = '<research_findings>\n[F1] fact: RedisStore.set takes only key and value.\n</research_findings>';
+  await refineExplanationText({ drafts, source, research, model: DEFAULT_CODEX_MODEL, generate });
+  assert.match(seen[0].content, /<research_findings>[\s\S]*\[F1\]/);
+  assert.ok(seen[0].systemPrompt.includes(RESEARCH_EDIT_RULE));
+  assert.match(RESEARCH_EDIT_RULE, /\[F#\]/);
+  assert.match(RESEARCH_EDIT_RULE, /keep the claim and the reference/);
+  // Without research, the edit is as before.
+  await refineExplanationText({ drafts, source, model: DEFAULT_CODEX_MODEL, generate });
+  assert.ok(!seen[1].systemPrompt.includes(RESEARCH_EDIT_RULE));
+  assert.doesNotMatch(seen[1].content, /<research_findings>/);
 });

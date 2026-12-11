@@ -21,6 +21,7 @@ import {
   impactPromptSection,
   memoryImpactLookups,
   topicImpactSignals,
+  writerImpactSection,
   type ImpactMap,
 } from '../../lib/impact-map';
 import { prAffectedSymbols } from '../../lib/explanation-context';
@@ -123,6 +124,8 @@ export interface PipelineResult {
   plan: PlannerOutput;
   /** With research: what it did, and every finding and open question. */
   research?: { summary: ResearchSummary; findings: Finding[]; openQuestions: Finding[] };
+  /** Each written section's narrative as its writer wrote it, after the text edit, and after the grounding pass. */
+  trace?: { drafts: string[]; edited: string[]; grounded: string[] };
   /** With `crossFile`: the impact map the planner and researchers saw, and what research covered per section. */
   crossFile?: { impact: ImpactMap; plannerSection: string; covered: Record<string, string> };
   /** With `brief`: the Brief, or why there is none. */
@@ -363,11 +366,14 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   const covered = topics.map((topic, index) =>
     crossFile ? researchCoveredLine(outcome?.coverage?.get(topicId(index)), topicImpactSignals(impact, filesOf(topic)).flagged) : ''
   );
+  // And the impact map's lines about each section's files, as main gives its writers.
+  const impactSlices = topics.map((topic) => (crossFile ? writerImpactSection(impact, filesOf(topic)) : ''));
   const writerContexts = contexts.map(
     (context, index) =>
       context +
       findingsBlock(outcome?.findings.get(topicId(index)) ?? [], outcome?.sources.get(topicId(index)) ?? []) +
-      covered[index]
+      covered[index] +
+      impactSlices[index]
   );
   const allFindingIds = outcome
     ? [...[...outcome.findings.values()].flat(), ...outcome.openQuestions].map((finding) => ({
@@ -431,9 +437,25 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   };
   excerptPass(false);
   const explanationSource = buildExplanationSource(hunks);
+  // What the writers wrote, before the text passes: where a finding is lost shows in the dump.
+  const drafts = slides.map((slide) => slide.narrative);
+  // The findings (and the impact map) writers relied on are evidence for the edit too, as main passes them.
+  const editResearch =
+    (outcome ? findingsBlock([...outcome.findings.values()].flat(), [...outcome.sources.values()].flat()) : '') +
+    (impactSection ? `\n\n${impactSection}` : '');
   slides = await stage('text-edit', () =>
-    refineExplanationText({ drafts: slides, source: explanationSource, model, effort, instructions, signal, generate })
+    refineExplanationText({
+      drafts: slides,
+      source: explanationSource,
+      ...(editResearch ? { research: editResearch } : {}),
+      model,
+      effort,
+      instructions,
+      signal,
+      generate,
+    })
   );
+  const edited = slides.map((slide) => slide.narrative);
   const groundingOptions = { model, effort, instructions, signal, generate };
   const grounded = await stage('grounding', () =>
     groundExplanationSections(
@@ -451,6 +473,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     )
   );
   slides = grounded.sections;
+  const groundedText = slides.map((slide) => slide.narrative);
   excerptPass(true);
   // The written sections' terms and findings, by the id they were written under.
   const writtenTerms = new Map(slides.map((slide, index) => [slide.id, written[index].terms]));
@@ -535,6 +558,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     ...(input.diagrams ? { overviewDiagrams: drawn.get('overview') ?? [] } : {}),
     ...(reuse ? { reuse } : {}),
     ...(brief ? { brief } : {}),
+    trace: { drafts, edited, grounded: groundedText },
     ...(impact
       ? {
           crossFile: {

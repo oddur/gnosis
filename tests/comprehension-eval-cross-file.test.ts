@@ -190,3 +190,21 @@ void test('the bar: fewer cross-file misleads, no new mislead elsewhere, accurac
   assert.equal(crossFileBar([run, failed]).overall, 'FAIL');
   assert.match(formatCrossFileReport([run, failed]), /Failed runs, left out of the numbers above: d/);
 });
+
+void test('over two runs, the report shows each run per arm and pools each case across runs', () => {
+  const runOf = (run: number, crossFileVerdict: 'correct' | 'wrong'): CrossFileRun => ({
+    caseId: 'c',
+    run,
+    baseline: { ...graded('c', { x1: ['wrong', true], o1: ['correct', false] }), run },
+    crossFile: { ...graded('c', { x1: [crossFileVerdict, true], o1: ['correct', false] }), run },
+    calls: { baseline: calls('planner', 'writers'), crossFile: calls('planner', 'writers') },
+    research: {},
+  });
+  const report = formatCrossFileReport([runOf(1, 'correct'), runOf(2, 'wrong')]);
+  assert.match(report, /Per run/);
+  assert.match(report, /run 1 Cross-file research on\s+100% · 0 · 100%/);
+  assert.match(report, /run 2 Cross-file research on\s+0% · 1 · {2}50%/);
+  // One line per case, pooled over its runs: 2 baseline misleads, 1 with cross-file research, 4 calls per arm.
+  assert.match(report, /Per case, over 2 runs[^\n]*\n {2}c\s+misled 2 → 1 · accuracy 0% → 50% · calls 4 → 4/);
+  assert.match(report, /Cross-file misleads: 2 → 1/);
+});

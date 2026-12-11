@@ -228,7 +228,7 @@ import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '..
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { crossFileResearchEnabled, findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, topicRisk, type ResearchDeps, type ResearchOutcome } from '../lib/research-pipeline';
-import { collectImpact, impactPromptSection, memoryImpactLookups, topicImpactSignals, type ImpactLookups, type ImpactMap } from '../lib/impact-map';
+import { collectImpact, impactPromptSection, memoryImpactLookups, topicImpactSignals, writerImpactSection, type ImpactLookups, type ImpactMap } from '../lib/impact-map';
 import { researchCoveredLine } from '../lib/research-questions';
 import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding, type ResearchPr } from '../lib/research-findings';
@@ -4695,7 +4695,9 @@ async function runExplanationGeneration(
             const covered = crossFileOn
               ? researchCoveredLine(research?.coverage?.get(`slide-${slideNum}`), topicImpactSignals(impact, [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]).flagged)
               : '';
-            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []) + covered;
+            // And the impact map's lines about this section's files, as evidence the writer may state with their file:line.
+            const impactSlice = crossFileOn ? writerImpactSection(impact, [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]) : '';
+            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []) + covered + impactSlice;
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
             const topicId = `slide-${slideNum}`;
@@ -4907,6 +4909,8 @@ async function runExplanationGeneration(
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
+      // The findings (and the impact map) writers relied on are evidence for the edit too: it must not strip them.
+      research: findingsBlock([...(research?.findings.values() ?? [])].flat(), [...(research?.sources.values() ?? [])].flat()) + (impactSection ? `\n\n${impactSection}` : ''),
       model, effort, instructions, signal,
       generate: (options) => providerWithin(provider, 'explanation').generate(options),
     });

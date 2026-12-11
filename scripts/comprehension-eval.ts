@@ -616,6 +616,7 @@ async function runCrossFileCase(
           })),
           research: explained.research,
           ...(explained.crossFile ? { crossFile: explained.crossFile } : {}),
+          ...(explained.trace ? { trace: explained.trace } : {}),
           markdown: rendered.markdown,
           graded: graded.dump,
           calls: summarizeCalls(result.calls[arm]),

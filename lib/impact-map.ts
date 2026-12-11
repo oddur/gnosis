@@ -698,6 +698,33 @@ ${lines.join('\n')}
 </impact>`;
 }
 
+/** Lines of a writer's `<impact>` block: a topic's slice stays short. */
+export const WRITER_IMPACT_LINES = 12;
+
+/**
+ * A writer's `<impact>` block for its topic (cross-file research): the map's lines about the topic's files, with the
+ * map's gaps, at most WRITER_IMPACT_LINES. It goes in the writer's user message, after the shared parts. Empty when the
+ * map says nothing about the topic.
+ */
+export function writerImpactSection(
+  map: ImpactMap | undefined,
+  files: readonly string[],
+  maxLines = WRITER_IMPACT_LINES
+): string {
+  const own = topicImpactMap(map, files);
+  if (!own || !map) return '';
+  const lines = impactLines({ ...own, gaps: map.gaps }, maxLines);
+  if (!lines.length) return '';
+  return `\n\n<impact>
+Code outside this diff that this section's symbols touch, found by searching ${SCOPE_WORDS[own.scope]}:
+${lines.join('\n')}
+</impact>`;
+}
+
+/** The writers' shared directive for `<impact>` (system prompt, one line, the same for every writer). */
+export const IMPACT_WRITER_DIRECTIVE =
+  'IMPACT: <impact>, when present, lists code outside the diff that search found, with file:line. You may state those relations as facts, naming the file:line given. Raise an effect on that code that neither the diff, a finding nor <impact> confirms as an open question in reviewChecks. Never name a caller, implementer or test that is not listed or shown.';
+
 /** What the map says about a topic's files: uses outside the diff, and the question kinds they point to. */
 export function topicImpactSignals(
   map: ImpactMap | undefined,

@@ -48,6 +48,7 @@ import {
   RESEARCH_COVERED_DIRECTIVE,
   TYPED_QUESTIONS_SCHEMA_FIELD,
 } from './research-questions';
+import { IMPACT_WRITER_DIRECTIVE } from './impact-map';
 
 // ── System prompt & schema constants ─────────────────────────────
 
@@ -758,7 +759,7 @@ export function writerSystemPrompt(
 ): string {
   const reviewSuggestionsDirective = opts.reviewSuggestions === false ? REVIEW_SUGGESTIONS_DISABLED : '';
   // Cross-file research: one line, the same for every writer of the run; each section's coverage is in its context.
-  const coveredDirective = opts.researchCovered ? `\n\n${RESEARCH_COVERED_DIRECTIVE}` : '';
+  const coveredDirective = opts.researchCovered ? `\n\n${RESEARCH_COVERED_DIRECTIVE}\n${IMPACT_WRITER_DIRECTIVE}` : '';
   // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
   const educationDirective = `\n${termsDirective(opts.educationMode === true)}`;
   const claudeContextDirective = opts.hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
