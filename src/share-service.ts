@@ -61,9 +61,10 @@ export interface StoredShareLink {
   comment?: ShareLinkComment;
 }
 
-/** A PR comment that holds a link: its repository (`owner/name`) and GitHub's comment id. */
+/** A PR comment that holds a link: its PR (`owner/name` and number) and GitHub's comment id. */
 export interface ShareLinkComment {
   repo: string;
+  pr: number;
   id: number;
 }
 

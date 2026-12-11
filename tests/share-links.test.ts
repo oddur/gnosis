@@ -557,7 +557,7 @@ void test('Delete can delete the PR comment that posted the link too; if only th
   const withComment = async () => {
     const made = await service().createLink(value, {}, ['klang/engine']);
     const list = JSON.parse(encryption.decrypt(fs.readFileSync(linksFile))) as StoredShareLink[];
-    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', id: 77 } } : link)))));
+    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', pr: 120, id: 77 } } : link)))));
     return made.id;
   };
 
@@ -574,5 +574,5 @@ void test('Delete can delete the PR comment that posted the link too; if only th
 
   const both = await withComment();
   assert.deepEqual(await service().deleteLink(both, { deleteComment: true }), {});
-  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', id: 77 }]);
+  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', pr: 120, id: 77 }]);
 });
