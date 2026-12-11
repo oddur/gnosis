@@ -379,7 +379,7 @@ export interface ReviewGuide {
    * The provider and model the explanation was written with, for display (#573). A briefing has no model choice in
    * `explanationOptions`, so this is where its model shows.
    */
-  generatedWith?: { provider: Provider; model: ModelId };
+  generatedWith?: { provider: Provider; model: ModelId; effort?: import('./effort').Effort };
   /** When the explanation was written (ISO), for its provenance line. Absent in older explanations. */
   generatedAt?: string;
   /**

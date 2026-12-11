@@ -55,7 +55,7 @@ import type { ResearchDeps } from '../lib/research-pipeline';
 import type { ResearchPr } from '../lib/research-findings';
 import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/variants';
 import { buildIndexedHunks } from '../lib/diff-parse';
-import { formatUpdateCost, formatUpdateReport, updateRegressions, updateRunCost, type UpdateRun } from './comprehension-eval/update';
+import { completedRuns, formatUpdateCost, formatUpdateReport, updateRegressions, updateRunCost, type UpdateRun } from './comprehension-eval/update';
 
 /**
  * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
@@ -732,8 +732,9 @@ async function runUpdateComparison(options: ComprehensionOptions, cases: readonl
         runs: options.runs,
         cases: cases.map((item) => item.id),
         failed,
-        full: computeMetrics(runs.flatMap((run) => (run.full ? [run.full] : []))),
-        reuse: computeMetrics(runs.flatMap((run) => (run.reuse ? [run.reuse] : []))),
+        full: computeMetrics(completedRuns(runs).flatMap((run) => (run.full ? [run.full] : []))),
+        reuse: computeMetrics(completedRuns(runs).flatMap((run) => (run.reuse ? [run.reuse] : []))),
+        failedCases: runs.filter((run) => !run.full || !run.reuse).map((run) => `${run.caseId}.${run.run}`),
         regressions: updateRegressions(runs),
         kept: Object.fromEntries(runs.map((run) => [`${run.caseId}.${run.run}`, run.kept])),
         calls: { full: summarizeCalls(runs.flatMap((run) => run.calls.full)), first: summarizeCalls(runs.flatMap((run) => run.calls.first)), reuse: summarizeCalls(runs.flatMap((run) => run.calls.reuse)), all: summarizeCalls(all) },

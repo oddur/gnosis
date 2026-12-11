@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { CASE_SETS, caseDiff, casePreviousDiff, loadComprehensionCases } from '../scripts/comprehension-eval/cases';
 import { parseComprehensionArgs } from '../scripts/comprehension-eval/cli';
-import { armCost, callSaving, updateCaseCost, updateRegressions, type UpdateRun } from '../scripts/comprehension-eval/update';
+import { armCost, callSaving, completedRuns, formatUpdateReport, updateCaseCost, updateRegressions, type UpdateRun } from '../scripts/comprehension-eval/update';
 import type { GradedRun } from '../scripts/comprehension-eval/metrics';
 import { buildIndexedHunks } from '../lib/diff-parse';
 import { hunkBodyKey, matchPushSections } from '../lib/explanation-reuse';
@@ -123,4 +123,21 @@ void test('the bar: no mislead where the full rewrite was right, and 40% fewer e
   assert.equal(full.explanationCalls, 5);
   assert.equal(reuse.explanationCalls, 2);
   assert.equal(callSaving(full, reuse), 0.6);
+});
+
+void test('a failed run is left out of the numbers and fails the bar, by name', () => {
+  const call = (stage: string) => ({ stage, inputChars: 400, outputChars: 0, ms: 0 });
+  const done: UpdateRun = {
+    caseId: 'done',
+    run: 1,
+    full: graded({ a: 'correct' }),
+    reuse: graded({ a: 'correct' }),
+    calls: { full: ['planner', 'writers', 'writers', 'overview'].map(call), first: [], reuse: ['overview'].map(call) },
+  };
+  const failed: UpdateRun = { caseId: 'broke', run: 1, full: graded({ a: 'correct' }), calls: { full: ['planner'].map(call), first: [], reuse: ['planner'].map(call) } };
+  assert.deepEqual(completedRuns([done, failed]).map((run) => run.caseId), ['done']);
+  const report = formatUpdateReport([done, failed]);
+  assert.ok(report.includes('broke'));
+  assert.ok(!report.includes('pass'), report);
+  assert.ok(formatUpdateReport([done]).includes('pass'));
 });

@@ -231,7 +231,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
-import { autoUpdateDue, countedSections, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNames, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
+import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
 import { findingRefs, type GroundingSources } from '../lib/explanation-grounding';
 import { withStableIds } from '../lib/section-ids';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
@@ -901,6 +901,8 @@ async function runProactiveCheck() {
 
     // Local reviews are pinned to commit shas — nothing to poll.
     const candidates = [...openCompletedByPr].filter(([prUrl]) => !generatingPrUrls.has(prUrl) && !isLocalUrl(prUrl));
+    // Heads seen for PRs that are no candidates any more are forgotten (lib/explanation-reuse.ts `autoUpdateDue`).
+    pruneHeads(proactiveHeads, candidates.map(([prUrl]) => prUrl));
     // Conditional REST reads, which GitHub answers with a free 304 while a PR is unchanged. Each wave is at most 5 PRs
     // and no larger than the updates still allowed, so no PR is read once the cap is reached.
     let updateCount = 0;
@@ -3520,6 +3522,8 @@ function pushReuseSettings(
 ): { previous: ReuseSettings; current: ReuseSettings } {
   const saved = normalizeExplanationOptions(previous.explanationOptions ?? {});
   const counted = countedSections(previous.slides);
+  // Saved before section reuse: such an explanation has no `baseBranch`, and no effort in `generatedWith`.
+  const savedBefore = previous.baseBranch === undefined;
   const current: ReuseSettings = {
     provider: choice.provider,
     model: choice.model,
@@ -3537,13 +3541,15 @@ function pushReuseSettings(
     previous: {
       provider: previous.generatedWith?.provider ?? saved.provider,
       model: previous.generatedWith?.model ?? saved.model,
-      // An explanation that saved no effort (a briefing before #573) is read as written with this one.
-      effort: saved.effort ?? choice.effort,
+      // The effort it was written with (`generatedWith`, saved since section reuse). Unknown only for an explanation
+      // saved before then (no `baseBranch` either): its options' effort, else read as written with this one.
+      effort: savedBefore ? (previous.generatedWith?.effort ?? saved.effort ?? choice.effort) : previous.generatedWith?.effort,
       style: saved.style,
       customInstructions: saved.style === 'custom' ? saved.customInstructions : '',
       shape: saved.shape,
-      // Whether it wanted a Brief: it has one or says why not. With too few sections for one, the setting can't show.
-      brief: previous.brief || previous.briefUnavailable ? true : counted >= BRIEF_MIN_SECTIONS ? false : current.brief,
+      // Whether it wanted a Brief: it has one or says why not. Without either, it did not, unless it had too few
+      // sections for one or was saved before section reuse (perhaps before the Brief): then the setting is unknown.
+      brief: previous.brief || previous.briefUnavailable ? true : counted >= BRIEF_MIN_SECTIONS && !savedBefore ? false : current.brief,
       reduceNoise: saved.reduceNoise,
       focusedSections: saved.focusedSections,
       diagrams: normalizeDiagramsMode(saved.diagrams),
@@ -3582,12 +3588,14 @@ function pushUpdateSections(input: {
     author: [input.description],
   };
   const descriptionChanged = (previous.prDescription ?? '') !== input.description;
+  // The current code's material, built once for every kept section.
+  const stale = staleNameCheck(sources);
   // A kept section that names a section by a number that is written again is written again too.
   const kept = withoutDanglingRefs(matched.kept.filter(({ slide }) => {
     if (descriptionChanged && findingRefs(keptText(slide)).length) return false;
-    const stale = staleNames(slide, sources);
-    if (stale.length) console.log(`[main] Update rewrites "${slide.title}": it names ${stale.slice(0, 3).join(', ')}, gone from the code`);
-    return !stale.length;
+    const gone = stale(slide);
+    if (gone.length) console.log(`[main] Update rewrites "${slide.title}": it names ${gone.slice(0, 3).join(', ')}, gone from the code`);
+    return !gone.length;
   }));
   if (tooFewKept(kept.length, total))
     return { reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
@@ -4962,7 +4970,7 @@ async function runExplanationGeneration(
         ? { focusedSections: focusedSections ?? { repository: explanationRepository(source), outside: [], applied: false as const } }
         : {}),
       generationDurationMs,
-      generatedWith: { provider, model },
+      generatedWith: { provider, model, ...(effort ? { effort } : {}) },
       generatedAt: new Date().toISOString(),
       // Every section has a stable id: kept ones keep theirs, the rest get fresh ones (lib/section-ids.ts).
       slides: withStableIds(resolvedSlides),

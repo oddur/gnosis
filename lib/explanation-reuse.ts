@@ -56,13 +56,15 @@ interface LineMap {
   filePath: string;
   head: Map<number, number>;
   base: Map<number, number>;
+  /** Each old row's `lineNumber` (what a review check names) to the same row's new one, one entry per row. */
+  rows: Map<number, number[]>;
 }
 
 function lineMap(old: Pick<DiffHunk, 'filePath' | 'hunkHeader' | 'content'>, now: CurrentHunk): LineMap | undefined {
   const before = parseDiffLines(old.hunkHeader, old.content);
   const after = parseDiffLines(now.hunkHeader, now.content);
   if (before.length !== after.length) return undefined;
-  const map: LineMap = { filePath: old.filePath, head: new Map(), base: new Map() };
+  const map: LineMap = { filePath: old.filePath, head: new Map(), base: new Map(), rows: new Map() };
   const add = (into: Map<number, number>, from: number | null, to: number | null) => {
     if (from != null && to != null && !into.has(from)) into.set(from, to);
   };
@@ -70,6 +72,7 @@ function lineMap(old: Pick<DiffHunk, 'filePath' | 'hunkHeader' | 'content'>, now
     const next = after[index];
     add(map.head, line.headLineNumber, next.headLineNumber);
     add(map.base, line.baseLineNumber, next.baseLineNumber);
+    map.rows.set(line.lineNumber, [...(map.rows.get(line.lineNumber) ?? []), next.lineNumber]);
   });
   return map;
 }
@@ -125,20 +128,39 @@ function remapEvidence<T>(value: T, maps: readonly LineMap[]): T {
   return out as T;
 }
 
-/** "section 3", "Section 3" and "§ 3" in a section's text: a reference to another section by its number. */
-const SECTION_REF = /\b([Ss]ection )(\d{1,3})\b|(§ ?)(\d{1,3})\b/g;
+/**
+ * "section 3", "Section 3" and "§ 3" in a section's text: a reference to another section of this explanation by its
+ * number, as writers are told to make them ("shown in section 3"). Not one to another document: a number with a
+ * sub-number ("section 2.1"), one followed by "of" ("section 4 of the spec"), or one after RFC, ISO, a spec, a chapter
+ * and the like ("RFC 9110 section 9") is left alone.
+ */
+const SECTION_REF = /\b([Ss]ection )(\d{1,3})\b(?![.,]\d)|(§ ?)(\d{1,3})\b(?![.,]\d)/g;
+const EXTERNAL_BEFORE = /\b(?:RFC|ISO|IEC|IEEE|ECMA|PEP|W3C|spec|specs|specification|standard|chapter|clause|article|appendix|paragraph|part|manual|docs?|documentation|guide|paper|book|README)\b[^.;:\n]{0,24}$/i;
+const EXTERNAL_AFTER = /^\s+(?:of|in)\b/i;
 
-/** The section numbers a text refers to. */
-export function sectionRefs(text: string): number[] {
-  return [...text.matchAll(SECTION_REF)].map((match) => Number(match[2] ?? match[4]));
+function ownRefs(text: string): { index: number; length: number; prefix: string; number: number }[] {
+  return [...text.matchAll(SECTION_REF)].flatMap((match) => {
+    const index = match.index ?? 0;
+    const end = index + match[0].length;
+    if (EXTERNAL_BEFORE.test(text.slice(Math.max(0, index - 40), index)) || EXTERNAL_AFTER.test(text.slice(end, end + 6)))
+      return [];
+    return [{ index, length: match[0].length, prefix: match[1] ?? match[3], number: Number(match[2] ?? match[4]) }];
+  });
 }
 
-/** A text with its section numbers moved (`numbers`, old to new); a number not in the map stays. */
+/** The numbers of this explanation's sections a text refers to. */
+export function sectionRefs(text: string): number[] {
+  return ownRefs(text).map((ref) => ref.number);
+}
+
+/** A text with its references to this explanation's sections moved (`numbers`, old to new); others stay. */
 export function renumberSectionRefs(text: string, numbers: ReadonlyMap<number, number>): string {
-  return text.replace(SECTION_REF, (whole, word: string | undefined, n: string | undefined, sign: string | undefined, m: string | undefined) => {
-    const next = numbers.get(Number(n ?? m));
-    return next === undefined ? whole : `${word ?? sign}${next}`;
-  });
+  let out = text;
+  for (const ref of ownRefs(text).reverse()) {
+    const next = numbers.get(ref.number);
+    if (next !== undefined) out = out.slice(0, ref.index) + `${ref.prefix}${next}` + out.slice(ref.index + ref.length);
+  }
+  return out;
 }
 
 const sectionText = (slide: Pick<Slide, 'narrative' | 'details' | 'reviewFocus' | 'reviewChecks'>) =>
@@ -224,22 +246,24 @@ export function matchPushSections(slides: readonly Slide[], hunks: readonly Curr
       diffHunks: matched.map(({ old, now }) => ({ ...old, hunkHeader: now.hunkHeader, content: now.content, renderedHtml: '' })),
     };
     delete copy.shownIn;
-    // A review check names a row of its hunk (main's "Sanitize reviewChecks"): a new-side line when there is one, as
-    // checks are about the new code, else a removed line. One that no kept row holds is text only.
+    // A review check names a row of its hunk by its number (main's "Sanitize reviewChecks"), with no side: the row is
+    // the one in the old hunk with that number, and it moves to the same row of the new hunk. When no row or more
+    // than one has the number (a removed line and an added one can share it), the check keeps its text only.
     if (Array.isArray(slide.reviewChecks))
       copy.reviewChecks = slide.reviewChecks.map((check) => {
         if (!check.filePath || typeof check.startLine !== 'number') return check;
-        const line = lookup(moved, check.filePath, 'head', check.startLine) ?? lookup(moved, check.filePath, 'base', check.startLine);
-        return line === undefined ? { text: check.text } : { ...check, startLine: line };
+        const rows = moved.flatMap((map) => (map.filePath === check.filePath ? (map.rows.get(check.startLine as number) ?? []) : []));
+        return rows.length === 1 ? { ...check, startLine: rows[0] } : { text: check.text };
       });
     // Diagram evidence names new-side lines (lib/diagram-evidence.ts).
     for (const key of ['diagrams', 'svgIllustration', 'mechanism', 'd2Diagram', 'diagramPlan'] as const)
       if (copy[key] !== undefined) Object.assign(copy, { [key]: remapEvidence(copy[key], moved) });
-    // A line note names its side: a LEFT note is a base line, found and moved on the base side.
+    // A line note names its side: a LEFT note is a base line, found and moved on the base side. A note on a line no
+    // kept hunk shows can't be placed: it goes, as it has no text without its line.
     if (Array.isArray(slide.inlineExplanations))
-      copy.inlineExplanations = slide.inlineExplanations.map((note) => {
+      copy.inlineExplanations = slide.inlineExplanations.flatMap((note) => {
         const line = lookup(moved, note.filePath, note.side === 'LEFT' ? 'base' : 'head', note.line);
-        return line === undefined ? note : { ...note, line };
+        return line === undefined ? [] : [{ ...note, line }];
       });
     for (const { now } of matched) hunkIds.add(now.id);
     kept.push({ slide: copy, previous: slide, hunkIds: matched.map((pair) => pair.now.id) });
@@ -263,9 +287,16 @@ export function keptUnits(kept: readonly KeptSection[]): [string, string][] {
  * when the section still grounds.
  */
 export function staleNames(slide: { title?: string; narrative: string; details?: string }, sources: GroundingSources): string[] {
+  return staleNameCheck(sources)(slide);
+}
+
+/** `staleNames` for many sections against the same code: the material is built once. */
+export function staleNameCheck(sources: GroundingSources): (slide: { title?: string; narrative: string; details?: string }) => string[] {
   const material = buildGroundingMaterial(sources);
-  const text = [slide.title ? `# ${slide.title}` : '', slide.narrative, slide.details ?? ''].join('\n\n');
-  return [...new Set(checkGrounding(text, material).filter((item) => item.kind !== 'finding').map((item) => item.text))];
+  return (slide) => {
+    const text = [slide.title ? `# ${slide.title}` : '', slide.narrative, slide.details ?? ''].join('\n\n');
+    return [...new Set(checkGrounding(text, material).filter((item) => item.kind !== 'finding').map((item) => item.text))];
+  };
 }
 
 /** The settings an explanation is written with that decide whether its sections can carry over. */
@@ -454,4 +485,10 @@ export function autoUpdateDue(
   }
   seen.set(pr.url, { headSha: pr.headSha, seenAt });
   return false;
+}
+
+/** Forgets the heads of PRs the poll no longer considers (closed, muted, or explained again elsewhere). */
+export function pruneHeads(seen: Map<string, HeadSeen>, candidates: Iterable<string>): void {
+  const live = new Set(candidates);
+  for (const url of [...seen.keys()]) if (!live.has(url)) seen.delete(url);
 }

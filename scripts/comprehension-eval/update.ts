@@ -119,7 +119,12 @@ export function formatUpdateCost(cost: CaseCost, cases: number, runs: number, pr
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 /** The report: each arm's metrics and cost, what each update kept, and the bar. */
-export function formatUpdateReport(runs: readonly UpdateRun[]): string {
+/** Runs where both arms finished: only these count toward the metrics, the savings and the bar. */
+export const completedRuns = (runs: readonly UpdateRun[]) => runs.filter((run) => run.full && run.reuse);
+
+export function formatUpdateReport(all: readonly UpdateRun[]): string {
+  const runs = completedRuns(all);
+  const failed = all.filter((run) => !run.full || !run.reuse);
   const full = runs.flatMap((run) => (run.full ? [run.full] : []));
   const reuse = runs.flatMap((run) => (run.reuse ? [run.reuse] : []));
   const cost = (arm: 'full' | 'first' | 'reuse') => armCost(runs.flatMap((run) => run.calls[arm]));
@@ -141,8 +146,8 @@ export function formatUpdateReport(runs: readonly UpdateRun[]): string {
     costLine('First push (paid once, not counted)', firstCost),
     '',
     'Per case (reuse update):',
-    ...runs.map((run) => {
-      const kept = run.kept
+    ...all.map((run) => {
+      const kept = !run.full || !run.reuse ? 'failed' : run.kept
         ? run.kept.reason
           ? `wrote all sections: ${run.kept.reason}`
           : `kept ${run.kept.kept} of ${run.kept.total} sections · rewrote ${run.kept.written}`
@@ -151,8 +156,12 @@ export function formatUpdateReport(runs: readonly UpdateRun[]): string {
       return `  ${`${run.caseId}${run.run > 1 ? ` (run ${run.run})` : ''}`.padEnd(30)} ${(run.push ?? '').padEnd(18)} ${kept} · calls ${own('full')} → ${own('reuse')}`;
     }),
     '',
-    `Misled where the full rewrite was correct: ${regressions.length}${regressions.length ? ` (${regressions.map((r) => `${r.caseId}/${r.question}`).join(', ')})` : ''}. Bar: 0. ${regressions.length ? 'FAIL' : 'pass'}`,
-    `Explanation calls saved: ${percent(saving)}. Bar: at least ${percent(UPDATE_CALL_SAVING)}. ${saving >= UPDATE_CALL_SAVING ? 'pass' : 'FAIL'}`,
+    // A failed run leaves the bar unproven: it fails, whatever the finished runs say.
+    ...(failed.length
+      ? [`Failed runs, left out of the numbers above: ${failed.map((run) => `${run.caseId}${run.run > 1 ? ` (run ${run.run})` : ''}`).join(', ')}. Bar: FAIL`]
+      : []),
+    `Misled where the full rewrite was correct: ${regressions.length}${regressions.length ? ` (${regressions.map((r) => `${r.caseId}/${r.question}`).join(', ')})` : ''}. Bar: 0. ${regressions.length || failed.length ? 'FAIL' : 'pass'}`,
+    `Explanation calls saved: ${percent(saving)}. Bar: at least ${percent(UPDATE_CALL_SAVING)}. ${saving >= UPDATE_CALL_SAVING && !failed.length ? 'pass' : 'FAIL'}`,
     ...scaleLines(runs),
   ];
   return lines.join('\n');

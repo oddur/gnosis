@@ -4,6 +4,7 @@ import { subjectForReview } from './workbench';
 import type { ReviewGuide } from './types';
 import {
   carriedParts,
+  carriedPartsValue,
   explanationFileParts,
   partCheckbox,
   readViewedParts,
@@ -39,11 +40,15 @@ export function useViewedParts(
   const key = viewedPartsKey(subjectForReview(review), revision);
   const read = (): SavedParts => {
     try {
-      const saved = readViewedParts(readReviewState(key), revision);
-      // An update after a push starts with the parts seen in the version it updated (lib/explanation-reuse.ts).
+      const raw = readReviewState(key);
+      const saved = readViewedParts(raw, revision);
+      // An update after a push starts with the parts seen in the version it updated (lib/explanation-reuse.ts), once:
+      // they are written under this version's key at once, so a part the reader clears later never comes back.
       const from = review.reuse?.fromRevision;
-      if (saved.seen.size || !from || from === revision || !parts) return saved;
-      return carriedParts(readViewedParts(readReviewState(viewedPartsKey(subjectForReview(review), from)), from), review.reuse?.units ?? [], parts);
+      if (raw != null || !from || from === revision || !parts) return saved;
+      const carried = carriedParts(readViewedParts(readReviewState(viewedPartsKey(subjectForReview(review), from)), from), review.reuse?.units ?? [], parts);
+      void writeReviewState(key, carriedPartsValue(revision, carried)).catch(() => {});
+      return carried;
     } catch {
       // Saved progress may still be loading: start with no parts seen (fail closed).
       return { seen: new Set(), viewed: new Set() };
@@ -61,7 +66,8 @@ export function useViewedParts(
       if (pending.current?.key === key) pending.current.cancel();
       // Quit runs a pending save at once.
       const cancel = scheduleReviewStateWrite(
-        () => writeReviewState(key, viewedPartsValue(revision, next)).catch(() => {}),
+        // An updated explanation keeps an empty record, so its carried parts are not carried again (`read`).
+        () => writeReviewState(key, review.reuse ? carriedPartsValue(revision, next) : viewedPartsValue(revision, next)).catch(() => {}),
         300
       );
       pending.current = { key, cancel };

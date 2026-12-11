@@ -11,6 +11,7 @@ import {
   keptUnits,
   matchPushSections,
   placeSections,
+  pruneHeads,
   plannedPlacement,
   remapExcerpts,
   renumberSectionRefs,
@@ -64,7 +65,12 @@ void test('a section whose hunk only moved is kept, with the new header and its 
   const before = slide(1, [hunk('src/cart.ts', '@@ -10,3 +10,3 @@')], {
     narrative: excerpt,
     shownIn: [2],
-    reviewChecks: [{ text: 'Check the sum', filePath: 'src/cart.ts', startLine: 11 }, { text: 'Elsewhere', filePath: 'src/cart.ts', startLine: 90 }],
+    reviewChecks: [
+      { text: 'Check the sum', filePath: 'src/cart.ts', startLine: 12 },
+      { text: 'Elsewhere', filePath: 'src/cart.ts', startLine: 90 },
+      // Line 11 is both the removed row and the added one: which one the check meant is not known.
+      { text: 'Either line', filePath: 'src/cart.ts', startLine: 11 },
+    ],
     diagrams: [{ id: 'd', kind: 'sequence', title: 'T', question: 'Q', takeaway: 'K', status: 'ready', links: [{ node: 'n', filePath: 'src/cart.ts', startLine: 11 }] }],
   });
   const { kept, hunkIds } = matchPushSections([before], [current('hunk-3', 'src/cart.ts', '@@ -10,3 +25,3 @@')]);
@@ -77,9 +83,10 @@ void test('a section whose hunk only moved is kept, with the new header and its 
   assert.match(moved.narrative, /src\/cart\.ts:26\n/);
   assert.match(moved.narrative, /src\/cart\.ts:-11\n/);
   const checks = moved.reviewChecks ?? [];
-  assert.deepEqual(checks[0], { text: 'Check the sum', filePath: 'src/cart.ts', startLine: 26 });
+  assert.deepEqual(checks[0], { text: 'Check the sum', filePath: 'src/cart.ts', startLine: 27 });
   // A check outside the kept rows is kept as text only, as main's own check would leave it.
   assert.deepEqual(checks[1], { text: 'Elsewhere' });
+  assert.deepEqual(checks[2], { text: 'Either line' });
   assert.equal(moved.diagrams?.[0].links?.[0].startLine, 26);
   assert.equal(moved.shownIn, undefined);
   // An explanation saved before stable ids: the kept section's id comes from its old number.
@@ -234,6 +241,11 @@ void test('pushes in a row give one automatic update, once the head has been sti
   // No updatedAt: the first poll that saw the head counts.
   assert.equal(autoUpdateDue(seen, { url: 'v', headSha: 'd' }, now), false);
   assert.equal(autoUpdateDue(seen, { url: 'v', headSha: 'd' }, now + AUTO_UPDATE_QUIET_MS), true);
+  // The poll forgets heads of PRs that are no candidates any more.
+  autoUpdateDue(seen, { url: 'w', headSha: 'e' }, now);
+  autoUpdateDue(seen, { url: 'x', headSha: 'f' }, now);
+  pruneHeads(seen, ['x']);
+  assert.deepEqual([...seen.keys()], ['x']);
 });
 
 void test('parts seen in a kept hunk stay seen under the new head; other parts never carry', () => {
@@ -257,6 +269,7 @@ void test('a line note on the removed side moves with the base; a check on a rem
     inlineExplanations: [
       { filePath: 'a.ts', line: 42, side: 'LEFT', code: 'c', text: 'Removed.' },
       { filePath: 'a.ts', line: 11, side: 'RIGHT', code: 'd', text: 'Added.' },
+      { filePath: 'a.ts', line: 300, side: 'RIGHT', code: 'x', text: 'Outside the hunk.' },
     ],
     reviewChecks: [{ text: 'The removed b', filePath: 'a.ts', startLine: 41 }],
   });
@@ -264,11 +277,16 @@ void test('a line note on the removed side moves with the base; a check on a rem
   const notes = kept[0].slide.inlineExplanations ?? [];
   assert.equal(notes[0].line, 62);
   assert.equal(notes[1].line, 31);
+  assert.equal(notes.length, 2, 'a note no kept hunk shows goes');
   assert.equal((kept[0].slide.reviewChecks ?? [])[0].startLine, 61);
 });
 
 void test('section numbers in the text move with the sections; a kept section naming a rewritten one is rewritten', () => {
   assert.deepEqual(sectionRefs('As section 2 shows, and § 4.'), [2, 4]);
+  // References to other documents are not this explanation's sections.
+  for (const external of ['See RFC 9110 section 9 for the rules.', 'As section 4 of the spec says.', 'Per section 2.3.', 'The ISO 8601 standard, section 5.', 'Chapter 3, section 2 of the manual.'])
+    assert.deepEqual(sectionRefs(external), [], external);
+  assert.equal(renumberSectionRefs('RFC 9110 section 3; shown in section 3.', new Map([[3, 5]])), 'RFC 9110 section 3; shown in section 5.');
   assert.equal(renumberSectionRefs('Shown in section 3; see Section 2.', new Map([[3, 4], [2, 1]])), 'Shown in section 4; see Section 1.');
   const a = slide(1, [hunk('a.ts', '@@ -1,4 +1,4 @@')], { narrative: 'Builds on section 2.' });
   const b = slide(2, [hunk('b.ts', '@@ -1,4 +1,4 @@')]);

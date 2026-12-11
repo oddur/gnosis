@@ -232,6 +232,9 @@ export function carriedParts(
   return { seen, viewed: new Set() };
 }
 
+/** The value an updated explanation saves for seen parts: never null, so its carried parts are carried only once. */
+export const carriedPartsValue = (revision: string, parts: SavedParts) => ({ revision, units: [...parts.seen], viewed: [...parts.viewed] });
+
 /** The value saved for seen parts; null when none are seen. */
 export const viewedPartsValue = (revision: string, parts: SavedParts) =>
   parts.seen.size ? { revision, units: [...parts.seen], viewed: [...parts.viewed] } : null;

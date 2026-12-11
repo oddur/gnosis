@@ -23,7 +23,7 @@ import {
   matchPushSections,
   placeSections,
   plannedPlacement,
-  staleNames,
+  staleNameCheck,
   tooFewKept,
   withoutDanglingRefs,
   type KeptSection,
@@ -134,8 +134,9 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     );
     const sources = { diff: hunks.map((hunk) => ({ filePath: hunk.filePath, content: hunk.expandedContent })), author: [input.description] };
     const descriptionChanged = input.previous.description !== input.description;
+    const stale = staleNameCheck(sources);
     kept = withoutDanglingRefs(
-      matched.kept.filter(({ slide }) => !(descriptionChanged && findingRefs(keptText(slide)).length) && !staleNames(slide, sources).length)
+      matched.kept.filter(({ slide }) => !(descriptionChanged && findingRefs(keptText(slide)).length) && !stale(slide).length)
     );
     if (tooFewKept(kept.length, total)) {
       reuse = { kept: 0, total, written: 0, reason: kept.length ? `only ${kept.length} of ${total} sections are unchanged` : 'no section is unchanged' };
