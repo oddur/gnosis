@@ -21,7 +21,10 @@ import {
   modelUsageDiagnostics,
   modelUsageSize,
   pruneModelUsage,
+  usageReport,
+  usageReportCsv,
 } from './model-usage-store';
+import type { UsagePeriod } from '../lib/model-usage-report';
 import { LEGACY_USAGE_LOG_KEY, type ModelCallRecord, type ModelRunRecord } from '../lib/model-usage';
 import type { LocalSearchResponse, SearchOp, SearchRequest } from './command-search-service';
 import { parentPort } from 'node:worker_threads';
@@ -41,6 +44,7 @@ type Request = { id: number } & (
   | { method: 'close' | 'clear-github' | 'usage-size' | 'usage-clear'; args?: undefined }
   | { method: 'usage-prune'; args: { now: number } }
   | { method: 'usage-diagnostics'; args: { includeTargets: boolean; now: number } }
+  | { method: 'usage-report' | 'usage-csv'; args: { days: UsagePeriod; now: number } }
   | { method: 'search'; args: SearchRequest }
   | { method: 'search-feeds'; args: { account: string } }
   | { method: 'search-apply'; args: { account: string; ops: SearchOp[] } }
@@ -351,6 +355,10 @@ port.on('message', (request: Request) => {
         result = transaction(() => pruneModelUsage(db, args.now));
       } else if (method === 'usage-diagnostics') {
         result = modelUsageDiagnostics(db, args);
+      } else if (method === 'usage-report') {
+        result = usageReport(db, args);
+      } else if (method === 'usage-csv') {
+        result = usageReportCsv(db, args);
       } else if (method === 'usage-size') {
         result = modelUsageSize(db);
       } else if (method === 'usage-clear') {

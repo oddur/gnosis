@@ -21,6 +21,7 @@ import { ResearchSettings } from './ResearchSettings';
 import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { UsageHistorySettings } from './UsageHistorySettings';
+import { UsageReportSettings } from './UsageReportSettings';
 import { UpdateSettings } from './UpdateSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { useSystemSettingsPanes } from './DesktopSetup';
@@ -54,7 +55,7 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
 import type { ModelId, Preferences, Provider, RepoSearchResult } from '@/lib/types';
 import { isMac } from '../lib/platform';
 
-export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'updates' | 'diagnostics';
+export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'usage' | 'updates' | 'diagnostics';
 
 interface Props {
   initialSection?: SettingsSection;
@@ -553,6 +554,7 @@ export function SettingsDialog({
               <Tabs.Trigger value="appearance">Appearance</Tabs.Trigger>
               <Tabs.Trigger value="notifications">Notifications</Tabs.Trigger>
               <Tabs.Trigger value="integrations">Integrations</Tabs.Trigger>
+              <Tabs.Trigger value="usage">Usage</Tabs.Trigger>
               <Tabs.Trigger value="updates">Updates</Tabs.Trigger>
               <Tabs.Trigger value="diagnostics">Diagnostics</Tabs.Trigger>
             </Tabs.List>
@@ -1302,6 +1304,10 @@ export function SettingsDialog({
                 Open logs directory →
               </button>
               {logsError && <p role="alert" className="text-sm text-destructive">{logsError}</p>}
+            </Tabs.Content>
+            {/* Not force-mounted: the report is read each time the tab opens, and again as new usage lands. */}
+            <Tabs.Content value="usage" className="settings-panel">
+              <UsageReportSettings onOpenExplanation={() => handleOpenChange(false)} />
             </Tabs.Content>
             <Tabs.Content value="updates" className="settings-panel">
               <UpdateSettings />

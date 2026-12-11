@@ -74,6 +74,9 @@ declare global {
       storageSizes: () => Promise<{ savedWorkBytes: number; githubCacheBytes: number }>;
       usageHistorySize?: () => Promise<{ calls: number; bytes: number }>;
       clearUsageHistory?: () => Promise<{ calls: number; bytes: number }>;
+      usageReport?: (days: import('../lib/model-usage-report').UsagePeriod) => Promise<import('../lib/model-usage-report').UsageReport>;
+      exportUsageCsv?: (days: import('../lib/model-usage-report').UsagePeriod) => Promise<string | null>;
+      onUsageHistoryChanged?: (callback: () => void) => () => void;
       getPreparedInventories: (revisions: InspectionRevision[]) => Promise<PreparedInventories>;
       preparePrReview: (url: string, revision: { baseSha: string; headSha: string }) => Promise<void>;
       getPrCommits: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrCommits>;
