@@ -131,8 +131,8 @@ export interface Slide {
   reviewFocus: string | null;
   /**
    * Sentences, checks or headings the grounding check removed from this section because they named code its sources do
-   * not show (lib/explanation-grounding-pass.ts): the section's "Can't tell" line (lib/explanation-cant-tell.ts). Absent
-   * when none were removed, and in explanations written before the count was saved.
+   * not show (lib/explanation-grounding-pass.ts): the verification line names the section (lib/explanation-cant-tell.ts
+   * `explanationVerificationNote`). Absent when none were removed, and in explanations written before the count was saved.
    */
   groundingRemoved?: number;
   diffHunks: DiffHunk[];
@@ -451,8 +451,8 @@ export interface ReviewGuide {
   openPoints?: string[];
   /**
    * What the grounding check removed from the overview (lib/explanation-grounding-pass.ts), apart from the sections'
-   * `groundingRemoved`: a "Can't tell" item only where the overview's text shows (lib/explanation-cant-tell.ts). Saved by
-   * every new explanation, 0 included; absent in older ones.
+   * `groundingRemoved`: the verification line names the overview when it lost claims (lib/explanation-cant-tell.ts).
+   * Saved by every new explanation, 0 included; absent in older ones.
    */
   overviewGroundingRemoved?: number;
   projectClaudeContext?: ProjectClaudeContext;

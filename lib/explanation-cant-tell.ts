@@ -1,19 +1,20 @@
-import { readVerification, type ResearchSummary } from './explanation-verification';
+import { readVerification, verificationNote, VERIFICATION_MAX, type ResearchSummary } from './explanation-verification';
+import { MAX_OPEN_POINTS } from './open-points';
 
 /**
  * The "Can't tell" lines: what an explanation could not determine, said plainly. Code builds them from facts the
  * explanation already saved, with fixed sentences and saved text; no model writes them.
- * - Research's open questions (`ReviewGuide.openPoints`): explanation level.
  * - Research that was meant to run and did not finish (the verification note's `researchRun`): explanation level.
- * - Claims the grounding check removed (lib/explanation-grounding-pass.ts): each section that lost some
- *   (`Slide.groundingRemoved`), and one explanation-level line naming them.
- * - Claims removed from the overview (`ReviewGuide.overviewGroundingRemoved`): only where the overview's text shows.
- * A section shows its own items at the end of its text. The explanation-level ones show in the Brief after What it
- * means; without a Brief, in the Change overview, or after the text of a single section.
+ * - Research's open questions (`ReviewGuide.openPoints`) that the open points list beside them does not show: explanation
+ *   level. The list shows the first `MAX_OPEN_POINTS` (lib/open-points.ts), so most explanations have none here.
+ * Claims the grounding check removed are not unknowns: the verification line names where they were removed
+ * (`explanationVerificationNote`). Each fact has one home in section 0, so that line leaves out what an item here says.
+ * The explanation-level items show in the Brief after What it means; without a Brief, in the Change overview, or after
+ * the text of a single section. A section shows its own items at the end of its text.
  * Other sources (such as a per-topic research status) pass their items to `groupCantTell` with the rest.
  */
 
-export type CantTellSource = 'open-question' | 'research' | 'grounding' | (string & {});
+export type CantTellSource = 'open-question' | 'research' | (string & {});
 
 export interface CantTellItem {
   /** One plain sentence that names where it comes from. Markdown, as open points are. */
@@ -30,18 +31,11 @@ export interface CantTell {
   sections: CantTellItem[][];
 }
 
-/**
- * Where section 0 shows the explanation-level items: the Brief (the overview's text is hidden), the Change overview, or
- * after the text of a single section, which has no overview; `single-summary` when the overview's summary shows under
- * that section (lib/explanation-shape.ts `singleSectionSummary`).
- */
-export type CantTellTop = 'brief' | 'overview' | 'single' | 'single-summary';
-
 export const MAX_SECTION_CANT_TELL = 3;
 export const MAX_EXPLANATION_CANT_TELL = 4;
-/** An open question as a "Can't tell" item is cut shorter than in the open points: the full text is listed there. */
+/** An open question as a "Can't tell" item is cut short: it names the question, as the open points list would. */
 const MAX_QUESTION_LENGTH = 240;
-/** Section titles the explanation-level grounding line names before it counts the rest. */
+/** Section titles the verification line names where claims were removed before it counts the rest. */
 const NAMED_SECTIONS = 2;
 
 /** What the builder reads: a saved explanation, or the parts of one. */
@@ -54,7 +48,6 @@ export interface CantTellInput {
 }
 
 const OUTSIDE = "effects outside the diff weren't checked";
-const REMOVED = "were removed because the code didn't support them.";
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /**
@@ -150,50 +143,77 @@ export function shortQuestion(point: string): string {
   return `${withoutOpenEmphasis(cut).map((piece) => piece.text).join('').trimEnd()}…`;
 }
 
-/** A section title inside a sentence: one line, in quotes, its Markdown characters escaped so it reads as written. */
-const quoted = (title: string) => `“${title.replace(/\s+/g, ' ').trim().replace(/[\\`*_[\]()<>#|~!]/g, '\\$&')}”`;
+/** The longest section title the verification line quotes; a longer one is cut with an ellipsis. */
+const MAX_QUOTED_TITLE = 80;
+const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+/**
+ * Text cut to at most `max` code points with an ellipsis, between whole characters: never inside an emoji or another
+ * character made of several code points.
+ */
+export function fitCodePoints(text: string, max: number): string {
+  if (Array.from(text).length <= max) return text;
+  let kept = '';
+  let points = 0;
+  for (const { segment } of characters.segment(text)) {
+    const size = Array.from(segment).length;
+    if (points + size > max - 1) return `${kept.trimEnd()}…`;
+    kept += segment;
+    points += size;
+  }
+  return text;
+}
 
-function namedSections(titles: readonly string[]): string {
+/** A section title inside the verification line, which is plain text: one line, in quotes, cut to `MAX_QUOTED_TITLE`. */
+const quoted = (title: string) => `“${fitCodePoints(title.replace(/\s+/g, ' ').trim(), MAX_QUOTED_TITLE)}”`;
+
+/** "“A”, “B” and 2 other sections", then "the overview" when it lost claims too. */
+function namedPlaces(titles: readonly string[], overview: boolean): string | undefined {
   const named = titles.slice(0, NAMED_SECTIONS).map(quoted);
   const rest = titles.length - named.length;
-  if (rest > 0) return `${named.join(', ')} and ${plural(rest, 'other section')}`;
-  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  const places = [...named, ...(rest > 0 ? [plural(rest, 'other section')] : []), ...(overview ? ['the overview'] : [])];
+  if (!places.length) return undefined;
+  return places.length > 1 ? `${places.slice(0, -1).join(', ')} and ${places.at(-1)}` : places[0];
+}
+
+/** The research item, when research was meant to run and did not finish. */
+function savedResearchItem(input: CantTellInput): CantTellItem | undefined {
+  const verification = readVerification(input.verification);
+  const run = verification?.research ? verification.researchRun : undefined;
+  return run && researchItem(run);
 }
 
 /**
- * Every "Can't tell" item the saved facts give, before deduplication and caps. `top` is where the explanation-level
- * ones show: after a single section the line naming sections is left out (the section's own line says it), and the
- * overview's removals are listed only where the overview's text shows. Pure.
+ * Every "Can't tell" item the saved facts give, before deduplication and caps: research that did not finish, then the
+ * open questions past those the open points list shows (it always shows beside the explanation-level items). Pure.
  */
-export function cantTellItems(input: CantTellInput, top: CantTellTop = 'brief'): CantTellItem[] {
+export function cantTellItems(input: CantTellInput): CantTellItem[] {
   const items: CantTellItem[] = [];
-  const verification = readVerification(input.verification);
-  const run = verification?.research ? verification.researchRun : undefined;
-  const research = run && researchItem(run);
+  const research = savedResearchItem(input);
   if (research) items.push(research);
-  const removedIn = input.slides.flatMap((slide, index) =>
-    !slide.draftStatus && removedCount(slide.groundingRemoved) ? [{ index, title: slide.title }] : []
-  );
-  const counted = typeof input.overviewGroundingRemoved === 'number';
-  const single = top === 'single' || top === 'single-summary';
-  if (removedIn.length && !single)
-    items.push({
-      text: `Some claims about ${namedSections(removedIn.map((slide) => slide.title))} ${REMOVED}`,
-      source: 'grounding',
-    });
-  if (counted && removedCount(input.overviewGroundingRemoved) && (top === 'overview' || top === 'single-summary'))
-    items.push({ text: `Some claims in the overview ${REMOVED}`, source: 'grounding' });
-  // An explanation saved before the counts were kept: one line without places. Not in the Brief, which hides the
-  // overview, where the removals may have been.
-  if (!counted && !removedIn.length && top !== 'brief' && verification && verification.grounding.removed > 0)
-    items.push({ text: `Some claims ${REMOVED}`, source: 'grounding' });
-  for (const point of input.openPoints ?? []) {
-    if (typeof point !== 'string' || !point.trim()) continue;
+  const points = (input.openPoints ?? []).filter((point): point is string => typeof point === 'string' && !!point.trim());
+  for (const point of points.slice(MAX_OPEN_POINTS))
     items.push({ text: `Research left this open: ${shortQuestion(point)}`, source: 'open-question' });
-  }
-  for (const { index } of removedIn)
-    items.push({ text: `Some claims in this section ${REMOVED}`, source: 'grounding', section: index + 1 });
   return items;
+}
+
+/**
+ * The verification note for section 0 (lib/explanation-verification.ts), with each fact in one place: what research did
+ * not finish is left out when a "Can't tell" item says it, and claims the grounding check removed are named by where
+ * they were removed (sections, and the overview when its text shows: `overviewShown`). At most `VERIFICATION_MAX`
+ * code points, the same text in the tab and an export. None without a saved note. Pure.
+ */
+export function explanationVerificationNote(
+  input: CantTellInput,
+  { overviewShown = true }: { overviewShown?: boolean } = {}
+): string | undefined {
+  const verification = readVerification(input.verification);
+  if (!verification) return undefined;
+  const removedIn = input.slides.flatMap((slide) => (!slide.draftStatus && removedCount(slide.groundingRemoved) ? [slide.title] : []));
+  const note = verificationNote(verification, {
+    researchInCantTell: !!savedResearchItem(input),
+    removedIn: namedPlaces(removedIn, overviewShown && removedCount(input.overviewGroundingRemoved) > 0),
+  });
+  return fitCodePoints(note, VERIFICATION_MAX);
 }
 
 /** Two items that say the same thing: the same text, whatever the case, spacing and trailing punctuation. */
@@ -230,21 +250,7 @@ export function groupCantTell(items: readonly CantTellItem[], sectionCount: numb
   return { explanation, sections };
 }
 
-/**
- * The explanation's "Can't tell" lines: its own items, then `extra` from other sources, grouped and capped. `top` is
- * where section 0 shows the explanation-level ones.
- */
-export function explanationCantTell(
-  input: CantTellInput,
-  extra: readonly CantTellItem[] = [],
-  top: CantTellTop = 'brief'
-): CantTell {
-  return groupCantTell([...cantTellItems(input, top), ...extra], input.slides.length);
+/** The explanation's "Can't tell" lines: its own items, then `extra` from other sources, grouped and capped. */
+export function explanationCantTell(input: CantTellInput, extra: readonly CantTellItem[] = []): CantTell {
+  return groupCantTell([...cantTellItems(input), ...extra], input.slides.length);
 }
-
-/**
- * Where section 0 shows the explanation-level items, from whether there is a Brief, how many sections, and whether a
- * single section shows the overview's summary under it.
- */
-export const cantTellTop = (hasBrief: boolean, sections: number, singleSummary = false): CantTellTop =>
-  sections === 1 ? (singleSummary ? 'single-summary' : 'single') : hasBrief ? 'brief' : 'overview';

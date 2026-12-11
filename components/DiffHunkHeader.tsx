@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useId, type ReactNode } from 'react';
 import { revealLabel, spokenChain, type HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionReveal } from '../lib/syntax-scope';
 import { hiddenTargetText, type DiffGap, type HiddenTarget, type HunkCounts, type HunkRange } from '../lib/diff-gaps';
@@ -150,24 +150,60 @@ export interface HeaderTag {
 
 /**
  * The code-class chip at the start of a hunk header: the tag's word, always, so colour is never the only signal. Its
- * hover gives the meaning, a secondary tag and where the tag came from. Changes, the Explanation and the exported
- * reader draw the same chip.
+ * meaning, a secondary tag and where the tag came from show on hover, and on keyboard focus: the chip is in the tab
+ * order, describes itself to screen readers, and shows the same text in a small card while focused. Changes, the
+ * Explanation and the exported reader draw the same chip.
  */
 export function HunkTagChip({ tag }: { tag: HeaderTag }) {
+  const id = useId();
   const info = hunkTagInfo(tag.entry.tag);
   const title = hunkTagTitle(tag.entry);
   return (
-    <span
-      className="hunk-tag"
-      data-hunk-tag={info.id}
-      data-tag-group={info.group}
-      data-tag-source={tag.entry.source}
-      data-hunk-tag-at={tag.at}
-      title={title}
-    >
-      {info.label}
-    </span>
+    <>
+      <span
+        className="hunk-tag"
+        // A note with a description, not a control: focus only brings up its meaning.
+        role="note"
+        tabIndex={0}
+        aria-label={`${info.label} tag`}
+        aria-describedby={`${id}-meaning`}
+        data-hunk-tag={info.id}
+        data-tag-group={info.group}
+        data-tag-source={tag.entry.source}
+        data-hunk-tag-at={tag.at}
+        title={title}
+        onFocus={(event) => {
+          const chip = event.currentTarget;
+          placeMeaning(chip);
+          // Again once styles have caught up with :focus-visible, should they not have when focus arrived.
+          requestAnimationFrame(() => placeMeaning(chip));
+        }}
+      >
+        {info.label}
+      </span>
+      {/* Not displayed until the chip has keyboard focus, so it is never read twice, copied or found in the page;
+          aria-describedby still reads a hidden element's text. */}
+      <span id={`${id}-meaning`} className="hunk-tag-meaning" data-hunk-tag-meaning="" aria-hidden="true">
+        {title}
+      </span>
+    </>
   );
+}
+
+/**
+ * Puts the focus card above the chip when the box that clips it (a file's frame, which clips overflow) has no room for
+ * it below, as under a file's last short hunk.
+ */
+function placeMeaning(chip: HTMLElement) {
+  const card = chip.nextElementSibling as HTMLElement | null;
+  if (!card) return;
+  delete card.dataset.above;
+  // Shown only when focused from the keyboard (:focus-visible); otherwise there is nothing to place.
+  if (getComputedStyle(card).display === 'none') return;
+  let clip = chip.parentElement;
+  while (clip && getComputedStyle(clip).overflowY === 'visible') clip = clip.parentElement;
+  const bottom = clip ? clip.getBoundingClientRect().bottom : window.innerHeight;
+  if (card.getBoundingClientRect().bottom > bottom) card.dataset.above = '';
 }
 
 /** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */

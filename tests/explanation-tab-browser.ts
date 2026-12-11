@@ -365,6 +365,8 @@ void app.whenReady().then(async () => {
       false
     );
     assert.equal(await js('document.querySelector(\'[aria-label="Previous section"]\').disabled'), true);
+    // Next names its shortcut, as Previous does.
+    assert.match(await js<string>("document.querySelector('.explanation-next-section').title"), /J\)$/);
     await click('Next section');
     await wait("document.querySelector('[aria-label=\"Explanation section\"]').value==='1'");
     await click('Next section');
@@ -1090,38 +1092,43 @@ void app.whenReady().then(async () => {
     await waitBrief("!!document.querySelector('.explanation-section')");
     assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer]')"), false);
     // "Can't tell" (lib/explanation-cant-tell.ts): with no items (the plain `brief` fixture), no line anywhere; with
-    // `cant-tell`, the Brief lists the explanation's items after What it means, and section 2, which lost claims to the
-    // grounding check, ends its text with its own line. Section 1 has none.
+    // `cant-tell`, the Brief lists the research timeout after What it means. Each caveat shows once in section 0: the
+    // open question only in Open points, the removed claims only in the verification line, which names section 2 and
+    // leaves the timeout to the item. No section has a line of its own.
     const sectionText = (section: number) => `document.querySelector('[data-explanation-section="${section}"] .slide-prose')`;
     await openSavedExplanation('brief');
     await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]') && !!${sectionText(2)}`);
     assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, 'no items: no line');
     await openSavedExplanation('brief&cant-tell');
-    await waitBrief(`!!${intro}?.querySelector('[data-cant-tell=brief]') && !!${sectionText(2)}`);
+    await waitBrief(`!!${intro}?.querySelector('[data-cant-tell=brief]') && !!${intro}.querySelector('.explanation-verification') && !!${sectionText(2)}`);
     assert.deepEqual(
       await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3')].map(h=>h.textContent)`),
       ['What changed', 'Why', 'What it means', "What this can't tell you"]
     );
     const briefItems = await js<string[]>(`[...${intro}.querySelectorAll('[data-cant-tell=brief] li')].map(li=>li.textContent)`);
-    assert.ok(briefItems.length >= 3 && briefItems.length <= 4, JSON.stringify(briefItems));
-    assert.ok(briefItems.some((item) => /^Research ran out of time/.test(item)), 'the research timeout');
-    assert.ok(briefItems.some((item) => /Research left this open: Does any caller rely on the old queue limit\?/.test(item)), 'the open question');
-    assert.ok(briefItems.some((item) => /were removed because the code didn't support them/.test(item)), 'the removal');
-    const sectionLine = (section: number) => `document.querySelector('[data-explanation-section="${section}"] [data-cant-tell=section]')`;
-    await waitBrief(`!!${sectionLine(2)}`);
-    assert.equal(await js(`${sectionLine(2)}.querySelector('h3').textContent`), "Can't tell", 'said in words');
-    assert.match(await js<string>(`${sectionLine(2)}.textContent`), /Some claims in this section were removed/);
-    assert.equal(await js(`!!${sectionLine(1)}`), false, 'section 1 has no items');
-    // At the end of the section's text, in the prose column, never beside the code.
-    assert.equal(await js(`!!${sectionLine(2)}.closest('.explanation-section-text')`), true);
+    assert.equal(briefItems.length, 1, JSON.stringify(briefItems));
+    assert.match(briefItems[0], /^Research ran out of time/, 'the research timeout');
+    assert.equal(
+      await js<number>(`${intro}.textContent.split('old queue limit').length - 1`),
+      1,
+      'the open question shows once, in Open points'
+    );
+    assert.equal(await js(`!!${intro}.querySelector('.explanation-open-points')?.textContent.includes('old queue limit')`), true);
+    const note = await js<string>(`${intro}.querySelector('.explanation-verification').textContent`);
+    assert.match(note, /2 claims removed/, 'the removals are in the verification line');
+    assert.match(note, /\(from “/, 'naming where');
+    assert.doesNotMatch(note, /Research/, 'the timeout is said by its item only');
+    assert.equal(await js("!!document.querySelector('[data-cant-tell=section]')"), false, 'removals are not unknowns');
     await js(`${intro}.querySelector('[data-cant-tell=brief]').scrollIntoView({block:'center'})`);
     await capture('cant-tell-brief');
     await js("document.documentElement.classList.add('dark')");
     await capture('cant-tell-brief-dark');
-    await js(`${sectionLine(2)}.scrollIntoView({block:'center'})`);
-    await capture('cant-tell-section-dark');
     await js("document.documentElement.classList.remove('dark')");
-    await capture('cant-tell-section');
+    // Removals but no unknowns: no "Can't tell" at all, the removals still in the verification line.
+    await openSavedExplanation('brief&cant-tell=removals');
+    await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]') && !!${intro}.querySelector('.explanation-verification') && !!${sectionText(2)}`);
+    assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, "removals only: no Can't tell");
+    assert.match(await js<string>(`${intro}.querySelector('.explanation-verification').textContent`), /2 claims removed/);
     // No Brief: the explanation's items show in the Change overview instead, so they never vanish.
     await openSavedExplanation('cant-tell');
     await waitBrief(`${intro}?.querySelector('h2')?.textContent==='Change overview' && !!${intro}.querySelector('[data-cant-tell=overview]')`);
@@ -1158,12 +1165,20 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${chip(1)}.closest('.diff-gap').querySelector('.diff-gap-tag')===${chip(1)}.parentElement`), true);
     const chipInView = (section: number) =>
       `(()=>{const c=${chip(section)};const d=document.querySelector('.explanation-document').getBoundingClientRect();const r=c.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom})()`;
+    // Keyboard and screen readers reach the chip's meaning too: it is in the tab order and describes itself.
+    assert.equal(await js(`${chip(1)}.tabIndex`), 0);
+    assert.match(await js<string>(`document.getElementById(${chip(1)}.getAttribute('aria-describedby'))?.textContent ?? ''`), /^Concurrency: /);
+    const position = "document.querySelector('.look-closely-line [data-look-position]')";
+    assert.equal(await js(`${position}.getAttribute('role')`), 'status');
     await js("document.querySelector('.look-closely-line button[data-look-tag=concurrency]').click()");
     await waitSettled(win.webContents, 'explanation-navigation');
     await waitTags(chipInView(1));
+    // The line says which of the tag's hunks the jump went to.
+    assert.match(await js<string>(`${position}.textContent`), /Concurrency 1 of 2/);
     await js("document.querySelector('.look-closely-line button[data-look-tag=concurrency]').click()");
     await waitSettled(win.webContents, 'explanation-navigation');
     await waitTags(chipInView(2));
+    assert.match(await js<string>(`${position}.textContent`), /Concurrency 2 of 2/);
     await capture('hunk-tags');
     await js("document.documentElement.classList.add('dark')");
     await capture('hunk-tags-dark');
@@ -1222,6 +1237,23 @@ void app.whenReady().then(async () => {
     await wait(`${collapsed}.join()==='true,false,true,false'`);
     assert.equal(await js(`${strip}.querySelector('[data-since-read-only]').getAttribute('aria-pressed')`), 'true');
     assert.equal(await js("document.querySelector('[data-explanation-section=\"1\"] .slide-prose')"), null, 'a collapsed section shows no text');
+    // The strip is a labelled region whose live part holds only text: the toggle is outside it.
+    assert.equal(await js(`${strip}.getAttribute('role')`), null);
+    assert.equal(await js(`!!${strip}.querySelector('[role=status] button')`), false);
+    assert.equal(await js(`!!${strip}.querySelector('[role=status]')`), true);
+    // While it is on, the toolbar says so, from anywhere in the document.
+    assert.match(await js<string>("document.querySelector('.explanation-reading-toolbar [data-only-changes]')?.textContent ?? ''"), /Only changes.*Show all/);
+    // A folded heading is a disclosure: it opens that section alone, and Hide folds it again, focus staying on the control.
+    const foldOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] [data-since-read-fold]')`;
+    assert.equal(await js(`${foldOf(3)}.getAttribute('aria-expanded')`), 'false');
+    assert.equal(await js(`${foldOf(3)}.closest('h2')?.textContent`), keptTitle, 'the heading keeps its title');
+    await js(`${foldOf(3)}.click()`);
+    await wait(`${collapsed}.join()==='true,false,false,false' && !!document.querySelector('[data-explanation-section="3"] .slide-prose')`);
+    await wait(`document.activeElement===${foldOf(3)}`);
+    assert.equal(await js(`${foldOf(3)}.getAttribute('aria-expanded')`), 'true');
+    await js(`${foldOf(3)}.click()`);
+    await wait(`${collapsed}.join()==='true,false,true,false' && document.activeElement===${foldOf(3)}`);
+    assert.equal(await js(`${foldOf(3)}.getAttribute('aria-expanded')`), 'false');
     // Viewing the new and the rewritten sections reads them all. Show only changes holds until the reader turns it off,
     // and the strip goes with it.
     for (const n of [2, 4]) {
@@ -1231,8 +1263,9 @@ void app.whenReady().then(async () => {
     }
     assert.ok(await js<boolean>(`!!${strip}`), 'the strip stays while Show only changes is on');
     assert.equal(await js(`${collapsed}.join()`), 'true,false,true,false', 'the collapse holds while Show only changes is on');
-    await js(`${strip}.querySelector('[data-since-read-only]').click()`);
-    await wait(`!${strip}&&${collapsed}.every(c=>!c)`);
+    // Show all in the toolbar turns it off.
+    await js("document.querySelector('.explanation-reading-toolbar [data-only-changes] button').click()");
+    await wait(`!${strip}&&${collapsed}.every(c=>!c)&&!document.querySelector('[data-only-changes]')`);
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'the badges stay once viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {

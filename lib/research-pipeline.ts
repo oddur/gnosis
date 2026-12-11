@@ -8,7 +8,7 @@ import {
   type FindingsCache,
 } from './research-cache';
 import { noteCallers, type ResearchSummary } from './explanation-verification';
-import { capOpenPoint } from './open-points';
+import { capOpenPoint, MAX_OPEN_POINTS } from './open-points';
 import {
   checkFindings,
   parseFindings,
@@ -639,7 +639,7 @@ export function findingMaterial(sources: readonly FindingSource[] | undefined): 
   return (sources ?? []).map((source) => ({ id: source.id, kind: source.kind, path: source.path, text: source.text }));
 }
 
-export const MAX_OPEN_POINTS = 6;
+export { MAX_OPEN_POINTS };
 
 /**
  * The overview's "Open points a reviewer may want to raise", from research's open questions. They are questions, not

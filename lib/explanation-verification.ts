@@ -78,6 +78,9 @@ export function writerAccess(run: {
   };
 }
 
+/** The longest verification note: the exported snapshot's limit (lib/explanation-snapshot.ts), and the tab's too. */
+export const VERIFICATION_MAX = 2000;
+
 const short = (sha: string) => sha.slice(0, 7);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -89,10 +92,11 @@ function contextText(context: ExplanationVerification['context']): string {
   return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
-function groundingText(grounding: GroundingStats): string {
+function groundingText(grounding: GroundingStats, removedIn?: string): string {
   if (!grounding.checked) return 'Named code was not checked';
   const parts: string[] = [];
-  if (grounding.removed) parts.push(`${plural(grounding.removed, 'claim')} removed that we couldn't trace to the code`);
+  if (grounding.removed)
+    parts.push(`${plural(grounding.removed, 'claim')} removed that we couldn't trace to the code${removedIn ? ` (from ${removedIn})` : ''}`);
   if (grounding.rewritten) parts.push(`${plural(grounding.rewritten, 'section')} corrected from the code`);
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
 }
@@ -115,8 +119,11 @@ const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   local: 'Research needs a PR; local changes are written without it',
 };
 
-/** "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". */
-export function researchText(r: ResearchSummary): string {
+/**
+ * "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". `stops: false` leaves out
+ * what stopped research (its failures and time limit), for a note beside a "Can't tell" item that says it.
+ */
+export function researchText(r: ResearchSummary, { stops = true }: { stops?: boolean } = {}): string {
   if (r.skipped && !r.topics) return SKIPPED[r.skipped];
   const topics = r.planned > r.topics ? `${r.topics} of ${plural(r.planned, 'topic')}` : plural(r.topics, 'topic');
   const reused = r.reused ?? 0;
@@ -129,16 +136,24 @@ export function researchText(r: ResearchSummary): string {
     `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
   ];
   if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
-  if (r.failed)
+  if (r.failed && stops)
     parts.push(
       `research ${r.skipped === 'unavailable' ? 'was unavailable' : 'failed'} for ${plural(r.failed, 'topic')}`
     );
-  if (r.skipped === 'timeout') parts.push('stopped at the 2-minute limit');
+  if (r.skipped === 'timeout' && stops) parts.push('stopped at the 2-minute limit');
   return parts.join('; ');
 }
 
+/** Where the note shows beside section 0's "Can't tell" items (lib/explanation-cant-tell.ts `explanationVerificationNote`). */
+export interface VerificationNoteOptions {
+  /** A "Can't tell" item already says research did not finish: the note leaves that out. */
+  researchInCantTell?: boolean;
+  /** Where the grounding check removed claims, in words ("“A” and the overview"). */
+  removedIn?: string;
+}
+
 /** The note's text: commits read, context given, grounding results, and what was not done. */
-export function verificationNote(v: ExplanationVerification): string {
+export function verificationNote(v: ExplanationVerification, options: VerificationNoteOptions = {}): string {
   const commits = v.worktree
     ? `Read the working tree${v.base ? ` against base ${short(v.base)}` : ''}`
     : v.head
@@ -156,8 +171,10 @@ export function verificationNote(v: ExplanationVerification): string {
     .join('; ');
   return [
     `${commits}, with ${contextText(v.context)}.`,
-    v.research && v.researchRun ? `${researchText(v.researchRun)}.` : '',
-    `${groundingText(v.grounding)}.`,
+    v.research && v.researchRun && !(options.researchInCantTell && v.researchRun.skipped && !v.researchRun.topics)
+      ? `${researchText(v.researchRun, { stops: !options.researchInCantTell })}.`
+      : '',
+    `${groundingText(v.grounding, options.removedIn)}.`,
     excerptsText(v.excerpts) ? `${excerptsText(v.excerpts)}.` : '',
     notDone ? `${notDone.charAt(0).toUpperCase()}${notDone.slice(1)}.` : '',
   ]

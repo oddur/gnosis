@@ -23,7 +23,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=dependency-hubs` the hub fixture's, with its notes (test files left out, hub imports).
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
- * the grounding check removed claims from section 2.
+ * the grounding check removed claims from section 2 (named in the verification note, not an item). `&cant-tell=removals`
+ * keeps the removals and the open question with research finished: no item at all.
  */
 applyTheme('system');
 applyFixtureTheme();
@@ -32,12 +33,15 @@ const parity = params.get('fixture') === 'parity';
 const brief = params.get('fixture') === 'brief';
 const review = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
 if (params.has('cant-tell')) {
+  const finished = params.get('cant-tell') === 'removals';
   review.openPoints = ['Does any caller rely on the old queue limit?'];
   review.verification = {
     context: { definitions: true },
     grounding: { checked: 3, grounded: 2, rewritten: 0, removed: 2, ungrounded: 2 },
     research: true,
-    researchRun: { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
+    researchRun: finished
+      ? { topics: 2, planned: 2, lookups: 3, kept: 2, dropped: 0, downgraded: 0 }
+      : { topics: 0, planned: 2, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'timeout' },
   };
   review.slides[1].groundingRemoved = 2;
 }
