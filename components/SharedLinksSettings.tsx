@@ -6,7 +6,7 @@ import type { SharedLinkRow, SharedLinksList } from '../src/share-service';
 
 export interface SharedLinksActions {
   list: () => Promise<SharedLinksList>;
-  /** Copies the link's full URL to the clipboard in the main process (its key never comes here); throws without a key. */
+  /** Copies the link's full URL to the clipboard in the main process (the answer carries no key); throws without one. */
   copy: (id: string) => Promise<void>;
   /** With `deleteComment`, the PR comment that posted the link too; `commentError` when only that failed. */
   delete: (id: string, options?: { deleteComment?: boolean }) => Promise<{ commentError?: string }>;
@@ -81,6 +81,8 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
       setNotice(result.commentError ?? '');
       setConfirming((open) => (open === row.id ? undefined : open));
       setList((current) => current && { ...current, rows: current.rows.filter((item) => item.id !== row.id) });
+      // Read again: the sign-in line and the other rows follow what gnosis.to says now.
+      read();
     } catch (e) {
       setError({ id: row.id, text: message(e) });
     } finally {
@@ -145,6 +147,11 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                   <div className="shared-links-text">
                     <span className="shared-links-title">{row.title}</span>
                     <span className="shared-links-details">{details(row)}</span>
+                    {row.notFound && (
+                      <span className="shared-links-details" data-shared-link-not-found="">
+                        Not found on gnosis.to
+                      </span>
+                    )}
                     {!row.hasKey && (
                       <span className="shared-links-details" data-shared-link-no-key="">
                         Link key not on this device
@@ -174,7 +181,7 @@ export function SharedLinksSettings({ actions = defaultSharedLinksActions }: { a
                     </div>
                   ) : (
                     <div className="shared-links-actions">
-                      <Button size="sm" variant="outline" disabled={!row.hasKey} data-shared-link-copy="" onClick={() => void copy(row)}>
+                      <Button size="sm" variant="outline" disabled={!row.hasKey || row.expired} data-shared-link-copy="" onClick={() => void copy(row)}>
                         {copied === row.id ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                         {copied === row.id ? 'Copied' : 'Copy link'}
                       </Button>

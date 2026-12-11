@@ -44,6 +44,8 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
   const deleteTokens = new Map<string, string>();
   let next = 0;
   let createStatus = 201;
+  // Refuses the owner's delete as gnosis.to would for another account's link, or one it can't find for this account.
+  let refuseOwner: 403 | 404 | undefined;
   // Holds the next create's answer until the test releases it.
   let gate: Promise<void> | undefined;
   const session = () => {
@@ -127,6 +129,7 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
     if (remove) {
       const id = remove[1];
       if (!links.has(id)) return error(404, 'not_found');
+      if (authed && refuseOwner) return error(refuseOwner, refuseOwner === 403 ? 'forbidden' : 'not_found');
       if (authed) deleted.push({ id, by: 'owner' });
       else if (headers['x-delete-token'] && headers['x-delete-token'] === deleteTokens.get(id)) deleted.push({ id, by: 'token' });
       else return error(401, 'unauthorized');
@@ -142,6 +145,9 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
     links,
     deleted,
     access,
+    refuseOwner: (status: 403 | 404 | undefined) => {
+      refuseOwner = status;
+    },
     hold: () => {
       let release = () => {};
       gate = new Promise<void>((resolve) => (release = resolve));
@@ -639,20 +645,56 @@ void test('a list of links the keychain can’t open: gnosis.to’s links still 
   assert.equal(fs.readFileSync(path.join(context.dir, 'share-links.enc'), 'utf8'), 'not something the keychain wrote', 'the unreadable file is left alone');
 });
 
-void test('a link of this account that gnosis.to no longer lists is forgotten; views must be a count', async () => {
+void test('a link of this account that gnosis.to doesn’t list is marked, never forgotten; views must be a count', async () => {
   const context = setup();
   await signIn(context);
   const made = await context.service.createLink(await snapshot(), {}, []);
   assert.equal((await context.service.storedLinks())[0].owner, 1001);
   context.worker.links.delete(made.id);
-  assert.deepEqual((await context.service.listLinks()).rows, []);
-  assert.deepEqual(await context.service.storedLinks(), []);
+  // Just made: it may not be listed yet, so it isn't flagged.
+  assert.equal((await context.service.listLinks()).rows[0].notFound, undefined);
+  context.clock.now += 11 * 60 * 1000;
+  const row = (await context.service.listLinks()).rows[0];
+  assert.deepEqual([row.id, row.notFound, row.hasKey], [made.id, true, true]);
+  assert.equal((await context.service.storedLinks()).length, 1, 'the key is kept');
+
+  // A listed link kept without an owner gets this account's.
+  const unowned = await context.service.createLink(await snapshot(), {}, []);
+  const file = path.join(context.dir, 'share-links.enc');
+  const list = JSON.parse(encryption.decrypt(fs.readFileSync(file))) as StoredShareLink[];
+  fs.writeFileSync(file, encryption.encrypt(JSON.stringify(list.map(({ owner: _owner, ...link }) => link))));
+  const fresh = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: context.worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(context.dir, 'share-session.enc'),
+    linksFile: file,
+    version: '9.9.9',
+    now: () => context.clock.now,
+  });
+  await fresh.listLinks();
+  const owners = new Map((await fresh.storedLinks()).map((link) => [link.id, link.owner]));
+  assert.equal(owners.get(unowned.id), 1001);
+  assert.equal(owners.get(made.id), undefined, 'not listed: no owner is guessed');
 
   const client = createShareClient({
     origin: ORIGIN,
     fetch: () => Promise.resolve(Response.json({ links: [1, -1, 2.5, '3', null].map((views, i) => ({ id: `V${String(i).padStart(21, '0')}`, views })) })),
   });
   assert.deepEqual((await client.listLinks('t')).map((link) => link.views), [1, null, null, null, null]);
+});
+
+void test('Delete falls back to the delete token when gnosis.to refuses the owner (403) or doesn’t find the link (404)', async () => {
+  for (const status of [403, 404] as const) {
+    const context = setup();
+    await signIn(context);
+    const made = await context.service.createLink(await snapshot(), {}, []);
+    context.worker.refuseOwner(status);
+    await context.service.deleteLink(made.id);
+    assert.deepEqual(context.worker.deleted.at(-1), { id: made.id, by: 'token' }, String(status));
+    assert.equal(context.worker.links.has(made.id), false);
+    assert.deepEqual(await context.service.storedLinks(), []);
+  }
 });
 
 void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
