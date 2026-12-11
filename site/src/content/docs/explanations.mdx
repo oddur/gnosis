@@ -201,5 +201,6 @@ An encrypted file opens on a passphrase screen. The browser decrypts it on the r
 - Everything in the explanation is encrypted: the title, the repository, file names, code and text. Only the file format's version and the encryption settings are not.
 - Anyone with the file and the passphrase can read it. You can't revoke this after you share them. Send the passphrase separately from the file.
 - Gnosis does not keep the passphrase. If you lose it, nobody can open the file.
+- After an encrypted export, select **Copy link ending** to copy `#pass=` and the passphrase. Add it to the end of the file's URL wherever you host it: the file then opens without the passphrase screen, and the reader removes the passphrase from the address bar. Anyone with the full link can read the file.
 - The file uses PBKDF2-SHA256 (600,000 iterations, a random salt) and AES-256-GCM in the browser's Web Crypto. A browser without Web Crypto shows that it can't decrypt the file.
 - Generated passphrases use the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).

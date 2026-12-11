@@ -13,6 +13,8 @@ import {
   decryptWithPassphrase,
   encryptWithPassphrase,
   isEncryptedExport,
+  passFragment,
+  takePassFragment,
   type EncryptedExport,
 } from '../lib/passphrase-crypto';
 import { decryptPayload, fromBase64Url, toBase64Url } from '../lib/share-crypto';
@@ -209,4 +211,33 @@ void test('the main process: Encrypt off writes the plain file as before; a pass
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+void test('a link ending carries any passphrase, and taking it out keeps the other keys as written', () => {
+  for (const passphrase of [PASSPHRASE, 'Tom & Jerry #42 = ok', 'a+b%20c?d/e', 'ünïcode 日本語 🔑', '&&##==']) {
+    const ending = passFragment(passphrase);
+    assert.match(ending, /^#pass=[^&#\s]+$/, ending);
+    assert.deepEqual(takePassFragment(ending), { passphrase, hash: '' });
+    assert.deepEqual(takePassFragment(`${ending}&s=3`), { passphrase, hash: '#s=3' });
+    assert.deepEqual(takePassFragment(`#s=3&${ending.slice(1)}&line=R1&path=src%2Fa.ts`), { passphrase, hash: '#s=3&line=R1&path=src%2Fa.ts' });
+  }
+  // The ending holds the passphrase as both sides use it: NFC, trimmed.
+  assert.equal(passFragment('  cafe\u0301 spaces  '), `#pass=${encodeURIComponent('caf\u00e9 spaces')}`);
+  // No passphrase: the fragment is unchanged. An empty one carries none but is still removed.
+  assert.deepEqual(takePassFragment('#s=3&key=abc'), { hash: '#s=3&key=abc' });
+  assert.deepEqual(takePassFragment(''), { hash: '' });
+  assert.deepEqual(takePassFragment('#pass=&s=2'), { hash: '#s=2' });
+  assert.deepEqual(takePassFragment('#pass&s=2'), { hash: '#s=2' });
+  // A browser may leave spaces encoded or not; a malformed escape is read as written.
+  assert.equal(takePassFragment('#pass=two%20words').passphrase, 'two words');
+  assert.equal(takePassFragment('#pass=100%').passphrase, '100%');
+});
+
+void test('a passphrase back from its link ending opens the file', async () => {
+  const passphrase = 'Tom & Jerry #42 = ünïcode';
+  const file = await encryptWithPassphrase({ hello: 'world' }, passphrase, FAST);
+  const taken = takePassFragment(`${passFragment(passphrase.normalize('NFD'))}&s=3`);
+  assert.equal(taken.hash, '#s=3');
+  assert.deepEqual(await decryptWithPassphrase(file, taken.passphrase ?? ''), { hello: 'world' });
+  await assert.rejects(decryptWithPassphrase(file, takePassFragment('#pass=Tom%20%26%20Jerry').passphrase ?? ''), reason('passphrase'));
 });

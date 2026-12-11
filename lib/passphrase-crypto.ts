@@ -1,4 +1,14 @@
-import { ShareCryptoError, decryptPayload, encryptPayload, fromBase64Url, isShareEnvelope, toBase64Url, type ShareEnvelope } from './share-crypto';
+import {
+  ShareCryptoError,
+  decryptPayload,
+  encryptPayload,
+  formatShareFragment,
+  fromBase64Url,
+  isShareEnvelope,
+  parseShareFragment,
+  toBase64Url,
+  type ShareEnvelope,
+} from './share-crypto';
 
 /**
  * Passphrase encryption for an exported explanation file (Export as HTML › Encrypt).
@@ -129,4 +139,33 @@ export async function decryptWithPassphrase(value: unknown, passphrase: string):
     if (error instanceof ShareCryptoError && error.reason === 'key') throw new PassphraseCryptoError('Wrong passphrase.', 'passphrase');
     throw new PassphraseCryptoError(error instanceof ShareCryptoError && error.reason === 'size' ? error.message : 'The encrypted explanation is damaged.', 'damaged');
   }
+}
+
+// ── The passphrase in a link ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** The fragment key that carries a passphrase: `#pass=<url-encoded passphrase>`, beside the reader's own (`&s=3`). */
+export const PASS_FRAGMENT_KEY = 'pass';
+
+/**
+ * The link ending for a passphrase, `#pass=…`, to add to the end of a hosted file's URL (Export as HTML's Copy link
+ * ending). The fragment never reaches a server, but anyone with the full link can read the file.
+ */
+export function passFragment(passphrase: string): string {
+  return `#${formatShareFragment(new Map([[PASS_FRAGMENT_KEY, normalizePassphrase(passphrase)]]))}`;
+}
+
+/**
+ * The passphrase a fragment carries, if any, and the fragment without it: every other pair kept as it was written, so
+ * `#pass=…&s=3` leaves `#s=3`, and an empty result is `''`. An empty `pass` carries no passphrase but is still removed.
+ */
+export function takePassFragment(hash: string): { passphrase?: string; hash: string } {
+  let passphrase: string | undefined;
+  const kept: string[] = [];
+  for (const part of hash.replace(/^#/, '').split('&')) {
+    if (!part) continue;
+    const pass = parseShareFragment(part).get(PASS_FRAGMENT_KEY);
+    if (pass === undefined) kept.push(part);
+    else passphrase = normalizePassphrase(pass) ? pass : undefined;
+  }
+  return { ...(passphrase === undefined ? {} : { passphrase }), hash: kept.length ? `#${kept.join('&')}` : '' };
 }
