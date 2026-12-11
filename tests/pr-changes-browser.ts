@@ -776,12 +776,15 @@ void app.whenReady().then(async () => {
     await js(
       "window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0"
     );
-    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    // The explanation is the stack's: its Changes, as the parity suite reaches them.
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='scope.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
-    const scopeRow = '.commit-stream-row[data-file="src/scope.ts"]';
+    const scopeRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
     const tagState = () =>
       js<string>(
         `JSON.stringify({chips:[...document.querySelectorAll('.hunk-tag')].map(c=>(c.closest('.commit-stream-row')?.dataset.file)+':'+c.dataset.hunkTag+':'+c.dataset.tagSource),bars:[...document.querySelectorAll('[data-tag-filtered]')].length,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),menu:document.querySelector('.raw-file-filter-tags')?.textContent})`
@@ -801,7 +804,7 @@ void app.whenReady().then(async () => {
     await click('Filter files');
     await waitTags("[...document.querySelectorAll('.raw-file-filter-tags label')].some(l=>l.textContent.includes('Security'))");
     await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('Security')).click()");
-    await waitTags(`[...document.querySelectorAll('.commit-stream-row')].length>0&&[...document.querySelectorAll('.commit-stream-row')].every(r=>r.dataset.file==='src/scope.ts')`);
+    await waitTags(`[...document.querySelectorAll('.commit-stream-row')].length>0&&[...document.querySelectorAll('.commit-stream-row')].every(r=>/(^|\\/)src\\/scope\\.ts$/.test(r.dataset.file))`);
     await waitTags(`document.querySelectorAll(${JSON.stringify(scopeRow + ' [data-tag-filtered=security]')}).length>=1`);
     // The Security hunk shows its code; every other hunk of the file is one bar under its header.
     assert.equal(
