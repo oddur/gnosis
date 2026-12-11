@@ -1,5 +1,5 @@
 # The gnosis.to share-link Worker. Read README.md before deploying. The ids below are the live deployment's; a separate
-# deployment replaces database_id, GITHUB_CLIENT_ID, CONTENT_ORIGIN and the share.gnosis.to route.
+# deployment replaces database_id, GITHUB_CLIENT_ID, SHELL_ORIGIN, CONTENT_ORIGIN and all three routes. Deploy only from main.
 name = "gnosis-share"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"

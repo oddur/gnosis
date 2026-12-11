@@ -50,15 +50,17 @@ deployment: `wrangler.toml` holds its database id, content origin and client id.
    ```sh
    npx wrangler r2 bucket create gnosis-share-blobs
    ```
-4. Set these in `wrangler.toml`. They hold the live deployment's values; a separate deployment replaces all of them:
+4. Set these in `wrangler.toml`. They hold the live deployment's values. A separate deployment replaces all of them, plus `SHELL_ORIGIN` and the two
+   gnosis.to routes; the app's link base (`https://gnosis.to`) is fixed in `lib/share-crypto.ts`. Deploy only from main.
    - `database_id`: printed by step 2.
    - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on. It needs no
      callback URL that matters and no scopes.
    - `CONTENT_ORIGIN`, and the third `routes` entry (a Worker custom domain, so the deploy creates its DNS record and
      certificate; delete any existing DNS record for that host first): the content origin, `https://share.gnosis.to`.
-     It must differ from gnosis.to. It is another origin on the same site, which is an accepted trade-off: the reader
-     renders explanation data, never the sharer's HTML, and nothing on gnosis.to sets cookies (the API takes bearer
-     tokens from the app). Keep Bot Fight Mode and challenges off for the gnosis.to zone, since they set cookies on
+     It must differ from gnosis.to. It is another origin on the same site, which is an accepted trade-off. The reader
+     renders sharer-controlled content (sanitized explanation HTML and generated SVG), so a sanitizer bypass would run
+     script on share.gnosis.to. That script would count as same-site to gnosis.to, which is harmless only while nothing
+     on gnosis.to sets cookies (the API takes bearer tokens from the app). Keep Bot Fight Mode and challenges off for the gnosis.to zone, since they set cookies on
      `.gnosis.to`. If gnosis.to ever needs cookies, move the content origin to its own registrable domain.
 5. Set the secrets:
    ```sh
