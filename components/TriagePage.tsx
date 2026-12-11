@@ -1,8 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from 'radix-ui';
 import { AlarmClock, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
 import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry } from '../lib/triage';
 import type { StepKind, StepOutcome } from '../lib/guided-session';
+import { triageBadges, type TriageBadgeSource } from '../lib/triage-badges';
+import { useOpenedVersion } from '../lib/use-since-read';
+import { useViewedFileCount } from '../lib/file-view-progress';
 
 /**
  * Triage's list (lib/triage.ts): one line per step, grouped Next up, the buckets (Ready to merge, To reply, To review,
@@ -31,13 +34,102 @@ export interface TriageListProps {
   handled?: { total: number; open: boolean; toggle: () => void };
   /** The open steps the page heading and the sidebar badge count (lib/triage.ts, `openCount`). */
   openSteps?: number;
+  /** What a step's badges read (lib/triage-badges.ts): none for a step that is not on the page. */
+  badgeSource?: (id: string) => TriageBadgeSource | undefined;
 }
+
+interface TriageRowProps {
+  // The entry, flat, so the row's memo compares values and only a row that changed renders again.
+  id: string;
+  outcome?: StepOutcome;
+  open: boolean;
+  number: number;
+  title: string;
+  kind: StepKind;
+  why: string;
+  current: boolean;
+  onSelect: (id: string) => void;
+  repo: string;
+  // The badge source (lib/triage-badges.ts `TriageBadgeSource`), flat, so the row's memo compares values.
+  subject?: string;
+  explanationId?: string;
+  reuseFrom?: string;
+  reuseWritten?: number;
+  explanationCurrent?: boolean;
+  explanationUnread?: boolean;
+  url?: string;
+  baseSha?: string;
+  headSha?: string;
+}
+
+/**
+ * One step's line. Its badges (lib/triage-badges.ts) say what the reader has of the PR's explanation and files, in
+ * words: they read the opened version and the viewed count from their stores' caches, once per store change, never by
+ * parsing saved state per render.
+ */
+const TriageRow = memo(function TriageRow(props: TriageRowProps) {
+  const { id, open, number, title, kind, why, current, onSelect, repo, subject, explanationId, reuseFrom, reuseWritten, explanationCurrent, explanationUnread, url, baseSha, headSha } = props;
+  const outcome = props.outcome ?? 'open';
+  const Mark = MARK[outcome];
+  // Only a row with an explanation reads its read record.
+  const opened = useOpenedVersion(explanationId && subject ? subject : '');
+  const files = useViewedFileCount(url && baseSha && headSha ? { url, baseSha, headSha } : undefined);
+  const viewed = files?.viewed;
+  const total = files?.total;
+  const badges = useMemo(
+    () =>
+      triageBadges({
+        ...(explanationId
+          ? { explanation: { id: explanationId, current: !!explanationCurrent, unread: !!explanationUnread, ...(reuseFrom !== undefined && reuseWritten !== undefined ? { reuse: { from: reuseFrom, written: reuseWritten } } : {}) } }
+          : {}),
+        ...(opened ? { opened } : {}),
+        ...(viewed !== undefined && total !== undefined ? { files: { viewed, total } } : {}),
+      }),
+    [explanationId, explanationCurrent, explanationUnread, reuseFrom, reuseWritten, opened, viewed, total]
+  );
+  const said = badges.length ? `, ${badges.map((badge) => badge.label).join(', ')}` : '';
+  return (
+    <li>
+      <button
+        type="button"
+        tabIndex={-1}
+        className="triage-row"
+        data-triage-row={id}
+        data-outcome={props.outcome}
+        data-open={open || undefined}
+        aria-current={current ? 'true' : undefined}
+        aria-label={`#${number} ${title}, ${repo}, ${KIND_LABEL[kind]}: ${SAID[outcome]}${said}`}
+        title={`${title} · ${why}`}
+        onClick={() => onSelect(id)}
+      >
+        <span className="triage-mark" aria-hidden="true">
+          <Mark size={outcome === 'open' ? 8 : 12} strokeWidth={outcome === 'open' ? 3 : 2.25} />
+        </span>
+        <span className="triage-row-text">
+          <span className="triage-row-title">{title}</span>
+          <span className="triage-row-ref">
+            <span className="triage-row-repo">{repo}</span> #{number} · <span className="triage-kind">{KIND_LABEL[kind]}</span>
+          </span>
+          {badges.length > 0 && (
+            <span className="triage-row-badges" data-triage-badges>
+              {badges.map((badge) => (
+                <span key={badge.kind} className="triage-badge" data-triage-badge={badge.kind} title={badge.label}>
+                  {badge.text}
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+      </button>
+    </li>
+  );
+});
 
 /**
  * Each group's heading counts its rows, so the number is what the reader sees; To decide, folded, says how many of how
  * many ("5 of 9").
  */
-function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled }: TriageListProps) {
+function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, badgeSource }: TriageListProps) {
   return (
     <>
       {TRIAGE_GROUPS.map((group) => {
@@ -64,34 +156,30 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled }:
             )}
             {rows.length > 0 && <ul>
               {rows.map((entry) => {
-                const outcome = entry.outcome ?? 'open';
-                const Mark = MARK[outcome];
-                const { kept } = entry;
+                const source = badgeSource?.(entry.id);
                 return (
-                  <li key={entry.id}>
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      className="triage-row"
-                      data-triage-row={entry.id}
-                      data-outcome={entry.outcome}
-                      data-open={entry.open || undefined}
-                      aria-current={entry.id === selected ? 'true' : undefined}
-                      aria-label={`#${kept.number} ${kept.title}, ${repoLabel(kept.repo)}, ${KIND_LABEL[kept.kind]}: ${SAID[outcome]}`}
-                      title={`${kept.title} · ${kept.why}`}
-                      onClick={() => onSelect(entry.id)}
-                    >
-                      <span className="triage-mark" aria-hidden="true">
-                        <Mark size={outcome === 'open' ? 8 : 12} strokeWidth={outcome === 'open' ? 3 : 2.25} />
-                      </span>
-                      <span className="triage-row-text">
-                        <span className="triage-row-title">{kept.title}</span>
-                        <span className="triage-row-ref">
-                          <span className="triage-row-repo">{repoLabel(kept.repo)}</span> #{kept.number} · <span className="triage-kind">{KIND_LABEL[kept.kind]}</span>
-                        </span>
-                      </span>
-                    </button>
-                  </li>
+                  <TriageRow
+                    key={entry.id}
+                    id={entry.id}
+                    {...(entry.outcome ? { outcome: entry.outcome } : {})}
+                    open={entry.open}
+                    number={entry.kept.number}
+                    title={entry.kept.title}
+                    kind={entry.kept.kind}
+                    why={entry.kept.why}
+                    current={entry.id === selected}
+                    onSelect={onSelect}
+                    repo={repoLabel(entry.kept.repo)}
+                    subject={source?.subject}
+                    explanationId={source?.explanation?.id}
+                    reuseFrom={source?.explanation?.reuse?.from}
+                    reuseWritten={source?.explanation?.reuse?.written}
+                    explanationCurrent={source?.explanation?.current}
+                    explanationUnread={source?.explanation?.unread}
+                    url={source?.pr.url}
+                    baseSha={source?.pr.baseSha}
+                    headSha={source?.pr.headSha}
+                  />
                 );
               })}
             </ul>}
@@ -109,8 +197,16 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled }:
 
 /** The list beside the card, or, narrow, the one-line strip above it that opens the list as a popover. */
 export function TriageList(props: TriageListProps & { narrow: boolean }) {
-  const { entries, selected, narrow } = props;
+  const { entries, selected, narrow, onSelect } = props;
   const [open, setOpen] = useState(false);
+  // One function while `onSelect` stays the same, so the popover's rows keep their memo.
+  const selectAndClose = useCallback(
+    (id: string) => {
+      setOpen(false);
+      onSelect(id);
+    },
+    [onSelect]
+  );
   const list = useRef<HTMLDivElement>(null);
   // The selected line stays in view as j and k move it.
   useEffect(() => {
@@ -146,10 +242,7 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
           <div ref={list} className="triage-list">
             <TriageRows
               {...props}
-              onSelect={(id) => {
-                setOpen(false);
-                props.onSelect(id);
-              }}
+              onSelect={selectAndClose}
             />
           </div>
         </Popover.Content>

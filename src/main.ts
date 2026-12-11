@@ -92,7 +92,7 @@ import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type Schem
 import { createExtractionCache } from './schema-extraction-cache';
 import { schemaSourcesFor } from './schema-sources';
 import { createDependencyGraphService, createDependencyGraphWorker } from './dependency-graph-service';
-import { readDependencyGraphRequest } from '../lib/dependency-graph';
+import { readDependencyGraphRequest, type DependencyGraph } from '../lib/dependency-graph';
 import { extractWithModel } from '../lib/schema-dialects/model';
 import { isMigrationPath, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import type { MarkdownReviewRequest } from '../lib/markdown-review';
@@ -228,9 +228,11 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
-import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { crossFileResearchEnabled, findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, topicRisk, type ResearchDeps, type ResearchOutcome } from '../lib/research-pipeline';
+import { collectImpact, impactPromptSection, memoryImpactLookups, topicImpactSignals, writerImpactSection, type ImpactLookups, type ImpactMap } from '../lib/impact-map';
+import { researchCoveredLine } from '../lib/research-questions';
 import { createFindingsCache } from '../lib/research-cache';
-import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
+import { carriedFindings, keptText, nextFindingNumber, savedFinding, type ResearchPr } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
 import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, notCoveredHunks, NOT_COVERED_NARRATIVE, placedHunkIds, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
@@ -3714,6 +3716,98 @@ function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string
 /** Workers that read an explanation's definitions side by side, and the most files read before planning. */
 const OUTLINE_WORKERS = 2;
 const OUTLINE_FILES = 200;
+/** The impact map's research clone being prepared (cross-file research), or why it is unavailable. */
+type ImpactClone = Promise<{ lookups: ImpactLookups; release: () => void; track: (work: Promise<unknown>) => void } | { unavailable: string }>;
+
+/** Starts preparing the PR's research clone for the impact map; undefined when research has no clone to give. */
+function startImpactClone(deps: ResearchDeps | undefined, pr: ResearchPr, signal: AbortSignal): ImpactClone | undefined {
+  const lookups = deps?.impactLookups;
+  if (!lookups) return undefined;
+  return lookups(pr, signal).then(
+    (ready) => {
+      if (!('release' in ready)) return ready;
+      // Released by the map or by the generation's end, whichever comes first: only once, and only after every lookup
+      // the map stopped waiting for has settled, so no tool runs on a released clone.
+      let released = false;
+      const pending: Promise<unknown>[] = [];
+      return {
+        lookups: ready.lookups,
+        track: (work: Promise<unknown>) => void pending.push(work),
+        release: () => {
+          if (released) return;
+          released = true;
+          void Promise.allSettled(pending).then(() => ready.release());
+        },
+      };
+    },
+    (error: unknown) => ({ unavailable: `The research clone failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }),
+  );
+}
+
+function releaseImpactClone(clone: ImpactClone | undefined) {
+  void clone?.then((ready) => {
+    if ('release' in ready) ready.release();
+  });
+}
+
+/** How long planning waits for the impact map's research clone before it searches the PR's own files instead. */
+const IMPACT_CLONE_WAIT_MS = 15_000;
+
+/**
+ * The impact map before planning (lib/impact-map.ts), never fatal: on the PR's research clone when it is ready within
+ * IMPACT_CLONE_WAIT_MS, else on the PR's files and their imports, with the reason as a gap. The dependency graph adds
+ * the callers it knows when the Dependencies view already built it for these commits. Cancelling still cancels.
+ */
+async function explanationImpact(options: {
+  clone: ImpactClone | undefined;
+  symbols: Parameters<typeof collectImpact>[0]['symbols'];
+  hunks: Parameters<typeof collectImpact>[0]['hunks'];
+  base: Record<string, string>;
+  head: Record<string, string>;
+  neighbors: Record<string, string>;
+  /** Files the PR deletes: not at head. */
+  deleted: readonly string[];
+  graph?: Promise<DependencyGraph>;
+  signal: AbortSignal;
+}): Promise<ImpactMap> {
+  const { signal } = options;
+  const wait = <T,>(work: Promise<T> | undefined, ms: number): Promise<T | undefined> => {
+    if (!work) return Promise.resolve(undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([work, new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); })]).finally(() => clearTimeout(timer));
+  };
+  const ready = await wait(options.clone, IMPACT_CLONE_WAIT_MS);
+  signal.throwIfAborted();
+  const gaps: string[] = [];
+  if (!ready) gaps.push(options.clone ? `The research clone was not ready within ${IMPACT_CLONE_WAIT_MS / 1000} s.` : 'Research has no clone of this repository.');
+  else if (!('release' in ready)) gaps.push(ready.unavailable);
+  const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
+  const lookups =
+    ready && 'release' in ready
+      ? ready.lookups
+      : memoryImpactLookups({
+          base: { ...options.neighbors, ...options.base },
+          head: options.head,
+          deleted: options.deleted,
+          references: (file, text, name) => conflictChecks.references(file, text, name, off),
+          definitions: (file, text) => conflictChecks.definitions(file, text, off),
+        });
+  const graph = await wait(options.graph?.catch(() => undefined), 2_000);
+  try {
+    return await collectImpact({
+      symbols: options.symbols,
+      hunks: options.hunks,
+      lookups,
+      graph,
+      gaps,
+      signal,
+      ...(ready && 'release' in ready ? { onPending: ready.track } : {}),
+    });
+  } finally {
+    if (ready && 'release' in ready) ready.release();
+  }
+}
+
 async function readOutlines(options: {
   hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
   before: Record<string, string>;
@@ -3889,6 +3983,8 @@ async function runExplanationGeneration(
   const symbolNotesStop = new AbortController();
   // The diagram calls stop with the generation: cancelled, failed, or finished.
   const diagramStop = new AbortController();
+  // The impact map's research clone, prepared while the files load (cross-file research); released in `finally`.
+  let impactClone: ImpactClone | undefined;
   const explanationWorker = () =>
     (treeSitterWorker ??= createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000));
   try {
@@ -3926,6 +4022,25 @@ async function runExplanationGeneration(
     const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
     const worktree = source instanceof WorktreeDiffSource ? source : undefined;
     worktree?.withhold(withheld);
+    // Cross-file research (lib/impact-map.ts): the research clone the impact map searches is prepared while the files
+    // load, only when research will run at this PR's commits. Released once the map is built, or when generation ends.
+    const crossFile = crossFileResearchEnabled(process.env.GNOSIS_CROSS_FILE_RESEARCH);
+    const earlyPrefs = loadPreferences();
+    // A tiny PR, or one of only docs, config or tests, is never researched: no clone for it.
+    const researchable =
+      allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0) >= TINY_CHANGE_LINES &&
+      !onlyDocsConfigOrTests(allChangedFiles.map((file) => file.filename));
+    impactClone =
+      crossFile && researchable && earlyPrefs.parallelReview && researchMode(earlyPrefs.researchBeforeWriting) === 'automatic' && !worktree && prData.baseRepo && prData.baseSha && prData.headSha
+        ? startImpactClone(registeredResearchDeps(), {
+            repo: prData.baseRepo,
+            baseSha: prData.baseSha,
+            headSha: prData.headSha,
+            title: prData.title,
+            ...(prNumber ? { number: Number(prNumber) } : {}),
+            touchedPaths: allChangedFiles.map((file) => file.filename),
+          }, signal)
+        : undefined;
     const filteredDiff = filterDiff(worktree ? await worktree.getDiff() : diff, excludedPaths);
     const described = excluded.filter((file) => !withheld.has(file.path));
     const excludedFilesSummary = described.length
@@ -4231,6 +4346,34 @@ async function runExplanationGeneration(
       ...(research?.openQuestions ?? []),
     ].map((finding) => ({ id: finding.id, kind: finding.kind }));
 
+    // A tiny PR, or one of only docs, config or tests, is never researched: its planner is not asked for questions.
+    const askQuestions = researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths);
+    // Cross-file research (lib/impact-map.ts, lib/research-questions.ts): when research will run, the impact map is
+    // built before planning; the planner types its questions, research allocates lookups by risk, and writers are told
+    // what research covered. GNOSIS_CROSS_FILE_RESEARCH=off turns it off.
+    const crossFileOn = crossFile && askQuestions && !(update && !planningHunks.length);
+    let impact: ImpactMap | undefined;
+    if (crossFileOn) {
+      reportReviewPhase({ reviewId, phase: 'Finding cross-file effects' });
+      impact = await explanationImpact({
+        clone: impactClone,
+        // Only the hunks the planner plans, as its symbols: noise cut by the rules and kept sections are left out.
+        symbols: prAffectedSymbols(planningHunks, outlines),
+        hunks: planningHunks,
+        base: fileContents,
+        head: headFileContents,
+        neighbors: neighborFiles,
+        deleted: allChangedFiles.filter((file) => file.status === 'deleted').map((file) => file.filename),
+        graph: dependencyGraphs.peek({ url: prUrl, baseSha: prData.baseSha, headSha: prData.headSha }),
+        signal,
+      });
+      console.log(`[main] Impact map: ${impact.entries.length} symbols, ${impact.gaps.length} gaps (${impact.scope})`);
+    }
+    releaseImpactClone(impactClone);
+    const impactSection = impact ? impactPromptSection(impact) : '';
+    // Files whose public API the PR changes: a topic touching one looks closely (lib/research-pipeline.ts `topicRisk`).
+    const apiFiles = new Set(publicApiChanged.map((file) => file.path));
+
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
       reportReviewPhase( { reviewId, phase: 'Planning review structure' });
@@ -4241,7 +4384,7 @@ async function runExplanationGeneration(
         version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
-        diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}),
+        diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}), ...(crossFileOn ? { crossFile: 1, impact: impactSection } : {}),
         // An update's planner also sees the kept sections, and places its topics among them.
         ...(update?.push ? { kept: update.kept.map((slide) => [slide.stableId, slide.title]) } : {}),
       }, focus));
@@ -4249,16 +4392,17 @@ async function runExplanationGeneration(
         summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
       } : await planReview(
         plannerIndex,
-        plannerContext,
+        // The impact map goes last in the user message, after the shared parts (cross-file research).
+        impactSection ? `${plannerContext}\n\n${impactSection}` : plannerContext,
         provider,
         model,
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        // A tiny PR, or one of only docs, config or tests, is never researched: its planner is not asked for questions.
         {
           cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort,
-          openQuestions: researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths),
+          openQuestions: askQuestions,
+          typedQuestions: crossFileOn,
           // An update after a push: the kept sections are fixed; the planner places its topics among them.
           ...(update?.push ? { kept: update.kept } : {}),
         },
@@ -4346,13 +4490,23 @@ async function runExplanationGeneration(
         explanationBuilds.event(reviewId, { type: 'research', status: 'skipped', note: researchActivityNote(researchSummary) });
       const researchWork = researchOn
         ? runTopicResearch({
-            topics: sortedTopics.map((topic, idx) => ({
-              id: `slide-${keptCount + idx + 1}`,
-              title: topic.title,
-              narrativeBrief: topic.narrativeBrief,
-              openQuestions: topic.openQuestions,
-              files: [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))],
-            })),
+            topics: sortedTopics.map((topic, idx) => {
+              const files = [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))];
+              return {
+                id: `slide-${keptCount + idx + 1}`,
+                title: topic.title,
+                narrativeBrief: topic.narrativeBrief,
+                openQuestions: topic.openQuestions,
+                files,
+                ...(crossFileOn
+                  ? {
+                      ...(topic.typedQuestions ? { typedQuestions: topic.typedQuestions } : {}),
+                      risk: topicRisk({ files, importance: topic.importance, slideType: topic.slideType, apiFiles, outside: topicImpactSignals(impact, files).outside }),
+                    }
+                  : {}),
+              };
+            }),
+            ...(crossFileOn ? { crossFile: { impact } } : {}),
             pr: {
               repo: prData.baseRepo ?? '',
               baseSha: prData.baseSha,
@@ -4544,8 +4698,14 @@ async function runExplanationGeneration(
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
             const slideNum = keptCount + idx + 1;
-            // Checked findings sit beside the diff; the writer must cite them as [F3] (lib/research-prompt.ts).
-            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []);
+            // Checked findings sit beside the diff; the writer must cite them as [F3] (lib/research-prompt.ts). With
+            // cross-file research, one line says what research covered per question kind (lib/research-questions.ts).
+            const covered = crossFileOn
+              ? researchCoveredLine(research?.coverage?.get(`slide-${slideNum}`), topicImpactSignals(impact, [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]).flagged)
+              : '';
+            // And the impact map's lines about this section's files, as evidence the writer may state with their file:line.
+            const impactSlice = crossFileOn ? writerImpactSection(impact, [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]) : '';
+            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []) + covered + impactSlice;
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
             const topicId = `slide-${slideNum}`;
@@ -4563,6 +4723,7 @@ async function runExplanationGeneration(
               educationMode,
               shape: writerShape,
               hasClaudeContext: !!projectClaudeContext,
+              researchCovered: crossFileOn,
               cwd: toolCwd,
               allowedTools: toolLocalAllowed,
               nonStrictMcp: toolNonStrictMcp,
@@ -4756,6 +4917,8 @@ async function runExplanationGeneration(
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
+      // The findings (and the impact map) writers relied on are evidence for the edit too: it must not strip them.
+      research: findingsBlock([...(research?.findings.values() ?? [])].flat(), [...(research?.sources.values() ?? [])].flat()) + (impactSection ? `\n\n${impactSection}` : ''),
       model, effort, instructions, signal,
       generate: (options) => providerWithin(provider, 'explanation').generate(options),
     });
@@ -5145,6 +5308,7 @@ async function runExplanationGeneration(
     return isCancelled ? 'cancelled' : 'failed';
   } finally {
     optionalMetadata?.finish();
+    releaseImpactClone(impactClone);
     symbolNotesStop.abort();
     void treeSitterWorker?.dispose();
     explanationBuilds.clear(reviewId);
@@ -6316,6 +6480,10 @@ registerResearchDeps({
       const chosen = providerFor(name, 'research');
       return (options) => chosen.generate(options);
     },
+    // The impact map's lookups on the clone (cross-file research), with the same tree-sitter worker as the tools.
+    references: (file, text, symbol) =>
+      conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
+    definitions: (file, text) => conflictChecks.definitions(file, text, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
   }),
   cache: researchFindings,
 });

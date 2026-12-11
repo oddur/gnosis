@@ -10,6 +10,9 @@ import type { PrChecks, CheckSelection } from '../../lib/pr-checks';
 import type { MarkPrReadRequest, PrReadState } from '../../lib/pr-read-state';
 import type { ReviewHistoryEntry } from '../../lib/types';
 import { emptyReadVersions } from '../../lib/pr-read-state';
+import { sinceReadKey } from '../../lib/since-read';
+import { FILE_PROGRESS_KEY } from '../../lib/review-state';
+import { changeContentKey, fileRevisionKey } from '../../lib/pr-changes';
 
 const LOGIN = 'oddur';
 const HOUR = 3_600_000;
@@ -220,6 +223,41 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
       const summary = briefed[item.subject.members[0].number];
       if (summary) item.briefing = { key: `session-${item.subject.members[0].number}`, status: 'ready', summary, updatedAt: new Date().toISOString() };
     }
+  }
+  // `?overview&session&triage-badges`: Triage's row badges (lib/triage-badges.ts), seeded as saved state before the
+  // page reads it. #321 keeps its explanation, never opened: Explanation ready. #322's explanation updates the version
+  // the reader opened, and 3 of its 8 files are viewed: Updated · 2 rewritten and Partly viewed, two badges, no
+  // Explanation ready. #323's is two updates past the one opened: Updated since you read. #324 has 2 of 5 files viewed;
+  // every file of #312 is viewed, so it has none. Load it with `keep-progress`, or the fixture clears the seed.
+  if (sessionMode && new URLSearchParams(location.search).has('triage-badges')) {
+    const itemOf = (member: ReviewMember) => next.find((item) => item.subject.members[0] === member);
+    const updated = (member: ReviewMember, id: string, from: string, written: number) => {
+      const item = itemOf(member);
+      if (item) item.review = { id, prUrl: member.url, prTitle: member.title, status: 'completed', unread: false, reuse: { from, kept: 1, written } } as ReviewHistoryEntry;
+    };
+    const opened = (member: ReviewMember, reviewId: string) => {
+      const item = itemOf(member);
+      if (item) localStorage.setItem(sinceReadKey(item.subject.id), JSON.stringify({ current: { reviewId, sections: [] } }));
+    };
+    // #321's explanation was never opened: the saved list has it unread.
+    review.unread = true;
+    updated(reviews[1], 'badges-322-v2', 'badges-322-v1', 2);
+    opened(reviews[1], 'badges-322-v1');
+    updated(reviews[2], 'badges-323-v3', 'badges-323-v2', 1);
+    opened(reviews[2], 'badges-323-v1');
+    const progress = { aliases: {} as Record<string, string>, marks: {} as Record<string, boolean>, prints: {} };
+    const files = (member: ReviewMember, total: number, viewed: number) => {
+      for (let i = 0; i < total; i++) {
+        const path = `src/badges/file-${i + 1}.ts`;
+        const content = changeContentKey(member.url, path, `change-${i + 1}`);
+        progress.aliases[fileRevisionKey(member.url, path, member.baseSha, member.headSha)] = content;
+        if (i < viewed) progress.marks[content] = true;
+      }
+    };
+    files(reviews[1], 8, 3);
+    files(reviews[3], 5, 2);
+    files(answer2, 4, 4);
+    localStorage.setItem(FILE_PROGRESS_KEY, JSON.stringify(progress));
   }
   items.splice(0, items.length, ...next);
   const members = () => items.flatMap((item) => item.subject.members);

@@ -255,6 +255,8 @@ export interface CacheContext {
 export interface CachedTopicAnswer {
   /** Indexes of the topic's questions the cache answered. */
   answered: Set<number>;
+  /** By cached finding id: the indexes of the answered questions it answers (what research covered, per question). */
+  questionsOf?: Map<string, number[]>;
   /** Checked again against the current commits, with ids `R1`, `R2`, … until the step numbers them. */
   findings: Finding[];
   sources: FindingSource[];
@@ -379,8 +381,14 @@ export async function cachedAnswers(
         .map((candidate) => candidate.finding.id)
     );
     const findings = checked.findings.filter((finding) => keep.has(finding.id));
+    const questionsOf = new Map(
+      candidates
+        .filter((candidate) => keep.has(candidate.finding.id))
+        .map((candidate) => [candidate.finding.id, [...candidate.questions].filter((index) => answered.has(index))] as const)
+    );
     out.set(topic.id, {
       answered,
+      questionsOf,
       findings,
       sources: checked.sources.filter((source) => keep.has(source.id)),
       stale: stale.size + checked.counts.dropped,

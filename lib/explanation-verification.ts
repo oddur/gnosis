@@ -37,7 +37,7 @@ export interface ResearchSummary {
    * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
    * parallel, so there was no plan to research; `local` means local changes, with no PR commits to research at.
    */
-  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'tiny' | 'docs-only' | 'single-pass' | 'local';
+  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'chore-only' | 'tiny' | 'docs-only' | 'single-pass' | 'local';
 }
 export interface ExplanationVerification {
   /** The commits read. Absent for a local working tree (`worktree`). */
@@ -108,6 +108,7 @@ const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   timeout: 'Research was skipped: it ran past its 2-minute limit',
   failed: 'Research was skipped: it failed',
   'no-questions': 'Research was skipped: the plan left no open questions',
+  'chore-only': 'Research was skipped: its open questions were all about tests or chores',
   tiny: 'Research was skipped: the change is small',
   'docs-only': 'Research was skipped: only docs, config or tests changed',
   'single-pass': 'Research was skipped: it needs “Write sections in parallel”',
