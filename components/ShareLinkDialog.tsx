@@ -372,6 +372,11 @@ export function ShareLinkDialog({
                 Sign out
               </button>
             </p>
+            {status.plaintext && (
+              <p className="explanation-export-hint" data-share-plaintext="">
+                Saved without keychain encryption (unsigned build).
+              </p>
+            )}
             <div className="explanation-export-fields">
               <span id={`${id}-code`} className="explanation-diagrams-label">
                 Code

@@ -186,6 +186,7 @@ void app.whenReady().then(async () => {
     // Signed in already: opted-in preview text starts as the explanation's title, and Sign out signs out.
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
+    assert.equal(await dj("!!document.querySelector('[data-share-plaintext]')"), false, 'no plaintext line in a signed build');
     await dj("document.querySelector('[data-share-preview]').click()");
     await shareWait("document.querySelector('[data-share-preview-title]')?.value.length>0", 'the preview title field shows');
     await dj("document.querySelector('[data-share-create]').click()");
@@ -193,6 +194,9 @@ void app.whenReady().then(async () => {
     const sent = await dj<{ options: { expiresInDays: number | null; preview: { title: string } | null }; title: string }>('window.__share.created[0]');
     assert.equal(sent.options.preview?.title, sent.title, 'the preview title is the explanation’s');
     assert.equal(sent.options.expiresInDays, null, 'no expiry by default');
+    // An unsigned build keeps the sign-in without keychain encryption, and the dialog says so in one quiet line.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&plaintext`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false&&!!document.querySelector('[data-share-plaintext]')", 'the unsigned-build line shows');
     // The explanation changes while Create link runs, and again after: the dialog finishes and keeps the link.
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&hold`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'ready to create');
