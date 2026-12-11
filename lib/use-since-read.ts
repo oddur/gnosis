@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
 import { readReviewState, reviewStateVersion, subscribeReviewState, writeReviewState } from './renderer-review-state';
+import { loadExplanation, peekExplanation } from './explanation-workspace';
 import {
   openVersion,
   readSections,
   readSinceReadRecord,
   reuseChain,
+  seenOnOpen,
+  seenRecorder,
   sinceRead,
   sinceReadKey,
-  withSeen,
+  type ReadVersion,
   type SinceRead,
 } from './since-read';
 import type { ReviewGuide, ReviewHistoryEntry } from './types';
@@ -22,12 +25,15 @@ export interface SinceReadState {
   markSeen: (ids: readonly string[]) => void;
 }
 
+/** The longest chain of updates followed back to the baseline. */
+const CHAIN_LIMIT = 100;
+
 /**
  * "Since you read" for the explanation the tab shows (lib/since-read.ts). Each time the reader opens a version, it is
  * recorded per PR with the reading state; the version opened before it is the baseline it is compared against. The
- * result stays for that version, so the markers stay while the reader reads it. `review` is undefined while nothing
- * saved shows (a draft, a load); `active` is whether the tab shows it. It waits for saved review state and for the
- * history to list the version, whose save time orders versions.
+ * baseline and what was seen stay for that version while it shows; the comparison follows the history as it loads.
+ * `review` is undefined while nothing saved shows (a draft, a load); `active` is whether the tab shows it. It waits for
+ * saved review state and for the history to list the version, whose save time orders versions.
  */
 export function useSinceRead(
   review: ReviewGuide | undefined,
@@ -35,15 +41,18 @@ export function useSinceRead(
   entries: readonly Pick<ReviewHistoryEntry, 'id' | 'savedAt' | 'reuse'>[],
   active: boolean
 ): SinceReadState | undefined {
-  const [state, setState] = useState<{ reviewId: string; result?: SinceRead; baselineHead?: string; seenAtOpen: ReadonlySet<string> }>();
+  const [opened, setOpened] = useState<{
+    reviewId: string;
+    baseline?: ReadVersion;
+    seenAtOpen: ReadonlySet<string>;
+    markSeen: (ids: readonly string[]) => void;
+  }>();
   const reviewId = review?.reviewId;
   // Saved review state may still be loading: the open is recorded once it has.
   const stateVersion = useSyncExternalStore(subscribeReviewState, reviewStateVersion);
   const entry = entries.find((one) => one.id === reviewId);
-  // The versions each one updated, as the history lists them: a change there computes again.
-  const chainKey = entries.map((one) => `${one.id}<${one.reuse?.from ?? ''}@${one.savedAt}`).join(',');
   useEffect(() => {
-    if (!active || !review || !reviewId || !entry || state?.reviewId === reviewId) return;
+    if (!active || !review || !reviewId || !entry || opened?.reviewId === reviewId) return;
     const key = sinceReadKey(subject);
     let saved: unknown;
     try {
@@ -51,45 +60,80 @@ export function useSinceRead(
     } catch {
       return;
     }
-    const opened = {
+    const version = {
       reviewId,
       savedAt: entry.savedAt,
       ...(review.headSha ? { headSha: review.headSha } : {}),
       sections: readSections(review.slides),
     };
     const record = readSinceReadRecord(saved);
-    const { save, baseline } = openVersion(record, opened);
+    const { save, baseline } = openVersion(record, version);
     if (save) void writeReviewState(key, save).catch(() => {});
-    // The version each one updated: this one's own, the others' from the history.
-    const updatedFrom = (id: string) => (id === reviewId ? review.reuse?.from : entries.find((one) => one.id === id)?.reuse?.from);
-    const result = baseline && sinceRead(opened, baseline, reuseChain(reviewId, baseline.reviewId, updatedFrom));
-    const seenAtOpen = new Set(!save && record?.current.reviewId === reviewId ? (record.current.seen ?? []) : []);
-    setState({ reviewId, ...(result ? { result } : {}), ...(baseline?.headSha ? { baselineHead: baseline.headSha } : {}), seenAtOpen });
-  }, [active, reviewId, subject, stateVersion, !!entry, chainKey]);
-  const markSeen = useCallback(
-    (ids: readonly string[]) => {
-      if (!reviewId || !ids.length) return;
-      const key = sinceReadKey(subject);
-      try {
-        const next = withSeen(readSinceReadRecord(readReviewState(key)), reviewId, ids);
-        if (next) void writeReviewState(key, next).catch(() => {});
-      } catch {
-        // Saved progress is still loading: the strip counts what was seen for this session.
-      }
-    },
-    [reviewId, subject]
+    const write = (next: unknown) => void writeReviewState(key, next).catch(() => {});
+    setOpened({
+      reviewId,
+      ...(baseline ? { baseline } : {}),
+      seenAtOpen: new Set(seenOnOpen(save ?? record, version)),
+      markSeen: seenRecorder(reviewId, save ?? record, write),
+    });
+  }, [active, reviewId, subject, stateVersion, !!entry]);
+  // A saved explanation loaded to learn which version it updated (one saved before the history kept `reuse`).
+  const [loadedGuides, guideLoaded] = useReducer((count: number) => count + 1, 0);
+  const updatedFrom = (id: string) =>
+    id === reviewId ? review?.reuse?.from : (entries.find((one) => one.id === id)?.reuse?.from ?? peekExplanation(id)?.reuse?.from);
+  const chainKey = entries.map((one) => `${one.id}<${one.reuse?.from ?? ''}`).join(',');
+  const baseline = opened && opened.reviewId === reviewId ? opened.baseline : undefined;
+  // The first version back from this one whose own record does not say what it updated, and that the history lists.
+  const unknownHop = useMemo(() => {
+    if (!baseline || !reviewId) return undefined;
+    let id: string | undefined = reviewId;
+    for (let step = 0; step < CHAIN_LIMIT && id && id !== baseline.reviewId; step++) {
+      const from = updatedFrom(id);
+      if (from === undefined) return id !== reviewId && entries.some((one) => one.id === id) ? id : undefined;
+      id = from;
+    }
+    return undefined;
+  }, [baseline, reviewId, chainKey, loadedGuides]);
+  useEffect(() => {
+    if (!unknownHop) return;
+    let cancelled = false;
+    void loadExplanation(unknownHop)
+      .then(() => !cancelled && guideLoaded())
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [unknownHop]);
+  const result = useMemo(
+    () =>
+      review && reviewId && baseline
+        ? sinceRead({ reviewId, sections: readSections(review.slides) }, baseline, reuseChain(reviewId, baseline.reviewId, updatedFrom, CHAIN_LIMIT))
+        : undefined,
+    [baseline, review, chainKey, loadedGuides]
   );
-  return state?.result && state.reviewId === reviewId
-    ? { reviewId: state.reviewId, result: state.result, baselineHead: state.baselineHead, seenAtOpen: state.seenAtOpen, markSeen }
+  return opened && result && opened.reviewId === reviewId
+    ? { reviewId, result, ...(baseline?.headSha ? { baselineHead: baseline.headSha } : {}), seenAtOpen: opened.seenAtOpen, markSeen: opened.markSeen }
     : undefined;
 }
 
+// Parsed per state version, in one place: every queue row reads its subject's record during render.
+let cachedVersion = -1;
+const cachedOpened = new Map<string, string | undefined>();
+
 /** The version of a PR's explanation the reader opened last, for the queue's line (`explanationStateLabel`). */
 export function openedVersion(subject: string): string | undefined {
+  const version = reviewStateVersion();
+  if (version !== cachedVersion) {
+    cachedOpened.clear();
+    cachedVersion = version;
+  }
+  if (cachedOpened.has(subject)) return cachedOpened.get(subject);
   try {
-    return readSinceReadRecord(readReviewState(sinceReadKey(subject)))?.current.reviewId;
+    const opened = readSinceReadRecord(readReviewState(sinceReadKey(subject)))?.current.reviewId;
+    cachedOpened.set(subject, opened);
+    return opened;
   } catch {
-    // Saved progress is still loading.
+    // Saved progress is still loading: read again once it has.
     return undefined;
   }
 }

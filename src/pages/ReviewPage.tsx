@@ -126,7 +126,7 @@ interface Props {
    * "Since you read" (lib/since-read.ts, components/PrExplanation.tsx): what changed since the version the reader
    * last opened, and how many commits ago that was. Absent without one.
    */
-  sinceRead?: Omit<import('../../components/SinceRead').SinceReadView, 'viewed'>;
+  sinceRead?: Omit<import('../../components/SinceRead').SinceReadView, 'viewed' | 'viewedSettled'>;
   initialSlideId?: string;
   commandDestination?: { destination: Extract<SearchDestination, { kind: 'review' }>; nonce: number };
   exploreInitially?: boolean;
@@ -199,7 +199,7 @@ function ReviewPageContent({
     if (!review.draft) rememberExplanation(review);
   }, [review]);
   const [consumedCommand, setConsumedCommand] = useSessionDraft('review-command', 0);
-  const { viewedFiles, setFileViewed } = useViewedFiles(review);
+  const { viewedFiles, setFileViewed, viewedSettled } = useViewedFiles(review);
   // Viewed by parts (#564): with Focused sections, a section's checkbox marks only its part of a file.
   const viewedParts = useViewedParts(review, viewedFiles, setFileViewed);
   const reader = useRef<ExplanationReaderHandle>(null);
@@ -1436,6 +1436,7 @@ function ReviewPageContent({
             sinceRead={
               sinceRead && {
                 ...sinceRead,
+                viewedSettled,
                 // A section without files has nothing to mark: undefined, it counts once the reader reaches it.
                 viewed: sectionFileLists.map((files, i) => {
                   const state = viewedParts.sectionState(files, i + 1);

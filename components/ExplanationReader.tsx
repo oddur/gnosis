@@ -46,7 +46,7 @@ import { explanationTop } from '../lib/explanation-brief';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
-import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, type SinceRead } from '../lib/since-read';
+import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
 export interface ExplanationReaderHandle {
@@ -286,14 +286,16 @@ export function ExplanationReader({
   const sectionIds = useMemo(() => review.slides.map(sectionStableId), [review.slides]);
   const badges = useMemo(() => sectionIds.map((id) => sectionBadge(sinceRead?.result, id)), [sectionIds, sinceRead?.result]);
   const changed = useMemo(() => (sinceRead ? changedSections(sinceRead.result, sectionIds) : []), [sinceRead?.result, sectionIds]);
-  // The sections that read as viewed when the markers first showed (marks carried from the version before): those,
-  // like sections without files, count once the reader reaches them, not by their marks (lib/since-read.ts).
-  const viewedAtOpen = useRef<{ result?: SinceRead; ids: ReadonlySet<string> }>({ ids: new Set() });
-  if (sinceRead && viewedAtOpen.current.result !== sinceRead.result)
-    viewedAtOpen.current = { result: sinceRead.result, ids: new Set(sectionIds.filter((_, i) => sinceRead.viewed[i] === true)) };
+  // The sections that read as viewed once the markers show and carried marks have arrived (lib/use-viewed-files.ts):
+  // those, like sections without files, count once the reader reaches them, not by their marks (lib/since-read.ts).
+  // Until the marks arrive nothing counts as read. Taken once per version.
+  const viewedAtOpen = useRef<{ reviewId?: string; ids: ReadonlySet<string> }>({ ids: new Set() });
+  if (sinceRead?.viewedSettled && viewedAtOpen.current.reviewId !== review.reviewId)
+    viewedAtOpen.current = { reviewId: review.reviewId, ids: new Set(sectionIds.filter((_, i) => sinceRead.viewed[i] === true)) };
+  const atOpenTaken = !!sinceRead?.viewedSettled && viewedAtOpen.current.reviewId === review.reviewId;
   const [seenHere, setSeenHere] = useState<ReadonlySet<string>>(() => new Set());
   const seen = useMemo(() => new Set([...(sinceRead?.seenAtOpen ?? []), ...seenHere]), [sinceRead?.seenAtOpen, seenHere]);
-  const nowSeen = sinceRead
+  const nowSeen = sinceRead && atOpenTaken
     ? sectionsNowSeen({ changed, ids: sectionIds, viewed: sinceRead.viewed, viewedAtOpen: viewedAtOpen.current.ids, reading: section, seen })
     : [];
   const nowSeenKey = nowSeen.join('\u0000');
@@ -312,9 +314,11 @@ export function ExplanationReader({
   // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
   // the strip, with its toggle, stays while it holds.
   const [onlyChanges, setOnlyChanges] = useState(false);
-  const collapseUnchanged = onlyChanges && sinceRead?.result.kind === 'sections';
+  // One section is never collapsed: it is all there is.
+  const canCollapse = sinceRead?.result.kind === 'sections' && !single;
+  const collapseUnchanged = onlyChanges && canCollapse;
   const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
-    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} />
+    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} canCollapse={canCollapse} />
   );
   const outlineHeading = useId();
   const briefHeading = useId();

@@ -2047,7 +2047,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       await refresh();
     }, item => item.subject.title, 'briefings requested'),
   });
-  const latestSaved = useRef({ open, start, entryActions, tabs });
+  const latestSaved = useRef({ open, start, entryActions, tabs, allItems });
   // Rows receive one stable action object. Each call reads this render's state.
   const latest = useRef({ selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs });
   latest.current = { selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs };
@@ -2135,10 +2135,17 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const count = (id: QueueSection) => sectionTotal(id, queue, login ?? '', clock, mergeStates);
     return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks'), other: count('other') };
   }, [queue, clock, login, mergeStates]);
-  latestSaved.current = { open, start, entryActions, tabs };
+  latestSaved.current = { open, start, entryActions, tabs, allItems };
   const savedActions = useMemo<SavedRowActions>(() => ({
     open: entry => void latestSaved.current.open(entry),
     retry: entry => void latestSaved.current.start(entry.prUrl),
+    // The queue subject the entry belongs to now, as the PR's Explanation tab keys "since you read" (lib/use-since-read.ts).
+    subject: entry => {
+      const id = entry.snapshot?.subject.id;
+      const item = latestSaved.current.allItems.find(one => one.subject.id === id)
+        ?? latestSaved.current.allItems.find(one => one.subject.members.some(member => member.url === entry.prUrl));
+      return item?.subject.id ?? id ?? entry.prUrl;
+    },
     menuGroups: entry => {
       const { tabs: navigation, entryActions: actionsFor } = latestSaved.current;
       return [

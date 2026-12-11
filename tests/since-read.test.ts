@@ -10,6 +10,8 @@ import {
   REMOVALS_SHOWN,
   sectionsNowSeen,
   withSeen,
+  seenOnOpen,
+  seenRecorder,
   reuseChain,
   sectionBadge,
   sinceRead,
@@ -182,13 +184,49 @@ void test('commits since the version read, from the PR’s commit list', () => {
   assert.equal(commitsSince(['c1', 'c2'], undefined, 'c2'), undefined);
 });
 
-void test('the queue says how many sections an update rewrote until the reader opens it', () => {
-  const update = { id: 'v2', reuse: { written: 2 } };
+void test('the queue says what an update rewrote since the version the reader opened', () => {
+  const update = { id: 'v2', reuse: { from: 'v1', written: 2 } };
   assert.match(explanationStateLabel(update, 'v1'), /\b2 sections rewritten\b/);
-  assert.match(explanationStateLabel(update, undefined), /\b2 sections rewritten\b/);
-  assert.match(explanationStateLabel({ id: 'v2', reuse: { written: 1 } }, 'v1'), /\b1 section rewritten\b/);
-  assert.doesNotMatch(explanationStateLabel(update, 'v2'), /rewritten/);
-  assert.doesNotMatch(explanationStateLabel({ id: 'v2' }, 'v1'), /rewritten/);
+  assert.match(explanationStateLabel({ id: 'v2', reuse: { from: 'v1', written: 1 } }, 'v1'), /\b1 section rewritten\b/);
+  // Never opened, opened already, or written whole: nothing to announce.
+  assert.doesNotMatch(explanationStateLabel(update, undefined), /updated/i);
+  assert.doesNotMatch(explanationStateLabel(update, 'v2'), /updated/i);
+  assert.doesNotMatch(explanationStateLabel({ id: 'v2' }, 'v1'), /updated/i);
+  // Several updates behind: updated, with no count it can't vouch for.
+  const behind = explanationStateLabel({ id: 'v3', reuse: { from: 'v2', written: 1 } }, 'v1');
+  assert.match(behind, /updated/i);
+  assert.doesNotMatch(behind, /\d/);
+});
+
+void test('marks made while an earlier save is in flight are all kept', () => {
+  const record = { current: version('v2', [section('a', 'A')]) };
+  const writes: unknown[] = [];
+  // The store still holds `record` while both writes are pending: each merges from the last one written.
+  const mark = seenRecorder('v2', record, (next) => writes.push(next));
+  mark(['x']);
+  mark(['y']);
+  assert.deepEqual(readSinceReadRecord(writes.at(-1))?.current.seen, ['x', 'y']);
+  // A recorder for another version writes nothing.
+  const other: unknown[] = [];
+  seenRecorder('v9', record, (next) => other.push(next))(['x']);
+  assert.deepEqual(other, []);
+});
+
+void test('a strip of removals alone shows on the first open, and not on the next', () => {
+  const v1 = version('v1', [section('a', 'A'), section('d', 'Log queue depth', ['m.ts'])], '2026-12-01T00:00:00.000Z');
+  const v2 = version('v2', [section('a', 'A')], '2026-12-02T00:00:00.000Z');
+  const { save, baseline } = openVersion({ current: v1 }, v2);
+  const result = sinceRead(v2, baseline, true) as SinceRead;
+  assert.deepEqual(changedSections(result, ['a']), []);
+  assert.deepEqual(sinceReadStrip(result).removed?.titles, ['Log queue depth']);
+  // First open: nothing seen yet, so the strip shows; it is then saved as shown.
+  assert.deepEqual(seenOnOpen(save, v2), []);
+  let saved: unknown = save;
+  seenRecorder('v2', save, (next) => (saved = next))([REMOVALS_SHOWN]);
+  // The next open of the same version: shown already.
+  const again = readSinceReadRecord(saved);
+  assert.deepEqual(openVersion(again, v2), { baseline: v1 });
+  assert.ok(seenOnOpen(again, v2).includes(REMOVALS_SHOWN));
 });
 
 void test('a changed section is read by viewing it here; carried marks and fileless sections count once reached', () => {

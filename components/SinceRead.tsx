@@ -14,6 +14,8 @@ export interface SinceReadView {
    * every new and rewritten section in this version (lib/since-read.ts `sectionsNowSeen`).
    */
   viewed: readonly (boolean | undefined)[];
+  /** Viewed marks carried from an earlier head have arrived (lib/use-viewed-files.ts): `viewed` reads as it will. */
+  viewedSettled: boolean;
   /** What the reader had already read of this version when it opened. */
   seenAtOpen: ReadonlySet<string>;
   /** Saves the sections the reader reads now. */
@@ -37,13 +39,16 @@ export function SinceReadStrip({
   view,
   onlyChanges,
   onOnlyChanges,
+  canCollapse,
 }: {
   view: SinceReadView;
   onlyChanges: boolean;
   onOnlyChanges: (next: boolean) => void;
+  /** Show only changes: not for an explanation of one section, or one rewritten whole. */
+  canCollapse: boolean;
 }) {
   const strip = sinceReadStrip(view.result, view.commits);
-  const sections = view.result.kind === 'sections';
+  const sections = canCollapse;
   return (
     <div className="since-read-strip" data-since-read="" role="status">
       <div className="since-read-strip-line">

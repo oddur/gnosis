@@ -366,6 +366,8 @@ export const VirtualSavedReviews = memo(function VirtualSavedReviews({ entries, 
 export interface SavedRowActions {
   open: (entry: ReviewHistoryEntry) => void;
   retry: (entry: ReviewHistoryEntry) => void;
+  /** The queue subject the entry belongs to now: the key "since you read" is saved under. */
+  subject: (entry: ReviewHistoryEntry) => string;
   menuGroups: (entry: ReviewHistoryEntry) => EntryActionGroups;
 }
 export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: {
@@ -378,7 +380,7 @@ export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: 
   const tabs = useWorkspaceNavigation();
   const [, refreshMenu] = useReducer((count: number) => count + 1, 0);
   const choose = () => { if (entry.status === 'failed') actions.retry(entry); else actions.open(entry); };
-  const opened = useOpenedVersion(entry.snapshot?.subject.id ?? entry.prUrl);
+  const opened = useOpenedVersion(actions.subject(entry));
   return (
     <EntryActions label={`Actions for ${entry.prTitle}`} groups={actions.menuGroups(entry)} onBeforeOpen={refreshMenu}>{menu => <div className="saved-row" data-queue-id={entry.id}>
       <div className="queue-row-content" onClick={event => { if ((event.target as HTMLElement).closest('a,button') || entry.status === 'generating') return; choose(); }}>

@@ -219,6 +219,24 @@ export function sectionsNowSeen(input: {
   });
 }
 
+/** What the reader had already read of `opened` when it opens: nothing on its first open. */
+export const seenOnOpen = (record: SinceReadRecord | undefined, opened: Pick<ReadVersion, 'reviewId'>): string[] =>
+  record?.current.reviewId === opened.reviewId ? (record.current.seen ?? []) : [];
+
+/**
+ * Saves sections as seen on the newest record this session knows (`latest`, the one it read or wrote at open), not on
+ * what saved state holds: a mark made while an earlier save is still in flight keeps the earlier one.
+ */
+export function seenRecorder(reviewId: string, latest: SinceReadRecord | undefined, write: (record: SinceReadRecord) => void) {
+  let record = latest;
+  return (ids: readonly string[]) => {
+    const next = ids.length ? withSeen(record, reviewId, ids) : undefined;
+    if (!next) return;
+    record = next;
+    write(next);
+  };
+}
+
 /** The record with `ids` added to what the reader has seen of `reviewId`; undefined when it records another version. */
 export function withSeen(record: SinceReadRecord | undefined, reviewId: string, ids: readonly string[]): SinceReadRecord | undefined {
   if (!record || record.current.reviewId !== reviewId) return undefined;
@@ -254,12 +272,15 @@ export function sinceReadStrip(result: SinceRead, commits?: number): SinceReadSt
 }
 
 /**
- * The queue's line for an explanation (components/QueueRow.tsx and the saved list): an update the reader has not opened
- * says how many sections it wrote again, when it saved that (lib/explanation-reuse.ts); else "Explanation ready".
+ * The queue's line for an explanation (components/QueueRow.tsx and the saved list): an update of the version the
+ * reader opened says how many sections it wrote again (lib/explanation-reuse.ts); else "Explanation ready".
  */
-export function explanationStateLabel(entry: { id: string; reuse?: { written: number } }, opened: string | undefined): string {
-  if (!entry.reuse || entry.id === opened) return 'Explanation ready';
-  return `Explanation updated · ${sectionsRewritten(entry.reuse.written)}`;
+export function explanationStateLabel(entry: { id: string; reuse?: { from: string; written: number } }, opened: string | undefined): string {
+  // Never opened, or opened already: nothing to announce.
+  if (!entry.reuse || !opened || entry.id === opened) return 'Explanation ready';
+  // One update after the version opened: it says what it wrote. Further behind, the counts of the updates between are
+  // not at hand, so no number.
+  return entry.reuse.from === opened ? `Explanation updated · ${sectionsRewritten(entry.reuse.written)}` : 'Explanation updated since you read';
 }
 
 /** "2 sections rewritten": what an update after a push wrote again. */
