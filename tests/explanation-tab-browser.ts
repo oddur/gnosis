@@ -1143,12 +1143,16 @@ void app.whenReady().then(async () => {
     await wait(`${collapsed}.join()==='true,false,true,false'`);
     assert.equal(await js(`${strip}.querySelector('[data-since-read-only]').getAttribute('aria-pressed')`), 'true');
     assert.equal(await js("document.querySelector('[data-explanation-section=\"1\"] .slide-prose')"), null, 'a collapsed section shows no text');
-    // Viewing the new and the rewritten sections clears the strip, and every section shows again.
+    // Viewing the new and the rewritten sections reads them all. Show only changes holds until the reader turns it off,
+    // and the strip goes with it.
     for (const n of [2, 4]) {
       await wait(`!!document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed input')`);
       await js(`document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed input').click()`);
       await wait(`${viewedOf(n)}==='all'`);
     }
+    assert.ok(await js<boolean>(`!!${strip}`), 'the strip stays while Show only changes is on');
+    assert.equal(await js(`${collapsed}.join()`), 'true,false,true,false', 'the collapse holds while Show only changes is on');
+    await js(`${strip}.querySelector('[data-since-read-only]').click()`);
     await wait(`!${strip}&&${collapsed}.every(c=>!c)`);
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'the badges stay once viewed');
     console.log('Explanation tab browser checks passed');

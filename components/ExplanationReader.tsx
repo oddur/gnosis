@@ -46,7 +46,7 @@ import { explanationTop } from '../lib/explanation-brief';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
-import { changedSections, sectionBadge } from '../lib/since-read';
+import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, type SinceRead } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
 export interface ExplanationReaderHandle {
@@ -285,12 +285,35 @@ export function ExplanationReader({
   // viewed yet. The strip clears once there are none; Show only changes then lets go too, so every section shows.
   const sectionIds = useMemo(() => review.slides.map(sectionStableId), [review.slides]);
   const badges = useMemo(() => sectionIds.map((id) => sectionBadge(sinceRead?.result, id)), [sectionIds, sinceRead?.result]);
-  const unviewedChanges = sinceRead
-    ? changedSections(sinceRead.result, sectionIds).filter((id) => !sinceRead.viewed[sectionIds.indexOf(id)]).length
-    : 0;
+  const changed = useMemo(() => (sinceRead ? changedSections(sinceRead.result, sectionIds) : []), [sinceRead?.result, sectionIds]);
+  // The sections that read as viewed when the markers first showed (marks carried from the version before): those,
+  // like sections without files, count once the reader reaches them, not by their marks (lib/since-read.ts).
+  const viewedAtOpen = useRef<{ result?: SinceRead; ids: ReadonlySet<string> }>({ ids: new Set() });
+  if (sinceRead && viewedAtOpen.current.result !== sinceRead.result)
+    viewedAtOpen.current = { result: sinceRead.result, ids: new Set(sectionIds.filter((_, i) => sinceRead.viewed[i] === true)) };
+  const [seenHere, setSeenHere] = useState<ReadonlySet<string>>(() => new Set());
+  const seen = useMemo(() => new Set([...(sinceRead?.seenAtOpen ?? []), ...seenHere]), [sinceRead?.seenAtOpen, seenHere]);
+  const nowSeen = sinceRead
+    ? sectionsNowSeen({ changed, ids: sectionIds, viewed: sinceRead.viewed, viewedAtOpen: viewedAtOpen.current.ids, reading: section, seen })
+    : [];
+  const nowSeenKey = nowSeen.join('\u0000');
+  useEffect(() => {
+    if (!nowSeen.length) return;
+    setSeenHere((previous) => new Set([...previous, ...nowSeen]));
+    sinceRead?.markSeen(nowSeen);
+  }, [nowSeenKey]);
+  // Removals with nothing to read: the strip shows them on this open, and is saved as shown.
+  const removalsOnly =
+    sinceRead?.result.kind === 'sections' && !changed.length && sinceRead.result.removed.length > 0 && !sinceRead.seenAtOpen.has(REMOVALS_SHOWN);
+  useEffect(() => {
+    if (removalsOnly) sinceRead?.markSeen([REMOVALS_SHOWN]);
+  }, [removalsOnly]);
+  const unreadChanges = changed.filter((id) => !seen.has(id)).length;
+  // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
+  // the strip, with its toggle, stays while it holds.
   const [onlyChanges, setOnlyChanges] = useState(false);
-  const collapseUnchanged = onlyChanges && unviewedChanges > 0 && sinceRead?.result.kind === 'sections';
-  const sinceReadStrip = sinceRead && unviewedChanges > 0 && (
+  const collapseUnchanged = onlyChanges && sinceRead?.result.kind === 'sections';
+  const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
     <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} />
   );
   const outlineHeading = useId();
@@ -587,6 +610,7 @@ export function ExplanationReader({
           title={s.title}
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
           collapsed={collapseUnchanged && !badges[i]}
+          lead={single ? sinceReadStrip || undefined : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
@@ -808,7 +832,10 @@ function PairedSection({
   layout,
   reserve,
   collapsed,
+  lead,
 }: {
+  /** Above the narrative: a single-section explanation's "Since you read" strip, as it has no section 0. */
+  lead?: ReactNode;
   /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
   collapsed?: boolean;
   /** The overview's context under the narrative, for a single-section explanation, which has no overview. */
@@ -878,6 +905,7 @@ function PairedSection({
       style={hasCode ? { containIntrinsicBlockSize: `auto ${Math.max(900, Math.round(reserve) + 56)}px` } : undefined}
     >
       <div ref={column} className="explanation-column explanation-section-text">
+        {lead}
         {narrative}
         {after}
       </div>

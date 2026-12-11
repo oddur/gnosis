@@ -30,6 +30,11 @@ export interface ReadVersion {
   savedAt?: string;
   headSha?: string;
   sections: ReadSection[];
+  /**
+   * The changed sections the reader has read in this version (`sectionsNowSeen`), and `REMOVALS_SHOWN` once a strip of
+   * removals alone has shown. The strip clears once every changed section is in it.
+   */
+  seen?: string[];
 }
 
 /**
@@ -69,6 +74,7 @@ function readVersion(value: unknown): ReadVersion | undefined {
     ...(isString(raw.savedAt) ? { savedAt: raw.savedAt } : {}),
     ...(isString(raw.headSha) ? { headSha: raw.headSha } : {}),
     sections,
+    ...(Array.isArray(raw.seen) ? { seen: raw.seen.filter(isString) } : {}),
   };
 }
 
@@ -184,6 +190,40 @@ export function commitsSince(shas: readonly string[], from: string | undefined, 
   const start = shas.indexOf(from);
   const end = shas.indexOf(to);
   return start >= 0 && end > start ? end - start : undefined;
+}
+
+/** Saved once a strip with removals and nothing to read has shown: it shows on that one open. */
+export const REMOVALS_SHOWN = '#removals';
+
+/**
+ * The changed sections (`changedSections`) the reader reads now in this version, by stable id: one they mark viewed
+ * here, or, for one that already read as viewed when it opened (carried marks) or has no files to mark, one they
+ * scroll to (`reading`, 1-based). Viewed marks carried from the version before never count by themselves.
+ */
+export function sectionsNowSeen(input: {
+  changed: readonly string[];
+  ids: readonly string[];
+  /** Each section's Viewed state; undefined for one with no files. */
+  viewed: readonly (boolean | undefined)[];
+  viewedAtOpen: ReadonlySet<string>;
+  reading: number;
+  seen: ReadonlySet<string>;
+}): string[] {
+  return input.changed.filter((id) => {
+    if (input.seen.has(id)) return false;
+    const at = input.ids.indexOf(id);
+    if (at < 0) return false;
+    const viewed = input.viewed[at];
+    if (viewed === undefined || input.viewedAtOpen.has(id)) return input.reading === at + 1;
+    return viewed;
+  });
+}
+
+/** The record with `ids` added to what the reader has seen of `reviewId`; undefined when it records another version. */
+export function withSeen(record: SinceReadRecord | undefined, reviewId: string, ids: readonly string[]): SinceReadRecord | undefined {
+  if (!record || record.current.reviewId !== reviewId) return undefined;
+  const seen = [...new Set([...(record.current.seen ?? []), ...ids])];
+  return { ...record, current: { ...record.current, seen } };
 }
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;

@@ -11,7 +11,7 @@ import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { ChevronRight } from 'lucide-react';
 import { explanationStateLabel } from '../lib/since-read';
-import { openedVersion } from '../lib/use-since-read';
+import { useOpenedVersion } from '../lib/use-since-read';
 import type { QueueItem } from '../lib/workbench';
 import type { QueueGroup, QueueGrouping } from '../lib/queue-groups';
 import type { ReviewHistoryEntry } from '../lib/types';
@@ -378,6 +378,7 @@ export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: 
   const tabs = useWorkspaceNavigation();
   const [, refreshMenu] = useReducer((count: number) => count + 1, 0);
   const choose = () => { if (entry.status === 'failed') actions.retry(entry); else actions.open(entry); };
+  const opened = useOpenedVersion(entry.snapshot?.subject.id ?? entry.prUrl);
   return (
     <EntryActions label={`Actions for ${entry.prTitle}`} groups={actions.menuGroups(entry)} onBeforeOpen={refreshMenu}>{menu => <div className="saved-row" data-queue-id={entry.id}>
       <div className="queue-row-content" onClick={event => { if ((event.target as HTMLElement).closest('a,button') || entry.status === 'generating') return; choose(); }}>
@@ -398,7 +399,7 @@ export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: 
             ? 'Generating explanation'
             : entry.status === 'failed'
               ? 'Generation failed'
-              : explanationStateLabel(entry, openedVersion(entry.snapshot?.subject.id ?? entry.prUrl))}
+              : explanationStateLabel(entry, opened)}
         </span>
         {entry.error && <span className="text-xs text-destructive">{entry.error}</span>}
       </div>

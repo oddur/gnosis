@@ -636,7 +636,7 @@ export function PrExplanation({
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             sinceRead={
               !readingDraft && sinceRead && sinceRead.reviewId === shownReview.reviewId
-                ? { result: sinceRead.result, ...(commits ? { commits } : {}) }
+                ? { result: sinceRead.result, seenAtOpen: sinceRead.seenAtOpen, markSeen: sinceRead.markSeen, ...(commits ? { commits } : {}) }
                 : undefined
             }
             onShowActivity={onShowActivity}

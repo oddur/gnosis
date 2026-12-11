@@ -1436,8 +1436,11 @@ function ReviewPageContent({
             sinceRead={
               sinceRead && {
                 ...sinceRead,
-                // A section without files has nothing to mark: it never holds the strip open.
-                viewed: sectionFileLists.map((files, i) => ['all', 'empty'].includes(viewedParts.sectionState(files, i + 1))),
+                // A section without files has nothing to mark: undefined, it counts once the reader reaches it.
+                viewed: sectionFileLists.map((files, i) => {
+                  const state = viewedParts.sectionState(files, i + 1);
+                  return state === 'empty' ? undefined : state === 'all';
+                }),
               }
             }
             viewedFiles={viewedFiles}

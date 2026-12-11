@@ -9,8 +9,15 @@ export interface SinceReadView {
   result: SinceRead;
   /** Commits between the version the reader read and this one, when the PR's commit list says. */
   commits?: number;
-  /** Each section's Viewed state, in order: the strip clears once every new and rewritten section is viewed. */
-  viewed: readonly boolean[];
+  /**
+   * Each section's Viewed state, in order; undefined for one without files. The strip clears once the reader has read
+   * every new and rewritten section in this version (lib/since-read.ts `sectionsNowSeen`).
+   */
+  viewed: readonly (boolean | undefined)[];
+  /** What the reader had already read of this version when it opened. */
+  seenAtOpen: ReadonlySet<string>;
+  /** Saves the sections the reader reads now. */
+  markSeen: (ids: readonly string[]) => void;
 }
 
 /** A section's change, in words: New or Rewritten. Unchanged sections have no badge. */

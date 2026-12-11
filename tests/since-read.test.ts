@@ -7,6 +7,9 @@ import {
   openVersion,
   readSections,
   readSinceReadRecord,
+  REMOVALS_SHOWN,
+  sectionsNowSeen,
+  withSeen,
   reuseChain,
   sectionBadge,
   sinceRead,
@@ -186,4 +189,27 @@ void test('the queue says how many sections an update rewrote until the reader o
   assert.match(explanationStateLabel({ id: 'v2', reuse: { written: 1 } }, 'v1'), /\b1 section rewritten\b/);
   assert.doesNotMatch(explanationStateLabel(update, 'v2'), /rewritten/);
   assert.doesNotMatch(explanationStateLabel({ id: 'v2' }, 'v1'), /rewritten/);
+});
+
+void test('a changed section is read by viewing it here; carried marks and fileless sections count once reached', () => {
+  const ids = ['a', 'x', 'y', 'z'];
+  const base = { changed: ['x', 'y', 'z'], ids, viewedAtOpen: new Set(['y']), seen: new Set<string>() };
+  // x: viewed here. y: viewed when it opened (carried), not reached. z: no files, not reached.
+  assert.deepEqual(sectionsNowSeen({ ...base, viewed: [true, true, true, undefined], reading: 1 }), ['x']);
+  // Reaching the carried one, or the fileless one, reads it.
+  assert.deepEqual(sectionsNowSeen({ ...base, viewed: [true, false, true, undefined], reading: 3 }), ['y']);
+  assert.deepEqual(sectionsNowSeen({ ...base, viewed: [true, false, true, undefined], reading: 4 }), ['z']);
+  // Already seen: not again.
+  assert.deepEqual(sectionsNowSeen({ ...base, seen: new Set(['x']), viewed: [true, true, true, undefined], reading: 0 }), []);
+});
+
+void test('what the reader has seen is saved on the version it belongs to', () => {
+  const record = { current: version('v2', [section('a', 'A')]), previous: version('v1', [section('a', 'A')]) };
+  const once = withSeen(record, 'v2', ['x']);
+  assert.deepEqual(once?.current.seen, ['x']);
+  assert.deepEqual(withSeen(once, 'v2', ['x', REMOVALS_SHOWN])?.current.seen, ['x', REMOVALS_SHOWN]);
+  assert.equal(withSeen(record, 'v1', ['x']), undefined);
+  assert.deepEqual(readSinceReadRecord(JSON.parse(JSON.stringify(once)))?.current.seen, ['x']);
+  // Moving on to a newer version starts with nothing seen.
+  assert.equal(openVersion(once, version('v3', [section('a', 'A')])).save?.current.seen, undefined);
 });
