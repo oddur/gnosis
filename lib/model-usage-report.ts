@@ -78,6 +78,9 @@ export interface UsageReport {
   topRuns: UsageReportRun[];
 }
 
+/** The export's error when the usage history could not be read, as against the file not being written. */
+export const USAGE_READ_FAILED = 'USAGE_READ_FAILED';
+
 /** How many runs the report lists. */
 export const USAGE_TOP_RUNS = 10;
 

@@ -165,7 +165,7 @@ import { createSearchIndexer } from './command-search-service';
 import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
-import { isUsagePeriod, nameUsageRuns } from '../lib/model-usage-report';
+import { isUsagePeriod, nameUsageRuns, USAGE_READ_FAILED } from '../lib/model-usage-report';
 import { createRunUsage, usageLine, usageTarget, type RunStatus, type RunUsageSummary, type UsageFeature } from '../lib/model-usage';
 import { runUsageSettled, setModelCallSink, withoutRunUsage, withRunUsage, withUsageFeature } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
@@ -7574,7 +7574,12 @@ handleInteractive('rerun-checks', async (_event, input: CheckSelection & { mode:
 });
 // Settings › Integrations › Usage history: the calls the usage history holds and its size, and Clear.
 ipcMain.handle('usage-history-size', () => appData.usageSize());
-ipcMain.handle('usage-history-clear', () => appData.clearUsage());
+ipcMain.handle('usage-history-clear', async () => {
+  const size = await appData.clearUsage();
+  // Another window's open Settings › Usage reads its report again.
+  notifyLocalChange('usage-history-changed');
+  return size;
+});
 // Settings › Usage: the report for a period, its runs named from the saved explanations as it is read (never stored).
 ipcMain.handle('usage-report', async (_event, days: unknown) => {
   if (!isUsagePeriod(days)) throw new Error('Invalid usage period.');
@@ -7583,6 +7588,14 @@ ipcMain.handle('usage-report', async (_event, days: unknown) => {
 });
 ipcMain.handle('usage-export-csv', async (event, days: unknown): Promise<string | null> => {
   if (!isUsagePeriod(days)) throw new Error('Invalid usage period.');
+  // Read first, so a read failure is told apart from a write failure, and no dialog asks for a file that can't be made.
+  let csv: string;
+  try {
+    csv = await appData.usageCsv(days);
+  } catch (error) {
+    console.warn('[usage] Could not read the usage history for the export:', error instanceof Error ? error.message : error);
+    throw new Error(USAGE_READ_FAILED);
+  }
   const win = BrowserWindow.fromWebContents(event.sender);
   const saveOpts = {
     title: 'Export usage',
@@ -7592,7 +7605,7 @@ ipcMain.handle('usage-export-csv', async (event, days: unknown): Promise<string 
   };
   const chosen = win ? await dialog.showSaveDialog(win, saveOpts) : await dialog.showSaveDialog(saveOpts);
   if (chosen.canceled || !chosen.filePath) return null;
-  await fs.promises.writeFile(chosen.filePath, await appData.usageCsv(days));
+  await fs.promises.writeFile(chosen.filePath, csv);
   return chosen.filePath;
 });
 /** Settings shows these beside the cache size. File sizes only, with no worker request. */

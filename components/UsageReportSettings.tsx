@@ -6,6 +6,7 @@ import {
   DEFAULT_USAGE_PERIOD,
   USAGE_PERIODS,
   inputShare,
+  USAGE_READ_FAILED,
   usageRunUrl,
   type UsagePeriod,
   type UsageReport,
@@ -64,33 +65,69 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState<'export' | 'clear'>();
   const [confirmingClear, setConfirmingClear] = useState(false);
-  /** Bumped to read the report again: a period change, new usage, or Clear. */
-  const [version, setVersion] = useState(0);
-  /** Reads are numbered: an answer older than the one shown, or for another period, is dropped. */
-  const requested = useRef(0);
-  const shown = useRef(0);
+  /**
+   * One read at a time: a period change, new usage or Retry during a read marks it dirty, and one more read follows when
+   * it ends. An answer for a period no longer chosen is dropped.
+   */
+  const reading = useRef(false);
+  const dirty = useRef(false);
+  const live = useRef(true);
   const period = useRef(days);
   period.current = days;
-  useEffect(() => api.onUsageHistoryChanged?.(() => setVersion((v) => v + 1)), []);
-  useEffect(() => {
+  const read = useRef<() => void>(() => {});
+  read.current = () => {
     if (!api.usageReport) return;
-    const id = ++requested.current;
-    void api.usageReport(days).then(
-      (next) => {
-        if (id < shown.current || next.days !== period.current) return;
-        shown.current = id;
-        setReport(next);
-        setReadFailed(false);
-      },
-      () => {
-        // Only the latest read counts; numbers from another period never stay up under the new choice.
-        if (id !== requested.current) return;
-        shown.current = id;
-        setReport(undefined);
-        setReadFailed(true);
-      }
-    );
-  }, [days, version]);
+    if (reading.current) {
+      dirty.current = true;
+      return;
+    }
+    reading.current = true;
+    const asked = period.current;
+    void api
+      .usageReport(asked)
+      .then(
+        (next) => {
+          if (!live.current || asked !== period.current) return;
+          setReport(next);
+          setReadFailed(false);
+        },
+        () => {
+          // Numbers from before never stay up under a failed read.
+          if (!live.current || asked !== period.current) return;
+          setReport(undefined);
+          setReadFailed(true);
+        }
+      )
+      .finally(() => {
+        reading.current = false;
+        if (dirty.current && live.current) {
+          dirty.current = false;
+          read.current();
+        }
+      });
+  };
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  // A period change reads at once, or right after the read in progress.
+  useEffect(() => read.current(), [days]);
+  // New usage lands with every AI call: at most one read a second while it keeps coming.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = api.onUsageHistoryChanged?.(() => {
+      timer ??= setTimeout(() => {
+        timer = undefined;
+        read.current();
+      }, 1000);
+    });
+    return () => {
+      if (timer) clearTimeout(timer);
+      stop?.();
+    };
+  }, []);
   if (!api.usageReport) return null;
   async function exportCsv() {
     setNotice('');
@@ -99,8 +136,12 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
     try {
       const path = await api.exportUsageCsv?.(days);
       if (path) setNotice(`Saved to ${path}`);
-    } catch {
-      setError('Could not save the CSV file. Choose another folder and try again.');
+    } catch (failure) {
+      setError(
+        failure instanceof Error && failure.message.includes(USAGE_READ_FAILED)
+          ? 'Could not read the usage history for the export. Try again in a moment.'
+          : 'Could not save the CSV file. Choose another folder and try again.'
+      );
     } finally {
       setBusy(undefined);
     }
@@ -113,7 +154,7 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
       await api.clearUsageHistory?.();
       setConfirmingClear(false);
       setNotice('Usage history cleared.');
-      setVersion((v) => v + 1);
+      read.current();
     } catch {
       setError('Could not clear the usage history. Try again.');
     } finally {
@@ -127,7 +168,7 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
   /** Clear removes the whole history, so it waits only for a history with nothing in it, whatever the period. */
   const nothingStored = !current || current.stored === 0;
   return (
-    <div className="usage-report" data-testid="usage-report" data-state={ready ? 'ready' : 'loading'} data-days={days} aria-busy={!ready}>
+    <div className="usage-report" data-testid="usage-report" data-state={readFailed ? 'failed' : ready ? 'ready' : 'loading'} data-days={days} aria-busy={!ready && !readFailed}>
       <div className="usage-report-heading">
         <div>
           <h2>Usage</h2>
@@ -166,13 +207,12 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
           </div>
         </div>
       )}
-      <div className="usage-period" role="radiogroup" aria-label="Period">
+      <div className="usage-period" role="group" aria-label="Period">
         {USAGE_PERIODS.map((period) => (
           <button
             key={period}
             type="button"
-            role="radio"
-            aria-checked={days === period}
+            aria-pressed={days === period}
             data-active={days === period || undefined}
             onClick={() => setDays(period)}
           >
@@ -195,7 +235,7 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
           <p className="text-sm text-[var(--color-danger)]">
             Could not read the usage history. Saved data may still be loading.
           </p>
-          <Button size="sm" variant="outline" onClick={() => setVersion((v) => v + 1)}>
+          <Button size="sm" variant="outline" onClick={() => read.current()}>
             Retry
           </Button>
         </div>
@@ -427,10 +467,10 @@ function UsageTopRuns({ runs, onOpenExplanation }: { runs: UsageReportRun[]; onO
   if (!runs.length) return null;
   const open = (run: UsageReportRun) => {
     const url = usageRunUrl(run);
-    if (run.reviewId) openExplanation({ reviewId: run.reviewId });
-    else if (url) openExplanation({ url });
-    else return;
+    if (!run.reviewId && !url) return;
+    // Settings closes first, so it never stays over the explanation.
     onOpenExplanation?.();
+    openExplanation(run.reviewId ? { reviewId: run.reviewId } : { url: url! });
   };
   return (
     <section className="usage-table-section usage-top-runs" aria-labelledby={titleId}>

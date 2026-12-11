@@ -148,6 +148,33 @@ void test('where a clock change skips midnight, that day starts when it can and 
   }
 });
 
+void test('a half-hour clock change keeps every row in its own local day', () => {
+  // Lord Howe Island moves its clocks by 30 minutes: on Sunday 4 October 2026, 02:00 becomes 02:30 (UTC+10:30 to +11).
+  const zone = process.env.TZ;
+  process.env.TZ = 'Australia/Lord_Howe';
+  try {
+    const db = memory();
+    insertModelUsage(db, [
+      // Ten past midnight on the Tuesday after: half an hour off any whole hour counted from the first midnight.
+      row({ at: Date.parse('2026-10-06T00:10:00+11:00'), input: 5 }),
+      row({ at: Date.parse('2026-10-05T23:50:00+11:00'), input: 7 }),
+    ]);
+    const { daily } = usageReport(db, { days: 7, now: Date.parse('2026-10-10T12:00:00+11:00') });
+    assert.equal(new Date(daily[0].start).toISOString(), '2026-10-03T13:30:00.000Z', 'Sunday from midnight, UTC+10:30');
+    assert.equal(daily[1].unsplit, 7, 'Monday');
+    assert.equal(daily[2].unsplit, 5, 'Tuesday');
+  } finally {
+    process.env.TZ = zone;
+  }
+});
+
+void test('the daily chart shows imported input as unsplit, as the cache share leaves it out', () => {
+  const db = memory();
+  insertModelUsage(db, [row({ input: 100, cacheRead: 40 }), row({ input: 900, cacheRead: 0, outcome: 'imported' })]);
+  const today = usageReport(db, { days: 7, now: NOW }).daily[6];
+  assert.deepEqual([today.cached, today.uncached, today.unsplit], [40, 60, 900]);
+});
+
 void test('each table groups by its column, most input first, with unknown input last', () => {
   const db = memory();
   insertModelUsage(db, [

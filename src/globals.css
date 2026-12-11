@@ -2281,7 +2281,7 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .usage-period { display:inline-flex; align-self:flex-start; align-items:center; border:1px solid var(--border); border-radius:6px; padding:2px; gap:2px; }
 .usage-period button { height:28px; padding:0 10px; border-radius:4px; font-size:var(--type-control); color:var(--muted-foreground); }
 .usage-period button:hover { color:var(--foreground); }
-.usage-period button[aria-checked=true] { background:var(--secondary); color:var(--secondary-foreground); font-weight:600; }
+.usage-period button[aria-pressed=true] { background:var(--secondary); color:var(--secondary-foreground); font-weight:600; }
 .usage-period button:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .usage-report[aria-busy=true] .usage-totals, .usage-report[aria-busy=true] .usage-chart, .usage-report[aria-busy=true] .usage-tables, .usage-report[aria-busy=true] .usage-top-runs { opacity:.6; transition:opacity 120ms ease; }
 .usage-totals { display:grid; grid-template-columns:repeat(auto-fit, minmax(104px, 1fr)); gap:1px; margin:0; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--border); overflow:hidden; }
@@ -2307,8 +2307,10 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .usage-report-failed { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
 .usage-bars[data-days='90'] { gap:1px; }
 .usage-bar { position:relative; display:flex; flex-direction:column; min-width:0; height:100%; }
-.usage-bar-stack { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; min-height:0; transition:opacity 120ms ease; }
-.usage-bar-stack > span { display:block; min-height:1px; }
+.usage-bar-stack { flex:1; display:flex; flex-direction:column; justify-content:flex-end; min-height:0; transition:opacity 120ms ease; }
+.usage-bar-stack > span { display:block; flex-shrink:0; min-height:1px; }
+/* A 2px surface line between segments, painted over the lower one: it takes no height, so each segment keeps its share. */
+.usage-bar-stack > span + span { box-shadow:inset 0 2px 0 var(--background); }
 .usage-bar-stack > span:first-child { border-radius:3px 3px 0 0; }
 .usage-bars[data-days='90'] .usage-bar-stack > span:first-child { border-radius:1px 1px 0 0; }
 .usage-bars:has(.usage-bar[data-active]) .usage-bar:not([data-active]) .usage-bar-stack { opacity:.45; }

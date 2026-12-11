@@ -395,30 +395,33 @@ export function usageReportGroups(
 }
 
 /**
- * Input per local day between the bounds (`usageDayBounds`): cached, uncached, and input whose split is unknown.
- * SQLite sums per hour from the first midnight, and each hour goes to the local day it starts in.
+ * Input per local day between the bounds (`usageDayBounds`): cached, uncached, and input whose split is unknown. Each
+ * row is compared against the day bounds themselves, so a day of any length, in any time zone, gets exactly its rows.
+ * Imported summary rows are not calls the cache share counts, so their input shows as unsplit, as the share has it.
  */
 export function usageReportDaily(db: DatabaseSync, bounds: readonly number[]): UsageReportDay[] {
   const days: UsageReportDay[] = bounds.slice(0, -1).map((start) => ({ start }));
   if (!days.length) return days;
-  const hours = db
+  const split = "u.cache_read IS NOT NULL AND u.outcome <> 'imported'";
+  const sums = db
     .prepare(
-      // Bound numbers reach SQLite as REAL: the hour is cast, or each row would be a group of its own.
-      `SELECT CAST((at - ?1) / 3600000 AS INTEGER) AS hour,
-        SUM(CASE WHEN cache_read IS NOT NULL THEN MIN(cache_read, input) END) AS cached,
-        SUM(CASE WHEN cache_read IS NOT NULL THEN input - MIN(cache_read, input) END) AS uncached,
-        SUM(CASE WHEN cache_read IS NULL THEN input END) AS unsplit
-       FROM model_usage WHERE at >= ?1 AND at < ?2 AND input IS NOT NULL GROUP BY 1 ORDER BY 1`
+      `WITH b(day, lo, hi) AS (
+         SELECT CAST(j.key AS INTEGER), j.value, (SELECT n.value FROM json_each(?1) n WHERE n.key = j.key + 1)
+         FROM json_each(?1) j)
+       SELECT b.day AS day,
+        SUM(CASE WHEN ${split} THEN MIN(u.cache_read, u.input) END) AS cached,
+        SUM(CASE WHEN ${split} THEN u.input - MIN(u.cache_read, u.input) END) AS uncached,
+        SUM(CASE WHEN NOT (${split}) THEN u.input END) AS unsplit
+       FROM b JOIN model_usage u ON u.at >= b.lo AND u.at < b.hi
+       WHERE b.hi IS NOT NULL AND u.input IS NOT NULL GROUP BY b.day`
     )
-    .all(bounds[0], bounds[bounds.length - 1]) as { hour: number; cached: number | null; uncached: number | null; unsplit: number | null }[];
-  let index = 0;
-  for (const hour of hours) {
-    const at = bounds[0] + hour.hour * 3_600_000;
-    while (index < days.length - 1 && at >= bounds[index + 1]) index++;
-    const day = days[index];
+    .all(JSON.stringify(bounds)) as { day: number; cached: number | null; uncached: number | null; unsplit: number | null }[];
+  for (const sum of sums) {
+    const day = days[sum.day];
+    if (!day) continue;
     for (const key of ['cached', 'uncached', 'unsplit'] as const) {
-      const value = hour[key];
-      if (value !== null) day[key] = (day[key] ?? 0) + value;
+      const value = sum[key];
+      if (value !== null) day[key] = value;
     }
   }
   return days;
