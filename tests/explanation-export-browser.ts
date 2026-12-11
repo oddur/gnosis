@@ -45,6 +45,13 @@ void app.whenReady().then(async () => {
     const dependenciesUrl = await build('diffs', 'dependencies');
     // The overview's own view of a large app's PR: test files left out and hub imports named in quiet notes.
     const hubsUrl = await build('diffs', 'dependency-hubs');
+    // Sections with stable ids (lib/section-ids.ts), as an explanation updated after a push saves them.
+    const stableUrl = await build(
+      'diffs',
+      '',
+      (snapshot) => ({ ...snapshot, sections: snapshot.sections.map((section, index) => ({ ...section, stableId: `s${'abc'[index] ?? index}` })) }),
+      'stable-ids'
+    );
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -308,6 +315,21 @@ void app.whenReady().then(async () => {
     );
     await key('k');
     await wait("location.hash==='#key=abc&s=2'", 'the key stays in the fragment');
+    // A link with a section's stable id lands on that section in a later export, where it has another number; the
+    // fragment then names the id of each section the reader goes to. A link to a section that is gone lands on the
+    // number it named, and says so.
+    await open(`${stableUrl}#s=1&sid=sc`);
+    await wait(
+      "document.documentElement.dataset.readerSection==='3'&&!document.querySelector('.snapshot-moved-notice')",
+      'the stable id finds the section after renumbering'
+    );
+    await key('k');
+    await wait("location.hash==='#s=2&sid=sb'", 'the fragment names the section id');
+    await open(`${stableUrl}#s=2&sid=gone`);
+    await wait(
+      "document.documentElement.dataset.readerSection==='2'&&!!document.querySelector('.snapshot-moved-notice')",
+      'a link to a section that is gone lands near it, with a notice'
+    );
     // A link to a line opens on it, marked, and stays on it while the page above it mounts.
     await open(`${fileUrl}#key=abc&s=1&line=R45&path=src%2Fcommand-queue.ts`);
     // In-page links carry the page's keys, so a new tab opened from one works.

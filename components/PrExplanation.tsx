@@ -20,6 +20,7 @@ import { countRender } from '../lib/render-count';
 import { NOISE_LEVELS } from '../lib/explanation-options';
 import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
 import { explanationVersions } from '../lib/explanation-regenerate';
+import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation({
@@ -61,7 +62,7 @@ export function PrExplanation({
   starting: boolean;
   error: string;
   /** Opens the setup for a new explanation; `focus` focuses one option, as "Change" on the shape line does. */
-  onGenerate: (previousReviewId?: string, focus?: import('./ExplanationSetupDialog').ExplanationSetupFocus) => void;
+  onGenerate: (previousReviewId?: string, focus?: import('./ExplanationSetupDialog').ExplanationStartFocus) => void;
   onAiSetup?: () => void;
   onGitHubAuth?: () => void;
   onShowActivity: () => void;
@@ -81,7 +82,7 @@ export function PrExplanation({
         snapshot.filesTruncated)
     );
   });
-  const generate = (focus?: import('./ExplanationSetupDialog').ExplanationSetupFocus) => {
+  const generate = (focus?: import('./ExplanationSetupDialog').ExplanationStartFocus) => {
     if (!limited.length && !starting && item.review?.status !== 'generating') onGenerate(review?.reviewId ?? item.review?.id, focus);
   };
   const completed =
@@ -101,6 +102,8 @@ export function PrExplanation({
   const [retry, setRetry] = useState(0);
   const [visited, setVisited] = useState(active);
   const [initialSlideId, setInitialSlideId] = useState<string>();
+  // The section the reader was at is not in the updated version: they see the nearest one, and this says so.
+  const [movedNotice, setMovedNotice] = useState(false);
   useEffect(() => {
     if (active) setVisited(true);
   }, [active]);
@@ -385,9 +388,22 @@ export function PrExplanation({
       } catch {
         // Optional reading position must not prevent opening a successfully loaded explanation.
       }
+      // The section the reader was at, found again by its stable id (lib/section-ids.ts): a kept section moves with
+      // its new number. One rewritten or removed lands on the nearest section that stayed, and says so.
       const previous = review?.slides.find((s) => s.slideNumber === previousPosition);
-      const corresponding = previous && next.slides.find((s) => s.id === previous.id || s.title === previous.title);
-      setInitialSlideId(corresponding?.id ?? 'overview');
+      // A section the update wrote again under the same title is the same place: no notice for it.
+      const sameTitle = previous && next.slides.findIndex((s) => s.title === previous.title) + 1;
+      const byId = previous && landOnSection(next.slides, { id: sectionStableId(previous) });
+      const landing =
+        previous && byId
+          ? byId
+          : sameTitle
+            ? { section: sameTitle }
+            : previous
+              ? landOnSection(next.slides, { id: sectionStableId(previous), number: previousPosition }, review?.slides)
+              : undefined;
+      setInitialSlideId(landing ? next.slides[landing.section - 1].id : 'overview');
+      setMovedNotice(!!landing?.moved);
       setSelectedId(completed.id);
       setReview(next);
       setLoadError('');
@@ -401,6 +417,7 @@ export function PrExplanation({
   const selectVersion = (id: string) => {
     if (id === review?.reviewId) return;
     setInitialSlideId(undefined);
+    setMovedNotice(false);
     setLoadError('');
     setSelectedId(id);
   };
@@ -535,7 +552,7 @@ export function PrExplanation({
               Open updated explanation
             </Button>
           ) : (
-            <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
+            <Button size="sm" onClick={() => generate(failed || error || local ? undefined : 'update')} disabled={limited.length > 0}>
               {failed || error ? 'Retry generation' : local ? 'Regenerate' : 'Update explanation'}
             </Button>
           )}
@@ -562,6 +579,14 @@ export function PrExplanation({
           </span>
           <Button size="sm" onClick={() => generate('regenerate')} disabled={limited.length > 0}>
             Regenerate
+          </Button>
+        </div>
+      )}
+      {movedNotice && shownReview?.reviewId === review?.reviewId && (
+        <div className="explanation-status explanation-moved-notice" role="status">
+          <span>{MOVED_SECTION_NOTICE}</span>
+          <Button variant="ghost" size="sm" onClick={() => setMovedNotice(false)}>
+            Dismiss
           </Button>
         </div>
       )}

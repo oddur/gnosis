@@ -147,6 +147,8 @@ export function placeDiagramResults(options: {
   run?: DiagramRunResult;
   mode: DiagramsMode;
   written: readonly Slide[];
+  /** A place's section id when the sections were numbered again after their diagrams were planned (an update). */
+  placeIds?: ReadonlyMap<string, string>;
 }): { overviewDiagrams?: ExplanationDiagram[]; overviewDiagramPlan?: DiagramPlan } {
   const result: { overviewDiagrams?: ExplanationDiagram[]; overviewDiagramPlan?: DiagramPlan } = {};
   for (const place of options.places) {
@@ -161,7 +163,8 @@ export function placeDiagramResults(options: {
       if (planned) result.overviewDiagramPlan = planned;
       continue;
     }
-    const slide = options.slides.find((s) => s.id === place.placeId);
+    const slideId = options.placeIds?.get(place.placeId) ?? place.placeId;
+    const slide = options.slides.find((s) => s.id === slideId);
     if (!slide) continue;
     if (ready.length) slide.diagrams = orderDiagrams(ready);
     // A shown decision diagram replaces the section's Explore simulation (lib/explainer.ts).

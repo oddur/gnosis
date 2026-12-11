@@ -39,6 +39,7 @@ import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { dependencyMermaid, exportFoldable, type DependencyDiagramData } from '../lib/dependency-graph-display';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
+import { landOnSection, legacySectionId, MOVED_SECTION_NOTICE } from '../lib/section-ids';
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
@@ -108,7 +109,7 @@ const SymbolHoverContext = createContext<SymbolHover | undefined>(undefined);
 function mergedFragment(current: string, target: string): string {
   const to = parseReaderFragment(target);
   const pairs = parseReaderFragment(current);
-  for (const key of ['s', 'line', 'path']) {
+  for (const key of ['s', 'sid', 'line', 'path']) {
     const value = to.get(key);
     if (value === undefined) pairs.delete(key);
     else pairs.set(key, value);
@@ -182,11 +183,32 @@ function noteKey(key: string, nav: ReaderNav, at: number, scrollTop: number) {
   noteNav(nav);
 }
 
-/** The section in the URL fragment (`#s=3`); 0 is the overview. */
-const fragmentSection = () => {
-  const value = Number(parseReaderFragment(window.location.hash).get('s'));
-  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+/**
+ * The section in the URL fragment (`#s=3`); 0 is the overview. With the section's stable id (`&sid=…`, lib/section-ids.ts)
+ * the link finds its section in a later export too, where it may have another number; a section that was rewritten
+ * or removed lands on the number it named, marked `moved`.
+ */
+const fragmentSection = (sections: readonly { stableId?: string }[]): { index: number; moved?: boolean } | undefined => {
+  const pairs = parseReaderFragment(window.location.hash);
+  const value = Number(pairs.get('s'));
+  const number = Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  const sid = pairs.get('sid');
+  if (!sid || number === 0) return number === undefined ? undefined : { index: number };
+  const landing = landOnSection(
+    sections.map((section, at) => ({ stableId: section.stableId ?? legacySectionId(at + 1), slideNumber: at + 1 })),
+    { id: sid, number }
+  );
+  return landing && { index: landing.section, ...(landing.moved ? { moved: true } : {}) };
 };
+
+/** A fragment with the section's stable id beside its number, so the link survives a later export's renumbering. */
+function withSectionId(fragment: string, sections: readonly { stableId?: string }[]): string {
+  const pairs = parseReaderFragment(fragment);
+  const id = sections[Number(pairs.get('s')) - 1]?.stableId;
+  if (id) pairs.set('sid', id);
+  else pairs.delete('sid');
+  return `#${formatReaderFragment(pairs)}`;
+}
 
 /** The snapshot's drawings for the diagram components, by source and theme. */
 function snapshotSources(snapshot: ExplanationSnapshot): DiagramSources {
@@ -294,6 +316,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   // The section the reader is at, as the tab keeps it (lib/reader-navigation.ts): navigations set it and step from it;
   // only the reader's own scrolling hands it back to the page's position.
   const [current, setCurrent] = useState(first);
+  // A link to a section this export no longer has (rewritten or removed): it shows the nearest, and says so.
+  const [movedNotice, setMovedNotice] = useState(false);
   const nav = useRef<ReaderNav>(navStart(first));
   const setNav = useCallback((next: ReaderNav) => {
     nav.current = next;
@@ -319,11 +343,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         pairs.set('s', String(index));
         pairs.delete('line');
         pairs.delete('path');
-        history.replaceState(null, '', `#${formatReaderFragment(pairs)}`);
+        history.replaceState(null, '', withSectionId(`#${formatReaderFragment(pairs)}`, sections));
         refreshLinks();
       }
     },
-    [first, last, setNav]
+    [first, last, setNav, sections]
   );
   // The section the page is at: the last whose top has passed the header; at the page's end, the last whose top shows
   // (lib/reader-navigation.ts `readingPosition`).
@@ -361,18 +385,18 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (!Number.isSafeInteger(index)) return;
       // The page's other keys stay (a shared link's `key=`); the jump is a step Back returns from, to the section the
       // reader was at.
-      const next = mergedFragment(window.location.hash, target);
+      const next = withSectionId(mergedFragment(window.location.hash, target), sections);
       if (next === window.location.hash) history.replaceState(null, '', next);
       else {
         // The section the reader is at (lib/reader-navigation.ts), for Back to return to.
-        history.replaceState(null, '', mergedFragment(window.location.hash, `#s=${nav.current.index}`));
+        history.replaceState(null, '', withSectionId(mergedFragment(window.location.hash, `#s=${nav.current.index}`), sections));
         history.pushState(null, '', next);
       }
       refreshLinks();
       const line = fragmentLine(parseReaderFragment(next));
       if (!line || !showLine(index, line)) go(index, { updateUrl: false });
     },
-    [go, showLine]
+    [go, showLine, sections]
   );
   // Links in the prose to a line of this page go through the same jump: a second click on the same link still goes.
   useEffect(() => {
@@ -407,10 +431,13 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     let follow: (() => void) | undefined;
     const open = () => {
       refreshLinks();
-      const index = fragmentSection();
-      if (index === undefined) return;
-      // A symbol's line: its section's code shows it, marked, instead of the section's top.
-      const line = fragmentLine(parseReaderFragment(window.location.hash));
+      const landing = fragmentSection(sections);
+      setMovedNotice(!!landing?.moved);
+      if (landing === undefined) return;
+      const index = landing.index;
+      // A symbol's line: its section's code shows it, marked, instead of the section's top. Not when the link's section
+      // is gone: its line belonged to that section, so the nearest one opens at its top.
+      const line = landing.moved ? undefined : fragmentLine(parseReaderFragment(window.location.hash));
       const locate = line && showLine(index, line, true);
       if (!locate) go(index, { focus: false, updateUrl: false, instant: true });
       // Diagrams and code above the section, or the line, take their height as they mount: keep the place in view
@@ -694,6 +721,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
           </nav>
           <ExplanationSplit>
             <main ref={documentRef} className="explanation-document snapshot-document" data-diff-scroller="" aria-label="Explanation" tabIndex={0}>
+              {movedNotice && (
+                <p className="snapshot-moved-notice" role="status">
+                  {MOVED_SECTION_NOTICE}
+                </p>
+              )}
               {snapshot.overview && snapshot.brief && (
                 // The tab's Brief (components/ExplanationBrief.tsx): section 0 in place of the overview's summary.
                 <section

@@ -259,11 +259,13 @@ Define only the terms a reviewer needs to follow this section: a domain concept,
  */
 export function carriedTerms(
   previous: unknown,
-  kept: readonly { id: string; narrative: string; details?: string }[]
+  kept: readonly { id: string; narrative: string; details?: string }[],
+  /** Each kept section's new id by its earlier one, when they are not numbered first (an update after a push). */
+  placed?: ReadonlyMap<string, string>
 ): ExplanationTerms | undefined {
   const terms = normalizeReviewTerms(previous);
   if (!terms) return undefined;
-  const ids = new Map(kept.map((slide, index) => [slide.id, `slide-${index + 1}`]));
+  const ids = placed ?? new Map(kept.map((slide, index) => [slide.id, `slide-${index + 1}`]));
   const used = new Set(kept.flatMap((slide) => termIdsIn(`${slide.narrative}\n${slide.details ?? ''}`)));
   const result: ExplanationTerms = {};
   for (const [id, definition] of Object.entries(terms)) {

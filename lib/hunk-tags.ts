@@ -222,6 +222,24 @@ export function explanationTagRules(
   };
 }
 
+/**
+ * A kept section's tags after its entries change their headers (lib/explanation-reuse.ts, after a push): each tag
+ * moves from its old entry's key to its new one's. Tags of entries not in `pairs` go. Undefined when none are left.
+ */
+export function rekeyHunkTags(
+  value: unknown,
+  pairs: readonly (readonly [Pick<DiffHunk, 'filePath' | 'hunkHeader' | 'sliceId'>, Pick<DiffHunk, 'filePath' | 'hunkHeader' | 'sliceId'>])[]
+): Record<string, HunkTagEntry> | undefined {
+  const tags = readHunkTags(value);
+  if (!tags) return undefined;
+  const out: Record<string, HunkTagEntry> = {};
+  for (const [old, now] of pairs) {
+    const tag = tags[hunkTagKey(old)];
+    if (tag) out[hunkTagKey(now)] = tag;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Saved tags, read back: well-formed entries only. Undefined when none are. */
 export function readHunkTags(value: unknown): Record<string, HunkTagEntry> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;

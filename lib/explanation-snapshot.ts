@@ -308,6 +308,8 @@ export interface SnapshotExcerpt {
 
 export interface SnapshotSection {
   id: string;
+  /** The section's id across versions (lib/section-ids.ts): `#s=3&sid=…` finds it in a later export too. */
+  stableId?: string;
   title: string;
   /**
    * Markdown. A resolved excerpt fence names one of `excerpts` by id; one that could not be drawn is a plain diff block.
@@ -1008,6 +1010,7 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
   if (code === 'none' && schema?.length) fail('a snapshot without code has schema cards');
   return defined({
     id: string(section.id, 'section id', 200),
+    stableId: optionalString(section.stableId, 'section stable id', 200),
     title: string(section.title, 'section title', 1000),
     narrative: string(section.narrative, 'section narrative'),
     details: optionalString(section.details, 'section details'),

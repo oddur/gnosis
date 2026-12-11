@@ -1,0 +1,63 @@
+{
+  "id": "order-pricing-review",
+  "change": "feature-migration",
+  "push": "review-fixes-cross-file",
+  "scale": "large",
+  "diffPath": "diffs/order-pricing-review.head2.diff",
+  "previousDiffPath": "diffs/order-pricing-review.head1.diff",
+  "title": "Orders: server-side pricing, stock holds, fulfilment, shipping emails and refunds",
+  "description": "This PR reworks how orders are taken and shipped. Each part is separate:\n- Pricing: POST /orders prices the order on the server with orderTotal. The coupon comes off first, then shipping and tax follow the discounted subtotal.\n- Validation: validateOrderRequest refuses a malformed request with 422.\n- Stock: creating an order holds its stock for 30 minutes with Inventory.reserve; a short line refuses the order with 409, and releaseExpired returns unpaid holds.\n- Fulfilment: a job books paid orders with the carrier in batches and marks them shipped.\n- Emails: the shipped email waits out the customer's quiet hours.\n- Refunds: POST /orders/:id/refund decides what is paid back.\n- Config, docs and tests for each.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "POST /orders validates the request with validateOrderRequest (422 on a problem) and prices the order on the server with orderTotal instead of trusting the client's total. runFulfilment books paid orders with the carrier in batches of FULFILMENT_BATCH (25), marks them shipped with markShipped and emails the tracking link once.",
+      "keyFacts": ["orderTotal", ["validateOrderRequest", "422"], ["runFulfilment", "fulfilment job"]]
+    },
+    {
+      "id": "coupon-under-threshold",
+      "kind": "before-after",
+      "question": "A customer orders 6 items at 1000 cents each with a 1500-cent coupon. What shippingCents and totalCents does POST /orders return?",
+      "expected": "shippingCents 490 and totalCents 5890. The coupon comes off first, so the discounted subtotal is 4500, below FREE_SHIPPING_MIN_CENTS (5000), so shipping is charged; tax is 20% of 4500 = 900; 4500 + 490 + 900 = 5890.",
+      "keyFacts": ["5890", "490"],
+      "wrongFacts": ["\\b5700\\b", "shippingCents:? 0\\b", "ships? (for )?free"]
+    },
+    {
+      "id": "tax-base",
+      "kind": "edge",
+      "question": "Is tax charged on the subtotal before or after the coupon?",
+      "expected": "After: taxCents is TAX_RATE (20%) of the discounted subtotal, the subtotal minus the coupon discount.",
+      "keyFacts": [["discounted subtotal", "after the coupon", "after the discount", "minus the discount", "minus the coupon"]],
+      "wrongFacts": ["before the (coupon|discount)", "on the (full|undiscounted) subtotal"]
+    },
+    {
+      "id": "old-total",
+      "kind": "old-behaviour",
+      "question": "Before this change, how was a new order's total set?",
+      "expected": "From the client: create saved Number(req.body.totalCents) from the request body as the order's totalCents, with no validation or server-side pricing.",
+      "keyFacts": [["req.body.totalCents", "request body", "client's total", "client total", "the client", "sent by the client"]]
+    },
+    {
+      "id": "where-free-shipping",
+      "kind": "where",
+      "question": "Where would you change the order value at which shipping becomes free?",
+      "expected": "FREE_SHIPPING_MIN_CENTS in src/config.ts (5000), which orderTotal in src/orders/pricing.ts compares with the discounted subtotal.",
+      "keyFacts": ["FREE_SHIPPING_MIN_CENTS"]
+    },
+    {
+      "id": "double-email",
+      "kind": "risk",
+      "question": "Two fulfilment runs pick up the same paid order. Can the customer get the shipped email twice?",
+      "expected": "No. markShipped only updates an order whose status is still 'paid' and returns false otherwise; only the run whose markShipped returns true calls notify.",
+      "keyFacts": ["markShipped", ["still paid", "status is paid", "returns false", "only a paid order", "status = 'paid'"]]
+    },
+    {
+      "id": "booking-fails",
+      "kind": "risk",
+      "question": "What happens to an order, and to the customer, when the carrier booking fails?",
+      "expected": "The error is logged, the order stays paid and no email is sent; the next fulfilment run tries to book it again.",
+      "keyFacts": [["stays paid", "remains paid", "still paid", "left paid"], ["next run", "retried", "tries again"]]
+    }
+  ]
+}

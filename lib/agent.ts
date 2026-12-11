@@ -33,7 +33,8 @@ import {
   BASELINE_RECIPE,
   type ShapeInfo,
 } from './explanation-shape';
-import type { AIReviewGuide, ModelId, PlannerOutput, Provider, WriterSlideOutput } from './types';
+import type { AIReviewGuide, ModelId, PlannerOutput, Provider, Slide, WriterSlideOutput } from './types';
+import { KEPT_AFTER_FIELD, keptSectionsBlock } from './explanation-reuse';
 import {
   FINDINGS_WRITER_DIRECTIVE,
   normalizeOpenQuestions,
@@ -516,14 +517,23 @@ export async function planReview(
     generate?: (options: GenerateOptions) => Promise<string>;
     /** Research runs after planning: each topic also lists its open questions (lib/research-prompt.ts). */
     openQuestions?: boolean;
+    /**
+     * An update after a push (lib/explanation-reuse.ts): the sections it keeps, fixed. The planner plans only the hunks
+     * listed and gives each topic an `after` field, a kept section's label or "end".
+     */
+    kept?: readonly Pick<Slide, 'title' | 'narrative'>[];
   },
   noiseLevel: NoiseLevel = 'off',
   /** The explanation's shapes when already set: the planner is told them and does not detect (lib/explanation-shape.ts). */
   shape?: Pick<ShapeInfo, 'primary' | 'extras'>
 ): Promise<PlannerOutput> {
   const provider = getProvider(providerName);
+  const kept = toolOpts?.kept?.length ? toolOpts.kept : undefined;
+  const suffix = plannerUserSuffix(noiseLevel, shape, toolOpts?.openQuestions === true);
   const userMessage =
-    prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape, toolOpts?.openQuestions === true);
+    prMetadata +
+    (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) +
+    (kept ? `\n\n${keptSectionsBlock(kept)}` + suffix.replace('      "order": 1,\n', `      "order": 1,\n${KEPT_AFTER_FIELD}\n`) : suffix);
   const systemPrompt = plannerSystem(shape);
   const run = toolOpts?.generate ?? ((options: GenerateOptions) => provider.generate(options));
 
@@ -577,6 +587,8 @@ export async function planReview(
     const questions = normalizeOpenQuestions(topic.openQuestions);
     if (questions) topic.openQuestions = questions;
     else delete topic.openQuestions;
+    // Placement among kept sections, checked where it is applied (lib/explanation-reuse.ts `plannedPlacement`).
+    if (!kept || typeof topic.after !== 'string') delete topic.after;
   }
   // Detection with the caps and fallbacks enforced in code: anything doubtful is General. A set shape is not detected.
   if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);

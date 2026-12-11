@@ -661,6 +661,8 @@ export async function buildExplanationSnapshot(
     const checks = sectionChecks(slide);
     sections.push({
       id: slide.id,
+      // Only an id of its own: an explanation saved before ids keeps plain `#s=N` links.
+      ...(slide.stableId ? { stableId: slide.stableId } : {}),
       title: showHiddenCharacters(slide.title),
       narrative: showHiddenCharacters(narrative),
       ...(details ? { details: showHiddenCharacters(details) } : {}),

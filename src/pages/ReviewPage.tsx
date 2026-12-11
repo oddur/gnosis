@@ -111,7 +111,7 @@ interface Props {
   /** Opens a queue destination in this workspace; the title bar uses it for home, setup and account actions. */
   onNavigateHome?: (target: Extract<SearchDestination, { kind: 'home' }>) => void;
   /** Regenerate: opens the explanation's options. `focus`: the option to focus, as "Change" on the shape line does. */
-  onReReview: (prUrl: string, previousReviewId?: string, focus?: import('../../components/ExplanationSetupDialog').ExplanationSetupFocus) => void;
+  onReReview: (prUrl: string, previousReviewId?: string, focus?: import('../../components/ExplanationSetupDialog').ExplanationStartFocus) => void;
   regenerating?: boolean;
   /** Why Regenerate can't run now, as "Too many files to explain" for a PR over GitHub's file limit. */
   regenerateBlocked?: string;
@@ -1399,7 +1399,7 @@ function ReviewPageContent({
       )}
       {!embedded && <PRSummaryBanner review={review} onOpenSettings={() => setSettingsOpen(true)} />}
 
-      {!embedded && freshness && <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId)} />}
+      {!embedded && freshness && <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId, 'update')} />}
 
       {preferenceError && (
         <div className="changes-notice" role="alert">

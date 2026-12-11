@@ -158,12 +158,18 @@ void app.whenReady().then(async () => {
       {type:'plan',topics:[{id:'slide-1',title:'Retry scheduling moves to the consumer'},{id:'slide-2',title:'Delivery counts no longer burn on transient errors'},{id:'slide-3',title:'Backoff configuration'},{id:'slide-4',title:'Metrics and alerts'},{id:'slide-5',title:'Tests'}]},
       {type:'phase',phase:'Writing topics',completed:0,total:5},
       {type:'topic',id:'slide-1',status:'writing'},{type:'topic',id:'slide-2',status:'writing'},{type:'topic',id:'slide-3',status:'writing'},
-      {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'done'})`);
+      {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'done'},
+      {type:'reuse',note:'Kept 3 of 5 sections · rewrote 2'})`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows > .task-row').length===5");
+    const buildRows = await js<string[]>(
+      "[...document.querySelectorAll('.explanation-generating .explanation-build-rows > .task-row')].map(r=>r.dataset.status+':'+r.querySelector('.task-row-title').textContent+':'+(r.querySelector(':scope > .task-row-line > .task-row-meta')?.textContent??''))"
+    );
+    // An update after a push (lib/explanation-reuse.ts) says in one line what it kept, right after reading the PR: its
+    // counts are what the event said.
+    assert.deepEqual(buildRows[1].match(/\d+/g), ['3', '5', '2']);
+    assert.ok(buildRows[1].startsWith('done:'));
     assert.deepEqual(
-      await js(
-        "[...document.querySelectorAll('.explanation-generating .explanation-build-rows > .task-row')].map(r=>r.dataset.status+':'+r.querySelector('.task-row-title').textContent+':'+(r.querySelector(':scope > .task-row-line > .task-row-meta')?.textContent??''))"
-      ),
+      buildRows.filter((_, index) => index !== 1),
       [
         'done:Read PR and context:48 files · 12 imports',
         'done:Planned 5 topics:',
@@ -1122,6 +1128,37 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('hunk-tags-dark');
     await js("document.documentElement.classList.remove('dark')");
+    // An automatic update after a push keeps the sections whose code did not change (lib/explanation-reuse.ts): the
+    // section the reader was at is found again by its stable id after it moves from 2 to 3, its text is as it was, and
+    // its Viewed state stays.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&reuse-update`);
+    await wait("!!document.querySelector('.queue-row-main')");
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    const sectionTitle = `document.querySelector('[aria-label="Explanation section"]').title`;
+    const proseOf = (n: number) =>
+      `[...document.querySelectorAll('[data-explanation-section="${n}"] .explanation-section-text .slide-prose')].map(p=>p.textContent).join('|')`;
+    const viewedOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed')?.dataset.state`;
+    const keptTitle = await js<string>(sectionTitle);
+    await wait(`${proseOf(2)}.length>0`);
+    const keptProse = await js<string>(proseOf(2));
+    await wait(`!!document.querySelector('[data-explanation-section="2"] .explanation-section-viewed input')`);
+    if ((await js(viewedOf(2))) !== 'all')
+      await js(`document.querySelector('[data-explanation-section="2"] .explanation-section-viewed input').click()`);
+    await wait(`${viewedOf(2)}==='all'`);
+    await js('window.fixtureReuseUpdate()');
+    await click('Open updated explanation');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`${sectionTitle}===${JSON.stringify(keptTitle)}&&${proseOf(3)}.length>0`);
+    const titleOf3 = `document.querySelector('[data-explanation-section="3"] .explanation-section-text h2')?.textContent`;
+    assert.equal(await js(titleOf3), keptTitle, 'the kept section is now third');
+    assert.equal(await js<string>(proseOf(3)), keptProse, 'a kept section’s text is unchanged');
+    assert.equal(await js("!!document.querySelector('.explanation-moved-notice')"), false, 'no notice: the section was kept');
+    await wait(`!!document.querySelector('[data-explanation-section="3"] .explanation-section-viewed')`);
+    assert.equal(await js(viewedOf(3)), 'all', 'the kept section stays viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);
