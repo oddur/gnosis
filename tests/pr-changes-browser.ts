@@ -786,6 +786,20 @@ void app.whenReady().then(async () => {
     await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
     const leftOut = `document.querySelector('[data-explanation-section="4"] .review-file-group:is([data-file-path="src/scope.ts"],[data-file-path$="/src/scope.ts"]) button[data-hidden-target="outside"]')`;
     await wait(`!!${leftOut}`);
+    // That gap also heads the test slice's hunk: what it leaves out leads the bar in a segment of its own, and the
+    // slice's chip, lines and counts follow it, never inside it.
+    const gapBar = `${leftOut}.closest('.diff-gap[data-hunk-header]')`;
+    await wait(`!!${gapBar}?.querySelector('.hunk-tag')`);
+    const gap = await js<{ inLead: boolean; chip?: string; chipInLead: boolean; rangeInLead: boolean; after: boolean; range?: string }>(
+      `(()=>{const b=${gapBar};const lead=b.querySelector('.diff-gap-lead');const chip=b.querySelector('.hunk-tag');const range=b.querySelector('[data-hunk-range]');
+        return {inLead:!!lead&&lead.contains(${leftOut}),chip:chip?.dataset.hunkTag,chipInLead:!!lead?.contains(chip),rangeInLead:!!lead?.contains(range),
+          after:!!lead&&!!(lead.compareDocumentPosition(chip)&Node.DOCUMENT_POSITION_FOLLOWING),range:range?.querySelector('[aria-hidden]')?.textContent}})()`
+    );
+    assert.equal(gap.inLead, true, `the left-out code leads the bar: ${JSON.stringify(gap)}`);
+    assert.equal(gap.chip, 'tests', "the chip is the test slice's");
+    assert.ok(gap.range, 'the bar keeps the hunk\'s lines');
+    assert.equal(gap.chipInLead || gap.rangeInLead, false, 'the hunk heads its own part of the bar');
+    assert.equal(gap.after, true, 'the chip follows what the gap leaves out');
     await js(`${leftOut}.click()`);
     await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
     const scopeRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';

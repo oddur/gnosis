@@ -16,6 +16,7 @@ import { diffGaps, markElsewhere, markHidden } from '../lib/diff-gaps';
 import { sectionSchemaGroups } from '../lib/schema-card-groups';
 import type { MigrationReport } from '../lib/schema-diff';
 import {
+  LIMITS_FILE,
   MIGRATION_FILE,
   WORKER_DEFINITIONS,
   exportFixtureSymbols,
@@ -130,6 +131,23 @@ void test('gaps say where the changes a section leaves out went, as the tab mark
   });
 });
 
+void test("a gap over another section's constants that heads a hunk carries that hunk's tag, lines and counts, and names the constants", async () => {
+  const snapshot = await build();
+  const limits = snapshot.sections[2].files.find((file) => file.path === LIMITS_FILE);
+  assert.ok(limits);
+  assert.deepEqual(
+    limits.hunks.map((hunk) => [hunk.newStart, hunk.added, hunk.tag?.tag, hunk.tag?.at]),
+    [
+      [1, 2, 'chore', 'a1'],
+      [6, 3, 'security', 'a6'],
+    ]
+  );
+  // The gap hides section 2's constants by name; the tag, lines and counts are the struct's below it.
+  assert.deepEqual(limits.hunks[1].gap, { hiddenIn: [{ kind: 'section', section: 2, names: ['const LIMIT_CODE', 'const LIMIT_TEXT'], line: 3 }] });
+  const consts = snapshot.sections[1].files.find((file) => file.path === LIMITS_FILE);
+  assert.deepEqual(consts?.hunks.map((hunk) => [hunk.newStart, hunk.added, hunk.tag?.tag]), [[3, 3, 'api']]);
+});
+
 void test('a gap names a section by its number in the export; a change a draft section shows stays hidden, unnamed', async () => {
   const review = exportParityFixtureReview();
   review.slides[2].draftStatus = 'writing' as never;
@@ -238,7 +256,7 @@ async function settled<T>(t: TestContext, step: number, build: () => Promise<T>)
 void test('a schema read that never answers leaves its card out and the export goes on; a shared migration is read once', async (t) => {
   const stalled = await settled(t, SCHEMA_TIMEOUT_MS, () => build('diffs', { schema: () => new Promise(() => {}) }));
   assert.equal(stalled.sections[1].schema, undefined);
-  assert.equal(stalled.sections[1].files.length, 2, 'the code is still there');
+  assert.ok(stalled.sections[1].files.some((file) => file.path === MIGRATION_FILE), 'the code is still there');
   // Sections 2 and 3 both show the migration: one request, one read.
   t.mock.timers.reset();
   const review = exportParityFixtureReview();

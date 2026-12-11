@@ -629,15 +629,17 @@ function GapBar({
         : known
           ? `${lines(hidden)} hidden`
           : 'More lines may follow';
-  // A gap over a change another block of the topic shows reveals nothing; it offers the jump there.
-  const { gutter, body } = hiddenIn
+  // A gap over a change another block of the topic shows reveals nothing; it offers the jump there. What a gap leaves
+  // out (`lead`) leads the bar, apart from the hunk below's tag, location and lines.
+  const { gutter, body, lead } = hiddenIn
     ? {
         // Lines between the hunks and the change left out still reveal; the change does not.
         gutter:
           onReveal &&
           gapControls({ ...part, hidden: undefined, above: !!part.more?.down, below: !!part.more?.up }, status, reveal)
             .gutter,
-        body: hiddenBody(part.gap, onOpenHidden, onShowElsewhere),
+        body: undefined,
+        lead: hiddenBody(part.gap, onOpenHidden, onShowElsewhere),
       }
     : elsewhere !== undefined
       ? {
@@ -646,7 +648,8 @@ function GapBar({
             onReveal &&
             gapControls({ ...part, hidden: undefined, above: !!part.more?.down, below: !!part.more?.up }, status, reveal)
               .gutter,
-          body: elsewhereBody(part.gap, onShowElsewhere),
+          body: undefined,
+          lead: elsewhereBody(part.gap, onShowElsewhere),
         }
       : part.gap.opaque
         ? {
@@ -655,13 +658,15 @@ function GapBar({
               onReveal &&
               gapControls({ ...part, hidden: undefined, above: !!part.more?.down, below: !!part.more?.up }, status, reveal)
                 .gutter,
-            body: <span className="diff-gap-count">{opaque}</span>,
+            body: undefined,
+            lead: <span className="diff-gap-count">{opaque}</span>,
           }
         : onReveal
-          ? gapControls(part, status, reveal, onRetry)
+          ? { ...gapControls(part, status, reveal, onRetry), lead: undefined }
           : {
               gutter: undefined,
               body: <span className="diff-gap-count">{known ? `${lines(hidden)} hidden` : null}</span>,
+              lead: undefined,
             };
   const located = !!scope || (!!fileOnly && !!fileName);
   return (
@@ -678,6 +683,7 @@ function GapBar({
     >
       <HeaderRow
         gutter={gutter}
+        lead={lead}
         location={
           scope ? (
             <HunkScopeLabel scope={scope} file={fileName ?? ''} onShow={onShowDefinition} />

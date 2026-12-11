@@ -374,7 +374,10 @@ void app.whenReady().then(async () => {
     for (const header of slide) {
       const twin = changes.find((other) => other.crumbs === header.crumbs);
       assert.ok(twin, `Changes shows the same breadcrumb: ${header.crumbs}`);
-      assert.deepEqual(header.parts, twin.parts, `The header is built of the same parts: ${header.crumbs}`);
+      // A topic's gap over changes it leaves out leads with them, in a part of its own (`diff-gap-lead`); the hunk's
+      // own parts are Changes'.
+      const own = (parts: string[]) => parts.filter((part) => part !== 'diff-gap-lead');
+      assert.deepEqual(own(header.parts), own(twin.parts), `The header is built of the same parts: ${header.crumbs}`);
       assert.equal(header.counts, twin.counts, `The same counts: ${header.crumbs}`);
       assert.equal(header.range, twin.range, `The same lines: ${header.crumbs}`);
       assert.equal(header.show, twin.show, `The same definition action: ${header.crumbs}`);

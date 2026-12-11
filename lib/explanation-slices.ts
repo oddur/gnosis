@@ -200,6 +200,27 @@ export function triviaLines(lines: readonly string[], language: SyntaxLanguage |
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 const clip = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
+/** A line that declares one name at the top level, by language: its keyword and the name. */
+const DECLARATIONS: Partial<Record<SyntaxLanguage, RegExp>> = {
+  rust: /^(?:pub(?:\s*\([^)]*\))?\s+)?(const|static(?:\s+mut)?|let(?:\s+mut)?)\s+([A-Za-z_]\w*)/,
+  typescript: /^(?:export\s+)?(?:declare\s+)?(const|let|var)\s+([A-Za-z_$][\w$]*)/,
+  go: /^(const|var)\s+([A-Za-z_]\w*)/,
+  python: /^()([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)/,
+};
+DECLARATIONS.tsx = DECLARATIONS.typescript;
+DECLARATIONS.javascript = DECLARATIONS.typescript;
+/**
+ * A top-level declaration's name as a crumb, from its first line: `const MAX_BATCH`, `static mut COUNT`, `const LIMIT`
+ * for `export const LIMIT = …`, `TIMEOUT` in Python; never its type or value. Undefined for a line that declares
+ * nothing by name (a `use`, a destructuring, a Go `const (` block), which keeps its own text.
+ */
+export function declarationName(line: string, language: SyntaxLanguage | undefined): string | undefined {
+  const match = language && DECLARATIONS[language]?.exec(line.trim());
+  if (!match) return undefined;
+  const [, keyword, name] = match;
+  return keyword ? `${squash(keyword)} ${name}` : name;
+}
+
 // ── Units ───────────────────────────────────────────────────────────────────
 
 interface Unit {
@@ -343,7 +364,8 @@ export function sideOutline(
     if (units[l] || isTrivia(l)) continue;
     let end = l;
     while (end < count && !units[end + 1] && !isTrivia(end + 1)) end++;
-    const name = clip(squash(lines[l - 1]));
+    // A declaration goes by its name, never its value: a gap that lists it says `const LIMIT`, not the string it holds.
+    const name = declarationName(lines[l - 1], language) ?? clip(squash(lines[l - 1]));
     const unit: Unit = {
       id: `${side}:code:${l}:${end}`,
       symbol: { side, name, label: name, start: l, end, span: { start: l, end } },

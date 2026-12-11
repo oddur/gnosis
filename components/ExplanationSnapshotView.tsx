@@ -1225,14 +1225,15 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
         : hunk.gap?.unnamed
           ? withUnnamed(lines, true)
           : lines || 'Hunk';
-  const controls =
+  // What the gap leaves out leads the bar, apart from the hunk's tag, location and lines, as the tab's does.
+  const left =
     targets && hiddenIn
       ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere)
       : targets && elsewhere
         ? elsewhereBody(targets, actions.onShowElsewhere)
-        : lines && <span className="diff-gap-count">{lines}</span>;
+        : undefined;
   // Changes a section shows that is not in this export (a draft): hidden, with nowhere to name.
-  const unnamed = hunk.gap?.unnamed && <UnnamedChanges after={hiddenIn || elsewhere || !!lines} />;
+  const unnamed = hunk.gap?.unnamed && <UnnamedChanges after={hiddenIn || elsewhere} />;
   return (
     <div
       className="diff-gap"
@@ -1247,12 +1248,13 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
         location={
           scope ? <HunkScopeLabel scope={scope} file={name} /> : hunk.scope && 'topLevel' in hunk.scope ? <TopLevelLabel file={name} /> : undefined
         }
-        controls={controls || unnamed ? (
+        lead={left || unnamed ? (
           <>
-            {controls}
+            {left}
             {unnamed}
           </>
         ) : undefined}
+        controls={!left && lines ? <span className="diff-gap-count">{lines}</span> : undefined}
         range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
         counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
         tag={hunk.tag && { entry: { tag: hunk.tag.tag, ...(hunk.tag.secondary ? { secondary: hunk.tag.secondary } : {}), source: hunk.tag.source }, at: hunk.tag.at }}

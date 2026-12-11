@@ -1877,6 +1877,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 /* "Show whole function" sits right after the breadcrumb it acts on. */
 .diff-gap-act { display:flex; flex:none; align-items:center; white-space:nowrap; }
 .diff-gap-controls:empty { display:none; }
+/* What a gap leaves out (#563), first in a bar that also heads a hunk: a segment of its own, closed by a 1px neutral
+   divider, so the hunk's tag, location and lines after it never read as its label. It gives way to the location: its
+   names clip, and each target's link keeps its own ellipsis. */
+.diff-gap-lead { display:flex; flex:0 100 auto; align-items:center; gap:4px; min-width:0; overflow:hidden; padding-right:12px; border-inline-end:1px solid var(--diff-header-line); white-space:nowrap; }
+.diff-gap-lead > * { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.diff-gap-lead > .diff-gap-dot { flex:none; }
 .diff-gap-count { font-variant-numeric:tabular-nums; }
 .diff-gap-text { padding-inline:4px 6px; }
 .diff-gap-message { color:var(--diff-header-fg); white-space:normal; overflow-wrap:anywhere; }
@@ -2204,11 +2210,12 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    controls keep their space, so pinning changes nothing's size, stay in the tab order, and come back while focus is
    inside the bar. */
 .diff-gap[data-stuck] { box-shadow:var(--diff-header-shadow); }
-.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-gutter > *, .diff-gap-act > *, .diff-gap-controls > :not(.diff-gap-structure)) { opacity:0; pointer-events:none; }
+.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-gutter > *, .diff-gap-act > *, .diff-gap-lead > *, .diff-gap-controls > :not(.diff-gap-structure)) { opacity:0; pointer-events:none; }
 /* Following the reader, the pinned breadcrumb takes the room of the hidden action and controls, so outer levels fold
    only when the bar is truly narrow. They keep their place in the tab order, and come back with focus. A bar showing a
    message keeps its room: the message may wrap, and pinning never changes the bar's height. */
 .diff-gap[data-stuck][data-live]:not([data-message]):is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-act, .diff-gap-controls) { max-width:0; overflow:hidden; }
+.diff-gap[data-stuck][data-live]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { max-width:0; padding:0; border:0; }
 /* The hunk's own crumbs reveal; pinned, only the reader's crumbs act, and they only scroll. */
 .diff-gap[data-stuck]:not(:focus-within) .diff-gap-scope button.diff-gap-crumb { pointer-events:none; }
 .changes-diff :is(button, a, input, textarea, select, [tabindex]) { scroll-margin-top:var(--diff-sticky-offset); }

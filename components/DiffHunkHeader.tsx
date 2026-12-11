@@ -230,9 +230,15 @@ export function HeaderRow({
   action,
   since,
   tag,
+  lead,
 }: {
-  /** The hunk's code-class tag, first in the bar (lib/hunk-tags.ts). */
+  /** The hunk's code-class tag, first in the hunk's part of the bar, after `lead` (lib/hunk-tags.ts). */
   tag?: HeaderTag;
+  /**
+   * What the gap above the hunk leaves out (#563): changes another section, block or topic shows. It comes first, in a
+   * segment of its own, so the hunk's tag, location and lines that follow never read as its label.
+   */
+  lead?: ReactNode;
   gutter?: ReactNode;
   location?: ReactNode;
   controls?: ReactNode;
@@ -251,6 +257,11 @@ export function HeaderRow({
   return (
     <>
       <span className="diff-gap-gutter">{gutter}</span>
+      {lead && (
+        <span className="diff-gap-lead" data-gap-lead="">
+          {lead}
+        </span>
+      )}
       {tag && (
         <span className="diff-gap-tag">
           <HunkTagChip tag={tag} />
