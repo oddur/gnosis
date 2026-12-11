@@ -100,6 +100,8 @@ interface Pull extends FeedbackPage {
   baseRefOid: string;
   reviewThreads: Page<ThreadNode>;
 }
+/** A refused comment, in words, with a stable `code` for callers and tests. */
+const commentFailure = (code: string, message: string) => Object.assign(new Error(message), { code });
 /**
  * GitHub's refusal of a conversation comment, in words. A rate limit keeps its own message (`githubRateLimit`), and a
  * 403 for SAML single sign-on keeps GitHub's, which says which organization to authorize. Other errors pass through.
@@ -111,9 +113,14 @@ export function commentError(error: unknown): unknown {
   if (limited) return limited;
   if (status === 403 && (e?.response?.headers?.['x-github-sso'] || /\bSAML\b|single sign-on/i.test(e?.message ?? '')))
     return error;
-  if (status === 403) return new Error('GitHub refused the comment: your account cannot comment on this PR, or its conversation is locked.');
-  if (status === 404) return new Error('GitHub could not find this PR, or your account cannot see it.');
-  if (status === 422) return new Error('GitHub refused the comment. The conversation may be locked, or the text is not valid.');
+  if (status === 403)
+    return commentFailure('comment-forbidden', 'GitHub refused the comment: your account cannot comment on this PR, or its conversation is locked.');
+  if (status === 404) return commentFailure('pr-not-found', 'GitHub could not find this PR, or your account cannot see it.');
+  // GitHub's own reason for a 422 says what it refused; the generic text is only for an answer without one.
+  if (status === 422)
+    return e?.message?.trim()
+      ? error
+      : commentFailure('comment-invalid', 'GitHub refused the comment. The conversation may be locked, or the text is not valid.');
   return error;
 }
 /** A saved discussion older than this is never shown; the PR waits for GitHub instead. */
@@ -587,7 +594,7 @@ export function createReviewThreadService(now = Date.now) {
         const url = new URL(source.url);
         if (`${url.origin}${url.pathname}` !== req.prUrl.replace(/\/$/, ''))
           throw new Error('The feedback source URL is invalid.');
-        if (commentLocked(feedback)) throw new Error(LOCKED_CONVERSATION);
+        if (commentLocked(feedback)) throw commentFailure('conversation-locked', LOCKED_CONVERSATION);
         try {
           await client.issues.createComment({
             owner,
@@ -601,8 +608,8 @@ export function createReviewThreadService(now = Date.now) {
       } else if (req.action === 'comment') {
         // A top-level comment on the conversation, posted as written.
         const body = typeof req.body === 'string' ? req.body.trim() : '';
-        if (!body || body.length > 65000) throw new Error('Enter a comment of at most 65,000 characters.');
-        if (commentLocked(feedback)) throw new Error(LOCKED_CONVERSATION);
+        if (!body || body.length > 65000) throw commentFailure('comment-length', 'Enter a comment of at most 65,000 characters.');
+        if (commentLocked(feedback)) throw commentFailure('conversation-locked', LOCKED_CONVERSATION);
         try {
           await client.issues.createComment({ owner, repo, issue_number: pull_number, body });
         } catch (error) {

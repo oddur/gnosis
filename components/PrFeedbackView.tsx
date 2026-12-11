@@ -1073,6 +1073,15 @@ export function PrFeedbackView({
   // The PR a top-level comment goes to: the one shown, or the stack member chosen in Filter by PR.
   const commentUrl = prUrl || (subject.members.length === 1 ? subject.members[0].url : '');
   const commentFeedback = commentUrl ? discussions.values[commentUrl]?.feedback : undefined;
+  const commentBlockedReason = !commentUrl
+    ? 'choose-pr'
+    : isLocalUrl(commentUrl)
+      ? 'local'
+      : !account
+        ? 'signed-out'
+        : commentLocked(commentFeedback)
+          ? 'locked'
+          : undefined;
   const commentBlocked = !commentUrl
     ? 'Choose a PR in Filter by PR to comment on it.'
     : isLocalUrl(commentUrl)
@@ -1083,11 +1092,19 @@ export function PrFeedbackView({
           ? LOCKED_CONVERSATION
           : undefined;
   async function postComment(body: string) {
-    // The comment shows in the timeline at once: a filter that would hide it gives way to All.
+    // The comment shows in the timeline at once: a filter that would hide it gives way to All, and comes back if
+    // GitHub refuses the comment, unless the reader chose another filter meanwhile.
+    const previous = { filter, responseOnly };
     setFilter('all');
     setResponseOnly(false);
     setCompleted(false);
-    await window.electronAPI.feedbackAction({ prUrl: commentUrl, action: 'comment', body });
+    try {
+      await window.electronAPI.feedbackAction({ prUrl: commentUrl, action: 'comment', body });
+    } catch (error) {
+      setFilter((current) => (current === 'all' ? previous.filter : current));
+      setResponseOnly((current) => current || previous.responseOnly);
+      throw error;
+    }
     void refreshDiscussion(commentUrl).catch(() =>
       setWriteError('Comment posted. Could not refresh feedback; your comment was sent.')
     );
@@ -1408,6 +1425,7 @@ export function PrFeedbackView({
         <PrCommentComposer
           prUrl={commentUrl}
           blocked={commentBlocked}
+          blockedReason={commentBlockedReason}
           focusRequest={composeRequest}
           onFocusHandled={onComposeHandled}
           onPost={postComment}
@@ -1824,12 +1842,11 @@ function MessageEntry({
     [sent, setSent] = useState(false);
   const comment = item.comments[0];
   const failureKey = `feedback-reply:${feedbackKey(item)}`;
-  // The text in the reply box now, for Retry: it sends what the reader sees, edits included.
-  const latest = useRef(draft);
-  latest.current = draft;
+  // Written by id, so a failure or Retry reaches the draft after this row left the screen.
+  const draftId = useSessionDraftId(`feedback-reply:${feedbackKey(item)}`);
+  const replyingId = useSessionDraftId(`feedback-replying:${feedbackKey(item)}`);
   /** The reply shows at once, marked as sending. A failure brings the text back with Retry. */
-  function send(): Promise<unknown> {
-    const body = latest.current;
+  function send(body = draft): Promise<unknown> {
     if (sending || !body.trim()) return Promise.resolve();
     setSending(true);
     setSent(false);
@@ -1837,15 +1854,14 @@ function MessageEntry({
       key: failureKey,
       action: 'feedback-reply',
       body,
-      retry: send,
+      retry: () => send(retryText(readSessionDraft(draftId), body)),
       clear: () => {
-        latest.current = '';
-        setDraft('');
-        setReplying(false);
+        writeSessionDraft(draftId, '');
+        writeSessionDraft(replyingId, false);
       },
       restore: (text) => {
-        setDraft((current) => (current.trim() ? current : text));
-        setReplying(true);
+        writeSessionDraft(draftId, keptText(readSessionDraft(draftId), text));
+        writeSessionDraft(replyingId, true);
       },
       write: async () => {
         await onReply(body);
@@ -1867,8 +1883,13 @@ function MessageEntry({
       ) : (
         sent && <p role="status" className="feedback-sent">Reply posted to the PR discussion.</p>
       )}
-      {!replying && <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />}
-      {replying ? (
+      {!(replying && !replyBlocked) && <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />}
+      {replying && replyBlocked ? (
+        // The draft stays in the session, for when the conversation is unlocked.
+        <p className="feedback-comment-blocked" data-blocked="locked">
+          {LOCKED_CONVERSATION}
+        </p>
+      ) : replying ? (
         <form
           className="feedback-reply-form"
           onSubmit={(e) => {
@@ -1915,9 +1936,21 @@ function MessageEntry({
  * once as the reader's, marked as sending; a failure brings the text back with the error and Retry. The draft is kept
  * per PR for the session. ⌘↩ posts it; Esc leaves the field and keeps the draft.
  */
+/**
+ * The text to put back after a failed write: the failed text, below anything typed since, so neither is lost.
+ */
+function keptText(current: unknown, failed: string): string {
+  const now = typeof current === 'string' ? current : '';
+  if (!now.trim()) return failed;
+  return now.includes(failed.trim()) ? now : `${now.trimEnd()}\n\n${failed}`;
+}
+/** What Retry sends: the draft now, edits included, or the failed text when the draft is empty. Never nothing. */
+const retryText = (current: unknown, failed: string) => (typeof current === 'string' && current.trim() ? current : failed);
+
 function PrCommentComposer({
   prUrl,
   blocked,
+  blockedReason,
   focusRequest,
   onFocusHandled,
   onPost,
@@ -1925,14 +1958,15 @@ function PrCommentComposer({
   prUrl: string;
   /** Why the reader can't comment here; this line shows instead of the composer. */
   blocked?: string;
+  /** The reason as a stable name, on `data-blocked`: local, signed-out, locked or choose-pr. */
+  blockedReason?: string;
   focusRequest?: boolean;
   onFocusHandled?: () => void;
   onPost: (body: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useSessionDraft(`pr-comment:${prUrl}`, '');
-  // The text in the composer now, for Retry: it sends what the reader sees, edits included.
-  const latest = useRef(draft);
-  latest.current = draft;
+  // Written by id, so a failure or Retry reaches the draft after the composer left the screen.
+  const draftId = useSessionDraftId(`pr-comment:${prUrl}`);
   const field = useRef<HTMLTextAreaElement>(null);
   const section = useRef<HTMLElement>(null);
   const failureKey = `pr-comment:${prUrl}`;
@@ -1946,26 +1980,24 @@ function PrCommentComposer({
     (field.current ?? section.current)?.focus({ preventScroll: true });
     onFocusHandled?.();
   }, [focusRequest]);
-  function send(): Promise<unknown> {
-    const body = latest.current;
-    if (blocked || !body.trim()) return Promise.resolve();
+  function send(body = draft): Promise<unknown> {
+    if (!body.trim()) return Promise.resolve();
     return optimisticWrite({
       key: failureKey,
       action: 'pr-comment',
       body,
-      clear: () => {
-        latest.current = '';
-        setDraft('');
-      },
-      restore: (text) => setDraft((current) => (current.trim() ? current : text)),
+      clear: () => writeSessionDraft(draftId, ''),
+      restore: (text) => writeSessionDraft(draftId, keptText(readSessionDraft(draftId), text)),
       write: () => onPost(body),
-      retry: send,
+      retry: () => send(retryText(readSessionDraft(draftId), body)),
     });
   }
   return (
     <section ref={section} className="feedback-comment-composer" aria-label="Comment on this PR" tabIndex={-1}>
       {blocked ? (
-        <p className="feedback-comment-blocked">{blocked}</p>
+        <p className="feedback-comment-blocked" data-blocked={blockedReason}>
+          {blocked}
+        </p>
       ) : (
         <form
           onSubmit={(e) => {

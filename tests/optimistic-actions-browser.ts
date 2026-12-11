@@ -199,7 +199,6 @@ void app.whenReady().then(async () => {
     );
     // In view, below where the reader left the page: the restore of that offset stopped.
     await wait(`${PAGE}.scrollTop>120 && ${inView}`);
-    assert.equal(await js(`${composerText}.placeholder`), 'Comment on this PR');
 
     // A filter that would hide the new comment gives way to All when it posts.
     const filterButton = (name: string) =>
@@ -218,18 +217,27 @@ void app.whenReady().then(async () => {
     await waitForValue(win.webContents, timelineComments('Rebased on main.'), '1:0', 'GitHub’s read shows it once, as written');
 
     // ── A PR comment GitHub refuses: rolled back, the text kept with the reason, sent with ⌘↩ ──
+    // The filter that gave way to All comes back when GitHub refuses.
+    await js(`${filterButton('Unresolved')}.click()`);
+    await wait(`${filterButton('Unresolved')}?.getAttribute('aria-pressed')==='true'`);
     await type('.feedback-comment-composer textarea', 'Ready for another look.');
     await js(`${composerText}.focus()`);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers: ['meta'] });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter', modifiers: ['meta'] });
     await instantly(`${timelineComments('Ready for another look.')}==='1:1'`);
-    await settle('GitHub refused the comment: your account cannot comment on this PR.');
-    await wait(`!!${COMPOSER}?.querySelector('[role=alert]')`);
+    // The reader starts another comment while GitHub answers: the refused text is put back below it, not dropped.
+    await type('.feedback-comment-composer textarea', 'Also rebased.');
+    await settle('Resource not accessible by integration');
+    await wait(`!!${COMPOSER}?.querySelector('[role=alert][data-action="pr-comment"]')`);
+    await wait(`${filterButton('Unresolved')}?.getAttribute('aria-pressed')==='true'`);
+    await js(`${filterButton('All')}.click()`);
+    await wait(`${filterButton('All')}?.getAttribute('aria-pressed')==='true'`);
     assert.equal(await js(timelineComments('Ready for another look.')), '0:0', 'The sending comment is gone');
-    assert.equal(await js(`${composerText}.value`), 'Ready for another look.', 'The text is back in the composer');
-    const commentAlert = await js<string>(`${COMPOSER}.querySelector('[role=alert]').textContent`);
-    assert.match(commentAlert, /Comment wasn’t posted/);
-    assert.match(commentAlert, /cannot comment on this PR/);
+    assert.equal(
+      await js(`${composerText}.value`),
+      'Also rebased.\n\nReady for another look.',
+      'Both texts are in the composer: the new one, then the refused one'
+    );
     await capture('pr-comment-error');
     // Retry sends the text as the reader edited it after the failure, not the text that failed.
     await type('.feedback-comment-composer textarea', 'Ready for another look, rebased.');
@@ -246,14 +254,23 @@ void app.whenReady().then(async () => {
     const replies = "document.querySelectorAll('.feedback-timeline .feedback-message-footer').length";
     await wait(`${replies}>0`);
     await type('.feedback-comment-composer textarea', 'Draft while locked.');
+    // An open reply form gives way too, and keeps its draft.
+    await js("[...document.querySelectorAll('.feedback-timeline .feedback-message-footer button')].at(-1).click()");
+    await wait("!!document.querySelector('.feedback-timeline .feedback-reply-form textarea')");
+    await type('.feedback-timeline .feedback-reply-form textarea', 'Reply while locked.');
     await js(`window.optimisticFixture.lock(${u}, true)`);
     await refreshed();
-    await wait(`${COMPOSER}?.querySelector('.feedback-comment-blocked')?.textContent.includes('locked') && ${replies}===0`);
+    await wait(
+      `!!${COMPOSER}?.querySelector('[data-blocked=locked]') && ${replies}===0 && !document.querySelector('.feedback-timeline .feedback-reply-form') && !!document.querySelector('.feedback-timeline article [data-blocked=locked]')`
+    );
     assert.equal(await js(`!!${composerText}`), false, 'No composer on a locked conversation');
     await capture('pr-comment-locked');
     await js(`window.optimisticFixture.lock(${u}, false)`);
     await refreshed();
-    await wait(`${composerText}?.value==='Draft while locked.' && ${replies}>0`);
+    await wait(
+      `${composerText}?.value==='Draft while locked.' && ${replies}>0 && document.querySelector('.feedback-timeline .feedback-reply-form textarea')?.value==='Reply while locked.'`
+    );
+    await click('Cancel', "document.querySelector('.feedback-timeline .feedback-reply-form')");
     await type('.feedback-comment-composer textarea', '');
 
     // ── Resolve: at once, rolled back on failure, then resolved ──
