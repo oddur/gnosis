@@ -183,6 +183,8 @@ export interface ScoredAnswer {
   kind: ComprehensionQuestion['kind'];
   /** The question needs facts outside the diff (cases.ts `needsContext`). */
   needsContext?: boolean;
+  /** The answer hinges on a cross-file effect (cases.ts `crossFile`). */
+  crossFile?: boolean;
   answer: string;
   passages: string[];
   /** Undefined when the judge failed: the answer is unscored and left out of the metrics. */
@@ -233,6 +235,7 @@ export function scoreAnswers(
       id: question.id,
       kind: question.kind,
       ...(question.needsContext ? { needsContext: true } : {}),
+      ...(question.crossFile ? { crossFile: true } : {}),
       answer: answer.answer,
       passages: answer.passages,
       ...(grade ? { judge: grade } : {}),

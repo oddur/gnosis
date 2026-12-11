@@ -1,0 +1,34 @@
+diff --git a/src/cache/session-cache.ts b/src/cache/session-cache.ts
+index 6cbd27b..03d7a07 100644
+--- a/src/cache/session-cache.ts
++++ b/src/cache/session-cache.ts
+@@ -1,5 +1,8 @@
+ import type { CacheStore } from './store';
+ 
++/** Half an hour. */
++export const SESSION_TTL_SECONDS = 1800;
++
+ export interface Session {
+   userId: string;
+   createdAt: number;
+@@ -14,6 +17,6 @@ export class SessionCache {
+   }
+ 
+   async save(id: string, session: Session): Promise<void> {
+-    await this.store.set(`session:${id}`, JSON.stringify(session));
++    await this.store.set(`session:${id}`, JSON.stringify(session), SESSION_TTL_SECONDS);
+   }
+ }
+diff --git a/src/cache/store.ts b/src/cache/store.ts
+index 73d9862..9e5d720 100644
+--- a/src/cache/store.ts
++++ b/src/cache/store.ts
+@@ -1,6 +1,7 @@
+ /** Where the app keeps short-lived values: Redis in production, memory in tests and local runs. */
+ export interface CacheStore {
+   get(key: string): Promise<string | undefined>;
+-  set(key: string, value: string): Promise<void>;
++  /** Keeps `value` for `ttlSeconds`, then forgets it. */
++  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+   delete(key: string): Promise<void>;
+ }

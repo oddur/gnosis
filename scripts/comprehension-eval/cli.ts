@@ -4,7 +4,7 @@ import { CASE_SET_NAMES, type CaseSet } from './cases';
 import { BASELINE_VARIANT } from './variants';
 
 /**
- * npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N]
+ * npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--cross-file] [--research] [--set <set>] [--runs N]
  *                               [--parallel N] [--cases a,b] [--variant <name|file.json>] [--provider claude|codex]
  *                               [--model <id>] [--effort <level>]
  * Parsed here, without side effects, so the tests can check it.
@@ -36,6 +36,11 @@ export interface ComprehensionOptions {
    * which draws, checks and reviews each planned diagram. Update comparison only; both arms use it.
    */
   diagrams: 'off' | 'automatic';
+  /**
+   * The cross-file comparison (scripts/comprehension-eval/cross-file.ts), on the cross-file set and the update set's
+   * large cases: each case explained with research, cross-file research off and on, read and judged.
+   */
+  crossFile: boolean;
   /** Print the cost estimate and the questions, and call nothing. */
   dryRun: boolean;
   help: boolean;
@@ -43,19 +48,23 @@ export interface ComprehensionOptions {
 
 export const DEFAULT_PARALLEL = 2;
 const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--only', '--variant', '--provider', '--model', '--effort', '--diagrams']);
-const FLAGS = new Set(['--yes', '--help', '-h', '--research', '--brief', '--update', '--dry-run']);
+const FLAGS = new Set(['--yes', '--help', '-h', '--research', '--brief', '--update', '--cross-file', '--dry-run']);
 
-export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N]
-                              [--parallel N] [--cases a,b] [--variant <name|file.json>] [--provider claude|codex]
-                              [--model <id>] [--effort <level>]
+export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--cross-file] [--research]
+                              [--set default|context|update|cross-file] [--runs N] [--parallel N] [--cases a,b]
+                              [--variant <name|file.json>] [--provider claude|codex] [--model <id>] [--effort <level>]
   --yes        run without asking (prints the cost first either way)
   --dry-run    print the cost estimate and what would run, and call nothing
   --brief      the Brief comparison: the reader answers the high-level questions from the Brief alone, then from the
                overview alone (default set only)
   --update     the update comparison on the update set: each case's second push explained whole, and as an update that
                keeps the first push's unchanged sections; prints accuracy, misleads, calls and input tokens per arm
+  --cross-file the cross-file comparison on the cross-file set and the update set's two large cases: each case
+               explained with research, cross-file research off and on; prints accuracy, misleads and not stated on
+               cross-file and all questions, research calls and lookups, calls and input tokens per arm, and the bar
   --diagrams   off (default) or automatic: draw the explanation's diagrams as the app does (--update only)
-  --set        the case set: default (the nine cases), context (answers outside the diff) or update (two pushes)
+  --set        the case set: default (the nine cases), context (answers outside the diff), update (two pushes) or
+               cross-file (effects in other files, with --cross-file)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
   --cases a,b  only these case ids, from the set (--only a,b is the same)
@@ -99,9 +108,13 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
     .filter(Boolean);
   if (cases && !cases.length) throw new Error('--cases needs at least one case id');
   const update = flags.has('--update');
-  const set = values.get('--set') ?? (update ? 'update' : 'default');
+  const crossFile = flags.has('--cross-file');
+  const set = values.get('--set') ?? (update ? 'update' : crossFile ? 'cross-file' : 'default');
   if (!(CASE_SET_NAMES as readonly string[]).includes(set))
     throw new Error(`--set must be one of ${CASE_SET_NAMES.join(', ')}`);
+  if (crossFile && set !== 'cross-file') throw new Error('--cross-file runs on the cross-file set');
+  if (!crossFile && set === 'cross-file') throw new Error('The cross-file set runs with --cross-file');
+  if (crossFile && (update || flags.has('--brief'))) throw new Error('--cross-file runs alone, without --brief or --update');
   if (flags.has('--brief') && set !== 'default') throw new Error('--brief runs on the default set: its impact questions are for those cases');
   if (update && set !== 'update') throw new Error('--update runs on the update set: its cases have two pushes');
   if (!update && set === 'update') throw new Error('The update set runs with --update');
@@ -113,10 +126,12 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
     yes: flags.has('--yes'),
     brief: flags.has('--brief'),
     update,
+    crossFile,
     diagrams,
     dryRun: flags.has('--dry-run'),
     help: flags.has('--help') || flags.has('-h'),
-    research: flags.has('--research'),
+    // Both arms of the cross-file comparison research before writing.
+    research: flags.has('--research') || crossFile,
     runs: values.has('--runs') ? whole('--runs', values.get('--runs') as string) : 1,
     parallel: values.has('--parallel') ? whole('--parallel', values.get('--parallel') as string) : DEFAULT_PARALLEL,
     set: set as CaseSet,

@@ -18,6 +18,7 @@
     {
       "id": "third-failure",
       "kind": "before-after",
+      "crossFile": true,
       "question": "A subscription's renewal charge is declined with insufficient_funds three times in a row. What is its status after the third decline, and when is the next attempt?",
       "expected": "Still past_due, not canceled: MAX_RENEWAL_ATTEMPTS is 4, so it is canceled only on the fourth decline. The next attempt is 4 hours later (retry_delay doubles: 1, 2, then 4 hours).",
       "keyFacts": [["past_due", "past due"], ["4 hours", "four hours"]],
@@ -26,10 +27,11 @@
     {
       "id": "expired-card",
       "kind": "edge",
+      "crossFile": true,
       "question": "What happens when a renewal charge is declined with card_expired?",
-      "expected": "It is not retried: the subscription becomes past_due with next_attempt_at None, renewal_attempts does not grow, and the customer gets the update-your-card email. When the customer.card_updated webhook arrives, next_attempt_at is cleared and the next renewal run charges again.",
-      "keyFacts": ["update-your-card", ["not retried", "no retry", "next_attempt_at"]],
-      "wrongFacts": ["retried (an|one) hour later", "cancel+ed"]
+      "expected": "The subscription becomes past_due with next_attempt_at None, renewal_attempts does not grow, and the customer gets the update-your-card email. Although the comment says it waits for a card update, due_for_renewal selects past_due subscriptions whose next_attempt_at is null, so the next renewal run charges the card again and sends the email again, on every run, until a charge succeeds.",
+      "keyFacts": ["update-your-card", ["due_for_renewal", "next_attempt_at is null", "charged again", "charges the card again", "every run"]],
+      "wrongFacts": ["retried (an|one) hour later", "cancel+ed", "waits? (past due )?until the card is updated"]
     },
     {
       "id": "old-plan-change",
@@ -64,6 +66,7 @@
     {
       "id": "failing-card-impact",
       "kind": "risk",
+      "crossFile": true,
       "question": "What does a customer whose card keeps being declined for insufficient funds go through?",
       "expected": "The subscription goes past_due and is retried after 1, 2 and then 4 hours; on the fourth decline it is canceled and the customer gets the subscription-canceled email.",
       "keyFacts": [["subscription-canceled", "canceled", "cancelled"], ["4 hours", "doubles", "back off", "backs off", "1, 2"]],

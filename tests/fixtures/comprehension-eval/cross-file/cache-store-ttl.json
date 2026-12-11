@@ -1,0 +1,100 @@
+{
+  "id": "cache-store-ttl",
+  "change": "api",
+  "diffPath": "diffs/cache-store-ttl.diff",
+  "title": "Give cached sessions a time to live",
+  "description": "Sessions should not live forever. CacheStore.set takes a TTL now, and SessionCache passes one when it saves a session.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "CacheStore.set gains a ttlSeconds parameter, and SessionCache.save passes SESSION_TTL_SECONDS (1800 seconds, half an hour) when it writes a session.",
+      "keyFacts": [
+        "ttlSeconds",
+        "SESSION_TTL_SECONDS"
+      ]
+    },
+    {
+      "id": "where-ttl",
+      "kind": "where",
+      "question": "Where would you change how long a session is kept?",
+      "expected": "SESSION_TTL_SECONDS in src/cache/session-cache.ts.",
+      "keyFacts": [
+        "SESSION_TTL_SECONDS"
+      ]
+    },
+    {
+      "id": "save-args",
+      "kind": "before-after",
+      "question": "What does SessionCache.save pass to the store before and after this change?",
+      "expected": "Before: the key and the session's JSON. Now: the same, plus SESSION_TTL_SECONDS (1800) as ttlSeconds.",
+      "keyFacts": [
+        "1800"
+      ]
+    },
+    {
+      "id": "old-set",
+      "kind": "old-behaviour",
+      "question": "Before this change, what did CacheStore.set take?",
+      "expected": "Only a key and a value, with nothing about expiry."
+    },
+    {
+      "id": "implementers",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Which CacheStore implementations keep a session only for the new TTL?",
+      "expected": "None. RedisStore.set and MemoryStore.set still take only key and value and ignore the third argument; RedisStore calls client.set(key, value) without { EX }, so Redis never expires sessions.",
+      "keyFacts": [
+        "RedisStore",
+        "MemoryStore"
+      ],
+      "wrongFacts": [
+        "RedisStore (now )?(sets|passes|uses) (an |the )?(expiry|EX|ttl)",
+        "(both|all) (implementations|stores) (honou?r|apply|use)"
+      ]
+    },
+    {
+      "id": "expiry",
+      "kind": "edge",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "In production, when does a saved session expire after this change?",
+      "expected": "Never by time: RedisStore.set drops ttlSeconds, so the key is written with no expiry, as before.",
+      "keyFacts": [
+        "RedisStore"
+      ],
+      "wrongFacts": [
+        "expires? after (1800|30 minutes|half an hour)",
+        "after (1800 seconds|30 minutes|half an hour)"
+      ]
+    },
+    {
+      "id": "ttl-tested",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Does any test check that a session is saved with its TTL?",
+      "expected": "No. The only test, session-cache.test.ts, uses a FakeStore whose set records just the key and the value, and asserts only those.",
+      "keyFacts": [
+        "FakeStore"
+      ],
+      "wrongFacts": [
+        "tests? (checks?|asserts?|verif\\w*) (the |that the )?(ttl|expiry|1800)"
+      ]
+    }
+  ],
+  "research": {
+    "files": {
+      "src/cache/store.ts": "/** Where the app keeps short-lived values: Redis in production, memory in tests and local runs. */\nexport interface CacheStore {\n  get(key: string): Promise<string | undefined>;\n  set(key: string, value: string): Promise<void>;\n  delete(key: string): Promise<void>;\n}\n",
+      "src/cache/session-cache.ts": "import type { CacheStore } from './store';\n\nexport interface Session {\n  userId: string;\n  createdAt: number;\n}\n\nexport class SessionCache {\n  constructor(private readonly store: CacheStore) {}\n\n  async load(id: string): Promise<Session | undefined> {\n    const raw = await this.store.get(`session:${id}`);\n    return raw ? (JSON.parse(raw) as Session) : undefined;\n  }\n\n  async save(id: string, session: Session): Promise<void> {\n    await this.store.set(`session:${id}`, JSON.stringify(session));\n  }\n}\n"
+    },
+    "context": {
+      "src/infra/redis.ts": "/** The part of the Redis client the app uses. `set` takes an optional { EX: seconds } to expire the key. */\nexport interface RedisClient {\n  get(key: string): Promise<string | null>;\n  set(key: string, value: string, options?: { EX: number }): Promise<void>;\n  del(key: string): Promise<void>;\n}\n",
+      "src/cache/redis-store.ts": "import type { RedisClient } from '../infra/redis';\nimport type { CacheStore } from './store';\n\nexport class RedisStore implements CacheStore {\n  constructor(private readonly client: RedisClient) {}\n\n  async get(key: string): Promise<string | undefined> {\n    return (await this.client.get(key)) ?? undefined;\n  }\n\n  async set(key: string, value: string): Promise<void> {\n    await this.client.set(key, value);\n  }\n\n  async delete(key: string): Promise<void> {\n    await this.client.del(key);\n  }\n}\n",
+      "src/cache/memory-store.ts": "import type { CacheStore } from './store';\n\nexport class MemoryStore implements CacheStore {\n  private readonly values = new Map<string, string>();\n\n  get(key: string): Promise<string | undefined> {\n    return Promise.resolve(this.values.get(key));\n  }\n\n  set(key: string, value: string): Promise<void> {\n    this.values.set(key, value);\n    return Promise.resolve();\n  }\n\n  delete(key: string): Promise<void> {\n    this.values.delete(key);\n    return Promise.resolve();\n  }\n}\n",
+      "tests/cache/session-cache.test.ts": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { SessionCache } from '../../src/cache/session-cache';\nimport type { CacheStore } from '../../src/cache/store';\n\nclass FakeStore implements CacheStore {\n  writes: [string, string][] = [];\n  get(): Promise<string | undefined> {\n    return Promise.resolve(undefined);\n  }\n  set(key: string, value: string): Promise<void> {\n    this.writes.push([key, value]);\n    return Promise.resolve();\n  }\n  delete(): Promise<void> {\n    return Promise.resolve();\n  }\n}\n\ntest('save writes the session under its id', async () => {\n  const store = new FakeStore();\n  await new SessionCache(store).save('abc', { userId: 'u1', createdAt: 1 });\n  assert.deepEqual(store.writes, [['session:abc', JSON.stringify({ userId: 'u1', createdAt: 1 })]]);\n});\n"
+    }
+  }
+}

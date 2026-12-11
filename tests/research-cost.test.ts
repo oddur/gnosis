@@ -628,3 +628,37 @@ void test('single-pass and local explanations say why research was skipped, neve
     assert.doesNotMatch(researchActivityNote(skipped(reason)), /Unavailable/);
   }
 });
+
+void test('cross-file research: an answer from the cache still says which finding answered the question', async () => {
+  const cache = createFindingsCache(memoryStorage());
+  const questions = ['[callers-contract] PriceCache: Do callers still hold?', '[tested] PriceCache: Is it tested?'];
+  const topics = [{ ...topic('slide-1', questions), typedQuestions: [
+    { kind: 'callers-contract' as const, target: 'PriceCache', question: 'Do callers still hold?' },
+    { kind: 'tested' as const, target: 'PriceCache', question: 'Is it tested?' },
+  ] }];
+  // The first run answers the first question and finds nothing for the second; the second run reuses both.
+  const first = researcher((_questions, rev) => [fact(rev, 1)]);
+  await runTopicResearch({ topics, pr: pr(A, B), deps: deps(first, cache), change: LARGE, crossFile: {} });
+  const second = researcher();
+  const outcome = await runTopicResearch({ topics, pr: pr(A, B), deps: deps(second, cache), change: LARGE, crossFile: {} });
+  assert.equal(second.calls.length, 0, 'the cache answers the topic whole');
+  const [callers, tested] = outcome.coverage?.get('slide-1') ?? [];
+  assert.equal(callers.status, 'answered');
+  assert.deepEqual(callers.ids, [(outcome.findings.get('slide-1') ?? [])[0]?.id], 'the cached finding’s id, as numbered');
+  assert.equal(tested.status, 'open');
+});
+
+void test('cross-file research: when every topic with questions is chore or tests, research says so', async () => {
+  const stub = researcher();
+  const outcome = await runTopicResearch({
+    topics: [{ ...topic('slide-1', ['Is it tested?'], ['tests/cache.test.ts']), risk: { lookClosely: false, outside: 0, choreOrTests: true } }],
+    pr: pr(A, B),
+    deps: deps(stub),
+    change: LARGE,
+    crossFile: {},
+  });
+  assert.equal(stub.calls.length, 0);
+  assert.equal(outcome.summary.skipped, 'chore-only');
+  assert.match(researchActivityNote(outcome.summary), /tests or chores/);
+  assert.match(researchText(outcome.summary), /tests or chores/);
+});

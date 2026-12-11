@@ -1,4 +1,5 @@
 import type { Finding, FindingSource, ResearchPr, ResearchTopic } from './research-findings';
+import { questionRecipesSection } from './research-questions';
 import { RESEARCH_CODE_TOOLS, RESEARCH_GITHUB_TOOLS } from './research-tools-types';
 
 /**
@@ -21,15 +22,23 @@ export const FINDINGS_OUTPUT_SCHEMA = `{
   ]
 }`;
 
-/** The researcher's system prompt. `maxLookups` is the call's tool budget. */
-export function researcherSystem(maxLookups: number): string {
+/**
+ * The researcher's system prompt. `maxLookups` is the call's tool budget. With `typed` (cross-file research), the
+ * prompt is the same for every call, so a run's calls share the prompt cache: it carries each question kind's recipe
+ * (lib/research-questions.ts), and the budget and the topic's impact map are in the message instead.
+ */
+export function researcherSystem(maxLookups: number | undefined, options: { typed?: boolean } = {}): string {
+  const stop = options.typed
+    ? '3. Stop when every question is answered or you have used the LOOKUP BUDGET the message gives.'
+    : `3. Stop when every question is answered or you have used ${maxLookups ?? 0} tool calls.`;
+  const recipes = options.typed ? `\n\n${questionRecipesSection()}` : '';
   return `RESEARCHER
 You research one topic of a pull request so its explanation can state facts beyond the diff. You read code only through the research tools, pinned to the PR's base and head commits. You have no shell, no editor and no web.
 
 ORDER OF WORK
 1. First read the repository's AGENTS.md and CLAUDE.md at the head commit, when they exist: they say how the code is organized.
 2. Answer the topic's OPEN QUESTIONS with the tools. Code at the PR's commits: ${RESEARCH_CODE_TOOLS.join(', ')}. GitHub reads: ${RESEARCH_GITHUB_TOOLS.join(', ')}.
-3. Stop when every question is answered or you have used ${maxLookups} tool calls.
+${stop}${recipes}
 
 FINDINGS
 - Each finding is one sentence: one claim.
@@ -66,36 +75,50 @@ const topicLines = (topic: ResearchTopic) => [
  * numbered across all topics, so each finding's "question" names its topic too.
  */
 export function researcherMessageAll(
-  topics: readonly { topic: ResearchTopic; questions: readonly string[] }[],
-  pr: ResearchPr
+  topics: readonly { topic: ResearchTopic; questions: readonly string[]; impact?: string }[],
+  pr: ResearchPr,
+  /** Cross-file research: the call's budget, given here rather than in the shared system prompt. */
+  extra: { lookups?: number } = {}
 ): string {
   let number = 0;
   return [
     ...prLines(pr),
-    ...topics.flatMap(({ topic, questions }) => [
+    ...topics.flatMap(({ topic, questions, impact }) => [
       ...topicLines(topic),
+      impact ?? '',
       '<open_questions>',
       ...questions.map((question) => `${++number}. ${question}`),
       '</open_questions>',
       '</topic>',
     ]),
     '',
+    extra.lookups !== undefined ? `LOOKUP BUDGET: ${extra.lookups} tool calls for every topic together.` : '',
     'Research the open questions of every topic within one budget, and return the findings as JSON.',
   ]
     .filter((line) => line !== '')
     .join('\n');
 }
 
-/** The researcher's message: the PR, the topic and its open questions. */
-export function researcherMessage(topic: ResearchTopic, questions: readonly string[], pr: ResearchPr): string {
+/**
+ * The researcher's message: the PR, the topic and its open questions. Cross-file research adds the topic's part of the
+ * impact map (`impact`, lib/impact-map.ts `topicImpactSection`) and the call's budget.
+ */
+export function researcherMessage(
+  topic: ResearchTopic,
+  questions: readonly string[],
+  pr: ResearchPr,
+  extra: { lookups?: number; impact?: string } = {}
+): string {
   return [
     ...prLines(pr),
     ...topicLines(topic),
     '</topic>',
+    extra.impact ?? '',
     '<open_questions>',
     ...questions.map((question, index) => `${index + 1}. ${question}`),
     '</open_questions>',
     '',
+    extra.lookups !== undefined ? `LOOKUP BUDGET: ${extra.lookups} tool calls.` : '',
     'Research the open questions and return the findings as JSON.',
   ]
     .filter((line) => line !== '')

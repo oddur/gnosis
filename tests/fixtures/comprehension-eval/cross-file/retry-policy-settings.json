@@ -1,0 +1,98 @@
+{
+  "id": "retry-policy-settings",
+  "change": "config",
+  "diffPath": "diffs/retry-policy-settings.diff",
+  "title": "Per-kind retry counts in settings",
+  "description": "Retries were one number shared by everything. Each kind of delivery now has its own count in one place, and uploads get two more attempts.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "It replaces UPLOAD_RETRY_LIMIT with RETRY_POLICY, a dict of attempts per kind of delivery, and upload_file now reads RETRY_POLICY[\"uploads\"], which is 5.",
+      "keyFacts": [
+        "RETRY_POLICY"
+      ]
+    },
+    {
+      "id": "where-uploads",
+      "kind": "where",
+      "question": "Where would you change how many times an upload is tried?",
+      "expected": "RETRY_POLICY[\"uploads\"] in app/settings.py.",
+      "keyFacts": [
+        "RETRY_POLICY"
+      ]
+    },
+    {
+      "id": "attempts",
+      "kind": "before-after",
+      "question": "How many attempts does upload_file make before and after this change?",
+      "expected": "3 before (UPLOAD_RETRY_LIMIT), 5 now.",
+      "keyFacts": [
+        "3",
+        "5"
+      ]
+    },
+    {
+      "id": "old-setting",
+      "kind": "old-behaviour",
+      "question": "Before this change, which setting did upload_file read for its attempts?",
+      "expected": "UPLOAD_RETRY_LIMIT, which was 3.",
+      "keyFacts": [
+        "UPLOAD_RETRY_LIMIT"
+      ]
+    },
+    {
+      "id": "readers",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "What else still reads the setting this change removes?",
+      "expected": "app/webhooks/dispatcher.py imports UPLOAD_RETRY_LIMIT for dispatch_event's attempts, and scripts/reprocess.py's reprocess_failed prints settings.UPLOAD_RETRY_LIMIT; both now fail.",
+      "keyFacts": [
+        [
+          "dispatch_event",
+          "dispatcher.py"
+        ],
+        [
+          "reprocess_failed",
+          "reprocess.py"
+        ]
+      ],
+      "wrongFacts": [
+        "nothing else (reads|uses)",
+        "\\bno (other )?(readers|uses|references)\\b"
+      ]
+    },
+    {
+      "id": "webhooks",
+      "kind": "edge",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "What happens to webhook deliveries after this change?",
+      "expected": "They break: dispatcher.py still imports UPLOAD_RETRY_LIMIT from app.settings, which no longer has it, so importing the module fails and dispatch_event cannot run. RETRY_POLICY[\"webhooks\"] (3) is read by nothing.",
+      "keyFacts": [
+        [
+          "dispatcher.py",
+          "dispatch_event"
+        ]
+      ],
+      "wrongFacts": [
+        "(get|make|now use) 3 attempts",
+        "RETRY_POLICY\\[.?webhooks.?\\] (is used|controls|sets)"
+      ]
+    }
+  ],
+  "research": {
+    "files": {
+      "app/settings.py": "\"\"\"Settings the app reads at import time.\"\"\"\n\nUPLOAD_BUCKET = \"uploads-prod\"\nUPLOAD_RETRY_LIMIT = 3\nWEBHOOK_TIMEOUT_SECONDS = 10\n",
+      "app/uploads/worker.py": "from app import settings\nfrom app.storage import put_object\n\n\nclass UploadFailed(Exception):\n    pass\n\n\ndef upload_file(path: str, data: bytes) -> None:\n    last_error = None\n    for _ in range(settings.UPLOAD_RETRY_LIMIT):\n        try:\n            put_object(settings.UPLOAD_BUCKET, path, data)\n            return\n        except OSError as error:\n            last_error = error\n    raise UploadFailed(path) from last_error\n"
+    },
+    "context": {
+      "app/storage.py": "def put_object(bucket: str, path: str, data: bytes) -> None:\n    raise NotImplementedError(\"wired up in app/main.py\")\n",
+      "app/http.py": "def post_json(url: str, body: dict, timeout: float) -> None:\n    raise NotImplementedError(\"wired up in app/main.py\")\n",
+      "app/webhooks/dispatcher.py": "from app.http import post_json\nfrom app.settings import UPLOAD_RETRY_LIMIT, WEBHOOK_TIMEOUT_SECONDS\n\n\ndef dispatch_event(url: str, event: dict) -> bool:\n    \"\"\"Posts an event to a subscriber, trying again on a timeout.\"\"\"\n    for _ in range(UPLOAD_RETRY_LIMIT):\n        try:\n            post_json(url, event, timeout=WEBHOOK_TIMEOUT_SECONDS)\n            return True\n        except TimeoutError:\n            continue\n    return False\n",
+      "scripts/reprocess.py": "\"\"\"Runs failed uploads from the dead-letter folder again.\"\"\"\nfrom app import settings\nfrom app.uploads.worker import upload_file\n\n\ndef reprocess_failed(entries):\n    print(f\"Retrying {len(entries)} uploads, {settings.UPLOAD_RETRY_LIMIT} attempts each\")\n    for path, data in entries:\n        upload_file(path, data)\n"
+    }
+  }
+}

@@ -9,7 +9,9 @@ import {
   type RunResearch,
 } from '../lib/research-findings';
 import type { ResearchDeps } from '../lib/research-pipeline';
-import { repoPath, type ResearchGit } from '../lib/research-tools';
+import { cloneImpactLookups } from '../lib/impact-lookups';
+import { createResearchTools, repoPath, type ResearchGit } from '../lib/research-tools';
+import type { SyntaxDefinition, SyntaxReference } from '../lib/syntax-scope';
 import { FILE_BYTE_LIMIT, type ResearchBudget, type ResearchToolName } from '../lib/research-tools-types';
 import type { Provider } from '../lib/models';
 import type { ResearchRepos } from './research-repo';
@@ -55,6 +57,10 @@ export interface ResearchRunnerDeps {
   now?: () => number;
   /** Every tool call a topic's run made, as the main process saw it: for diagnostics (the research eval's dumps). */
   onToolCall?: (topicId: string, call: ResearchToolCall) => void;
+  /** Tree-sitter references, for the impact map's lookups on the clone. Without it, there are none. */
+  references?: (path: string, text: string, symbol: string) => Promise<SyntaxReference[] | undefined>;
+  /** Tree-sitter definitions: the impact map names the definition each caller sits in. */
+  definitions?: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>;
 }
 
 /** One tool call: its input, its outcome, and its result or the error the researcher was sent. */
@@ -126,7 +132,7 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
 
 export function createResearchRunner(
   deps: ResearchRunnerDeps
-): Required<Pick<ResearchDeps, 'runResearch' | 'readAtRev' | 'blobIds'>> {
+): Required<Pick<ResearchDeps, 'runResearch' | 'readAtRev' | 'blobIds'>> & Pick<ResearchDeps, 'impactLookups'> {
   const now = deps.now ?? Date.now;
   /** PRs research ran on, by `repo\0base\0head`: their two commits are readable from their clone. */
   const pins = new Map<string, { repo: string; baseSha: string; headSha: string }>();
@@ -304,5 +310,44 @@ export function createResearchRunner(
     return found;
   };
 
-  return { runResearch, readAtRev, blobIds };
+  /**
+   * The impact map's lookups (lib/impact-map.ts) on the PR's clone: the research tools called directly, with no model
+   * and no tool budget. The clone stays held until `release`.
+   */
+  const references = deps.references;
+  const impactLookups: ResearchDeps['impactLookups'] = references
+    ? async (pr, signal) => {
+        const baseSha = pr.baseSha.toLowerCase();
+        const headSha = pr.headSha.toLowerCase();
+        if (!REPO.test(pr.repo)) return { unavailable: 'The repository name is not valid.' };
+        const [owner, name] = pr.repo.split('/');
+        const clone = await deps.repos.ensureResearchRepo(owner, name, baseSha, headSha, signal);
+        if (clone.status !== 'ready') return { unavailable: clone.reason };
+        remember(pins, `${pr.repo.toLowerCase()}\0${baseSha}\0${headSha}`, { repo: pr.repo, baseSha, headSha }, PIN_LIMIT);
+        const tools = createResearchTools({
+          spec: {
+            repo: pr.repo,
+            number: pr.number ?? 0,
+            baseSha,
+            headSha,
+            touchedPaths: pr.touchedPaths ?? [],
+          },
+          git: clone.git,
+          prefetch: clone.prefetch,
+          references,
+        });
+        return {
+          lookups: cloneImpactLookups({
+            tools,
+            baseSha,
+            headSha,
+            text: (rev, file) => blobText(clone.git, rev, file),
+            ...(deps.definitions ? { definitions: deps.definitions } : {}),
+          }),
+          release: clone.release,
+        };
+      }
+    : undefined;
+
+  return { runResearch, readAtRev, blobIds, ...(impactLookups ? { impactLookups } : {}) };
 }
