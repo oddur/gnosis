@@ -1,0 +1,305 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { encryptPayload, exportShareKey, generateShareKey, shareLinkUrl } from '../lib/share-crypto';
+import {
+  SHARE_EXPIRY_DAYS,
+  SHARE_MAX_VERSION_BYTES,
+  ShareApiError,
+  type ShareClient,
+  type ShareDevicePoll,
+  type ShareExpiryDays,
+  type ShareLinkPreview,
+  type ShareSession,
+} from '../lib/share-client';
+import type { SecureEncryption } from './secure-json-store';
+import { createSecureJsonStore } from './secure-json-store';
+
+/**
+ * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
+ *
+ * - **Sign-in:** GitHub's device flow through the Worker, with no scopes. The Worker's session (access and refresh
+ *   tokens) is kept encrypted with the system keychain (safeStorage), as the GitHub token is, and never goes to the
+ *   renderer, its preferences or the logs. The app's GitHub token is never sent.
+ * - **A link:** the snapshot is checked, encrypted under a new random key (lib/share-crypto.ts), and uploaded. The key
+ *   goes only into the link's fragment and into this device's encrypted list of links, with the link's delete token,
+ *   title and repositories, so the Settings list can rebuild the link and delete it after sign-out. The server sees
+ *   only ciphertext, and the preview text only when the user opts in.
+ * - **Fail closed:** the link is shown only after the Worker confirmed it and the key was saved here. If the key can't
+ *   be saved, the new link is deleted again.
+ */
+
+export interface ShareStatus {
+  signedIn: boolean;
+  login: string | null;
+}
+
+export interface ShareSignInPrompt {
+  id: string;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+}
+
+export interface ShareLinkOptions {
+  expiresInDays: ShareExpiryDays;
+  preview: ShareLinkPreview | null;
+}
+
+/** One link this device made: what rebuilds its URL and deletes it. Stored encrypted only. */
+export interface StoredShareLink {
+  id: string;
+  key: string;
+  deleteToken: string;
+  title: string;
+  repos: string[];
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+export interface ShareLinkResult {
+  id: string;
+  url: string;
+  expiresAt: number | null;
+}
+
+const PREVIEW_TITLE_MAX = 200;
+const PREVIEW_SUMMARY_MAX = 300;
+/** An access token this close to expiry is refreshed before use. */
+const REFRESH_MARGIN_MS = 60_000;
+
+const signInAgain = () => new ShareApiError('unauthorized', 'Sign in to gnosis.to again.');
+
+/** The link options from the renderer, checked as untrusted input. Preview text must be one line and in bounds. */
+export function checkShareOptions(value: unknown): ShareLinkOptions {
+  const options = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const days = options.expiresInDays ?? null;
+  if (days !== null && !SHARE_EXPIRY_DAYS.includes(days as never)) throw new Error('Choose an expiry of 7, 30 or 90 days, or none.');
+  const raw = options.preview;
+  if (raw === undefined || raw === null) return { expiresInDays: days as ShareExpiryDays, preview: null };
+  const preview = raw as Record<string, unknown>;
+  const title = typeof preview.title === 'string' ? preview.title.replace(/\s+/g, ' ').trim() : '';
+  const summary = typeof preview.summary === 'string' ? preview.summary.replace(/\s+/g, ' ').trim() : '';
+  if (!title || Array.from(title).length > PREVIEW_TITLE_MAX) throw new Error(`The preview title needs 1 to ${PREVIEW_TITLE_MAX} characters.`);
+  if (Array.from(summary).length > PREVIEW_SUMMARY_MAX) throw new Error(`The preview summary can have up to ${PREVIEW_SUMMARY_MAX} characters.`);
+  return { expiresInDays: days as ShareExpiryDays, preview: summary ? { title, summary } : { title } };
+}
+
+function parseSession(value: unknown): ShareSession | null {
+  if (value === null || typeof value !== 'object') return null;
+  const session = value as ShareSession;
+  return typeof session.accessToken === 'string' &&
+    typeof session.refreshToken === 'string' &&
+    typeof session.accessTokenExpiresAt === 'number' &&
+    typeof session.account?.login === 'string'
+    ? session
+    : null;
+}
+
+function parseLinks(value: unknown): StoredShareLink[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (link): link is StoredShareLink =>
+      typeof link === 'object' &&
+      link !== null &&
+      typeof (link as StoredShareLink).id === 'string' &&
+      typeof (link as StoredShareLink).key === 'string' &&
+      typeof (link as StoredShareLink).deleteToken === 'string'
+  );
+}
+
+export function createShareService(deps: {
+  client: ShareClient;
+  /** The Worker origin links are made on (the client's). */
+  linkOrigin: string;
+  encryption: SecureEncryption;
+  sessionFile: string;
+  linksFile: string;
+  /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
+  version: string;
+  now?: () => number;
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+}) {
+  const now = deps.now ?? Date.now;
+  const wait = deps.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
+  const sessions = createSecureJsonStore<ShareSession | null>(deps.sessionFile, deps.encryption, {
+    empty: () => null,
+    parse: parseSession,
+    what: 'gnosis.to sign-in',
+  });
+  const links = createSecureJsonStore<StoredShareLink[]>(deps.linksFile, deps.encryption, {
+    empty: () => [],
+    parse: parseLinks,
+    what: 'shared links',
+  });
+
+  let flow: { id: string; controller: AbortController; deviceCode: string; expiresAt: number; interval: number; completion?: Promise<ShareStatus> } | undefined;
+  let refreshing: Promise<ShareSession> | undefined;
+
+  function cancel(id?: string) {
+    if (flow && (!id || flow.id === id)) {
+      flow.controller.abort();
+      flow = undefined;
+    }
+  }
+
+  /** A usable access token: the saved one, or a new pair from the refresh token. */
+  async function session(): Promise<ShareSession> {
+    const current = await sessions.load();
+    if (!current) throw signInAgain();
+    if (current.accessTokenExpiresAt - REFRESH_MARGIN_MS > now()) return current;
+    return refresh(current);
+  }
+  function refresh(current: ShareSession): Promise<ShareSession> {
+    refreshing ??= (async () => {
+      try {
+        const next = await deps.client.refresh(current.refreshToken);
+        await sessions.update(() => next);
+        return next;
+      } catch (error) {
+        // The refresh token is spent or revoked: the user signs in again.
+        if (error instanceof ShareApiError && error.status === 401) {
+          await sessions.clear();
+          throw signInAgain();
+        }
+        throw error;
+      }
+    })().finally(() => {
+      refreshing = undefined;
+    });
+    return refreshing;
+  }
+  /** Runs an authenticated call, refreshing once if the access token was refused. */
+  async function authed<T>(run: (accessToken: string) => Promise<T>): Promise<T> {
+    const current = await session();
+    try {
+      return await run(current.accessToken);
+    } catch (error) {
+      if (!(error instanceof ShareApiError) || error.status !== 401) throw error;
+      return run((await refresh(current)).accessToken);
+    }
+  }
+
+  return {
+    async status(): Promise<ShareStatus> {
+      const current: ShareSession | null = await sessions.load().catch(() => null);
+      return { signedIn: !!current, login: current?.account.login ?? null };
+    },
+
+    async beginSignIn(): Promise<ShareSignInPrompt> {
+      cancel();
+      const controller = new AbortController();
+      const id = randomUUID();
+      const start = await deps.client.startDevice(controller.signal);
+      if (controller.signal.aborted) throw new Error('The sign-in was cancelled.');
+      const expiresAt = now() + Math.min(start.expiresIn, 1800) * 1000;
+      flow = { id, controller, deviceCode: start.deviceCode, expiresAt, interval: Math.max(5, start.interval) * 1000 };
+      return { id, userCode: start.userCode, verificationUri: start.verificationUri, expiresAt };
+    },
+
+    /** Polls until the user approves on GitHub; saves the session. One poll loop per sign-in, however often asked. */
+    completeSignIn(id: string): Promise<ShareStatus> {
+      const active = flow;
+      if (!active || active.id !== id) return Promise.reject(new Error('This sign-in is no longer active. Start again.'));
+      active.completion ??= (async () => {
+        const cancelled = () => active.controller.signal.aborted || flow !== active;
+        try {
+          while (now() < active.expiresAt) {
+            await wait(Math.min(active.interval, Math.max(0, active.expiresAt - now())), active.controller.signal);
+            if (cancelled()) throw new Error('The sign-in was cancelled.');
+            if (now() >= active.expiresAt) break;
+            let poll: ShareDevicePoll;
+            try {
+              poll = await deps.client.pollDevice(active.deviceCode, active.controller.signal);
+            } catch (error) {
+              // gnosis.to is busy: wait longer, as GitHub's slow_down asks.
+              if (error instanceof ShareApiError && error.code === 'rate_limited') {
+                active.interval += 5000;
+                continue;
+              }
+              throw error;
+            }
+            if (cancelled()) throw new Error('The sign-in was cancelled.');
+            if (poll.status === 'pending') {
+              active.interval = Math.max(active.interval, poll.interval * 1000);
+              continue;
+            }
+            if (poll.status === 'slow_down') {
+              active.interval = Math.max(active.interval + 5000, poll.interval * 1000);
+              continue;
+            }
+            if (poll.status !== 'signed_in') continue;
+            const signed = poll.session;
+            await sessions.update(() => signed);
+            return { signedIn: true, login: signed.account.login };
+          }
+          throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
+        } catch (error) {
+          if (active.controller.signal.aborted) throw new Error('The sign-in was cancelled.');
+          throw error;
+        } finally {
+          if (flow === active) flow = undefined;
+        }
+      })();
+      return active.completion;
+    },
+
+    cancelSignIn: cancel,
+
+    /** Ends every session of the account on gnosis.to (best effort) and forgets it here. Links and their keys stay. */
+    async signOut(): Promise<void> {
+      cancel();
+      const current: ShareSession | null = await sessions.load().catch(() => null);
+      await sessions.clear();
+      if (current) await deps.client.signOut(current.accessToken).catch(() => {});
+    },
+
+    async createLink(value: unknown, rawOptions: unknown, repos: readonly string[]): Promise<ShareLinkResult> {
+      const options = checkShareOptions(rawOptions);
+      const checked = validateExplanationSnapshot(value);
+      if (!checked.ok) throw new Error(`The explanation could not be shared: ${checked.error}.`);
+      const snapshot = { ...checked.snapshot, meta: { ...checked.snapshot.meta, gnosisVersion: deps.version } };
+      const key = await generateShareKey();
+      const envelope = await encryptPayload(snapshot, key);
+      const bytes = Buffer.byteLength(JSON.stringify(envelope));
+      if (bytes > SHARE_MAX_VERSION_BYTES)
+        throw new ShareApiError('too_large', `This explanation is ${Math.ceil(bytes / 1024 / 1024)} MB encrypted, and a link holds up to 10 MB. Try sharing it without code.`);
+      const keyText = await exportShareKey(key);
+      const created = await authed((token) => deps.client.createLink(token, { envelope, expiresInDays: options.expiresInDays, preview: options.preview }));
+      const record: StoredShareLink = {
+        id: created.id,
+        key: keyText,
+        deleteToken: created.deleteToken,
+        title: snapshot.meta.title,
+        repos: [...new Set(repos.filter((repo) => typeof repo === 'string'))].slice(0, 50),
+        createdAt: now(),
+        expiresAt: created.expiresAt,
+      };
+      try {
+        await links.update((current) => [...current.filter((link) => link.id !== record.id), record]);
+      } catch (error) {
+        // Without its key here the link could never be listed or copied again: take it down rather than keep it.
+        await deps.client.deleteLink(created.id, { deleteToken: created.deleteToken }).catch(() => {});
+        throw error;
+      }
+      return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt };
+    },
+
+    /** The links this device made, with their keys. Main process only (the Settings list, later). */
+    storedLinks: () => links.load(),
+  };
+}
+
+export type ShareService = ReturnType<typeof createShareService>;
+
+/** The renderer's calls. Every argument is untrusted; the session and the keys of other links never cross. */
+export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => ShareService) {
+  ipcMain.handle('share-status', () => service().status());
+  ipcMain.handle('share-sign-in-begin', () => service().beginSignIn());
+  ipcMain.handle('share-sign-in-complete', (_event, id: unknown) => service().completeSignIn(String(id)));
+  ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));
+  ipcMain.handle('share-sign-out', () => service().signOut());
+  ipcMain.handle('share-create-link', (_event, snapshot: unknown, options: unknown, repos: unknown) =>
+    service().createLink(snapshot, options, Array.isArray(repos) ? repos.filter((repo): repo is string => typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)) : [])
+  );
+}

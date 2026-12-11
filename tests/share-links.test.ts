@@ -1,0 +1,306 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { GITHUB_DEVICE_PAGE, createShareClient } from '../lib/share-client';
+import { decryptPayload, importShareKey, parseShareFragment } from '../lib/share-crypto';
+import { checkShareOptions, createShareService, type StoredShareLink } from '../src/share-service';
+import { exportFixtureReview } from './fixtures/explanation-export';
+
+/**
+ * Share link in the main process (src/share-service.ts, lib/share-client.ts) against a fake gnosis.to that follows the
+ * Worker's API (share/worker/README.md): sign-in polling, the session kept encrypted, a link that is encrypted before
+ * it leaves and whose key never reaches the server, and failures that make no link.
+ */
+const ORIGIN = 'https://share.test';
+const renderers: SnapshotRenderers = {
+  mermaid: (_source, dark) => Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"></svg>`),
+  theme: () => 'gnosis-github-dark',
+  diff: (file) => Promise.resolve(file.hunks.map(() => '<pre data-diff=""><code></code></pre>')),
+};
+const snapshot = () => buildExplanationSnapshot(exportFixtureReview(), { code: 'diffs', gnosisVersion: 'renderer', now: new Date('2026-11-20T12:00:00Z') }, renderers);
+
+const href = (input: RequestInfo | URL) => (input instanceof Request ? input.url : input instanceof URL ? input.href : input);
+
+interface Recorded {
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** The Worker's API, in memory. `polls` scripts the device-token answers; tokens are counters. */
+function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | 'expired')[] = ['signed_in']) {
+  const requests: Recorded[] = [];
+  const access = new Set<string>();
+  const refresh = new Set<string>();
+  const links = new Map<string, { envelope: unknown; preview: unknown; expiresInDays: unknown }>();
+  const deleted: { id: string; by: 'owner' | 'token' }[] = [];
+  const deleteTokens = new Map<string, string>();
+  let next = 0;
+  let createStatus = 201;
+  const session = () => {
+    next++;
+    const pair = { accessToken: `access-${next}`, refreshToken: `refresh-${next}` };
+    access.add(pair.accessToken);
+    refresh.add(pair.refreshToken);
+    return { ...pair, accessTokenExpiresAt: new Date(Date.UTC(2026, 11, 7, 13)).toISOString(), account: { id: 1001, login: 'octo' } };
+  };
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  const error = (status: number, code: string) => json({ error: code, message: code }, status);
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(href(input));
+    const headers: Partial<Record<string, string>> = Object.fromEntries(new Headers(init?.headers).entries());
+    const body = typeof init?.body === 'string' ? init.body : '';
+    const method = init?.method ?? 'GET';
+    requests.push({ method, url: url.href, headers: { ...headers } as Record<string, string>, body });
+    const bearer = headers.authorization?.replace(/^Bearer /, '');
+    const authed = !!bearer && access.has(bearer);
+    const route = `${method} ${url.pathname}`;
+    if (route === 'POST /api/auth/device')
+      return json({ deviceCode: 'device-secret-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresIn: 900, interval: 5 });
+    if (route === 'POST /api/auth/device/token') {
+      const answer = polls.shift() ?? 'pending';
+      if (answer === 'denied') return error(403, 'denied');
+      if (answer === 'expired') return error(410, 'expired');
+      if (answer === 'signed_in') return json({ status: 'signed_in', ...session() });
+      return json({ status: answer, interval: answer === 'slow_down' ? 10 : 5 }, 202);
+    }
+    if (route === 'POST /api/auth/refresh') {
+      const token = (JSON.parse(body) as { refreshToken: string }).refreshToken;
+      if (!refresh.delete(token)) return error(401, 'unauthorized');
+      return json(session());
+    }
+    if (route === 'POST /api/auth/sign-out') {
+      if (!authed) return error(401, 'unauthorized');
+      access.clear();
+      refresh.clear();
+      return new Response(null, { status: 204 });
+    }
+    if (route === 'POST /api/links') {
+      if (!authed) return error(401, 'unauthorized');
+      if (createStatus !== 201) return error(createStatus, createStatus === 413 ? 'too_large' : 'server_error');
+      const id = `L${String(++next).padStart(21, '0')}`;
+      const input = JSON.parse(body) as { envelope: unknown; preview: unknown; expiresInDays: unknown };
+      links.set(id, input);
+      const deleteToken = 'd'.repeat(42) + String(next % 10);
+      deleteTokens.set(id, deleteToken);
+      return json({ id, version: 1, deleteToken, expiresAt: input.expiresInDays ? new Date(Date.UTC(2026, 11, 14)).toISOString() : null }, 201);
+    }
+    const remove = /^DELETE \/api\/links\/(\w+)$/.exec(route);
+    if (remove) {
+      const id = remove[1];
+      if (authed) deleted.push({ id, by: 'owner' });
+      else if (headers['x-delete-token'] && headers['x-delete-token'] === deleteTokens.get(id)) deleted.push({ id, by: 'token' });
+      else return error(401, 'unauthorized');
+      links.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return error(404, 'not_found');
+  };
+  return {
+    fetch: fetcher,
+    requests,
+    links,
+    deleted,
+    access,
+    revokeAll: () => {
+      access.clear();
+      refresh.clear();
+    },
+    failCreate: (status: number) => {
+      createStatus = status;
+    },
+  };
+}
+
+/** A keychain stand-in: the file holds a reversible, but not plain, form of the text. */
+const encryption = {
+  available: () => true,
+  encrypt: (text: string) => Buffer.from(Buffer.from(text, 'utf8').toString('base64').split('').reverse().join(''), 'utf8'),
+  decrypt: (data: Buffer) => Buffer.from(data.toString('utf8').split('').reverse().join(''), 'base64').toString('utf8'),
+};
+
+function setup(worker = fakeWorker(), overrides: { linksFile?: string } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const clock = { now: Date.UTC(2026, 11, 7, 12) };
+  const waits: number[] = [];
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: overrides.linksFile ?? path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => clock.now,
+    // The clock moves by each wait at once: no real time passes.
+    wait: (ms) => {
+      waits.push(ms);
+      clock.now += ms;
+      return Promise.resolve();
+    },
+  });
+  return { dir, clock, waits, service, worker };
+}
+
+async function signIn(context: ReturnType<typeof setup>) {
+  const prompt = await context.service.beginSignIn();
+  return context.service.completeSignIn(prompt.id);
+}
+
+void test('sign-in shows the code, polls at the interval gnosis.to asks for, and keeps the session encrypted', async () => {
+  const context = setup(fakeWorker(['pending', 'slow_down', 'signed_in']));
+  assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
+  const prompt = await context.service.beginSignIn();
+  assert.equal(prompt.userCode, 'WXYZ-1234');
+  assert.equal(prompt.verificationUri, GITHUB_DEVICE_PAGE);
+  // The device code stays in the main process.
+  assert.equal(JSON.stringify(prompt).includes('device-secret'), false);
+  const result = await context.service.completeSignIn(prompt.id);
+  assert.deepEqual(result, { signedIn: true, login: 'octo' });
+  // 5 s, 5 s, then slower after slow_down.
+  assert.deepEqual(context.waits, [5000, 5000, 10000]);
+  assert.deepEqual(await context.service.status(), { signedIn: true, login: 'octo' });
+  const stored = fs.readFileSync(path.join(context.dir, 'share-session.enc'), 'utf8');
+  assert.equal(stored.includes('access-') || stored.includes('refresh-'), false, 'the tokens are not stored in plain text');
+  // No call carried a GitHub token: the sign-in asked gnosis.to only.
+  assert.ok(context.worker.requests.every((request) => request.url.startsWith(ORIGIN)));
+});
+
+void test('a declined or expired sign-in, and a cancelled one, end without a session', async () => {
+  const denied = setup(fakeWorker(['pending', 'denied']));
+  await assert.rejects(signIn(denied), /cancelled on GitHub/);
+  assert.deepEqual(await denied.service.status(), { signedIn: false, login: null });
+
+  const expired = setup(fakeWorker(Array.from({ length: 400 }, () => 'pending' as const)));
+  await assert.rejects(signIn(expired), (error: Error) => /expired/.test(error.message));
+  assert.equal((await expired.service.status()).signedIn, false);
+
+  const cancelled = setup(fakeWorker([]));
+  const prompt = await cancelled.service.beginSignIn();
+  const completion = cancelled.service.completeSignIn(prompt.id);
+  cancelled.service.cancelSignIn(prompt.id);
+  await assert.rejects(completion, /cancelled/);
+  await assert.rejects(cancelled.service.completeSignIn(prompt.id), /no longer active/);
+});
+
+void test('a sign-in that would send the user anywhere but GitHub’s device page is refused', async () => {
+  const worker = fakeWorker();
+  const client = createShareClient({
+    origin: ORIGIN,
+    fetch: (input, init) =>
+      href(input).endsWith('/api/auth/device')
+        ? Promise.resolve(Response.json({ deviceCode: 'x', userCode: 'Y', verificationUri: 'https://evil.example/login', expiresIn: 900, interval: 5 }))
+        : worker.fetch(input, init),
+  });
+  await assert.rejects(client.startDevice(), /incomplete sign-in code/);
+});
+
+void test('a link is encrypted before it leaves; the key is only in the link and in this device’s encrypted list', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  const result = await context.service.createLink(value, { expiresInDays: null, preview: null }, ['klang/engine']);
+  assert.match(result.url, new RegExp(`^${ORIGIN}/e/${result.id}#key=[A-Za-z0-9_-]{43}$`));
+  const keyText = parseShareFragment(new URL(result.url).hash).get('key') ?? '';
+
+  // What the server got: ciphertext that the link's key opens, the version stamped here, no preview, no expiry.
+  const stored = context.worker.links.get(result.id);
+  assert.ok(stored);
+  assert.equal(stored.preview, null);
+  assert.equal(stored.expiresInDays, null);
+  const opened = (await decryptPayload(stored.envelope, await importShareKey(keyText))) as typeof value;
+  assert.equal(opened.meta.title, value.meta.title);
+  assert.equal(opened.meta.gnosisVersion, '9.9.9');
+  assert.equal(JSON.stringify(stored).includes(value.meta.title), false, 'no plaintext title on the server');
+  // The key reached no request.
+  for (const request of context.worker.requests) assert.equal(JSON.stringify(request).includes(keyText), false, `${request.method} ${request.url}`);
+
+  // This device keeps the key, the delete token and the title, encrypted.
+  const links: StoredShareLink[] = await context.service.storedLinks();
+  assert.deepEqual(
+    links.map(({ id, key, title, repos, expiresAt }) => ({ id, key, title, repos, expiresAt })),
+    [{ id: result.id, key: keyText, title: value.meta.title, repos: ['klang/engine'], expiresAt: null }]
+  );
+  assert.match(links[0].deleteToken, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(fs.readFileSync(path.join(context.dir, 'share-links.enc'), 'utf8').includes(keyText), false, 'the key is not stored in plain text');
+
+  // Opted-in preview text and an expiry go as asked.
+  const withPreview = await context.service.createLink(value, { expiresInDays: 7, preview: { title: '  Queue   limits ', summary: 'One line.' } }, []);
+  const sent = context.worker.links.get(withPreview.id);
+  assert.ok(sent);
+  assert.deepEqual(sent.preview, { title: 'Queue limits', summary: 'One line.' });
+  assert.equal(sent.expiresInDays, 7);
+  assert.equal(withPreview.expiresAt, Date.UTC(2026, 11, 14));
+});
+
+void test('options are checked: only the Worker’s expiries, and preview text of one line within its limits', () => {
+  assert.deepEqual(checkShareOptions({ expiresInDays: 30, preview: null }), { expiresInDays: 30, preview: null });
+  assert.deepEqual(checkShareOptions({}), { expiresInDays: null, preview: null });
+  assert.throws(() => checkShareOptions({ expiresInDays: 5 }), /7, 30 or 90/);
+  assert.throws(() => checkShareOptions({ preview: { title: '' } }), /preview title/);
+  assert.throws(() => checkShareOptions({ preview: { title: 'x'.repeat(201) } }), /preview title/);
+  assert.deepEqual(checkShareOptions({ preview: { title: 'a\nb' } }).preview, { title: 'a b' });
+});
+
+void test('no link without a confirmed upload: a refused upload, a link too large, or a key that can’t be saved', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+
+  context.worker.failCreate(500);
+  await assert.rejects(context.service.createLink(value, {}, []), /gnosis.to had a problem/);
+  context.worker.failCreate(413);
+  await assert.rejects(context.service.createLink(value, {}, []), /up to 10 MB/);
+  assert.deepEqual(await context.service.storedLinks(), []);
+  context.worker.failCreate(201);
+
+  // Not signed in: nothing is uploaded.
+  const signedOut = setup();
+  const before = signedOut.worker.requests.length;
+  await assert.rejects(signedOut.service.createLink(value, {}, []), /Sign in to gnosis.to/);
+  assert.equal(signedOut.worker.requests.length, before);
+
+  // The key can't be saved here (its folder is a file): the new link is deleted again with its delete token.
+  const blocked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-')), 'not-a-folder');
+  fs.writeFileSync(blocked, '');
+  const unsaved = setup(fakeWorker(), { linksFile: path.join(blocked, 'share-links.enc') });
+  await signIn(unsaved);
+  await assert.rejects(unsaved.service.createLink(value, {}, []), /Could not (save|read)/);
+  assert.equal(unsaved.worker.links.size, 0);
+  assert.equal(unsaved.worker.deleted.length, 1);
+  assert.equal(unsaved.worker.deleted[0].by, 'token');
+});
+
+void test('an expired access token is refreshed once; a refused refresh signs out', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  // An hour later the access token has expired: the service refreshes before the upload.
+  context.clock.now += 2 * 60 * 60 * 1000;
+  context.worker.access.clear();
+  await context.service.createLink(value, {}, []);
+  assert.ok(context.worker.requests.some((request) => request.url.endsWith('/api/auth/refresh')));
+
+  // gnosis.to revoked everything: the refresh is refused, and the user must sign in again.
+  const revoked = setup();
+  await signIn(revoked);
+  revoked.clock.now += 2 * 60 * 60 * 1000;
+  revoked.worker.revokeAll();
+  await assert.rejects(revoked.service.createLink(value, {}, []), /Sign in to gnosis.to again/);
+  assert.deepEqual(await revoked.service.status(), { signedIn: false, login: null });
+  assert.equal(revoked.worker.links.size, 0);
+});
+
+void test('sign out ends the session on gnosis.to and here; the links and their keys stay', async () => {
+  const context = setup();
+  await signIn(context);
+  await context.service.createLink(await snapshot(), {}, []);
+  await context.service.signOut();
+  assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
+  assert.equal(fs.existsSync(path.join(context.dir, 'share-session.enc')), false);
+  assert.ok(context.worker.requests.some((request) => request.url.endsWith('/api/auth/sign-out')));
+  assert.equal((await context.service.storedLinks()).length, 1);
+});

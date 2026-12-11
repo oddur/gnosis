@@ -6,6 +6,8 @@ import { QUEUE_DEFINITIONS, exportFixtureReview, exportFixtureSymbols, exportPar
 import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
 import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
 import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
+import { ShareLinkDialog } from '../../components/ShareLinkDialog';
+import { GITHUB_DEVICE_PAGE } from '../../lib/share-client';
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
 import { overviewDependencyDiagrams } from '../../lib/dependency-graph';
 import { dependencyGraphFixture, hubGraphFixture } from './dependency-graph';
@@ -22,6 +24,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code;
  * `?fixture=dependency-hubs` the hub fixture's, with its notes (test files left out, hub imports).
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
+ * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
+ * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
  * the grounding check removed claims from section 2 (named in the verification note, not an item). `&cant-tell=removals`
  * keeps the removals and the open question with research finished: no item at all.
@@ -79,6 +83,49 @@ build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   }
 );
 const root = document.getElementById('root');
+const share: { signedIn: boolean; opened: string[]; created: { options: unknown; repos: string[]; title: string }[]; signOuts: number } = {
+  signedIn: params.has('signed-in'),
+  opened: [],
+  created: [],
+  signOuts: 0,
+};
+(window as unknown as { __share: typeof share }).__share = share;
+if (root && params.has('share'))
+  createRoot(root).render(
+    <ShareLinkDialog
+      open
+      onOpenChange={() => {}}
+      review={review}
+      actions={{
+        build,
+        info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
+        status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null }),
+        beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
+        // Approved when the check says so.
+        completeSignIn: () =>
+          new Promise((resolve) => {
+            (window as unknown as { __shareApprove: () => void }).__shareApprove = () => {
+              share.signedIn = true;
+              resolve({ signedIn: true, login: 'octo' });
+            };
+          }),
+        cancelSignIn: () => Promise.resolve(),
+        signOut: () => {
+          share.signOuts++;
+          share.signedIn = false;
+          return Promise.resolve();
+        },
+        create: (snapshot, options, repos) => {
+          share.created.push({ options, repos, title: snapshot.meta.title });
+          return Promise.resolve({ id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null });
+        },
+        openExternal: (url) => {
+          share.opened.push(url);
+          return Promise.resolve();
+        },
+      }}
+    />
+  );
 if (root && params.has('dialog'))
   createRoot(root).render(
     // Stable actions: new ones would build again (components/ExplanationExportDialog.tsx).
