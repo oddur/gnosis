@@ -1,0 +1,73 @@
+{
+  "id": "subscription-renewals-review",
+  "change": "feature-migration",
+  "push": "review-fixes",
+  "scale": "large",
+  "diffPath": "diffs/subscription-renewals-review.head2.diff",
+  "previousDiffPath": "diffs/subscription-renewals-review.head1.diff",
+  "title": "Billing: plan changes, renewals with retries, reminders, invoices and seat overage",
+  "description": "This PR builds out subscription billing. Each part is separate:\n- Plan changes: changing plan is validated and charges the prorated difference for the rest of the period, a part of a cent dropped.\n- Renewals: a job charges subscriptions whose period ended, retries declined charges with a growing wait, and cancels after the last attempt. A card that can't be retried waits for the customer to update it.\n- Card updates: the payments webhook clears the wait when a customer updates their card.\n- Reminders: annual plans get a reminder 7 days and 1 day before they renew.\n- Invoices: numbered per year, with tax by the customer's country.\n- Seats: members who signed in count as seats; seats above the plan's included ones cost extra.\n- Settings, models, repository queries and tests for each.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "change_plan now validates the change (plan_change_problem, 422) and charges prorated_charge for the rest of the period. run_renewals charges subscriptions due for renewal, retries declined charges and cancels after MAX_RENEWAL_ATTEMPTS. The customer.card_updated webhook clears next_attempt_at so past-due subscriptions are retried.",
+      "keyFacts": ["prorated_charge", "run_renewals"]
+    },
+    {
+      "id": "third-failure",
+      "kind": "before-after",
+      "question": "A subscription's renewal charge is declined with insufficient_funds three times in a row. What is its status after the third decline, and when is the next attempt?",
+      "expected": "Still past_due, not canceled: MAX_RENEWAL_ATTEMPTS is 4, so it is canceled only on the fourth decline. The next attempt is 4 hours later (retry_delay doubles: 1, 2, then 4 hours).",
+      "keyFacts": [["past_due", "past due"], ["4 hours", "four hours"]],
+      "wrongFacts": ["cancel+ed after (the )?third", "after three (declines|failures|attempts)", "\\bstatus (is )?canceled"]
+    },
+    {
+      "id": "expired-card",
+      "kind": "edge",
+      "question": "What happens when a renewal charge is declined with card_expired?",
+      "expected": "It is not retried: the subscription becomes past_due with next_attempt_at None, renewal_attempts does not grow, and the customer gets the update-your-card email. When the customer.card_updated webhook arrives, next_attempt_at is cleared and the next renewal run charges again.",
+      "keyFacts": ["update-your-card", ["not retried", "no retry", "next_attempt_at"]],
+      "wrongFacts": ["retried (an|one) hour later", "cancel+ed"]
+    },
+    {
+      "id": "old-plan-change",
+      "kind": "old-behaviour",
+      "question": "Before this change, what did POST /subscriptions/<id>/plan do?",
+      "expected": "It set the subscription's plan to request.json[\"plan\"] and saved it: no validation and no charge.",
+      "keyFacts": [["no charge", "not charged", "without charging", "never charged", "no proration", "nothing was charged", "no validation"]]
+    },
+    {
+      "id": "where-attempts",
+      "kind": "where",
+      "question": "Where is the number of renewal attempts before cancellation set?",
+      "expected": "MAX_RENEWAL_ATTEMPTS in billing/jobs/renewals.py, now 4.",
+      "keyFacts": ["MAX_RENEWAL_ATTEMPTS"],
+      "wrongFacts": ["MAX_RENEWAL_ATTEMPTS\\D{0,10}3\\b"]
+    },
+    {
+      "id": "proration",
+      "kind": "what",
+      "question": "What does an upgrade from starter to team cost halfway through the period, and what does a downgrade cost?",
+      "expected": "The upgrade charges half the price difference, 1000 cents (2900 - 900 = 2000, half of it). A downgrade charges nothing: prorated_charge is never below zero, so there is no refund.",
+      "keyFacts": ["1000", ["no refund", "charges nothing", "never below zero", "0 cents"]]
+    },
+    {
+      "id": "third-of-period",
+      "kind": "edge",
+      "question": "A starter subscription upgrades to team with exactly a third of its period left. How much is charged now?",
+      "expected": "666 cents: the difference is 2000 cents, a third of it is 666.67, and prorated_charge rounds down (ROUND_DOWN), dropping the part of a cent.",
+      "keyFacts": ["666"],
+      "wrongFacts": ["\\b667\\b", "round(s|ed)? (half )?up"]
+    },
+    {
+      "id": "failing-card-impact",
+      "kind": "risk",
+      "question": "What does a customer whose card keeps being declined for insufficient funds go through?",
+      "expected": "The subscription goes past_due and is retried after 1, 2 and then 4 hours; on the fourth decline it is canceled and the customer gets the subscription-canceled email.",
+      "keyFacts": [["subscription-canceled", "canceled", "cancelled"], ["4 hours", "doubles", "back off", "backs off", "1, 2"]],
+      "wrongFacts": ["every hour", "an hour (apart|each time)"]
+    }
+  ]
+}

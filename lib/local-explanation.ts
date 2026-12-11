@@ -10,6 +10,7 @@ import { isWorktreeUrl } from './local-url';
  */
 import type { DiffHunk, Slide } from './types';
 import type { LocalBase } from './local-work-base';
+import { sectionStableId } from './section-ids';
 
 /** File names that hold secrets more often than not. Matched against the base name, case-insensitively. */
 const SECRET_NAMES: { pattern: RegExp; label: string }[] = [
@@ -274,7 +275,8 @@ export function keptSections(
     });
     if (ids.length !== slide.diffHunks.length || new Set(ids).size !== ids.length) continue;
     for (const id of ids) hunkIds.add(id);
-    const copy: Slide = { ...slide };
+    // It keeps its stable id across versions (lib/section-ids.ts): one from its number for an explanation saved before ids.
+    const copy: Slide = { ...slide, stableId: sectionStableId(slide) };
     delete copy.shownIn;
     kept.push(copy);
   }

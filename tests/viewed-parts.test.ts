@@ -238,3 +238,10 @@ void test('a file un-viewed while the Explanation was closed loses its seen part
   // A file viewed since the save is recorded, so a later un-view is caught.
   assert.deepEqual([...reconcileParts(parts, { seen: new Set(['a:1']), viewed: new Set() }, new Set(['b.ts'])).viewed], ['b.ts']);
 });
+
+void test('an updated explanation saves even no seen parts, so carried parts are carried once', async () => {
+  const { carriedPartsValue, readViewedParts } = await import('../lib/viewed-parts');
+  const value = carriedPartsValue('head2', { seen: new Set(), viewed: new Set() });
+  assert.notEqual(value, null);
+  assert.equal(readViewedParts(value, 'head2').seen.size, 0);
+});

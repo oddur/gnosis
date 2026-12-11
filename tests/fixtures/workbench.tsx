@@ -1615,6 +1615,28 @@ const mocks = {
 };
 for (const item of items) { item.starredUrls=item.subject.members.filter(m=>fixtureStars.some(e=>e.member.url===m.url)).map(m=>m.url);item.starred=!!item.starredUrls.length; }
 if (new URLSearchParams(location.search).has('threads')) Object.assign(mocks, threadMocks());
+// ?reuse-update (tests/explanation-tab-browser.ts): `window.fixtureReuseUpdate()` finishes an automatic update after a
+// push, as main saves one (lib/explanation-reuse.ts): a new section after the first, the second kept as it was (now the
+// third), and the third rewritten. The explanation it updates was saved before stable ids, so kept ones come from numbers.
+if (new URLSearchParams(location.search).has('reuse-update')) {
+  const loadReview = mocks.loadReview;
+  const id = 'reuse-update-1';
+  const [first, second, third] = review.slides;
+  const slides = [
+    { ...first, stableId: 'n1' },
+    { ...second, id: 'new', title: 'Name the queue limit in one place', narrative: 'The queue limit now lives in one constant.', stableId: 'snew' },
+    { ...second, stableId: 'n2' },
+    { ...third, narrative: `${third.narrative} It also checks recovery after a timeout.`, stableId: 'srewritten' },
+  ].map((slide, index) => ({ ...slide, id: `slide-${index + 1}`, slideNumber: index + 1 }));
+  const updated: ReviewGuide = { ...review, reviewId: id, slides, reuse: { from: 'workbench-review', kept: 2, written: 2 } };
+  Object.assign(mocks, { loadReview: (reviewId: string) => (reviewId === id ? Promise.resolve(updated) : loadReview(reviewId)) });
+  (window as unknown as { fixtureReuseUpdate: () => void }).fixtureReuseUpdate = () => {
+    const entry: ReviewHistoryEntry = { ...history[0], id, savedAt: new Date(Date.parse(history[0].savedAt) + 60_000).toISOString(), status: 'completed', autoUpdated: true };
+    history.unshift(entry);
+    items[0].review = entry;
+    window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
+  };
+}
 // ?regenerate-versions: each start saves a finished version at once, newest first, as main's history does; the earlier
 // version stays in the history and loads as it was.
 if (regenerateVersions) {

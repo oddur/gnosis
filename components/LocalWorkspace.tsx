@@ -1052,7 +1052,7 @@ export function LocalWorkspace({
               starting={false}
               error=""
               local={{ changedFiles, reviewId: completedId }}
-              onGenerate={explain}
+              onGenerate={(previousReviewId, focus) => explain(previousReviewId, focus === 'update' ? undefined : focus)}
               onShowActivity={onShowActivity ?? (() => {})}
               onBack={onBack}
               onOpenChanges={() => openTab('changes')}

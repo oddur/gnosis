@@ -1,0 +1,469 @@
+diff --git a/docs/orders.md b/docs/orders.md
+index 1c71893..d8cc234 100644
+--- a/docs/orders.md
++++ b/docs/orders.md
+@@ -1,3 +1,26 @@
+ # Orders
+ 
+ Orders are created through `POST /orders` and read through `GET /orders/:id`.
++
++## Pricing
++
++The server prices every order from its lines (`orderTotal` in `src/orders/pricing.ts`); a client's total is ignored.
++Shipping costs 4.90 unless the order qualifies for free shipping, and tax is 20%.
++
++## Fulfilment
++
++`runFulfilment` books paid orders with the carrier in batches and emails the tracking link once an order ships.
++
++## Stock
++
++Creating an order holds its stock for 30 minutes (`Inventory.reserve`); an order that is short on any line is refused
++with 409. `releaseExpired` puts the stock of unpaid holds back.
++
++## Refunds
++
++`POST /orders/:id/refund` pays back everything before shipping, only the returned lines after it, and nothing more than
++30 days after delivery.
++
++## Emails
++
++Shipping emails wait out the customer's quiet hours, 22:00 to 07:00 local time.
+diff --git a/src/config.ts b/src/config.ts
+index 52d0a95..f9aeb38 100644
+--- a/src/config.ts
++++ b/src/config.ts
+@@ -1,3 +1,15 @@
+ export const PORT = Number(process.env.PORT ?? 3000);
+ export const DATABASE_URL = process.env.DATABASE_URL ?? 'postgres://localhost/shop';
+ export const SESSION_TTL_MINUTES = 60;
++
++// Orders
++export const MAX_LINES = 50;
++export const MAX_LINE_QUANTITY = 99;
++export const FREE_SHIPPING_MIN_CENTS = 5000;
++export const SHIPPING_FEE_CENTS = 490;
++export const TAX_RATE = 0.2;
++export const FULFILMENT_BATCH = 25;
++export const RESERVATION_MINUTES = 30;
++export const REFUND_WINDOW_DAYS = 30;
++/** Local hours when no customer email goes out: from 22:00 to 07:00. */
++export const QUIET_HOURS = { from: 22, to: 7 };
+diff --git a/src/orders/api.ts b/src/orders/api.ts
+index 143bff6..ab15d75 100644
+--- a/src/orders/api.ts
++++ b/src/orders/api.ts
+@@ -1,12 +1,16 @@
+ import type { Request, Response } from 'express';
+ import { randomUUID } from 'node:crypto';
+ import type { OrderStore } from './store';
++import { orderTotal } from './pricing';
++import { validateOrderRequest } from './validation';
++import type { Inventory } from './inventory';
++import { decideRefund } from './refunds';
+ 
+ /**
+  * The orders API. Each handler reads its input from the request body and answers with JSON.
+  * Errors answer 4xx with `{ error }`; anything unexpected is left to the error middleware.
+  */
+-export function ordersApi(store: OrderStore) {
++export function ordersApi(store: OrderStore, inventory: Inventory) {
+   return {
+     async show(req: Request, res: Response) {
+       const order = await store.get(req.params.id);
+@@ -15,15 +19,30 @@
+     },
+ 
+     async create(req: Request, res: Response) {
++      const problem = validateOrderRequest(req.body);
++      if (problem) return res.status(422).json({ error: problem });
++      // The client's total is never trusted: the server prices the order from its lines and coupon.
++      const total = orderTotal(req.body.lines, req.body.couponCents ?? 0);
+       const order = {
+         id: randomUUID(),
+         customerId: String(req.body.customerId),
+         status: 'pending' as const,
+-        totalCents: Number(req.body.totalCents),
++        totalCents: total.totalCents,
+         lines: req.body.lines,
+       };
++      // Stock is held before the order exists: a short line refuses the whole order.
++      const short = await inventory.reserve(order.id, req.body.lines);
++      if (short.length) return res.status(409).json({ error: `Not enough stock for ${short.join(', ')}` });
+       await store.save(order);
+-      return res.status(201).json({ id: order.id });
++      return res.status(201).json({ id: order.id, totalCents: total.totalCents, shippingCents: total.shippingCents });
++    },
++
++    async refund(req: Request, res: Response) {
++      const order = await store.get(req.params.id);
++      if (!order) return res.status(404).json({ error: 'No such order' });
++      const decision = decideRefund(order as never, { returnedLines: req.body.returnedLines ?? [], requestedAt: new Date() });
++      if (!decision.refundCents) return res.status(422).json({ error: decision.reason ?? 'Nothing to refund' });
++      return res.json({ refundCents: decision.refundCents });
+     },
+   };
+ }
+diff --git a/src/orders/fulfilment-job.ts b/src/orders/fulfilment-job.ts
+index 11beb11..8554977 100644
+--- a/src/orders/fulfilment-job.ts
++++ b/src/orders/fulfilment-job.ts
+@@ -1,6 +1,7 @@
+ import type { OrderStore } from './store';
+ import type { Carrier } from '../carriers';
+ import type { Logger } from '../logger';
++import { FULFILMENT_BATCH } from '../config';
+ 
+ /**
+  * The fulfilment job runs every few minutes. It books a shipment with the carrier for each paid order
+@@ -17,12 +18,27 @@
+   store: OrderStore;
+   carrier: Carrier;
+   log: Logger;
++  notify: (orderId: string, trackingCode: string) => Promise<void>;
+ }
+ 
+ /** One run of the job. Returns how many orders it shipped. */
+ export async function runFulfilment(deps: FulfilmentDeps): Promise<number> {
+   deps.log.info('fulfilment run started');
+-  return 0;
++  const orders = await deps.store.paidUnshipped(FULFILMENT_BATCH);
++  let shipped = 0;
++  for (const order of orders) {
++    try {
++      const { trackingCode } = await deps.carrier.book(order.id);
++      // Another run may have shipped it meanwhile: only the run that moves it notifies.
++      if (await deps.store.markShipped(order.id, trackingCode)) {
++        await deps.notify(order.id, trackingCode);
++        shipped++;
++      }
++    } catch (error) {
++      deps.log.warn(`booking failed for ${order.id}; it stays paid and is retried next run`, error);
++    }
++  }
++  return shipped;
+ }
+ 
+ /** The carrier's service level for an order: express above a weight, standard otherwise. */
+diff --git a/src/orders/inventory.ts b/src/orders/inventory.ts
+new file mode 100644
+index 0000000..2cd9a33
+--- /dev/null
++++ b/src/orders/inventory.ts
+@@ -0,0 +1,48 @@
++import type { Db } from '../db';
++import { RESERVATION_MINUTES } from '../config';
++import type { OrderLineInput } from './validation';
++
++/**
++ * Stock reservations. Creating an order holds its quantities for RESERVATION_MINUTES, so two customers can't buy the
++ * last unit at once. Payment turns a hold into a sale; an expired hold goes back on the shelf.
++ */
++export class Inventory {
++  constructor(private readonly db: Db) {}
++
++  /**
++   * Holds every line's quantity for an order, all or nothing. Returns the skus that are short; an empty list means
++   * every line is held. Nothing is held when any line is short.
++   */
++  async reserve(orderId: string, lines: readonly OrderLineInput[]): Promise<string[]> {
++    return this.db.transaction(async (tx) => {
++      const short: string[] = [];
++      for (const line of lines) {
++        const row = await tx.one('select available from stock where sku = $1 for update', [line.sku]);
++        if (!row || Number(row.available) < line.quantity) short.push(line.sku);
++      }
++      if (short.length) return short;
++      for (const line of lines) {
++        await tx.exec('update stock set available = available - $2 where sku = $1', [line.sku, line.quantity]);
++        await tx.exec(
++          "insert into reservations (order_id, sku, quantity, expires_at) values ($1, $2, $3, now() + ($4 || ' minutes')::interval)",
++          [orderId, line.sku, line.quantity, RESERVATION_MINUTES]
++        );
++      }
++      return [];
++    });
++  }
++
++  /** Puts the stock of every expired, unpaid hold back. Returns how many holds it released. */
++  async releaseExpired(): Promise<number> {
++    return this.db.transaction(async (tx) => {
++      const expired = await tx.many(
++        "select r.order_id, r.sku, r.quantity from reservations r join orders o on o.id = r.order_id where r.expires_at < now() and o.status = 'pending'"
++      );
++      for (const hold of expired) {
++        await tx.exec('update stock set available = available + $2 where sku = $1', [hold.sku, hold.quantity]);
++        await tx.exec('delete from reservations where order_id = $1 and sku = $2', [hold.order_id, hold.sku]);
++      }
++      return expired.length;
++    });
++  }
++}
+diff --git a/src/orders/notifications.ts b/src/orders/notifications.ts
+new file mode 100644
+index 0000000..f07e4f9
+--- /dev/null
++++ b/src/orders/notifications.ts
+@@ -0,0 +1,28 @@
++import type { Mailer } from '../mailer';
++import type { OrderStore } from './store';
++import { QUIET_HOURS } from '../config';
++
++/** The next time an email may go out: now, or the end of the customer's quiet hours. */
++export function sendTime(now: Date, utcOffsetMinutes: number): Date {
++  const local = new Date(now.getTime() + utcOffsetMinutes * 60_000);
++  const hour = local.getUTCHours();
++  if (hour >= QUIET_HOURS.from || hour < QUIET_HOURS.to) {
++    const wake = new Date(local);
++    if (hour >= QUIET_HOURS.from) wake.setUTCDate(wake.getUTCDate() + 1);
++    wake.setUTCHours(QUIET_HOURS.to, 0, 0, 0);
++    return new Date(wake.getTime() - utcOffsetMinutes * 60_000);
++  }
++  return now;
++}
++
++/** Tells the customer their order shipped, with the carrier's tracking link, outside their quiet hours. */
++export function shippedNotifier(store: OrderStore, mailer: Mailer, now: () => Date = () => new Date()) {
++  return async (orderId: string, trackingCode: string): Promise<void> => {
++    const order = await store.get(orderId);
++    if (!order) return;
++    await mailer.schedule(order.customerId, 'order-shipped', sendTime(now(), order.utcOffsetMinutes ?? 0), {
++      orderId,
++      trackingUrl: `https://track.example-carrier.test/${encodeURIComponent(trackingCode)}`,
++    });
++  };
++}
+diff --git a/src/orders/pricing.ts b/src/orders/pricing.ts
+new file mode 100644
+index 0000000..4dbcee3
+--- /dev/null
++++ b/src/orders/pricing.ts
+@@ -0,0 +1,23 @@
++import { FREE_SHIPPING_MIN_CENTS, SHIPPING_FEE_CENTS, TAX_RATE } from '../config';
++import type { OrderLineInput } from './validation';
++
++export interface OrderTotal {
++  subtotalCents: number;
++  discountCents: number;
++  shippingCents: number;
++  taxCents: number;
++  totalCents: number;
++}
++
++/**
++ * An order's total. Shipping is free when the subtotal reaches FREE_SHIPPING_MIN_CENTS.
++ * Tax is TAX_RATE of the subtotal. The coupon comes off last, and never below zero.
++ */
++export function orderTotal(lines: readonly OrderLineInput[], couponCents: number): OrderTotal {
++  const subtotalCents = lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0);
++  const discountCents = Math.min(couponCents, subtotalCents);
++  const shippingCents = subtotalCents >= FREE_SHIPPING_MIN_CENTS ? 0 : SHIPPING_FEE_CENTS;
++  const taxCents = Math.round(subtotalCents * TAX_RATE);
++  const totalCents = subtotalCents - discountCents + shippingCents + taxCents;
++  return { subtotalCents, discountCents, shippingCents, taxCents, totalCents };
++}
+diff --git a/src/orders/refunds.ts b/src/orders/refunds.ts
+new file mode 100644
+index 0000000..fdf7168
+--- /dev/null
++++ b/src/orders/refunds.ts
+@@ -0,0 +1,30 @@
++import { REFUND_WINDOW_DAYS } from '../config';
++import type { Order } from './types';
++
++export interface RefundRequest {
++  /** Line indexes the customer sends back; every line when empty. */
++  returnedLines: number[];
++  requestedAt: Date;
++}
++
++export interface RefundDecision {
++  refundCents: number;
++  reason?: string;
++}
++
++/**
++ * What a refund pays back.
++ * - Before the order ships: everything, shipping included.
++ * - After it ships: only the returned lines, at the price paid; shipping is not refunded.
++ * - More than REFUND_WINDOW_DAYS after delivery: nothing.
++ */
++export function decideRefund(order: Order & { shippedAt?: Date; deliveredAt?: Date; shippingCents: number }, request: RefundRequest): RefundDecision {
++  if (!order.shippedAt) return { refundCents: order.totalCents };
++  if (order.deliveredAt) {
++    const days = (request.requestedAt.getTime() - order.deliveredAt.getTime()) / 86_400_000;
++    if (days > REFUND_WINDOW_DAYS) return { refundCents: 0, reason: `More than ${REFUND_WINDOW_DAYS} days after delivery` };
++  }
++  const lines = request.returnedLines.length ? request.returnedLines.map((index) => order.lines[index]).filter(Boolean) : order.lines;
++  const goodsCents = lines.reduce((sum, line) => sum + line.quantity * line.unitPriceCents, 0);
++  return { refundCents: Math.min(goodsCents, order.totalCents - order.shippingCents) };
++}
+diff --git a/src/orders/store.ts b/src/orders/store.ts
+index 8de294e..de6747e 100644
+--- a/src/orders/store.ts
++++ b/src/orders/store.ts
+@@ -16,6 +16,24 @@
+       [order.id, order.customerId, order.status, order.totalCents]
+     );
+   }
++
++  /** Paid orders not shipped yet, oldest first, at most `limit`. */
++  async paidUnshipped(limit: number): Promise<Order[]> {
++    const rows = await this.db.many(
++      "select * from orders where status = 'paid' and shipped_at is null order by paid_at limit $1",
++      [limit]
++    );
++    return rows.map(toOrder);
++  }
++
++  /** Marks an order shipped with its tracking code. Only a paid order moves: returns false for any other. */
++  async markShipped(id: string, trackingCode: string): Promise<boolean> {
++    const changed = await this.db.exec(
++      "update orders set status = 'shipped', shipped_at = now(), tracking_code = $2 where id = $1 and status = 'paid'",
++      [id, trackingCode]
++    );
++    return changed === 1;
++  }
+ }
+ 
+ function toOrder(row: Record<string, unknown>): Order {
+diff --git a/src/orders/validation.ts b/src/orders/validation.ts
+new file mode 100644
+index 0000000..ed48ff3
+--- /dev/null
++++ b/src/orders/validation.ts
+@@ -0,0 +1,23 @@
++import { MAX_LINE_QUANTITY, MAX_LINES } from '../config';
++
++export interface OrderLineInput {
++  sku: string;
++  quantity: number;
++  unitPriceCents: number;
++}
++
++/** Why an order request can't be accepted, or undefined when it can. */
++export function validateOrderRequest(body: { customerId?: unknown; lines?: unknown; couponCents?: unknown }): string | undefined {
++  if (typeof body.customerId !== 'string' || !body.customerId) return 'customerId is required';
++  if (!Array.isArray(body.lines) || body.lines.length === 0) return 'An order needs at least one line';
++  if (body.lines.length > MAX_LINES) return `An order has at most ${MAX_LINES} lines`;
++  for (const line of body.lines as OrderLineInput[]) {
++    if (!line.sku) return 'Every line needs a sku';
++    if (!Number.isInteger(line.quantity) || line.quantity < 1) return `Quantity for ${line.sku} must be a whole number of at least 1`;
++    if (line.quantity > MAX_LINE_QUANTITY) return `Quantity for ${line.sku} is over ${MAX_LINE_QUANTITY}`;
++    if (!Number.isInteger(line.unitPriceCents) || line.unitPriceCents < 0) return `Price for ${line.sku} is not valid`;
++  }
++  if (body.couponCents !== undefined && (!Number.isInteger(body.couponCents) || (body.couponCents as number) < 0))
++    return 'couponCents must be a whole number of cents';
++  return undefined;
++}
+diff --git a/tests/orders/fulfilment-job.test.ts b/tests/orders/fulfilment-job.test.ts
+new file mode 100644
+index 0000000..e0092bd
+--- /dev/null
++++ b/tests/orders/fulfilment-job.test.ts
+@@ -0,0 +1,29 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { runFulfilment } from '../../src/orders/fulfilment-job';
++
++const order = (id: string) => ({ id, customerId: 'c1', status: 'paid' as const, totalCents: 1000, lines: [] });
++
++test('a booked order is shipped and its customer told once', async () => {
++  const told: string[] = [];
++  const shipped = await runFulfilment({
++    store: { paidUnshipped: async () => [order('o1')], markShipped: async () => true } as never,
++    carrier: { book: async () => ({ trackingCode: 'TRK1' }) } as never,
++    log: { info() {}, warn() {} } as never,
++    notify: async (id, code) => void told.push(`${id}:${code}`),
++  });
++  assert.equal(shipped, 1);
++  assert.deepEqual(told, ['o1:TRK1']);
++});
++
++test('an order another run already shipped is not told again', async () => {
++  let told = 0;
++  const shipped = await runFulfilment({
++    store: { paidUnshipped: async () => [order('o1')], markShipped: async () => false } as never,
++    carrier: { book: async () => ({ trackingCode: 'TRK1' }) } as never,
++    log: { info() {}, warn() {} } as never,
++    notify: async () => void told++,
++  });
++  assert.equal(shipped, 0);
++  assert.equal(told, 0);
++});
+diff --git a/tests/orders/inventory.test.ts b/tests/orders/inventory.test.ts
+new file mode 100644
+index 0000000..d1b6c76
+--- /dev/null
++++ b/tests/orders/inventory.test.ts
+@@ -0,0 +1,17 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { Inventory } from '../../src/orders/inventory';
++import { fakeDb } from '../fake-db';
++
++test('an order with one short line holds nothing', async () => {
++  const db = fakeDb({ stock: { A: 5, B: 1 } });
++  const short = await new Inventory(db).reserve('o1', [{ sku: 'A', quantity: 2, unitPriceCents: 100 }, { sku: 'B', quantity: 2, unitPriceCents: 100 }]);
++  assert.deepEqual(short, ['B']);
++  assert.deepEqual(db.stock, { A: 5, B: 1 });
++});
++
++test('an expired hold of an unpaid order goes back on the shelf', async () => {
++  const db = fakeDb({ stock: { A: 3 }, reservations: [{ order_id: 'o1', sku: 'A', quantity: 2, expired: true }], orders: { o1: 'pending' } });
++  assert.equal(await new Inventory(db).releaseExpired(), 1);
++  assert.deepEqual(db.stock, { A: 5 });
++});
+diff --git a/tests/orders/pricing.test.ts b/tests/orders/pricing.test.ts
+new file mode 100644
+index 0000000..4f7cba4
+--- /dev/null
++++ b/tests/orders/pricing.test.ts
+@@ -0,0 +1,19 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { orderTotal } from '../../src/orders/pricing';
++
++const line = (quantity: number, unitPriceCents: number) => ({ sku: 'SKU-1', quantity, unitPriceCents });
++
++test('a small order pays shipping and tax on the subtotal', () => {
++  assert.deepEqual(orderTotal([line(2, 1000)], 0), { subtotalCents: 2000, discountCents: 0, shippingCents: 490, taxCents: 400, totalCents: 2890 });
++});
++
++test('an order of 5000 cents or more ships free', () => {
++  assert.equal(orderTotal([line(5, 1000)], 0).shippingCents, 0);
++});
++
++test('a coupon never takes the total below shipping and tax', () => {
++  const total = orderTotal([line(1, 1000)], 5000);
++  assert.equal(total.discountCents, 1000);
++  assert.equal(total.totalCents, 490 + 200);
++});
+diff --git a/tests/orders/refunds.test.ts b/tests/orders/refunds.test.ts
+new file mode 100644
+index 0000000..a2621a0
+--- /dev/null
++++ b/tests/orders/refunds.test.ts
+@@ -0,0 +1,22 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { decideRefund } from '../../src/orders/refunds';
++
++const order = (extra: object) => ({
++  id: 'o1', customerId: 'c1', status: 'shipped' as const, totalCents: 3390, shippingCents: 490,
++  lines: [{ sku: 'A', quantity: 1, unitPriceCents: 1500 }, { sku: 'B', quantity: 1, unitPriceCents: 900 }], ...extra,
++});
++
++test('before shipping, everything comes back', () => {
++  assert.equal(decideRefund(order({}) as never, { returnedLines: [], requestedAt: new Date() }).refundCents, 3390);
++});
++
++test('after shipping, only the returned lines; shipping stays paid', () => {
++  const shipped = order({ shippedAt: new Date('2026-05-01'), deliveredAt: new Date('2026-05-03') });
++  assert.equal(decideRefund(shipped as never, { returnedLines: [1], requestedAt: new Date('2026-05-10') }).refundCents, 900);
++});
++
++test('more than 30 days after delivery, nothing', () => {
++  const shipped = order({ shippedAt: new Date('2026-05-01'), deliveredAt: new Date('2026-05-03') });
++  assert.equal(decideRefund(shipped as never, { returnedLines: [], requestedAt: new Date('2026-06-10') }).refundCents, 0);
++});

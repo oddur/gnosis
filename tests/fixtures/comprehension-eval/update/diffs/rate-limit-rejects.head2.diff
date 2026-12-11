@@ -1,0 +1,36 @@
+diff --git a/api/middleware.py b/api/middleware.py
+index 1001dc2..f9f9d77 100644
+--- a/api/middleware.py
++++ b/api/middleware.py
+@@ -7,5 +7,5 @@
+     """Turns away a client that is over its limit before the route runs."""
+     client = request.state.client
+     if not allow(client.id, client.plan, request.state.received_at):
+-        return JSONResponse({"error": "busy"}, status_code=503)
++        return JSONResponse({"error": "rate_limited"}, status_code=429)
+     return await call_next(request)
+diff --git a/ratelimit/limiter.py b/ratelimit/limiter.py
+index 29877d2..2bae6fb 100644
+--- a/ratelimit/limiter.py
++++ b/ratelimit/limiter.py
+@@ -6,6 +6,7 @@
+ PLAN_LIMITS = {
+     "free": 100,
+     "pro": 600,
++    "team": 2000,
+ }
+ 
+ _hits: defaultdict[str, deque[float]] = defaultdict(deque)
+@@ -21,7 +22,10 @@
+     limit = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"])
+     window = 30.0
+     hits = _hits[client_id]
+-    while hits and now - hits[0] > window:
++    while hits and now - hits[0] >= window:
+         hits.popleft()
++    if len(hits) >= limit:
++        # A rejected request is not recorded, so a client that keeps retrying is free again once the window passes.
++        return False
+     hits.append(now)
+-    return len(hits) <= limit
++    return True

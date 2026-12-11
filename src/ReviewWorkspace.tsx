@@ -1,4 +1,4 @@
-import type { ExplanationSetupFocus } from '../components/ExplanationSetupDialog';
+import type { ExplanationStartFocus } from '../components/ExplanationSetupDialog';
 import { useRenderSpan } from '../lib/perf-spans';
 import { prMetadataItem } from '../lib/deep-link-routing';
 import type { GitHubSyncStatusProps } from '../components/GitHubSyncStatus';
@@ -164,7 +164,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
   const [prefillPrUrl, setPrefillPrUrl] = useState<string | undefined>();
   const [prefillReviewId, setPrefillReviewId] = useState<string>();
   /** The option the prefilled setup focuses: "Change" on an explanation's shape line focuses Shape. */
-  const [prefillFocus, setPrefillFocus] = useState<ExplanationSetupFocus>();
+  const [prefillFocus, setPrefillFocus] = useState<ExplanationStartFocus>();
   useEffect(() => {
     if (page !== 'review' || !review?.reviewId) return;
     const location: AppLocation = { page: 'review', reviewId: review.reviewId };
@@ -292,7 +292,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
     setPage('home');
   }
 
-  function handleReReview(prUrl: string, previousReviewId?: string, focus?: ExplanationSetupFocus) {
+  function handleReReview(prUrl: string, previousReviewId?: string, focus?: ExplanationStartFocus) {
     setQueueDeferred(false);
     setPrefillReviewId(previousReviewId);
     setPrefillFocus(focus);
