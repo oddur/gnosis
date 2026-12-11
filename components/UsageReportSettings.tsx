@@ -467,10 +467,11 @@ function UsageTopRuns({ runs, onOpenExplanation }: { runs: UsageReportRun[]; onO
   if (!runs.length) return null;
   const open = (run: UsageReportRun) => {
     const url = usageRunUrl(run);
-    if (!run.reviewId && !url) return;
+    const target = run.reviewId ? { reviewId: run.reviewId } : url ? { url } : undefined;
+    if (!target) return;
     // Settings closes first, so it never stays over the explanation.
     onOpenExplanation?.();
-    openExplanation(run.reviewId ? { reviewId: run.reviewId } : { url: url! });
+    openExplanation(target);
   };
   return (
     <section className="usage-table-section usage-top-runs" aria-labelledby={titleId}>
