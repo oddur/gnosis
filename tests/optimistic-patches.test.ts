@@ -317,6 +317,42 @@ void test('edits, deletes and conversation replies apply and settle', () => {
   assert.equal(settled.threads[0].comments[1].sending, undefined);
 });
 
+void test('a PR comment shows at once as the viewer’s, counts once, and leaves when it fails or GitHub shows it', () => {
+  const { layer } = harness();
+  const base = discussion([], { comments: [comment('i1', 'Looks risky')] });
+  const posted = layer.begin({
+    url,
+    viewer,
+    change: { action: 'pr-comment', body: 'Rebased on main.' },
+    before: { commentCount: 1, comments: 5 },
+  });
+  const shown = layer.discussion(url, base);
+  assert.deepEqual(
+    shown.feedback?.comments.map((c) => [c.body, c.author?.login, !!c.sending]),
+    [
+      ['Looks risky', 'reviewer', false],
+      ['Rebased on main.', 'oddur', true],
+    ],
+    'the text as written, with no reply prefix, as the viewer’s'
+  );
+  assert.equal(layer.metadata(member()).commentCount, 2);
+  assert.equal(layer.signals(signals()).comments, 6);
+  assert.equal(layer.fail(posted.id)?.id, posted.id);
+  assert.deepEqual(
+    layer.discussion(url, base).feedback?.comments.map((c) => c.body),
+    ['Looks risky'],
+    'a refused comment is rolled back'
+  );
+
+  const again = layer.begin({ url, viewer, change: { action: 'pr-comment', body: 'Rebased on main.' } });
+  layer.confirm(again.id);
+  const fresh = discussion([], {
+    comments: [comment('i1', 'Looks risky'), comment('i3', 'Rebased on main.', 'oddur', T0 + 100)],
+  });
+  layer.observe(url, 'discussion', fresh);
+  assert.equal(layer.discussion(url, fresh).feedback?.comments.length, 2, 'the real comment replaces the optimistic one');
+});
+
 void test('a review shows the decision, the reviewer list, the queue role and its comments at once', () => {
   const { layer } = harness();
   const patch = layer.begin({

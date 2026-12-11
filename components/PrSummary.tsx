@@ -1,4 +1,4 @@
-import { hasVisibleNavigationOverlay } from '../lib/workspace-navigation';
+import { hasVisibleNavigationOverlay, SCROLL_INTENT } from '../lib/workspace-navigation';
 import { registerSettled } from '../lib/test-settled';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
@@ -57,7 +57,9 @@ import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { useSymbolLinkChanges } from '../lib/use-symbol-link-changes';
 import { usePrMoves } from '../lib/use-pr-moves';
 import type { PrFocus } from '../lib/deep-link';
-import { AlarmClock, Bot, ChevronLeft, ChevronRight, Layers, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
+import { AlarmClock, Bot, ChevronLeft, ChevronRight, Layers, MessageSquare, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
+import { useCommandScope } from '../lib/command-center';
+import { isLocalUrl } from '../lib/local-url';
 import { canSnooze, openSnoozePicker } from '../lib/snooze-picker';
 import { backLine } from '../lib/snooze';
 import { Markdown } from './Markdown';
@@ -138,6 +140,7 @@ function ScrollKeeper() {
     panel.addEventListener('wheel', stop, { capture: true, passive: true });
     panel.addEventListener('pointerdown', stop, { capture: true });
     panel.addEventListener('keydown', stop, { capture: true });
+    panel.addEventListener(SCROLL_INTENT, stop, { capture: true });
     for (const type of ['wheel', 'pointerdown', 'keydown', 'focusin'])
       panel.addEventListener(type, watch, { capture: true, passive: true });
     return () => {
@@ -148,6 +151,7 @@ function ScrollKeeper() {
       panel.removeEventListener('wheel', stop, { capture: true });
       panel.removeEventListener('pointerdown', stop, { capture: true });
       panel.removeEventListener('keydown', stop, { capture: true });
+      panel.removeEventListener(SCROLL_INTENT, stop, { capture: true });
       for (const type of ['wheel', 'pointerdown', 'keydown', 'focusin']) panel.removeEventListener(type, watch, { capture: true });
       for (const shadow of shadows) shadow.removeEventListener('scroll', record, { capture: true });
       // Forget rows the virtualized lists have unmounted.
@@ -456,6 +460,17 @@ function PrSummaryContent({
   const scopeStack = stacked ? item.subject : parentStack;
   const first = item.subject.members[0];
   const activeMember = item.subject.members.find(m => m.url === activeUrl) ?? first;
+  // The palette's Comment on PR: open Conversation, then scroll to the composer under the timeline and focus it.
+  const [composeRequest, setComposeRequest] = useState(false);
+  useCommandScope('pr-comment', shortcutsEnabled && !stacked && !isLocalUrl(first.url) ? [{
+    id: 'pr-comment',
+    icon: MessageSquare,
+    label: 'Comment on PR',
+    keywords: 'comment conversation discussion timeline write post',
+    group: `PR #${first.number}`,
+    afterClose: true,
+    perform: () => { setComposeRequest(true); onTabChange('summary'); },
+  }] : []);
   // Capture the revision the menu targeted, even if discovery advances while opening the dialog.
   const reviewMember = reviewRequest?.member.url === activeUrl ? reviewRequest.member : activeMember;
   const summaryReview = useChangesComments({
@@ -563,12 +578,14 @@ function PrSummaryContent({
     const timer = setTimeout(stop, 5000);
     element.addEventListener('wheel', stop, { passive: true });
     element.addEventListener('pointerdown', stop);
+    element.addEventListener(SCROLL_INTENT, stop);
     return () => {
       stop();
       cancelAnimationFrame(frame);
       clearTimeout(timer);
       element.removeEventListener('wheel', stop);
       element.removeEventListener('pointerdown', stop);
+      element.removeEventListener(SCROLL_INTENT, stop);
     };
   }, [activeUrl, position, tab]);
   const remember = () => {
@@ -963,6 +980,8 @@ function PrSummaryContent({
               intent={feedbackIntent}
               scroller={page}
               onOpenChanges={() => onTabChange('changes')}
+              composeRequest={composeRequest}
+              onComposeHandled={() => setComposeRequest(false)}
               onIntentHandled={() => { setFeedbackIntent(undefined); setFeedbackThread(undefined); }}
               onSource={feedbackItem => {
                 if (!feedbackItem.thread) return;

@@ -43,7 +43,7 @@ import { GitHubAuthor } from './GitHubAuthor';
 import { SubjectIcon } from './SubjectIcon';
 import { SuggestionBatchBar } from './SuggestionApply';
 import { GitHubReviewThread, HiddenComment, inFrontPanel } from './GitHubReviewThread';
-import { minimizedLabel } from '../lib/review-threads';
+import { commentLocked, LOCKED_CONVERSATION, minimizedLabel } from '../lib/review-threads';
 import { CommentMarkdown } from './CommentMarkdown';
 import { Markdown } from './Markdown';
 import { DiffStats } from './DiffStats';
@@ -75,7 +75,9 @@ import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 import { timeAgo } from '../lib/utils';
 import { countRender } from '../lib/render-count';
 import { replyDraftSent, useKeptReplyDraft } from '../lib/notification-drafts';
-import { optimisticWrite } from '../lib/write-failures';
+import { optimisticWrite, useWriteInFlight } from '../lib/write-failures';
+import { isLocalUrl } from '../lib/local-url';
+import { SCROLL_INTENT } from '../lib/workspace-navigation';
 import { WriteFailureNotice } from './WriteFailureNotice';
 
 type Filter = 'all' | 'unresolved' | 'unread' | 'mentions';
@@ -210,6 +212,8 @@ export function PrFeedbackView({
   sidebar,
   scroller,
   onOpenChanges,
+  composeRequest,
+  onComposeHandled,
 }: {
   subject: ReviewSubject;
   account: string | null;
@@ -226,6 +230,9 @@ export function PrFeedbackView({
   /** The page that scrolls, when the timeline is part of one; otherwise the timeline scrolls itself. */
   scroller?: RefObject<HTMLElement | null>;
   onOpenChanges?: () => void;
+  /** Set by the command palette's Comment on PR: scroll to the comment composer and focus it, then call back. */
+  composeRequest?: boolean;
+  onComposeHandled?: () => void;
 }) {
   countRender('PrFeedbackView');
   const discussions = useEvidenceDiscussions(subject, account, true, true);
@@ -272,6 +279,9 @@ export function PrFeedbackView({
     if (!kept) writeSessionDraft(keptUnreadId, (kept = new Map()));
     return kept;
   };
+  // PRs whose locked conversation the reader can't comment on: no composer and no Reply.
+  const lockedKey = subject.members.filter((m) => commentLocked(discussions.values[m.url]?.feedback)).map((m) => m.url).join(' ');
+  const lockedUrls = new Set(lockedKey.split(' '));
   const stack = subject.kind === 'stack';
   const members = subject.members.filter((member) => !prUrl || member.url === prUrl);
   const all = useMemo(
@@ -911,6 +921,7 @@ export function PrFeedbackView({
                       </div>
                     }
                     onReply={(body) => replyToFeedback(item, body)}
+                    replyBlocked={lockedUrls.has(item.member.url)}
                   />
                 ))}
             </div>
@@ -971,6 +982,7 @@ export function PrFeedbackView({
                 item={item}
                 quiet={row.bot}
                 onReply={(body) => replyToFeedback(item, body)}
+                    replyBlocked={lockedUrls.has(item.member.url)}
                 related={item.relatedThreads.flatMap((id) => {
                   const thread = all.find((r) => r.member.url === item.member.url && r.id === id);
                   return thread ? [thread] : [];
@@ -1056,6 +1068,45 @@ export function PrFeedbackView({
     release(item);
     void refreshDiscussion(item.member.url).catch(() =>
       setWriteError('Reply posted. Could not refresh feedback; your reply was sent.')
+    );
+  }
+  // The PR a top-level comment goes to: the one shown, or the stack member chosen in Filter by PR.
+  const commentUrl = prUrl || (subject.members.length === 1 ? subject.members[0].url : '');
+  const commentFeedback = commentUrl ? discussions.values[commentUrl]?.feedback : undefined;
+  const commentBlockedReason = !commentUrl
+    ? 'choose-pr'
+    : isLocalUrl(commentUrl)
+      ? 'local'
+      : !account
+        ? 'signed-out'
+        : commentLocked(commentFeedback)
+          ? 'locked'
+          : undefined;
+  const commentBlocked = !commentUrl
+    ? 'Choose a PR in Filter by PR to comment on it.'
+    : isLocalUrl(commentUrl)
+      ? 'Local work has no GitHub conversation to comment on.'
+      : !account
+        ? 'Connect GitHub to comment on this PR.'
+        : commentLocked(commentFeedback)
+          ? LOCKED_CONVERSATION
+          : undefined;
+  async function postComment(body: string) {
+    // The comment shows in the timeline at once: a filter that would hide it gives way to All, and comes back if
+    // GitHub refuses the comment, unless the reader chose another filter meanwhile.
+    const previous = { filter, responseOnly };
+    setFilter('all');
+    setResponseOnly(false);
+    setCompleted(false);
+    try {
+      await window.electronAPI.feedbackAction({ prUrl: commentUrl, action: 'comment', body });
+    } catch (error) {
+      setFilter((current) => (current === 'all' ? previous.filter : current));
+      setResponseOnly((current) => current || previous.responseOnly);
+      throw error;
+    }
+    void refreshDiscussion(commentUrl).catch(() =>
+      setWriteError('Comment posted. Could not refresh feedback; your comment was sent.')
     );
   }
   const filterLabels: Record<Filter, string> = { all: 'All', unresolved: 'Unresolved', unread: 'Unread', mentions: 'Mentions' };
@@ -1325,7 +1376,7 @@ export function PrFeedbackView({
                     <MemoRow
                       row={row}
                       render={renderRow}
-                      state={`${expanded.filter((k) => k === row.key || k.startsWith(`${row.key}:`)).join()}|${isMarker(row) ? '' : entryItems(row).map((i) => `${isUnread(i)}${mentions(i)}`).join()}|${stack}|${version}|${row.type === "description" ? `${expanded.includes(`${row.key}:full`)}${row.member.description}${row.member.changedFileCount ?? ""}` : ""}`}
+                      state={`${expanded.filter((k) => k === row.key || k.startsWith(`${row.key}:`)).join()}|${isMarker(row) ? '' : entryItems(row).map((i) => `${isUnread(i)}${mentions(i)}`).join()}|${stack}|${version}|${lockedKey}|${row.type === "description" ? `${expanded.includes(`${row.key}:full`)}${row.member.description}${row.member.changedFileCount ?? ""}` : ""}`}
                     />
                   </TimelineRowShell>
                 );
@@ -1371,6 +1422,14 @@ export function PrFeedbackView({
             </div>
           )}
         </div>
+        <PrCommentComposer
+          prUrl={commentUrl}
+          blocked={commentBlocked}
+          blockedReason={commentBlockedReason}
+          focusRequest={composeRequest}
+          onFocusHandled={onComposeHandled}
+          onPost={postComment}
+        />
         </div>
         {sidebar && <div className="conversation-side">{sidebar(discussions.values)}</div>}
         </div>
@@ -1749,9 +1808,12 @@ function MessageEntry({
   related = [],
   onSelect,
   onReply,
+  replyBlocked,
 }: {
   item: FeedbackItem;
   quiet?: boolean;
+  /** The conversation is locked for the reader (lib/review-threads.ts commentLocked): no Reply. */
+  replyBlocked?: boolean;
   /** Inside a bot group, each comment names its own time and actions; elsewhere the timeline title does. */
   header?: ReactNode;
   related?: FeedbackItem[];
@@ -1780,23 +1842,26 @@ function MessageEntry({
     [sent, setSent] = useState(false);
   const comment = item.comments[0];
   const failureKey = `feedback-reply:${feedbackKey(item)}`;
+  // Written by id, so a failure or Retry reaches the draft after this row left the screen.
+  const draftId = useSessionDraftId(`feedback-reply:${feedbackKey(item)}`);
+  const replyingId = useSessionDraftId(`feedback-replying:${feedbackKey(item)}`);
   /** The reply shows at once, marked as sending. A failure brings the text back with Retry. */
-  function send() {
-    const body = draft;
-    if (sending || !body.trim()) return;
+  function send(body = draft): Promise<unknown> {
+    if (sending || !body.trim()) return Promise.resolve();
     setSending(true);
     setSent(false);
-    void optimisticWrite({
+    return optimisticWrite({
       key: failureKey,
       action: 'feedback-reply',
       body,
+      retry: () => send(retryText(readSessionDraft(draftId), body)),
       clear: () => {
-        setDraft('');
-        setReplying(false);
+        writeSessionDraft(draftId, '');
+        writeSessionDraft(replyingId, false);
       },
       restore: (text) => {
-        setDraft((current) => (current.trim() ? current : text));
-        setReplying(true);
+        writeSessionDraft(draftId, keptText(readSessionDraft(draftId), text));
+        writeSessionDraft(replyingId, true);
       },
       write: async () => {
         await onReply(body);
@@ -1818,13 +1883,18 @@ function MessageEntry({
       ) : (
         sent && <p role="status" className="feedback-sent">Reply posted to the PR discussion.</p>
       )}
-      {!replying && <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />}
-      {replying ? (
+      {!(replying && !replyBlocked) && <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />}
+      {replying && replyBlocked ? (
+        // The draft stays in the session, for when the conversation is unlocked.
+        <p className="feedback-comment-blocked" data-blocked="locked">
+          {LOCKED_CONVERSATION}
+        </p>
+      ) : replying ? (
         <form
           className="feedback-reply-form"
           onSubmit={(e) => {
             e.preventDefault();
-            send();
+            void send();
           }}
         >
           <label htmlFor={`reply-${item.id}`}>Reply to this feedback</label>
@@ -1841,7 +1911,7 @@ function MessageEntry({
           </div>
         </form>
       ) : (
-        !quiet && (
+        !quiet && !replyBlocked && (
           <footer className="feedback-message-footer">
             <Button
               variant="ghost"
@@ -1858,5 +1928,117 @@ function MessageEntry({
         )
       )}
     </article>
+  );
+}
+
+/**
+ * A top-level comment on the PR's conversation, under its timeline as on GitHub. The comment shows in the timeline at
+ * once as the reader's, marked as sending; a failure brings the text back with the error and Retry. The draft is kept
+ * per PR for the session. ⌘↩ posts it; Esc leaves the field and keeps the draft.
+ */
+/**
+ * The text to put back after a failed write: the failed text, below anything typed since, so neither is lost.
+ */
+function keptText(current: unknown, failed: string): string {
+  const now = typeof current === 'string' ? current : '';
+  if (!now.trim()) return failed;
+  return now.includes(failed.trim()) ? now : `${now.trimEnd()}\n\n${failed}`;
+}
+/** What Retry sends: the draft now, edits included, or the failed text when the draft is empty. Never nothing. */
+const retryText = (current: unknown, failed: string) => (typeof current === 'string' && current.trim() ? current : failed);
+
+function PrCommentComposer({
+  prUrl,
+  blocked,
+  blockedReason,
+  focusRequest,
+  onFocusHandled,
+  onPost,
+}: {
+  prUrl: string;
+  /** Why the reader can't comment here; this line shows instead of the composer. */
+  blocked?: string;
+  /** The reason as a stable name, on `data-blocked`: local, signed-out, locked or choose-pr. */
+  blockedReason?: string;
+  focusRequest?: boolean;
+  onFocusHandled?: () => void;
+  onPost: (body: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useSessionDraft(`pr-comment:${prUrl}`, '');
+  // Written by id, so a failure or Retry reaches the draft after the composer left the screen.
+  const draftId = useSessionDraftId(`pr-comment:${prUrl}`);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const failureKey = `pr-comment:${prUrl}`;
+  // Kept outside the component, so a remount while GitHub answers still shows it as sending.
+  const sending = useWriteInFlight(failureKey);
+  useEffect(() => {
+    if (!focusRequest) return;
+    // The tab's scroll restore would put the page back where the reader left it: stop it first.
+    section.current?.dispatchEvent(new Event(SCROLL_INTENT, { bubbles: true }));
+    section.current?.scrollIntoView({ block: 'center' });
+    (field.current ?? section.current)?.focus({ preventScroll: true });
+    onFocusHandled?.();
+  }, [focusRequest]);
+  function send(body = draft): Promise<unknown> {
+    if (!body.trim()) return Promise.resolve();
+    return optimisticWrite({
+      key: failureKey,
+      action: 'pr-comment',
+      body,
+      clear: () => writeSessionDraft(draftId, ''),
+      restore: (text) => writeSessionDraft(draftId, keptText(readSessionDraft(draftId), text)),
+      write: () => onPost(body),
+      retry: () => send(retryText(readSessionDraft(draftId), body)),
+    });
+  }
+  return (
+    <section ref={section} className="feedback-comment-composer" aria-label="Comment on this PR" tabIndex={-1}>
+      {blocked ? (
+        <p className="feedback-comment-blocked" data-blocked={blockedReason}>
+          {blocked}
+        </p>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!sending) void send();
+          }}
+        >
+          <MarkdownCommentEditor
+            textareaRef={field}
+            value={draft}
+            onValueChange={setDraft}
+            maxLength={65000}
+            rows={4}
+            placeholder="Comment on this PR"
+            aria-label="Comment on this PR"
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                if (!sending) void send();
+              } else if (e.key === 'Escape') {
+                // Leave the field; the draft stays.
+                e.preventDefault();
+                e.stopPropagation();
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />
+          <div className="feedback-comment-actions">
+            {sending && (
+              <span role="status" className="github-sending">
+                Sending comment…
+              </span>
+            )}
+            <Button type="submit" size="sm" disabled={sending || !draft.trim()}>
+              Comment
+            </Button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

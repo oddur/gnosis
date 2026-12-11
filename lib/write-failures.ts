@@ -94,6 +94,11 @@ export async function optimisticWrite<T>(input: {
   /** Empties the composer: the text now shows as the pending comment. */
   clear?: () => void;
   restore?: (body: string) => void;
+  /**
+   * What Retry does. By default the same write again; a composer passes its own send, so Retry posts the text in the
+   * composer now, with any edits made after the failure, instead of the text that failed.
+   */
+  retry?: () => Promise<unknown>;
 }): Promise<T | undefined> {
   // The same target is already being written, for example a reply sent twice: the first one stands.
   if (inFlight.has(input.key)) return undefined;
@@ -110,7 +115,7 @@ export async function optimisticWrite<T>(input: {
       action: input.action,
       body: input.body,
       error,
-      retry: () => optimisticWrite(input),
+      retry: input.retry ?? (() => optimisticWrite(input)),
     });
     return undefined;
   } finally {

@@ -27,6 +27,8 @@ export type OptimisticChange =
   | { action: 'review-comment'; path: string; line: number; startLine?: number; side: DiffSide; body: string }
   | { action: 'thread-reply'; threadId: string; body: string }
   | { action: 'feedback-reply'; body: string }
+  /** A top-level comment on the PR's conversation, from the composer under its timeline. */
+  | { action: 'pr-comment'; body: string }
   | { action: 'thread-resolve' | 'thread-unresolve'; threadId: string }
   | { action: 'comment-edit'; threadId: string; commentId: string; body: string }
   | { action: 'comment-delete'; threadId: string; commentId: string }
@@ -128,6 +130,7 @@ export function optimisticKinds(change: OptimisticChange): OptimisticKind[] {
     case 'thread-reply':
     case 'comment-delete':
     case 'feedback-reply':
+    case 'pr-comment':
     case 'submit-review':
       return ['discussion', 'metadata', 'signals'];
     case 'thread-resolve':
@@ -217,7 +220,8 @@ function newThreadIds(patch: OptimisticPatch): string[] {
   return [];
 }
 /** Conversation comments a change adds. */
-const commentDelta = (change: OptimisticChange): number => (change.action === 'feedback-reply' ? 1 : 0);
+const commentDelta = (change: OptimisticChange): number =>
+  change.action === 'feedback-reply' || change.action === 'pr-comment' ? 1 : 0;
 
 // ── Seen: a fresh copy already shows the change ──
 
@@ -235,6 +239,7 @@ export function seenInDiscussion(patch: OptimisticPatch, base: GitHubReviewThrea
       return !!thread && threadHas(thread, (comment) => matches(patch, comment, change.body, real?.id));
     }
     case 'feedback-reply':
+    case 'pr-comment':
       return !!base.feedback?.comments.some((comment) => matches(patch, comment, change.body));
     case 'thread-resolve':
     case 'thread-unresolve': {
@@ -410,6 +415,7 @@ export function applyToDiscussion(patch: OptimisticPatch, base: GitHubReviewThre
       }));
     }
     case 'feedback-reply':
+    case 'pr-comment':
       return base.feedback
         ? {
             ...base,
@@ -814,6 +820,8 @@ export function failureTitle(action: OptimisticAction): string {
       return 'Reply wasn’t posted. Your text is kept.';
     case 'feedback-reply':
       return 'Reply wasn’t posted. Your text is kept.';
+    case 'pr-comment':
+      return 'Comment wasn’t posted. Your text is kept.';
     case 'thread-resolve':
       return 'Thread wasn’t resolved.';
     case 'thread-unresolve':

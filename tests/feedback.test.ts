@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Octokit } from '@octokit/rest';
 import { createReviewThreadService } from '../src/review-thread-service';
+import { GitHubBackoffError } from '../lib/github-client';
 import {
   feedbackCodeContext,
   feedbackOptionsKey,
@@ -53,7 +54,23 @@ const page = <T>(nodes: T[], cursor: string | null = null) => ({
   nodes,
   pageInfo: { hasNextPage: !!cursor, endCursor: cursor },
 });
-function harness({ paginate = false, denied = false, requested = false, approved = false } = {}) {
+function harness({
+  paginate = false,
+  denied = false,
+  requested = false,
+  approved = false,
+  locked = false,
+  permission = 'WRITE',
+  refuse,
+}: {
+  paginate?: boolean;
+  denied?: boolean;
+  requested?: boolean;
+  approved?: boolean;
+  locked?: boolean;
+  permission?: string;
+  refuse?: number | Record<string, unknown>;
+} = {}) {
   const writes: unknown[] = [],
     reads: string[] = [];
   const client = {
@@ -70,13 +87,17 @@ function harness({ paginate = false, denied = false, requested = false, approved
             reviews: page([{ ...review, state: approved ? 'APPROVED' : review.state }]),
             reviewRequests: page(requested ? [{ requestedReviewer: { login: 'maya' } }] : []),
             viewerCanUpdate: !denied,
+            locked,
             state: 'OPEN',
           };
-      return { data: { data: { repository: { pullRequest: pr } } } };
+      return { data: { data: { repository: { viewerPermission: permission, pullRequest: pr } } } };
     },
     issues: {
       createComment: async (input: unknown) => {
         await Promise.resolve();
+        if (typeof refuse === 'number')
+          throw Object.assign(new Error('Resource not accessible by integration'), { status: refuse });
+        if (refuse) throw Object.assign(new Error(String(refuse.message)), refuse);
         writes.push(input);
       },
     },
@@ -109,6 +130,95 @@ void test('general replies validate ownership and link their source without pret
   assert.deepEqual(h.writes, [
     { owner: 'o', repo: 'r', issue_number: 1, body: `In reply to [this feedback](${review.url}):\n\nGuard retained.` },
   ]);
+});
+void test('a PR comment posts its text as written, with no reply prefix, to the PR asked for', async () => {
+  const h = harness();
+  await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: '  Rebased on main.\n' });
+  assert.deepEqual(h.writes, [{ owner: 'o', repo: 'r', issue_number: 1, body: 'Rebased on main.' }]);
+  assert.equal(h.reads.length, 1, 'the snapshot is read again before the write');
+});
+/** The refusal's stable `code` (src/review-thread-service.ts commentFailure), never its wording. */
+const coded = (code: string) => (error: unknown) => (error as { code?: string }).code === code;
+void test('a PR comment is refused before any write when its text, PR or action is wrong', async () => {
+  const h = harness();
+  const comment = (body: unknown, prUrl = url) =>
+    h.service.feedbackAction(h.client, { prUrl, action: 'comment', body } as never);
+  await assert.rejects(comment('   '), coded('comment-length'));
+  await assert.rejects(comment(undefined), coded('comment-length'));
+  await assert.rejects(comment('x'.repeat(65001)), coded('comment-length'));
+  await assert.rejects(comment('Hi', 'https://github.com/o/r/issues/1'));
+  await assert.rejects(comment('Hi', `${url}/files`));
+  await assert.rejects(h.service.feedbackAction(h.client, { prUrl: url, action: 'post', body: 'Hi' } as never));
+  assert.deepEqual(h.writes, [], 'nothing reaches GitHub');
+  await h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'x'.repeat(65000) });
+  assert.equal(h.writes.length, 1, '65,000 characters is allowed');
+});
+void test('a locked conversation or GitHub’s refusal reads as a reason, not a status code', async () => {
+  // The PR's author can update it without write access: on a locked conversation only write access comments.
+  for (const config of [{ denied: true, permission: 'READ' }, { permission: 'TRIAGE' }, { permission: '' }]) {
+    const locked = harness({ locked: true, ...config });
+    for (const req of [
+      { prUrl: url, action: 'comment' as const, body: 'Hi' },
+      { prUrl: url, action: 'reply' as const, sourceId: 'C1', body: 'Hi' },
+    ])
+      await assert.rejects(locked.service.feedbackAction(locked.client, req), coded('conversation-locked'));
+    assert.deepEqual(locked.writes, []);
+  }
+  for (const permission of ['WRITE', 'MAINTAIN', 'ADMIN']) {
+    const collaborator = harness({ locked: true, permission });
+    await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'comment', body: 'Hi' });
+    await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'reply', sourceId: 'C1', body: 'Hi' });
+    assert.equal(collaborator.writes.length, 2, `${permission} can comment and reply on a locked conversation`);
+  }
+  const unlocked = harness({ permission: 'READ' });
+  await unlocked.service.feedbackAction(unlocked.client, { prUrl: url, action: 'comment', body: 'Hi' });
+  assert.equal(unlocked.writes.length, 1, 'read access comments on an open conversation');
+  const gitHubs = { status: 422, message: 'Validation Failed: body is too long', response: { headers: {} } };
+  for (const [refuse, check] of [
+    [403, coded('comment-forbidden')],
+    [404, coded('pr-not-found')],
+    [{ status: 422, message: '', response: { headers: {} } }, coded('comment-invalid')],
+    // GitHub's own reason for a 422 is kept: the same error, uncoded.
+    [gitHubs, (error: unknown) => (error as { status?: number; code?: string }).status === 422 && !(error as { code?: string }).code],
+  ] as const) {
+    const h = harness({ refuse });
+    await assert.rejects(h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }), check);
+    await assert.rejects(
+      h.service.feedbackAction(h.client, { prUrl: url, action: 'reply', sourceId: 'C1', body: 'Hi' }),
+      check,
+      'a reply reads the same reason'
+    );
+  }
+});
+void test('a rate limit or SAML single sign-on 403 keeps its own error, not "cannot comment"', async () => {
+  const refusals = [
+    {
+      status: 403,
+      message: 'API rate limit exceeded for user ID 1.',
+      response: { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '4102444800' } },
+    },
+    { status: 403, message: 'You have exceeded a secondary rate limit.', response: { headers: { 'retry-after': '60' } } },
+    { status: 429, message: 'Too many requests', response: { headers: {} } },
+  ];
+  for (const refuse of refusals) {
+    const h = harness({ refuse });
+    await assert.rejects(
+      h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }),
+      (error: unknown) => error instanceof GitHubBackoffError
+    );
+  }
+  const sso = 'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.';
+  for (const refuse of [
+    { status: 403, message: sso, response: { headers: {} } },
+    { status: 403, message: 'Forbidden', response: { headers: { 'x-github-sso': 'required; url=https://github.com/orgs/o/sso' } } },
+  ]) {
+    const h = harness({ refuse });
+    // GitHub's own error passes through: it keeps its status and gets no code of ours.
+    await assert.rejects(
+      h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }),
+      (error: unknown) => (error as { status?: number }).status === 403 && !(error as { code?: string }).code
+    );
+  }
 });
 void test('review requests refresh permissions and decisions, target one reviewer, and avoid duplicate requests', async () => {
   for (const config of [{ denied: true }, { approved: true }]) {

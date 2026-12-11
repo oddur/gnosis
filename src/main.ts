@@ -5708,17 +5708,20 @@ async function replyToThread(req: ReviewThreadAction) {
   return optimistic.thread(req.prUrl, result);
 }
 handleInteractive('feedback-action', (_event, req: import('../lib/review-threads').FeedbackAction) => runFeedbackAction(req));
-/** A reply to conversation feedback, or a review request, through the optimistic path. Shared with notifications. */
+/** A reply to conversation feedback, a PR comment, or a review request, through the optimistic path. Shared with notifications. */
 async function runFeedbackAction(req: import('../lib/review-threads').FeedbackAction) {
   const account = cachedLogin;
   const source = req.action === 'reply' ? discussionSource(req.prUrl, req.sourceId) : undefined;
   const change: OptimisticChange | undefined = req.action === 'request-review' || req.action === 'nudge'
     ? { action: 'request-review', reviewer: req.reviewer }
-    : source && typeof req.body === 'string' ? { action: 'feedback-reply', body: feedbackReplyBody(source, req.body.trim()) } : undefined;
-  await gitHubWrite(req.action === 'request-review' || req.action === 'nudge' ? 'request-review' : 'feedback-reply', [req.prUrl],
+    : req.action === 'comment'
+      ? typeof req.body === 'string' && req.body.trim() ? { action: 'pr-comment', body: req.body.trim() } : undefined
+      : source && typeof req.body === 'string' ? { action: 'feedback-reply', body: feedbackReplyBody(source, req.body.trim()) } : undefined;
+  const action = req.action === 'request-review' || req.action === 'nudge' ? 'request-review' : req.action === 'comment' ? 'pr-comment' : 'feedback-reply';
+  await gitHubWrite(action, [req.prUrl],
     () => change ? optimistic.run(req.prUrl, change, () => reviewThreads.feedbackAction(discussionClient(), req)) : reviewThreads.feedbackAction(discussionClient(), req),
     () => (req.action === 'request-review' || req.action === 'nudge' ? { reviewer: req.reviewer } : {}));
-  if (account && req.action === 'reply') workbench.noteOwnReview(account, req.prUrl, 1);
+  if (account && (req.action === 'reply' || req.action === 'comment')) workbench.noteOwnReview(account, req.prUrl, 1);
 }
 ipcMain.handle('get-review-threads', async (_event, prUrl: string, refresh: boolean, options?: { revalidate?: boolean }) => {
   // Refreshing a displayed saved copy runs ahead of background work but leaves the interactive slots free.

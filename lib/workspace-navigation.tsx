@@ -30,3 +30,9 @@ export function hasVisibleNavigationOverlay() {
     ...document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"], .workbench-help'),
   ].some((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
 }
+
+/**
+ * Dispatched (bubbling) on an element a view scrolls to on purpose, such as the comment composer for the palette's
+ * Comment on PR. The PR tab's scroll restore (components/PrSummary.tsx) stops on it, as it does when the reader scrolls.
+ */
+export const SCROLL_INTENT = 'gnosis-scroll-intent';

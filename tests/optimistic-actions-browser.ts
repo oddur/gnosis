@@ -165,6 +165,114 @@ void app.whenReady().then(async () => {
     await refreshed();
     await waitForValue(win.webContents, copiesOf('Also covered the shutdown test.'), 1);
 
+    // ── A PR comment from the composer under the timeline: in the timeline at once, as written, then GitHub's ──
+    const COMPOSER = "document.querySelector('.feedback-comment-composer')";
+    const composerText = `${COMPOSER}?.querySelector('textarea')`;
+    /** Timeline comments with this exact text, and how many of them are still sending. */
+    const timelineComments = (text: string) =>
+      `(()=>{const a=[...document.querySelectorAll('.feedback-timeline article.feedback-message')].filter(a=>a.querySelector('.feedback-entry-body')?.textContent.trim()===${JSON.stringify(text)});return a.length+':'+a.filter(a=>a.dataset.sending).length})()`;
+    // The palette's Comment on PR, from another tab with the conversation scrolled: the tab's scroll restore must not
+    // undo the scroll to the composer.
+    const PAGE = "document.querySelector('.pr-summary-content')";
+    const inView = `(()=>{const r=${composerText}?.getBoundingClientRect();return !!r&&r.height>0&&r.top>=0&&r.bottom<=innerHeight})()`;
+    await js(
+      `(()=>{const p=${PAGE};window.pageScrolled=false;p.addEventListener('scroll',()=>{window.pageScrolled=true},{once:true});p.scrollTop=120;return 0})()`
+    );
+    await wait('window.pageScrolled');
+    assert.equal(await js(inView), false, 'The composer starts out of view');
+    await click('Changes');
+    await wait("document.querySelector('[role=tab][data-state=active]')?.textContent.trim()==='Changes'");
+    await js('document.activeElement?.blur(); 0');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'k', modifiers: ['meta'] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'k', modifiers: ['meta'] });
+    await wait("!!document.querySelector('.global-command-dialog input[role=combobox]')");
+    await js(
+      `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'> comment on pr');e.dispatchEvent(new Event('input',{bubbles:true}));})()`
+    );
+    await wait(
+      "document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false' && document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')?.textContent.includes('Comment on PR')"
+    );
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await wait(
+      `!document.querySelector('.global-command-dialog') && document.querySelector('[role=tab][data-state=active]')?.textContent.trim()==='Conversation' && document.activeElement===${composerText}`
+    );
+    // In view, below where the reader left the page: the restore of that offset stopped.
+    await wait(`${PAGE}.scrollTop>120 && ${inView}`);
+
+    // A filter that would hide the new comment gives way to All when it posts.
+    const filterButton = (name: string) =>
+      `[...document.querySelectorAll('.feedback-filters button')].find(b=>b.textContent.trim().startsWith(${JSON.stringify(name)}))`;
+    await js(`${filterButton('Unresolved')}.click()`);
+    await wait(`${filterButton('Unresolved')}?.getAttribute('aria-pressed')==='true'`);
+    await type('.feedback-comment-composer textarea', 'Rebased on main.');
+    await click('Comment', COMPOSER);
+    await instantly(`${filterButton('All')}?.getAttribute('aria-pressed')==='true' && ${timelineComments('Rebased on main.')}==='1:1'`);
+    assert.deepEqual(await held(), ['pr-comment'], 'The comment shows before GitHub answers');
+    assert.equal(await js(`${composerText}.value`), '', 'The composer emptied: the text shows as the comment');
+    await capture('pr-comment-pending');
+    await settle('ok');
+    await wait(`${timelineComments('Rebased on main.')}==='1:0'`);
+    await refreshed();
+    await waitForValue(win.webContents, timelineComments('Rebased on main.'), '1:0', 'GitHub’s read shows it once, as written');
+
+    // ── A PR comment GitHub refuses: rolled back, the text kept with the reason, sent with ⌘↩ ──
+    // The filter that gave way to All comes back when GitHub refuses.
+    await js(`${filterButton('Unresolved')}.click()`);
+    await wait(`${filterButton('Unresolved')}?.getAttribute('aria-pressed')==='true'`);
+    await type('.feedback-comment-composer textarea', 'Ready for another look.');
+    await js(`${composerText}.focus()`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter', modifiers: ['meta'] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter', modifiers: ['meta'] });
+    await instantly(`${timelineComments('Ready for another look.')}==='1:1'`);
+    // The reader starts another comment while GitHub answers: the refused text is put back below it, not dropped.
+    await type('.feedback-comment-composer textarea', 'Also rebased.');
+    await settle('Resource not accessible by integration');
+    await wait(`!!${COMPOSER}?.querySelector('[role=alert][data-action="pr-comment"]')`);
+    await wait(`${filterButton('Unresolved')}?.getAttribute('aria-pressed')==='true'`);
+    await js(`${filterButton('All')}.click()`);
+    await wait(`${filterButton('All')}?.getAttribute('aria-pressed')==='true'`);
+    assert.equal(await js(timelineComments('Ready for another look.')), '0:0', 'The sending comment is gone');
+    assert.equal(
+      await js(`${composerText}.value`),
+      'Also rebased.\n\nReady for another look.',
+      'Both texts are in the composer: the new one, then the refused one'
+    );
+    await capture('pr-comment-error');
+    // Retry sends the text as the reader edited it after the failure, not the text that failed.
+    await type('.feedback-comment-composer textarea', 'Ready for another look, rebased.');
+    await click('Retry', COMPOSER);
+    await instantly(`${timelineComments('Ready for another look, rebased.')}==='1:1' && !${COMPOSER}.querySelector('[role=alert]')`);
+    assert.equal(await js(timelineComments('Ready for another look.')), '0:0', 'The failed text is not posted');
+    assert.equal(await js(`${composerText}.value`), '', 'The edited text left the composer');
+    await settle('ok');
+    await wait(`${timelineComments('Ready for another look, rebased.')}==='1:0'`);
+    await refreshed();
+    await waitForValue(win.webContents, timelineComments('Ready for another look, rebased.'), '1:0');
+
+    // ── A locked conversation: the composer and Reply give way to the reason; the draft is kept for later ──
+    const replies = "document.querySelectorAll('.feedback-timeline .feedback-message-footer').length";
+    await wait(`${replies}>0`);
+    await type('.feedback-comment-composer textarea', 'Draft while locked.');
+    // An open reply form gives way too, and keeps its draft.
+    await js("[...document.querySelectorAll('.feedback-timeline .feedback-message-footer button')].at(-1).click()");
+    await wait("!!document.querySelector('.feedback-timeline .feedback-reply-form textarea')");
+    await type('.feedback-timeline .feedback-reply-form textarea', 'Reply while locked.');
+    await js(`window.optimisticFixture.lock(${u}, true)`);
+    await refreshed();
+    await wait(
+      `!!${COMPOSER}?.querySelector('[data-blocked=locked]') && ${replies}===0 && !document.querySelector('.feedback-timeline .feedback-reply-form') && !!document.querySelector('.feedback-timeline article [data-blocked=locked]')`
+    );
+    assert.equal(await js(`!!${composerText}`), false, 'No composer on a locked conversation');
+    await capture('pr-comment-locked');
+    await js(`window.optimisticFixture.lock(${u}, false)`);
+    await refreshed();
+    await wait(
+      `${composerText}?.value==='Draft while locked.' && ${replies}>0 && document.querySelector('.feedback-timeline .feedback-reply-form textarea')?.value==='Reply while locked.'`
+    );
+    await click('Cancel', "document.querySelector('.feedback-timeline .feedback-reply-form')");
+    await type('.feedback-comment-composer textarea', '');
+
     // ── Resolve: at once, rolled back on failure, then resolved ──
     await click('Resolve thread', T1);
     await instantly(
@@ -240,7 +348,7 @@ void app.whenReady().then(async () => {
     );
     assert.deepEqual(errors, []);
     console.log(
-      'Optimistic action browser checks passed: queue counts and draft, reply, failed reply with retry, resolve, header Draft toggle.'
+      'Optimistic action browser checks passed: queue counts and draft, reply, failed reply with retry, PR comment with palette, failure and lock, resolve, header Draft toggle.'
     );
     app.exit(0);
   } catch (error) {
