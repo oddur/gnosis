@@ -72,6 +72,8 @@ declare global {
       clearGitHubCache: () => Promise<void>;
       /** Database file sizes, including their write-ahead logs. */
       storageSizes: () => Promise<{ savedWorkBytes: number; githubCacheBytes: number }>;
+      usageHistorySize?: () => Promise<{ calls: number; bytes: number }>;
+      clearUsageHistory?: () => Promise<{ calls: number; bytes: number }>;
       getPreparedInventories: (revisions: InspectionRevision[]) => Promise<PreparedInventories>;
       preparePrReview: (url: string, revision: { baseSha: string; headSha: string }) => Promise<void>;
       getPrCommits: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrCommits>;
@@ -170,7 +172,10 @@ declare global {
       onSyncHealthChanged?: (callback: () => void) => () => void;
       diagnosticsReport?: () => Promise<unknown>;
       /** Saves one diagnostics file: app, system and startup details, sync health, and the renderer's slow interactions. Resolves to the path, or null if cancelled. */
-      exportDiagnostics?: (renderer?: import('../lib/diagnostics').RendererDiagnostics) => Promise<string | null>;
+      exportDiagnostics?: (
+        renderer?: import('../lib/diagnostics').RendererDiagnostics,
+        options?: { includeUsageTargets?: boolean }
+      ) => Promise<string | null>;
       /** The reader switched to these PRs or returned to Gnosis. Main reads them again, at most every 30 s each. */
       refreshOpenPr?: (urls: string[]) => void;
       /** The reader switched to a queue view: main reads its first screenful of rows, skipping any read within 30 s. */

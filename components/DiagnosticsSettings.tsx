@@ -44,12 +44,14 @@ export function DiagnosticsSettings() {
   const [saved, setSaved] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Off for every export unless turned on here: the file leaves this computer when shared.
+  const [includeUsageTargets, setIncludeUsageTargets] = useState(false);
   async function exportDiagnostics() {
     setSaved('');
     setError('');
     setSaving(true);
     try {
-      const path = await api.exportDiagnostics?.(await collectRendererDiagnostics());
+      const path = await api.exportDiagnostics?.(await collectRendererDiagnostics(), { includeUsageTargets });
       if (path) setSaved(`Saved to ${path}`);
     } catch {
       setError('Could not save the diagnostics file. Choose another folder and try again.');
@@ -64,9 +66,20 @@ export function DiagnosticsSettings() {
           Export
         </h3>
         <p className="settings-description">
-          One JSON file with the app version, system and startup details, sync health and slow interactions. It stays
-          on this computer until you share it.
+          One JSON file with the app version, system and startup details, sync health, slow interactions and AI token
+          usage per kind of call and per feature. It stays on this computer until you share it. It never holds prompt
+          or answer text.
         </p>
+        <SettingRow
+          label="Include repositories and PRs in token usage"
+          description="Name the repository and PR, or the worktree, of each recent run in the export. Off by default."
+        >
+          <Toggle
+            checked={includeUsageTargets}
+            ariaLabel="Include repositories and PRs in token usage"
+            onChange={() => setIncludeUsageTargets(!includeUsageTargets)}
+          />
+        </SettingRow>
         <div>
           <Button size="sm" variant="outline" disabled={!api.exportDiagnostics || saving} onClick={() => void exportDiagnostics()}>
             {saving ? 'Saving…' : 'Export diagnostics…'}

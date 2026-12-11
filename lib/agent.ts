@@ -14,7 +14,7 @@ import type { GenerateOptions } from './provider';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { numberExplanationDiffs } from './inline-explanations';
 import { DETAILS_DIRECTIVE, EXCERPT_DIRECTIVE, normalizeDetails } from './explanation-excerpts';
-import { getProvider } from './provider';
+import { providerWithin } from './provider';
 import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
@@ -284,7 +284,7 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     signal,
     shape,
   } = opts;
-  const provider = getProvider(providerName);
+  const provider = providerWithin(providerName, 'explanation');
   // The shape recipes: detection and every recipe, or only the set shape's recipe.
   const systemPrompt = SYSTEM_PROMPT.replace('{{SHAPE_RECIPES}}', () => (shape ? fixedShapeRecipes(shape) : SHAPE_RECIPES_DIRECTIVE));
   const userSuffix = USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
@@ -527,7 +527,7 @@ export async function planReview(
   /** The explanation's shapes when already set: the planner is told them and does not detect (lib/explanation-shape.ts). */
   shape?: Pick<ShapeInfo, 'primary' | 'extras'>
 ): Promise<PlannerOutput> {
-  const provider = getProvider(providerName);
+  const provider = providerWithin(providerName, 'explanation');
   const kept = toolOpts?.kept?.length ? toolOpts.kept : undefined;
   const suffix = plannerUserSuffix(noiseLevel, shape, toolOpts?.openQuestions === true);
   const userMessage =
@@ -763,7 +763,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     onChunk,
     signal,
   } = opts;
-  const cli = getProvider(providerName);
+  const cli = providerWithin(providerName, 'explanation');
   const provider = { generate: opts.generate ?? ((options: GenerateOptions) => cli.generate(options)) };
 
   const legacyIllustration = opts.legacyIllustration === true;
@@ -923,7 +923,7 @@ export async function finalizeReviewOverview(options: {
   const deadline = AbortSignal.timeout(45000);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
   try {
-    const response = await getProvider(options.providerName).generate({
+    const response = await providerWithin(options.providerName, 'explanation').generate({
       usageKind: 'overview',
       model: options.model,
       thinking: false,

@@ -133,6 +133,13 @@ void app.whenReady().then(async () => {
       await js<string>("document.querySelector('#github-cache-title').parentElement.textContent"),
       /Saved reviews, briefings, bookmarks, settings, and sign-in stay/
     );
+    // Usage history (src/model-usage-store.ts): its calls and size on disk beside the cache, and Clear empties it.
+    const usage = "document.querySelector('[data-testid=usage-history]')";
+    await wait(`${usage}?.textContent.includes('1,240 AI calls · 152.0KB on disk')`);
+    assert.match(await js<string>(`${usage}.textContent`), /Usage history/);
+    await click('Clear usage history');
+    await wait(`${usage}.textContent.includes('0 AI calls · 8.0KB on disk')`);
+    assert.equal(await js("document.querySelector('[aria-label=\"Clear usage history\"]').disabled"), true, 'Nothing left to clear');
     await js(
       "window.clearCalls=0;window.electronAPI.clearGitHubCache=async()=>{window.clearCalls++;throw Error('Wait for active AI tasks to finish, then clear the cache again.')};void 0;"
     );

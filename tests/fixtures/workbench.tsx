@@ -1424,6 +1424,15 @@ const mocks = {
     return () => { predictionListeners.delete(callback); };
   },
   storageSizes: () => Promise.resolve({ savedWorkBytes: 68 * 1024 * 1024, githubCacheBytes: 580 * 1024 * 1024 }),
+  // Settings › Integrations › Usage history: tests read and set `window.fixtureUsageHistory`.
+  usageHistorySize: () => {
+    const fixtureWindow = window as unknown as { fixtureUsageHistory?: { calls: number; bytes: number } };
+    return Promise.resolve((fixtureWindow.fixtureUsageHistory ??= { calls: 1240, bytes: 152 * 1024 }));
+  },
+  clearUsageHistory: () => {
+    const fixtureWindow = window as unknown as { fixtureUsageHistory?: { calls: number; bytes: number } };
+    return Promise.resolve((fixtureWindow.fixtureUsageHistory = { calls: 0, bytes: 8 * 1024 }));
+  },
   // Main's narrow write for chat's panel widths and model choices: no settings side effects.
   saveChatPreferences: (patch: Partial<Pick<Preferences, 'chatPanelWidths' | 'chatModels' | 'chatContextTokens'>>) => {
     prefs = { ...prefs, ...structuredClone(patch) };
@@ -1927,8 +1936,9 @@ if (updateScenario) {
     clearSyncHealth: () => Promise.resolve(fixtureWindow.fixtureSyncHealth = { ...health(), drifts: [], stale: [], runs: [], unconfirmed: 0 }),
     onSyncHealthChanged: () => () => {},
     diagnosticsReport: () => Promise.resolve({ kind: 'gnosis-diagnostics', version: 1, syncHealth: health() }),
-    exportDiagnostics: (renderer?: unknown) => {
+    exportDiagnostics: (renderer?: unknown, options?: unknown) => {
       (window as unknown as { exportedDiagnostics: unknown }).exportedDiagnostics = renderer;
+      (window as unknown as { exportedDiagnosticsOptions: unknown }).exportedDiagnosticsOptions = options;
       return Promise.resolve('/tmp/gnosis-diagnostics.json');
     },
     refreshOpenPr: (urls: string[]) => { fixtureWindow.fixtureFocusRefreshes.push(urls); },
