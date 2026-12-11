@@ -195,6 +195,24 @@ void test('a hub whose own imports changed is drawn, with the changed edges into
   assert.deepEqual(drawn.notes, []);
 });
 
+void test("a moved module keeps its edges, but a hub's unchanged import of it does not pull the hub in", () => {
+  const nodes: NodeMap = new Map();
+  const edges: GraphEdge[] = [];
+  node(nodes, 'core/log.ts', 'context');
+  for (let i = 0; i < OVERVIEW_CAPS.hub; i++) {
+    node(nodes, `app/m${i}.ts`, 'context');
+    edges.push(edge(`app/m${i}.ts`, 'core/log.ts', 'unchanged'));
+  }
+  nodes.set('core/format.ts', { label: 'format.ts', detail: 'core/', status: 'moved', movedFrom: 'util/format.ts' });
+  node(nodes, 'app/new.ts', 'added');
+  edges.push(edge('core/log.ts', 'core/format.ts', 'unchanged'), edge('app/m0.ts', 'core/format.ts', 'unchanged'), edge('app/new.ts', 'core/format.ts', 'added'));
+  const view = overviewView(nodes, edges, 'modules');
+  assert.deepEqual(view.nodes.map((n) => n.id), ['app/m0.ts', 'app/new.ts', 'core/format.ts']);
+  assert.deepEqual(view.edges.map((e) => `${e.from}>${e.to}:${e.status}`), ['app/m0.ts>core/format.ts:unchanged', 'app/new.ts>core/format.ts:added']);
+  // Drawn before and after the move.
+  assert.equal(displayGraph({ view: 'modules', nodes: view.nodes, edges: view.edges }).nodes.length, 4);
+});
+
 /** `count` changed modules in each of `folders`, each importing the next folder's first module. */
 function spread(folders: number, count: number) {
   const nodes: NodeMap = new Map();

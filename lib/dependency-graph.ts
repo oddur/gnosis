@@ -912,8 +912,9 @@ export function overviewView(
       for (const id of testEnds) tests.add(id);
       continue;
     }
-    if (hub(edge.to)) {
-      if (changed(edge)) noted.push(edge);
+    // A hub's unchanged import of a moved node stays out with the hub.
+    if (hub(edge.to) || hub(edge.from)) {
+      if (changed(edge) && hub(edge.to)) noted.push(edge);
       continue;
     }
     drawn.push(edge);
