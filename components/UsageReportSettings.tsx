@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from './ui/button';
-import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 import { formatTokens } from '../lib/model-usage';
 import {
   DEFAULT_USAGE_PERIOD,
@@ -209,15 +209,17 @@ function UsageReportBody({ report, onOpenExplanation }: { report: UsageReport; o
         <div>
           <dt>Cache share</dt>
           <dd className="numeric" data-total="cache">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span tabIndex={0} className="usage-hint" aria-describedby="usage-cache-note">
-                  {percent(totals.cachedShare)}
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{cacheNote(totals)}</TooltipContent>
-            </Tooltip>
-            <span id="usage-cache-note" className="sr-only">{cacheNote(totals)}</span>
+            {/* Each tooltip brings its own provider, as the app's others do. */}
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span tabIndex={0} className="usage-hint" aria-describedby="usage-cache-note">
+                    {percent(totals.cachedShare)}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{cacheNote(totals)}</TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </dd>
         </div>
         <div>
@@ -233,6 +235,7 @@ function UsageReportBody({ report, onOpenExplanation }: { report: UsageReport; o
           <dd className="numeric" data-total="cancelled">{totals.cancelled.toLocaleString()}</dd>
         </div>
       </dl>
+      <p id="usage-cache-note" className="sr-only">{cacheNote(totals)}</p>
       <UsageChart daily={report.daily} />
       <div className="usage-tables">
         <UsageTable title="By feature" testId="feature" groups={report.byFeature} total={totals} name={(key) => FEATURE_NAMES[key] ?? kindName(key)} />

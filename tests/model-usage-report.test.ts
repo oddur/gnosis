@@ -66,6 +66,16 @@ void test('the period includes its first midnight and stops at the end of today'
   assert.equal(report.daily[0].uncached, undefined, 'a row with no cache figure is not uncached');
   assert.equal(report.daily[0].unsplit, 10);
   assert.equal(report.daily[6].unsplit, 100);
+  // Calls in one hour are summed together; the hour each side of midnight goes to its own day.
+  insertModelUsage(db, [
+    row({ at: TODAY - 30 * 60_000, input: 1_000, cacheRead: 400 }),
+    row({ at: TODAY - 20 * 60_000, input: 1_000, cacheRead: 600 }),
+    row({ at: TODAY + 30 * 60_000, input: 7, cacheRead: 7 }),
+  ]);
+  const split = usageReport(db, { days: 7, now: NOW }).daily;
+  assert.deepEqual([split[5].cached, split[5].uncached], [1000, 1000]);
+  assert.deepEqual([split[6].cached, split[6].uncached, split[6].unsplit], [7, 0, 100]);
+  db.exec("DELETE FROM model_usage WHERE input IN (1000, 7)");
   // The same rows over 30 days take in the one before the week.
   assert.equal(usageReport(db, { days: 30, now: NOW }).totals.input, 111);
 });

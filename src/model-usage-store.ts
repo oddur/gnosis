@@ -402,7 +402,8 @@ export function usageReportDaily(db: DatabaseSync, bounds: readonly number[]): U
   if (!days.length) return days;
   const hours = db
     .prepare(
-      `SELECT (at - ?1) / 3600000 AS hour,
+      // Bound numbers reach SQLite as REAL: the hour is cast, or each row would be a group of its own.
+      `SELECT CAST((at - ?1) / 3600000 AS INTEGER) AS hour,
         SUM(CASE WHEN cache_read IS NOT NULL THEN MIN(cache_read, input) END) AS cached,
         SUM(CASE WHEN cache_read IS NOT NULL THEN input - MIN(cache_read, input) END) AS uncached,
         SUM(CASE WHEN cache_read IS NULL THEN input END) AS unsplit

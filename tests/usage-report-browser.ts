@@ -35,11 +35,12 @@ function seedRows(now: number, review: { id: string; prUrl: string }): { rows: M
   const repos = ['acme/api', 'acme/web', 'klang/engine', 'klang/docs'];
   const rows: ModelCallRecord[] = [];
   const runs: ModelRunRecord[] = [];
-  for (let i = 0; i < 20_000; i++) {
+  // 20k calls in all, the last a little under 90 days old.
+  for (let i = 0; rows.length < 19_994; i++) {
     const [feature, kind] = features[i % features.length];
     const group = Math.floor(i / 60);
     // Denser toward today, with a quiet weekend rhythm.
-    const age = Math.pow(i / 20_000, 1.4) * 89.5 * DAY;
+    const age = Math.min(Math.pow(i / 25_000, 1.4), 1) * 89.5 * DAY;
     const at = now - 2 * HOUR - age;
     const weekday = new Date(at).getDay();
     if ((weekday === 0 || weekday === 6) && i % 3) continue;
@@ -202,7 +203,11 @@ void app.whenReady().then(async () => {
     assert.deepEqual(runs.map((r) => r.run), month.topRuns.map((r) => r.runId));
     assert.equal(runs[0].run, review.id);
     assert.ok(runs[0].text.includes(review.prTitle), 'the PR title, looked up from the saved explanation');
-    assert.ok(runs[0].link && runs.every((r) => r.link), 'each run opens its explanation');
+    assert.deepEqual(
+      runs.map((r) => r.link),
+      month.topRuns.map((r) => !!(r.reviewId || (r.repo && r.prNumber))),
+      'each run with a PR or a saved explanation opens it'
+    );
     assert.equal(await js(`${panel}.querySelector('[data-table=runs] tbody tr').cells[5].textContent`), '6', 'sections');
     await both('usage-30-days');
     await js(`${panel}.querySelector('[data-table=feature]').scrollIntoView({block:'start'})`);
@@ -261,6 +266,8 @@ void app.whenReady().then(async () => {
   } catch (error) {
     console.error(error);
     console.error(await js<string>("document.querySelector('[role=dialog]')?.innerText.slice(0, 3000) ?? document.body.innerText.slice(0, 2000)").catch(() => ''));
+    // A render error shows in the tab's error boundary: print its details.
+    console.error(await js<string>("[...document.querySelectorAll('details')].map(d=>d.textContent).join('\\n').slice(0, 3000)").catch(() => ''));
     app.exit(1);
   }
 });
