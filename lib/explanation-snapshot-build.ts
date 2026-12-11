@@ -1,7 +1,8 @@
-import type { DiffHunk, InlineExplanation, ReviewGuide, Slide } from './types';
-import { normalizeInlineExplanations } from './inline-explanations';
+import type { DiffHunk, ReviewGuide, Slide } from './types';
+import { displayPath, isStatus, sectionDiffInputs, sectionLineNotes } from './section-diff-inputs';
+export { sectionDiffInputs, sectionLineNotes, type SectionDiffInput } from './section-diff-inputs';
 import { shownSymbolNotes } from './symbol-notes';
-import { afterLines, hunkCounts, matchesAfter, type ElsewhereChange, type GapHunk, type HiddenChange, type HiddenTarget } from './diff-gaps';
+import { afterLines, hunkCounts, matchesAfter, type GapHunk, type HiddenTarget } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { mermaidKindOf, readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
@@ -10,8 +11,7 @@ import { readSavedBrief, type ExplanationBrief } from './explanation-brief';
 import { normalizeReviewTerms } from './explanation-terms';
 import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
 import { withoutCheckMarks } from './narrative-review';
-import { sliceOwners, rangeBlockHunks } from './explanation-ranges';
-import { elsewhereChanges, groupSlideHunks } from './slide-file-groups';
+import { sliceOwners } from './explanation-ranges';
 import { LFS_VERSION } from './git-lfs';
 import { schemaRequestKey, sectionSchemaGroups } from './schema-card-groups';
 import { snapshotSchemaReports, validateSnapshotSchema } from './explanation-snapshot-schema';
@@ -29,9 +29,10 @@ import { looksLikePackedList, splitIntoProseChecks } from './review-checks';
 import { normalizeMechanism } from './mechanism';
 import { normalizeD2Diagram } from './diagram-spec';
 import { sectionDiagramEvidence } from './diagram-evidence';
-import { imageMimeType } from './review-images';
 import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
+import { fileCategory } from './file-categories';
+import { ruleHunkTag, slideTagPlaces, viewHunkTag, type HunkTagEntry } from './hunk-tags';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
 import { capOpenPoint } from './open-points';
@@ -170,89 +171,14 @@ export interface SnapshotOptions {
    * and the code link as they do in the tab. Without it, nothing links.
    */
   symbols?: SymbolResolver;
+  /**
+   * A file's code-class rule tag, from the kinds and overrides Changes reads (lib/hunk-tags-changes.ts
+   * `explanationFileRule`); its path's by default.
+   */
+  fileRule?: (filePath: string) => HunkTagEntry | undefined;
 }
 
-/** The file blocks a section's code column shows, cut as SlideView and ReviewDiff cut them. */
-export function sectionDiffInputs(
-  review: ReviewGuide,
-  slide: Slide,
-  section: number,
-  theme: (hunks: readonly DiffHunk[]) => string,
-  appearance: DiffAppearance = DEFAULT_DIFF_APPEARANCE
-): SectionDiffInput[] {
-  const context = diffContextLines(appearance);
-  const owners = sliceOwners(review.slides);
-  const metadata = new Map(review.changedFiles?.map((file) => [file.filename, file]));
-  // Each block's slices cut to their ranges (#563), and the changes its file's other blocks show, as SlideView has them.
-  const groups = groupSlideHunks(slide.diffHunks).map((group) => {
-    const ranged = rangeBlockHunks(group.hunks, { context, owners, section });
-    return { ...group, hunks: ranged.hunks, hidden: ranged.hidden };
-  });
-  const elsewhere = elsewhereChanges(groups, (filePath) => metadata.get(filePath)?.status);
-  const lineNotes = sectionLineNotes(review, slide);
-  return groups.flatMap((group) => {
-    if (imageMimeType(group.filePath)) return [];
-    const known = metadata.get(group.filePath);
-    const status = reviewFileStatus(known?.status, group.hunks);
-    // Review checks stay in view with context around them, as in the tab (components/SlideView.tsx `pinnedLines`), and
-    // so do the lines of an older explanation's line notes (ReviewDiff's pins), shown as Inline explanations are by default.
-    const pins = [
-      ...(slide.reviewChecks ?? [])
-        .filter((check) => check.filePath === group.filePath && check.startLine != null)
-        .map((check) => ({ line: check.startLine as number })),
-      ...lineNotes.filter((note) => note.filePath === group.filePath).map((note) => ({ line: note.line, side: note.side })),
-    ];
-    const shown = reviewGapHunks(group.hunks, { status, context, pins });
-    if (!shown.hunks.length) return [];
-    return [
-      {
-        path: displayPath(review, group.filePath),
-        // The diff's own path and patch (ReviewDiff `saved.patch`), for its breadcrumbs and names.
-        filePath: group.filePath,
-        patch: shown.patch,
-        ...(known?.previousFilename ? { previousPath: displayPath(review, known.previousFilename) } : {}),
-        ...(isStatus(status) ? { status } : {}),
-        theme: theme(group.hunks),
-        // Bidi controls and invisible characters show as markers, in the highlighted code too (lib/visible-characters.ts).
-        hunks: shown.hunks.map((hunk) => ({ ...hunk, rows: hunk.rows.map((row) => ({ ...row, text: showHiddenCharacters(row.text) })) })),
-        gapHunks: shown.hunks,
-        hidden: group.hidden,
-        ...(elsewhere.get(group.key)?.length ? { elsewhere: elsewhere.get(group.key) } : {}),
-        // ReviewDiff's rule: added, deleted and LFS files reveal nothing between their hunks.
-        expandable: status !== 'added' && status !== 'deleted' && !group.hunks.some((hunk) => hunk.content.includes(LFS_VERSION)),
-      },
-    ];
-  });
-}
 
-/** A section's file block as the builder takes it: what the renderer draws, and what its gaps and outline read. */
-export type SectionDiffInput = SnapshotDiffInput & {
-  previousPath?: string;
-  /** The diff's own path (a stack's carries its PR's prefix) and its shown hunks' patch. */
-  filePath: string;
-  patch: string;
-  /** The shown hunks as ReviewDiff has them, before hidden characters become markers: what its gaps and outline read. */
-  gapHunks: GapHunk[];
-  /** The changes the block leaves out between its slices, and where each went (lib/explanation-ranges.ts). */
-  hidden: HiddenChange[];
-  /** The changes its file's other blocks in the section show (lib/slide-file-groups.ts `elsewhereChanges`). */
-  elsewhere?: ElsewhereChange[];
-  expandable: boolean;
-};
-
-/**
- * An older explanation's line notes on a section (lib/inline-explanations.ts), checked against its saved hunks as the
- * tab checks them (components/SlideView.tsx): a note whose code no longer matches its line is never shown.
- */
-export function sectionLineNotes(review: Pick<ReviewGuide, 'changedFiles'>, slide: Pick<Slide, 'inlineExplanations' | 'diffHunks'>): InlineExplanation[] {
-  return normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, review.changedFiles);
-}
-
-const isStatus = (value: unknown): value is SnapshotFile['status'] =>
-  value === 'added' || value === 'deleted' || value === 'modified' || value === 'renamed';
-
-/** A stack's file paths carry their PR's prefix; the reader shows the path in its repository. */
-const displayPath = (review: ReviewGuide, filePath: string) => sourceForPath(review, filePath).path;
 
 /** A copy with every `filePath` in it shown as in the repository: diagram links and evidence land on the code's paths. */
 function withDisplayPaths<T>(value: T, review: ReviewGuide): T {
@@ -658,10 +584,12 @@ export async function buildExplanationSnapshot(
     // Each block's outline, for the section's Symbols line under the prose.
     const outlines: BlockOutline[] = [];
     if (code === 'diffs') {
-      const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance);
+      const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance, owners);
       const lineNotes = sectionLineNotes(review, slide);
+      // Code-class tags (lib/hunk-tags.ts), found as the tab finds them: the file's rule, then the section's tags by place.
+      const tagPlaces = slideTagPlaces(slide);
       files = await Promise.all(
-        inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
+        inputs.map(async ({ previousPath, filePath, run: _run, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
           themes.add(shown.theme);
           // The inline explanations on this block, placed as the tab's diff places them; the rows they go under are
           // annotated in the highlighted hunks, as the tab's are.
@@ -686,6 +614,8 @@ export async function buildExplanationSnapshot(
             input.status
           );
           const symbols = linker.hunkSymbols(filePath, input.hunks);
+          const fileRule = options.fileRule ? options.fileRule(filePath) : ruleHunkTag({ category: fileCategory(sourceForPath(review, filePath).path) });
+          const tags = input.hunks.map((hunk) => viewHunkTag({ fileRule, places: tagPlaces.get(filePath), hunk }));
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
           const outline = (await outlineOf(review, filePath, input.path, gapHunks, patch, definitions, fileLength, input.status, appearance, renderers)) ?? undefined;
@@ -714,6 +644,7 @@ export async function buildExplanationSnapshot(
               ...(symbols[i] ? { symbols: symbols[i] } : {}),
               ...(gaps.hunks[i] ? { gap: gaps.hunks[i] } : {}),
               ...(notes.notes[i] ? { notes: notes.notes[i] } : {}),
+              ...(tags[i] && hunk.rows.some((row) => row.type !== ' ') ? { tag: { ...tags[i].entry, ...(tags[i].at ? { at: tags[i].at } : {}) } } : {}),
               html: html[i] ?? '',
             })),
             ...(gaps.trailing ? { trailingGap: gaps.trailing } : {}),

@@ -49,6 +49,7 @@ import { explanationDiffPlace } from '../lib/symbol-link-sections';
 import { symbolLinkKind } from '../lib/symbol-links';
 import { resolvableIn } from '../lib/diff-symbol-jump';
 import { provisionalScopes } from '../lib/hunk-scopes';
+import { snapshotLookClosely } from '../lib/hunk-tags-snapshot';
 import type { SymbolResolver } from '../lib/symbol-links';
 
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -1254,4 +1255,41 @@ void test('at the end of the page, a short last section is the one being read', 
   assert.equal(atScrollEnd({ scrollTop: 3322.5, scrollHeight: 3910, clientHeight: 586 }), true);
   assert.equal(atScrollEnd({ scrollTop: 3300, scrollHeight: 3910, clientHeight: 586 }), false);
   assert.equal(atScrollEnd({ scrollTop: 0, scrollHeight: 586, clientHeight: 586 }), false);
+});
+
+void test('code-class tags: exported on their hunks with the count line’s places, and validated with or without', async () => {
+  const { snapshot } = await build('diffs');
+  const hunks = snapshot.sections[0].files[0].hunks;
+  // The tagged hunk's chip and place, as the tab finds it; the other hunk has none.
+  const first = hunks[0].tag;
+  assert.ok(first);
+  assert.deepEqual(first, { tag: 'concurrency', secondary: 'behaviour', source: 'explanation', at: first.at });
+  assert.match(first.at ?? '', /^[ab]\d+$/);
+  assert.ok(hunks.slice(1).every((hunk) => hunk.tag === undefined));
+  const counts = snapshotLookClosely(snapshot.sections);
+  assert.deepEqual(
+    counts.map(({ tag, count }) => [tag, count]),
+    [['concurrency', 1]]
+  );
+  assert.equal(counts[0].targets[0].at, first.at);
+  // A test file's hunks carry the rule tag, from the file type.
+  const testFile = snapshot.sections.flatMap((section) => section.files).find((file) => /test/.test(file.path));
+  if (testFile) assert.ok(testFile.hunks.every((hunk) => hunk.tag?.tag === 'tests' && hunk.tag.source === 'file'));
+  // The validator keeps a well-formed tag, reads a snapshot without tags as before, and rejects a malformed one.
+  const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(read.ok && read.snapshot.sections[0].files[0].hunks[0].tag?.tag === 'concurrency');
+  const untagged = structuredClone(snapshot);
+  for (const section of untagged.sections) for (const file of section.files) for (const hunk of file.hunks) delete hunk.tag;
+  const plain = validateExplanationSnapshot(untagged);
+  assert.ok(plain.ok && plain.snapshot.sections[0].files[0].hunks.every((hunk) => hunk.tag === undefined));
+  for (const [name, tag] of [
+    ['unknown tag', { tag: 'risky', source: 'explanation' }],
+    ['unknown source', { tag: 'api', source: 'model' }],
+    ['same secondary', { tag: 'api', secondary: 'api', source: 'explanation' }],
+    ['bad place', { tag: 'api', source: 'explanation', at: 'x<script>' }],
+  ] as const) {
+    const forged = structuredClone(snapshot) as unknown as { sections: { files: { hunks: Record<string, unknown>[] }[] }[] };
+    forged.sections[0].files[0].hunks[0].tag = tag;
+    assert.equal(validateExplanationSnapshot(forged).ok, false, name);
+  }
 });

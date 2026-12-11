@@ -21,7 +21,8 @@ import {
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { HERE_CSS, WRITTEN_CSS, clearHere, markHere, markSection, markWritten, reapplyHere } from '../lib/diff-here';
 import { LoadingIndicator } from './LoadingState';
-import { ELSEWHERE, HeaderRow, HunkScopeLabel, TopLevelLabel, elsewhereBody, hiddenBody, hiddenLabel, type SinceLabel } from './DiffHunkHeader';
+import { ELSEWHERE, HeaderRow, HunkScopeLabel, TopLevelLabel, elsewhereBody, hiddenBody, hiddenLabel, type HeaderTag, type SinceLabel } from './DiffHunkHeader';
+import { hunkTagInfo, shownByTagFilter, viewHunkTag, type DiffHunkTags } from '../lib/hunk-tags';
 import { DIFF_HOST_STYLE as diffStyle } from '../lib/diff-host-style';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
@@ -584,7 +585,10 @@ function GapBar({
   onCollapseScope,
   onShowElsewhere,
   onOpenHidden,
+  tag,
 }: {
+  /** The hunk below's code-class tag. */
+  tag?: HeaderTag;
   since?: SinceLabel;
   part: GapBarPart;
   status: GapStatus;
@@ -695,6 +699,7 @@ function GapBar({
         range={range}
         counts={counts}
         since={since}
+        tag={tag}
         live
         action={<ShowDefinition scope={scope} onShow={onShowDefinition} onCollapse={onCollapseScope} />}
       />
@@ -1199,6 +1204,47 @@ function NoiseBar({
   );
 }
 
+/**
+ * "Show only: <tag>" (Changes' file filter): a hunk with another tag, or none, is one quiet line under its header that
+ * says so. Its header keeps its chip, lines and counts; choosing all hunks in the menu brings it back.
+ */
+function TagFilterBar({
+  only,
+  rows,
+  lines: span,
+  onShow,
+}: {
+  only: NonNullable<DiffHunkTags['only']>;
+  rows: number;
+  lines: { after: [number, number]; before: [number, number] };
+  onShow: () => void;
+}) {
+  const label = `Not ${hunkTagInfo(only).label}`;
+  return (
+    <div
+      className="diff-gap"
+      role="group"
+      aria-label={`${label}, ${lines(rows)} hidden by Show only`}
+      data-trailing=""
+      data-tag-filtered={only}
+      // A jump into its lines opens it as one into a quiet change's does (lib/diff-here.ts `openQuietLine`).
+      data-noise-bar={label}
+      data-noise-after={span.after.join('-')}
+      data-noise-before={span.before.join('-')}
+    >
+      <span className="diff-gap-trailing">
+        <span className="diff-noise-label">{label}</span>
+        <span className="diff-gap-dot" aria-hidden="true">
+          ·
+        </span>
+        <button type="button" className="diff-context-button diff-gap-text" data-noise-show="" onClick={onShow} title="Show this hunk">
+          Show {lines(rows)}
+        </button>
+      </span>
+    </div>
+  );
+}
+
 /** A definition's signature is marked "here" with its first line, up to this many lines. */
 const MAX_HERE_LINES = 12;
 
@@ -1366,7 +1412,10 @@ export function ChangesDiff<A>({
   changedLines,
   since,
   pager,
+  hunkTags,
 }: {
+  /** Code-class tags (lib/hunk-tags.ts): the file's rule, the explanation's places, and Changes' Show only. */
+  hunkTags?: DiffHunkTags;
   parts: GapPart[];
   file: { name: string; prevName?: string; status?: string };
   layout: 'split' | 'unified';
@@ -1550,11 +1599,13 @@ export function ChangesDiff<A>({
         },
         quiet: noise && quietKinds ? hunkNoise(hunk, quietKinds, noise.filter) : undefined,
         blockKeys: noise ? changeBlocks([hunk]).map(blockKey) : [],
+        // Its code-class tag, from the file's rule and the explanation's saved tags (lib/hunk-tags.ts).
+        tag: hunkTags ? viewHunkTag({ fileRule: hunkTags.fileRule, places: hunkTags.places, hunk }) : undefined,
       };
     });
     cache.current = next;
     return result;
-  }, [parts, file.name, file.prevName, file.status, quietKinds, noise?.filter.whitespace, noise?.filter.formatting, noise?.filter.comments, noise?.filter.imports]);
+  }, [parts, file.name, file.prevName, file.status, quietKinds, noise?.filter.whitespace, noise?.filter.formatting, noise?.filter.comments, noise?.filter.imports, hunkTags?.fileRule, hunkTags?.places]);
   // Quiet lines in hunks that also change code: dimmed, not hidden.
   const noiseLines = useMemo(() => {
     const result = new Set<string>();
@@ -1913,6 +1964,19 @@ export function ChangesDiff<A>({
   latestParts.current = parts;
   const latestBlocks = useRef(blocks);
   latestBlocks.current = blocks;
+  // Show only: the hunks the reader opened from their bars, or a jump opened, by their lines; cleared with the filter.
+  const [tagOpened, setTagOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const only = hunkTags?.only;
+  useEffect(() => setTagOpened(new Set()), [only]);
+  const tagOpenKey = (lines: { after: [number, number]; before: [number, number] }) => `${lines.before[0]}:${lines.after[0]}`;
+  const openTagged = (lines: { after: [number, number]; before: [number, number] }) =>
+    setTagOpened((current) => (current.has(tagOpenKey(lines)) ? current : new Set([...current, tagOpenKey(lines)])));
+  const tagFolded = (block: Extract<(typeof blocks)[number], { kind: 'hunk' }>) =>
+    !!only && block.changed && !shownByTagFilter(block.tag?.tags, only) && !tagOpened.has(tagOpenKey(block.lines));
+  const latestTagFolded = useRef(tagFolded);
+  latestTagFolded.current = tagFolded;
+  const latestOpenTagged = useRef(openTagged);
+  latestOpenTagged.current = openTagged;
   const latestNoise = useRef(noise);
   latestNoise.current = noise;
   const latestShow = useRef(onShowDefinition);
@@ -2215,6 +2279,14 @@ export function ChangesDiff<A>({
         }
         const block = latestBlocks.current.find((b) => b.kind === 'hunk' && b.key === place.key);
         if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
+        // The line is in a hunk Show only folds: it opens, and the jump aims again once it renders.
+        if (latestTagFolded.current(block)) {
+          if (!openedQuiet.has(block.key)) {
+            openedQuiet.add(block.key);
+            latestOpenTagged.current(block.lines);
+          }
+          return undefined;
+        }
         // The line is in a hunk collapsed as a quiet change: it opens, and the jump aims again once it renders.
         if (block.quiet?.hidden) {
           // Once per jump: a hunk that stays collapsed is not asked again every frame.
@@ -2514,6 +2586,7 @@ export function ChangesDiff<A>({
           range={next?.kind === 'hunk' && next.changed ? next.range : undefined}
           counts={next?.kind === 'hunk' && next.changed ? next.counts : undefined}
           since={next?.kind === 'hunk' ? sinceLabel(next.key) : undefined}
+          tag={next?.kind === 'hunk' && next.changed ? next.tag : undefined}
           onShowDefinition={onShowDefinition}
           plain={plainGaps}
           onCollapseScope={onCollapseScope}
@@ -2545,7 +2618,7 @@ export function ChangesDiff<A>({
     // header that says where it is: once the file is parsed, its definitions or the file alone at the top level, and
     // until then, or in a language with no structure, its lines.
     let current = section;
-    if (previous !== 'gap' && block.changed && (structure || !whole)) {
+    if (previous !== 'gap' && block.changed && (structure || !whole || !!block.tag)) {
       const scope = structure ? scopes?.get(block.key) : undefined;
       current = open(
         block.key,
@@ -2569,6 +2642,7 @@ export function ChangesDiff<A>({
             range={block.range}
             counts={block.counts}
             since={sinceLabel(block.key)}
+            tag={block.tag}
             live
           />
         </div>
@@ -2577,6 +2651,14 @@ export function ChangesDiff<A>({
       current.children.push(<div key={`between-${block.key}`} className="diff-gap" data-static="" aria-hidden="true" />);
     current ??= open(block.key);
     previous = 'hunk';
+    // Show only: a hunk with another tag is one bar, unless it holds a comment or the line to show, as a quiet one is.
+    const only = hunkTags?.only;
+    if (only && tagFolded(block) && !block.slices.some((slice) => bySlice.has(slice.key) || slice.key === targetKey)) {
+      current.children.push(
+        <TagFilterBar key={`tag-filter-${block.key}`} only={only} rows={block.rows} lines={block.lines} onShow={() => openTagged(block.lines)} />
+      );
+      return;
+    }
     // A hunk the reader hides as noise is one bar, unless it holds a comment or the line to show.
     if (block.quiet?.hidden && !block.slices.some((slice) => bySlice.has(slice.key) || slice.key === targetKey)) {
       current.children.push(

@@ -2119,6 +2119,16 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 button.diff-gap-since { position:relative; padding:0; border:0; background:none; font:inherit; font-size:var(--type-caption); cursor:pointer; text-decoration:underline; text-decoration-color:color-mix(in oklab, var(--code-info) 45%, transparent); text-underline-offset:3px; }
 button.diff-gap-since:hover { text-decoration-color:var(--code-info); }
 button.diff-gap-since:focus-visible { outline:2px solid var(--code-ring); outline-offset:2px; border-radius:var(--radius-sm); }
+/* Code-class tags (lib/hunk-tags.ts): a chip first in each hunk header, in Changes, the Explanation and exports alike.
+   The word always shows, so colour is never the only signal; none of the tints use the diff's red, green or amber
+   (DESIGN.md, Change emphasis). Look closely: the code tier's purple, tinted and bordered in its own hue. Main logic:
+   plain. Supporting: quiet. */
+.diff-gap-tag { display:flex; flex:none; align-items:center; }
+.hunk-tag { display:inline-flex; align-items:center; min-height:18px; padding:0 6px; border:1px solid var(--diff-header-line); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.2; white-space:nowrap; color:var(--diff-header-fg); cursor:default; }
+.hunk-tag[data-tag-group=look] { background:color-mix(in oklab, var(--code-info) 16%, transparent); border-color:var(--code-info); }
+.hunk-tag[data-tag-group=supporting] { color:var(--diff-header-muted); border-color:transparent; }
+/* "Show only: <tag>" (Changes' file filter): a hunk with another tag is one quiet bar under its header. */
+.diff-gap[data-tag-filtered] .diff-noise-label { color:var(--diff-header-muted); }
 button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 /* Lines removed since the reader viewed the file: a move note's place and type, in the same purple. */
 .diff-since-note .diff-gap-trailing, .diff-since-note .diff-noise-icon { color:var(--code-info); }
@@ -3852,6 +3862,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .raw-file-filter-popover label span { margin-left:auto; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .raw-file-filter-popover input { accent-color:var(--primary); }
 .raw-file-filter-popover p { color:var(--muted-foreground); line-height:1.5; margin:0; }
+.raw-file-filter-tags { display:flex; flex-direction:column; min-width:0; margin:0; padding:0; border:0; }
+.raw-file-filter-tags legend { padding:0; margin-bottom:4px; }
 .file-filter-count { font-size:var(--type-caption); color:var(--muted-foreground); }
 .file-kind-control { display:flex; align-items:center; gap:4px; }
 .file-kind-tag { padding:2px 5px; border:1px solid var(--border); border-radius:var(--radius-sm); font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; }
@@ -5923,6 +5935,13 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document > .explanation-section.explanation-section-collapsed { contain-intrinsic-block-size:auto 96px; }
 .explanation-section-collapsed .slide-title { color:var(--muted-foreground); }
 .since-read-collapsed-note { margin:4px 0 0;color:var(--muted-foreground);font-size:var(--type-caption); }
+/* The count line under the section list (components/LookCloselyLine.tsx): each "look closely" tag's hunks, and the way
+   to them. Its names are links in the text, tinted as the hunk chips' look-closely tint, never a diff hue. */
+.look-closely-line { margin:10px 0 0; padding:0 8px; font-size:var(--type-caption); line-height:1.6; color:var(--muted-foreground); }
+.look-closely-label { font-weight:600; }
+.explanation-outline .look-closely-line .look-closely-tag, .look-closely-line .look-closely-tag { display:inline; width:auto; padding:0 2px; margin:0; border:0; border-radius:var(--radius-sm); background:none; font:inherit; color:var(--foreground); text-align:inherit; text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; cursor:pointer; }
+.explanation-outline .look-closely-line .look-closely-tag:hover, .look-closely-line .look-closely-tag:hover { background:var(--muted); text-decoration-color:currentColor; }
+.look-closely-line span.look-closely-tag { cursor:default; text-decoration:none; }
 .explanation-introduction h2,.explanation-ending h2 { font-size:var(--type-panel-title);line-height:1.4;font-weight:650;margin-bottom:12px; }
 .explanation-context { margin-top:16px;font-size:var(--type-control); }
 .explanation-context summary { cursor:pointer;color:var(--muted-foreground); }

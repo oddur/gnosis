@@ -52,6 +52,7 @@ import { parsePauseRequest, pauseUntil } from '../../lib/notification-settings';
 import type { Preferences, ReviewGuide, ReviewHistoryEntry, Slide } from '../../lib/types';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '../../lib/models';
 import { review as example, slide, explainer } from './explainer';
+import { hunkTagKey, type HunkTag } from '../../lib/hunk-tags';
 import { fixtureDrawnDiagram, withDiagramFixtures } from './explanation-diagrams';
 import { applyDiagramOutcome } from '../../lib/explanation-diagrams';
 import { fixtureBrief } from './explanation-brief';
@@ -655,6 +656,24 @@ let briefWritten = false;
 if (briefScenario === '') review.brief = fixtureBrief();
 if (briefScenario === 'unavailable') review.briefUnavailable = 'The Brief failed its checks: The Brief has 812 words; it must have 150–700.';
 if (briefScenario === 'single') Object.assign(review, { slides: [review.slides[0]], brief: fixtureBrief() });
+// Code-class tags (lib/hunk-tags.ts), with `?hunk-tags`: the explanation tags some hunks it shows. With the parity
+// fixture, src/scope.ts's first hunk is Security and its second API (tests/pr-changes-browser.ts); else the first two
+// sections' first hunks are Concurrency (tests/explanation-tab-browser.ts), for the count line's two jumps.
+const hunkTagsScenario = new URLSearchParams(location.search).has('hunk-tags');
+if (hunkTagsScenario) {
+  const tag = (section: number, hunk: number, value: HunkTag) => {
+    const slide = review.slides.at(section);
+    const entry = slide?.diffHunks.at(hunk);
+    if (slide && entry) slide.hunkTags = { ...slide.hunkTags, [hunkTagKey(entry)]: { tag: value, source: 'explanation' } };
+  };
+  if (parityScenario) {
+    tag(0, 0, 'security');
+    tag(0, 1, 'api');
+  } else {
+    tag(0, 0, 'concurrency');
+    tag(1, 0, 'concurrency');
+  }
+}
 const history: ReviewHistoryEntry[] = [
   {
     id: 'workbench-review',
@@ -668,8 +687,9 @@ const history: ReviewHistoryEntry[] = [
     summary: review.summary,
   },
 ];
-// Changes reads the explanation for its symbol notes.
+// Changes reads the explanation for its symbol notes, and for its code-class tags.
 if (symbolNotesScenario) history[0].symbolNotes = true;
+if (hunkTagsScenario) history[0].hunkTags = true;
 // A shape the reader set is among the explanation's options, so Regenerate restores it.
 if (shapeScenario === 'user') history[0].explanationOptions = { ...DEFAULT_EXPLANATION_PREFERENCES, fileOverrides: {}, shape: 'bugfix' };
 // ?regenerate-versions (tests/explanation-options-browser.ts): an explanation written as a Bugfix with Sonnet 5.5, whose

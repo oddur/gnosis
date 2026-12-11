@@ -24,6 +24,11 @@ import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '.
 import { isResizing, RESIZE_SETTLE_MS } from '../lib/resize-activity';
 import { registerDiffHeights } from '../lib/diff-heights';
 import { findBlockElement } from '../lib/explanation-viewed-next';
+import { reviewLookClosely } from '../lib/hunk-tags-reader';
+import { explanationFileRule } from '../lib/hunk-tags-changes';
+import { useFileKindOverrides } from '../lib/use-raw-file-filters';
+import type { DiffAppearance } from '../lib/review-diff';
+import { LookCloselyLine } from './LookCloselyLine';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms } from '../lib/explanation-terms';
@@ -60,6 +65,8 @@ export interface ExplanationReaderHandle {
 }
 interface Props {
   ref?: Ref<ExplanationReaderHandle>;
+  /** The reader's diff appearance: the count line counts the hunks the code columns draw with it. */
+  diffAppearance?: DiffAppearance;
   review: ReviewGuide;
   inspected: number;
   active?: boolean;
@@ -104,6 +111,7 @@ export function ExplanationReader({
   onWriteBrief,
   onCancelBrief,
   sinceRead,
+  diffAppearance,
 }: Props) {
   // Section 0 (lib/explanation-brief.ts): the Brief when a valid one is saved, else the Change overview, with Write
   // Brief under it when the setting is on.
@@ -320,6 +328,14 @@ export function ExplanationReader({
   const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
     <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={setOnlyChanges} canCollapse={canCollapse} />
   );
+  // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
+  const kindOverrides = useFileKindOverrides();
+  const lookClosely = useMemo(
+    () => reviewLookClosely(review, diffAppearance, (filePath) => explanationFileRule(review, filePath, kindOverrides)),
+    [review, diffAppearance, kindOverrides]
+  );
+  // A count line's jump keeps focus on its button: the reader may press it again for the next hunk.
+  const lookCloselyLine = <LookCloselyLine counts={lookClosely} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
@@ -452,9 +468,10 @@ export function ExplanationReader({
           </li>
         ))}
       </ol>
+      {lookCloselyLine}
     </nav>
   );
-  function navigate(requestedIndex: number, block?: { filePath: string; run: number }) {
+  function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
     setRevealed(index);
@@ -477,8 +494,8 @@ export function ExplanationReader({
       // A block's Viewed & next button takes focus, as Changes' next file's does; a section, its heading.
       const action = block && findBlockElement(target, block)?.querySelector<HTMLElement>('[data-viewed-next]');
       const heading = action ?? target.querySelector<HTMLElement>('h2') ?? target;
-      if (!action) heading.tabIndex = -1;
-      if (window.document.activeElement === origin || window.document.activeElement === window.document.body)
+      if (!keepFocus && !action) heading.tabIndex = -1;
+      if (!keepFocus && (window.document.activeElement === origin || window.document.activeElement === window.document.body))
         heading.focus({ preventScroll: true });
       lastSection.current = index;
       jumped.current = true;
@@ -626,6 +643,7 @@ export function ExplanationReader({
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
                 <ExplanationOpenPoints points={review.openPoints} />
+                {lookCloselyLine}
                 {overviewContext}
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
@@ -813,8 +831,11 @@ function ProvenanceLine({ review }: { review: ReviewGuide }) {
  * code column (shorter than its prose) moves with the scroll, so a block in it is placed where its column starts when
  * it does not stick: the prose column's top, the same row.
  */
-function blockTop(section: HTMLElement, block?: { filePath: string; run: number }) {
-  const element = block && findBlockElement(section, block);
+function blockTop(section: HTMLElement, block?: { filePath: string; run: number; at?: string }) {
+  const file = block && findBlockElement(section, block);
+  // A count line's jump lands on its hunk's header once the block's diff has drawn it; until then, on the block.
+  const element =
+    (block?.at && file?.querySelector<HTMLElement>(`[data-hunk-tag-at="${CSS.escape(block.at)}"]`)?.closest<HTMLElement>('.diff-gap')) || file;
   if (!element) return section.getBoundingClientRect().top;
   const top = element.getBoundingClientRect().top;
   const column = element.closest<HTMLElement>('.explanation-column');

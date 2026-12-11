@@ -30,6 +30,7 @@ import { planReview } from '../lib/agent';
 import { claudeProvider } from '../lib/providers/claude';
 import { carriedParts, explanationFileParts, unitId } from '../lib/viewed-parts';
 import type { DiffHunk, Slide } from '../lib/types';
+import { hunkTagKey, slideTagPlaces } from '../lib/hunk-tags';
 
 const BODY = ' function total(items) {\n-  return items.length;\n+  return items.reduce((sum, item) => sum + item.price, 0);\n }';
 const hunk = (filePath: string, header: string, content = BODY): DiffHunk => ({
@@ -91,6 +92,20 @@ void test('a section whose hunk only moved is kept, with the new header and its 
   assert.equal(moved.shownIn, undefined);
   // An explanation saved before stable ids: the kept section's id comes from its old number.
   assert.equal(moved.stableId, 'n1');
+});
+
+void test('a kept section keeps its code-class tags after a push, keyed by its moved hunks', () => {
+  const old = hunk('src/cart.ts', '@@ -10,3 +10,3 @@');
+  const before = slide(1, [old], { hunkTags: { [hunkTagKey(old)]: { tag: 'data', secondary: 'api', source: 'explanation' } } });
+  const { kept } = matchPushSections([before], [current('hunk-3', 'src/cart.ts', '@@ -10,3 +25,3 @@')]);
+  const moved = kept[0].slide;
+  assert.deepEqual(moved.hunkTags, { [hunkTagKey(moved.diffHunks[0])]: { tag: 'data', secondary: 'api', source: 'explanation' } });
+  // Placed among the written sections, it keeps them; and the view finds the tag at the moved hunk's line.
+  const { slides } = placeSections([moved], [slide(2, [hunk('src/other.ts', '@@ -1,3 +1,3 @@')])], ['end']);
+  assert.deepEqual(slides[0].hunkTags, moved.hunkTags);
+  assert.deepEqual(slideTagPlaces(slides[0]).get('src/cart.ts'), [{ side: 'before', line: 11, entry: { tag: 'data', secondary: 'api', source: 'explanation' } }]);
+  // A section without tags keeps none.
+  assert.equal(matchPushSections([slide(1, [old])], [current('hunk-3', 'src/cart.ts', '@@ -10,3 +25,3 @@')]).kept[0].slide.hunkTags, undefined);
 });
 
 void test('a section keeps the stable id it has', () => {
