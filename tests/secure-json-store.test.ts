@@ -1,9 +1,9 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SecureStoreLockedError, createSecureJsonStore, isUnsignedBuild, unsignedPath } from '../src/secure-json-store';
+import { SecureStoreLockedError, allowsPlaintextStore, createSecureJsonStore, isUnsignedBuild, unsignedPath } from '../src/secure-json-store';
 
 /**
  * The secure JSON store (src/secure-json-store.ts): a signed build keeps the value encrypted with the keychain and fails
@@ -24,8 +24,9 @@ function keychain(allowPlaintext: boolean, available = true) {
   };
 }
 
-function files() {
+function files(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-secure-store-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'share-session.enc');
   return { dir, file, unsigned: unsignedPath(file) };
 }
@@ -41,15 +42,23 @@ void test('only development runs and local builds count as unsigned', () => {
   assert.equal(unsignedPath('/data/share-links.enc'), '/data/share-links.unsigned.json');
 });
 
-void test('a signed build without the keychain fails closed and writes nothing', async () => {
-  const { dir, file } = files();
+void test('plaintext is allowed only for unsigned macOS builds', () => {
+  assert.equal(allowsPlaintextStore('darwin', false, '0.1.2'), true, 'a macOS development run');
+  assert.equal(allowsPlaintextStore('darwin', true, '0.43.0-local.7'), true, 'a macOS local build');
+  assert.equal(allowsPlaintextStore('darwin', true, '0.42.0'), false, 'a signed macOS release');
+  assert.equal(allowsPlaintextStore('linux', false, '0.1.2'), false, 'a Linux development run');
+  assert.equal(allowsPlaintextStore('win32', true, '0.43.0-local.7'), false, 'a Windows local build');
+});
+
+void test('a signed build without the keychain fails closed and writes nothing', async (t) => {
+  const { dir, file } = files(t);
   const store = createSecureJsonStore(file, keychain(false, false).encryption, options);
   await assert.rejects(store.update(() => ({ login: 'octo' }), { readCurrent: false }), { message: 'Secure storage is unavailable. Unlock your system keychain, then try again.' });
   assert.deepEqual(fs.readdirSync(dir), []);
 });
 
-void test('a signed build never touches the unsigned file', async () => {
-  const { file, unsigned } = files();
+void test('a signed build never touches the unsigned file', async (t) => {
+  const { file, unsigned } = files(t);
   fs.writeFileSync(unsigned, JSON.stringify({ login: 'unsigned' }));
   const store = createSecureJsonStore(file, keychain(false).encryption, options);
   assert.deepEqual(await store.load(), { login: '' }, 'the unsigned file is not read');
@@ -60,8 +69,8 @@ void test('a signed build never touches the unsigned file', async () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(unsigned, 'utf8')), { login: 'unsigned' }, 'the unsigned file is untouched');
 });
 
-void test('an unsigned build keeps a 0600 plaintext file of its own, without the keychain or the signed file', async () => {
-  const { dir, file, unsigned } = files();
+void test('an unsigned build keeps a 0600 plaintext file of its own, without the keychain or the signed file', async (t) => {
+  const { dir, file, unsigned } = files(t);
   const signed = Buffer.from('signed build data');
   fs.writeFileSync(file, signed);
   const { encryption, calls } = keychain(true);
@@ -78,8 +87,8 @@ void test('an unsigned build keeps a 0600 plaintext file of its own, without the
   assert.deepEqual(fs.readdirSync(dir), [path.basename(file)]);
 });
 
-void test('setAside in an unsigned build moves only its own unreadable file', async () => {
-  const { dir, file, unsigned } = files();
+void test('setAside in an unsigned build moves only its own unreadable file', async (t) => {
+  const { dir, file, unsigned } = files(t);
   fs.writeFileSync(file, 'signed build data');
   fs.writeFileSync(unsigned, 'not json');
   const store = createSecureJsonStore(file, keychain(true).encryption, options);

@@ -31,6 +31,14 @@ export function isUnsignedBuild(packaged: boolean, version: string): boolean {
 }
 
 /**
+ * Whether the store may keep plaintext (`allowPlaintext`): an unsigned build on macOS only, where the keychain refuses
+ * an unsigned app. Windows and Linux runs, signed or not, keep the encrypted store.
+ */
+export function allowsPlaintextStore(platform: NodeJS.Platform, packaged: boolean, version: string): boolean {
+  return platform === 'darwin' && isUnsignedBuild(packaged, version);
+}
+
+/**
  * One JSON value in a file encrypted with the system keychain (safeStorage), main process only. Writes are atomic and
  * in order. Without secure storage a save fails, and the value is not written. The exception is an unsigned build
  * (`encryption.allowPlaintext`): it keeps the value as plaintext JSON (mode 0600) in its own file, `unsignedPath(file)`,
