@@ -1,5 +1,6 @@
 import { claudeProvider } from './providers/claude';
 import { codexProvider } from './providers/codex';
+import type { ModelCallKind, ModelUsage } from './model-usage';
 import type { ModelId, Provider } from './types';
 
 /** In-memory screenshots; providers own temporary attachment storage and cleanup. */
@@ -42,6 +43,10 @@ export interface GenerateOptions {
    */
   researchTools?: ResearchToolArgs;
   signal?: AbortSignal;
+  /** What the call is for, to attribute its token usage (lib/model-usage.ts). Unset counts as `other`. */
+  usageKind?: ModelCallKind;
+  /** The call's token usage once it ends, as the CLI reported it; undefined when it reported none. */
+  onUsage?: (usage: ModelUsage | undefined) => void;
 }
 
 /** A provider's arguments and environment for the `gnosis_research` MCP server. */
@@ -61,6 +66,8 @@ export interface QuickOptions {
   systemPrompt: string;
   model: ModelId;
   cwd?: string;
+  usageKind?: ModelCallKind;
+  onUsage?: (usage: ModelUsage | undefined) => void;
 }
 
 export interface ModelInfo {

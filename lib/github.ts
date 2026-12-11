@@ -588,7 +588,7 @@ export async function extractImportsWithLLM(
   const paths = new Set<string>();
   for (const content of batches) {
     try {
-      const result = await provider.quick({ content, systemPrompt: SMART_IMPORTS_SYSTEM_PROMPT, model: quickModel });
+      const result = await provider.quick({ usageKind: 'smart-imports', content, systemPrompt: SMART_IMPORTS_SYSTEM_PROMPT, model: quickModel });
       const start = result.indexOf('['),
         end = result.lastIndexOf(']');
       if (start < 0 || end <= start) continue;

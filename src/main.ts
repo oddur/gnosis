@@ -164,6 +164,8 @@ import { createSearchIndexer } from './command-search-service';
 import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
+import { appendUsageLog, createRunUsage, usageDiagnostics, usageLine, type RunUsageSummary, type UsageLogEntry } from '../lib/model-usage';
+import { runUsageSettled, withoutRunUsage, withRunUsage } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
 import { createReviewComment, submitPrReview } from './review-write-service';
 import type { ReviewThreadAction, ReviewCommentAction, CreateReviewCommentRequest, GitHubReviewThreads } from '../lib/review-threads';
@@ -3501,7 +3503,7 @@ function savedReview(reviewId: string): ReviewGuide | undefined {
  * explanation only where it applied a correction or marked a claim, and only while those sections are as it read them;
  * the reader then reloads it (`crossCheckedAt`). Any failure leaves the explanation as it was.
  */
-async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }) {
+async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }): Promise<'completed' | 'failed' | 'stopped'> {
   const file = path.join(getReviewsDir(), `${reviewId}.json`);
   try {
     const review = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
@@ -3518,7 +3520,8 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
       },
     });
     if (result.stopped) console.log(`[narrative-review] ${reviewId}: stopped at the provider's usage limit`);
-    if (!result.changed.size) return;
+    const status = result.stopped ? 'stopped' : 'completed';
+    if (!result.changed.size) return status;
     // Saved again since the check read it (a regeneration, an explainer): only unchanged sections take the result.
     const current = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
     const before = new Map(review.slides.map((slide) => [slide.id, slide.narrative]));
@@ -3531,7 +3534,7 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
       slide.narrativeChecks = change.narrativeChecks;
       applied++;
     }
-    if (!applied) return;
+    if (!applied) return status;
     // Write beside the file and rename over it, as the explainer does, so no reader sees a partial file.
     const temp = `${file}.${crypto.randomUUID()}.tmp`;
     try {
@@ -3542,8 +3545,10 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
     }
     console.log(`[narrative-review] ${reviewId}: ${result.corrected} corrections, ${applied} sections changed`);
     updateHistoryEntry(reviewId, { crossCheckedAt: new Date().toISOString() });
+    return status;
   } catch (error) {
     console.warn('[narrative-review] Cross-check unavailable; the explanation stays as written:', String(error));
+    return 'failed';
   }
 }
 
@@ -3660,14 +3665,60 @@ async function writeSymbolNotes(options: {
   });
 }
 
-async function runBackgroundGeneration(
+/** The rolling log of explanation runs' token usage (lib/model-usage.ts): numbers only, in the diagnostics export. */
+const MODEL_USAGE_LOG_KEY = 'model-usage-log';
+
+/** How long a finished run waits for its aborted calls (symbol notes, diagrams) to exit and report their usage. */
+const USAGE_SETTLE_MS = 5_000;
+
+/**
+ * Runs `fn` with the token usage of every model call in it counted (lib/model-usage-scope.ts). Once its calls have
+ * settled, the summary goes to `done` and, per kind of call, into the rolling log. Neither holds the caller back.
+ */
+async function countModelUsage<T>(
+  run: UsageLogEntry['run'],
+  choice: { provider: Provider; model: ModelId },
+  fn: () => Promise<T>,
+  statusOf: (value: T) => UsageLogEntry['status'],
+  done?: (summary: RunUsageSummary) => void
+): Promise<T> {
+  const usage = createRunUsage();
+  const started = Date.now();
+  const value = await withRunUsage(usage, fn);
+  const durationMs = Date.now() - started;
+  void runUsageSettled(usage, USAGE_SETTLE_MS).then(() => {
+    const summary = usage.summary();
+    // Every call answered from a checkpoint: nothing to show or log.
+    if (!summary.total.calls) return;
+    done?.(summary);
+    try {
+      const entry: UsageLogEntry = { run, at: new Date().toISOString(), provider: choice.provider, model: choice.model, status: statusOf(value), durationMs, ...summary };
+      const saved = appData.read(MODEL_USAGE_LOG_KEY) as { runs?: unknown } | undefined;
+      appData.write(MODEL_USAGE_LOG_KEY, { runs: appendUsageLog(saved?.runs, entry) });
+    } catch (error) {
+      console.warn('[usage] Could not log the run’s token usage:', error instanceof Error ? error.message : error);
+    }
+  });
+  return value;
+}
+
+/** One explanation run, its token usage counted: the total goes on its Activity row as one line. */
+async function runBackgroundGeneration(...args: Parameters<typeof runExplanationGeneration>): Promise<void> {
+  const [reviewId, request] = args;
+  await countModelUsage('explanation', request, () => runExplanationGeneration(...args), (status) => status, (summary) => {
+    const line = usageLine(summary.total);
+    if (line) activities.usage(`review:${reviewId}`, line);
+  });
+}
+
+async function runExplanationGeneration(
   reviewId: string,
   request: GenerateReviewRequest,
   source: DiffSource,
   prData: PrMetadata,
   signal: AbortSignal,
   reviewSnapshot?: ReviewSnapshot
-): Promise<void> {
+): Promise<'completed' | 'failed' | 'cancelled'> {
   // Focused sections (#562) is chosen per explanation in Generate explanation; the repository's setting is the default.
   const options = request.explanationOptions ?? explanationDefaults(source);
   // startReview resolved the explanation's provider, model and effort (#573); a briefing uses the briefing model.
@@ -4797,7 +4848,10 @@ async function runBackgroundGeneration(
 
     console.log(`[main] Review ${reviewId} completed in ${formatMs(generationDurationMs)}`);
     // Optional prose cross-check: after the explanation is saved and shown, never before. Not awaited.
-    if (options.crossCheck) void runNarrativeCrossCheck(reviewId, { provider, model, effort });
+    // Its calls are counted as a run of their own: they finish after this one is summed.
+    if (options.crossCheck)
+      void countModelUsage('cross-check', { provider, model }, () => runNarrativeCrossCheck(reviewId, { provider, model, effort }), (status) => status);
+    return 'completed';
   } catch (err) {
     const isCancelled = signal.aborted || (err instanceof Error && err.message === 'GNOSIS_CANCELLED');
     const errorMessage = isCancelled ? 'Cancelled' : err instanceof Error ? err.message : 'Unknown error';
@@ -4811,6 +4865,7 @@ async function runBackgroundGeneration(
     explanationBuilds.event(reviewId, { type: 'finish', status: isCancelled ? 'cancelled' : 'failed', error: errorMessage });
     activities.finish(`review:${reviewId}`, isCancelled ? 'cancelled' : 'failed', errorMessage);
     broadcastToAllWindows('review-failed', { reviewId, error: errorMessage });
+    return isCancelled ? 'cancelled' : 'failed';
   } finally {
     optionalMetadata?.finish();
     symbolNotesStop.abort();
@@ -5538,6 +5593,7 @@ ipcMain.handle('send-slide-chat', async (_event, req: SendSlideChatRequest) => {
     // Chat runs isolated: no tools, no MCP servers (#190). "Web search and context" applies to generation only, so
     // nothing here writes the GitHub token to an MCP config the isolated run would never read.
     const result = await chatProvider.generate({
+      usageKind: 'chat',
       content: userMessage,
       systemPrompt,
       model: req.model,
@@ -6838,6 +6894,8 @@ const syncHealth = createSyncHealthService({
       ...sections,
       // Detected explanation shapes the reader changed: kept on this computer only, newest last.
       explanationShapeOverrides: Array.isArray(shapeOverrides?.entries) ? shapeOverrides.entries : [],
+      // The last explanation runs' token usage, per kind of call: numbers and model ids only, never prompt text.
+      modelUsage: usageDiagnostics(appData.read(MODEL_USAGE_LOG_KEY)),
       main: { ...main, memory: process.memoryUsage() },
       renderer: {
         ...sections.renderer,
@@ -7436,7 +7494,8 @@ function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile
     // Only files the writers' report says need the model reader: read for the cards, cached by blob.
     if (request && !signal.aborted && report?.files.some((file) => file.needsModel)) {
       const side = request;
-      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal }).catch(() => undefined);
+      // Side work for the cards, not the explanation: its calls are not counted in the run, nor waited for.
+      void withoutRunUsage(() => schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal })).catch(() => undefined);
     }
     return report;
   });

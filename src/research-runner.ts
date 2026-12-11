@@ -182,6 +182,7 @@ export function createResearchRunner(
       let output: string;
       try {
         output = await generate({
+          usageKind: 'research',
           content: options.content,
           systemPrompt: options.systemPrompt,
           model: options.model.model,

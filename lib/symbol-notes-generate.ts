@@ -57,6 +57,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
   const callSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   const ask = async (batch: readonly SymbolCandidate[], structured: boolean) => {
     const text = await request.generate({
+      usageKind: 'symbol-notes',
       model: request.model,
       effort: request.effort,
       thinking: false,

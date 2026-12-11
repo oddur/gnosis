@@ -81,6 +81,7 @@ export async function reviewIllustration(options: {
       const content = JSON.stringify({ source: options.source, illustration: scene });
       const critique = parseIllustrationCritique(
         await options.generate({
+          usageKind: 'illustration-review',
           content,
           images: rendered.images,
           systemPrompt: ILLUSTRATION_CRITIC_PROMPT,
@@ -100,6 +101,7 @@ export async function reviewIllustration(options: {
       if (critique.verdict === 'omit' || attempt === 1) return null;
       const repaired = parseObject(
         await options.generate({
+          usageKind: 'illustration-repair',
           content: JSON.stringify({ source: options.source, illustration: scene, findings: critique.findings }),
           images: rendered.images,
           systemPrompt: `${SVG_ILLUSTRATION_DIRECTIVE}
@@ -202,6 +204,7 @@ export async function critiqueDiagram(options: {
 }): Promise<DiagramCritique> {
   if (!options.images.length) throw new Error('No rendered images supplied for the diagram review');
   const response = await options.generate({
+    usageKind: 'diagram-review',
     content: options.content,
     images: options.images,
     systemPrompt: DIAGRAM_CRITIC_PROMPT,

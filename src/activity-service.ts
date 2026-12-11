@@ -43,6 +43,13 @@ export function createActivityService(now = () => Date.now(), changed: () => voi
           canRetry: (status !== 'completed' || !!warnings?.length) && !!entry.actions.retry,
         });
     },
+    /** The run's token usage line, set once its model calls are counted (after `finish`). */
+    usage(id: string, line: string) {
+      const entry = tasks.get(id);
+      if (!entry) return;
+      changed();
+      entry.task.usage = line;
+    },
     pause(id: string, detail: string) {
       changed();
       const entry = tasks.get(id);

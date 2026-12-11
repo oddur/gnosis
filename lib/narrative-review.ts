@@ -198,6 +198,7 @@ export async function reviewSectionNarrative(options: {
   const source = sectionSource(options.slide.diffHunks);
   if (!claims.length || !source) return undefined;
   const response = await options.generate({
+    usageKind: 'narrative-check',
     systemPrompt: NARRATIVE_REVIEW_PROMPT,
     content: JSON.stringify({ claims: claims.map(({ id, text }) => ({ id, text })), source: source.text }),
     model: options.model,

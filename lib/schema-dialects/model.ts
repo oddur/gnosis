@@ -607,6 +607,7 @@ export async function extractWithModel(
 ): Promise<ModelExtraction> {
   const ask = (structured: boolean) =>
     deps.generate({
+      usageKind: 'schema',
       model: deps.model,
       effort: deps.effort,
       thinking: false,

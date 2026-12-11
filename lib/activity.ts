@@ -30,6 +30,8 @@ export interface ActivityTask {
   /** When the task started, so elapsed time survives reopening a view. */
   startedAt?: string;
   warnings?: string[];
+  /** A finished explanation's token usage, one line: "Input 412k tokens · 61% from cache" (lib/model-usage.ts). */
+  usage?: string;
   updatedAt: string;
   reviewId?: string;
   slideId?: string;

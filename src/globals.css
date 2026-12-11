@@ -1791,6 +1791,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .activity-task[data-status=completed] > .activity-task-status { color:var(--color-success); }
 .activity-task[data-status=warning] > .activity-task-status { color:var(--color-warning); }
 .activity-task[data-status=failed] > .activity-task-status { color:var(--color-danger); }
+/* A finished explanation's token usage: a quiet fact, never a status colour. */
+.activity-task-usage { margin:0 0 0 26px; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
 /* A task's stages sit under its title by indent alone; only topics keep the hairline, as in the Explanation tab. */
 .activity-task > .task-subrows { margin-top:6px; margin-left:0; padding-left:26px; border-left:0; }
 .activity-progress { height:3px; margin:8px 0 0 26px; background:var(--muted); border-radius:2px; overflow:hidden; }

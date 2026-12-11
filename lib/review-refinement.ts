@@ -184,6 +184,7 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
   try {
     console.log(`[explanation-edit] Checking ${options.drafts.length} chapter(s) against source`);
     const response = await options.generate({
+      usageKind: 'text-edit',
       model: options.model,
       effort: options.effort,
       thinking: false,

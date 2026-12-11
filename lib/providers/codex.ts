@@ -7,6 +7,8 @@ import { CODEX_MODELS } from '../models';
 import type { GenerateOptions, LLMProvider } from '../provider';
 import { resolveBinaryPath, spawnCliStreaming } from './shared';
 import { codexItemToolCall } from '../chat-trace';
+import { codexUsage, type ModelUsage } from '../model-usage';
+import { beginModelCall } from '../model-usage-scope';
 
 const INSTALL_HINT = 'Install with `npm install -g @openai/codex`, then sign in with `codex login`.';
 
@@ -18,6 +20,11 @@ export function createCodexEventHandler(
 ) {
   let failure: string | undefined;
   let hasAgentMessage = false;
+  /**
+   * The last `turn.completed` usage: input includes the cached input. Recent Codex reports each turn's own usage, older
+   * versions the session's running total; `exec` ends after one turn, and the last value never counts twice either way.
+   */
+  let usage: ModelUsage | undefined;
   const seen = new Set<string>();
   const calls = new Set<string>();
   return {
@@ -30,6 +37,7 @@ export function createCodexEventHandler(
       } catch {
         return; // Ignore non-JSON diagnostics from CLI wrappers.
       }
+      if (event.type === 'turn.completed') usage = codexUsage(event.usage) ?? usage;
       if (event.type === 'turn.failed') {
         const error = event.error as { message?: unknown } | undefined;
         failure = typeof error?.message === 'string' ? error.message : 'Codex generation failed.';
@@ -69,6 +77,7 @@ export function createCodexEventHandler(
       if (item.type === 'reasoning') onChunk?.(item.text, true);
     },
     getFailure: () => failure,
+    getUsage: () => usage,
   };
 }
 
@@ -94,6 +103,8 @@ async function generate(opts: GenerateOptions): Promise<string> {
       schemaArgs.push('--output-schema', schemaPath);
     }
     const events = createCodexEventHandler(opts.onChunk, opts.onToolCall, opts.onToolResult);
+    const env = { ...(await harnessEnvironment('codex')), ...opts.researchTools?.env };
+    const report = beginModelCall(opts);
     await spawnCliStreaming({
       binPath: resolveBinaryPath('codex', [path.join(os.homedir(), '.volta/bin/codex')]),
       cliName: 'Codex',
@@ -140,7 +151,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
       ],
       stdinContent: opts.content,
       cwd: dir,
-      env: { ...(await harnessEnvironment('codex')), ...opts.researchTools?.env },
+      env,
       installHint: INSTALL_HINT,
       processLine: events.processLine,
       signal: opts.signal,
@@ -151,7 +162,8 @@ async function generate(opts: GenerateOptions): Promise<string> {
         // An older Codex rejects --output-schema before it starts; its usage error names the flag.
         return opts.jsonSchema && /--output-schema/.test(stderr) ? new Error(stderr.trim().slice(0, 300)) : undefined;
       },
-    });
+      // A failed or cancelled call used tokens too: whatever its events reported is counted.
+    }).finally(() => report(events.getUsage()));
     const failure = events.getFailure();
     if (failure) throw new Error(failure);
     // The final-message file excludes commentary and reasoning, which must
