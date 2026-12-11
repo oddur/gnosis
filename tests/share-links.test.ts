@@ -303,15 +303,30 @@ void test('no link without a confirmed upload: a refused upload, a link too larg
   await assert.rejects(signedOut.service.createLink(value, {}, []), /Sign in to gnosis.to/);
   assert.equal(signedOut.worker.requests.length, before);
 
-  // The key can't be saved here (its folder is a file): the new link is deleted again with its delete token.
+  // The list of keys can't be read (its folder is a file): it fails before anything is uploaded.
   const blocked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-')), 'not-a-folder');
   fs.writeFileSync(blocked, '');
-  const unsaved = setup(fakeWorker(), { linksFile: path.join(blocked, 'share-links.enc') });
-  await signIn(unsaved);
-  await assert.rejects(unsaved.service.createLink(value, {}, []), /Could not (save|read)/);
-  assert.equal(unsaved.worker.links.size, 0);
-  assert.equal(unsaved.worker.deleted.length, 1);
-  assert.equal(unsaved.worker.deleted[0].by, 'token');
+  const unreadable = setup(fakeWorker(), { linksFile: path.join(blocked, 'share-links.enc') });
+  await signIn(unreadable);
+  const uploads = () => unreadable.worker.requests.filter((request) => request.url.endsWith('/api/links')).length;
+  await assert.rejects(unreadable.service.createLink(value, {}, []), /Could not read/);
+  assert.equal(uploads(), 0);
+});
+
+void test('a list of keys the keychain can’t open is set aside, not deleted; sharing works again and says so once', async () => {
+  const context = setup();
+  await signIn(context);
+  const file = path.join(context.dir, 'share-links.enc');
+  fs.writeFileSync(file, 'not something the keychain wrote');
+  const value = await snapshot();
+  const first = await context.service.createLink(value, {}, []);
+  assert.match(first.notice ?? '', /set aside/);
+  const aside = fs.readdirSync(context.dir).filter((name) => name.startsWith('share-links.enc.unreadable-'));
+  assert.equal(aside.length, 1);
+  assert.equal(fs.readFileSync(path.join(context.dir, aside[0]), 'utf8'), 'not something the keychain wrote', 'kept as it was');
+  assert.deepEqual((await context.service.storedLinks()).map((link) => link.id), [first.id]);
+  const second = await context.service.createLink(value, {}, []);
+  assert.equal(second.notice, undefined, 'told once');
 });
 
 void test('an expired access token is refreshed once; a refused refresh signs out', async () => {
@@ -475,6 +490,9 @@ void test('a refreshed pair that can’t be saved is kept for this session, not 
   fs.chmodSync(context.dir, 0o500);
   try {
     await assert.rejects(context.service.createLink(value, {}, []), /Could not save the shared links/);
+    // The key couldn't be saved: the new link was deleted again with its delete token.
+    assert.equal(context.worker.links.size, 0);
+    assert.equal(context.worker.deleted.at(-1)?.by, 'token');
     // The refresh token was spent; the new pair still works, without another refresh.
     const refreshes = context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length;
     assert.equal(refreshes, 1);
@@ -484,4 +502,24 @@ void test('a refreshed pair that can’t be saved is kept for this session, not 
   }
   await context.service.createLink(value, {}, []);
   assert.equal(context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length, 1, 'the kept pair is used');
+});
+
+void test('refused again after a refresh: the session is forgotten and the dialog reads signed out', async () => {
+  const context = setup();
+  await signIn(context);
+  context.worker.access.clear();
+  context.worker.failCreate(401);
+  await assert.rejects(context.service.createLink(await snapshot(), {}, []), /Sign in to gnosis.to again/);
+  assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
+});
+
+void test('a sign-in that can’t be saved is not kept in memory: still signed out', { skip: process.platform === 'win32' }, async () => {
+  const context = setup();
+  fs.chmodSync(context.dir, 0o500);
+  try {
+    await assert.rejects(signIn(context), /Could not save/);
+    assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
+  } finally {
+    fs.chmodSync(context.dir, 0o700);
+  }
 });
