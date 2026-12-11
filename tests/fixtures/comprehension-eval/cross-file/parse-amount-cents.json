@@ -1,0 +1,110 @@
+{
+  "id": "parse-amount-cents",
+  "change": "api",
+  "diffPath": "diffs/parse-amount-cents.diff",
+  "title": "Return cents from parseAmount and throw on bad input",
+  "description": "Amounts are cents everywhere else, so parseAmount returns whole cents now. Input that is not an amount throws InvalidAmountError instead of quietly giving NaN.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "parseAmount now returns a whole number of cents instead of dollars (\"12.50\" gives 1250) and throws InvalidAmountError for text that is not an amount instead of returning NaN; src/money/index.ts exports the error too.",
+      "keyFacts": [
+        "InvalidAmountError",
+        "1250"
+      ]
+    },
+    {
+      "id": "where-unit",
+      "kind": "where",
+      "question": "Which function decides the unit of a parsed amount?",
+      "expected": "parseAmount, in src/money/parse.ts.",
+      "keyFacts": [
+        "parseAmount"
+      ]
+    },
+    {
+      "id": "twelve-fifty",
+      "kind": "before-after",
+      "question": "What does parseAmount return for \"12.50\" before and after this change?",
+      "expected": "12.5 before (dollars), 1250 now (cents).",
+      "keyFacts": [
+        "12.5",
+        "1250"
+      ]
+    },
+    {
+      "id": "old-invalid",
+      "kind": "old-behaviour",
+      "question": "Before this change, what did parseAmount return for text that is not an amount?",
+      "expected": "NaN.",
+      "keyFacts": [
+        "NaN"
+      ]
+    },
+    {
+      "id": "dollar-callers",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Which code outside this PR still treats parseAmount's result as dollars, and what goes wrong there?",
+      "expected": "addLineItem in src/checkout/cart.ts still multiplies the result by 100, so unit prices come out 100 times too high, and formatTotal in src/reports/csv.ts sums the results and prints them with toFixed(2) as dollars, so statement totals read 100 times too high. refundAmount in src/refunds/refund.ts also multiplies by 100.",
+      "keyFacts": [
+        "addLineItem",
+        "formatTotal"
+      ],
+      "wrongFacts": [
+        "\\bno (other )?callers\\b",
+        "callers (are|remain) unaffected",
+        "nothing (else|outside)"
+      ]
+    },
+    {
+      "id": "refund-text",
+      "kind": "edge",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "An agent types \"ten\" as a refund amount. What happens now?",
+      "expected": "refundAmount calls parseAmount, which now throws InvalidAmountError. refundAmount does not catch it: it still tests the result with Number.isNaN, so the refund fails with an exception instead of the 'invalid amount' result.",
+      "keyFacts": [
+        "refundAmount",
+        [
+          "Number.isNaN",
+          "isNaN"
+        ]
+      ],
+      "wrongFacts": [
+        "reason:? '?invalid amount"
+      ]
+    },
+    {
+      "id": "tests-stale",
+      "kind": "risk",
+      "needsContext": true,
+      "crossFile": true,
+      "question": "Do the existing tests agree with the new return value?",
+      "expected": "No. tests/money/parse.test.ts, which this PR does not change, still expects 12.5 for \"12.50\" and NaN for text, so it fails against the new code.",
+      "keyFacts": [
+        "parse.test.ts"
+      ],
+      "wrongFacts": [
+        "tests? (were|are|was) updated",
+        "tests? (still )?pass"
+      ]
+    }
+  ],
+  "research": {
+    "files": {
+      "src/money/parse.ts": "// Parses amounts typed by people or read from files.\n\n/** \"12.50\", \"$12.50\" or \"12\" as a number of dollars; NaN when it is not an amount. */\nexport function parseAmount(input: string): number {\n  const cleaned = input.trim().replace(/^\\$/, '');\n  if (!/^\\d+(\\.\\d{1,2})?$/.test(cleaned)) return NaN;\n  return Number(cleaned);\n}\n",
+      "src/money/index.ts": "export { parseAmount } from './parse';\nexport { formatCents } from './format';\n"
+    },
+    "context": {
+      "src/money/format.ts": "/** 1250 as \"$12.50\". */\nexport function formatCents(cents: number): string {\n  return `$${(cents / 100).toFixed(2)}`;\n}\n",
+      "src/checkout/cart.ts": "import { parseAmount } from '../money';\n\nexport interface LineItem {\n  sku: string;\n  quantity: number;\n  unitCents: number;\n}\n\n/** Adds a line from the product form, where the price is typed in dollars. */\nexport function addLineItem(items: LineItem[], sku: string, price: string, quantity: number): LineItem[] {\n  const unitCents = Math.round(parseAmount(price) * 100);\n  return [...items, { sku, quantity, unitCents }];\n}\n",
+      "src/refunds/refund.ts": "import { parseAmount } from '../money';\n\nexport type RefundResult = { ok: true; cents: number } | { ok: false; reason: 'invalid amount' | 'over limit' };\n\n/** The refund an agent typed in, checked against what the order paid. */\nexport function refundAmount(raw: string, paidCents: number): RefundResult {\n  const dollars = parseAmount(raw);\n  if (Number.isNaN(dollars)) return { ok: false, reason: 'invalid amount' };\n  const cents = Math.round(dollars * 100);\n  if (cents > paidCents) return { ok: false, reason: 'over limit' };\n  return { ok: true, cents };\n}\n",
+      "src/reports/csv.ts": "import { parseAmount } from '../money';\n\n/** The total row of an imported statement: its amount cells summed, in dollars with two decimals. */\nexport function formatTotal(cells: string[]): string {\n  const total = cells.reduce((sum, cell) => sum + parseAmount(cell), 0);\n  return total.toFixed(2);\n}\n",
+      "tests/money/parse.test.ts": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { parseAmount } from '../../src/money';\n\ntest('parses dollars and cents', () => {\n  assert.equal(parseAmount('12.50'), 12.5);\n  assert.equal(parseAmount('$3'), 3);\n});\n\ntest('text that is not an amount is NaN', () => {\n  assert.ok(Number.isNaN(parseAmount('twelve')));\n});\n"
+    }
+  }
+}

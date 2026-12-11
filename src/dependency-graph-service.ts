@@ -281,6 +281,13 @@ export function createDependencyGraphService(deps: { analyzer: GraphAnalyzer; ca
       work.then((graph) => graph.partial && forget(), forget);
       return work;
     },
+    /**
+     * The graph for a PR's commits when one is built or being built, without reading anything: the impact map's extra
+     * callers (lib/impact-map.ts) use it only when it is already there.
+     */
+    peek(request: Pick<DependencyGraphRequest, 'url' | 'baseSha' | 'headSha'>): Promise<DependencyGraph> | undefined {
+      return graphs.get(dependencyGraphKey(request));
+    },
     /** Graphs built so far, for the tests. */
     computed: () => computed,
   };

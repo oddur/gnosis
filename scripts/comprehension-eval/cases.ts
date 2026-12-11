@@ -17,14 +17,29 @@ export const DEFAULT_CASES_DIR = path.resolve(__dirname, '../../tests/fixtures/c
  * `update` holds two-revision cases for `--update` (section reuse after a push, lib/explanation-reuse.ts): each has the
  * diff of its first push (`previousDiffPath`) and of its second (`diffPath`), from the same base, and asks about the
  * second.
+ * `cross-file` holds cases whose questions hinge on effects in other files (callers that break, implementers, readers
+ * of a removed setting, untested behaviour), for `--cross-file`; that comparison adds the update set's two large
+ * cases (`CROSS_FILE_UPDATE_CASES`), explained at their second push.
  */
 export const CASE_SETS = {
   default: DEFAULT_CASES_DIR,
   context: path.join(DEFAULT_CASES_DIR, 'context'),
   update: path.join(DEFAULT_CASES_DIR, 'update'),
+  'cross-file': path.join(DEFAULT_CASES_DIR, 'cross-file'),
 } as const;
 export type CaseSet = keyof typeof CASE_SETS;
 export const CASE_SET_NAMES = Object.keys(CASE_SETS) as CaseSet[];
+
+/** The update set's large cross-file cases, which the cross-file comparison runs too, at their second push. */
+export const CROSS_FILE_UPDATE_CASES = ['order-pricing-review', 'subscription-renewals-review'] as const;
+
+/** The cross-file comparison's cases: the cross-file set, then the update set's large cross-file cases. */
+export function loadCrossFileCases(): ComprehensionCase[] {
+  const update = loadComprehensionCases(CASE_SETS.update).filter((item) =>
+    (CROSS_FILE_UPDATE_CASES as readonly string[]).includes(item.id)
+  );
+  return [...loadComprehensionCases(CASE_SETS['cross-file']), ...update];
+}
 
 /** A context-set case asks at least this many questions that only facts outside the diff answer. */
 export const MIN_CONTEXT_QUESTIONS = 3;
@@ -100,6 +115,12 @@ export interface ComprehensionQuestion {
    * one of those facts (repo.ts `outsideDiffProblems` checks it). The report splits accuracy by this flag.
    */
   needsContext?: boolean;
+  /**
+   * The answer hinges on a cross-file effect: a caller, an implementer, a reader of a key, a test, or a use of removed
+   * code, in another file than the one the change is about. The cross-file comparison (`--cross-file`) reports these
+   * questions apart.
+   */
+  crossFile?: boolean;
 }
 
 export interface ComprehensionCase {
@@ -230,6 +251,8 @@ export function loadComprehensionCase(file: string): ComprehensionCase {
       throw new Error(`${at}: "needsContext" must be true or false`);
     if (question.needsContext && !question.keyFacts?.length)
       throw new Error(`${at}: a question that needs context names its outside-diff facts as key facts`);
+    if (question.crossFile !== undefined && typeof question.crossFile !== 'boolean')
+      throw new Error(`${at}: "crossFile" must be true or false`);
     if (question.wrongFacts !== undefined) {
       if (!Array.isArray(question.wrongFacts) || !question.wrongFacts.every((pattern) => typeof pattern === 'string'))
         throw new Error(`${at}: "wrongFacts" must list patterns`);

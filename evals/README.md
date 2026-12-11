@@ -207,6 +207,16 @@ Two arms explain the second push. The full rewrite runs the pipeline on the seco
 
 **Cost:** without diagrams, about 191 calls for the eight cases (typical range 167–254), about 1.6M input and 280k output tokens; with `--diagrams automatic`, about 395 (311–638). The two large cases alone with diagrams (`npm run eval:comprehension -- --update --diagrams automatic --only order-pricing-review,subscription-renewals-review --yes`): about 146 calls (116–254), about 1.4M input and 230k output tokens. `--dry-run` prints the estimate, and the large cases' share, and makes no call.
 
+### Cross-file research (`--cross-file`)
+
+`npm run eval:comprehension -- --cross-file` checks cross-file research: the impact map before planning (lib/impact-map.ts), typed open questions with a recipe per kind (lib/research-questions.ts), lookups by risk (`allocateLookups` in lib/research-pipeline.ts), and the writers' `<research_covered>` line. The cases are the cross-file set (`tests/fixtures/comprehension-eval/cross-file/<id>.json`, four synthetic PRs whose repositories hold the code the change affects: a function whose callers break, an interface with two implementers that ignore the change, a removed setting still read, a behaviour change no test covers) and the update set's two large cases at their second push. Questions marked `"crossFile": true` hinge on an effect in another file; most carry `wrongFacts` for the plausible wrong answer.
+
+Two arms explain the same cases, both with research before writing against each case's repository: the baseline (cross-file research off, as before) and the new arm (on). In the app, `GNOSIS_CROSS_FILE_RESEARCH=off` turns it off, so one build runs both ways. The same reader and judge grade both.
+
+**The bar:** fewer misleads on cross-file questions; no new mislead on any other question; accuracy over all questions not lower; and at most 20% more explanation calls. The report prints, per arm, accuracy, misleads and not stated on cross-file, other and all questions; research calls and lookups; explanation calls and input tokens; per-case results; and pass, FAIL or inconclusive (no baseline misleads to remove) for each part of the bar.
+
+**Cost:** about 120 calls for the six cases (typical range 84–144), about 2.5M input and 205k output tokens. `npm run eval:comprehension -- --cross-file --dry-run` prints the estimate and makes no call.
+
 ### First baseline, 2026-12-08
 
 Two runs of each configuration over the nine cases, model `claude-opus-5-5`, with the same reader and judge. The cells left as — were not reported for that run.

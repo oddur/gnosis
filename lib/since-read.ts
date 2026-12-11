@@ -272,16 +272,30 @@ export function sinceReadStrip(result: SinceRead, commits?: number): SinceReadSt
 }
 
 /**
+ * Whether an explanation is an update the reader has not opened, after a version they did open: undefined when it is
+ * not (never opened, opened already, or written whole). `written`, how many sections it wrote again, is known when it
+ * updated the very version opened; further behind, the counts of the updates between are not at hand, so none.
+ */
+export function explanationUpdate(entry: { id: string; reuse?: { from: string; written: number } }, opened: string | undefined): { written?: number } | undefined {
+  if (!entry.reuse || !opened || entry.id === opened) return undefined;
+  return entry.reuse.from === opened ? { written: entry.reuse.written } : {};
+}
+
+/**
  * The queue's line for an explanation (components/QueueRow.tsx and the saved list): an update of the version the
  * reader opened says how many sections it wrote again (lib/explanation-reuse.ts); else "Explanation ready".
  */
 export function explanationStateLabel(entry: { id: string; reuse?: { from: string; written: number } }, opened: string | undefined): string {
-  // Never opened, or opened already: nothing to announce.
-  if (!entry.reuse || !opened || entry.id === opened) return 'Explanation ready';
-  // One update after the version opened: it says what it wrote. Further behind, the counts of the updates between are
-  // not at hand, so no number.
-  return entry.reuse.from === opened ? `Explanation updated · ${sectionsRewritten(entry.reuse.written)}` : 'Explanation updated since you read';
+  const update = explanationUpdate(entry, opened);
+  if (!update) return 'Explanation ready';
+  // An update that wrote nothing again says only that it updated: "0 sections rewritten" reads as a fault.
+  if (update.written === 0) return 'Explanation updated';
+  return update.written !== undefined ? `Explanation updated · ${sectionsRewritten(update.written)}` : 'Explanation updated since you read';
 }
+
+/** The same update in a badge's few words (Triage's rows, lib/triage-badges.ts): "Updated · 2 rewritten". */
+export const explanationUpdateBadge = (update: { written?: number }) =>
+  update.written === 0 ? 'Updated' : update.written !== undefined ? `Updated · ${update.written.toLocaleString()} rewritten` : 'Updated since you read';
 
 /** "2 sections rewritten": what an update after a push wrote again. */
 export const sectionsRewritten = (written: number) => `${plural(written, 'section')} rewritten`;

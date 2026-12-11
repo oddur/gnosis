@@ -11,6 +11,7 @@ import {
   casePreviousDiff,
   loadBriefQuestions,
   loadComprehensionCases,
+  loadCrossFileCases,
   type ComprehensionCase,
   type ComprehensionQuestion,
 } from './comprehension-eval/cases';
@@ -50,7 +51,7 @@ import { parseReaderAnswers, READER_PROMPT, READER_RETRY_NOTE, readerContent, ty
 import { renderExplanation } from './comprehension-eval/render';
 import { caseRepoFiles, outsideDiffProblems } from './comprehension-eval/repo';
 import { materializeResearchCase } from './research-eval-lib';
-import { createOfflineResearch } from './research-offline';
+import { createOfflineResearch, type OfflineResearch } from './research-offline';
 import type { ResearchDeps } from '../lib/research-pipeline';
 import type { ResearchPr } from '../lib/research-findings';
 import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/variants';
@@ -58,6 +59,17 @@ import { buildIndexedHunks } from '../lib/diff-parse';
 import { serialRenderer, startElectronRenderer } from './diagram-eval/render';
 import { pipelineRender } from './diagram-eval/pipeline-adapter';
 import { completedRuns, formatUpdateCost, formatUpdateReport, updateRegressions, updateRunCost, type UpdateRun } from './comprehension-eval/update';
+import {
+  armSummary,
+  completedCrossFileRuns,
+  CROSS_FILE_ARMS,
+  crossFileBar,
+  crossFileRunCost,
+  formatCrossFileCost,
+  formatCrossFileReport,
+  newMisleads,
+  type CrossFileRun,
+} from './comprehension-eval/cross-file';
 
 /**
  * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
@@ -391,7 +403,10 @@ async function main() {
     console.log(USAGE);
     return;
   }
-  const cases = selectCases(loadComprehensionCases(CASE_SETS[options.set]), options.cases);
+  const cases = selectCases(
+    options.crossFile ? loadCrossFileCases() : loadComprehensionCases(CASE_SETS[options.set]),
+    options.cases
+  );
   // A needs-context question whose facts the diff shows would measure nothing: refuse before any call.
   const problems = cases.flatMap(outsideDiffProblems);
   if (problems.length)
@@ -400,6 +415,7 @@ async function main() {
   const variant = loadVariant(options.variant);
   if (options.brief) return runBriefComparison(options, cases, variant);
   if (options.update) return runUpdateComparison(options, cases, variant);
+  if (options.crossFile) return runCrossFileComparison(options, cases, variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
     formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
@@ -539,11 +555,154 @@ async function researchSetup(cases: readonly ComprehensionCase[]) {
   }
   return {
     byCase,
+    offline,
     dispose: async () => {
       await offline.dispose();
       await fs.rm(root, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * One cross-file case and run: explained with research, cross-file research off (the baseline arm) and then on, each
+ * read and judged with the same questions. Each arm's calls are recorded apart. Writes its dump.
+ */
+async function runCrossFileCase(
+  item: ComprehensionCase,
+  run: number,
+  options: ComprehensionOptions,
+  folder: string,
+  signal: AbortSignal,
+  research: { deps: ResearchDeps; pr: ResearchPr },
+  offline: Pick<OfflineResearch, 'definitions' | 'references'>
+): Promise<CrossFileRun> {
+  const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
+  const result: CrossFileRun = { caseId: item.id, run, calls: { baseline: [], crossFile: [] }, research: {} };
+  const dump: Record<string, unknown> = { id: item.id, run, mode: 'cross-file', provider: options.provider, model: options.model, effort: options.effort, title: item.title };
+  const generate: Generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
+  const base = {
+    title: item.title,
+    description: item.description,
+    diff: caseDiff(item),
+    provider: options.provider,
+    model: options.model,
+    effort: options.effort,
+    signal,
+    stage: inStage,
+    research,
+  };
+  try {
+    for (const arm of CROSS_FILE_ARMS) {
+      await recordCalls(result.calls[arm], async () => {
+        const explained = await explainCase({
+          ...base,
+          ...(arm === 'crossFile'
+            ? { crossFile: { files: caseRepoFiles(item), definitions: offline.definitions, references: offline.references } }
+            : {}),
+        });
+        const rendered = renderExplanation(explained.explanation);
+        result.research[arm] = {
+          calls: result.calls[arm].filter((call) => call.stage === 'research').length,
+          lookups: explained.research?.summary.lookups ?? 0,
+        };
+        const graded = await readAndGrade(generate, item, run, item.questions, rendered, options, signal);
+        result[arm] = graded.graded;
+        dump[arm] = {
+          plan: explained.plan.topics.map((topic) => ({
+            title: topic.title,
+            hunkIds: topic.hunkIds,
+            openQuestions: topic.openQuestions,
+            ...(topic.typedQuestions ? { typedQuestions: topic.typedQuestions } : {}),
+          })),
+          research: explained.research,
+          ...(explained.crossFile ? { crossFile: explained.crossFile } : {}),
+          ...(explained.trace ? { trace: explained.trace } : {}),
+          markdown: rendered.markdown,
+          graded: graded.dump,
+          calls: summarizeCalls(result.calls[arm]),
+        };
+      });
+    }
+  } catch (error) {
+    dump.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    console.log(`[eval:comprehension] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  await fs.writeFile(path.join(folder, `${name}.json`), JSON.stringify(dump, null, 2) + '\n');
+  return result;
+}
+
+/** `--cross-file`: cross-file research off against on, on the cross-file cases (scripts/comprehension-eval/cross-file.ts). */
+async function runCrossFileComparison(options: ComprehensionOptions, cases: readonly ComprehensionCase[], variant: Variant) {
+  const cost = crossFileRunCost(cases.map(changedFiles), options.runs);
+  const crossFileQuestions = cases.reduce((sum, item) => sum + item.questions.filter((question) => question.crossFile).length, 0);
+  const message =
+    formatCrossFileCost(cost, cases.length, options.runs, options.provider, options.model) +
+    `\nCases: ${cases.map((item) => `${item.id} (${item.questions.filter((question) => question.crossFile).length} cross-file of ${item.questions.length})`).join(', ')}; ${crossFileQuestions} cross-file questions in all.` +
+    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: on in both arms, against a repository made for each case.`;
+  if (options.dryRun) {
+    console.log(`${message}\nDry run: nothing was called.`);
+    return;
+  }
+  if (!(await confirm(options, message))) return;
+  const folder = path.resolve(__dirname, '../.impeccable/comprehension-eval', `cross-file-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  await fs.mkdir(folder, { recursive: true });
+  const abort = new AbortController();
+  const interrupt = () => {
+    if (abort.signal.aborted) process.exit(130);
+    console.log('\nStopping: no more cases start. Press Ctrl-C again to quit at once.');
+    abort.abort(new Error('Interrupted'));
+  };
+  process.on('SIGINT', interrupt);
+  const restore = instrumentProvider(getProvider(options.provider), variant);
+  const research = await researchSetup(cases);
+  const jobs = Array.from({ length: options.runs }, (_, index) => cases.map((item) => ({ item, run: index + 1 }))).flat();
+  const runs: CrossFileRun[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && !abort.signal.aborted) {
+      const { item, run } = jobs[next++];
+      const forCase = research.byCase.get(item.id);
+      if (!forCase) continue;
+      console.log(`[eval:comprehension] ${item.id} (cross-file, run ${run})`);
+      runs.push(await runCrossFileCase(item, run, options, folder, abort.signal, forCase, research.offline));
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(options.parallel, jobs.length) }, worker));
+  } finally {
+    restore();
+    process.off('SIGINT', interrupt);
+    await research.dispose();
+  }
+  const order = new Map(cases.map((item, index) => [item.id, index]));
+  runs.sort((a, b) => a.run - b.run || (order.get(a.caseId) ?? 0) - (order.get(b.caseId) ?? 0));
+  const done = completedCrossFileRuns(runs);
+  await fs.writeFile(
+    path.join(folder, 'summary.json'),
+    JSON.stringify(
+      {
+        mode: 'cross-file',
+        provider: options.provider,
+        model: options.model,
+        effort: options.effort,
+        runs: options.runs,
+        cases: cases.map((item) => item.id),
+        failedCases: runs.filter((run) => !run.baseline || !run.crossFile).map((run) => `${run.caseId}.${run.run}`),
+        baseline: armSummary(done, 'baseline'),
+        crossFile: armSummary(done, 'crossFile'),
+        newMisleads: newMisleads(done),
+        bar: crossFileBar(runs),
+        calls: {
+          baseline: summarizeCalls(runs.flatMap((run) => run.calls.baseline)),
+          crossFile: summarizeCalls(runs.flatMap((run) => run.calls.crossFile)),
+        },
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  console.log(`\n${formatCrossFileReport(runs)}`);
+  console.log(`\nPer-case dumps: ${folder}`);
 }
 
 /** `--brief`: the Brief against the overview, on the high-level questions (scripts/comprehension-eval/brief.ts). */
