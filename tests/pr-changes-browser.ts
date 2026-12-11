@@ -804,6 +804,10 @@ void app.whenReady().then(async () => {
       await js<string>(`document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')}).title`),
       /^Security: .*explanation/s
     );
+    // The same chip as the Explanation's: in the tab order, its meaning its description.
+    const securityChip = `document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')})`;
+    assert.equal(await js(`${securityChip}.tabIndex`), 0);
+    assert.match(await js<string>(`document.getElementById(${securityChip}.getAttribute('aria-describedby'))?.textContent ?? ''`), /^Security: /);
     await capture('hunk-tags');
     await click('Filter files');
     await waitTags("[...document.querySelectorAll('.raw-file-filter-tags label')].some(l=>l.textContent.includes('Security'))");

@@ -2127,6 +2127,12 @@ button.diff-gap-since:focus-visible { outline:2px solid var(--code-ring); outlin
 .hunk-tag { display:inline-flex; align-items:center; min-height:18px; padding:0 6px; border:1px solid var(--diff-header-line); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.2; white-space:nowrap; color:var(--diff-header-fg); cursor:default; }
 .hunk-tag[data-tag-group=look] { background:color-mix(in oklab, var(--code-info) 16%, transparent); border-color:var(--code-info); }
 .hunk-tag[data-tag-group=supporting] { color:var(--diff-header-muted); border-color:transparent; }
+/* Focused from the keyboard, the chip shows its meaning (the hover's text) in a small card under it; otherwise the text
+   is only the chip's description for screen readers. */
+.diff-gap-tag { position:relative; }
+.hunk-tag:focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; }
+.hunk-tag-meaning { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:pre-line; }
+.hunk-tag:focus-visible + .hunk-tag-meaning { top:calc(100% + 4px); left:0; z-index:20; width:max-content; max-width:min(360px, 70vw); height:auto; overflow:visible; clip-path:none; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--popover-foreground); box-shadow:var(--shadow-md, 0 4px 12px rgb(0 0 0 / 18%)); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.45; pointer-events:none; }
 /* "Show only: <tag>" (Changes' file filter): a hunk with another tag is one quiet bar under its header. */
 .diff-gap[data-tag-filtered] .diff-noise-label { color:var(--diff-header-muted); }
 button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
@@ -6004,6 +6010,16 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document > .explanation-section.explanation-section-collapsed { contain-intrinsic-block-size:auto 96px; }
 .explanation-section-collapsed .slide-title { color:var(--muted-foreground); }
 .since-read-collapsed-note { margin:4px 0 0;color:var(--muted-foreground);font-size:var(--type-caption); }
+/* A folded heading is the disclosure that opens its section; an opened one has Hide above its text. */
+.since-read-unfold { display:inline-flex;align-items:baseline;gap:6px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;border-radius:var(--radius-sm); }
+.since-read-unfold svg { flex:none;align-self:center; }
+.since-read-unfold:hover { color:var(--foreground); }
+.since-read-unfold:focus-visible, .since-read-fold:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.since-read-fold { display:inline-flex;align-items:center;gap:4px;align-self:flex-start;margin:0 0 4px;padding:2px 4px;border:0;border-radius:var(--radius-sm);background:none;color:var(--muted-foreground);font-size:var(--type-caption);cursor:pointer; }
+.since-read-fold:hover { color:var(--foreground); }
+/* The toolbar says Show only changes is on, from anywhere in the document, with the way out. */
+.explanation-only-changes { display:inline-flex;align-items:center;gap:2px;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption); }
+.explanation-only-changes-all { padding:0 2px;height:auto;font-size:inherit; }
 /* The count line under the section list (components/LookCloselyLine.tsx): each "look closely" tag's hunks, and the way
    to them. Its names are links in the text, tinted as the hunk chips' look-closely tint, never a diff hue. */
 .look-closely-line { margin:10px 0 0; padding:0 8px; font-size:var(--type-caption); line-height:1.6; color:var(--muted-foreground); }

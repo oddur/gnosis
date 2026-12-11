@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   cantTellItems,
-  cantTellTop,
   explanationCantTell,
+  explanationVerificationNote,
   shortQuestion,
   type CantTellItem,
   groupCantTell,
@@ -17,6 +17,7 @@ import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
 import type { ResearchSummary } from '../lib/explanation-verification';
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { fixtureBrief } from './fixtures/explanation-brief';
+import { MAX_OPEN_POINTS } from '../lib/open-points';
 
 const verification = (research?: Partial<ResearchSummary>, removed = 0) => ({
   context: {},
@@ -38,11 +39,14 @@ void test('no items: nothing anywhere', () => {
   assert.deepEqual(explanationCantTell({ slides: slides(1) }).explanation, []);
 });
 
-void test('open questions: explanation-level items that name research', () => {
-  const items = cantTellItems({ slides: slides(2), openPoints: ['Does any caller rely on the old limit?', '  ', 4] });
+void test('open questions: only those the open points list does not show become items', () => {
+  // The list beside the items shows these: no item repeats them.
+  assert.deepEqual(cantTellItems({ slides: slides(2), openPoints: ['Does any caller rely on the old limit?', '  ', 4] }), []);
+  const many = Array.from({ length: MAX_OPEN_POINTS + 1 }, (_, i) => `Question ${i + 1}?`);
+  const items = cantTellItems({ slides: slides(2), openPoints: ['  ', ...many] });
   assert.deepEqual(summary(items), [['open-question', undefined]]);
   assert.match(items[0].text, /^Research left this open: /);
-  assert.match(items[0].text, /old limit\?$/);
+  assert.match(items[0].text, new RegExp(`Question ${MAX_OPEN_POINTS + 1}\\?$`));
 });
 
 void test('an open question is cut at its first question mark, never inside code or a link', () => {
@@ -90,56 +94,41 @@ void test('research: an item only when it was meant to run and did not finish', 
   assert.deepEqual(cantTellItems({ slides: slides(2), verification: verification() }), []);
 });
 
-void test('grounding removals: a line in each section that lost claims, and one naming them for the explanation', () => {
-  const result = explanationCantTell({ slides: slides(4, { 0: 2, 2: 1 }), verification: verification(undefined, 3), overviewGroundingRemoved: 0 });
-  assert.deepEqual(summary(result.sections[0]), [['grounding', 1]]);
-  assert.match(result.sections[0][0].text, /removed/);
-  assert.deepEqual(result.sections[1], []);
-  assert.deepEqual(summary(result.sections[2]), [['grounding', 3]]);
-  assert.deepEqual(summary(result.explanation), [['grounding', undefined]]);
-  assert.match(result.explanation[0].text, /Section 1 title.*Section 3 title/);
-  // More than two sections: the rest are counted.
-  const many = explanationCantTell({ slides: slides(4, { 0: 1, 1: 1, 2: 1, 3: 1 }) });
-  assert.match(many.explanation[0].text, /2 other sections/);
-  // A single section says it in its own line: no explanation-level line naming it.
-  const single = explanationCantTell({ slides: slides(1, { 0: 1 }), overviewGroundingRemoved: 0 }, [], 'single');
-  assert.deepEqual(single.explanation, []);
-  assert.deepEqual(summary(single.sections[0]), [['grounding', 1]]);
-  // A draft section is not counted.
-  assert.deepEqual(explanationCantTell({ slides: [{ title: 'Draft', groundingRemoved: 2, draftStatus: 'writing' }] }).explanation, []);
+void test('grounding removals are not unknowns: no item, and the verification line names where they were', () => {
+  const input = { slides: slides(4, { 0: 2, 2: 1 }), verification: verification(undefined, 3), overviewGroundingRemoved: 0 };
+  const result = explanationCantTell(input);
+  assert.deepEqual(result.explanation, []);
+  assert.deepEqual(result.sections, [[], [], [], []]);
+  const note = explanationVerificationNote(input) ?? '';
+  assert.match(note, /3 claims removed/);
+  assert.match(note, /Section 1 title.*Section 3 title/);
+  assert.doesNotMatch(note, /Section 2 title|overview/);
+  // More than two sections: the rest are counted. The overview is named when it lost claims, with or without a Brief.
+  const many = explanationVerificationNote({ slides: slides(4, { 0: 1, 1: 1, 2: 1, 3: 1 }), verification: verification(undefined, 5), overviewGroundingRemoved: 1 }) ?? '';
+  assert.match(many, /2 other sections and the overview/);
+  // A draft section is not named; saved before the counts, the line has the total without places.
+  const draft = explanationVerificationNote({ slides: [{ title: 'Draft', groundingRemoved: 2, draftStatus: 'writing' }], verification: verification(undefined, 2) }) ?? '';
+  assert.match(draft, /2 claims removed/);
+  assert.doesNotMatch(draft, /Draft|from/);
+  // No note saved: no line.
+  assert.equal(explanationVerificationNote({ slides: slides(2, { 0: 1 }) }), undefined);
 });
 
-void test('overview removals: listed only where the overview text shows; older explanations get one line', () => {
-  const input = { slides: slides(2), verification: verification(undefined, 2), overviewGroundingRemoved: 2 };
-  assert.deepEqual(explanationCantTell(input, [], 'brief').explanation, [], 'the Brief hides the overview');
-  const overview = explanationCantTell(input, [], 'overview').explanation;
-  assert.deepEqual(summary(overview), [['grounding', undefined]]);
-  assert.match(overview[0].text, /overview/);
-  // A single section that shows the overview's summary under it lists the overview's removals; one that does not, none.
-  const one = { slides: slides(1), verification: verification(undefined, 1), overviewGroundingRemoved: 1 };
-  assert.deepEqual(summary(explanationCantTell(one, [], 'single-summary').explanation), [['grounding', undefined]]);
-  assert.match(explanationCantTell(one, [], 'single-summary').explanation[0].text, /overview/);
-  assert.deepEqual(explanationCantTell(one, [], 'single').explanation, []);
-  // Saved before the counts: one line without places where the overview text may show; none in the Brief, which hides it.
-  for (const top of ['overview', 'single', 'single-summary'] as const) {
-    const old = explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) }, [], top);
-    assert.deepEqual(summary(old.explanation), [['grounding', undefined]], top);
-    assert.deepEqual(old.sections, [[], []]);
+void test('the verification line leaves out what a research item already says', () => {
+  const note = (run: Partial<ResearchSummary>) => explanationVerificationNote({ slides: slides(2), verification: verification(run) }) ?? '';
+  // Skipped whole by a timeout or a failure: the item says it, the line does not.
+  for (const skipped of ['timeout', 'failed', 'unavailable'] as const) {
+    assert.equal(cantTellItems({ slides: slides(2), verification: verification({ skipped }) }).length, 1, skipped);
+    assert.doesNotMatch(note({ skipped }), /Research/, skipped);
   }
-  assert.deepEqual(explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) }, [], 'brief').explanation, []);
-  assert.equal(cantTellTop(true, 3), 'brief');
-  assert.equal(cantTellTop(false, 3), 'overview');
-  assert.equal(cantTellTop(true, 1), 'single');
-  assert.equal(cantTellTop(false, 1, true), 'single-summary');
+  // Stopped part way: the line keeps what research did, not what stopped it.
+  const partial = note({ skipped: 'timeout', topics: 2, planned: 4, failed: 1, lookups: 3 });
+  assert.match(partial, /Researched 2 of 4 topics/);
+  assert.doesNotMatch(partial, /limit|failed/);
+  // Skipped by design: no item, so the line says why.
+  assert.match(note({ skipped: 'tiny' }), /Research was skipped/);
+  assert.match(note({ topics: 3, planned: 3, lookups: 2 }), /Researched 3 topics/);
 });
-
-void test('a section title in the grounding sentence has its Markdown escaped', () => {
-  const [item] = cantTellItems({ slides: [{ title: 'Fix `parse` in *core* [docs]', groundingRemoved: 1 }, { title: 'Other' }] });
-  assert.match(item.text, /\\`parse\\`/);
-  assert.match(item.text, /\\\*core\\\*/);
-  assert.match(item.text, /\\\[docs\\\]/);
-});
-
 
 void test('items are deduplicated per place and capped: 3 per section, 4 for the explanation', () => {
   const grouped = groupCantTell(
@@ -163,11 +152,13 @@ void test('items are deduplicated per place and capped: 3 per section, 4 for the
 });
 
 void test('other sources feed in through the seam, after the saved ones', () => {
-  const result = explanationCantTell({ slides: slides(2, { 1: 1 }) }, [
+  const result = explanationCantTell({ slides: slides(2, { 1: 1 }), verification: verification({ skipped: 'timeout' }) }, [
     { text: 'Research did not cover how callers use this.', source: 'coverage', section: 2 },
     { text: 'Research did not cover how callers use this.', source: 'coverage', section: 2 },
+    { text: 'Callers were not read.', source: 'coverage' },
   ]);
-  assert.deepEqual(result.sections[1].map((item) => item.source), ['grounding', 'coverage']);
+  assert.deepEqual(result.sections[1].map((item) => item.source), ['coverage']);
+  assert.deepEqual(result.explanation.map((item) => item.source), ['research', 'coverage']);
 });
 
 const renderers = (): SnapshotRenderers => ({
@@ -182,29 +173,28 @@ void test('an export holds the lines where the tab shows them, and they validate
   review.brief = fixtureBrief();
   review.openPoints = ['Does any caller rely on the old limit?'];
   review.slides[1].groundingRemoved = 2;
+  review.verification = verification({ skipped: 'timeout' }, 2);
   const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
   const expected = explanationCantTell(review);
   assert.deepEqual(snapshot.cantTell, expected.explanation.map((item) => item.text));
-  assert.deepEqual(snapshot.sections[1].cantTell, expected.sections[1].map((item) => item.text));
-  assert.equal(snapshot.sections[0].cantTell, undefined);
+  assert.deepEqual(summary(expected.explanation), [['research', undefined]], 'the open point is listed once, in Open points');
+  assert.ok(snapshot.sections.every((section) => !('cantTell' in section)), 'removals are not unknowns');
+  // The note is the tab's: the removals named, the research timeout left to the item.
+  assert.equal(snapshot.verification, explanationVerificationNote(review));
+  assert.match(snapshot.verification ?? '', new RegExp(review.slides[1].title.slice(0, 12)));
+  assert.doesNotMatch(snapshot.verification ?? '', /Research/);
   const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
   assert.ok(read.ok);
   assert.deepEqual(read.snapshot.cantTell, snapshot.cantTell);
-  assert.deepEqual(read.snapshot.sections[1].cantTell, snapshot.sections[1].cantTell);
   // Too many items, or one that is not text, rejects the file.
   assert.equal(validateExplanationSnapshot({ ...snapshot, cantTell: ['a', 'b', 'c', 'd', 'e'] }).ok, false);
   assert.equal(validateExplanationSnapshot({ ...snapshot, cantTell: [4] }).ok, false);
-  // Without a Brief, the explanation's items still go in, for the overview; the overview's removals only there.
-  const plain = await buildExplanationSnapshot({ ...review, brief: undefined, overviewGroundingRemoved: 1 }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
-  assert.ok(plain.cantTell?.some((item) => /overview/.test(item)), JSON.stringify(plain.cantTell));
-  assert.ok(plain.sections[1].cantTell?.length);
-  const withBrief = await buildExplanationSnapshot({ ...review, overviewGroundingRemoved: 1 }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
-  assert.ok(!withBrief.cantTell?.some((item) => /overview/.test(item)), 'the Brief hides the overview: no line for it');
   // One section, no overview: the items close its prose (lib/explanation-snapshot.ts sectionCloser).
   const one = await buildExplanationSnapshot({ ...review, brief: undefined, slides: [review.slides[0]] }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
   assert.ok(one.cantTell?.length && !one.overview);
   assert.deepEqual(sectionCloser(one, 0).cantTell, one.cantTell);
-  // None at all: no field.
-  const none = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
-  assert.ok(!('cantTell' in none) && none.sections.every((section) => !('cantTell' in section)));
+  // Removals but no unknowns: no "Can't tell" at all.
+  const removalsOnly = await buildExplanationSnapshot({ ...review, verification: verification(undefined, 2) }, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(!('cantTell' in removalsOnly) && removalsOnly.sections.every((section) => !('cantTell' in section)));
+  assert.match(removalsOnly.verification ?? '', /2 claims removed/);
 });

@@ -1,4 +1,4 @@
-import { Fragment, useRef } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { hunkTagInfo, nextTarget, type HunkTagTarget, type LookCloselyCount } from '../lib/hunk-tags';
 
 /**
@@ -8,6 +8,7 @@ import { hunkTagInfo, nextTarget, type HunkTagTarget, type LookCloselyCount } fr
  */
 export function LookCloselyLine({ counts, onJump }: { counts: readonly LookCloselyCount[]; onJump?: (target: HunkTagTarget) => void }) {
   const jumps = useRef(new Map<string, number>());
+  const [position, setPosition] = useState('');
   if (!counts.length) return null;
   return (
     <p className="look-closely-line" data-look-closely="">
@@ -18,7 +19,9 @@ export function LookCloselyLine({ counts, onJump }: { counts: readonly LookClose
           const done = jumps.current.get(count.tag) ?? 0;
           const target = nextTarget(count.targets, done);
           jumps.current.set(count.tag, done + 1);
-          if (target) onJump?.(target);
+          if (!target) return;
+          setPosition(`${count.label} ${(done % count.targets.length) + 1} of ${count.targets.length}`);
+          onJump?.(target);
         };
         return (
           <Fragment key={count.tag}>
@@ -41,6 +44,17 @@ export function LookCloselyLine({ counts, onJump }: { counts: readonly LookClose
           </Fragment>
         );
       })}
+      {onJump && (
+        // Always in the page, so the first jump is announced too.
+        <span className="look-closely-position" role="status" data-look-position="">
+          {position && (
+            <>
+              <span aria-hidden="true"> · </span>
+              {position}
+            </>
+          )}
+        </span>
+      )}
     </p>
   );
 }
