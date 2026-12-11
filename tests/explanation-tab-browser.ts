@@ -1009,6 +1009,12 @@ void app.whenReady().then(async () => {
         throw Error(`${error instanceof Error ? error.message : String(error)}\nBrief state: ${await briefState()}`);
       });
     const intro = "document.querySelector('[data-explanation-section=\"0\"]')";
+    // The picker's label for section 0: go there with the picker (a saved place may have opened another section).
+    const pickerAtStart = async (label: string) => {
+      await js(`window.selectOption('[aria-label="Explanation section"]','0')`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitBrief(`document.querySelector('[aria-label="Explanation section"]').title===${JSON.stringify(label)}`);
+    };
     await openSavedExplanation('brief');
     await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]')`);
     assert.equal(await js(`${intro}.hasAttribute('data-brief')`), true);
@@ -1021,7 +1027,7 @@ void app.whenReady().then(async () => {
     // The 60–100-word overview is not shown when there is a Brief.
     assert.equal(await js(`${intro}.textContent.includes(${JSON.stringify('Change overview')})`), false);
     // The picker names section 0 for what it shows.
-    assert.equal(await js("document.querySelector('[aria-label=\"Explanation section\"]').title"), 'Brief');
+    await pickerAtStart('Brief');
     // Layout: the headline and lede span both columns; the outline sits beside the parts, on the first screen, with
     // Key takeaways after it; the headline is the largest text in section 0.
     const layout = await js<{ header: number; text: number; section: number; asideLeft: number; textRight: number; outlineTop: number; outlineInView: boolean; takeawaysBelow: boolean; headline: number; largest: number; lede: number }>(
@@ -1050,7 +1056,7 @@ void app.whenReady().then(async () => {
     await openSavedExplanation('');
     await waitBrief("!!document.querySelector('[data-brief-offer=missing]')");
     assert.equal(await js(`${intro}.querySelector('h2').textContent`), 'Change overview');
-    assert.equal(await js("document.querySelector('[aria-label=\"Explanation section\"]').title"), 'Change overview');
+    await pickerAtStart('Change overview');
     assert.equal(await js("document.querySelector('.explanation-brief-offer-text').textContent"), 'Write a Brief for this explanation');
     assert.equal(await js(`!!${intro}.querySelector('.explanation-introduction-text > .reading-prose + .explanation-brief-offer')`), true, 'under the summary');
     await capture('brief-offer');
@@ -1058,7 +1064,7 @@ void app.whenReady().then(async () => {
     await waitBrief("window.__writeBrief?.length===1 && document.querySelector('[data-write-brief]').disabled && document.querySelector('[data-write-brief]').textContent.includes('Writing Brief')");
     await js('window.__finishBrief()');
     await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]') && !document.querySelector('[data-brief-offer]')`);
-    await waitBrief("document.querySelector('[aria-label=\"Explanation section\"]').title==='Brief'");
+    await pickerAtStart('Brief');
     // A Brief that failed: the reason, and Write Brief.
     await openSavedExplanation('brief=unavailable');
     await waitBrief("!!document.querySelector('[data-brief-offer=failed]')");
