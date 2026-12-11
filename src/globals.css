@@ -5917,6 +5917,24 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outline-title { line-height:1.45;overflow-wrap:anywhere; }
 .explanation-outline-meta { display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums; }
 .explanation-outline button[data-viewed] .explanation-outline-title { color:var(--muted-foreground); }
+/* "Since you read" (lib/since-read.ts): New and Rewritten say so in words beside a section's title, in its outline row
+   and on a Brief idea. New is the accent badge, its tint bordered in its own hue; Rewritten is a neutral outline. Never
+   the diff hues: a section is not added or removed code. */
+.since-read-badge { display:inline-block;padding:0 6px;border:1px solid var(--muted-foreground);border-radius:var(--radius-sm);font-family:var(--font-sans);font-size:var(--type-caption);font-weight:500;line-height:1.6;letter-spacing:0;color:var(--muted-foreground);white-space:nowrap;vertical-align:middle; }
+.since-read-badge[data-since-read-badge="new"] { background:var(--accent);border-color:var(--ring);color:var(--accent-foreground); }
+.explanation-brief-idea-head .since-read-badge { flex:none; }
+:is(.slide-title,.explanation-outline-title) .since-read-badge { margin-left:4px; }
+/* The strip under section 0's title: what changed since the reader last read, Show only changes, and what was removed. */
+.since-read-strip { display:flex;flex-direction:column;gap:6px;max-width:min(80ch, 100%);margin:4px 0 8px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card);color:var(--card-foreground);font-size:var(--type-control); }
+.since-read-strip-line { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
+.since-read-summary { flex:1;min-width:200px;margin:0;line-height:1.5; }
+.since-read-summary strong { font-weight:600; }
+.since-read-strip button[aria-pressed="true"] { background:var(--accent);border-color:var(--ring);color:var(--accent-foreground); }
+.since-read-removed { margin:0;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+/* Show only changes: an unchanged section keeps only its heading. */
+.explanation-document > .explanation-section.explanation-section-collapsed { contain-intrinsic-block-size:auto 96px; }
+.explanation-section-collapsed .slide-title { color:var(--muted-foreground); }
+.since-read-collapsed-note { margin:4px 0 0;color:var(--muted-foreground);font-size:var(--type-caption); }
 /* The count line under the section list (components/LookCloselyLine.tsx): each "look closely" tag's hunks, and the way
    to them. Its names are links in the text, tinted as the hunk chips' look-closely tint, never a diff hue. */
 .look-closely-line { margin:10px 0 0; padding:0 8px; font-size:var(--type-caption); line-height:1.6; color:var(--muted-foreground); }

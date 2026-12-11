@@ -25,7 +25,13 @@ export function ExplanationBriefTop({
   context,
   diagrams,
   end,
+  sectionBadge,
+  afterHeadline,
 }: {
+  /** A "What changed" idea's badge for its section: New or Rewritten since the reader last read (lib/since-read.ts). */
+  sectionBadge?: (section: number) => ReactNode;
+  /** Under the headline: the tab's "Since you read" strip. */
+  afterHeadline?: ReactNode;
   brief: Brief;
   /** The headline's id: section 0's heading. */
   headingId: string;
@@ -50,6 +56,7 @@ export function ExplanationBriefTop({
         <h2 id={headingId} className="explanation-brief-headline" tabIndex={-1}>
           {brief.headline}
         </h2>
+        {afterHeadline}
         <Markdown className="reading-prose explanation-brief-lede">{text(brief.lede)}</Markdown>
       </header>
       <div className="explanation-introduction-text explanation-brief-body">
@@ -60,6 +67,7 @@ export function ExplanationBriefTop({
               <li key={index} data-brief-idea={idea.section}>
                 <div className="explanation-brief-idea-head">
                   <h4>{idea.title}</h4>
+                  {sectionBadge?.(idea.section)}
                   <BriefSectionLink
                     section={idea.section}
                     title={sectionTitles[idea.section - 1]}
