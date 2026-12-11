@@ -10,6 +10,8 @@ import { timeAgo } from '../lib/utils';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { ChevronRight } from 'lucide-react';
+import { explanationStateLabel } from '../lib/since-read';
+import { openedVersion } from '../lib/use-since-read';
 import type { QueueItem } from '../lib/workbench';
 import type { QueueGroup, QueueGrouping } from '../lib/queue-groups';
 import type { ReviewHistoryEntry } from '../lib/types';
@@ -396,7 +398,7 @@ export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: 
             ? 'Generating explanation'
             : entry.status === 'failed'
               ? 'Generation failed'
-              : 'Explanation ready'}
+              : explanationStateLabel(entry, openedVersion(entry.snapshot?.subject.id ?? entry.prUrl))}
         </span>
         {entry.error && <span className="text-xs text-destructive">{entry.error}</span>}
       </div>

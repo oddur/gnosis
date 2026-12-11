@@ -1111,6 +1111,8 @@ void app.whenReady().then(async () => {
       await js(`document.querySelector('[data-explanation-section="2"] .explanation-section-viewed input').click()`);
     await wait(`${viewedOf(2)}==='all'`);
     await js('window.fixtureReuseUpdate()');
+    // The update is announced with what it wrote again (lib/since-read.ts `sectionsRewritten`).
+    await wait("[...document.querySelectorAll('.explanation-status')].some(s=>/\\b2 sections rewritten\\b/.test(s.textContent))");
     await click('Open updated explanation');
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(`${sectionTitle}===${JSON.stringify(keptTitle)}&&${proseOf(3)}.length>0`);
@@ -1120,6 +1122,35 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.explanation-moved-notice')"), false, 'no notice: the section was kept');
     await wait(`!!document.querySelector('[data-explanation-section="3"] .explanation-section-viewed')`);
     assert.equal(await js(viewedOf(3)), 'all', 'the kept section stays viewed');
+    // "Since you read" (lib/since-read.ts): the reader opened the first version, so the update says what changed since.
+    // The section after the first is new, the last rewritten; the kept ones have no badge; the fourth is gone.
+    const strip = "document.querySelector('[data-since-read]')";
+    await wait(`!!${strip}`);
+    const badges = (rows: string) =>
+      `[...document.querySelectorAll(${JSON.stringify(rows)})].map(row=>row.querySelector('[data-since-read-badge]')?.dataset.sinceReadBadge??'')`;
+    assert.deepEqual(await js(badges('.explanation-document > .explanation-section .explanation-section-text h2.slide-title')), ['', 'new', '', 'rewritten'], 'section headings');
+    assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'outline rows');
+    assert.deepEqual(await js(badges('[data-brief-idea]')), ['', 'new', 'rewritten'], 'the Brief’s What changed');
+    assert.ok(await js<boolean>(`!!${strip}.closest('[data-explanation-section="0"]')`), 'the strip is in section 0');
+    const summary = await js<string>(`${strip}.querySelector('.since-read-summary').textContent`);
+    assert.deepEqual(summary.match(/\d+ \w+/g), ['1 new', '1 rewritten', '2 unchanged']);
+    const removed = await js<string>(`${strip}.querySelector('[data-since-read-removed]')?.textContent ?? ''`);
+    assert.match(removed, /^1 section removed/);
+    assert.ok(removed.includes('Log queue depth'), removed);
+    // Show only changes: the unchanged sections keep only their headings.
+    const collapsed = "[...document.querySelectorAll('.explanation-document > .explanation-section')].map(s=>s.hasAttribute('data-collapsed'))";
+    await js(`${strip}.querySelector('[data-since-read-only]').click()`);
+    await wait(`${collapsed}.join()==='true,false,true,false'`);
+    assert.equal(await js(`${strip}.querySelector('[data-since-read-only]').getAttribute('aria-pressed')`), 'true');
+    assert.equal(await js("document.querySelector('[data-explanation-section=\"1\"] .slide-prose')"), null, 'a collapsed section shows no text');
+    // Viewing the new and the rewritten sections clears the strip, and every section shows again.
+    for (const n of [2, 4]) {
+      await wait(`!!document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed input')`);
+      await js(`document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed input').click()`);
+      await wait(`${viewedOf(n)}==='all'`);
+    }
+    await wait(`!${strip}&&${collapsed}.every(c=>!c)`);
+    assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'the badges stay once viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);

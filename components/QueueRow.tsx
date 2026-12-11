@@ -15,6 +15,8 @@ import { useMergeStates } from '../lib/use-queue-signals';
 import type { ResponseIntent } from '../lib/feedback';
 import type { SelectionModifiers } from '../lib/entry-selection';
 import type { QueueFilters } from '../lib/queue-filters';
+import { explanationStateLabel } from '../lib/since-read';
+import { openedVersion } from '../lib/use-since-read';
 import type { QueueItem, ReviewMember, WorkbenchQueue } from '../lib/workbench';
 import type { ComponentProps } from 'react';
 
@@ -153,7 +155,7 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
             ) : item.review?.status === 'completed' ? (
               <>
                 <Check size={13} />
-                Explanation ready
+                {explanationStateLabel(item.review, openedVersion(s.id))}
               </>
             ) : item.briefing?.status === 'generating' ? (
               <>

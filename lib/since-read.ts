@@ -1,0 +1,226 @@
+import { OTHER_CHANGES_ID, sectionStableId } from './section-ids';
+import type { Slide } from './types';
+
+/**
+ * "Since you read" (docs: section reuse after a push, design §4). When an explanation was updated after a push, the
+ * reader sees what changed since the version they last opened: each section is New, Rewritten or Unchanged, and the
+ * sections that are gone are named. Pure and renderer-safe; components/PrExplanation.tsx records the baseline.
+ *
+ * Sections are matched by their stable ids (lib/section-ids.ts). A kept section keeps its id, so it is Unchanged.
+ * A section written again gets a fresh id: it is Rewritten when it takes the place of a section of the baseline that
+ * is gone (the same title, else the most files in common), and New otherwise. "Other changes" keeps its id but is
+ * always written again (lib/explanation-reuse.ts), so it is Rewritten.
+ *
+ * The rule fails closed. When the versions between the baseline and the explanation shown are not one chain of
+ * updates (a full regenerate happened), nothing can be Unchanged: the whole explanation is rewritten.
+ */
+
+/** A section as the baseline keeps it: enough to match it and to name it when it is gone. */
+export interface ReadSection {
+  id: string;
+  title: string;
+  /** The files its code shows, for matching a rewritten section to the one it replaces. */
+  files: string[];
+}
+
+/** A version of the explanation the reader opened. */
+export interface ReadVersion {
+  reviewId: string;
+  /** When the version was saved (ISO), to tell an older version from a newer one. */
+  savedAt?: string;
+  headSha?: string;
+  sections: ReadSection[];
+}
+
+/**
+ * What is saved per PR: the version the reader opened last (`current`), and the one they had opened before it
+ * (`previous`), which `current` is compared against while the reader reads it.
+ */
+export interface SinceReadRecord {
+  current: ReadVersion;
+  previous?: ReadVersion;
+}
+
+/** The record's key in the review state, per PR (or stack), beside its viewed parts. */
+export const sinceReadKey = (subject: string) => `gnosis-explanation-read:${subject}`;
+
+/** A version's sections as the record keeps them. */
+export function readSections(slides: readonly Pick<Slide, 'id' | 'stableId' | 'slideNumber' | 'title' | 'diffHunks'>[]): ReadSection[] {
+  return slides.map((slide) => ({
+    id: sectionStableId(slide),
+    title: slide.title,
+    files: [...new Set(slide.diffHunks.map((hunk) => hunk.filePath))],
+  }));
+}
+
+const isString = (value: unknown): value is string => typeof value === 'string';
+function readVersion(value: unknown): ReadVersion | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Record<string, unknown>;
+  if (!isString(raw.reviewId) || !Array.isArray(raw.sections)) return undefined;
+  const sections = raw.sections.flatMap((section: unknown): ReadSection[] => {
+    if (!section || typeof section !== 'object') return [];
+    const s = section as Record<string, unknown>;
+    if (!isString(s.id) || !isString(s.title)) return [];
+    return [{ id: s.id, title: s.title, files: Array.isArray(s.files) ? s.files.filter(isString) : [] }];
+  });
+  return {
+    reviewId: raw.reviewId,
+    ...(isString(raw.savedAt) ? { savedAt: raw.savedAt } : {}),
+    ...(isString(raw.headSha) ? { headSha: raw.headSha } : {}),
+    sections,
+  };
+}
+
+/** A saved record, or undefined for none or one that does not read. */
+export function readSinceReadRecord(value: unknown): SinceReadRecord | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const current = readVersion((value as Record<string, unknown>).current);
+  if (!current) return undefined;
+  const previous = readVersion((value as Record<string, unknown>).previous);
+  return previous ? { current, previous } : { current };
+}
+
+/** Saved later than `than`: unknown times count as later, so the record moves on. */
+const savedAfter = (version: ReadVersion, than: ReadVersion) =>
+  !version.savedAt || !than.savedAt || version.savedAt >= than.savedAt;
+
+/**
+ * The reader opens `opened`: the record to save (undefined when it stays as it is) and the version to compare
+ * `opened` against. Opening a newer version moves the record on; opening the same one again keeps its baseline, so the
+ * markers stay while the reader reads it; opening an older version changes nothing and shows no markers.
+ */
+export function openVersion(
+  record: SinceReadRecord | undefined,
+  opened: ReadVersion
+): { save?: SinceReadRecord; baseline?: ReadVersion } {
+  if (!record) return { save: { current: opened } };
+  if (record.current.reviewId === opened.reviewId) return { baseline: record.previous };
+  if (record.previous?.reviewId === opened.reviewId || !savedAfter(opened, record.current)) return {};
+  return { save: { current: opened, previous: record.current }, baseline: record.current };
+}
+
+/**
+ * Whether `current` is an update of `baseline` through updates alone (`updatedFrom` names the version each one
+ * updated, lib/explanation-reuse.ts `ReuseInfo.from`). A version written whole breaks the chain.
+ */
+export function reuseChain(current: string, baseline: string, updatedFrom: (id: string) => string | undefined, limit = 100): boolean {
+  let id: string | undefined = current;
+  for (let step = 0; step < limit && id; step++) {
+    id = updatedFrom(id);
+    if (id === baseline) return true;
+  }
+  return false;
+}
+
+export type SectionChange = 'new' | 'rewritten' | 'unchanged';
+
+export type SinceRead =
+  /** Each section's change by its stable id, and the titles of the baseline's sections that are gone. */
+  | { kind: 'sections'; status: Map<string, SectionChange>; removed: string[]; counts: Record<SectionChange, number> }
+  /** A full regenerate between the two versions: every section was written again, none can be called Unchanged. */
+  | { kind: 'rewritten' };
+
+const titleKey = (title: string) => title.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * What changed in `current` since `baseline`, or undefined without a baseline (the reader never opened an earlier
+ * version) or when it is the same version. `chained`: `current` updated `baseline` through updates alone (`reuseChain`).
+ */
+export function sinceRead(
+  current: { reviewId: string; sections: readonly ReadSection[] },
+  baseline: ReadVersion | undefined,
+  chained: boolean
+): SinceRead | undefined {
+  if (!baseline || baseline.reviewId === current.reviewId) return undefined;
+  if (!chained) return { kind: 'rewritten' };
+  const before = new Set(baseline.sections.map((section) => section.id));
+  const now = new Set(current.sections.map((section) => section.id));
+  const status = new Map<string, SectionChange>();
+  const fresh: ReadSection[] = [];
+  for (const section of current.sections) {
+    if (before.has(section.id)) status.set(section.id, section.id === OTHER_CHANGES_ID ? 'rewritten' : 'unchanged');
+    else fresh.push(section);
+  }
+  // The baseline's sections that are gone, each taken by at most one section written again.
+  const open = baseline.sections.filter((section) => !now.has(section.id));
+  const take = (section: ReadSection, match: ReadSection | undefined) => {
+    if (!match) return;
+    open.splice(open.indexOf(match), 1);
+    status.set(section.id, 'rewritten');
+  };
+  for (const section of fresh) take(section, open.find((gone) => titleKey(gone.title) === titleKey(section.title)));
+  for (const section of fresh) {
+    if (status.has(section.id)) continue;
+    let best: ReadSection | undefined;
+    let shared = 0;
+    for (const gone of open) {
+      const count = gone.files.filter((file) => section.files.includes(file)).length;
+      if (count > shared) [best, shared] = [gone, count];
+    }
+    take(section, best);
+    if (!status.has(section.id)) status.set(section.id, 'new');
+  }
+  const counts = { new: 0, rewritten: 0, unchanged: 0 };
+  for (const change of status.values()) counts[change]++;
+  return { kind: 'sections', status, removed: open.map((section) => section.title), counts };
+}
+
+/** A section's badge: New and Rewritten have one; Unchanged has none. Every section is rewritten after a regenerate. */
+export function sectionBadge(result: SinceRead | undefined, id: string): 'new' | 'rewritten' | undefined {
+  if (!result || result.kind === 'rewritten') return undefined;
+  const change = result.status.get(id);
+  return change === 'unchanged' ? undefined : change;
+}
+
+/** The sections, by stable id, the reader still has to view for the strip to clear: the new and rewritten ones. */
+export function changedSections(result: SinceRead, ids: readonly string[]): string[] {
+  return result.kind === 'rewritten' ? [...ids] : ids.filter((id) => sectionBadge(result, id));
+}
+
+/** How many commits came after `from` up to `to`, in the PR's commits (oldest first); undefined when unknown. */
+export function commitsSince(shas: readonly string[], from: string | undefined, to: string | undefined): number | undefined {
+  if (!from || !to || from === to) return undefined;
+  const start = shas.indexOf(from);
+  const end = shas.indexOf(to);
+  return start >= 0 && end > start ? end - start : undefined;
+}
+
+const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+/** The strip's words: its lead, the counts (none that are zero), and the removed line. */
+export interface SinceReadStrip {
+  lead: string;
+  counts: string[];
+  removed?: { label: string; titles: string[] };
+}
+
+/** "Since you read (2 commits ago): 1 new · 2 rewritten · 5 unchanged", as parts. */
+export function sinceReadStrip(result: SinceRead, commits?: number): SinceReadStrip {
+  const ago = commits ? ` (${plural(commits, 'commit')} ago)` : '';
+  if (result.kind === 'rewritten') return { lead: `Explanation rewritten since you read${ago}`, counts: [] };
+  const { counts } = result;
+  return {
+    lead: `Since you read${ago}`,
+    counts: [
+      counts.new && `${counts.new.toLocaleString()} new`,
+      counts.rewritten && `${counts.rewritten.toLocaleString()} rewritten`,
+      counts.unchanged && `${counts.unchanged.toLocaleString()} unchanged`,
+    ].filter((part): part is string => !!part),
+    ...(result.removed.length
+      ? { removed: { label: `${plural(result.removed.length, 'section')} removed since you read`, titles: result.removed } }
+      : {}),
+  };
+}
+
+/**
+ * The queue's line for an explanation (components/QueueRow.tsx and the saved list): an update the reader has not opened
+ * says how many sections it wrote again, when it saved that (lib/explanation-reuse.ts); else "Explanation ready".
+ */
+export function explanationStateLabel(entry: { id: string; reuse?: { written: number } }, opened: string | undefined): string {
+  if (!entry.reuse || entry.id === opened) return 'Explanation ready';
+  return `Explanation updated · ${sectionsRewritten(entry.reuse.written)}`;
+}
+
+/** "2 sections rewritten": what an update after a push wrote again. */
+export const sectionsRewritten = (written: number) => `${plural(written, 'section')} rewritten`;

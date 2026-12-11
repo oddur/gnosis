@@ -21,6 +21,8 @@ import { NOISE_LEVELS } from '../lib/explanation-options';
 import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
 import { explanationVersions } from '../lib/explanation-regenerate';
 import { landOnSection, MOVED_SECTION_NOTICE, sectionStableId } from '../lib/section-ids';
+import { useSinceRead } from '../lib/use-since-read';
+import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation({
@@ -421,6 +423,15 @@ export function PrExplanation({
     setLoadError('');
     setSelectedId(id);
   };
+  // "Since you read" (lib/since-read.ts): each version the tab shows is recorded, and compared with the one opened
+  // before it. Not for a draft being read early: it is not a saved version.
+  const sinceRead = useSinceRead(readingDraft ? undefined : review, item.subject.id, entries, active && visited && !!review);
+  const onlyMember = item.subject.members.length === 1 ? item.subject.members[0] : undefined;
+  const commitList =
+    sinceRead?.baselineHead && onlyMember
+      ? inspectionData.peekCommits({ url: onlyMember.url, baseSha: onlyMember.baseSha, headSha: onlyMember.headSha })
+      : undefined;
+  const commits = commitList && commitsSince(commitList.commits.map((commit) => commit.sha), sinceRead?.baselineHead, review?.headSha);
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -514,7 +525,11 @@ export function PrExplanation({
                   'The explanation stopped before it finished. Try generating it again.'
                 )
               ) : newer ? (
-                'Updated explanation ready.'
+                completed.reuse ? (
+                  `Updated explanation ready: ${sectionsRewritten(completed.reuse.written)}.`
+                ) : (
+                  'Updated explanation ready.'
+                )
               ) : local ? (
                 // A worktree's explanation is never rewritten by itself, even while a terminal changes files: it says
                 // so, and Regenerate is the reader's choice (docs/terminal.md).
@@ -619,6 +634,11 @@ export function PrExplanation({
             regenerating={running}
             regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
+            sinceRead={
+              !readingDraft && sinceRead && sinceRead.reviewId === shownReview.reviewId
+                ? { result: sinceRead.result, ...(commits ? { commits } : {}) }
+                : undefined
+            }
             onShowActivity={onShowActivity}
             onExplanationSaved={reloadShown}
             onOpenChanges={onOpenChanges}
