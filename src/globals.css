@@ -3928,6 +3928,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .raw-file-filter-popover label span { margin-left:auto; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .raw-file-filter-popover input { accent-color:var(--primary); }
 .raw-file-filter-popover p { color:var(--muted-foreground); line-height:1.5; margin:0; }
+.raw-file-filter-collapse { display:flex; flex-direction:column; gap:8px; padding-top:12px; border-top:1px solid var(--border); }
+.raw-file-filter-collapse > div { display:flex; flex-wrap:wrap; gap:6px; }
+.raw-file-filter-collapse button span { color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .raw-file-filter-tags { display:flex; flex-direction:column; min-width:0; margin:0; padding:0; border:0; }
 .raw-file-filter-tags legend { padding:0; margin-bottom:4px; }
 .file-filter-count { font-size:var(--type-caption); color:var(--muted-foreground); }

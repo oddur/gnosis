@@ -354,6 +354,28 @@ export function reuseBlocker(input: {
   return undefined;
 }
 
+/**
+ * What "Other changes" says: plainly, that no section explains its hunks. After an update, a changed hunk that no kept
+ * section and no section written again shows goes there, never nowhere (fail closed).
+ */
+export const NOT_COVERED_NARRATIVE = 'Not covered by the sections above: no section explains these changes.';
+
+/**
+ * Every hunk with a place in an explanation: cut as noise on purpose, shown by a section written now, or, after a push,
+ * shown by a kept section. Any other changed hunk is not covered (`notCoveredHunks`).
+ */
+export function placedHunkIds(input: { cut: Iterable<string>; written: Iterable<string>; kept?: Iterable<string> }): Set<string> {
+  return new Set([...input.cut, ...input.written, ...(input.kept ?? [])]);
+}
+
+/**
+ * The changed hunks with no place: not shown by a section (kept or written) and not cut as noise. `placed` holds the
+ * ids of both. They go to "Other changes".
+ */
+export function notCoveredHunks<T extends { id: string }>(hunks: readonly T[], placed: ReadonlySet<string>): T[] {
+  return hunks.filter((hunk) => !placed.has(hunk.id));
+}
+
 /** The earlier sections that count for the share kept: every one but "Other changes" and drafts. */
 export const countedSections = (slides: readonly Slide[]) =>
   slides.filter((slide) => slide.id !== OTHER_CHANGES_ID && !slide.draftStatus).length;
