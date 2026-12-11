@@ -323,6 +323,7 @@ import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadOb
 import { prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
+import { allowsPlaintextStore } from './secure-json-store';
 import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
 import type {
   ChangedFile,
@@ -2632,6 +2633,10 @@ registerShareLinks(ipcMain, () => {
       available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
+      // An unsigned macOS build (a development run, or a packaged 0.x.y-local.N test build) can't use the keychain, so
+      // it keeps the sign-in and keys in its own 0600 plaintext files (*.unsigned.json) and never touches the signed
+      // build's. Signed builds, and every Windows and Linux run, stay encrypted and fail closed.
+      allowPlaintext: allowsPlaintextStore(process.platform, app.isPackaged, app.getVersion()),
     },
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
