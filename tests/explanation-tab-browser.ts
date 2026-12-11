@@ -1098,7 +1098,7 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'explanation-navigation');
     const sectionTitle = `document.querySelector('[aria-label="Explanation section"]').title`;
     const proseOf = (n: number) =>
-      `[...document.querySelectorAll('[data-explanation-section="${n}"] .explanation-section-text .reading-prose')].map(p=>p.textContent).join('|')`;
+      `[...document.querySelectorAll('[data-explanation-section="${n}"] .explanation-section-text .slide-prose')].map(p=>p.textContent).join('|')`;
     const viewedOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] .explanation-section-viewed')?.dataset.state`;
     const keptTitle = await js<string>(sectionTitle);
     await wait(`${proseOf(2)}.length>0`);
