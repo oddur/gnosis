@@ -7,7 +7,7 @@ import { CODEX_MODELS } from '../models';
 import type { GenerateOptions, LLMProvider } from '../provider';
 import { resolveBinaryPath, spawnCliStreaming } from './shared';
 import { codexItemToolCall } from '../chat-trace';
-import { addUsage, codexUsage, type ModelUsage } from '../model-usage';
+import { codexUsage, type ModelUsage } from '../model-usage';
 import { beginModelCall } from '../model-usage-scope';
 
 const INSTALL_HINT = 'Install with `npm install -g @openai/codex`, then sign in with `codex login`.';
@@ -20,7 +20,10 @@ export function createCodexEventHandler(
 ) {
   let failure: string | undefined;
   let hasAgentMessage = false;
-  /** Each turn's `turn.completed` usage, summed: input includes the cached input. */
+  /**
+   * The last `turn.completed` usage: input includes the cached input. Recent Codex reports each turn's own usage, older
+   * versions the session's running total; `exec` ends after one turn, and the last value never counts twice either way.
+   */
   let usage: ModelUsage | undefined;
   const seen = new Set<string>();
   const calls = new Set<string>();
@@ -34,7 +37,7 @@ export function createCodexEventHandler(
       } catch {
         return; // Ignore non-JSON diagnostics from CLI wrappers.
       }
-      if (event.type === 'turn.completed') usage = addUsage(usage, codexUsage(event.usage));
+      if (event.type === 'turn.completed') usage = codexUsage(event.usage) ?? usage;
       if (event.type === 'turn.failed') {
         const error = event.error as { message?: unknown } | undefined;
         failure = typeof error?.message === 'string' ? error.message : 'Codex generation failed.';

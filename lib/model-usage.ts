@@ -35,6 +35,7 @@ export type ModelCallKind =
   | 'diagram-repair'
   | 'diagram-fallback'
   | 'illustration-review'
+  | 'illustration-repair'
   | 'narrative-check'
   | 'chat'
   | 'other';
@@ -69,18 +70,21 @@ export function claudeUsage(raw: unknown): ModelUsage | undefined {
 }
 
 /**
- * Codex's `turn.completed` usage: `input_tokens` already includes `cached_input_tokens`. Codex does not report cache
- * writes. Undefined when it reports nothing.
+ * Codex's `turn.completed` usage: `input_tokens` already includes the cached input (and, in recent versions, the
+ * `cache_write_input_tokens` it reports). Undefined when it reports nothing.
  */
 export function codexUsage(raw: unknown): ModelUsage | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const input = count(r.input_tokens);
   const cacheRead = count(r.cached_input_tokens);
+  // Recent Codex only; older versions report no cache writes.
+  const cacheWrite = count(r.cache_write_input_tokens);
   const output = count(r.output_tokens);
   const usage: ModelUsage = {
     ...(input !== undefined ? { input } : {}),
     ...(cacheRead !== undefined ? { cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
     ...(output !== undefined ? { output } : {}),
   };
   return hasAny(usage) ? usage : undefined;
@@ -229,7 +233,8 @@ export interface UsageLogEntry {
   at: string;
   provider: string;
   model: string;
-  status: 'completed' | 'failed' | 'cancelled';
+  /** `stopped`: a cross-check that stopped at the provider's usage limit. */
+  status: 'completed' | 'failed' | 'cancelled' | 'stopped';
   durationMs?: number;
   total: UsageTotals;
   byKind: RunUsageSummary['byKind'];

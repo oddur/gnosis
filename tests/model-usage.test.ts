@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { generateSlide } from '../lib/agent';
 import {
   addUsage,
@@ -16,7 +16,7 @@ import {
   type ModelUsage,
   type UsageLogEntry,
 } from '../lib/model-usage';
-import { beginModelCall, runUsageSettled, withRunUsage } from '../lib/model-usage-scope';
+import { beginModelCall, runUsageSettled, withoutRunUsage, withRunUsage } from '../lib/model-usage-scope';
 import type { GenerateOptions } from '../lib/provider';
 import { claudeProvider } from '../lib/providers/claude';
 import { claudeJsonResult, createClaudeEventHandler, readClaudeJsonResult } from '../lib/providers/claude-events';
@@ -119,10 +119,10 @@ void test('Claude JSON output (quick calls): text and usage from the result, oth
   assert.deepEqual(readClaudeJsonResult(JSON.stringify({ type: 'result', result: 'ok' })), { text: 'ok' });
 });
 
-void test('Codex: turn.completed usage is summed over turns; cached input is part of the input', () => {
+void test('Codex: the last turn.completed usage counts, never summed twice; cached input is part of the input', () => {
   const events = createCodexEventHandler();
   for (const line of lines('codex-usage-stream.jsonl')) events.processLine(line);
-  assert.deepEqual(events.getUsage(), { input: 11_000, cacheRead: 8_576, output: 200 });
+  assert.deepEqual(events.getUsage(), { input: 6_000, cacheRead: 4_992, cacheWrite: 512, output: 80 });
   // The tool-stream fixture reports no cache hits: zero, not unknown.
   const tools = createCodexEventHandler();
   for (const line of lines('codex-tool-stream.jsonl')) tools.processLine(line);
@@ -213,11 +213,34 @@ void test('a run waits for calls still running (an aborted call reports as it ex
   finish();
   await waiting;
   assert.equal(run.summary().byKind['symbol-notes']?.input, 7);
-  // A call that never reports: the cap ends the wait.
-  const stuck = createRunUsage();
-  withRunUsage(stuck, () => beginModelCall({}));
-  await runUsageSettled(stuck, 1);
-  assert.equal(stuck.summary().total.calls, 0);
+});
+
+void test('a call that never reports: the cap ends the wait', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const stuck = createRunUsage();
+    withRunUsage(stuck, () => beginModelCall({}));
+    let done = false;
+    const waiting = runUsageSettled(stuck, 5_000).then(() => (done = true));
+    mock.timers.tick(4_999);
+    await Promise.resolve();
+    assert.equal(done, false);
+    mock.timers.tick(1);
+    await waiting;
+    assert.equal(stuck.summary().total.calls, 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+void test('side work started outside the run is neither counted nor waited for', async () => {
+  const run = createRunUsage();
+  await withRunUsage(run, async () => {
+    withoutRunUsage(() => beginModelCall({ usageKind: 'schema' }));
+    beginModelCall({ usageKind: 'writer' })({ input: 1 });
+  });
+  await run.settled();
+  assert.deepEqual(Object.keys(run.summary().byKind), ['writer']);
 });
 
 void test('a run’s totals, per kind, and its cache share over the calls that reported both', () => {

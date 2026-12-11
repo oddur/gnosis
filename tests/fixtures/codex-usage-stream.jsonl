@@ -4,4 +4,4 @@
 {"type":"turn.completed","usage":{"input_tokens":5000,"cached_input_tokens":3584,"output_tokens":120}}
 {"type":"turn.started"}
 {"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Second turn."}}
-{"type":"turn.completed","usage":{"input_tokens":6000,"cached_input_tokens":4992,"output_tokens":80,"reasoning_output_tokens":30}}
+{"type":"turn.completed","usage":{"input_tokens":6000,"cached_input_tokens":4992,"cache_write_input_tokens":512,"output_tokens":80,"reasoning_output_tokens":30}}

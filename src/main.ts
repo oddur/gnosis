@@ -165,7 +165,7 @@ import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
 import { appendUsageLog, createRunUsage, usageDiagnostics, usageLine, type RunUsageSummary, type UsageLogEntry } from '../lib/model-usage';
-import { runUsageSettled, withRunUsage } from '../lib/model-usage-scope';
+import { runUsageSettled, withoutRunUsage, withRunUsage } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
 import { createReviewComment, submitPrReview } from './review-write-service';
 import type { ReviewThreadAction, ReviewCommentAction, CreateReviewCommentRequest, GitHubReviewThreads } from '../lib/review-threads';
@@ -3503,7 +3503,7 @@ function savedReview(reviewId: string): ReviewGuide | undefined {
  * explanation only where it applied a correction or marked a claim, and only while those sections are as it read them;
  * the reader then reloads it (`crossCheckedAt`). Any failure leaves the explanation as it was.
  */
-async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }) {
+async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }): Promise<'completed' | 'failed' | 'stopped'> {
   const file = path.join(getReviewsDir(), `${reviewId}.json`);
   try {
     const review = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
@@ -3520,7 +3520,8 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
       },
     });
     if (result.stopped) console.log(`[narrative-review] ${reviewId}: stopped at the provider's usage limit`);
-    if (!result.changed.size) return;
+    const status = result.stopped ? 'stopped' : 'completed';
+    if (!result.changed.size) return status;
     // Saved again since the check read it (a regeneration, an explainer): only unchanged sections take the result.
     const current = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
     const before = new Map(review.slides.map((slide) => [slide.id, slide.narrative]));
@@ -3533,7 +3534,7 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
       slide.narrativeChecks = change.narrativeChecks;
       applied++;
     }
-    if (!applied) return;
+    if (!applied) return status;
     // Write beside the file and rename over it, as the explainer does, so no reader sees a partial file.
     const temp = `${file}.${crypto.randomUUID()}.tmp`;
     try {
@@ -3544,8 +3545,10 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
     }
     console.log(`[narrative-review] ${reviewId}: ${result.corrected} corrections, ${applied} sections changed`);
     updateHistoryEntry(reviewId, { crossCheckedAt: new Date().toISOString() });
+    return status;
   } catch (error) {
     console.warn('[narrative-review] Cross-check unavailable; the explanation stays as written:', String(error));
+    return 'failed';
   }
 }
 
@@ -3682,13 +3685,14 @@ async function countModelUsage<T>(
   const usage = createRunUsage();
   const started = Date.now();
   const value = await withRunUsage(usage, fn);
+  const durationMs = Date.now() - started;
   void runUsageSettled(usage, USAGE_SETTLE_MS).then(() => {
     const summary = usage.summary();
     // Every call answered from a checkpoint: nothing to show or log.
     if (!summary.total.calls) return;
     done?.(summary);
     try {
-      const entry: UsageLogEntry = { run, at: new Date().toISOString(), provider: choice.provider, model: choice.model, status: statusOf(value), durationMs: Date.now() - started, ...summary };
+      const entry: UsageLogEntry = { run, at: new Date().toISOString(), provider: choice.provider, model: choice.model, status: statusOf(value), durationMs, ...summary };
       const saved = appData.read(MODEL_USAGE_LOG_KEY) as { runs?: unknown } | undefined;
       appData.write(MODEL_USAGE_LOG_KEY, { runs: appendUsageLog(saved?.runs, entry) });
     } catch (error) {
@@ -4846,7 +4850,7 @@ async function runExplanationGeneration(
     // Optional prose cross-check: after the explanation is saved and shown, never before. Not awaited.
     // Its calls are counted as a run of their own: they finish after this one is summed.
     if (options.crossCheck)
-      void countModelUsage('cross-check', { provider, model }, () => runNarrativeCrossCheck(reviewId, { provider, model, effort }), () => 'completed');
+      void countModelUsage('cross-check', { provider, model }, () => runNarrativeCrossCheck(reviewId, { provider, model, effort }), (status) => status);
     return 'completed';
   } catch (err) {
     const isCancelled = signal.aborted || (err instanceof Error && err.message === 'GNOSIS_CANCELLED');
@@ -7488,7 +7492,8 @@ function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile
     // Only files the writers' report says need the model reader: read for the cards, cached by blob.
     if (request && !signal.aborted && report?.files.some((file) => file.needsModel)) {
       const side = request;
-      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal }).catch(() => undefined);
+      // Side work for the cards, not the explanation: its calls are not counted in the run, nor waited for.
+      void withoutRunUsage(() => schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal })).catch(() => undefined);
     }
     return report;
   });

@@ -11,6 +11,11 @@ export function withRunUsage<T>(run: RunUsage, fn: () => T): T {
   return scope.run(run, fn);
 }
 
+/** Runs `fn` outside any run: side work started during a run (a read for another view) is not counted in it. */
+export function withoutRunUsage<T>(fn: () => T): T {
+  return scope.exit(fn);
+}
+
 /**
  * Called by the providers when a call starts. The run counts it as running until the returned function is called,
  * once the call ends, with what its CLI reported (undefined when nothing), so the run can wait for it to settle.

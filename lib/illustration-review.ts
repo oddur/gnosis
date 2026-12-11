@@ -101,7 +101,7 @@ export async function reviewIllustration(options: {
       if (critique.verdict === 'omit' || attempt === 1) return null;
       const repaired = parseObject(
         await options.generate({
-          usageKind: 'illustration-review',
+          usageKind: 'illustration-repair',
           content: JSON.stringify({ source: options.source, illustration: scene, findings: critique.findings }),
           images: rendered.images,
           systemPrompt: `${SVG_ILLUSTRATION_DIRECTIVE}
