@@ -132,6 +132,11 @@ export interface Slide {
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
   shownIn?: number[];
+  /**
+   * Code-class tags (lib/hunk-tags.ts): each shown entry's tag, by `hunkTagKey`, from the rules or the writer. Absent in
+   * explanations written before tags, and when no entry has one. A kept section keeps its tags.
+   */
+  hunkTags?: Record<string, import('./hunk-tags').HunkTagEntry>;
   contextSnippets: string[];
   affectedFiles: string[];
   /** Short file header summaries scoped to the hunks in this topic. */
@@ -310,6 +315,8 @@ export interface WriterSlideOutput {
   /** Terms this section defines (lib/explanation-terms.ts); they join the review's `terms`. */
   terms?: import('./explanation-terms').SectionTerms;
   explainerIdea?: ExplainerIdea | null;
+  /** The writer's code-class tags for the hunks it shows, by hunk ID (lib/hunk-tags.ts `normalizeWriterHunkTags`). */
+  hunkTags?: Record<string, import('./hunk-tags').WriterHunkTag>;
 }
 
 export interface FileMetadata {
@@ -331,6 +338,12 @@ export interface ReviewGuide {
   explanationOptions?: import('./explanation-options').ExplanationOptions;
   /** Reduce noise: the level and the hunks left out of the explanation, listed in the overview. */
   noiseReduction?: import('./explanation-noise').NoiseReduction;
+  /**
+   * Each file's kinds as generation classified them (Changes' inventory: generated headers, the reader's overrides then),
+   * by the explanation's path, for files whose kinds differ from their path's. The code-class rule tags read them
+   * (lib/hunk-tags-changes.ts `explanationFileRule`). Absent in explanations written before tags.
+   */
+  fileKinds?: Record<string, import('./file-kinds').FileKinds>;
   /**
    * Public API changes (#397, lib/public-api.ts): the files whose public signatures the change adds, removes or changes,
    * read when the explanation was written. Files without such changes, or in languages without rules, are not listed.
@@ -519,6 +532,8 @@ export interface ReviewHistoryEntry {
   styleDefault?: import('./explanation-style').StyleDefault;
   /** The explanation has symbol notes to show: Changes reads it for them (lib/symbol-notes.ts). */
   symbolNotes?: boolean;
+  /** Its sections tag hunks with code-class tags: Changes reads it for them (lib/hunk-tags.ts). */
+  hunkTags?: boolean;
   snapshot?: ReviewSnapshot;
   id: string;
   prTitle: string;

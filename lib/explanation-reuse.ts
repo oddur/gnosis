@@ -4,6 +4,7 @@ import { parseDiffLines, type DiffLineInfo } from './diff-lines';
 import { unitId } from './viewed-parts';
 import { OTHER_CHANGES_ID, sectionStableId } from './section-ids';
 import type { DiffHunk, Slide } from './types';
+import { rekeyHunkTags } from './hunk-tags';
 
 /**
  * Section reuse after a PR push (docs: section reuse after a push, design §2, §3 and §5). After a push, only the
@@ -238,14 +239,19 @@ export function matchPushSections(slides: readonly Slide[], hunks: readonly Curr
     const narrative = remapExcerpts(slide.narrative, moved);
     const details = slide.details === undefined ? undefined : remapExcerpts(slide.details, moved);
     if (narrative === undefined || (slide.details !== undefined && details === undefined)) continue;
+    const diffHunks = matched.map(({ old, now }) => ({ ...old, hunkHeader: now.hunkHeader, content: now.content, renderedHtml: '' }));
     const copy: Slide = {
       ...slide,
       stableId: sectionStableId(slide),
       narrative,
       ...(details !== undefined ? { details } : {}),
-      diffHunks: matched.map(({ old, now }) => ({ ...old, hunkHeader: now.hunkHeader, content: now.content, renderedHtml: '' })),
+      diffHunks,
     };
     delete copy.shownIn;
+    // Code-class tags are keyed by each entry's header, which moved with the push: they follow their entries.
+    const hunkTags = rekeyHunkTags(slide.hunkTags, matched.map(({ old }, i) => [old, diffHunks[i]]));
+    if (hunkTags) copy.hunkTags = hunkTags;
+    else delete copy.hunkTags;
     // A review check names a row of its hunk by its number (main's "Sanitize reviewChecks"), with no side: the row is
     // the one in the old hunk with that number, and it moves to the same row of the new hunk. When no row or more
     // than one has the number (a removed line and an added one can share it), the check keeps its text only.

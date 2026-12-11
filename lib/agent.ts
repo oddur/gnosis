@@ -19,6 +19,7 @@ import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
+import { HUNK_TAGS_SCHEMA_FIELD, HUNK_TAGS_WRITER_DIRECTIVE, normalizeWriterHunkTags } from './hunk-tags';
 import { EDUCATIONAL_TERMS_PER_SECTION, normalizeSectionTerms, TERMS_PER_SECTION, termsDirective } from './explanation-terms';
 import {
   fixedShapeDirective,
@@ -631,6 +632,8 @@ Anchor when you can:
 
 REVIEW FOCUS: Markdown-bullet-list rendering of the same checks, or null when there are none. Same items, same standard.
 
+${HUNK_TAGS_WRITER_DIRECTIVE}
+
 {{ILLUSTRATIONS}}
 
 Respond with valid JSON only. No explanation outside the JSON.`;
@@ -656,7 +659,8 @@ Write the slide content for this topic. Respond with JSON matching this schema e
       "startLine": number | null
     }
   ],
-  "terms": { "<term-id>": { "name": string, "text": string } }
+  "terms": { "<term-id>": { "name": string, "text": string } },
+  ${HUNK_TAGS_SCHEMA_FIELD}
 }`;
 
 /**
@@ -673,6 +677,8 @@ function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
 
 export interface GenerateSlideOptions {
   topicContext: string;
+  /** The hunk IDs the context's `<diff_hunks>` show (lib/context-builder.ts `writerShownHunkIds`): its tags may name only these. */
+  shownHunkIds?: readonly string[];
   providerName: Provider;
   model: ModelId;
   instructions?: string;
@@ -765,6 +771,8 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   // Research findings (lib/research-prompt.ts): the directive goes in the user message, after the context and before
   // the schema, only when this section's context carries findings. The system prompt stays the same for every writer.
   const findingsNote = writerFindingsNote(topicContext);
+  // The hunks this section shows, as its context builder listed them: the only ones its tags may name. None given, no tags.
+  const shownHunks = new Set(opts.shownHunkIds ?? []);
 
   const suffix = WRITER_USER_SUFFIX.replace(
     '{{SVG_FIELD}}',
@@ -825,6 +833,10 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     parsed.terms = normalizeSectionTerms(parsed.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
     delete parsed.educationNotes;
     parsed.details = normalizeDetails(parsed.details);
+    // Fail closed: tags of hunks it does not show, and tags off the list, are dropped (lib/hunk-tags.ts).
+    const hunkTags = normalizeWriterHunkTags(parsed.hunkTags, shownHunks);
+    if (hunkTags.size) parsed.hunkTags = Object.fromEntries(hunkTags);
+    else delete parsed.hunkTags;
     // Writers do not draw (SECTION_DIAGRAMS_DIRECTIVE): anything they return is ignored.
     const rawIllustration = legacyIllustration ? parsed.svgIllustration : null;
     parsed.svgIllustration = normalizeSvgIllustration(rawIllustration);

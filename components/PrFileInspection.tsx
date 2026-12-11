@@ -59,6 +59,9 @@ import { briefCode, briefPin, type AgentBriefLocation } from '../lib/agent-brief
 import type { ReviewSubject } from '../lib/workbench';
 import { useChangesComments } from './useChangesComments';
 import { ExplainedChangesContext } from '../lib/explained-changes';
+import { HunkTagsContext } from '../lib/hunk-tags-changes';
+import { ruleHunkTag, type DiffHunkTags, type HunkTag } from '../lib/hunk-tags';
+import type { FileCategory } from '../lib/file-categories';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
 import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
@@ -116,8 +119,14 @@ export function PrFileInspection({
   onOpenFeedback,
   autoViewSymbols = false,
   symbolTree = false,
+  category,
+  tagOnly,
 }: {
   entry: ChangeFileEntry;
+  /** The file's category with the reader's overrides (lib/file-categories.ts): its code-class rule tag. */
+  category?: FileCategory;
+  /** Changes' "Show only: <tag>": hunks with another tag fold to one bar. */
+  tagOnly?: HunkTag;
   /**
    * The diff is the Changes stream's: the file tree's symbol rows follow the reader here and jump here
    * (lib/tree-symbol-sync.ts). Other views of a file, such as a feedback thread's, leave the tree alone.
@@ -751,6 +760,17 @@ export function PrFileInspection({
     () => (explainedMarkers?.length && explainedSource ? { markers: explainedMarkers, onOpen: explainedSource.open } : undefined),
     [explainedMarkers, explainedSource]
   );
+  // Code-class tags (lib/hunk-tags.ts): the file's rule always; the explanation's tags on one PR's own changes at its
+  // head, found by place, as the Explanation's diffs find them.
+  const tagSource = useContext(HunkTagsContext);
+  const tagPlaces =
+    commit || combined || entry.snapshot.comparison
+      ? undefined
+      : tagSource?.placesFor(entry.snapshot.url, entry.file.path, entry.snapshot.metadata.headSha);
+  const hunkTags = useMemo<DiffHunkTags | undefined>(() => {
+    const fileRule = category ? ruleHunkTag({ category }) : undefined;
+    return { ...(fileRule ? { fileRule } : {}), ...(tagPlaces ? { places: tagPlaces } : {}), ...(tagOnly ? { only: tagOnly } : {}) };
+  }, [category, tagPlaces, tagOnly]);
   // The PR's explanation's symbol notes (lib/symbol-notes.ts), as Explanation diffs show them: one PR's own changes at
   // the explanation's head only.
   const symbolNotesSource = useContext(SymbolNotesContext);
@@ -1384,6 +1404,7 @@ export function PrFileInspection({
                   onRetry={model.retry}
                   target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}
                   lineCount={lineCount}
+                  hunkTags={hunkTags}
                 />
               )}
               {unchangedMove && contents?.after.kind === 'text' && (

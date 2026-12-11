@@ -768,6 +768,69 @@ void app.whenReady().then(async () => {
       'y goes to the next line changed since you viewed'
     );
     await capture('since-viewed');
+    // Code-class tags (lib/hunk-tags.ts), with `hunk-tags` on the parity fixture: the PR's explanation tags src/scope.ts's
+    // first hunk Security and its second API. Changes finds them by place and shows the same chips; "Show only:
+    // Security" in the file filter keeps that hunk, folds the others to one bar, and hides files without one.
+    await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&syntax-scope&explanation-parity&hunk-tags`);
+    await waitForWorkbenchQueue(window.webContents);
+    await js(
+      "window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0"
+    );
+    // The explanation is the stack's: its Changes, as the parity suite reaches them.
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    // Section 4's gap over code it leaves out opens src/scope.ts in its PR's Changes (the whole stack's combined diff
+    // is not one PR's own changes, so it shows rule tags only, as it shows no Focused sections markers).
+    await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
+    const leftOut = `document.querySelector('[data-explanation-section="4"] .review-file-group:is([data-file-path="src/scope.ts"],[data-file-path$="/src/scope.ts"]) button[data-hidden-target="outside"]')`;
+    await wait(`!!${leftOut}`);
+    await js(`${leftOut}.click()`);
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
+    const scopeRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
+    const tagState = () =>
+      js<string>(
+        `JSON.stringify({chips:[...document.querySelectorAll('.hunk-tag')].map(c=>(c.closest('.commit-stream-row')?.dataset.file)+':'+c.dataset.hunkTag+':'+c.dataset.tagSource),bars:[...document.querySelectorAll('[data-tag-filtered]')].length,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),menu:document.querySelector('.raw-file-filter-tags')?.textContent})`
+      );
+    const waitTags = (expression: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nTag state: ${await tagState()}`);
+      });
+    const scopeTags = `[...document.querySelectorAll(${JSON.stringify(scopeRow + ' .diff-gap[data-hunk-header] .hunk-tag')})].map(c=>c.dataset.hunkTag)`;
+    await waitTags(`${scopeTags}.includes('security')&&${scopeTags}.includes('api')`);
+    assert.equal(await js(`${scopeTags}.indexOf('security')<${scopeTags}.indexOf('api')`), true, 'in the order of the hunks');
+    assert.match(
+      await js<string>(`document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')}).title`),
+      /^Security: .*explanation/s
+    );
+    await capture('hunk-tags');
+    await click('Filter files');
+    await waitTags("[...document.querySelectorAll('.raw-file-filter-tags label')].some(l=>l.textContent.includes('Security'))");
+    await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('Security')).click()");
+    await waitTags(`[...document.querySelectorAll('.commit-stream-row')].length>0&&[...document.querySelectorAll('.commit-stream-row')].every(r=>/(^|\\/)src\\/scope\\.ts$/.test(r.dataset.file))`);
+    await waitTags(`document.querySelectorAll(${JSON.stringify(scopeRow + ' [data-tag-filtered=security]')}).length>=1`);
+    // The Security hunk shows its code; every other hunk of the file is one bar under its header.
+    assert.equal(
+      await js(`(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')}).closest('.diff-hunk');return !hunk.querySelector('[data-tag-filtered]')})()`),
+      true
+    );
+    assert.equal(
+      await js(`(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=api]')}).closest('.diff-hunk');return !!hunk.querySelector('[data-tag-filtered=security]')})()`),
+      true
+    );
+    // A jump into a folded hunk opens it: the file's outline goes to flush(), in the API hunk.
+    await js(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(scopeRow + ' .diff-outline-go')})].find(e=>e.textContent.includes('flush'));if(!b)throw Error('No flush in the outline');b.click()})()`);
+    await waitTags(
+      `(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=api]')}).closest('.diff-hunk');return !hunk.querySelector('[data-tag-filtered]')&&window.deepAll('[data-line]',hunk).length>0})()`
+    );
+    await capture('hunk-tags-show-only');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('hunk-tags-show-only-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    // All hunks again.
+    await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('All hunks')).click()");
+    await waitTags(`document.querySelectorAll('[data-tag-filtered]').length===0`);
     console.log('PR Changes browser checks passed. Captures:', shots);
   } catch (error) {
     console.error(error);
