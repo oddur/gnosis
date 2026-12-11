@@ -8,6 +8,7 @@ import {
   CASE_SETS,
   briefQuestionSet,
   caseDiff,
+  casePreviousDiff,
   loadBriefQuestions,
   loadComprehensionCases,
   type ComprehensionCase,
@@ -44,7 +45,7 @@ import {
   type JudgeGrade,
 } from './comprehension-eval/judge';
 import { computeMetrics, formatReport, type GradedRun } from './comprehension-eval/metrics';
-import { explainCase } from './comprehension-eval/pipeline';
+import { explainCase, type PipelineInput } from './comprehension-eval/pipeline';
 import { parseReaderAnswers, READER_PROMPT, READER_RETRY_NOTE, readerContent, type ReaderAnswer } from './comprehension-eval/reader';
 import { renderExplanation } from './comprehension-eval/render';
 import { caseRepoFiles, outsideDiffProblems } from './comprehension-eval/repo';
@@ -54,9 +55,12 @@ import type { ResearchDeps } from '../lib/research-pipeline';
 import type { ResearchPr } from '../lib/research-findings';
 import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/variants';
 import { buildIndexedHunks } from '../lib/diff-parse';
+import { serialRenderer, startElectronRenderer } from './diagram-eval/render';
+import { pipelineRender } from './diagram-eval/pipeline-adapter';
+import { completedRuns, formatUpdateCost, formatUpdateReport, updateRegressions, updateRunCost, type UpdateRun } from './comprehension-eval/update';
 
 /**
- * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--research] [--set default|context] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
+ * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
  *
  * How well a reader understands a PR from its explanation alone. For each case in tests/fixtures/comprehension-eval/,
  * the app's explanation pipeline explains the diff (scripts/comprehension-eval/pipeline.ts); a reader model answers
@@ -68,6 +72,9 @@ import { buildIndexedHunks } from '../lib/diff-parse';
  *
  * `--brief` runs the Brief comparison instead (scripts/comprehension-eval/brief.ts): the high-level questions, answered
  * from the Brief alone and from the overview alone. `--dry-run` prints the estimate and the questions and calls nothing.
+ *
+ * `--update` runs the update comparison instead (scripts/comprehension-eval/update.ts), on the update set: each case's
+ * second push explained whole, and as an update that keeps the first push's unchanged sections.
  */
 
 async function confirm(options: ComprehensionOptions, message: string): Promise<boolean> {
@@ -83,8 +90,8 @@ async function confirm(options: ComprehensionOptions, message: string): Promise<
   return /^y(es)?$/i.test(answer.trim());
 }
 
-const changedFiles = (item: ComprehensionCase) =>
-  new Set(buildIndexedHunks(caseDiff(item), {}, {}).map((hunk) => hunk.filePath)).size;
+const filesIn = (diff: string) => new Set(buildIndexedHunks(diff, {}, {}).map((hunk) => hunk.filePath)).size;
+const changedFiles = (item: ComprehensionCase) => filesIn(caseDiff(item));
 
 type Generate = ReturnType<typeof getProvider>['generate'];
 
@@ -392,6 +399,7 @@ async function main() {
   const mode = options.research ? 'research' : 'baseline';
   const variant = loadVariant(options.variant);
   if (options.brief) return runBriefComparison(options, cases, variant);
+  if (options.update) return runUpdateComparison(options, cases, variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
     formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
@@ -604,6 +612,167 @@ async function runBriefComparison(options: ComprehensionOptions, cases: readonly
       .join(', ')}${calls.failed ? `; ${calls.failed} failed` : ''}), about ${Math.round(calls.approxInputTokens / 1000)}k input and ${Math.round(calls.approxOutputTokens / 1000)}k output tokens.`
   );
   console.log(`Per-case dumps: ${folder}`);
+}
+
+/**
+ * One update case and run: the full rewrite of the second push, read and judged; the first push's explanation; and the
+ * second push as an update of it, read and judged. Each arm's calls are recorded apart. Writes its dump.
+ */
+async function runUpdateCase(
+  item: ComprehensionCase,
+  run: number,
+  options: ComprehensionOptions,
+  folder: string,
+  signal: AbortSignal,
+  diagrams?: PipelineInput['diagrams']
+): Promise<UpdateRun> {
+  const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
+  const result: UpdateRun = { caseId: item.id, run, ...(item.push ? { push: item.push } : {}), ...(item.scale ? { scale: item.scale } : {}), calls: { full: [], first: [], reuse: [] } };
+  const dump: Record<string, unknown> = { id: item.id, push: item.push, run, mode: 'update', provider: options.provider, model: options.model, effort: options.effort, title: item.title };
+  const generate: Generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
+  const base = {
+    title: item.title,
+    description: item.description,
+    provider: options.provider,
+    model: options.model,
+    effort: options.effort,
+    signal,
+    stage: inStage,
+    ...(diagrams ? { diagrams } : {}),
+  };
+  try {
+    await recordCalls(result.calls.full, async () => {
+      const full = await explainCase({ ...base, diff: caseDiff(item) });
+      const rendered = renderExplanation(full.explanation);
+      dump.full = {
+        sections: full.explanation.sections.map((section) => section.title),
+        markdown: rendered.markdown,
+        ...(diagrams ? { diagrams: full.slides.map((slide) => slide.diagrams?.length ?? 0), overviewDiagrams: full.overviewDiagrams?.length ?? 0 } : {}),
+      };
+      const graded = await readAndGrade(generate, item, run, item.questions, rendered, options, signal);
+      dump.fullArm = graded.dump;
+      result.full = graded.graded;
+    });
+    const first = await recordCalls(result.calls.first, () => explainCase({ ...base, diff: casePreviousDiff(item) }));
+    dump.first = { sections: first.explanation.sections.map((section) => section.title) };
+    await recordCalls(result.calls.reuse, async () => {
+      const update = await explainCase({
+        ...base,
+        diff: caseDiff(item),
+        previous: {
+          slides: first.slides,
+          overview: first.explanation.overview,
+          description: item.description,
+          terms: first.explanation.sections.map((section) => section.terms),
+        },
+      });
+      if (update.reuse) result.kept = update.reuse;
+      const rendered = renderExplanation(update.explanation);
+      dump.reuse = {
+        kept: update.reuse,
+        sections: update.explanation.sections.map((section) => section.title),
+        markdown: rendered.markdown,
+        ...(diagrams ? { diagrams: update.slides.map((slide) => slide.diagrams?.length ?? 0), overviewDiagrams: update.overviewDiagrams?.length ?? 0 } : {}),
+      };
+      const graded = await readAndGrade(generate, item, run, item.questions, rendered, options, signal);
+      dump.reuseArm = graded.dump;
+      result.reuse = graded.graded;
+    });
+  } catch (error) {
+    dump.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    console.log(`[eval:comprehension] ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  dump.calls = { full: summarizeCalls(result.calls.full), first: summarizeCalls(result.calls.first), reuse: summarizeCalls(result.calls.reuse) };
+  await fs.writeFile(path.join(folder, `${name}.json`), JSON.stringify(dump, null, 2) + '\n');
+  return result;
+}
+
+/** `--update`: the full rewrite against the reuse update, on the update set (scripts/comprehension-eval/update.ts). */
+async function runUpdateComparison(options: ComprehensionOptions, cases: readonly ComprehensionCase[], variant: Variant) {
+  const missing = cases.filter((item) => !item.previousDiffPath);
+  if (missing.length) throw new Error(`Not update cases: ${missing.map((item) => item.id).join(', ')}`);
+  const cost = updateRunCost(
+    cases.map((item) => ({ firstFiles: filesIn(casePreviousDiff(item)), secondFiles: changedFiles(item) })),
+    options.runs,
+    options.diagrams === 'automatic'
+  );
+  const large = cases.filter((item) => item.scale === 'large');
+  const largeCost = updateRunCost(
+    large.map((item) => ({ firstFiles: filesIn(casePreviousDiff(item)), secondFiles: changedFiles(item) })),
+    options.runs,
+    options.diagrams === 'automatic'
+  );
+  const message =
+    formatUpdateCost(cost, cases.length, options.runs, options.provider, options.model) +
+    (large.length && large.length < cases.length
+      ? `\nOf these, the ${large.length} large case${large.length === 1 ? '' : 's'} alone: about ${largeCost.typical} calls (typical range ${largeCost.low}–${largeCost.high}).`
+      : '') +
+    `\nCases: ${cases.map((item) => `${item.id} (${item.push ?? 'push'})`).join(', ')}.` +
+    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Diagrams: ${options.diagrams === 'automatic' ? 'Automatic, drawn and reviewed in both arms (an offscreen Electron renders them)' : 'off'}.`;
+  if (options.dryRun) {
+    console.log(`${message}\nDry run: nothing was called.`);
+    return;
+  }
+  if (!(await confirm(options, message))) return;
+  // Diagrams render in an offscreen Electron, as the diagram eval's do (scripts/diagram-eval/render.ts): one at a time.
+  const renderer = options.diagrams === 'automatic' ? serialRenderer(await startElectronRenderer()) : undefined;
+  const diagrams = renderer ? { render: pipelineRender((diagram, renderSignal) => renderer.render(diagram, renderSignal)) } : undefined;
+  const folder = path.resolve(__dirname, '../.impeccable/comprehension-eval', `update-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  await fs.mkdir(folder, { recursive: true });
+  const abort = new AbortController();
+  const interrupt = () => {
+    if (abort.signal.aborted) process.exit(130);
+    console.log('\nStopping: no more cases start. Press Ctrl-C again to quit at once.');
+    abort.abort(new Error('Interrupted'));
+  };
+  process.on('SIGINT', interrupt);
+  const restore = instrumentProvider(getProvider(options.provider), variant);
+  const jobs = Array.from({ length: options.runs }, (_, index) => cases.map((item) => ({ item, run: index + 1 }))).flat();
+  const runs: UpdateRun[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && !abort.signal.aborted) {
+      const { item, run } = jobs[next++];
+      console.log(`[eval:comprehension] ${item.id} (update, run ${run})`);
+      runs.push(await runUpdateCase(item, run, options, folder, abort.signal, diagrams));
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(options.parallel, jobs.length) }, worker));
+  } finally {
+    restore();
+    process.off('SIGINT', interrupt);
+    await renderer?.close();
+  }
+  const order = new Map(cases.map((item, index) => [item.id, index]));
+  runs.sort((a, b) => a.run - b.run || (order.get(a.caseId) ?? 0) - (order.get(b.caseId) ?? 0));
+  const failed = runs.filter((run) => !run.full || !run.reuse).length;
+  const all = runs.flatMap((run) => [...run.calls.full, ...run.calls.first, ...run.calls.reuse]);
+  await fs.writeFile(
+    path.join(folder, 'summary.json'),
+    JSON.stringify(
+      {
+        mode: 'update',
+        provider: options.provider,
+        model: options.model,
+        effort: options.effort,
+        runs: options.runs,
+        cases: cases.map((item) => item.id),
+        failed,
+        full: computeMetrics(completedRuns(runs).flatMap((run) => (run.full ? [run.full] : []))),
+        reuse: computeMetrics(completedRuns(runs).flatMap((run) => (run.reuse ? [run.reuse] : []))),
+        failedCases: runs.filter((run) => !run.full || !run.reuse).map((run) => `${run.caseId}.${run.run}`),
+        regressions: updateRegressions(runs),
+        kept: Object.fromEntries(runs.map((run) => [`${run.caseId}.${run.run}`, run.kept])),
+        calls: { full: summarizeCalls(runs.flatMap((run) => run.calls.full)), first: summarizeCalls(runs.flatMap((run) => run.calls.first)), reuse: summarizeCalls(runs.flatMap((run) => run.calls.reuse)), all: summarizeCalls(all) },
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  console.log(`\n${formatUpdateReport(runs)}`);
+  if (failed) console.log(`\n${failed} case run${failed === 1 ? '' : 's'} failed; see their dumps.`);
+  console.log(`\nCalls in all: ${all.length}. Per-case dumps: ${folder}`);
 }
 
 void main().catch((error: unknown) => {

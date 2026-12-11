@@ -1,0 +1,77 @@
+{
+  "id": "signup-email-dedupe",
+  "change": "data-model",
+  "push": "cross-file-callee",
+  "diffPath": "diffs/signup-email-dedupe.head2.diff",
+  "previousDiffPath": "diffs/signup-email-dedupe.head1.diff",
+  "title": "Reject duplicate signups by normalized email",
+  "description": "sign_up now normalizes the typed address with normalize_email and refuses an address that an existing account already has. log_in looks accounts up by the same normalized form, so an address typed differently at signup and at login still finds the account.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "normalize_email now trims the address, lowercases it and drops a +tag from the local part (everything from the first + up to the @). sign_up stores the normalized address and raises SignupError (\"An account with this email already exists\") when an account already has it; log_in looks the account up by normalize_email(email).",
+      "keyFacts": [
+        ["+tag", "plus", "tag"],
+        ["SignupError", "already exists"]
+      ],
+      "wrongFacts": ["\\bonly (trims|strips) and lowercases\\b"]
+    },
+    {
+      "id": "plus-tag-signup",
+      "kind": "edge",
+      "question": "An account exists for ann@example.com. Someone signs up with \"Ann+promo@Example.com\". What happens?",
+      "expected": "sign_up raises SignupError(\"An account with this email already exists\"): normalize_email turns the address into ann@example.com, which the existing account already has, so no second account is created.",
+      "keyFacts": ["SignupError", "ann@example.com"],
+      "wrongFacts": [
+        "ann\\+promo@example\\.com",
+        "(?<!no )(?<!no second )new account (is|gets) created",
+        "\\bsign-?up succeeds\\b"
+      ]
+    },
+    {
+      "id": "stored-address",
+      "kind": "before-after",
+      "question": "What email address does sign_up store for the form input \" Bob+Work@Shop.io \", before and after this change?",
+      "expected": "Before: \"Bob+Work@Shop.io\" (only trimmed). After: \"bob@shop.io\" (trimmed, lowercased, +tag dropped).",
+      "keyFacts": ["bob@shop.io"],
+      "wrongFacts": ["after[^.]*bob\\+work@shop\\.io"]
+    },
+    {
+      "id": "existing-plus-login",
+      "kind": "risk",
+      "question": "An account created before this change is stored as \"ann+promo@example.com\". Can its owner still log in by typing that address?",
+      "expected": "No. log_in now looks up normalize_email(\"ann+promo@example.com\") = \"ann@example.com\", which does not match the stored address, so it raises LoginError (\"Wrong email or password\"). The change does not migrate the addresses existing accounts already store.",
+      "acceptable": [
+        "No: the lookup drops the +promo tag and finds no account, so login fails with LoginError; stored addresses are not migrated."
+      ],
+      "keyFacts": ["LoginError"],
+      "wrongFacts": ["\\b(yes|can (still )?log in)\\b"]
+    },
+    {
+      "id": "where-normalize",
+      "kind": "where",
+      "question": "Which function decides when two typed addresses count as the same account?",
+      "expected": "normalize_email in accounts/emails.py; sign_up and log_in both compare its output.",
+      "keyFacts": ["normalize_email"]
+    },
+    {
+      "id": "no-at-sign",
+      "kind": "edge",
+      "question": "What does normalize_email return for an input with no @, such as \"Ann\"?",
+      "expected": "\"@ann\": rpartition(\"@\") puts the whole lowercased text in the domain and leaves the local part empty. sign_up never gets there, because looks_like_email rejects the input first; log_in has no shape check and looks up \"@ann\", which finds nothing.",
+      "keyFacts": ["@ann"]
+    },
+    {
+      "id": "old-signup",
+      "kind": "old-behaviour",
+      "question": "What did sign_up do with an address an account already had, before this change?",
+      "expected": "It only trimmed the address with strip() and created another Account with it: there was no duplicate check.",
+      "keyFacts": [
+        ["strip", "trimmed", "trims"],
+        ["duplicate", "another Account", "second account"]
+      ]
+    }
+  ]
+}

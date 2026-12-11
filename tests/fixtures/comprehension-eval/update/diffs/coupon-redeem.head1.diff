@@ -1,0 +1,58 @@
+diff --git a/internal/coupons/handler.go b/internal/coupons/handler.go
+index 93d5642..9895fe9 100644
+--- a/internal/coupons/handler.go
++++ b/internal/coupons/handler.go
+@@ -45,7 +45,16 @@
+ 		http.Error(w, "lookup failed", http.StatusInternalServerError)
+ 		return
+ 	}
+-	if err := h.Store.MarkRedeemed(r.Context(), coupon.ID, req.OrderID); err != nil {
++	if coupon.ExpiresAt != nil && !h.Now().Before(*coupon.ExpiresAt) {
++		http.Error(w, "coupon expired", http.StatusGone)
++		return
++	}
++	err = h.Store.MarkRedeemed(r.Context(), coupon.ID, req.OrderID)
++	if errors.Is(err, ErrAlreadyRedeemed) {
++		http.Error(w, "coupon already used", http.StatusConflict)
++		return
++	}
++	if err != nil {
+ 		http.Error(w, "redeem failed", http.StatusInternalServerError)
+ 		return
+ 	}
+diff --git a/internal/coupons/store.go b/internal/coupons/store.go
+index 3dec548..5ebac74 100644
+--- a/internal/coupons/store.go
++++ b/internal/coupons/store.go
+@@ -9,15 +9,27 @@
+ // ErrNotFound means no coupon has the code.
+ var ErrNotFound = errors.New("coupon not found")
+ 
++// ErrAlreadyRedeemed means another order used the coupon first.
++var ErrAlreadyRedeemed = errors.New("coupon already redeemed")
++
+ // Store reads and writes coupons in Postgres.
+ type Store struct {
+ 	DB *sql.DB
+ }
+ 
+-// MarkRedeemed records that the order used the coupon.
++// MarkRedeemed records that the order used the coupon. Only the first call for a coupon succeeds: the update
++// matches only while redeemed_at is NULL, so two orders racing for one coupon cannot both use it.
+ func (s *Store) MarkRedeemed(ctx context.Context, couponID int64, orderID string) error {
+-	_, err := s.DB.ExecContext(ctx,
+-		`UPDATE coupons SET redeemed_at = now(), order_id = $2 WHERE id = $1`,
++	res, err := s.DB.ExecContext(ctx,
++		`UPDATE coupons SET redeemed_at = now(), order_id = $2 WHERE id = $1 AND redeemed_at IS NULL`,
+ 		couponID, orderID)
+-	return err
++	if err != nil {
++		return err
++	}
++	if n, err := res.RowsAffected(); err != nil {
++		return err
++	} else if n == 0 {
++		return ErrAlreadyRedeemed
++	}
++	return nil
+ }

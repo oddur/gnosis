@@ -1,0 +1,67 @@
+{
+  "id": "retry-backoff-cap",
+  "change": "performance",
+  "push": "test-only",
+  "diffPath": "diffs/retry-backoff-cap.head2.diff",
+  "previousDiffPath": "diffs/retry-backoff-cap.head1.diff",
+  "title": "Cap retry backoff at five seconds",
+  "description": "retry.Delay doubled without limit, so the eighth try of a request waited over six seconds. Delay now counts attempts from 1, never waits more than MaxDelay, and guards against shift overflow. The HTTP client passes the attempt number as is. Tests cover the doubling, the cap, attempts below 1 and an overflowing shift.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "Delay now takes a 1-based attempt and returns BaseDelay << (attempt - 1), capped at MaxDelay (5 seconds); an attempt below 1 returns 0 and a shift that overflows returns MaxDelay. Client.Do calls retry.Delay(attempt) instead of retry.Delay(attempt - 1).",
+      "keyFacts": [["MaxDelay", "5 seconds", "five seconds"]]
+    },
+    {
+      "id": "where-cap",
+      "kind": "where",
+      "question": "Where is the cap on the wait set?",
+      "expected": "The MaxDelay constant (5 * time.Second) in internal/retry/backoff.go, which Delay checks.",
+      "keyFacts": ["MaxDelay"]
+    },
+    {
+      "id": "eighth-send",
+      "kind": "before-after",
+      "question": "How long does Client.Do wait before its 8th send, before and after this change?",
+      "expected": "Before: 6.4 seconds (Delay(6) = 100ms × 2^6). After: 5 seconds (Delay(7) would be 6.4s, capped at MaxDelay).",
+      "keyFacts": ["6.4", ["5 seconds", "five seconds", "MaxDelay"]]
+    },
+    {
+      "id": "below-one",
+      "kind": "edge",
+      "question": "What does Delay return for attempt 0 or a negative attempt, and for a very large attempt such as 70?",
+      "expected": "0 for any attempt below 1. MaxDelay for 70: the shift overflows to 0, and the d <= 0 check returns MaxDelay.",
+      "keyFacts": [["0", "no wait"], "MaxDelay"]
+    },
+    {
+      "id": "tests-cover",
+      "kind": "what",
+      "question": "What do the tests in backoff_test.go cover?",
+      "expected": "TestDelayDoubles (attempts 1, 2, 3 give 100, 200, 400 ms), TestDelayCapped (Delay(10) is MaxDelay), TestDelayBelowOne (attempts 0 and -3 give 0) and TestDelayOverflow (Delay(70) is MaxDelay after the shift overflows).",
+      "keyFacts": [
+        ["TestDelayBelowOne", "below 1", "attempt 0", "0 and -3"],
+        ["TestDelayOverflow", "overflow", "Delay(70)"]
+      ],
+      "wrongFacts": ["\\bno tests? (for|of|covers?) (the )?(overflow|attempt 0|attempts below)"]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What should a reviewer watch out for in this change?",
+      "expected": "Delay's attempt numbering changed from counting from 0 to counting from 1. Client.Do was updated, but any other caller that still passes attempt - 1 now waits half as long, and one that passes 0 for the first retry gets no wait at all.",
+      "acceptable": [
+        "Other callers of Delay that pass a 0-based attempt get shorter waits, or none for the first retry."
+      ],
+      "keyFacts": [["counting from 1", "1-based", "attempt - 1", "0-based", "counting from 0"]]
+    },
+    {
+      "id": "old-delay",
+      "kind": "old-behaviour",
+      "question": "How was the wait computed before this change?",
+      "expected": "Delay returned BaseDelay × 2^attempt with math.Pow, counting from 0 and with no upper limit; Client.Do called retry.Delay(attempt - 1).",
+      "keyFacts": [["math.Pow", "no upper limit", "no cap", "uncapped"]]
+    }
+  ]
+}

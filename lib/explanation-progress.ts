@@ -22,7 +22,9 @@ export type ExplanationEvent =
   /** The research step (lib/research-pipeline.ts): running, done, or skipped, with its note. */
   | { type: 'research'; status: 'running' | 'done' | 'skipped'; note: string }
   /** The Brief (lib/explanation-brief-pass.ts): writing, written, or unavailable with its reason. */
-  | { type: 'brief'; status: 'running' | 'done' | 'unavailable'; note?: string };
+  | { type: 'brief'; status: 'running' | 'done' | 'unavailable'; note?: string }
+  /** An update after a push (lib/explanation-reuse.ts): "Kept 5 of 8 sections · rewrote 3", or why it wrote all. */
+  | { type: 'reuse'; note: string };
 
 export interface TopicProgress {
   id: string;
@@ -53,6 +55,8 @@ export interface ExplanationProgress {
   research?: { status: 'running' | 'done' | 'skipped'; note: string };
   /** The Brief row, when one was wanted: "Write Brief", after the overview. Unavailable is a warning with its reason. */
   brief?: { status: 'running' | 'done' | 'unavailable'; note?: string };
+  /** An update's one line: what it kept and rewrote, or why it wrote every section. */
+  reuse?: string;
   /** Topic counts reported without a plan event (single-line progress only). */
   counted?: { completed: number; total: number };
 }
@@ -163,6 +167,8 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
       return { ...state, research: { status: event.status, note: event.note } };
     case 'brief':
       return { ...state, brief: { status: event.status, ...(event.note ? { note: event.note } : {}) } };
+    case 'reuse':
+      return { ...state, reuse: event.note };
     case 'finish': {
       if (event.status === 'completed') {
         const order = state.mode === 'single' ? SINGLE : PLANNED;
@@ -263,6 +269,11 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
         return step('Render code');
     }
   });
+  // An update decides what it keeps before it plans: its one line follows "Read PR and context".
+  if (state.reuse) {
+    const at = steps.findIndex((step) => step.id === 'context');
+    steps.splice(at + 1, 0, { id: 'reuse', title: state.reuse, status: 'done' });
+  }
   // Research runs between planning and writing, so its row follows "Plan topics".
   if (state.research) {
     const running = state.research.status === 'running';

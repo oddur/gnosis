@@ -1,0 +1,434 @@
+diff --git a/billing/api.py b/billing/api.py
+index 7a8b2b8..316feca 100644
+--- a/billing/api.py
++++ b/billing/api.py
+@@ -1,6 +1,7 @@
+ """The billing API: subscriptions and plan changes.
+ 
+ Every handler answers JSON. A request for a subscription that does not exist answers 404,
++Requests are authenticated by the app's middleware before they reach these handlers.
+ and a request the rules refuse answers 422 with the reason in `error`.
+ 
+ Money is always in cents. Plan prices live in settings.PLAN_PRICES_CENTS.
+@@ -17,10 +18,13 @@
+ 
+ from flask import Blueprint, jsonify, request
+ 
++from .proration import prorated_charge
+ from .repository import SubscriptionRepository
++from .validation import plan_change_problem
+ 
+ billing = Blueprint("billing", __name__)
+ repository: SubscriptionRepository
++payments = None
+ 
+ 
+ @billing.get("/subscriptions/<subscription_id>")
+@@ -34,6 +38,14 @@
+ @billing.post("/subscriptions/<subscription_id>/plan")
+ def change_plan(subscription_id):
+     subscription = repository.get(subscription_id)
+-    subscription.plan = request.json["plan"]
++    new_plan = request.json.get("plan")
++    problem = plan_change_problem(subscription, new_plan)
++    if problem:
++        return jsonify(error=problem), 422
++    now = datetime.now(timezone.utc)
++    charge = prorated_charge(subscription.plan, new_plan, now, subscription.period_start, subscription.period_end)
++    if charge:
++        payments.charge(subscription.customer_id, charge, reason=f"plan change to {new_plan}")
++    subscription.plan = new_plan
+     repository.save(subscription)
+-    return jsonify(plan=subscription.plan)
++    return jsonify(plan=subscription.plan, charged_cents=charge)
+diff --git a/billing/invoices.py b/billing/invoices.py
+new file mode 100644
+index 0000000..89f669d
+--- /dev/null
++++ b/billing/invoices.py
+@@ -0,0 +1,38 @@
++from dataclasses import dataclass, field
++from datetime import date
++
++from .settings import TAX_RATES
++
++
++@dataclass
++class InvoiceLine:
++    description: str
++    amount_cents: int
++
++
++@dataclass
++class Invoice:
++    number: str
++    customer_id: str
++    issued_on: date
++    lines: list[InvoiceLine] = field(default_factory=list)
++    tax_cents: int = 0
++
++    @property
++    def total_cents(self) -> int:
++        return sum(line.amount_cents for line in self.lines) + self.tax_cents
++
++
++def invoice_number(issued_on: date, sequence: int) -> str:
++    """INV-2026-00042: the year and a sequence that restarts each year, padded to five digits."""
++    return f"INV-{issued_on.year}-{sequence:05d}"
++
++
++def build_invoice(customer, charges, issued_on: date, sequence: int) -> Invoice:
++    """One invoice for a customer's charges of a period. Tax follows the customer's country; unknown countries pay none."""
++    invoice = Invoice(invoice_number(issued_on, sequence), customer.id, issued_on)
++    for charge in charges:
++        invoice.lines.append(InvoiceLine(charge.reason, charge.amount_cents))
++    rate = TAX_RATES.get(customer.country, 0)
++    invoice.tax_cents = round(sum(line.amount_cents for line in invoice.lines) * rate)
++    return invoice
+diff --git a/billing/jobs/reminders.py b/billing/jobs/reminders.py
+new file mode 100644
+index 0000000..72681ab
+--- /dev/null
++++ b/billing/jobs/reminders.py
+@@ -0,0 +1,28 @@
++from datetime import datetime, timedelta
++
++# Days before the period ends when the customer is reminded that the subscription renews.
++REMINDER_DAYS = (7, 1)
++
++
++def reminders_due(subscription, now: datetime) -> list[int]:
++    """The reminders due for a subscription now: each of REMINDER_DAYS whose day has come and that was not sent yet."""
++    due = []
++    for days in REMINDER_DAYS:
++        at = subscription.period_end - timedelta(days=days)
++        if at <= now < subscription.period_end and days not in subscription.reminders_sent:
++            due.append(days)
++    return due
++
++
++def send_renewal_reminders(repository, mailer, now: datetime) -> int:
++    """Emails every reminder that is due. Annual plans only: monthly ones renew too often to remind. Returns how many."""
++    sent = 0
++    for subscription in repository.renewing_within(now, timedelta(days=max(REMINDER_DAYS))):
++        if subscription.interval != "year":
++            continue
++        for days in reminders_due(subscription, now):
++            mailer.send(subscription.customer_id, "renewal-reminder", {"days": days, "renews_on": subscription.period_end.date()})
++            subscription.reminders_sent.append(days)
++            sent += 1
++        repository.save(subscription)
++    return sent
+diff --git a/billing/jobs/renewals.py b/billing/jobs/renewals.py
+new file mode 100644
+index 0000000..ef06c1b
+--- /dev/null
++++ b/billing/jobs/renewals.py
+@@ -0,0 +1,41 @@
++from datetime import datetime, timedelta
++
++from ..models import Status
++
++MAX_RENEWAL_ATTEMPTS = 4
++BASE_RETRY_DELAY = timedelta(hours=1)
++# Declines that a retry can't fix: the customer has to update their card first.
++FINAL_DECLINES = {"card_expired", "card_reported_stolen"}
++
++
++def retry_delay(attempt: int) -> timedelta:
++    """The wait before the next attempt: 1, 2, then 4 hours."""
++    return BASE_RETRY_DELAY * 2 ** (attempt - 1)
++
++
++def run_renewals(repository, payments, mailer, now: datetime) -> int:
++    """Charges every subscription due for renewal. Returns how many renewed."""
++    renewed = 0
++    for subscription in repository.due_for_renewal(now):
++        result = payments.charge(subscription.customer_id, subscription.price_cents, reason="renewal")
++        if result.ok:
++            subscription.period_end += timedelta(days=30)
++            subscription.renewal_attempts = 0
++            subscription.next_attempt_at = None
++            subscription.status = Status.ACTIVE
++            renewed += 1
++        elif result.decline_code in FINAL_DECLINES:
++            # No retry: the subscription waits, past due, until the card is updated.
++            subscription.status = Status.PAST_DUE
++            subscription.next_attempt_at = None
++            mailer.send(subscription.customer_id, "update-your-card")
++        else:
++            subscription.renewal_attempts += 1
++            if subscription.renewal_attempts >= MAX_RENEWAL_ATTEMPTS:
++                subscription.status = Status.CANCELED
++                mailer.send(subscription.customer_id, "subscription-canceled")
++            else:
++                subscription.status = Status.PAST_DUE
++                subscription.next_attempt_at = now + retry_delay(subscription.renewal_attempts)
++        repository.save(subscription)
++    return renewed
+diff --git a/billing/models.py b/billing/models.py
+new file mode 100644
+index 0000000..ed8fc66
+--- /dev/null
++++ b/billing/models.py
+@@ -0,0 +1,20 @@
++from dataclasses import dataclass
++from datetime import datetime
++from enum import Enum
++
++
++class Status(str, Enum):
++    ACTIVE = "active"
++    PAST_DUE = "past_due"
++    CANCELED = "canceled"
++
++
++@dataclass
++class Subscription:
++    id: str
++    customer_id: str
++    plan: str
++    status: Status
++    period_end: datetime
++    renewal_attempts: int = 0
++    next_attempt_at: datetime | None = None
+diff --git a/billing/proration.py b/billing/proration.py
+new file mode 100644
+index 0000000..38d6939
+--- /dev/null
++++ b/billing/proration.py
+@@ -0,0 +1,18 @@
++from datetime import datetime
++from decimal import ROUND_DOWN, Decimal
++
++from .settings import PLAN_PRICES_CENTS
++
++
++def prorated_charge(old_plan: str, new_plan: str, now: datetime, period_start: datetime, period_end: datetime) -> int:
++    """What a plan change costs now, in cents: the price difference for the part of the period that is left.
++
++    A downgrade gives no refund: the charge is never below zero. A part of a cent is dropped, never charged.
++    """
++    left = (period_end - now).total_seconds()
++    whole = (period_end - period_start).total_seconds()
++    if whole <= 0 or left <= 0:
++        return 0
++    difference = PLAN_PRICES_CENTS[new_plan] - PLAN_PRICES_CENTS[old_plan]
++    share = Decimal(left) / Decimal(whole)
++    return max(0, int((Decimal(difference) * share).quantize(Decimal("1"), rounding=ROUND_DOWN)))
+diff --git a/billing/repository.py b/billing/repository.py
+index fbc65e8..627c77d 100644
+--- a/billing/repository.py
++++ b/billing/repository.py
+@@ -1,4 +1,7 @@
++from datetime import datetime
++
+ from .db import Database
++from .models import Status
+ 
+ 
+ class SubscriptionRepository:
+@@ -12,3 +15,14 @@
+ 
+     def save(self, subscription):
+         self.db.upsert("subscriptions", subscription)
++
++    def due_for_renewal(self, now: datetime, limit: int = 100):
++        """Active or past-due subscriptions whose period has ended and whose next attempt is due."""
++        return self.db.many(
++            "select * from subscriptions where status in ('active', 'past_due') and period_end <= %s"
++            " and (next_attempt_at is null or next_attempt_at <= %s) order by period_end limit %s",
++            (now, now, limit),
++        )
++
++    def set_status(self, subscription_id, status: Status):
++        self.db.exec("update subscriptions set status = %s where id = %s", (status.value, subscription_id))
+diff --git a/billing/settings.py b/billing/settings.py
+index 03892bc..f0f297a 100644
+--- a/billing/settings.py
++++ b/billing/settings.py
+@@ -1,3 +1,17 @@
+ import os
+ 
+ DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://localhost/billing")
++
++# Monthly plan prices, in cents.
++PLAN_PRICES_CENTS = {
++    "starter": 900,
++    "team": 2900,
++    "business": 9900,
++}
++
++# Seats each plan includes, and the price of each seat above them, per period.
++INCLUDED_SEATS = {"starter": 3, "team": 10, "business": 50}
++SEAT_PRICE_CENTS = 400
++
++# Tax by the customer's country.
++TAX_RATES = {"DE": 0.19, "FR": 0.2, "IS": 0.24}
+diff --git a/billing/usage.py b/billing/usage.py
+new file mode 100644
+index 0000000..fad1907
+--- /dev/null
++++ b/billing/usage.py
+@@ -0,0 +1,12 @@
++from .settings import INCLUDED_SEATS, SEAT_PRICE_CENTS
++
++
++def seat_overage_cents(plan: str, active_seats: int) -> int:
++    """What seats above the plan's included seats cost this period. Starter includes 3, team 10, business 50."""
++    extra = max(0, active_seats - INCLUDED_SEATS[plan])
++    return extra * SEAT_PRICE_CENTS
++
++
++def active_seats(members) -> int:
++    """Members who signed in this period count as seats; invited members who never signed in do not."""
++    return sum(1 for member in members if member.last_sign_in is not None)
+diff --git a/billing/validation.py b/billing/validation.py
+new file mode 100644
+index 0000000..0eabd70
+--- /dev/null
++++ b/billing/validation.py
+@@ -0,0 +1,14 @@
++from .settings import PLAN_PRICES_CENTS
++
++
++def plan_change_problem(subscription, new_plan: str):
++    """Why a plan change can't be made, or None when it can."""
++    if new_plan not in PLAN_PRICES_CENTS:
++        return f"Unknown plan {new_plan}"
++    if subscription is None:
++        return "No such subscription"
++    if subscription.status != "active":
++        return "Only an active subscription can change plan"
++    if subscription.plan == new_plan:
++        return "The subscription is already on that plan"
++    return None
+diff --git a/billing/webhooks.py b/billing/webhooks.py
+index bfd7723..280af99 100644
+--- a/billing/webhooks.py
++++ b/billing/webhooks.py
+@@ -1,6 +1,9 @@
+ from flask import Blueprint, request
+ 
++from .models import Status
++
+ webhooks = Blueprint("webhooks", __name__)
++repository = None
+ 
+ 
+ @webhooks.post("/webhooks/payments")
+@@ -8,4 +11,10 @@
+     event = request.json
+     if event["type"] == "charge.succeeded":
+         return "", 204
++    if event["type"] == "customer.card_updated":
++        # A new card: past-due subscriptions of this customer are retried at the next renewal run.
++        for subscription in repository.past_due_for(event["customer_id"]):
++            subscription.next_attempt_at = None
++            repository.save(subscription)
++        return "", 204
+     return "", 204
+diff --git a/tests/test_invoices.py b/tests/test_invoices.py
+new file mode 100644
+index 0000000..c5cdfde
+--- /dev/null
++++ b/tests/test_invoices.py
+@@ -0,0 +1,15 @@
++from datetime import date
++from types import SimpleNamespace
++
++from billing.invoices import build_invoice, invoice_number
++
++
++def test_numbers_restart_each_year():
++    assert invoice_number(date(2026, 1, 2), 42) == "INV-2026-00042"
++
++
++def test_tax_follows_the_country():
++    customer = SimpleNamespace(id="c1", country="IS")
++    invoice = build_invoice(customer, [SimpleNamespace(reason="team", amount_cents=2900)], date(2026, 4, 1), 1)
++    assert invoice.tax_cents == 696
++    assert invoice.total_cents == 3596
+diff --git a/tests/test_proration.py b/tests/test_proration.py
+new file mode 100644
+index 0000000..abbbf31
+--- /dev/null
++++ b/tests/test_proration.py
+@@ -0,0 +1,16 @@
++from datetime import datetime, timezone
++
++from billing.proration import prorated_charge
++
++START = datetime(2026, 3, 1, tzinfo=timezone.utc)
++END = datetime(2026, 3, 31, tzinfo=timezone.utc)
++
++
++def test_upgrade_halfway_charges_half_the_difference():
++    now = datetime(2026, 3, 16, tzinfo=timezone.utc)
++    assert prorated_charge("starter", "team", now, START, END) == 1000
++
++
++def test_downgrade_charges_nothing():
++    now = datetime(2026, 3, 16, tzinfo=timezone.utc)
++    assert prorated_charge("team", "starter", now, START, END) == 0
+diff --git a/tests/test_renewals.py b/tests/test_renewals.py
+new file mode 100644
+index 0000000..1fde895
+--- /dev/null
++++ b/tests/test_renewals.py
+@@ -0,0 +1,37 @@
++from datetime import datetime, timedelta, timezone
++
++from billing.jobs.renewals import run_renewals
++from billing.models import Status
++
++NOW = datetime(2026, 4, 1, tzinfo=timezone.utc)
++
++
++def test_a_failed_charge_is_retried_an_hour_later(fakes):
++    sub = fakes.subscription(status=Status.ACTIVE)
++    fakes.payments.decline("insufficient_funds")
++    run_renewals(fakes.repository, fakes.payments, fakes.mailer, NOW)
++    assert sub.status == Status.PAST_DUE
++    assert sub.next_attempt_at == NOW + timedelta(hours=1)
++
++
++def test_retries_back_off(fakes):
++    sub = fakes.subscription(status=Status.PAST_DUE, renewal_attempts=2)
++    fakes.payments.decline("insufficient_funds")
++    run_renewals(fakes.repository, fakes.payments, fakes.mailer, NOW)
++    assert sub.next_attempt_at == NOW + timedelta(hours=4)
++
++
++def test_the_fourth_failure_cancels(fakes):
++    sub = fakes.subscription(status=Status.PAST_DUE, renewal_attempts=3)
++    fakes.payments.decline("insufficient_funds")
++    run_renewals(fakes.repository, fakes.payments, fakes.mailer, NOW)
++    assert sub.status == Status.CANCELED
++
++
++def test_an_expired_card_is_not_retried(fakes):
++    sub = fakes.subscription(status=Status.ACTIVE)
++    fakes.payments.decline("card_expired")
++    run_renewals(fakes.repository, fakes.payments, fakes.mailer, NOW)
++    assert sub.status == Status.PAST_DUE
++    assert sub.next_attempt_at is None
++    assert fakes.mailer.sent == [(sub.customer_id, "update-your-card")]
+diff --git a/tests/test_usage.py b/tests/test_usage.py
+new file mode 100644
+index 0000000..fcac084
+--- /dev/null
++++ b/tests/test_usage.py
+@@ -0,0 +1,12 @@
++from types import SimpleNamespace
++
++from billing.usage import active_seats, seat_overage_cents
++
++
++def test_seats_above_the_plan_cost_extra():
++    assert seat_overage_cents("team", 12) == 800
++
++
++def test_invited_members_who_never_signed_in_are_not_seats():
++    members = [SimpleNamespace(last_sign_in=None), SimpleNamespace(last_sign_in="2026-04-01")]
++    assert active_seats(members) == 1
