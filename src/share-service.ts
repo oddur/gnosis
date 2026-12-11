@@ -34,7 +34,7 @@ export interface ShareStatus {
   login: string | null;
   /** Why the saved sign-in can't be read; Reset forgets it. */
   error?: string;
-  /** The sign-in and links are kept without keychain encryption (an unsigned build; src/secure-json-store.ts). */
+  /** The sign-in and links are kept without keychain encryption (an unsigned build's own files; src/secure-json-store.ts). */
   plaintext?: boolean;
 }
 
@@ -141,7 +141,7 @@ export function createShareService(deps: {
     what: 'shared links',
   });
 
-  const plaintext = () => sessions.plaintext() || links.plaintext();
+  const plaintext = () => !!deps.encryption.allowPlaintext;
 
   let flow: { id: string; controller: AbortController; deviceCode: string; expiresAt: number; interval: number; completion?: Promise<ShareStatus> } | undefined;
   let refreshing: Promise<ShareSession> | undefined;

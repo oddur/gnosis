@@ -2634,8 +2634,8 @@ registerShareLinks(ipcMain, () => {
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
       // An unsigned build (a development run, or a packaged 0.x.y-local.N test build) can't use the keychain on
-      // macOS, so it keeps the sign-in and keys in a 0600 plaintext file instead, as the GitHub token does. Signed
-      // release builds fail closed.
+      // macOS, so it keeps the sign-in and keys in its own 0600 plaintext files (*.unsigned.json) and never touches
+      // the signed build's. Signed release builds stay encrypted and fail closed.
       allowPlaintext: isUnsignedBuild(app.isPackaged, app.getVersion()),
     },
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
