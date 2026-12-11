@@ -200,44 +200,76 @@ export function triviaLines(lines: readonly string[], language: SyntaxLanguage |
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 const clip = (text: string, max = 60) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
-/** A line that declares one name at the top level, by language: its keyword and the name. */
+/** A line that declares a name at the top level, by language: its keyword and the name (Go: the names). */
 const DECLARATIONS: Partial<Record<SyntaxLanguage, RegExp>> = {
   rust: /^(?:pub(?:\s*\([^)]*\))?\s+)?(const|static(?:\s+mut)?|let(?:\s+mut)?)\s+([A-Za-z_]\w*)/,
   typescript: /^(?:export\s+)?(?:declare\s+)?(const|let|var)\s+([A-Za-z_$][\w$]*)/,
-  go: /^(const|var)\s+([A-Za-z_]\w*)/,
+  go: /^(const|var)\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/,
   // Not a block's keyword: `else: x = 1` declares nothing named `else`.
   python: /^()(?!(?:if|elif|else|try|except|finally|for|while|with|def|class|return|lambda|not|and|or|in|is)\b)([A-Za-z_]\w*)\s*(?::[^=]*)?=(?!=)/,
 };
 DECLARATIONS.tsx = DECLARATIONS.typescript;
 DECLARATIONS.javascript = DECLARATIONS.typescript;
-/** Whether the rest of a declaration declares another name: `var a, b` or `let x = 1, y = 2`, outside strings and brackets. */
-function declaresMore(rest: string): boolean {
-  let depth = 0;
-  for (let i = 0; i < rest.length; i++) {
-    const c = rest[i];
-    if (c === '"' || c === "'" || c === '`') {
-      for (i++; i < rest.length && rest[i] !== c; i++) if (rest[i] === '\\') i++;
+
+/**
+ * A line's code read past its strings and brackets: whether a string or bracket stays open at its end, its code before
+ * a comment, and whether another name follows a comma outside them (`var a, b`, `let x = 1, y = 2`).
+ */
+function scanLine(text: string, language: SyntaxLanguage): { open: boolean; code: string; more: boolean } {
+  // Rust's `'` is also a lifetime (`&'static str`), so only `"` opens a string there.
+  const quotes = language === 'rust' ? '"' : language === 'python' ? `"'` : '"\'`';
+  let depth = 0,
+    end = text.length,
+    more = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quotes.includes(c)) {
+      let j = i + 1;
+      for (; j < text.length && text[j] !== c; j++) if (text[j] === '\\') j++;
+      if (j >= text.length) return { open: true, code: text.trim(), more };
+      i = j;
+    } else if (language === 'python' ? c === '#' : text.startsWith('//', i)) {
+      end = i;
+      break;
     } else if ('([{'.includes(c)) depth++;
     else if (')]}'.includes(c)) depth--;
-    else if (c === ',' && depth === 0 && /^,\s*[A-Za-z_$][\w$]*\s*(?:[=,:;]|$)/.test(rest.slice(i))) return true;
+    else if (c === ',' && depth === 0 && /^,\s*[A-Za-z_$][\w$]*\s*(?:[=,:;]|$)/.test(text.slice(i))) more = true;
   }
-  return false;
+  return { open: depth !== 0, code: text.slice(0, end).trim(), more };
 }
+
 /**
  * A top-level declaration's name as a crumb, from its line: `const MAX_BATCH`, `static mut COUNT`, `const LIMIT` for
- * `export const LIMIT = …`, `TIMEOUT` in Python; never its type or value. Undefined for a line that declares nothing
- * by name, or more than one (a `use`, a destructuring, `var a, b`, a Go `const (` block), which keeps its own text.
+ * `export const LIMIT = …`, `var a, b` in Go, `TIMEOUT` in Python; never its type or value. Undefined for a line that
+ * declares nothing by name, or more than one outside Go (a `use`, a destructuring, `var a, b`, a Go `const (` block).
  */
 export function declarationName(line: string, language: SyntaxLanguage | undefined): string | undefined {
   const match = language && DECLARATIONS[language]?.exec(line);
-  if (!match || declaresMore(line.slice(match[0].length))) return undefined;
+  if (!language || !match) return undefined;
+  if (language !== 'go' && scanLine(line.slice(match[0].length), language).more) return undefined;
   const [, keyword, name] = match;
-  return keyword ? `${squash(keyword)} ${name}` : name;
+  const names = name.split(/\s*,\s*/).join(', ');
+  return keyword ? `${squash(keyword)} ${names}` : names;
 }
-/** A run of top-level lines that starts with a declaration goes by every declaration in it: `const A, const B`. */
-function runName(lines: readonly string[], language: SyntaxLanguage | undefined): string | undefined {
-  if (!declarationName(lines[0], language)) return undefined;
-  return [...new Set(lines.flatMap((line) => declarationName(line, language) ?? []))].join(', ');
+
+/**
+ * The name of a run of top-level lines: its declarations' names (`const A, const B`, at most three and "N more") when
+ * every line is a declaration that ends on its line, with no string or bracket left open; else its first line.
+ */
+export function topLevelName(lines: readonly string[], language: SyntaxLanguage | undefined): string {
+  const first = clip(squash(lines[0] ?? ''));
+  if (!language) return first;
+  const names: string[] = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const { open, code } = scanLine(line, language);
+    const name = open || /[=,([{+\-*/.:?&|\\]$/.test(code) ? undefined : declarationName(line, language);
+    if (!name) return first;
+    names.push(name);
+  }
+  const unique = [...new Set(names)];
+  if (!unique.length) return first;
+  return clip(unique.length > 3 ? `${unique.slice(0, 3).join(', ')} and ${unique.length - 3} more` : unique.join(', '));
 }
 
 // ── Units ───────────────────────────────────────────────────────────────────
@@ -384,7 +416,7 @@ export function sideOutline(
     let end = l;
     while (end < count && !units[end + 1] && !isTrivia(end + 1)) end++;
     // Declarations go by their names, never their values: a gap that lists them says `const LIMIT`, not the string.
-    const name = runName(lines.slice(l - 1, end), language) ?? clip(squash(lines[l - 1]));
+    const name = topLevelName(lines.slice(l - 1, end), language);
     const unit: Unit = {
       id: `${side}:code:${l}:${end}`,
       symbol: { side, name, label: name, start: l, end, span: { start: l, end } },

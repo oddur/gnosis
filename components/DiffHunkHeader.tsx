@@ -348,7 +348,7 @@ export function hiddenBody(
                 title={target.kind === 'section' ? `Shown in section ${target.section}` : 'Open these lines in Changes'}
                 onClick={open}
               >
-                {target.kind === 'outside' ? `${text}: open in Changes` : text}
+                <span className="diff-gap-hidden-text">{target.kind === 'outside' ? `${text}: open in Changes` : text}</span>
                 <span aria-hidden="true"> ↗</span>
               </button>
             ) : (

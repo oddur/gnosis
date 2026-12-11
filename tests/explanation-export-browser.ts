@@ -445,11 +445,11 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.snapshot-document').style.paddingBottom='2000px'");
     await js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${limitsFile}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10})()`);
     await wait(`${limitsBar}?.hasAttribute('data-stuck')`, 'the bar over the constants pins');
-    const pinned = await js<{ lead: string; chip: number; first: number }>(
-      `(()=>{const b=${limitsBar};const first=${limitsFile}.querySelector('.diff-gap[data-hunk-header] .hunk-tag');
-        return {lead:getComputedStyle(b.querySelector('.diff-gap-lead')).display,chip:Math.round(b.querySelector('.hunk-tag').getBoundingClientRect().left),first:Math.round(first.getBoundingClientRect().left)}})()`
+    const pinned = await js<{ width: number; opacity: string; chip: number; first: number }>(
+      `(()=>{const b=${limitsBar};const first=${limitsFile}.querySelector('.diff-gap[data-hunk-header] .hunk-tag');const lead=b.querySelector('.diff-gap-lead');
+        return {width:lead.getBoundingClientRect().width,opacity:getComputedStyle(lead).opacity,chip:Math.round(b.querySelector('.hunk-tag').getBoundingClientRect().left),first:Math.round(first.getBoundingClientRect().left)}})()`
     );
-    assert.equal(pinned.lead, 'none', 'pinned, the lead goes');
+    assert.ok(pinned.width <= 1 && pinned.opacity === '0', `pinned, the lead folds away: ${JSON.stringify(pinned)}`);
     assert.ok(Math.abs(pinned.chip - pinned.first) <= 1, `pinned, the chip lines up with a bar without a lead: ${JSON.stringify(pinned)}`);
     await js("document.querySelector('.snapshot-document').style.paddingBottom=''");
 

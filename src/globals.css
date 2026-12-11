@@ -1878,11 +1878,13 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .diff-gap-act { display:flex; flex:none; align-items:center; white-space:nowrap; }
 .diff-gap-controls:empty { display:none; }
 /* What a gap leaves out (#563), first in a bar that also heads a hunk: a segment of its own, closed by a 1px neutral
-   divider, so the hunk's tag, location and lines after it never read as its label. It gives way to the location: its
-   names clip, and each target's link keeps its own ellipsis. */
-.diff-gap-lead { display:flex; flex:0 100 auto; align-items:center; gap:4px; min-width:0; overflow:hidden; padding-right:12px; border-inline-end:1px solid var(--diff-header-line); white-space:nowrap; }
-.diff-gap-lead > * { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.diff-gap-lead > .diff-gap-dot { flex:none; }
+   divider, so the hunk's tag, location and lines after it never read as its label. It gives way first, down to a
+   floor, then the crumbs fold; its names end in an ellipsis. */
+.diff-gap-lead { display:flex; flex:0 100 auto; align-items:center; gap:4px; min-width:min(12ch, 40%); overflow:hidden; padding-right:12px; border-inline-end:1px solid var(--diff-header-line); white-space:nowrap; }
+.diff-gap-lead > * { flex:0 1 auto; min-width:0; }
+.diff-gap-lead > button { display:inline-flex; align-items:center; overflow:hidden; }
+.diff-gap-lead > .diff-gap-dot, .diff-gap-lead .diff-gap-hidden-text + * { flex:none; }
+.diff-gap-lead :is(.diff-gap-count, .diff-gap-hidden-text) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .diff-gap-count { font-variant-numeric:tabular-nums; }
 .diff-gap-text { padding-inline:4px 6px; }
 .diff-gap-message { color:var(--diff-header-fg); white-space:normal; overflow-wrap:anywhere; }
@@ -2215,9 +2217,9 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    only when the bar is truly narrow. They keep their place in the tab order, and come back with focus. A bar showing a
    message keeps its room: the message may wrap, and pinning never changes the bar's height. */
 .diff-gap[data-stuck][data-live]:not([data-message]):is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-act, .diff-gap-controls) { max-width:0; overflow:hidden; }
-/* Pinned, a bar is where the reader is, not a gap: what the gap leaves out goes, so the crumbs start at the code's
-   column as on a bar without it. One line either way, so the bar's height holds. */
-.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { display:none; }
+/* Pinned, a bar is where the reader is, not a gap: what the gap leaves out folds away as the controls do, kept in the
+   tab order, and its margin takes back the bar's gap, so the crumbs start where they do on a bar without it. */
+.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { min-width:0; max-width:0; margin-right:-12px; padding:0; border:0; overflow:hidden; opacity:0; pointer-events:none; }
 /* The hunk's own crumbs reveal; pinned, only the reader's crumbs act, and they only scroll. */
 .diff-gap[data-stuck]:not(:focus-within) .diff-gap-scope button.diff-gap-crumb { pointer-events:none; }
 .changes-diff :is(button, a, input, textarea, select, [tabindex]) { scroll-margin-top:var(--diff-sticky-offset); }
