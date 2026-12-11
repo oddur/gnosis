@@ -147,7 +147,7 @@ void test('the strength hint: a minimum length, and weak for runs, repeats and w
   assert.equal(passphraseStrength('a'.repeat(MIN_PASSPHRASE_LENGTH - 1)).level, 'too-short');
   // The trim both sides apply counts: padding does not reach the minimum.
   assert.equal(passphraseStrength('  elevenchars  ').level, 'too-short');
-  for (const weak of ['aaaaaaaaaaaa', 'password1234', 'abcdefghijklmnop', 'qwertyqwerty', 'abcabcabcabc'])
+  for (const weak of ['aaaaaaaaaaaa', 'password1234', 'abcdefghijklmnop', 'qwertyqwerty', 'abcabcabcabc', 'password password1', 'Password1PASSWORD'])
     assert.equal(passphraseStrength(weak).level, 'weak', weak);
   assert.equal(passphraseStrength('Tq7#vL9!xR2@mK').level, 'strong');
   assert.notEqual(passphraseStrength('lantern quietly orbits').level, 'weak');
@@ -198,9 +198,10 @@ void test('the main process: Encrypt off writes the plain file as before; a pass
     assert.deepEqual(await decryptWithPassphrase(file, PASSPHRASE), checked.snapshot);
 
     // Fail closed: a passphrase that is there but unusable is an error, never a plain file.
-    for (const options of [{ passphrase: 'too short' }, { passphrase: 42 }, { passphrase: '            ' }])
-      await assert.rejects(exportHtml({ sender: {} }, value, options), /passphrase/);
+    for (const options of [{ passphrase: 'too short' }, { passphrase: 42 }, { passphrase: '            ' }, PASSPHRASE, {}, { secret: PASSPHRASE }, 1, true])
+      await assert.rejects(exportHtml({ sender: {} }, value, options), /passphrase/, JSON.stringify(options));
     assert.equal(asked.length, 2, 'no save dialog for a refused passphrase');
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['explanation-reader.html', 'out-1.html', 'out-2.html'], 'no plain file for a refused passphrase');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

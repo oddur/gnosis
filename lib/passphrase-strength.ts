@@ -60,14 +60,15 @@ export function passphraseStrength(text: string): PassphraseStrength {
   const perChar = Math.log2(poolSize(chars));
   const unit = repeatUnit(chars);
   let core = chars.slice(0, unit).join('');
-  // A well-known password counts as one guess from a short list: about 10 bits.
+  // A well-known password counts as one guess from a short list: about 10 bits, however often it appears.
   let bits = 0;
   for (const word of COMMON) {
-    const lower = core.toLowerCase();
-    const at = lower.indexOf(word);
-    if (at < 0) continue;
-    core = core.slice(0, at) + core.slice(at + word.length);
-    bits += 10;
+    let found = false;
+    for (let at = core.toLowerCase().indexOf(word); at >= 0; at = core.toLowerCase().indexOf(word)) {
+      core = core.slice(0, at) + core.slice(at + word.length);
+      found = true;
+    }
+    if (found) bits += 10;
   }
   bits += runBits(Array.from(core), perChar) + (unit < length ? Math.log2(length / unit) : 0);
   bits = Math.round(bits);

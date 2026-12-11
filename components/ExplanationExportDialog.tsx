@@ -38,12 +38,14 @@ function ChoiceSwitch<T extends string>({
   onChange,
   labelledBy,
   attribute,
+  disabled,
 }: {
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   labelledBy: string;
   attribute: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="explanation-diagrams-switch" role="radiogroup" aria-labelledby={labelledBy}>
@@ -54,6 +56,7 @@ function ChoiceSwitch<T extends string>({
           key={option.value}
           aria-checked={value === option.value}
           tabIndex={value === option.value ? 0 : -1}
+          disabled={disabled}
           {...{ [attribute]: option.value }}
           onClick={() => onChange(option.value)}
           onKeyDown={(event) => {
@@ -126,24 +129,34 @@ export function ExplanationExportDialog({
   const [encrypt, setEncrypt] = useState(false);
   const [mode, setMode] = useState<PassphraseMode>('generate');
   const [generated, setGenerated] = useState('');
+  const shownWords = useRef('');
+  shownWords.current = generated;
   const [copied, setCopied] = useState(false);
+  // A generated passphrase is usable only once the user has it (Copy, or "I've saved this passphrase"): the dialog
+  // forgets it on close, and a file sealed with words nobody kept can never be opened.
+  const [kept, setKept] = useState(false);
   const [own, setOwn] = useState('');
   const [confirm, setConfirm] = useState('');
+  // Each wordlist request has a number; a result for an older one (closed, Encrypt off, another mode) is dropped.
+  const wordsRequest = useRef(0);
   // Every passphrase is dropped when the dialog closes or Encrypt goes off: the next export starts plain.
   const forget = () => {
+    wordsRequest.current++;
     setGenerated('');
     setCopied(false);
+    setKept(false);
     setOwn('');
     setConfirm('');
   };
-  const regenerate = () =>
+  const regenerate = () => {
+    const request = ++wordsRequest.current;
+    setCopied(false);
+    setKept(false);
     void loadWords().then(
-      ({ generatePassphrase }) => {
-        setGenerated(generatePassphrase());
-        setCopied(false);
-      },
-      (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+      ({ generatePassphrase }) => request === wordsRequest.current && setGenerated(generatePassphrase()),
+      (e: unknown) => request === wordsRequest.current && setError(e instanceof Error ? e.message : String(e))
     );
+  };
   const cache = useRef(new Map<SnapshotCode, Promise<ExplanationSnapshot>>());
   // A new explanation or version, or the dialog opening again, build again.
   const [generation, setGeneration] = useState(0);
@@ -199,7 +212,7 @@ export function ExplanationExportDialog({
   const strength = passphraseStrength(own);
   const mismatch = confirm !== '' && normalizePassphrase(confirm) !== normalizePassphrase(own);
   // The passphrase the file will be sealed with, once it is usable: generated, or typed twice and long enough.
-  const passphrase = !encrypt ? undefined : mode === 'generate' ? generated : strength.level !== 'too-short' && confirm !== '' && !mismatch ? own : '';
+  const passphrase = !encrypt ? undefined : mode === 'generate' ? (kept ? generated : '') : strength.level !== 'too-short' && confirm !== '' && !mismatch ? own : '';
   // Export waits for the privacy check: its warning must be read before the file is written.
   const ready = !!snapshot && !!info && !saving && passphrase !== '';
   async function save() {
@@ -268,6 +281,7 @@ export function ExplanationExportDialog({
                   value={mode}
                   labelledBy={`${id}-passphrase`}
                   attribute="data-passphrase-mode"
+                  disabled={saving}
                   onChange={(next) => {
                     if (next === mode) return;
                     setMode(next);
@@ -284,9 +298,20 @@ export function ExplanationExportDialog({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!generated}
+                    disabled={!generated || saving}
                     data-copy-passphrase=""
-                    onClick={() => void navigator.clipboard.writeText(generated).then(() => setCopied(true), () => setError('Couldn’t copy the passphrase. Select it and copy it yourself.'))}
+                    onClick={() => {
+                      const words = generated;
+                      void navigator.clipboard.writeText(words).then(
+                        // Only if these are still the words shown: a Regenerate since makes the user copy again.
+                        () => {
+                          if (shownWords.current !== words) return;
+                          setCopied(true);
+                          setKept(true);
+                        },
+                        () => setError('Couldn’t copy the passphrase. Select it and copy it yourself.')
+                      );
+                    }}
                   >
                     {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
                     {copied ? 'Copied' : 'Copy'}
@@ -295,6 +320,16 @@ export function ExplanationExportDialog({
                     <RefreshCw aria-hidden="true" />
                     Regenerate
                   </Button>
+                  <label className="explanation-export-kept">
+                    <input
+                      type="checkbox"
+                      checked={kept}
+                      disabled={!generated || saving}
+                      data-passphrase-saved=""
+                      onChange={(event) => setKept(event.currentTarget.checked)}
+                    />
+                    <span>I’ve saved this passphrase</span>
+                  </label>
                 </div>
               ) : (
                 <div className="explanation-export-own">
@@ -356,7 +391,8 @@ export function ExplanationExportDialog({
             <span role="alert">{built.error}</span>
           ) : size !== undefined ? (
             <>
-              Estimated size: <strong>{formatBytes(size)}</strong>
+              Estimated size: <strong>{encrypt ? `about ${formatBytes(size)}` : formatBytes(size)}</strong>
+              {encrypt && ', smaller once compressed'}
             </>
           ) : (
             <LoadingIndicator announce={false}>Estimating size…</LoadingIndicator>

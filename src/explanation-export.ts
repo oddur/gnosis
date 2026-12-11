@@ -30,11 +30,13 @@ const READER_TEMPLATE = 'explanation-reader.html';
 /** An encrypted file's default name: the usual one names the repository and PR, which the encryption hides. */
 export const ENCRYPTED_EXPORT_FILE_NAME = 'explanation-encrypted.html';
 
-/** The export's options from the renderer, checked as untrusted input. Fail closed: a passphrase that is there but unusable is an error, never a plain export. */
+/**
+ * The export's options from the renderer, checked as untrusted input. Fail closed: only no options at all is the plain
+ * export; anything else must be `{ passphrase }` with a usable passphrase, or it is an error, never a plain file.
+ */
 export function exportPassphrase(options: unknown): string | undefined {
   if (options === undefined || options === null) return undefined;
   const passphrase = typeof options === 'object' ? (options as { passphrase?: unknown }).passphrase : undefined;
-  if (passphrase === undefined) return undefined;
   if (typeof passphrase !== 'string' || Array.from(normalizePassphrase(passphrase)).length < MIN_PASSPHRASE_LENGTH)
     throw new Error(`The explanation could not be exported: the passphrase must have at least ${MIN_PASSPHRASE_LENGTH} characters.`);
   return passphrase;

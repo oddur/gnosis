@@ -6246,6 +6246,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-export-encrypt-toggle svg { color:var(--muted-foreground); }
 .explanation-export-encrypt > .explanation-export-hint { line-height:1.45; }
 .explanation-export-generated { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.explanation-export-kept { display:inline-flex;align-items:center;gap:8px;font-size:var(--type-control);cursor:pointer; }
+.explanation-export-kept input { width:14px;height:14px;accent-color:var(--primary); }
+.explanation-export-kept input:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .explanation-export-generated code { flex:1 1 100%;padding:8px 10px;border:1px solid var(--border);border-radius:5px;background:var(--muted);color:var(--foreground);font-family:var(--font-mono);font-size:var(--type-control);line-height:1.45;word-break:break-word;user-select:all; }
 .explanation-export-own { display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px 12px; }
 .explanation-export-own label { font-size:var(--type-control);font-weight:600; }

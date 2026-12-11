@@ -178,7 +178,7 @@ You can save an explanation as one HTML file and send it to a person who does no
 2. Under **Code**, select **Diffs** to include the code of each section, or **No code**: no code blocks or diffs; names of functions and files in the prose stay.
 3. Read the estimated size. When the PR is in a private repository, the dialog shows a warning: anyone with the file can read what is in it. When Gnosis can't check whether a repository is private, the dialog says so: treat the file as private code. **Export…** waits for this check.
 4. To encrypt the file, select **Encrypt with a passphrase**. It is off by default, and off again each time you open the dialog. Then select one:
-   - **Generate a passphrase** (the default): six random words. Select **Copy** to copy them, or **Regenerate** for others.
+   - **Generate a passphrase** (the default): six random words. Select **Regenerate** for others. **Export…** waits until you select **Copy** or **I've saved this passphrase**, because Gnosis forgets the words when the dialog closes.
    - **Use my own**: type a passphrase of at least 12 characters, then type it again under **Confirm**. When it looks easy to guess, the dialog warns you, and you can still use it.
 5. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`, or `explanation-encrypted.html` for an encrypted file, so that the name does not show the repository.
 

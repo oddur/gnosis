@@ -94,11 +94,16 @@ void app.whenReady().then(async () => {
     // On: a generated passphrase of six words, a new one on Regenerate, and Export sends the one shown.
     await dj("document.querySelector('[data-encrypt-toggle]').click()");
     const sixWords = "/^[a-z-]+( [a-z-]+){5}$/.test(document.querySelector('[data-generated-passphrase]')?.textContent??'')";
-    await dialogWait(`${sixWords}&&!${submit}.disabled&&document.querySelector('[data-passphrase-mode=generate]').getAttribute('aria-checked')==='true'`, 'Encrypt on: a generated passphrase');
+    // Export waits until the user has the words: Copy, or "I've saved this passphrase". New words need it again.
+    await dialogWait(`${sixWords}&&${submit}.disabled&&document.querySelector('[data-passphrase-mode=generate]').getAttribute('aria-checked')==='true'`, 'Encrypt on: a generated passphrase, Export waits');
     assert.equal(await dj("!!document.querySelector('[data-export-encrypt-note]')&&!!document.querySelector('[data-copy-passphrase]')"), true, 'the notice and Copy');
+    await dj("document.querySelector('[data-passphrase-saved]').click()");
+    await dialogWait(`!${submit}.disabled`, 'saved: Export is ready');
     const firstPhrase = await dj<string>("document.querySelector('[data-generated-passphrase]').textContent");
     await dj("document.querySelector('[data-regenerate-passphrase]').click()");
-    await dialogWait(`${sixWords}&&document.querySelector('[data-generated-passphrase]').textContent!==${JSON.stringify(firstPhrase)}`, 'Regenerate makes another');
+    await dialogWait(`${sixWords}&&document.querySelector('[data-generated-passphrase]').textContent!==${JSON.stringify(firstPhrase)}&&!document.querySelector('[data-passphrase-saved]').checked&&${submit}.disabled`, 'Regenerate makes another, to be saved again');
+    await dj("document.querySelector('[data-passphrase-saved]').click()");
+    await dialogWait(`!${submit}.disabled`, 'saved again: Export is ready');
     const shownPhrase = await dj<string>("document.querySelector('[data-generated-passphrase]').textContent");
     await dj(`${submit}.click()`);
     await dialogWait(`${saves(2)}&&window.__saves[1].args===2&&window.__saves[1].passphrase===${JSON.stringify(shownPhrase)}`, 'Export sends the generated passphrase');
