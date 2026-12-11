@@ -894,13 +894,21 @@ void app.whenReady().then(async () => {
     // A symbol chosen in the tree opens the Viewed store.ts; Collapse viewed files, from the palette, folds it again.
     const store = 'src/symbols/store.ts';
     // Opened unviewed first, so its symbols are read and its tree row lists them, as tree-symbols-browser.ts does.
+    const treeState = () =>
+      js<string>("JSON.stringify(window.deepAll('[role=treeitem]').map(e=>[window.treeName(e),e.getAttribute('aria-level'),e.getAttribute('aria-expanded')]))");
+    const flushRow = async () => {
+      // A closed store.ts row opens with its chevron.
+      await js("(()=>{const r=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts');if(r?.getAttribute('aria-expanded')==='false')r.querySelector('[data-item-section=icon]').click()})()");
+      await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')").catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nTree: ${await treeState()}\nFold state: ${await foldState()}`);
+      });
+    };
     await setViewed('store.ts', store, false);
-    await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')");
+    await js("window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts').querySelector('[data-item-section=content]').click()");
+    await flushRow();
     await setViewed('store.ts', store, true);
     await waitFold(`${folded(store)}===true`);
-    // Its tree row keeps its symbols; one closed meanwhile opens with its chevron.
-    await js("(()=>{const r=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts');if(r?.getAttribute('aria-expanded')==='false')r.querySelector('[data-item-section=icon]').click()})()");
-    await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')");
+    await flushRow();
     await js("window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='flush').querySelector('[data-item-section=content]').click()");
     await waitFold(`${folded(store)}===false`);
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true,ctrlKey:true,bubbles:true}))");
