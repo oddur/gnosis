@@ -79,7 +79,7 @@ import { useCommandCenter, type AppCommand } from '../lib/command-center';
 import { inFrontPanel } from './GitHubReviewThread';
 import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
-import { collapseTargets, foldFiles, type CollapseKind } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, syncFolds, type CollapseKind } from '../lib/changes-folds';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
 import type { FileSymbols } from '../lib/tree-symbol-paths';
@@ -567,42 +567,59 @@ export function PrChangesView({
     // The shared test signal, with the reader's own classification (lib/file-kinds.ts).
     test: (e: Entry) => !!kinds.get(e.key)?.test.value,
   };
-  const collapseCount = (kind: CollapseKind) => collapseTargets(visible, kind, collapseRead).length;
+  const collapseCounts = { viewed: collapseTargets(visible, 'viewed', collapseRead).length, tests: collapseTargets(visible, 'tests', collapseRead).length };
+  // Folds are this view's own: another view of the same files never shows them.
+  const foldScope = useId();
   const collapseFiles = (kind: CollapseKind) => {
     const keys = collapseTargets(visible, kind, collapseRead);
-    for (const key of keys) releaseHeld({ only: key });
-    foldFiles(keys);
+    if (!keys.length) return;
+    // Files fold above the reader too: the stream keeps what they look at in place, as other bulk collapses do.
+    stream.current?.preservePosition();
+    releaseHeld({ only: new Set(keys) });
+    foldFiles(foldScope, keys, progress.isFileViewed);
   };
+  // A fold ends once its file's Viewed mark changes, by any path, and goes with an older revision or with the view.
+  const liveKeys = entries.map((e) => viewKey(e)).join('\n');
+  useEffect(() => {
+    syncFolds(foldScope, progress.isFileViewed, new Set(liveKeys.split('\n')));
+  }, [foldScope, liveKeys, progressVersion()]);
+  useEffect(() => () => syncFolds(foldScope, progress.isFileViewed), [foldScope]);
   const collapseCommands = useRef<AppCommand[]>([]);
-  collapseCommands.current = visible.length
-    ? [
-        {
-          id: 'changes:collapse-viewed',
-          icon: FoldVertical,
-          label: 'Collapse viewed files',
-          keywords: 'fold close hide viewed files changes diff',
-          group: 'Changes',
-          perform: () => collapseFiles('viewed'),
-        },
-        {
-          id: 'changes:collapse-tests',
-          icon: FoldVertical,
-          label: 'Collapse test files',
-          keywords: 'fold close hide test tests spec files changes diff',
-          group: 'Changes',
-          perform: () => collapseFiles('tests'),
-        },
-      ]
-    : [];
+  // Offered as the Files menu offers them: each only while it has files to fold.
+  collapseCommands.current = [
+    ...(collapseCounts.viewed
+      ? [
+          {
+            id: 'changes:collapse-viewed',
+            icon: FoldVertical,
+            label: 'Collapse viewed files',
+            keywords: 'fold close hide viewed files changes diff',
+            group: 'Changes',
+            perform: () => collapseFiles('viewed'),
+          },
+        ]
+      : []),
+    ...(collapseCounts.tests
+      ? [
+          {
+            id: 'changes:collapse-tests',
+            icon: FoldVertical,
+            label: 'Collapse test files',
+            keywords: 'fold close hide test tests spec files changes diff',
+            group: 'Changes',
+            perform: () => collapseFiles('tests'),
+          },
+        ]
+      : []),
+  ];
   const commandCenter = useCommandCenter();
-  const collapseScope = useId();
   useEffect(
     () =>
-      commandCenter?.register(`collapse-files:${collapseScope}`, () => {
+      commandCenter?.register(`collapse-files:${foldScope}`, () => {
         const element = workspace.current;
         return element?.checkVisibility() && inFrontPanel(element) ? collapseCommands.current : [];
       }),
-    [commandCenter, collapseScope]
+    [commandCenter, foldScope]
   );
   const editorScope = useId();
   useEffect(
@@ -1750,7 +1767,7 @@ export function PrChangesView({
           tags={tagFilterOn ? tagFiles : []}
           tagOnly={tagFilterOn ? tagOnly : undefined}
           onTagOnly={tagFilterOn ? setTagOnly : undefined}
-          collapse={{ viewed: collapseCount('viewed'), tests: collapseCount('tests'), run: collapseFiles }}
+          collapse={{ ...collapseCounts, run: collapseFiles }}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
         {ownGraph && graphRequest && (
@@ -2083,6 +2100,8 @@ export function PrChangesView({
                     entry={e}
                     symbolTree={treeSymbols}
                     sourceLine={jump?.url === e.snapshot.url && jump.path === e.file.path && jump.headSha === e.snapshot.metadata.headSha ? jump.line : undefined}
+                    jumpId={jump?.url === e.snapshot.url && jump.path === e.file.path && jump.headSha === e.snapshot.metadata.headSha ? jump : undefined}
+                    foldScope={foldScope}
                     sourceEndLine={jump?.endLine}
                     sourceSide={jump?.side}
                     briefSubject={commit ? undefined : subject}

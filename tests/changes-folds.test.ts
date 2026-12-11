@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collapseTargets, foldFiles, foldOf, resetFolds, unfoldFile } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, foldOf, resetFolds, syncFolds, unfoldFile } from '../lib/changes-folds';
 import { effectiveFileKinds, pathFileKinds } from '../lib/file-kinds';
 
 interface File {
@@ -35,18 +35,37 @@ void test('Collapse test files folds every file the test signal marks, with the 
 
 void test('a fold lasts until the file is opened, and a second fold closes it again', () => {
   resetFolds();
-  assert.equal(foldOf('rev:a'), 0);
-  assert.equal(foldFiles(['rev:a', 'rev:b']), 2);
-  const first = foldOf('rev:a');
+  const unviewed = () => false;
+  assert.equal(foldOf('view', 'rev:a', false), 0);
+  assert.equal(foldFiles('view', ['rev:a', 'rev:b'], unviewed), 2);
+  const first = foldOf('view', 'rev:a', false);
   assert.ok(first > 0);
-  assert.equal(foldOf('rev:b'), first);
-  assert.equal(foldOf('rev:c'), 0, 'files the action did not name stay open');
-  unfoldFile('rev:a');
-  assert.equal(foldOf('rev:a'), 0, 'opening a file unfolds it');
-  assert.equal(foldOf('rev:b'), first, 'and only that file');
-  foldFiles(['rev:b']);
-  assert.ok(foldOf('rev:b') > first, 'folding again is a new fold, which closes a file a jump opened');
-  assert.equal(foldFiles([]), 0);
+  assert.equal(foldOf('view', 'rev:b', false), first);
+  assert.equal(foldOf('view', 'rev:c', false), 0, 'files the action did not name stay open');
+  assert.equal(foldOf('other view', 'rev:a', false), 0, 'another view of the file is not folded');
+  assert.equal(foldOf(undefined, 'rev:a', false), 0);
+  unfoldFile('view', 'rev:a');
+  assert.equal(foldOf('view', 'rev:a', false), 0, 'opening a file unfolds it');
+  assert.equal(foldOf('view', 'rev:b', false), first, 'and only that file');
+  foldFiles('view', ['rev:b'], unviewed);
+  assert.ok(foldOf('view', 'rev:b', false) > first, 'folding again is a new fold, which closes a file a jump opened');
+  assert.equal(foldFiles('view', [], unviewed), 0);
   resetFolds();
-  assert.equal(foldOf('rev:b'), 0);
+});
+
+void test('a change to the Viewed mark, by any path, ends the fold; so do a new revision and closing the view', () => {
+  resetFolds();
+  const viewed = new Set(['rev:v']);
+  const isViewed = (key: string) => viewed.has(key);
+  foldFiles('view', ['rev:v', 'rev:t', 'rev:old'], isViewed);
+  // Unviewed elsewhere (the tree, an undo): it reads unfolded at once, and stays so when marked again.
+  viewed.delete('rev:v');
+  assert.equal(foldOf('view', 'rev:v', false), 0);
+  syncFolds('view', isViewed, new Set(['rev:v', 'rev:t']));
+  viewed.add('rev:v');
+  assert.equal(foldOf('view', 'rev:v', true), 0, 'a mark changed twice does not bring the fold back');
+  assert.equal(foldOf('view', 'rev:old', false), 0, 'a file of an older revision is dropped');
+  assert.ok(foldOf('view', 'rev:t', false) > 0, 'the rest stay folded');
+  syncFolds('view', isViewed);
+  assert.equal(foldOf('view', 'rev:t', false), 0, 'the view closed');
 });

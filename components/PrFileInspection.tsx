@@ -109,6 +109,8 @@ export function PrFileInspection({
   onOpenCurrentFile,
   classificationControl,
   classificationTags,
+  foldScope,
+  jumpId,
   sourceLine,
   sourceEndLine,
   renderFeedbackThread,
@@ -133,6 +135,10 @@ export function PrFileInspection({
    * (lib/tree-symbol-sync.ts). Other views of a file, such as a feedback thread's, leave the tree alone.
    */
   symbolTree?: boolean;
+  /** The view whose Collapse viewed files and Collapse test files fold this file (lib/changes-folds.ts). */
+  foldScope?: string;
+  /** The jump that names `sourceLine`: a new one opens the file again, also to the same line. */
+  jumpId?: object;
   sourceLine?: number;
   /** Last line of a jump range; defaults to `sourceLine`. */
   sourceEndLine?: number;
@@ -178,7 +184,7 @@ export function PrFileInspection({
   const heldOpen = useHeldOpen(activeKey);
   // Collapse viewed files or Collapse test files folded it (lib/changes-folds.ts): it shows collapsed, as a Viewed
   // file does, and each fold closes it again, also when a jump had opened it.
-  const fold = useFold(activeKey);
+  const fold = useFold(foldScope, activeKey, viewed);
   useEffect(() => {
     if (fold) setJumpedOpen(false);
   }, [fold]);
@@ -187,7 +193,7 @@ export function PrFileInspection({
   const symbolJump = usePendingSymbolJump(symbolTree ? activeKey : '');
   useEffect(() => {
     if (!symbolJump || !collapsed) return;
-    unfoldFile(activeKey);
+    unfoldFile(foldScope, activeKey);
     setJumpedOpen(true);
   }, [symbolJump, collapsed]);
   const opened = useRef(!collapsed);
@@ -972,7 +978,6 @@ export function PrFileInspection({
   function mark(andNext: boolean) {
     // The reader marked a file by hand, and may be going on: files their ticks held open collapse.
     releaseHeld({ except: andNext ? undefined : activeKey });
-    unfoldFile(activeKey);
     setJumpedOpen(false);
     // Viewed & next with nothing after it stays: the header keeps its place as the file folds, as in the Explanation.
     const stopKeeping = andNext && headerRef.current ? keepInPlace(headerRef.current) : undefined;
@@ -1007,7 +1012,7 @@ export function PrFileInspection({
   useEffect(() => {
     if (sourceLine || focusThreadId) {
       opened.current = true;
-      unfoldFile(activeKey);
+      unfoldFile(foldScope, activeKey);
       setJumpedOpen(true);
       if (sourceLine) {
         openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
@@ -1015,7 +1020,7 @@ export function PrFileInspection({
         if (sourceJump.current && !showingPreview) seekSource(sourceJump.current);
       }
     }
-  }, [sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);
+  }, [jumpId, sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);
   function chooseMarkdownMode(mode: 'source' | 'preview') {
     const section = sectionRef.current;
     const top = Math.max(0, section?.closest('.commit-diff-stream')?.getBoundingClientRect().top ?? 0) + 130;
@@ -1112,7 +1117,7 @@ export function PrFileInspection({
               data-folded-show=""
               onClick={() => {
                 if (headerRef.current) keepInPlace(headerRef.current);
-                unfoldFile(activeKey);
+                unfoldFile(foldScope, activeKey);
               }}
             >
               Show file
@@ -1175,9 +1180,8 @@ export function PrFileInspection({
                   mark(false);
                   return;
                 }
-                // Unviewed by hand: its symbol ticks stay as the reader left them, and it opens, folded or not.
+                // Unviewed by hand: its symbol ticks stay as the reader left them.
                 releaseHeld({ only: activeKey });
-                unfoldFile(activeKey);
                 void progress.markFileViewed(activeKey, false);
               }}
             />

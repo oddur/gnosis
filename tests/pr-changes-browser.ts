@@ -873,11 +873,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('[data-collapse-files]')");
     const collapseButton = (label: string) =>
       `[...document.querySelectorAll('[data-collapse-files] button')].find(b=>b.textContent.startsWith(${JSON.stringify(label)}))`;
-    // Every Viewed file of the PR counts, src/worker.ts among them.
-    const viewedCount = await js<string>("/^(\\d+) \\//.exec([...document.querySelectorAll('.changes-progress')].find(e=>e.checkVisibility())?.textContent??'')?.[1]");
-    assert.ok(Number(viewedCount) >= 1);
-    assert.equal(await js(`${collapseButton('Collapse viewed files')}.textContent`), `Collapse viewed files ${viewedCount}`);
-    assert.equal(await js(`${collapseButton('Collapse test files')}.textContent`), 'Collapse test files 1');
+    // Each counts the files shown that it folds: the Viewed rows, and src/new.ts, the one test file.
+    await waitFold("document.querySelectorAll('.commit-stream-row').length===window.deepAll('[data-item-type=file]').length");
+    const viewedRows = await js<number>("[...document.querySelectorAll('.commit-stream-row')].filter(r=>r.querySelector('.changes-file-actions input')?.checked).length");
+    assert.ok(viewedRows >= 1);
+    const collapseCountOf = (label: string) => js<string>(`${collapseButton(label)}.querySelector('span').textContent`);
+    assert.equal(await collapseCountOf('Collapse viewed files'), String(viewedRows));
+    assert.equal(await collapseCountOf('Collapse test files'), '1');
     await capture('collapse-menu');
     await js(`${collapseButton('Collapse test files')}.click()`);
     await waitFold(`${folded('src/new.ts')}===true && !!${fileRow('src/new.ts')}.querySelector('[data-folded-show]')`);
