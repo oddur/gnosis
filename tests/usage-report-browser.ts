@@ -247,10 +247,10 @@ void app.whenReady().then(async () => {
     await js(`${panel}.scrollIntoView({block:'start'})`);
 
     // ── A failed read shows no numbers, only the failure and Retry, which reads again. ──
-    await js("window.__usageReport=window.electronAPI.usageReport;window.electronAPI.usageReport=()=>Promise.reject(new Error('worker gone'))");
+    await js("window.__usageReport=window.electronAPI.usageReport;window.electronAPI.usageReport=()=>Promise.reject(new Error('worker gone'));void 0");
     await click('7 days');
     await wait(`!!${panel}.querySelector('.usage-report-failed') && !${panel}.querySelector('.usage-totals')`, 'the failed read');
-    await js('window.electronAPI.usageReport=window.__usageReport');
+    await js('window.electronAPI.usageReport=window.__usageReport;void 0');
     await click('Retry', panel);
     await wait(`${ready(7)} && !${panel}.querySelector('.usage-report-failed')`, 'the retried read');
     await click('30 days');
