@@ -355,18 +355,28 @@ const FIX_WORD = /(?:^|[^a-z0-9])(fix(?:e[sd]|ing)?|bug(?:s|fix(?:es)?)?|crash(?
 /** Whether a title or branch name holds a fix word. `prefix-fix` and `fix/login` count; `prefix` and `fixture` do not. */
 export const hasFixWord = (text: string | undefined) => !!text && FIX_WORD.test(text);
 
+/** A conventional-commit type at the start of a title: `fix:`, `fix(api):`, `feat!:`. */
+const COMMIT_TYPE = /^\s*([a-z]+)(?:\([^)]*\))?!?:\s/i;
+/** The types that say a PR is a fix. Every other type (`feat`, `refactor`, `test`, `chore`…) never does by its title. */
+const FIX_TYPES = new Set(['fix', 'fixes', 'bugfix', 'bug', 'hotfix', 'revert', 'security']);
+/** A title that starts with a fix word, as a verb or a label: "Fix crash…", "Fixes #3", "Revert…", "Hotfix…". */
+const LEADING_FIX = /^\s*(?:fix(?:e[sd]|ing)?|bug(?:fix(?:es)?)?|crash(?:e[sd]|ing)?|hotfix(?:e[sd])?|revert(?:s|ed|ing)?|regressions?|security|cve)(?=$|[^a-z0-9])/i;
+
 /**
- * A title's first clause: the text before its first comma or semicolon. A title that lists several parts ("Overview
- * page, permission handling, and stall fixes") is a grab-bag; only its lead says what the PR is.
+ * Whether a title says the PR is a fix. With a conventional-commit type, only the type decides: `fix:`, `fix(api):`,
+ * `hotfix:`, `revert:` or `security:` count, and "feat: … fix desk" (fix as a noun) does not. Without one, the title
+ * must start with a fix word ("Fix crash on resume, and add a test"); a fix word later in it ("Overview page, and stall
+ * fixes") does not count.
  */
-export const firstClause = (title: string) => title.split(/[,;]/)[0];
-
-/** Whether a title says the PR is a fix: a fix word in its first clause. */
-export const titleIsFix = (title: string | undefined) => !!title && hasFixWord(firstClause(title));
+export function titleIsFix(title: string | undefined): boolean {
+  if (!title) return false;
+  const type = COMMIT_TYPE.exec(title)?.[1];
+  return type ? FIX_TYPES.has(type.toLowerCase()) : LEADING_FIX.test(title);
+}
 
 /**
- * Titles that say the PR is not a fix to the code, whatever words follow: a conventional-commit `test:`, `chore:`,
- * `docs:`, `style:`, `ci:` or `build:` (with a scope or `!`), and a merge ("Merge branch…", a catch-up).
+ * Titles that say the PR is not a fix to the code, whatever else it says or closes: a conventional-commit `test:`,
+ * `chore:`, `docs:`, `style:`, `ci:` or `build:` (with a scope or `!`), and a merge ("Merge branch…", a catch-up).
  */
 const NOT_A_FIX = /^\s*(?:(?:test|tests|chore|docs|style|ci|build)(?:\([^)]*\))?!?:|merge\b)/i;
 export const notAFix = (title: string | undefined) => !!title && NOT_A_FIX.test(title);
@@ -376,15 +386,17 @@ const BUG_LABEL = /(?:^|[^a-z0-9])(bugs?|regressions?|crash(?:es)?|security|defe
 export const isBugLabel = (label: string) => BUG_LABEL.test(label);
 
 /**
- * Whether an origin PR looks like a fix: a fix word in its title's first clause or in its branch (fix, bug, crash,
- * hotfix, revert, regression, security, CVE), or an issue it closes that carries a bug-like label. A feature PR that
+ * Whether an origin PR looks like a fix: its title (titleIsFix), a fix word in its branch when the title has no
+ * conventional-commit type (fix, bug, crash, hotfix, revert, regression, security, CVE), or an issue it closes that
+ * carries a bug-like label. A feature PR that
  * merely closes an issue does not count, and neither does a `test:`, `chore:` or `docs:` PR or a merge (notAFix).
  * The reason, or undefined for no card.
  */
 export function fixReason(pull: Pick<CommitPull, 'title' | 'headRefName' | 'closingIssueLabels'>): FenceOrigin['reason'] | undefined {
   if (notAFix(pull.title)) return undefined;
   if (titleIsFix(pull.title)) return 'title';
-  if (hasFixWord(pull.headRefName)) return 'branch';
+  // A typed title has said what the PR is: its branch (`feat/fix-desk`) does not overrule it.
+  if (!COMMIT_TYPE.test(pull.title) && hasFixWord(pull.headRefName)) return 'branch';
   if (pull.closingIssueLabels?.some((labels) => labels.some(isBugLabel))) return 'issue';
   return undefined;
 }

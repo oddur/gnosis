@@ -5,10 +5,10 @@ import {
   fenceAge,
   fenceLineItems,
   fenceLineText,
-  firstClause,
   fixReason,
   followDecision,
   isBugLabel,
+  notAFix,
   titleIsFix,
   hasFixWord,
   originPull,
@@ -95,19 +95,28 @@ void test('the fix filter: fix words in the title or branch as whole words, or a
 void test('bug labels and grab-bag titles', () => {
   for (const label of ['bug', 'Bug', 'type: bug', 'regression', 'P1-crash', 'Security', 'defect', 'incident', 'hotfix', 'kind/bugs']) assert.ok(isBugLabel(label), label);
   for (const label of ['enhancement', 'debug-tools', 'feature', 'securityguard', 'documentation']) assert.ok(!isBugLabel(label), label);
-  // A fix word counts only in the first clause of a title.
-  assert.equal(firstClause('Overview morning page, GitHub permission handling, and stall fixes'), 'Overview morning page');
-  assert.ok(!titleIsFix('Overview morning page, GitHub permission handling, and stall fixes'));
-  assert.ok(!titleIsFix('Add triage page; fix spacing'));
-  assert.ok(titleIsFix('Fix crash on resume, and add a test'));
+  // With a conventional-commit type, only the type decides.
+  assert.ok(titleIsFix('fix: keep the content sweep running when a page fails'));
+  assert.ok(titleIsFix('fix(api): crash on an empty body'));
   assert.ok(titleIsFix('Hotfix: reject expired tokens'));
+  assert.ok(titleIsFix('revert!: undo the cache'));
+  assert.ok(!titleIsFix('feat: add the fix desk to triage'), 'fix as a noun in a feature');
+  assert.ok(!titleIsFix('test: fix 6 smoke cases'));
+  assert.ok(!titleIsFix('refactor(fix): split the fix desk'));
+  assert.equal(fixReason({ title: 'feat: fix desk', headRefName: 'feat/fix-desk' }), undefined, 'the branch does not overrule a typed title');
+  // Without one, the title must start with a fix word.
+  assert.ok(titleIsFix('Fix crash on resume, and add a test'));
+  assert.ok(titleIsFix('Fixes #3'));
   assert.ok(titleIsFix('Revert "Add cache"'));
+  assert.ok(!titleIsFix('Overview morning page, GitHub permission handling, and stall fixes'));
+  assert.ok(!titleIsFix('Add triage page and fix spacing'));
+  assert.ok(!titleIsFix('Fixture cleanup'));
   assert.equal(fixReason({ title: 'Overview page, and stall fixes', headRefName: 'fix-stalls' }), 'branch', 'branch words stay');
   // Conventional test, chore and docs PRs and merges are not fixes, whatever else they say.
   for (const title of ['test: fix 6 smoke cases', 'chore: develop catch-up 186', 'docs(api): fix typo', 'chore!: bump', 'Merge branch develop into release', 'ci: fix flaky job'])
     assert.equal(fixReason({ title, headRefName: 'fix/x', closingIssueLabels: [['bug']] }), undefined, title);
   assert.equal(fixReason({ title: 'fix(api): crash on empty body' }), 'title');
-  assert.equal(fixReason({ title: 'Merged fixes are kept' }), 'title', 'a word that starts with merge is no merge');
+  assert.ok(!notAFix('Merged fixes are kept'), 'a word that starts with merge is no merge');
 });
 
 const card = (number: number, line: number, extra: Partial<FenceCard['origin']> = {}): FenceCard => ({
