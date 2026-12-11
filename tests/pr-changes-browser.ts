@@ -781,9 +781,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.briefing-panel')");
     await click('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')");
-    await click('Changes');
-    await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='scope.ts')");
-    await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
+    // Section 4's gap over code it leaves out opens src/scope.ts in its PR's Changes (the whole stack's combined diff
+    // is not one PR's own changes, so it shows rule tags only, as it shows no Focused sections markers).
+    await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
+    const leftOut = `document.querySelector('[data-explanation-section="4"] .review-file-group:is([data-file-path="src/scope.ts"],[data-file-path$="/src/scope.ts"]) button[data-hidden-target="outside"]')`;
+    await wait(`!!${leftOut}`);
+    await js(`${leftOut}.click()`);
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
     const scopeRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
     const tagState = () =>
       js<string>(
