@@ -9,7 +9,7 @@ import { createPrChangesService } from '../src/pr-changes-service';
 import { GitHubDiffSource, getPrDiff } from '../lib/github';
 import { preparedDiff } from '../lib/prepared-pr';
 import { fileRevisionKey } from '../lib/pr-changes';
-import { registerChangeProgress, markFileViewed, isFileViewed, revisionFileUses, forgetRevisionFiles } from '../lib/file-view-progress';
+import { registerChangeProgress, markFileViewed, isFileViewed, revisionFileUses, forgetRevisionFiles, viewedFileCount } from '../lib/file-view-progress';
 import { waitUntil } from './wait-until';
 const url = 'https://github.com/o/r/pull/1';
 function fixture() {
@@ -266,7 +266,14 @@ void test('Viewed is shared by revision, retained only for unchanged content, an
   assert.equal(isFileViewed(key(url, 'src/new.ts', 'head2')), true);
   assert.equal(isFileViewed(key(url, 'src/old.ts', 'head2')), false);
   assert.equal(isFileViewed(key(url + '2', 'src/new.ts', 'head2')), false);
+  // Triage's Partly viewed count: the files the list showed at this head, the carried mark counted. The same object
+  // while no mark changes; nothing for a head whose files were never registered.
+  const count = viewedFileCount(url, 'base', 'head2');
+  assert.deepEqual(count, { viewed: 1, total: next.files.length });
+  assert.equal(viewedFileCount(url, 'base', 'head2'), count);
+  assert.equal(viewedFileCount(url, 'base', 'head3'), undefined);
   void markFileViewed(key(url, 'src/new.ts', 'head2'), false);
+  assert.deepEqual(viewedFileCount(url, 'base', 'head2'), { viewed: 0, total: next.files.length });
   assert.equal(isFileViewed(key(url, 'src/new.ts', 'head1')), false);
   // The registered patches count as a use of their PR, from when they were registered, so the idle sweep finds a PR
   // that only they still hold (#355).

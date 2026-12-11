@@ -443,6 +443,93 @@ void app.whenReady().then(async () => {
       await capture(`triage-long-${width}`);
     }
 
+    step = 'badges';
+    // Row badges (lib/triage-badges.ts) from the saved state `triage-badges` seeds: Explanation ready, Updated with the
+    // queue's words, Partly viewed, at most two a row, each one line that never leaves its row, the first badge whole
+    // and every badge's word in view, beside the card, at the list's narrowest column, and in the narrow popover.
+    win.setSize(1440, 900);
+    await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
+    await js('sessionStorage.clear();localStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&triage-badges`);
+    await wait(`!!document.querySelector('${P} [data-triage-start]')`, 600);
+    await js(`document.querySelector('${P} [data-triage-start]').click()`);
+    await wait(`!!document.querySelector('${STEP}')`);
+    if (await js(`!!document.querySelector('${P} [data-triage-strip]')`)) {
+      await js(`document.querySelector('.sidebar-toggle[aria-label="Collapse sidebar"]')?.click()`);
+      await wait(`!document.querySelector('${P} [data-triage-strip]')`);
+    }
+    const badgesOf = (n: number, scope = ROWS) =>
+      js<[string, string][]>(`[...(document.querySelector('${scope}[data-triage-row$="|#${n}"]')?.querySelectorAll('[data-triage-badge]') ?? [])].map((b) => [b.dataset.triageBadge, b.textContent])`);
+    await wait(`document.querySelectorAll('${ROWS}[data-triage-row$="|#322"] [data-triage-badge]').length === 2 && !!document.querySelector('${ROWS}[data-triage-row$="|#324"] [data-triage-badge]')`);
+    const ready = await badgesOf(321);
+    assert.deepEqual(ready.map(([kind]) => kind), ['ready'], 'An explanation never opened is ready');
+    assert.match(ready[0][1], /Explanation ready/);
+    // An update after the version opened, with files partly viewed: two badges, Updated first. It is also current and
+    // not opened, but Updated takes Explanation ready's place.
+    const both = await badgesOf(322);
+    assert.deepEqual(both.map(([kind]) => kind), ['updated', 'partly'], 'Updated, then Partly viewed');
+    assert.match(both[0][1], /^Updated\b.*\b2 rewritten\b/);
+    assert.match(both[1][1], /Partly viewed.*\b3 of 8 files\b/);
+    assert.match(await js<string>(`document.querySelector('${ROWS}[data-triage-row$="|#322"]').getAttribute('aria-label')`), /2 sections rewritten.*Partly viewed/, 'The row’s name says its badges');
+    const behind = await badgesOf(323);
+    assert.deepEqual(behind.map(([kind]) => kind), ['updated']);
+    assert.match(behind[0][1], /since you read/i, 'Further behind: no count');
+    const partly = await badgesOf(324);
+    assert.deepEqual(partly.map(([kind]) => kind), ['partly']);
+    assert.match(partly[0][1], /\b2 of 5 files\b/);
+    // Read in the same store as #324's count: every file viewed is not partly viewed.
+    assert.deepEqual(await badgesOf(312), [], 'Every file viewed: no badge');
+    assert.equal(await js(`[...document.querySelectorAll('${ROWS}')].every((row) => row.querySelectorAll('[data-triage-badge]').length <= 2)`), true, 'At most two badges a row');
+    // Geometry: each row's title, ref and badges are one line each, badges stay inside the row, the first is whole and
+    // every badge shows its word.
+    const NO_WRAP = (rows: string) => `(() => {
+      const problems = [];
+      const canvas = document.createElement('canvas').getContext('2d');
+      const oneLine = (el) => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 3;
+      for (const row of document.querySelectorAll('${rows}')) {
+        const id = row.dataset.triageRow.split('|').at(-1);
+        const line = row.querySelector('[data-triage-badges]');
+        for (const el of [row.querySelector('.triage-row-title'), row.querySelector('.triage-row-ref')]) if (!oneLine(el)) problems.push(id + ': wraps: ' + el.className);
+        if (!line) continue;
+        const box = row.getBoundingClientRect();
+        const badges = [...line.children];
+        const middles = badges.map((b) => { const r = b.getBoundingClientRect(); return r.top + r.height / 2; });
+        if (Math.max(...middles) - Math.min(...middles) >= 1.5) problems.push(id + ': badges on two lines');
+        badges.forEach((b, i) => {
+          const style = getComputedStyle(b);
+          if (!oneLine(b)) problems.push(id + ': badge wraps: ' + b.textContent);
+          if (b.getBoundingClientRect().right > box.right + 0.5) problems.push(id + ': badge leaves the row: ' + b.textContent);
+          if (i === 0 && b.scrollWidth > b.clientWidth + 1) problems.push(id + ': first badge cut: ' + b.textContent);
+          canvas.font = style.font;
+          const word = canvas.measureText(b.textContent.split(' · ')[0]).width;
+          if (b.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < word - 1) problems.push(id + ': word cut: ' + b.textContent);
+        });
+      }
+      return problems;
+    })()`;
+    assert.deepEqual(await js<string[]>(NO_WRAP(ROWS)), [], 'Badges at 1440px');
+    await capture('triage-badges-light');
+    await js("document.documentElement.classList.add('dark')");
+    await wait(`getComputedStyle(document.querySelector('${ROWS} [data-triage-badge]')).color !== '' && document.documentElement.classList.contains('dark')`);
+    assert.deepEqual(await js<string[]>(NO_WRAP(ROWS)), [], 'Badges in dark');
+    await capture('triage-badges-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    // The list's narrowest column (280px, components/TriagePage.tsx's grid): two badges still fit on one line.
+    await js(`document.querySelector('${TRIAGE} [data-triage-list]').style.width = '280px'`);
+    await wait(`Math.round(document.querySelector('${TRIAGE} [data-triage-list]').getBoundingClientRect().width) === 280`);
+    assert.deepEqual(await js<string[]>(NO_WRAP(ROWS)), [], 'Badges in a 280px list');
+    await capture('triage-badges-280');
+    await js(`document.querySelector('${TRIAGE} [data-triage-list]').style.width = ''`);
+    // Narrow: the list is the popover; its rows keep their badges on one line.
+    win.setSize(760, 900);
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-strip]')`);
+    await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').click()`);
+    const POPOVER_ROWS = '[data-triage-popover] [data-triage-row]';
+    await wait(`document.querySelectorAll('${POPOVER_ROWS}[data-triage-row$="|#322"] [data-triage-badge]').length === 2`);
+    assert.deepEqual((await badgesOf(322, POPOVER_ROWS)).map(([kind]) => kind), ['updated', 'partly']);
+    assert.deepEqual(await js<string[]>(NO_WRAP(POPOVER_ROWS)), [], 'Badges in the narrow popover');
+    await capture('triage-badges-popover');
+
     win.destroy();
     app.exit(0);
   } catch (error) {

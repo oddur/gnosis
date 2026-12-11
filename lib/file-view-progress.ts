@@ -70,6 +70,30 @@ function revisionsByPath(s: Progress): Map<string, string[]> {
   }
   return byPath;
 }
+/**
+ * Every PR file revision registered, by PR, base and head: the files a PR's list showed at that head. Built once,
+ * dropped with `byPath`.
+ */
+let byHead: Map<string, string[]> | undefined;
+const headKey = (url: string, baseSha: string, headSha: string) => `${url}\u0000${baseSha}\u0000${headSha}`;
+function revisionsByHead(s: Progress): Map<string, string[]> {
+  if (byHead) return byHead;
+  byHead = new Map();
+  for (const revision of Object.keys(s.aliases)) {
+    if (!revision.startsWith('[')) continue;
+    try {
+      const [url, , baseSha, headSha] = JSON.parse(revision) as unknown[];
+      if (typeof url !== 'string' || typeof baseSha !== 'string' || typeof headSha !== 'string') continue;
+      const key = headKey(url, baseSha, headSha);
+      const list = byHead.get(key);
+      if (list) list.push(revision);
+      else byHead.set(key, [revision]);
+    } catch {
+      /* Not a PR file revision. */
+    }
+  }
+  return byHead;
+}
 /** Each registered revision's place in the order revisions were registered: built with `byPath`, dropped with it. */
 let registered: Map<string, number> | undefined;
 function registrationOrder(s: Progress): Map<string, number> {
@@ -147,6 +171,7 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
     store.aliases[revision] = content;
     patch.aliases[revision] = content;
     byPath = undefined;
+    byHead = undefined;
     registered = undefined;
     dirty = true;
   }
@@ -235,15 +260,46 @@ export function markSymbolsViewed(fileKey: string, symbolIds: readonly string[],
   }
   return Object.keys(marks).length ? changed({ aliases: {}, marks, prints: saved }) : Promise.resolve(true);
 }
+function subscribeProgress(callback: () => void) {
+  listeners.add(callback);
+  return () => listeners.delete(callback);
+}
 export function useFileProgress() {
-  useSyncExternalStore(
-    (callback) => {
-      listeners.add(callback);
-      return () => listeners.delete(callback);
-    },
-    () => version
-  );
+  useSyncExternalStore(subscribeProgress, () => version);
   return { isFileViewed, markFileViewed, markFilesViewed, isSymbolViewed, markSymbolsViewed };
+}
+
+export interface ViewedFileCount {
+  viewed: number;
+  total: number;
+}
+// Counted per progress version, in one place: every Triage row reads its PR's count during render.
+let countedVersion = -1;
+const counted = new Map<string, ViewedFileCount | undefined>();
+/**
+ * How many of a PR's files at this head read as viewed, of the files its list showed there (`registerChangeProgress`).
+ * Undefined until the PR's files at this head are registered: Gnosis does not know them before the PR is opened.
+ * The same object while nothing changes, for `useSyncExternalStore`.
+ */
+export function viewedFileCount(url: string, baseSha: string, headSha: string): ViewedFileCount | undefined {
+  if (countedVersion !== version) {
+    counted.clear();
+    countedVersion = version;
+  }
+  const key = headKey(url, baseSha, headSha);
+  if (counted.has(key)) return counted.get(key);
+  const s = load();
+  const revisions = revisionsByHead(s).get(key);
+  const count = revisions?.length ? { viewed: revisions.filter((revision) => !!s.marks[s.aliases[revision] ?? revision]).length, total: revisions.length } : undefined;
+  counted.set(key, count);
+  return count;
+}
+/** `viewedFileCount`, followed: a row shows the new count after each Viewed mark. Nothing for a PR not given. */
+export function useViewedFileCount(pr: { url: string; baseSha: string; headSha: string } | undefined): ViewedFileCount | undefined {
+  const url = pr?.url;
+  const baseSha = pr?.baseSha;
+  const headSha = pr?.headSha;
+  return useSyncExternalStore(subscribeProgress, () => (url && baseSha && headSha ? viewedFileCount(url, baseSha, headSha) : undefined));
 }
 
 /**
