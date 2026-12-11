@@ -1,4 +1,6 @@
 import { activeWorkspaceRoot } from '../../lib/workspace-navigation';
+import { explanationFileRule } from '../../lib/hunk-tags-changes';
+import { useFileKindOverrides } from '../../lib/use-raw-file-filters';
 import { useSettingsShortcut } from '../../lib/use-settings-shortcut';
 import { watchGitHub } from '../../lib/watch-github';
 import { usePrDiscussions } from '../../lib/use-pr-discussions';
@@ -257,6 +259,7 @@ function ReviewPageContent({
   const pendingPreferences = useRef<Partial<Preferences>>({});
   const [preferenceError, setPreferenceError] = useState('');
   const diffAppearance = useDiffAppearance(prefs?.diffAppearance);
+  const kindOverrides = useFileKindOverrides();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1217,12 +1220,14 @@ function ReviewPageContent({
         ]);
         // Names link as the tab's do, with its resolver; a local explanation whose files changed since links none.
         const symbols = codeMoved ? undefined : outerSymbolLinks?.resolver;
-        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols }, appSnapshotRenderers(diffAppearance));
+        // Code-class rule tags from the kinds and overrides Changes reads, as the tab's (lib/hunk-tags-changes.ts).
+        const fileRule = (filePath: string) => explanationFileRule(review, filePath, kindOverrides);
+        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance, symbols, fileRule }, appSnapshotRenderers(diffAppearance));
       },
       info: (repos) => window.electronAPI.explanationExportInfo(repos),
       save: (snapshot) => window.electronAPI.exportExplanationHtml(snapshot),
     }),
-    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver]
+    [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver, kindOverrides]
   );
   // What a snapshot would hold: the dialog builds again when it changes, not when the actions are new closures.
   const exportVersion = useMemo(
@@ -1416,6 +1421,7 @@ function ReviewPageContent({
           <SymbolLinkOverride open={openSymbolHere}>
           <ExplanationReader
             ref={reader}
+            diffAppearance={diffAppearance}
             active={active}
             review={review}
             inspected={inspected}

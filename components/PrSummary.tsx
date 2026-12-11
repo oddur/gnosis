@@ -36,6 +36,7 @@ import { PrEntryActions, PrStarMarker, type PrGenerationActionsFor } from './PrE
 import { PrExplanation } from './PrExplanation';
 import { loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { ExplainedChangesContext, explainedChanges } from '../lib/explained-changes';
+import { HunkTagsContext, explainedHunkTags } from '../lib/hunk-tags-changes';
 import { SymbolNotesContext, symbolNotesChanges } from '../lib/symbol-notes-changes';
 import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { Tabs } from 'radix-ui';
@@ -362,7 +363,7 @@ function PrSummaryContent({
   const readExplanation =
     tab === 'changes' &&
     !!currentExplanationId &&
-    (!!currentExplanation.explanationOptions?.focusedSections || (showSymbolNotes && !!currentExplanation.symbolNotes));
+    (!!currentExplanation.explanationOptions?.focusedSections || (showSymbolNotes && !!currentExplanation.symbolNotes) || !!currentExplanation.hunkTags);
   // The explanation Changes marks from is held here, so the markers stay when the explanation cache drops it.
   const [heldExplanation, setHeldExplanation] = useState<ReviewGuide>();
   const peeked = peekExplanation(currentExplanationId);
@@ -386,6 +387,8 @@ function PrSummaryContent({
     [changesExplanation]
   );
   const symbolNotes = useMemo(() => (showSymbolNotes ? symbolNotesChanges(changesExplanation) : undefined), [changesExplanation, showSymbolNotes]);
+  // Code-class tags (lib/hunk-tags.ts): the explanation's, for the hunks its sections show.
+  const hunkTags = useMemo(() => explainedHunkTags(changesExplanation), [changesExplanation]);
   // Stable, so the memoized Changes view does not render again while hidden (see KeptChangesView).
   const openFeedback = useCallback((url?: string, threadId?: string) => {
     setFeedbackPr(url);
@@ -878,6 +881,7 @@ function PrSummaryContent({
         )}
         <KeptTab value="changes" tab={tab} visited={visited} arrival={arrival('changes')} className="pr-changes-tab">
           <ExplainedChangesContext.Provider value={explained}>
+          <HunkTagsContext.Provider value={hunkTags}>
           <SymbolNotesContext.Provider value={symbolNotes}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
           {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
@@ -894,6 +898,7 @@ function PrSummaryContent({
           )}
           </PrHeaderReviewContext.Provider>
           </SymbolNotesContext.Provider>
+          </HunkTagsContext.Provider>
           </ExplainedChangesContext.Provider>
         </KeptTab>
         {/* Open in worktree (docs/local-work.md): the worktree's own view, kept while the PR shows. */}

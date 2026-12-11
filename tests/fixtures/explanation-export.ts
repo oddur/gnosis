@@ -121,6 +121,8 @@ export function exportFixtureReview(): ReviewGuide {
           { filePath: queue, hunkHeader: '@@ -40,3 +45,3 @@', content: later, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' },
         ],
         affectedFiles: [queue],
+        // Code-class tags (lib/hunk-tags.ts): the export's chips and its count line.
+        hunkTags: { [`${queue}\u0000@@ -1,3 +1,8 @@`]: { tag: 'concurrency', secondary: 'behaviour', source: 'explanation' } },
         inlineExplanations: [{ filePath: queue, line: 4, side: 'RIGHT', code: `return await worker.run(${CODE_MARKER});`, text: 'Awaiting keeps the slot.' }],
         contextSnippets: [`function ${CODE_MARKER}() {}`],
         explainerContext: `const ${CODE_MARKER} = 1;`,

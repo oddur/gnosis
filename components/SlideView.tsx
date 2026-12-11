@@ -12,6 +12,10 @@ import { ReviewImageDiff } from './ReviewImageDiff';
 import { LFS_VERSION } from '../lib/git-lfs';
 import { imageMimeType } from '../lib/review-images';
 import { sourceForPath } from '../lib/workbench';
+import { fileCategory } from '../lib/file-categories';
+import { ruleHunkTag, slideTagPlaces, type DiffHunkTags } from '../lib/hunk-tags';
+import { explanationFileRule } from '../lib/hunk-tags-changes';
+import { useFileKindOverrides } from '../lib/use-raw-file-filters';
 import { buildFileUrlBase } from '../lib/github-url';
 import type { ReviewGuide } from '../lib/types';
 import type { ReactNode, RefObject } from 'react';
@@ -600,6 +604,21 @@ function SlideViewContent({
     () => elsewhereChanges(groupedHunks, (filePath) => fileMetadataMap?.get(filePath)?.status),
     [groupedHunks, fileMetadataMap]
   );
+  // Code-class tags per file (lib/hunk-tags.ts): the file's rule and this section's saved tags, by place, as Changes
+  // finds them, so a hunk reads the same in both.
+  const kindOverrides = useFileKindOverrides();
+  const fileTags = useMemo(() => {
+    const places = slideTagPlaces(slide);
+    const out = new Map<string, DiffHunkTags>();
+    for (const { filePath } of groupedHunks) {
+      if (out.has(filePath)) continue;
+      // The same kinds and overrides Changes reads (lib/hunk-tags-changes.ts).
+      const fileRule = review ? explanationFileRule(review, filePath, kindOverrides) : ruleHunkTag({ category: fileCategory(filePath) });
+      const filePlaces = places.get(filePath);
+      out.set(filePath, { ...(fileRule ? { fileRule } : {}), ...(filePlaces ? { places: filePlaces } : {}) });
+    }
+    return out;
+  }, [slide.diffHunks, slide.hunkTags, groupedHunks, review, kindOverrides]);
   // Other sections that show parts of this section's files (#560).
   const otherSections = useMemo(() => otherFileSections(review?.slides ?? [], slide.id), [review?.slides, slide.id]);
   const keysOf = useCallback((filePath: string) => files.get(filePath)?.keys ?? [filePath], [files]);
@@ -1350,6 +1369,7 @@ function SlideViewContent({
             hidden={hidden.length ? hidden : undefined}
             hiddenContext={context?.size ? context : undefined}
             onOpenHidden={openHidden}
+            hunkTags={fileTags.get(filePath)}
             commentCallbacks={commentCallbacks}
             suggestionChat={suggestionChat}
             stickyUnder={headerRef}

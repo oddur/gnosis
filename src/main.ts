@@ -23,7 +23,8 @@ import {
 } from '../lib/explanation-options';
 
 import { explanationFiles as setupFiles, explanationRepository, loadExplanationSetup, type SourceIdentity } from './explanation-setup';
-import { applyNoise, classifiedNoise, contextOnlyHunks, noiseRequests, normalizeNoiseReduction, ruleNoise, type NoiseReduction } from '../lib/explanation-noise';
+import { applyNoise, classifiedNoise, contextOnlyHunks, noiseRequests, normalizeNoiseReduction, ruleNoise, type ClassifiedNoise, type NoiseReduction } from '../lib/explanation-noise';
+import { explanationTagRules, savedFileKinds, sectionHunkTags, withHunkTags } from '../lib/hunk-tags';
 import { plannerEvidence } from '../lib/review-planning';
 import { hunkOwners, ownedHunkIds, ownerSections, resolveDiffHunks, shownElsewhere } from '../lib/hunk-ownership';
 import { sliceRequests } from '../lib/explanation-slices';
@@ -211,7 +212,7 @@ import {
   normalizeModelSelection,
 } from '../lib/models';
 import { buildExplanationSource, refineExplanationText } from '../lib/review-refinement';
-import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../lib/context-builder';
+import { buildContextPackage, buildPlannerContext, buildTopicContext, writerShownHunkIds } from '../lib/context-builder';
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
 import { affectedSymbolsSection, prAffectedSymbols } from '../lib/explanation-context';
@@ -3962,6 +3963,8 @@ async function runExplanationGeneration(
     // The repository's style now (#480): if it changes later, an explanation that used it is out of date.
     const repositoryStyle = styleDefault(explanationDefaults(source), explanationRepository(source));
     let ruleCuts = new Map<string, string>();
+    // Each hunk's quiet-change kinds, when Reduce noise read them: the code-class tags' Chore rule reads them too.
+    let classified: ClassifiedNoise | undefined;
     if (noiseLevel !== 'off') {
       reportReviewPhase({ reviewId, phase: 'Finding noise' });
       const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
@@ -3980,7 +3983,8 @@ async function runExplanationGeneration(
         if (!focused) void noiseWorker.dispose();
       }
       signal.throwIfAborted();
-      ruleCuts = ruleNoise(indexedHunks, fileContents, headFileContents, classifiedNoise(requests, answers), noiseLevel);
+      classified = classifiedNoise(requests, answers);
+      ruleCuts = ruleNoise(indexedHunks, fileContents, headFileContents, classified, noiseLevel);
       // When every hunk is noise, the noise is the change: explain it.
       if (ruleCuts.size === indexedHunks.length) ruleCuts = new Map();
     }
@@ -4132,6 +4136,8 @@ async function runExplanationGeneration(
     let plan: Awaited<ReturnType<typeof planReview>> | null = null;
 
     const hunkMap = new Map(indexedHunks.map((h) => [h.id, h]));
+    // Code-class tags (lib/hunk-tags.ts): rules from each file's kinds and each hunk's quiet changes, then the writer's.
+    const tagRules = explanationTagRules(indexedHunks, inventory, classified && ruleNoise(indexedHunks, fileContents, headFileContents, classified, 'conservative'));
     // An update after a push: where each written section goes among the kept ones, by the id it is written under.
     const placements = new Map<string, number | 'end'>();
     // The terms each section's writer defined, by section id; they become the review's map (lib/explanation-terms.ts).
@@ -4429,6 +4435,15 @@ async function runExplanationGeneration(
           schemaFor(topicHunkIds),
         );
       });
+      // The hunks each writer's <diff_hunks> show, from the same inputs as its context: the IDs its tags may name.
+      const topicShown = sortedTopics.map((topic, idx) =>
+        writerShownHunkIds(
+          topic.hunkIds,
+          hunkMap,
+          focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx, keptCount),
+          focus ? { owned: ownedHunkIds(topic.hunkIds, owners, idx), unitHunk: (id) => focus.units.get(id)?.hunkId } : undefined
+        )
+      );
       const topicHunks = sortedTopics.map((topic, idx) =>
         focus ? focusDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), focus, hunkMap) : resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), hunkMap)
       );
@@ -4512,6 +4527,7 @@ async function runExplanationGeneration(
             if (!saved) explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'writing' });
             const writerOutput = saved ?? await generateSlide({
               topicContext: topicCtx,
+              shownHunkIds: topicShown[idx],
               providerName: provider,
               model,
               instructions,
@@ -4560,6 +4576,7 @@ async function runExplanationGeneration(
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
               importance: topic.importance,
+              ...withHunkTags(sectionHunkTags(diffHunks, tagRules.idOf, new Map(Object.entries(writerOutput.hunkTags ?? {})), tagRules.rule)),
             } satisfies Slide;
             if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             writerSources.set(slide.id, topicCtx);
@@ -4693,6 +4710,8 @@ async function runExplanationGeneration(
           fileSummaries: normalizeFileSummaries(aiSlide.fileSummaries, diffHunks),
           reviewChecks: aiSlide.reviewChecks,
           importance: aiSlide.importance ?? 'important',
+          // The single-shot path has no writer tags: the rules only.
+          ...withHunkTags(sectionHunkTags(diffHunks, tagRules.idOf, new Map(), tagRules.rule)),
         };
       });
     }
@@ -5017,6 +5036,8 @@ async function runExplanationGeneration(
       },
       projectClaudeContext: projectClaudeContext ?? undefined,
       changedFiles: fileMetadata,
+      // The kinds the code-class rule tags read, where they differ from the path's (lib/hunk-tags-changes.ts).
+      ...savedFileKinds(inventory),
     };
 
     includeImageChanges(reviewGuide);
@@ -5036,6 +5057,7 @@ async function runExplanationGeneration(
       status: 'completed',
       explanationOptions: options,
       symbolNotes: shownSymbolNotes(reviewGuide.symbolNotes).length > 0,
+      hunkTags: reviewGuide.slides.some((slide) => !!slide.hunkTags),
       riskLevel: reviewGuide.riskLevel,
       generationDurationMs,
       summary: reviewGuide.summary,

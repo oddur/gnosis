@@ -7,6 +7,7 @@ import { EntryActions } from './EntryActions';
 import { fileOverrideKey, fileSource, type FileKinds } from '../lib/file-kinds';
 import type { PrChanges, PrChangeFile } from '../lib/pr-changes';
 import type { useRawFileFilters } from '../lib/use-raw-file-filters';
+import { hunkTagInfo, type HunkTag } from '../lib/hunk-tags';
 export type RawFilters = ReturnType<typeof useRawFileFilters>;
 export function RawFileFilters({
   filters,
@@ -14,15 +15,25 @@ export function RawFileFilters({
   tests,
   hidden,
   paths,
+  tags = [],
+  tagOnly,
+  onTagOnly,
 }: {
   filters: RawFilters;
   generated: number;
   tests: number;
   hidden: number;
   paths: string[];
+  /** Code-class tags the files hold (lib/hunk-tags.ts), with how many files hold each: "Show only: <tag>". */
+  tags?: readonly { tag: HunkTag; files: number }[];
+  tagOnly?: HunkTag;
+  onTagOnly?: (tag: HunkTag | undefined) => void;
 }) {
   const { state, busy } = filters;
   const countId = useId();
+  const tagName = useId();
+  // The chosen tag stays listed while it is chosen, even when no file holds it any more.
+  const tagChoices = tagOnly && !tags.some((t) => t.tag === tagOnly) ? [...tags, { tag: tagOnly, files: 0 }] : tags;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -39,6 +50,7 @@ export function RawFileFilters({
               {hidden} hidden
             </span>
           )}
+          {tagOnly && <span className="file-filter-count" data-tag-only={tagOnly}>{hunkTagInfo(tagOnly).label} only</span>}
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -87,15 +99,33 @@ export function RawFileFilters({
               })
             }
           />
+          {onTagOnly && tagChoices.length > 0 && (
+            <fieldset className="raw-file-filter-tags" data-tag-filter="">
+              <legend>
+                <strong>Show only</strong>
+              </legend>
+              <label>
+                <input type="radio" name={tagName} checked={!tagOnly} onChange={() => onTagOnly(undefined)} /> All hunks
+              </label>
+              {tagChoices.map(({ tag, files }) => (
+                <label key={tag} title={hunkTagInfo(tag).meaning}>
+                  <input type="radio" name={tagName} value={tag} checked={tagOnly === tag} onChange={() => onTagOnly(tag)} />{' '}
+                  {hunkTagInfo(tag).label} <span>{files}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <p>Applies to Changes and Commits. Hidden files still count toward review progress.</p>
-          {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0) && (
+          {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0 || !!tagOnly) && (
             <Button
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() =>
-                void filters.update({ filters: { hideGenerated: false, hideTests: false, hiddenExtensions: [] } })
-              }
+              onClick={() => {
+                onTagOnly?.(undefined);
+                if (state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0)
+                  void filters.update({ filters: { hideGenerated: false, hideTests: false, hiddenExtensions: [] } });
+              }}
             >
               Show hidden files
             </Button>

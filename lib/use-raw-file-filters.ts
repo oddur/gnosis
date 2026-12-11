@@ -177,3 +177,20 @@ export function useHeldFileKinds(snapshot: PrChanges | undefined) {
   const at = useFileKindsVersion();
   return useMemo(() => heldFileKinds(snapshot), [snapshot, at]);
 }
+
+/**
+ * The reader's file kind overrides (Changes' "Treat as…"), live: the Explanation and exports apply them to the
+ * code-class rule tags as Changes does (lib/hunk-tags-changes.ts `explanationFileRule`).
+ */
+export function useFileKindOverrides(): FileFilterState['overrides'] {
+  useSyncExternalStore(
+    (callback) => {
+      listeners.add(callback);
+      return () => {
+        listeners.delete(callback);
+      };
+    },
+    () => version
+  );
+  return state.overrides;
+}

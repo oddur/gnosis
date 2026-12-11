@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { revealLabel, spokenChain, type HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionReveal } from '../lib/syntax-scope';
 import { hiddenTargetText, type DiffGap, type HiddenTarget, type HunkCounts, type HunkRange } from '../lib/diff-gaps';
+import { hunkTagInfo, hunkTagTitle, type HunkTagEntry } from '../lib/hunk-tags';
 
 /**
  * A hunk header's parts (#393, #395): where the hunk is, its lines and what it changes. Changes' diff (ChangesDiff) and
@@ -140,6 +141,35 @@ export function CountsLabel({ counts }: { counts: HunkCounts }) {
   );
 }
 
+/** A hunk's code-class tag in its header (lib/hunk-tags.ts), and the place a count line's jump looks for. */
+export interface HeaderTag {
+  entry: HunkTagEntry;
+  /** The explanation's place for this hunk (`a41`), when it has one. */
+  at?: string;
+}
+
+/**
+ * The code-class chip at the start of a hunk header: the tag's word, always, so colour is never the only signal. Its
+ * hover gives the meaning, a secondary tag and where the tag came from. Changes, the Explanation and the exported
+ * reader draw the same chip.
+ */
+export function HunkTagChip({ tag }: { tag: HeaderTag }) {
+  const info = hunkTagInfo(tag.entry.tag);
+  const title = hunkTagTitle(tag.entry);
+  return (
+    <span
+      className="hunk-tag"
+      data-hunk-tag={info.id}
+      data-tag-group={info.group}
+      data-tag-source={tag.entry.source}
+      data-hunk-tag-at={tag.at}
+      title={title}
+    >
+      {info.label}
+    </span>
+  );
+}
+
 /** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
 export interface SinceLabel {
   onGo?: () => void;
@@ -163,7 +193,10 @@ export function HeaderRow({
   live,
   action,
   since,
+  tag,
 }: {
+  /** The hunk's code-class tag, first in the bar (lib/hunk-tags.ts). */
+  tag?: HeaderTag;
   gutter?: ReactNode;
   location?: ReactNode;
   controls?: ReactNode;
@@ -182,6 +215,11 @@ export function HeaderRow({
   return (
     <>
       <span className="diff-gap-gutter">{gutter}</span>
+      {tag && (
+        <span className="diff-gap-tag">
+          <HunkTagChip tag={tag} />
+        </span>
+      )}
       <span className="diff-gap-where">
         {location}
         {live && <span className="diff-gap-live" role="group" />}

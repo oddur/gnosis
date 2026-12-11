@@ -64,6 +64,8 @@ interface Props {
   hidden?: readonly HiddenChange[];
   /** The action that opens where a hidden change went (another section, or Changes), if the view can. */
   onOpenHidden?: (target: HiddenTarget) => (() => void) | undefined;
+  /** Code-class tags for the hunk headers (lib/hunk-tags.ts), as Changes draws them. */
+  hunkTags?: import('../lib/hunk-tags').DiffHunkTags;
   /** False for a diff with nothing to reveal between its hunks, such as a moved definition's edits (#563). */
   expandable?: boolean;
   /** Unchanged lines of the saved hunks the section's ranges leave out, by new line: gaps reveal from them (#563). */
@@ -166,6 +168,7 @@ export function ReviewDiff({
   onShowElsewhere,
   hidden,
   onOpenHidden,
+  hunkTags,
   hiddenContext,
   expandable = true,
   commentCallbacks,
@@ -616,6 +619,7 @@ export function ReviewDiff({
           plainGaps={plainGaps}
           onShowElsewhere={onShowElsewhere}
           onOpenHidden={onOpenHidden}
+          hunkTags={hunkTags}
         />
       )}
       {saved.unreadable.map((hunk) => (
