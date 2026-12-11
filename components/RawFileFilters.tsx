@@ -120,20 +120,6 @@ export function RawFileFilters({
             </fieldset>
           )}
           <p>Applies to Changes and Commits. Hidden files still count toward review progress.</p>
-          {collapse && (
-            <div className="raw-file-filter-collapse" data-collapse-files="">
-              <strong>Collapse now</strong>
-              <div>
-                <Button variant="outline" size="sm" disabled={!collapse.viewed} onClick={() => collapse.run('viewed')}>
-                  Collapse viewed files <span>{collapse.viewed}</span>
-                </Button>
-                <Button variant="outline" size="sm" disabled={!collapse.tests} onClick={() => collapse.run('tests')}>
-                  Collapse test files <span>{collapse.tests}</span>
-                </Button>
-              </div>
-              <p>Folds the files shown now, once. Show file opens a folded file again.</p>
-            </div>
-          )}
           {(state.hideGenerated || state.hideTests || state.hiddenExtensions.length > 0 || !!tagOnly) && (
             <Button
               variant="outline"
@@ -147,6 +133,21 @@ export function RawFileFilters({
             >
               Show hidden files
             </Button>
+          )}
+          {/* After the filters and Show only: these fold files once, they hide nothing. */}
+          {collapse && (
+            <div className="raw-file-filter-collapse" data-collapse-files="">
+              <strong>Collapse now</strong>
+              <div>
+                <Button variant="outline" size="sm" disabled={!collapse.viewed} onClick={() => collapse.run('viewed')}>
+                  Collapse viewed files <span>{collapse.viewed}</span>
+                </Button>
+                <Button variant="outline" size="sm" disabled={!collapse.tests} onClick={() => collapse.run('tests')}>
+                  Collapse test files <span>{collapse.tests}</span>
+                </Button>
+              </div>
+              <p>Folds the files shown now, once. Show file opens a folded file again.</p>
+            </div>
           )}
         </Popover.Content>
       </Popover.Portal>
