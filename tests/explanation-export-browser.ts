@@ -640,6 +640,8 @@ void app.whenReady().then(async () => {
     await wait(settled, 'the plain file settles');
     const plainView = await js<string>(readerView);
     const openLocked = async (url: string) => {
+      // A fresh document each time: the same file with another fragment would only scroll the unlocked page.
+      await win.loadURL('about:blank');
       await win.loadURL(url);
       await wait("!!document.querySelector('[data-unlock-input]')&&document.documentElement.dataset.snapshotLocked!==undefined", 'the passphrase screen');
     };
