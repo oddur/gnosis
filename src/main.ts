@@ -165,6 +165,7 @@ import { createSearchIndexer } from './command-search-service';
 import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
+import { isUsagePeriod, nameUsageRuns, USAGE_READ_FAILED } from '../lib/model-usage-report';
 import { createRunUsage, usageLine, usageTarget, type RunStatus, type RunUsageSummary, type UsageFeature } from '../lib/model-usage';
 import { runUsageSettled, setModelCallSink, withoutRunUsage, withRunUsage, withUsageFeature } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
@@ -1097,7 +1098,11 @@ function setupAutoUpdater() {
 let harnessEnvironments: ReturnType<typeof createHarnessEnvironmentStore>;
 const appData = createAppDataStore();
 // Every model call's usage row goes to the usage history in saved work (src/model-usage-store.ts), batched with its writes.
-setModelCallSink(row => appData.recordUsage(row));
+// An open Settings › Usage refreshes when rows land: each call's row tells it, at most every 150 ms.
+setModelCallSink(row => {
+  appData.recordUsage(row);
+  notifyLocalChange('usage-history-changed');
+});
 const rawFileFilters = createFileFilterState(appData);
 void app.whenReady().then(async () => {
   // The instance that lost the lock is already exiting.
@@ -3811,9 +3816,10 @@ async function countModelUsage<T extends RunStatus>(
   feature: UsageFeature,
   url: string,
   fn: () => Promise<T>,
-  done?: (summary: RunUsageSummary) => void
+  done?: (summary: RunUsageSummary) => void,
+  runId?: string
 ): Promise<T> {
-  const usage = createRunUsage();
+  const usage = createRunUsage(runId);
   let status: RunStatus = 'failed';
   try {
     const value = await withUsageFeature(feature, usageTarget(url), () => withRunUsage(usage, fn));
@@ -3826,6 +3832,7 @@ async function countModelUsage<T extends RunStatus>(
       if (!summary.total.calls) return;
       // How the run ended, beside its calls' rows: diagnostics show a cross-check stopped at the usage limit.
       appData.recordRun({ runId: usage.id, feature, at: Date.now(), status });
+      notifyLocalChange('usage-history-changed');
       done?.(summary);
     });
   }
@@ -3837,10 +3844,11 @@ async function countModelUsage<T extends RunStatus>(
  */
 async function runBackgroundGeneration(feature: 'explanation' | 'briefing', ...args: Parameters<typeof runExplanationGeneration>): Promise<void> {
   const [reviewId, request] = args;
+  // The run is named by its saved explanation's id (a fresh one each run), so Settings › Usage can open it.
   await countModelUsage(feature, request.prUrl, () => runExplanationGeneration(...args), (summary) => {
     const line = usageLine(summary.total);
     if (line) activities.usage(`review:${reviewId}`, line);
-  });
+  }, reviewId);
 }
 
 async function runExplanationGeneration(
@@ -5080,10 +5088,13 @@ async function runExplanationGeneration(
       riskLevel: reviewGuide.riskLevel,
       generationDurationMs,
       summary: reviewGuide.summary,
+      sections: reviewGuide.slides.length,
       snapshot: reviewSnapshot,
       // What the update kept and wrote, for "since you read" and the queue (lib/since-read.ts).
       ...(reviewGuide.reuse ? { reuse: { from: reviewGuide.reuse.from, kept: reviewGuide.reuse.kept, written: reviewGuide.reuse.written } } : {}),
     });
+    // Settings › Usage names its runs from this entry: an open report reads it again.
+    notifyLocalChange('usage-history-changed');
 
     await checkpoint?.clear().catch((error: unknown) => console.warn('[main] Could not remove generation checkpoint:', error));
     explanationBuilds.event(reviewId, { type: 'finish', status: 'completed' });
@@ -7566,7 +7577,40 @@ handleInteractive('rerun-checks', async (_event, input: CheckSelection & { mode:
 });
 // Settings › Integrations › Usage history: the calls the usage history holds and its size, and Clear.
 ipcMain.handle('usage-history-size', () => appData.usageSize());
-ipcMain.handle('usage-history-clear', () => appData.clearUsage());
+ipcMain.handle('usage-history-clear', async () => {
+  const size = await appData.clearUsage();
+  // Another window's open Settings › Usage reads its report again.
+  notifyLocalChange('usage-history-changed');
+  return size;
+});
+// Settings › Usage: the report for a period, its runs named from the saved explanations as it is read (never stored).
+ipcMain.handle('usage-report', async (_event, days: unknown) => {
+  if (!isUsagePeriod(days)) throw new Error('Invalid usage period.');
+  const report = await appData.usageReport(days);
+  return { ...report, topRuns: nameUsageRuns(report.topRuns, readReviewsIndex()) };
+});
+ipcMain.handle('usage-export-csv', async (event, days: unknown): Promise<string | null> => {
+  if (!isUsagePeriod(days)) throw new Error('Invalid usage period.');
+  // Read first, so a read failure is told apart from a write failure, and no dialog asks for a file that can't be made.
+  let csv: string;
+  try {
+    csv = await appData.usageCsv(days);
+  } catch (error) {
+    console.warn('[usage] Could not read the usage history for the export:', error instanceof Error ? error.message : error);
+    throw new Error(USAGE_READ_FAILED);
+  }
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const saveOpts = {
+    title: 'Export usage',
+    // Today's local date, as the report's days are.
+    defaultPath: `gnosis-usage-${days}-days-${new Date().toLocaleDateString('sv-SE')}.csv`,
+    filters: [{ name: 'CSV', extensions: ['csv'] }],
+  };
+  const chosen = win ? await dialog.showSaveDialog(win, saveOpts) : await dialog.showSaveDialog(saveOpts);
+  if (chosen.canceled || !chosen.filePath) return null;
+  await fs.promises.writeFile(chosen.filePath, csv);
+  return chosen.filePath;
+});
 /** Settings shows these beside the cache size. File sizes only, with no worker request. */
 ipcMain.handle('storage-sizes', async () => {
   const directory = app.getPath('userData');

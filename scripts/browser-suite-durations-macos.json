@@ -124,5 +124,6 @@
   "schema-diff": 30,
   "dependency-graph": 30,
   "terminal": 30,
-  "open-in-worktree": 30
+  "open-in-worktree": 30,
+  "usage-report": 20
 }

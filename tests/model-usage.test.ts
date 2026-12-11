@@ -280,6 +280,12 @@ void test('the Activity line: only input without cache figures, nothing without 
   assert.match(none, /1\.3M/);
   assert.match(none, /0%/);
   assert.equal(formatTokens(12_000_000), '12M');
+  assert.equal(formatTokens(1_959_000_000), '2B');
+  assert.equal(formatTokens(1_460_000_000), '1.5B');
+  assert.equal(formatTokens(9_960_000_000), '10B');
+  assert.equal(formatTokens(999_600_000), '1B');
+  assert.equal(formatTokens(999_400_000), '999M');
+  assert.equal(formatTokens(24_000_000_000), '24B');
   assert.equal(formatTokens(1_000_000), '1M');
   assert.equal(formatTokens(999_500), '1M');
   assert.equal(formatTokens(999_499), '999k');

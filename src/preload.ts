@@ -205,6 +205,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   usageHistorySize: (): Promise<{ calls: number; bytes: number }> => ipcRenderer.invoke('usage-history-size'),
   /** Empties the usage history; returns its size after. */
   clearUsageHistory: (): Promise<{ calls: number; bytes: number }> => ipcRenderer.invoke('usage-history-clear'),
+  /** Settings › Usage's report for the last 7, 30 or 90 days (lib/model-usage-report.ts). */
+  usageReport: (days: import('../lib/model-usage-report').UsagePeriod): Promise<import('../lib/model-usage-report').UsageReport> =>
+    ipcRenderer.invoke('usage-report', days),
+  /** Saves the period's calls as CSV through a save dialog. Resolves to the path, or null if cancelled. */
+  exportUsageCsv: (days: import('../lib/model-usage-report').UsagePeriod): Promise<string | null> =>
+    ipcRenderer.invoke('usage-export-csv', days),
+  /** New usage rows were recorded: an open Settings › Usage reads its report again. */
+  onUsageHistoryChanged: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('usage-history-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('usage-history-changed', handler);
+    };
+  },
   getPreparedInventories: (revisions: InspectionRevision[]): Promise<PreparedInventories> =>
     ipcRenderer.invoke('prepared-inventories', revisions),
   preparePrReview: (url: string, revision: { baseSha: string; headSha: string }): Promise<void> =>

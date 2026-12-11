@@ -4,6 +4,7 @@ import { DEFAULT_EXPLANATION_PREFERENCES, explanationFile, normalizeExplanationO
 import { changedRange } from '../../lib/explanation-noise';
 import { writtenShape } from '../../lib/explanation-shape';
 import { applyConflictStats, emptyConflictStats, markChoice, validChoice } from '../../lib/conflict-stats';
+import type { UsagePeriod, UsageReport } from '../../lib/model-usage-report';
 import type { GenerateReviewRequest } from '../../lib/types';
 import { initializeChecksView } from '../../lib/checks-view';
 import { automaticBriefingBlock } from '../../lib/repository-settings';
@@ -1430,8 +1431,41 @@ const mocks = {
     return Promise.resolve((fixtureWindow.fixtureUsageHistory ??= { calls: 1240, bytes: 152 * 1024 }));
   },
   clearUsageHistory: () => {
-    const fixtureWindow = window as unknown as { fixtureUsageHistory?: { calls: number; bytes: number } };
+    const fixtureWindow = window as unknown as { fixtureUsageHistory?: { calls: number; bytes: number }; fixtureUsageReports?: unknown };
+    fixtureWindow.fixtureUsageReports = undefined;
     return Promise.resolve((fixtureWindow.fixtureUsageHistory = { calls: 0, bytes: 8 * 1024 }));
+  },
+  // Settings › Usage: tests seed `window.fixtureUsageReports` and `window.fixtureUsageCsv` (by period) from rows run
+  // through the real queries (tests/usage-report-browser.ts); without them the history is empty. `fixtureUsageChanged()`
+  // tells an open panel that new usage landed, as main does; `fixtureUsageExports` records each export.
+  usageReport: (days: UsagePeriod): Promise<UsageReport> => {
+    const fixtureWindow = window as unknown as { fixtureUsageReports?: Partial<Record<UsagePeriod, UsageReport>> };
+    return Promise.resolve(
+      fixtureWindow.fixtureUsageReports?.[days] ?? {
+        days,
+        since: Date.now() - days * 86_400_000,
+        stored: 0,
+        totals: { calls: 0, failed: 0, cancelled: 0, cacheCalls: 0 },
+        daily: [],
+        byFeature: [],
+        byKind: [],
+        byModel: [],
+        byRepo: [],
+        topRuns: [],
+      }
+    );
+  },
+  exportUsageCsv: (days: UsagePeriod) => {
+    const fixtureWindow = window as unknown as { fixtureUsageExports?: { days: number; csv: string }[]; fixtureUsageCsv?: Partial<Record<UsagePeriod, string>> };
+    (fixtureWindow.fixtureUsageExports ??= []).push({ days, csv: fixtureWindow.fixtureUsageCsv?.[days] ?? '' });
+    return Promise.resolve(`/tmp/gnosis-usage-${days}-days.csv`);
+  },
+  onUsageHistoryChanged: (callback: () => void) => {
+    const fixtureWindow = window as unknown as { fixtureUsageChanged?: () => void };
+    fixtureWindow.fixtureUsageChanged = callback;
+    return () => {
+      if (fixtureWindow.fixtureUsageChanged === callback) fixtureWindow.fixtureUsageChanged = undefined;
+    };
   },
   // Main's narrow write for chat's panel widths and model choices: no settings side effects.
   saveChatPreferences: (patch: Partial<Pick<Preferences, 'chatPanelWidths' | 'chatModels' | 'chatContextTokens'>>) => {
