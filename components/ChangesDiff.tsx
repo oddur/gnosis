@@ -1423,6 +1423,7 @@ export function ChangesDiff<A>({
   explained,
   symbolNotes = NO_SYMBOL_NOTES,
   fences = NO_FENCES,
+  fenceScope,
   symbolKey,
   autoView,
   changedLines,
@@ -1500,6 +1501,8 @@ export function ChangesDiff<A>({
    * above the guard's first removed line. Changes and Explanation diffs pass the same cards.
    */
   fences?: readonly FenceCard[];
+  /** Where the notes are, for a fence line's request to open one (lib/fences-cache.ts `fenceScope`); Changes has none. */
+  fenceScope?: string;
   /**
    * The file's revision key, in Changes: the file tree's symbol rows (lib/tree-symbol-sync.ts) light the symbol the
    * reader is in, as the pinned breadcrumb names it, and jump here as the outline does.
@@ -1580,6 +1583,8 @@ export function ChangesDiff<A>({
   };
   const latestGoToMove = useRef(goToMove);
   latestGoToMove.current = goToMove;
+  const latestFenceScope = useRef(fenceScope);
+  latestFenceScope.current = fenceScope;
   const latestExplained = useRef(explained?.onOpen);
   latestExplained.current = explained?.onOpen;
   const openExplained = (marker: ExplainedMarker) => latestExplained.current?.(marker);
@@ -1587,7 +1592,7 @@ export function ChangesDiff<A>({
     const metadata: unknown = annotation.metadata;
     if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} />;
     if (isSymbolNoteAnnotation(metadata)) return <SymbolNoteView note={metadata.gnosisSymbolNote} />;
-    if (isFenceAnnotation(metadata)) return <FenceNote card={metadata.gnosisFence} />;
+    if (isFenceAnnotation(metadata)) return <FenceNote card={metadata.gnosisFence} scope={latestFenceScope.current} />;
     if (isExplainedAnnotation(metadata))
       return <ExplainedNote marker={metadata.gnosisExplained} onOpen={latestExplained.current ? openExplained : undefined} />;
     if (isMoveAnnotation(metadata)) {
@@ -2731,7 +2736,7 @@ export function ChangesDiff<A>({
         <div key={`fence-lead-${block.key}`} className="diff-move-lead" data-split={split || undefined}>
           <div>
             {fenceLead.map((card) => (
-              <FenceNote key={`fence-${card.id}`} card={card} lead="left" />
+              <FenceNote key={`fence-${card.id}`} card={card} lead="left" scope={fenceScope} />
             ))}
           </div>
           {split && <div aria-hidden="true" />}

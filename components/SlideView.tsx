@@ -61,7 +61,7 @@ import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { normalizeInlineExplanations } from '@/lib/inline-explanations';
 import { placedSymbolNotes, shownSymbolNotes, type SymbolNote } from '@/lib/symbol-notes';
-import { useReviewFences } from '@/lib/fences-cache';
+import { fenceRevisionKey, fenceScope, useReviewFences } from '@/lib/fences-cache';
 import type { FenceCard } from '@/lib/fences';
 import { FileTypeIcon } from './FileTypeIcon';
 import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } from '@/lib/file-list-summary';
@@ -681,6 +681,8 @@ function SlideViewContent({
   }, [review?.symbolNotes, slide.diffHunks]);
   // Fences (lib/fences.ts): the PR's removed guards with an earlier fix behind them, by file, as Changes shows them.
   const fenceResult = useReviewFences(review);
+  const fenceRevision = fenceRevisionKey(review);
+  const fenceScopeKey = fenceRevision ? fenceScope(fenceRevision, slide.id) : undefined;
   const fences = useMemo(() => {
     const byFile = new Map<string, FenceCard[]>();
     for (const card of fenceResult?.cards ?? []) byFile.set(card.path, [...(byFile.get(card.path) ?? []), card]);
@@ -1369,6 +1371,7 @@ function SlideViewContent({
             }
             symbolNotes={showInlineExplanations ? symbolNotes.get(filePath) : undefined}
             fences={fences.get(filePath)}
+            fenceScope={fenceScopeKey}
             review={review}
             enabled={expanded}
             onAsk={onAskAboutSelection}

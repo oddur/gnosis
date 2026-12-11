@@ -3,7 +3,7 @@ import { Popover } from 'radix-ui';
 import { ShieldOff } from 'lucide-react';
 import { fenceMarkerLabel, type FenceCard } from '../lib/fences';
 import { FenceCardBody } from './FenceCard';
-import { settleFenceRequest, useFenceRequested } from '../lib/fences-cache';
+import { claimFenceRequest, useFenceRequest } from '../lib/fences-cache';
 
 /**
  * Fences (lib/fences.ts): a quiet code line right above a guard the PR removes, in the place and style of a move's note,
@@ -11,19 +11,19 @@ import { settleFenceRequest, useFenceRequested } from '../lib/fences-cache';
  * when and where the guard was added, that PR's title as written, its author, and a link to it. The same note shows in
  * Changes and in Explanation diffs (ChangesDiff places it), and the Explanation's fence line opens it by its id.
  */
-export function FenceNote({ card, lead }: { card: FenceCard; lead?: 'left' | 'right' }) {
+export function FenceNote({ card, lead, scope }: { card: FenceCard; lead?: 'left' | 'right'; scope?: string }) {
   const [open, setOpen] = useState(false);
   const label = fenceMarkerLabel(card);
-  // The Explanation's fence line asked for this card: the note comes into view and opens it.
-  const requested = useFenceRequested(card.id);
+  // The Explanation's fence line asked for this card in this note's section: the first such note comes into view and
+  // opens it. Changes' notes have no scope and never answer.
+  const requested = useFenceRequest(scope, card.id);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!requested) return;
-    settleFenceRequest(card.id);
+    if (requested === undefined || !claimFenceRequest(requested)) return;
     button.current?.scrollIntoView({ block: 'center' });
     button.current?.focus({ preventScroll: true });
     setOpen(true);
-  }, [requested, card.id]);
+  }, [requested]);
   return (
     <div
       className="diff-gap diff-move-note diff-fence-note"

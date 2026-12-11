@@ -746,7 +746,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     outline={outlineNav}
                     diagrams={overviewDiagrams}
                     end={
-                      (snapshot.openPoints?.length || snapshot.verification || snapshot.fences?.length) && (
+                      !!(snapshot.openPoints?.length || snapshot.verification || snapshot.fences?.length) && (
                         <>
                           <FencesLine cards={snapshot.fences ?? []} />
                           <ExplanationOpenPoints points={snapshot.openPoints} capped />

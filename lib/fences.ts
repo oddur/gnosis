@@ -29,6 +29,8 @@ export interface GuardCandidate {
   /** The guard's first and last line on the base side, from 1. Every line between is removed by the PR. */
   start: number;
   end: number;
+  /** The column the guard starts at, from 0: two guards on one line are told apart by it. */
+  column: number;
   /** The line blamed: the guard's first line, or for a `try` its `catch` (or `except`) line. */
   anchor: number;
   /** The anchor line's text, trimmed. */
@@ -49,7 +51,7 @@ export interface FenceOrigin {
 }
 
 export interface FenceCard {
-  /** `path:line`, unique in one result. */
+  /** `path:line:column:kind`, unique in one result (fenceCardId). */
   id: string;
   path: string;
   /** The guard's first removed line, on the base (old) side. */
@@ -85,7 +87,9 @@ export interface FencesResult {
   /** Candidates whose origin PR was found. */
   origins: number;
   cards: FenceCard[];
-  /** Candidates past the cap, or not followed in time: the result may miss cards. Never kept. */
+  /** Files or candidates past a cap: the result may miss cards, but the same request gives the same result, so it is kept. */
+  capped?: boolean;
+  /** Candidates not followed in time, or a read that failed: the result may miss cards, and the next read may not. Never kept. */
   partial?: boolean;
   /** Each candidate's trail, for the measurement script and diagnostics. */
   trails?: FenceTrail[];
@@ -93,13 +97,28 @@ export interface FencesResult {
 
 export const EMPTY_FENCES: FencesResult = { candidates: 0, origins: 0, cards: [] };
 
+/** Whether a result may be kept: anything but a time-limited or failed read. A capped one is deterministic. */
+export const keepFencesResult = (result: Pick<FencesResult, 'partial'>) => !result.partial;
+
+/** A card's id: its file, line, column and kind, so two guards on one line differ. */
+export const fenceCardId = (card: { path: string; line: number; column: number; kind: GuardKind }) =>
+  `${card.path}:${card.line}:${card.column}:${card.kind}`;
+
 /** What the renderer asks for: the PR at its comparison base and head, and the files with removed lines. */
 export interface FencesRequest {
   url: string;
   baseRepo?: string;
   baseSha: string;
   headSha: string;
+  /** The files whose guards are read: modified or renamed, with removed lines, in a language with guard rules. */
   files: { path: string; previousPath?: string; status: string; patch?: string }[];
+  /**
+   * Every other line the PR adds, normalized (`normalizeLine`), in any file: a guard that comes back there was moved,
+   * not removed. `addedUnknown` when some file's added lines could not be read (no patch, or past the cap): then no
+   * guard can be shown to be removed, and there are no candidates.
+   */
+  added?: string[];
+  addedUnknown?: boolean;
   /** Read without the reader asking: background priority and the automatic budget. */
   automatic?: boolean;
 }
@@ -126,7 +145,78 @@ export function readFencesRequest(raw: unknown): FencesRequest {
     return { path, status, ...(previousPath ? { previousPath } : {}), ...(patch ? { patch } : {}) };
   });
   const baseRepo = text(value.baseRepo, 300);
-  return { url, baseSha, headSha, files, ...(baseRepo ? { baseRepo } : {}), ...(value.automatic === true ? { automatic: true } : {}) };
+  const added = value.added === undefined ? undefined : Array.isArray(value.added) && value.added.length <= FENCE_ADDED_LINES && value.added.every((line) => typeof line === 'string' && line.length <= FENCE_ADDED_LINE_CHARS) ? (value.added as string[]) : undefined;
+  // Added lines that do not read as such are unknown: fail closed.
+  const addedUnknown = value.addedUnknown === true || (value.added !== undefined && added === undefined);
+  return {
+    url,
+    baseSha,
+    headSha,
+    files,
+    ...(added ? { added } : {}),
+    ...(addedUnknown ? { addedUnknown: true } : {}),
+    ...(baseRepo ? { baseRepo } : {}),
+    ...(value.automatic === true ? { automatic: true } : {}),
+  };
+}
+
+/** The other files' added lines a request carries at most, and how long each may be once normalized. */
+export const FENCE_ADDED_LINES = 50_000;
+export const FENCE_ADDED_LINE_CHARS = 2_000;
+/** The guard files a request carries at most. */
+export const FENCE_REQUEST_FILES = 200;
+
+/** One file of a PR's change list, as Changes or GitHub's file list gives it. */
+export interface FenceChangeFile {
+  path: string;
+  previousPath?: string;
+  status: string;
+  additions?: number;
+  deletions?: number;
+  patch?: string;
+}
+
+/**
+ * A PR's file list as a Fences request, for the app and the measurement script alike. `guardFile` says which files'
+ * guards are read (a language with rules); those with removed lines and a readable patch go in `files`, up to
+ * FENCE_REQUEST_FILES. Every other file's added lines go in `added`, normalized and deduplicated, so a guard moved into
+ * an added file, or one past the file cap, is seen as moved. A file in a guard language that adds lines without a
+ * readable patch makes the added lines unknown (fail closed).
+ */
+export function buildFencesRequest(
+  pr: { url: string; baseRepo?: string; baseSha: string; headSha: string },
+  changes: readonly FenceChangeFile[],
+  guardFile: (path: string) => boolean
+): FencesRequest {
+  const files: FencesRequest['files'] = [];
+  const added = new Set<string>();
+  let addedUnknown = false;
+  for (const file of changes) {
+    const readable = !!file.patch && file.patch.length <= FENCE_CAPS.patchChars;
+    const guards = guardFile(file.previousPath ?? file.path) || guardFile(file.path);
+    const removedLines = file.deletions === undefined ? readable && patchLines(file.patch).removed.size > 0 : file.deletions > 0;
+    if (readable && guards && removedLines && file.status !== 'added' && files.length < FENCE_REQUEST_FILES) {
+      files.push({ path: file.path, ...(file.previousPath ? { previousPath: file.previousPath } : {}), status: file.status, patch: file.patch });
+      continue;
+    }
+    if (!readable) {
+      if (guards && file.status !== 'deleted' && file.status !== 'removed' && (file.additions ?? 1) > 0) addedUnknown = true;
+      continue;
+    }
+    for (const line of patchLines(file.patch).added.values()) {
+      const normalized = normalizeLine(line);
+      if (normalized && normalized.length <= FENCE_ADDED_LINE_CHARS) added.add(normalized);
+    }
+  }
+  if (added.size > FENCE_ADDED_LINES) addedUnknown = true;
+  return {
+    url: pr.url,
+    ...(pr.baseRepo ? { baseRepo: pr.baseRepo } : {}),
+    baseSha: pr.baseSha,
+    headSha: pr.headSha,
+    files,
+    ...(addedUnknown ? { addedUnknown: true } : added.size ? { added: [...added] } : {}),
+  };
 }
 
 // ── Patches ─────────────────────────────────────────────────────────────────
@@ -215,7 +305,9 @@ export function followDecision(commit: CommitInfo, text: string, path: string): 
     for (const [line, content] of lines.added) if (normalizeLine(content) === wanted) added.push({ file, line });
     for (const [line, content] of lines.removed) if (normalizeLine(content) === wanted) removed.push({ file, line, text: content });
   }
-  if (!added.length) return { kind: 'unclear', why: missingPatch ? 'patch missing' : commit.truncated ? 'file list cut' : 'line not added here' };
+  // The guard's own file without a patch: what the commit did there cannot be read, whatever the other files show.
+  if (missingPatch) return { kind: 'unclear', why: 'patch missing' };
+  if (!added.length) return { kind: 'unclear', why: commit.truncated ? 'file list cut' : 'line not added here' };
   // A cut file list could hide the copy the line moved from.
   if (commit.truncated) return { kind: 'unclear', why: 'file list cut' };
   if (!removed.length) return { kind: 'introduced' };
@@ -352,9 +444,10 @@ export function readFenceCards(value: unknown): FenceCard[] {
       typeof origin.mergedAt !== 'string'
     )
       return [];
+    const id = typeof card.id === 'string' && card.id.length <= 2200 && card.id.startsWith(`${card.path}:${card.line}:`) ? card.id : `${card.path}:${card.line}:0:${kind}`;
     return [
       {
-        id: `${card.path}:${card.line}`,
+        id,
         path: card.path,
         line: card.line,
         kind,

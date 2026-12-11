@@ -64,6 +64,8 @@ void test('followDecision fails closed: no patch, a cut file list, several copie
   assert.equal(followDecision(twice, 'if (x) {', 'a.ts').kind, 'moved');
   assert.equal(followDecision(commit(twice.files.slice(1).concat({ path: 'd.ts', status: 'modified', patch: '@@ -1,0 +1,1 @@\n+if (x) {' })), 'if (x) {', 'd.ts').kind, 'unclear');
   assert.equal(followDecision(commit([added]), '   ', 'a.ts').kind, 'unclear');
+  // The guard's own file has no patch: another file adding the line proves nothing about it.
+  assert.deepEqual(followDecision(commit([{ path: 'a.ts', status: 'modified' }, { path: 'b.ts', status: 'modified', patch: '@@ -1,0 +1,1 @@\n+if (x) {' }]), 'if (x) {', 'a.ts'), { kind: 'unclear', why: 'patch missing' });
 });
 
 const pull = (extra: Partial<CommitPull>): CommitPull => ({ number: 1, title: 'x', url: 'https://github.com/o/r/pull/1', merged: true, mergedAt: '2026-01-01T00:00:00Z', ...extra });
@@ -104,7 +106,7 @@ void test('bug labels and grab-bag titles', () => {
 });
 
 const card = (number: number, line: number, extra: Partial<FenceCard['origin']> = {}): FenceCard => ({
-  id: `a.ts:${line}`,
+  id: `a.ts:${line}:0:if`,
   path: 'a.ts',
   line,
   kind: 'if',
@@ -132,6 +134,8 @@ void test('words: the age, the card line and the Brief line', () => {
 void test('readFenceCards keeps well-formed cards only, with a GitHub link', () => {
   const good = card(1, 2);
   assert.deepEqual(readFenceCards([good]), [good]);
+  // An id that names another place is rebuilt from the card's own.
+  assert.equal(readFenceCards([{ ...good, id: 'elsewhere' }])[0].id, 'a.ts:2:0:if');
   assert.deepEqual(readFenceCards([{ ...good, origin: { ...good.origin, url: 'javascript:alert(1)' } }, { ...good, kind: 'loop' }, null, 'x']), []);
   assert.deepEqual(readFenceCards('nope'), []);
 });

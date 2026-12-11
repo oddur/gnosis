@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import { githubCacheFor } from '../lib/github-client';
-import { EMPTY_FENCES, fencesKey, readFenceCards, type CommitInfo, type FencesRequest, type FencesResult, type GuardCandidate } from '../lib/fences';
+import { EMPTY_FENCES, fencesKey, keepFencesResult, readFenceCards, type CommitInfo, type FencesRequest, type FencesResult, type GuardCandidate } from '../lib/fences';
 import { detectFences, type FenceSources } from '../lib/fences-pipeline';
 import { gitHubFenceHistory, type FenceStore } from '../lib/fences-github';
 import type { LocalClones } from '../lib/local-clone';
@@ -12,7 +12,8 @@ import type { LocalClones } from '../lib/local-clone';
  * two commits with no history, so blame there would name the base commit for every line.
  *
  * One result is kept per PR, comparison base and head: in memory, and in the account's GitHub cache so a later open
- * reads nothing. A partial result (a cap, the time limit, a failed read) is returned but never kept.
+ * reads nothing. A capped result is kept (the same request gives the same result); a partial one (the time limit, a
+ * failed read) is returned but never kept.
  */
 export interface FencesServiceDeps {
   /** The guards among a base text's removed lines, parsed in the tree-sitter worker. */
@@ -93,7 +94,7 @@ export function createFencesService(deps: FencesServiceDeps) {
       return value;
     }
     const work = detectFences(request, sources(request, client, repo), { repo, now: deps.now }).then((result) => {
-      if (result.partial) results.delete(key);
+      if (!keepFencesResult(result)) results.delete(key);
       else cache?.set(resultKey(request), result);
       return result;
     });

@@ -30,7 +30,7 @@ import { useFileKindOverrides } from '../lib/use-raw-file-filters';
 import type { DiffAppearance } from '../lib/review-diff';
 import { LookCloselyLine } from './LookCloselyLine';
 import { FencesLine } from './FencesLine';
-import { fenceSection, requestFenceOpen, useReviewFences } from '../lib/fences-cache';
+import { clearFenceRequest, fenceRevisionKey, fenceScope, fenceSection, requestFenceOpen, useReviewFences } from '../lib/fences-cache';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms } from '../lib/explanation-terms';
@@ -341,16 +341,20 @@ export function ExplanationReader({
   // Fences (lib/fences.ts): one quiet line when the PR removes guards that earlier fixes added. A number goes to the
   // section whose code shows the guard and opens its card there; a guard no section shows opens nothing in place.
   const fences = useReviewFences(review);
+  const fenceRevision = fenceRevisionKey(review);
+  // A request this reader made lapses with it.
+  useEffect(() => clearFenceRequest, []);
   const fencesLine = (
     <FencesLine
       cards={fences?.cards ?? []}
       onOpen={(card) => {
         const section = fenceSection(review, card);
-        if (section === undefined) {
+        const slide = section === undefined ? undefined : review.slides[section - 1];
+        if (section === undefined || !slide || !fenceRevision) {
           window.open(card.origin.url, '_blank', 'noopener');
           return;
         }
-        requestFenceOpen(card.id);
+        requestFenceOpen(fenceScope(fenceRevision, slide.id), card.id);
         navigate(section, undefined, { keepFocus: true });
       }}
     />

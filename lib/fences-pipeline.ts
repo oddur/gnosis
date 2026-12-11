@@ -1,5 +1,6 @@
 import {
   FENCE_CAPS,
+  fenceCardId,
   fixReason,
   followDecision,
   normalizeLine,
@@ -25,7 +26,8 @@ import { syntaxLanguage } from './syntax-scope';
  * (scripts/fences-measure.ts: GitHub) and the unit tests (fakes) run the same steps.
  *
  * Capped: at most `candidates` guards per PR, `files` files read, `hops` commits followed past moves and reformats, and
- * `budgetMs` in all. Past a cap, or after a read that failed, the result is `partial`. Fail closed: a trail that is not
+ * `budgetMs` in all. Past a file or candidate cap the result is `capped` (kept: the same request gives the same result);
+ * past the time limit, or after a read that failed, it is `partial` (never kept). Fail closed: a trail that is not
  * clear gives no card.
  */
 
@@ -60,10 +62,12 @@ export interface FenceRun {
 /**
  * The files with guard rules whose patch removes lines: modified or renamed (an added file has no old side, and a
  * deleted file removes its code, not a guard), not a test or generated file, in a language with rules. `readded` is
- * every line the PR adds, in any file, normalized: a guard that comes back elsewhere was moved, not removed.
+ * every line the PR adds, in any file (these files' patches and the request's `added`), normalized: a guard that comes
+ * back elsewhere was moved, not removed. When the added lines are unknown, no file is read: fail closed.
  */
-export function fenceFiles(request: Pick<FencesRequest, 'files'>) {
-  const readded = new Set<string>();
+export function fenceFiles(request: Pick<FencesRequest, 'files' | 'added' | 'addedUnknown'>) {
+  if (request.addedUnknown) return [];
+  const readded = new Set<string>(request.added ?? []);
   const files = request.files.flatMap((file) => {
     if (!file.patch) return [];
     const lines = patchLines(file.patch);
@@ -89,6 +93,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
   const now = run.now ?? Date.now;
   const deadline = now() + caps.budgetMs;
   let partial = false;
+  let capped = false;
   /** Throws Skip once the run is out of time or stopped: what is left is not read. */
   const go = () => {
     if (run.signal?.aborted || now() > deadline) throw new Skip();
@@ -96,7 +101,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
 
   // ── Candidates, in the files' order ──
   const files = fenceFiles(request);
-  if (files.length > caps.files) partial = true;
+  if (files.length > caps.files) capped = true;
   const candidates: { file: (typeof files)[number]; guard: GuardCandidate }[] = [];
   for (const file of files.slice(0, caps.files)) {
     if (candidates.length > caps.candidates) break;
@@ -113,7 +118,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
       if (error instanceof Skip) break;
     }
   }
-  if (candidates.length > caps.candidates) partial = true;
+  if (candidates.length > caps.candidates) capped = true;
   const chosen = candidates.slice(0, caps.candidates);
 
   // ── Each candidate's trail ──
@@ -148,7 +153,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
       const reason = fixReason(pull);
       if (!reason || !pull.mergedAt) return { trail: { ...trail, outcome: 'not-fix' } };
       const card: FenceCard = {
-        id: `${file.path}:${guard.start}`,
+        id: fenceCardId({ path: file.path, line: guard.start, column: guard.column, kind: guard.kind }),
         path: file.path,
         line: guard.start,
         kind: guard.kind,
@@ -186,6 +191,7 @@ export async function detectFences(request: FencesRequest, sources: FenceSources
     candidates: chosen.length,
     origins: trails.filter((trail) => trail.pr).length,
     cards,
+    ...(capped ? { capped: true } : {}),
     ...(partial ? { partial: true } : {}),
     trails,
   };

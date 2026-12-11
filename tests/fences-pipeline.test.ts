@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectFences, fenceFiles, type FenceSources } from '../lib/fences-pipeline';
-import type { CommitInfo, CommitPull, FencesRequest, GuardCandidate } from '../lib/fences';
+import { buildFencesRequest, keepFencesResult, type CommitInfo, type CommitPull, type FencesRequest, type GuardCandidate } from '../lib/fences';
 
 /**
  * Fences' pipeline (lib/fences-pipeline.ts) on fake history: following a line through moves to the commit that wrote
@@ -20,7 +20,7 @@ function request(files = 1): FencesRequest {
     files: Array.from({ length: files }, (_, i) => ({ path: `src/f${i}.ts`, status: 'modified', patch: `@@ -10,1 +10,0 @@\n-${GUARD}` })),
   };
 }
-const guard = (line = 10): GuardCandidate => ({ kind: 'if', start: line, end: line, anchor: line, text: GUARD });
+const guard = (line = 10, column = 2): GuardCandidate => ({ kind: 'if', start: line, end: line, column, anchor: line, text: GUARD });
 const merged = (number: number, title: string, extra: Partial<CommitPull> = {}): CommitPull => ({
   number,
   title,
@@ -73,7 +73,7 @@ void test('a guard written by a fix PR gets a card with that PR', async () => {
   assert.equal(result.origins, 1);
   assert.equal(result.partial, undefined);
   assert.deepEqual(result.cards.map((card) => [card.id, card.origin.number, card.origin.title, card.origin.author, card.origin.reason, card.commit]), [
-    ['src/f0.ts:10', 312, 'Fix crash when the user is missing', 'ana', 'title', origin],
+    ['src/f0.ts:10:2:if', 312, 'Fix crash when the user is missing', 'ana', 'title', origin],
   ]);
 });
 
@@ -120,22 +120,23 @@ void test('fail closed: an unclear trail, a merge parent, too many hops, no PR, 
   assert.equal(await outcome({ ...base, pulls: { [a]: [merged(3, 'Add a dashboard')] } }), 'not-fix');
 });
 
-void test('caps: at most 15 candidates per PR, then partial; a failed read or the time limit is partial too', async () => {
+void test('caps: at most 15 candidates per PR, then capped and kept; a failed read or the time limit is partial and not kept', async () => {
   const many = sources({ guards: () => Array.from({ length: 10 }, (_, i) => guard(10 + i)) });
   const result = await detectFences(request(3), many, { repo: 'o/r' });
   assert.equal(result.candidates, 15);
-  assert.equal(result.partial, true);
+  // Past a cap the same request gives the same result: kept, so an over-cap PR is not read again on every file.
+  assert.deepEqual([result.capped, result.partial, keepFencesResult(result)], [true, undefined, true]);
   // Two files read: the third is past the cap before it is read.
   assert.deepEqual(many.calls.filter((call) => call.startsWith('read')), ['read src/f0.ts', 'read src/f1.ts']);
 
   const failing = await detectFences(request(), sources({ fail: 'blame' }), { repo: 'o/r' });
-  assert.deepEqual([failing.partial, failing.trails?.[0].outcome, failing.cards.length], [true, 'skipped', 0]);
+  assert.deepEqual([failing.partial, failing.trails?.[0].outcome, failing.cards.length, keepFencesResult(failing)], [true, 'skipped', 0, false]);
 
   // A fake clock: the run starts at 0, and parsing takes it past the limit before the first blame.
   let clock = 0;
   const late = sources({});
   const slow = await detectFences(request(), { ...late, guards: async () => ((clock = 100), [guard()]) }, { repo: 'o/r', now: () => clock, caps: { budgetMs: 50 } });
-  assert.deepEqual([slow.partial, slow.trails?.[0]?.outcome], [true, 'skipped']);
+  assert.deepEqual([slow.partial, slow.trails?.[0]?.outcome, keepFencesResult(slow)], [true, 'skipped', false]);
   assert.ok(!late.calls.some((call) => call.startsWith('blame')), 'nothing is blamed after the limit');
 });
 
@@ -157,4 +158,43 @@ void test('fenceFiles: only modified files in languages with rules, never tests,
   ]);
   // Lines added anywhere in the PR, the added file's too: a guard that comes back there was moved.
   assert.deepEqual(files[0].readded, ['other();', 'if(y)return;', 'onlyadded']);
+});
+
+const guardTs = (path: string) => path.endsWith('.ts');
+
+void test('the request carries every other file\'s added lines: a guard moved into an added file is not removed', async () => {
+  const changes = [
+    { path: 'src/f0.ts', status: 'modified', additions: 0, deletions: 1, patch: `@@ -10,1 +10,0 @@\n-${GUARD}` },
+    // The guard moved into a new file, which has no removed lines and is not read for guards.
+    { path: 'src/moved.ts', status: 'added', additions: 1, deletions: 0, patch: `@@ -0,0 +1,1 @@\n+    ${GUARD}` },
+    { path: 'README.md', status: 'modified', additions: 1, deletions: 0, patch: '@@ -1,0 +1,1 @@\n+Docs' },
+  ];
+  const built = buildFencesRequest({ url: 'https://github.com/o/r/pull/9', baseSha: BASE, headSha: sha('h') }, changes, guardTs);
+  assert.deepEqual(built.files.map((file) => file.path), ['src/f0.ts']);
+  assert.deepEqual(built.added, ['if(!user)return;', 'Docs']);
+  assert.deepEqual(fenceFiles(built)[0].readded, ['if(!user)return;', 'Docs']);
+  // So the guard is never a candidate: the fake parser is asked with the moved line among the added ones.
+  const asked: string[][] = [];
+  const s = sources({});
+  await detectFences(built, { ...s, guards: async (_path, _text, _removed, readded) => (asked.push(readded), readded.includes('if(!user)return;') ? [] : [guard()]) }, { repo: 'o/r' });
+  assert.ok(asked[0]?.includes('if(!user)return;'));
+
+  // A code file that adds lines without a readable patch: what it adds is unknown, so no guard is read (fail closed).
+  const unknown = buildFencesRequest({ url: 'u', baseSha: BASE, headSha: sha('h') }, [changes[0], { path: 'src/huge.ts', status: 'modified', additions: 900, deletions: 0 }], guardTs);
+  assert.equal(unknown.addedUnknown, true);
+  assert.deepEqual(fenceFiles(unknown), []);
+  // A file without a patch in a language with no guard rules (a lockfile) changes nothing.
+  assert.equal(buildFencesRequest({ url: 'u', baseSha: BASE, headSha: sha('h') }, [changes[0], { path: 'pnpm-lock.yaml', status: 'modified', additions: 9 }], guardTs).addedUnknown, undefined);
+});
+
+void test('two guards on one line get different card ids', async () => {
+  const origin = sha('1');
+  const s = sources({
+    guards: () => [guard(10, 2), { ...guard(10, 20), kind: 'exit' }],
+    blame: { [`${BASE}:src/f0.ts:10`]: { commit: origin } },
+    commits: { [origin]: introduced(origin) },
+    pulls: { [origin]: [merged(312, 'Fix crash')] },
+  });
+  const result = await detectFences(request(), s, { repo: 'o/r' });
+  assert.deepEqual(result.cards.map((card) => card.id), ['src/f0.ts:10:2:if', 'src/f0.ts:10:20:exit']);
 });

@@ -6,7 +6,8 @@ import * as TreeSitter from 'web-tree-sitter';
 import { createSyntaxEngine, syntaxLanguage } from '../lib/syntax-scope';
 import { detectFences } from '../lib/fences-pipeline';
 import { gitHubFenceHistory } from '../lib/fences-github';
-import type { FenceOutcome, FencesRequest, FencesResult } from '../lib/fences';
+import { buildFencesRequest, type FenceOutcome, type FencesResult } from '../lib/fences';
+import { guardLanguage } from '../lib/fences-guards';
 
 /**
  * npm run fences:measure -- --repo <owner/name> [--limit 30] [--json]
@@ -58,18 +59,22 @@ async function main() {
     const { data: compare } = await client.repos.compareCommitsWithBasehead({ owner, repo: name, basehead: `${pr.base}...${pr.head}`, per_page: 1 });
     const baseSha = compare.merge_base_commit.sha;
     const files = await client.paginate(client.pulls.listFiles, { owner, repo: name, pull_number: pr.number, per_page: 100 });
-    const request: FencesRequest = {
-      url: `https://github.com/${repo}/pull/${pr.number}`,
-      baseRepo: repo,
-      baseSha,
-      headSha: pr.head,
-      files: files.map((file) => ({
+    // The app's own request builder (lib/fences.ts), from GitHub's file list as Changes gets it.
+    const request = buildFencesRequest(
+      { url: `https://github.com/${repo}/pull/${pr.number}`, baseRepo: repo, baseSha, headSha: pr.head },
+      files.map((file) => ({
         path: file.filename,
         ...(file.previous_filename ? { previousPath: file.previous_filename } : {}),
         status: file.status === 'removed' ? 'deleted' : file.status,
+        additions: file.additions,
+        deletions: file.deletions,
         ...(file.patch ? { patch: file.patch } : {}),
       })),
-    };
+      (path) => {
+        const language = syntaxLanguage(path);
+        return !!language && guardLanguage(language);
+      }
+    );
     const result = await detectFences(
       request,
       {
@@ -91,7 +96,7 @@ async function main() {
       { repo }
     );
     rows.push({ number: pr.number, title: pr.title, files: files.length, result, ms: Date.now() - started });
-    process.stderr.write(`#${pr.number}: ${result.candidates} candidates, ${result.origins} origins, ${result.cards.length} cards${result.partial ? ' (partial)' : ''}\n`);
+    process.stderr.write(`#${pr.number}: ${result.candidates} candidates, ${result.origins} origins, ${result.cards.length} cards${result.partial ? ' (partial)' : result.capped ? ' (capped)' : ''}\n`);
   }
 
   if (args.includes('--json')) {
@@ -104,12 +109,13 @@ async function main() {
   console.log('PR      cand  orig  cards  time   title');
   for (const row of rows)
     console.log(
-      `#${String(row.number).padEnd(6)}${String(row.result.candidates).padStart(4)}${String(row.result.origins).padStart(6)}${String(row.result.cards.length).padStart(7)}${`${(row.ms / 1000).toFixed(1)}s`.padStart(7)}${row.result.partial ? '*' : ' '}  ${row.title.slice(0, 70)}`
+      `#${String(row.number).padEnd(6)}${String(row.result.candidates).padStart(4)}${String(row.result.origins).padStart(6)}${String(row.result.cards.length).padStart(7)}${`${(row.ms / 1000).toFixed(1)}s`.padStart(7)}${row.result.partial ? '*' : row.result.capped ? '+' : ' '}  ${row.title.slice(0, 70)}`
     );
   const total = (pick: (r: FencesResult) => number) => rows.reduce((sum, row) => sum + pick(row.result), 0);
   console.log(`\nTotals: ${total((r) => r.candidates)} guard candidates, ${total((r) => r.origins)} origins found, ${total((r) => r.cards.length)} cards in ${rows.filter((r) => r.result.cards.length).length} of ${rows.length} PRs.`);
   console.log(`Outcomes: ${[...outcomes].map(([outcome, count]) => `${outcome} ${count}`).join(', ')}`);
-  if (rows.some((row) => row.result.partial)) console.log('* partial: a cap or the time limit was reached, or a read failed.');
+  if (rows.some((row) => row.result.capped)) console.log('+ capped: more files or candidates than the caps.');
+  if (rows.some((row) => row.result.partial)) console.log('* partial: the time limit was reached, or a read failed.');
   console.log('\nCards:');
   for (const row of rows)
     for (const card of row.result.cards)

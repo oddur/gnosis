@@ -48,7 +48,7 @@ export const fencesHunk = () => {
 
 export const FENCE_CARDS: FenceCard[] = [
   {
-    id: `${FENCES_FILE}:2`,
+    id: `${FENCES_FILE}:2:2:if`,
     path: FENCES_FILE,
     line: 2,
     kind: 'if',
@@ -64,7 +64,7 @@ export const FENCE_CARDS: FenceCard[] = [
     },
   },
   {
-    id: `${FENCES_FILE}:6`,
+    id: `${FENCES_FILE}:6:2:if`,
     path: FENCES_FILE,
     line: 6,
     kind: 'if',

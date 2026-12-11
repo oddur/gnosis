@@ -125,6 +125,33 @@ void test('Java and C#: if and try/catch', async () => {
   assert.deepEqual(await guards('csharp', csharp), ['if@3-3:3', 'try@4-5:5']);
 });
 
+void test('a break that leaves a switch is no guard; one inside a condition is', async () => {
+  const source = `function f(x) {
+  for (const y of x) {
+    switch (y) {
+      case 1:
+        go();
+-        break;
+      case 2:
+-        if (stop) break;
+        go();
+    }
+  }
+}`;
+  assert.deepEqual(await guards('typescript', source), ['if@8-8:8']);
+  const go = `package m
+
+func f(x int) {
+	for {
+		switch x {
+		case 1:
+-			break
+		}
+	}
+}`;
+  assert.deepEqual(await guards('go', go), []);
+});
+
 void test('languages without guard rules, and no removed lines, find nothing', async () => {
   assert.deepEqual(await guards('json', `{\n-  "a": 1\n}`), []);
   assert.deepEqual(await guards('typescript', `function f(x) {\n  if (!x) return;\n}`), []);

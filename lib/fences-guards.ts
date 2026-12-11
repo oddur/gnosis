@@ -55,10 +55,15 @@ export const guardLanguage = (language: SyntaxLanguage) => !!IF_TYPES[language];
 const isLetElse = (node: TreeSitter.Node) =>
   node.type === 'let_declaration' && node.children.some((child) => child?.type === 'else');
 
+/** A switch, or one of its cases: a `break` there leaves the switch, which is no guard. */
+const SWITCH_TYPE = /switch|_case$|select_statement/;
+
 function insideCondition(node: TreeSitter.Node, ifTypes: readonly string[]): boolean {
+  const isBreak = node.type.startsWith('break');
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (ifTypes.includes(parent.type) || isLetElse(parent)) return true;
     if (FUNCTION_TYPE.test(parent.type)) return false;
+    if (isBreak && SWITCH_TYPE.test(parent.type)) return false;
   }
   return false;
 }
@@ -103,7 +108,7 @@ export function findGuards(
       const anchorText = (lines[anchor - 1] ?? '').trim();
       const normalized = normalizeLine(anchorText);
       if (normalized && !readded.has(normalized)) {
-        found.push({ kind, start, end, anchor, text: anchorText });
+        found.push({ kind, start, end, column: node.startPosition.column, anchor, text: anchorText });
         return;
       }
     }
