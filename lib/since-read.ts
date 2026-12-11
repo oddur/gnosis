@@ -288,12 +288,14 @@ export function explanationUpdate(entry: { id: string; reuse?: { from: string; w
 export function explanationStateLabel(entry: { id: string; reuse?: { from: string; written: number } }, opened: string | undefined): string {
   const update = explanationUpdate(entry, opened);
   if (!update) return 'Explanation ready';
+  // An update that wrote nothing again says only that it updated: "0 sections rewritten" reads as a fault.
+  if (update.written === 0) return 'Explanation updated';
   return update.written !== undefined ? `Explanation updated · ${sectionsRewritten(update.written)}` : 'Explanation updated since you read';
 }
 
 /** The same update in a badge's few words (Triage's rows, lib/triage-badges.ts): "Updated · 2 rewritten". */
 export const explanationUpdateBadge = (update: { written?: number }) =>
-  update.written !== undefined ? `Updated · ${update.written.toLocaleString()} rewritten` : 'Updated since you read';
+  update.written === 0 ? 'Updated' : update.written !== undefined ? `Updated · ${update.written.toLocaleString()} rewritten` : 'Updated since you read';
 
 /** "2 sections rewritten": what an update after a push wrote again. */
 export const sectionsRewritten = (written: number) => `${plural(written, 'section')} rewritten`;

@@ -33,6 +33,11 @@ void test('Updated: the queue’s words, with the count only when it follows the
   assert.equal(behind.kind, 'updated');
   assert.match(behind.text, /since you read/i);
   assert.doesNotMatch(behind.text, /\d/);
+  // An update that rewrote nothing says Updated, with no count, here and in the queue's line.
+  const [none] = triageBadges({ explanation: { ...update, reuse: { from: 'v1', written: 0 } }, opened: 'v1' });
+  assert.equal(none.kind, 'updated');
+  assert.doesNotMatch(none.text, /\d|rewritten/);
+  assert.doesNotMatch(none.label, /\d|rewritten/);
   // An update of an older head shows nothing: the PR changed since it.
   assert.deepEqual(kinds({ explanation: { ...update, current: false }, opened: 'v1' }), []);
   // Updated takes the place of Explanation ready: both would name the same explanation.
@@ -75,11 +80,18 @@ void test('A step’s source: its item’s completed explanation on this PR, cur
   assert.deepEqual(source.explanation, { id: 'v2', reuse: review.reuse, current: true, unread: true });
   // For an older version of the subject: kept, not current.
   assert.equal(triageBadgeSource(item({ review, reviewOutdated: true } as Partial<QueueItem>), pr).explanation?.current, false);
+  // Changed since your GitHub review (a re-review): the explanation of this head is still current, its badges stay.
+  const rereview = triageBadgeSource(item({ review, attention: 'updated' } as Partial<QueueItem>), pr);
+  assert.equal(rereview.explanation?.current, true);
+  assert.deepEqual(triageBadges({ explanation: rereview.explanation, opened: 'v1' }).map((badge) => badge.kind), ['updated']);
   // Still generating: none.
   assert.equal(triageBadgeSource(item({ review: { ...review, status: 'generating' } } as Partial<QueueItem>), pr).explanation, undefined);
-  // A stack's explanation belongs to the PR it names: another member's step has none.
+  // An explanation of one PR of a stack belongs to that PR: another member's step has none.
   const other = member(2);
-  const stack = { subject: { id: 'stack', members: [pr, other] }, attention: 'requested', review } as unknown as QueueItem;
+  const stack = { subject: { id: 'stack', kind: 'stack', members: [pr, other] }, attention: 'requested', review } as unknown as QueueItem;
   assert.equal(triageBadgeSource(stack, other).explanation, undefined);
   assert.ok(triageBadgeSource(stack, pr).explanation);
+  // The stack's own explanation covers every member: each member's step shows it.
+  const whole = { ...stack, review: { ...review, snapshot: { subject: { id: 'stack' } } } } as unknown as QueueItem;
+  assert.equal(triageBadgeSource(whole, other).explanation?.id, 'v2');
 });

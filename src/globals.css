@@ -6532,6 +6532,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .triage-badge:first-child { flex:none; max-width:100%; }
 .triage-badge:is([data-triage-badge=updated], [data-triage-badge=ready]) { background:var(--accent); border-color:var(--ring); color:var(--accent-foreground); }
 .triage-row[aria-current=true] .triage-badge { border-color:var(--ring); color:inherit; }
+/* On the selected row's accent tint, the accent badge takes the card's fill, so it stays a badge and not a ring. */
+.triage-row[aria-current=true] .triage-badge:is([data-triage-badge=updated], [data-triage-badge=ready]) { background:var(--card); color:var(--card-foreground); }
 .triage-more { margin:4px 0 0 30px; padding:2px 0; font-size:var(--type-caption); color:var(--muted-foreground); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); text-underline-offset:3px; }
 .triage-more:hover { color:var(--foreground); }
 /* Narrow: one line above the card, "3 of 9 · Next up", that opens the list as a popover. */

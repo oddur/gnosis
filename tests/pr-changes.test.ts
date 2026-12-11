@@ -272,6 +272,9 @@ void test('Viewed is shared by revision, retained only for unchanged content, an
   assert.deepEqual(count, { viewed: 1, total: next.files.length });
   assert.equal(viewedFileCount(url, 'base', 'head2'), count);
   assert.equal(viewedFileCount(url, 'base', 'head3'), undefined);
+  // A mark on another PR changes the store's version, not this count: the same object, so its row does not render.
+  void markFileViewed(key(url + '2', 'src/new.ts', 'head2'), true);
+  assert.equal(viewedFileCount(url, 'base', 'head2'), count);
   void markFileViewed(key(url, 'src/new.ts', 'head2'), false);
   assert.deepEqual(viewedFileCount(url, 'base', 'head2'), { viewed: 0, total: next.files.length });
   assert.equal(isFileViewed(key(url, 'src/new.ts', 'head1')), false);

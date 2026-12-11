@@ -1,4 +1,3 @@
-import { explanationFor } from './attention';
 import { explanationStateLabel, explanationUpdate, explanationUpdateBadge } from './since-read';
 import type { QueueItem, ReviewMember } from './workbench';
 
@@ -60,15 +59,17 @@ export interface TriageBadgeSource {
 
 /**
  * A step's source: its item's saved explanation when it is completed and on this PR or, for a stack, on the stack as a
- * whole (lib/attention.ts `explanationFor`, which says whether it is current).
+ * whole, which every member's step shows. Current while it explains the subject as it is now (not `reviewOutdated`),
+ * whatever the item's attention: a PR that changed since your GitHub review keeps its explanation's badges.
  */
 export function triageBadgeSource(item: QueueItem, member: ReviewMember): TriageBadgeSource {
   const { review } = item;
   const members = item.subject.members;
   const owner = review && (members.some((one) => one.url === review.prUrl) ? review.prUrl : members[0]?.url);
+  const wholeStack = item.subject.kind === 'stack' && review?.snapshot?.subject.id === item.subject.id;
   const explanation =
-    review && (review.status ?? 'completed') === 'completed' && owner === member.url
-      ? { id: review.id, ...(review.reuse ? { reuse: review.reuse } : {}), current: !!explanationFor(item, member.url), unread: !!review.unread }
+    review && (review.status ?? 'completed') === 'completed' && (owner === member.url || wholeStack)
+      ? { id: review.id, ...(review.reuse ? { reuse: review.reuse } : {}), current: !item.reviewOutdated, unread: !!review.unread }
       : undefined;
   return { subject: item.subject.id, ...(explanation ? { explanation } : {}), pr: { url: member.url, baseSha: member.baseSha, headSha: member.headSha } };
 }

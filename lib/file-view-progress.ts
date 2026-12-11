@@ -273,25 +273,24 @@ export interface ViewedFileCount {
   viewed: number;
   total: number;
 }
-// Counted per progress version, in one place: every Triage row reads its PR's count during render.
-let countedVersion = -1;
-const counted = new Map<string, ViewedFileCount | undefined>();
+// Counted once per progress version, in one place: every Triage row reads its PR's count during render.
+const counted = new Map<string, { version: number; count: ViewedFileCount | undefined }>();
 /**
  * How many of a PR's files at this head read as viewed, of the files its list showed there (`registerChangeProgress`).
  * Undefined until the PR's files at this head are registered: Gnosis does not know them before the PR is opened.
- * The same object while nothing changes, for `useSyncExternalStore`.
+ * The same object while its numbers stay the same, through marks on other PRs, so only a row whose count changed
+ * renders again (`useSyncExternalStore`).
  */
 export function viewedFileCount(url: string, baseSha: string, headSha: string): ViewedFileCount | undefined {
-  if (countedVersion !== version) {
-    counted.clear();
-    countedVersion = version;
-  }
   const key = headKey(url, baseSha, headSha);
-  if (counted.has(key)) return counted.get(key);
+  const known = counted.get(key);
+  if (known?.version === version) return known.count;
   const s = load();
   const revisions = revisionsByHead(s).get(key);
-  const count = revisions?.length ? { viewed: revisions.filter((revision) => !!s.marks[s.aliases[revision] ?? revision]).length, total: revisions.length } : undefined;
-  counted.set(key, count);
+  const viewed = revisions?.filter((revision) => !!s.marks[s.aliases[revision] ?? revision]).length ?? 0;
+  const before = known?.count;
+  const count = !revisions?.length ? undefined : before?.viewed === viewed && before.total === revisions.length ? before : { viewed, total: revisions.length };
+  counted.set(key, { version, count });
   return count;
 }
 /** `viewedFileCount`, followed: a row shows the new count after each Viewed mark. Nothing for a PR not given. */
