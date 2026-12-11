@@ -37,8 +37,8 @@ npm run typecheck
 
 ## Deploy (after the checklist)
 
-Do these steps once, after the design checklist is done: gnosis.to is on Cloudflare, the content domain is registered
-and on Cloudflare, and the GitHub OAuth app exists.
+Do these steps once, after gnosis.to is on Cloudflare and the GitHub OAuth app exists. Steps 1–4 are done for the live
+deployment: `wrangler.toml` holds its database id, content origin and client id.
 
 1. Sign in: `npx wrangler login`.
 2. Create the database, then copy the `database_id` it prints into `wrangler.toml`:
@@ -53,18 +53,19 @@ and on Cloudflare, and the GitHub OAuth app exists.
 4. Edit the placeholders in `wrangler.toml`:
    - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on. It needs no
      callback URL that matters and no scopes.
-   - `CONTENT_ORIGIN`, and the third `routes` entry: the content domain, for example `https://gnosisusercontent.com`.
-     It must be a different registrable domain from gnosis.to.
+   - `CONTENT_ORIGIN`, and the third `routes` entry (a Worker custom domain, so the deploy creates its DNS record and
+     certificate): the content origin, `https://share.gnosis.to`. It must differ from gnosis.to. Another origin on the
+     same site is enough while nothing on gnosis.to sets cookies; if that changes, move it to its own registrable domain.
 5. Set the secrets:
    ```sh
    openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
    npx wrangler secret put GITHUB_CLIENT_SECRET   # optional: lets the Worker revoke each sign-in's GitHub token
    ```
-6. Deploy: `npx wrangler deploy`. The routes take only `gnosis.to/e/*` and `gnosis.to/api/*`. GitHub Pages keeps
-   serving the rest of gnosis.to.
+6. Deploy: `npx wrangler deploy`. The routes take only `gnosis.to/e/*`, `gnosis.to/api/*` and share.gnosis.to. GitHub
+   Pages keeps serving the rest of gnosis.to.
 7. Check:
    - `curl -i https://gnosis.to/e/0000000000000000000000` returns the shell page with "Gnosis explanation · private".
-   - `curl -i https://<content domain>/api/links/0000000000000000000000` returns `404 not_found`.
+   - `curl -i https://share.gnosis.to/api/links/0000000000000000000000` returns `404 not_found`.
 
 The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` signs every user out.
 
@@ -174,7 +175,7 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
   - Open Graph tags come only from opted-in preview text on a live link. Otherwise the page says
     "Gnosis explanation · private". The page looks the same for an unknown id.
   - The frame's sandbox is `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox`.
-    `allow-same-origin` gives the frame its own origin, the content domain, never gnosis.to.
+    `allow-same-origin` gives the frame its own origin, share.gnosis.to, never gnosis.to.
   - The fragment goes to the frame by `postMessage`, to that exact origin, after the frame says it is ready.
 - **`GET /c/:id` (content origin):**
   - The reader. The CSP is `default-src 'none'`, its script by hash, and `connect-src` only for this link's
