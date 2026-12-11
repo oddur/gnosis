@@ -58,6 +58,7 @@ jobs:
       app: ${{ steps.decide.outputs.app }}
       site: ${{ steps.decide.outputs.site }}
       extension: ${{ steps.decide.outputs.extension }}
+      worker: ${{ steps.decide.outputs.worker }}
       heavy: ${{ steps.decide.outputs.heavy }}
       native: ${{ steps.decide.outputs.native }}
     steps:
@@ -91,6 +92,16 @@ jobs:
             # The extension's unit tests run in `npm test`, so a change to it runs the app's checks too.
             extension:
               - 'extensions/**'
+            # The share-link Worker (share/worker) and the app's files its content page inlines: the reader and its
+            # stylesheet, the content client's crypto, and the illustration script. A push to main runs it always, so a
+            # reader change this list misses is caught there.
+            worker:
+              - 'share/**'
+              - 'vite.reader.config.ts'
+              - 'src/explanation-reader.*'
+              - 'src/{globals,tokens}.css'
+              - 'components/ExplanationSnapshotView.tsx'
+              - 'lib/{share-crypto,explanation-export-html,svg-illustration-document,explanation-snapshot}*.ts'
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,6 +119,7 @@ jobs:
           APP_MARKDOWN: ${{ steps.filter.outputs.app_markdown }}
           SITE: ${{ steps.filter.outputs.site }}
           EXTENSION: ${{ steps.filter.outputs.extension }}
+          WORKER: ${{ steps.filter.outputs.worker }}
         run: |
           # Actions runs this with bash -e. A grep that matches nothing must not end the step, so -e is off;
           # every failure path below decides on its own, and fails closed to running everything.
@@ -119,20 +131,20 @@ jobs:
           if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
             { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
             echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
-            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'app=false\nsite=false\nextension=false\nworker=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           # The nightly run fills in only when main's head has no push or nightly run that passed the full matrix or is
           # still running (scripts/full-checks-run.mjs). If that can't be read, it runs.
           if [ "$EVENT" = schedule ] && [ "$(node scripts/full-checks-run.mjs nightly "$REPO" "$SHA" "$RUN_ID")" = skip ]; then
             echo "main's head ($SHA) already has a full run: the nightly run runs nothing."
-            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'app=false\nsite=false\nextension=false\nworker=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$EVENT" = pull_request ]; then
             if ! labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
               echo "Could not read the PR's labels: everything runs."
-              printf 'app=true\nsite=true\nextension=true\nheavy=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+              printf 'app=true\nsite=true\nextension=true\nworker=true\nheavy=true\nnative=true\n' >> "$GITHUB_OUTPUT"
               exit 0
             fi
             if printf '%s\n' "$labels" | grep -qx full-ci; then
@@ -153,7 +165,7 @@ jobs:
           echo "heavy=$heavy" | tee -a "$GITHUB_OUTPUT"
           every_part() {
             echo "$1"
-            printf 'app=true\nsite=true\nextension=true\nnative=%s\n' "$native" | tee -a "$GITHUB_OUTPUT"
+            printf 'app=true\nsite=true\nextension=true\nworker=true\nnative=%s\n' "$native" | tee -a "$GITHUB_OUTPUT"
             exit 0
           }
           [ "$EVENT" = workflow_dispatch ] && every_part "A manual run: every part runs."
@@ -167,7 +179,10 @@ jobs:
             echo "No app change: the app's checks, and the macOS and Windows browser suites, are skipped."
             native=false
           fi
-          printf 'app=%s\nsite=%s\nextension=%s\nnative=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" "$native" |
+          # The Worker's tests on every push to main: its page inlines the reader, which imports more than its filter lists.
+          worker=${WORKER:-true}
+          [ "$EVENT" = push ] && worker=true
+          printf 'app=%s\nsite=%s\nextension=%s\nworker=%s\nnative=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" "$worker" "$native" |
             tee -a "$GITHUB_OUTPUT"
 
   check:
@@ -500,6 +515,35 @@ jobs:
           path: dist-extension/open-in-gnosis-firefox-*.xpi
           if-no-files-found: error
           retention-days: 14
+
+  worker:
+    # The share-link Worker's tests (share/worker, see its README): the API against an in-process D1 (node:sqlite),
+    # R2 and GitHub, and its pages with the app's reader built in. No network and no Cloudflare account. The reader
+    # builds with the app's packages, so both installs run. It runs when share/ or the reader's files change (see
+    # `changes`), and on every push to main.
+    name: Share Worker
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.worker != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            share/worker/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: share/worker
+      - run: npm run typecheck
+        working-directory: share/worker
+      - run: npm test
+        working-directory: share/worker
 
   site:
     # The website build, as site.yml runs it on main, for a pull request that changes site/ (see `changes`). It runs

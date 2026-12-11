@@ -8,7 +8,7 @@ import {
 
 /**
  * The content page's script (src/pages.ts `contentPage`), bundled by scripts/build-client.mjs. It runs in the sandboxed
- * frame on the content origin:
+ * frame on the content origin, before the reader's script (src/explanation-reader.tsx):
  *
  *   1. tells the shell it is ready; the shell answers with its URL fragment (`#key=…&s=3&v=2`);
  *   2. fetches the link's metadata, then the chosen version's envelope (`v=` or the latest), from its own origin;
@@ -25,10 +25,30 @@ interface Metadata {
   versions: { n: number; size: number; createdAt: string }[];
 }
 
+/**
+ * The reader (src/explanation-reader.tsx, inlined after this script). It gets the decrypted snapshot and only the
+ * reader's own fragment keys, never the key, and answers with the snapshot's title, or null when it can't show it.
+ */
 interface Reader {
-  render(snapshot: unknown, context: { version: number; versions: Metadata['versions']; section: string | null }): void;
-  section?(section: string | null): void;
+  render(snapshot: unknown, context: { version: number; versions: Metadata['versions']; fragment: string }): string | null;
+  follow(fragment: string): void;
 }
+
+/** The fragment keys the reader owns. Everything else (`key`, `v`) stays in this script. */
+const READER_KEYS = ['s', 'sid', 'line', 'path'];
+
+/** A fragment's reader keys only: what the reader may see and change. */
+function readerPart(fragment: string): string {
+  const from = parseShareFragment(fragment);
+  const pairs = new Map<string, string>();
+  for (const key of READER_KEYS) {
+    const value = from.get(key);
+    if (value !== undefined) pairs.set(key, value);
+  }
+  return formatShareFragment(pairs);
+}
+
+const reader = () => (window as { GNOSIS_READER?: Reader }).GNOSIS_READER;
 
 const linkId = document.body.dataset.link ?? '';
 const shellOrigin = document.body.dataset.shell ?? '';
@@ -41,27 +61,25 @@ function show(title: string, text: string) {
   heading.textContent = title;
   const paragraph = document.createElement('p');
   paragraph.textContent = text;
-  root.replaceChildren(heading, paragraph);
+  // The reader's own message box (src/explanation-reader.css `.snapshot-error`).
+  const box = document.createElement('div');
+  box.className = 'snapshot-error';
+  box.setAttribute('role', 'alert');
+  box.append(heading, paragraph);
+  root.replaceChildren(box);
 }
 
-/**
- * INTEGRATION POINT (PR #715): the reader registers `window.GNOSIS_READER`; until it does, the placeholder shows the
- * snapshot's title so the whole path (fetch, decrypt, parse) can be tested.
- */
-function renderSnapshot(snapshot: unknown, version: number, metadata: Metadata, section: string | null) {
-  const reader = (window as { GNOSIS_READER?: Reader }).GNOSIS_READER;
-  if (reader) {
-    reader.render(snapshot, { version, versions: metadata.versions, section });
+/** Hands the snapshot to the reader, and the title it shows to the shell. */
+function renderSnapshot(snapshot: unknown, version: number, metadata: Metadata, fragment: string) {
+  const view = reader();
+  if (!view) {
+    show('This explanation can’t be opened', 'The reader did not load. Reload the page to try again.');
     return;
   }
-  const meta = (snapshot as { meta?: { title?: unknown } } | null)?.meta;
-  const title = typeof meta?.title === 'string' ? meta.title.slice(0, 300) : 'Gnosis explanation';
-  show(
-    title,
-    `Version ${version} of ${metadata.versions.length} decrypted. The explanation reader is not part of this page yet.`
-  );
+  const title = view.render(snapshot, { version, versions: metadata.versions, fragment: readerPart(fragment) });
+  if (title === null) return;
   document.documentElement.dataset.shareReady = String(version);
-  parent.postMessage({ type: 'gnosis-title', title: `${title} · Gnosis explanation` }, shellOrigin);
+  parent.postMessage({ type: 'gnosis-title', title: `${title.slice(0, 300)} · Gnosis explanation` }, shellOrigin);
 }
 
 /** A retryable failure: the server or the network, not the link. */
@@ -86,7 +104,7 @@ async function open(fragment: string, mine: number) {
   const requested = Number(pairs.get('v'));
   if (opened && opened.key === keyText && (!requested || requested === opened.version)) {
     renderedFragment = fragment;
-    (window as { GNOSIS_READER?: Reader }).GNOSIS_READER?.section?.(pairs.get('s') ?? null);
+    reader()?.follow(readerPart(fragment));
     return;
   }
   const response = await fetch(`/api/links/${linkId}`, { credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -124,7 +142,7 @@ async function open(fragment: string, mine: number) {
   if (!current()) return;
   opened = { key: keyText, version };
   renderedFragment = fragment;
-  renderSnapshot(snapshot, version, metadata, pairs.get('s') ?? null);
+  renderSnapshot(snapshot, version, metadata, fragment);
 }
 
 function fail(error: unknown) {
@@ -145,16 +163,24 @@ addEventListener('message', (event: MessageEvent) => {
 });
 
 /**
- * For the reader: keep the shell's address bar in step with the section. It builds on the fragment of the
- * open that last rendered, so the key (and `v=`) of what is shown is always kept.
+ * For the reader: keep the shell's address bar in step with the reader's place (`s`, `sid`, `line`, `path`). It builds
+ * on the fragment of the open that last rendered, so the key (and `v=`) of what is shown is always kept, and the
+ * reader can neither drop nor change them.
  */
 (window as { GNOSIS_SHARE?: unknown }).GNOSIS_SHARE = {
-  updateSection(section: string) {
+  updateFragment(fragment: string) {
     const pairs = parseShareFragment(renderedFragment);
-    if (!pairs.has('key')) return;
-    pairs.set('s', section);
-    renderedFragment = `#${formatShareFragment(pairs)}`;
-    parent.postMessage({ type: 'gnosis-fragment-update', fragment: formatShareFragment(pairs) }, shellOrigin);
+    if (!pairs.has('key') || typeof fragment !== 'string') return;
+    const next = parseShareFragment(fragment);
+    for (const name of READER_KEYS) {
+      const value = next.get(name);
+      if (value === undefined) pairs.delete(name);
+      else pairs.set(name, value);
+    }
+    const text = formatShareFragment(pairs);
+    if (`#${text}` === renderedFragment) return;
+    renderedFragment = `#${text}`;
+    parent.postMessage({ type: 'gnosis-fragment-update', fragment: text }, shellOrigin);
   },
 };
 

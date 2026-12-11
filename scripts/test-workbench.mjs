@@ -137,6 +137,8 @@ try {
   if (process.argv.includes('--explanation-export')) {
     const { build: viteBuild } = await import('vite');
     await viteBuild({ configFile: 'vite.reader.config.ts', logLevel: 'warn', build: { outDir: path.join(dir, 'reader'), emptyOutDir: true } });
+    // A shared link's content page script (share/worker/src/client/content.ts), as the Worker's build bundles it.
+    await build({ entryPoints: ['share/worker/src/client/content.ts'], outfile: path.join(dir, 'share-content-client.js'), bundle: true, format: 'iife', target: 'es2022', minify: true, legalComments: 'none' });
   }
   if (markdownReview) await build({ entryPoints: ['src/markdown-review-worker.ts'], outfile: path.join(dir, 'markdown-review-worker.cjs'), bundle: true, platform: 'node', format: 'cjs' });
   // The worktree terminal's PTY host, run as a utility process; node-pty loads from the project's node_modules.
@@ -155,6 +157,7 @@ try {
     GNOSIS_FIXTURE_CLOCK_OFFSET: fixtureClockOffset,
     [suiteResultVariable]: path.join(dir, 'result'),
     GNOSIS_READER_TEMPLATE: path.join(dir, 'reader', 'explanation-reader.html'),
+    GNOSIS_SHARE_CLIENT: path.join(dir, 'share-content-client.js'),
     GNOSIS_WORKBENCH_URL: `http://127.0.0.1:${address.port}/tests/fixtures/${splitDiff ? 'split-diff' : 'workbench'}.html`,
   };
   delete env.ELECTRON_RUN_AS_NODE;

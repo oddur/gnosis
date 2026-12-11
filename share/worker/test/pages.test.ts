@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { SVG_ILLUSTRATION_SCRIPT } from '../../../lib/svg-illustration-document';
+import { READER_TEMPLATE } from '../src/generated/reader';
+import { readerParts } from '../src/page-html';
 import { PRIVATE_TITLE, READER_SANDBOX } from '../src/pages';
 import { CONTENT, SHELL, envelope, harness, type Harness } from './fakes';
 
@@ -12,6 +15,7 @@ async function create(h: Harness, token: string, preview?: unknown) {
   return ((await response.json()) as { id: string }).id;
 }
 
+const sha = (text: string) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
 const inlineHashes = (html: string, tag: 'script' | 'style') =>
   [...html.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(
     (match) => `'sha256-${createHash('sha256').update(match[1]).digest('base64')}'`
@@ -114,7 +118,14 @@ void test('the content page runs only its own script, talks only to this link, a
   const csp = response.headers.get('Content-Security-Policy') ?? '';
   const directives = new Map(csp.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
   assert.equal(directives.get('default-src'), "'none'");
-  assert.equal(directives.get('script-src'), inlineHashes(html, 'script').join(' '));
+  // Its two scripts (the client, then the reader) and the illustration frames' one, by hash, and nothing else.
+  assert.equal(
+    directives.get('script-src'),
+    [...inlineHashes(html, 'script'), sha(SVG_ILLUSTRATION_SCRIPT)].join(' ')
+  );
+  assert.equal(directives.get('frame-src'), "'none'");
+  assert.equal(directives.get('base-uri'), "'none'");
+  assert.ok(!csp.includes('unsafe-eval') && !/script-src[^;]*unsafe-inline/.test(csp));
   assert.equal(
     directives.get('connect-src'),
     `${CONTENT}/api/links/${id} ${CONTENT}/api/links/${id}/versions/ ${CONTENT}/api/report/${id}`
@@ -126,9 +137,14 @@ void test('the content page runs only its own script, talks only to this link, a
   // The content page has no preview text: it gets everything from the decrypted snapshot.
   assert.ok(!html.includes('Preview text'));
   // The bundled client is inert inside its script element and checks the message origin.
-  const script = /<script>([\s\S]*?)<\/script>/.exec(html)?.[1] ?? '';
+  const [script, readerScript] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
   assert.ok(script.length > 1000 && !/<\/script/i.test(script));
   assert.ok(script.includes('gnosis-ready') && script.includes('AES-GCM'));
+  // Then the exported file's reader, as the app builds it, with its stylesheet: not a placeholder.
+  const template = readerParts(READER_TEMPLATE);
+  assert.equal(readerScript, template.script);
+  assert.ok(html.includes(template.style));
+  assert.ok(readerScript.includes('GNOSIS_READER') && !html.includes('GNOSIS_SNAPSHOT=null'));
 });
 
 void test('each origin serves only its own pages', async () => {
