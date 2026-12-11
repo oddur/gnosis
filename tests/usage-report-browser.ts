@@ -206,7 +206,8 @@ void app.whenReady().then(async () => {
     assert.ok((await js<string>(`${panel}.querySelector('.usage-chart-readout').textContent`)).includes(formatTokens(sums[sums.length - 1])));
     await js(`${panel}.querySelector('.usage-bars').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))`);
     await wait(`${panel}.querySelector('.usage-bar:first-child')?.dataset.active==='true'`, 'Home to select the first day');
-    await js('document.activeElement.blur()');
+    // Focus moves on (the dialog keeps focus inside, so a bare blur would come straight back to the chart).
+    await js(`${panel}.querySelector('[role=radio][aria-checked=true]').focus()`);
     await wait(`!${panel}.querySelector('.usage-bar[data-active]')`, 'the bars to clear on blur');
     // The text alternative: a table of the same days.
     assert.equal(await js(`${panel}.querySelectorAll('.usage-chart table.sr-only tbody tr').length`), 30);
