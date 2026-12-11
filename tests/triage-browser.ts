@@ -451,8 +451,9 @@ void app.whenReady().then(async () => {
     await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
     await js('sessionStorage.clear();localStorage.clear()');
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&triage-badges&keep-progress`);
-    await wait(`!!document.querySelector('${P} [data-triage-start]')`, 600);
-    await js(`document.querySelector('${P} [data-triage-start]').click()`);
+    // keep-progress may bring the tab back on Triage itself; from the Overview, its button goes there.
+    await wait(`!!document.querySelector('${P} [data-triage-start]') || !!document.querySelector('${TRIAGE}')`, 600);
+    if (!(await js(`!!document.querySelector('${TRIAGE}')`))) await js(`document.querySelector('${P} [data-triage-start]').click()`);
     await wait(`!!document.querySelector('${STEP}')`);
     if (await js(`!!document.querySelector('${P} [data-triage-strip]')`)) {
       await js(`document.querySelector('.sidebar-toggle[aria-label="Collapse sidebar"]')?.click()`);
