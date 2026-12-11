@@ -2623,9 +2623,10 @@ export function ChangesDiff<A>({
       current.children.push(<div key={`between-${block.key}`} className="diff-gap" data-static="" aria-hidden="true" />);
     current ??= open(block.key);
     previous = 'hunk';
-    // Show only: a hunk with another tag is one bar, unless it holds a comment or the line to show.
+    // Show only: a hunk with another tag is one bar, unless it holds the line to show. Its notes (comments, markers)
+    // fold with it: the filter hides the others.
     const only = hunkTags?.only;
-    if (only && block.changed && !shownByTagFilter(block.tag?.entry, only) && !block.slices.some((slice) => bySlice.has(slice.key) || slice.key === targetKey)) {
+    if (only && block.changed && !shownByTagFilter(block.tag?.entry, only) && !block.slices.some((slice) => slice.key === targetKey)) {
       current.children.push(<TagFilterBar key={`tag-filter-${block.key}`} only={only} rows={block.rows} lines={block.lines} />);
       return;
     }
