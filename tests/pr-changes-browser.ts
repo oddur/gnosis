@@ -834,6 +834,8 @@ void app.whenReady().then(async () => {
     // Collapse viewed files and Collapse test files (lib/changes-folds.ts): one-shot folds, from the Files menu and the
     // command palette. src/new.ts is a test file by the reader's own classification; src/worker.ts is Viewed. With
     // `tree-symbols`, a symbol chosen in the tree opens a Viewed file: what Collapse viewed files folds.
+    // Preferences saved earlier in this run turned the tree's symbol rows off (the fixture keeps them per session).
+    await js("sessionStorage.setItem('fixture-tree-symbols','true')");
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&tree-symbols`);
     await waitForWorkbenchQueue(window.webContents);
     await js(
