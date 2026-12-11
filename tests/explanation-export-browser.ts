@@ -189,6 +189,17 @@ void app.whenReady().then(async () => {
     const sent = await dj<{ options: { expiresInDays: number | null; preview: { title: string } | null }; title: string }>('window.__share.created[0]');
     assert.equal(sent.options.preview?.title, sent.title, 'the preview title is the explanation’s');
     assert.equal(sent.options.expiresInDays, null, 'no expiry by default');
+    // The explanation changes while Create link runs, and again after: the dialog finishes and keeps the link.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&hold`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'ready to create');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("window.__share.created.length===1&&document.querySelector('[data-share-create]')?.textContent==='Creating…'", 'Create link runs');
+    await dj('window.__shareBump()');
+    await dj('window.__shareRelease()');
+    await shareWait("!!document.querySelector('[data-share-done]')", 'the link shows after a version change during Create');
+    await dj('window.__shareBump()');
+    await shareWait("document.documentElement.dataset.shareVersion==='2'", 'a second version change is rendered');
+    assert.equal(await dj("!!document.querySelector('[data-share-done]')&&!!document.querySelector('[data-share-url]')?.value"), true, 'the link stays after a version change');
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
     await dj("document.querySelector('[data-share-sign-out]').click()");

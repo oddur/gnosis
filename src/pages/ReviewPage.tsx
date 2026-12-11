@@ -1249,6 +1249,7 @@ function ReviewPageContent({
       completeSignIn: (id) => window.electronAPI.shareCompleteSignIn(id),
       cancelSignIn: (id) => window.electronAPI.shareCancelSignIn(id),
       signOut: () => window.electronAPI.shareSignOut(),
+      resetSignIn: () => window.electronAPI.shareResetSignIn(),
       create: (snapshot, options, repos) => window.electronAPI.shareCreateLink(snapshot, options, repos),
       openExternal: (url) => window.electronAPI.openExternal(url),
     }),

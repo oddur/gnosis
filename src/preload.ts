@@ -369,6 +369,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   shareCompleteSignIn: (id: string): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-sign-in-complete', id),
   shareCancelSignIn: (id?: string): Promise<void> => ipcRenderer.invoke('share-sign-in-cancel', id),
   shareSignOut: (): Promise<void> => ipcRenderer.invoke('share-sign-out'),
+  shareResetSignIn: (): Promise<void> => ipcRenderer.invoke('share-reset-sign-in'),
   /** Encrypts the snapshot under a new key and uploads it; the link (`…#key=…`) once gnosis.to confirmed it. */
   shareCreateLink: (snapshot: unknown, options: import('./share-service').ShareLinkOptions, repos: string[]): Promise<import('./share-service').ShareLinkResult> =>
     ipcRenderer.invoke('share-create-link', snapshot, options, repos),

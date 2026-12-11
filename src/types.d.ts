@@ -171,6 +171,7 @@ declare global {
       shareCompleteSignIn: (id: string) => Promise<import('./share-service').ShareStatus>;
       shareCancelSignIn: (id?: string) => Promise<void>;
       shareSignOut: () => Promise<void>;
+      shareResetSignIn: () => Promise<void>;
       shareCreateLink: (
         snapshot: unknown,
         options: import('./share-service').ShareLinkOptions,
