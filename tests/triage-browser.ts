@@ -52,7 +52,7 @@ void app.whenReady().then(async () => {
     await capture(`failure-${step}`).catch(() => undefined);
     const state = await js<string>(`JSON.stringify({
       active: document.activeElement?.outerHTML.slice(0, 200),
-      rows: [...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '', row.getAttribute('aria-current') ?? '']),
+      rows: [...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '', row.getAttribute('aria-current') ?? '', [...row.querySelectorAll('[data-triage-badge]')].map((b) => b.textContent).join(' + ')]),
       card: document.querySelector('${STEP}')?.dataset.sessionStep ?? null,
       width: [window.innerWidth, Math.round(document.querySelector('${P} [data-triage]')?.getBoundingClientRect().width ?? -1), screen.width],
       narrow: !!document.querySelector('${P} [data-triage-strip]'),
@@ -450,7 +450,7 @@ void app.whenReady().then(async () => {
     win.setSize(1440, 900);
     await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
     await js('sessionStorage.clear();localStorage.clear()');
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&triage-badges`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&triage-badges&keep-progress`);
     await wait(`!!document.querySelector('${P} [data-triage-start]')`, 600);
     await js(`document.querySelector('${P} [data-triage-start]').click()`);
     await wait(`!!document.querySelector('${STEP}')`);

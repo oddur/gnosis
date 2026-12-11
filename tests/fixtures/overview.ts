@@ -228,7 +228,7 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
   // page reads it. #321 keeps its explanation, never opened: Explanation ready. #322's explanation updates the version
   // the reader opened, and 3 of its 8 files are viewed: Updated · 2 rewritten and Partly viewed, two badges, no
   // Explanation ready. #323's is two updates past the one opened: Updated since you read. #324 has 2 of 5 files viewed;
-  // every file of #312 is viewed, so it has none.
+  // every file of #312 is viewed, so it has none. Load it with `keep-progress`, or the fixture clears the seed.
   if (sessionMode && new URLSearchParams(location.search).has('triage-badges')) {
     const itemOf = (member: ReviewMember) => next.find((item) => item.subject.members[0] === member);
     const updated = (member: ReviewMember, id: string, from: string, written: number) => {
