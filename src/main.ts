@@ -3712,7 +3712,7 @@ function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string
 const OUTLINE_WORKERS = 2;
 const OUTLINE_FILES = 200;
 /** The impact map's research clone being prepared (cross-file research), or why it is unavailable. */
-type ImpactClone = Promise<{ lookups: ImpactLookups; release: () => void } | { unavailable: string }>;
+type ImpactClone = Promise<{ lookups: ImpactLookups; release: () => void; track: (work: Promise<unknown>) => void } | { unavailable: string }>;
 
 /** Starts preparing the PR's research clone for the impact map; undefined when research has no clone to give. */
 function startImpactClone(deps: ResearchDeps | undefined, pr: ResearchPr, signal: AbortSignal): ImpactClone | undefined {
@@ -3721,9 +3721,19 @@ function startImpactClone(deps: ResearchDeps | undefined, pr: ResearchPr, signal
   return lookups(pr, signal).then(
     (ready) => {
       if (!('release' in ready)) return ready;
-      // Released by the map or by the generation's end, whichever comes first: only once.
+      // Released by the map or by the generation's end, whichever comes first: only once, and only after every lookup
+      // the map stopped waiting for has settled, so no tool runs on a released clone.
       let released = false;
-      return { lookups: ready.lookups, release: () => { if (!released) { released = true; ready.release(); } } };
+      const pending: Promise<unknown>[] = [];
+      return {
+        lookups: ready.lookups,
+        track: (work: Promise<unknown>) => void pending.push(work),
+        release: () => {
+          if (released) return;
+          released = true;
+          void Promise.allSettled(pending).then(() => ready.release());
+        },
+      };
     },
     (error: unknown) => ({ unavailable: `The research clone failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}` }),
   );
@@ -3750,6 +3760,8 @@ async function explanationImpact(options: {
   base: Record<string, string>;
   head: Record<string, string>;
   neighbors: Record<string, string>;
+  /** Files the PR deletes: not at head. */
+  deleted: readonly string[];
   graph?: Promise<DependencyGraph>;
   signal: AbortSignal;
 }): Promise<ImpactMap> {
@@ -3771,12 +3783,21 @@ async function explanationImpact(options: {
       : memoryImpactLookups({
           base: { ...options.neighbors, ...options.base },
           head: options.head,
+          deleted: options.deleted,
           references: (file, text, name) => conflictChecks.references(file, text, name, off),
           definitions: (file, text) => conflictChecks.definitions(file, text, off),
         });
   const graph = await wait(options.graph?.catch(() => undefined), 2_000);
   try {
-    return await collectImpact({ symbols: options.symbols, hunks: options.hunks, lookups, graph, gaps, signal });
+    return await collectImpact({
+      symbols: options.symbols,
+      hunks: options.hunks,
+      lookups,
+      graph,
+      gaps,
+      signal,
+      ...(ready && 'release' in ready ? { onPending: ready.track } : {}),
+    });
   } finally {
     if (ready && 'release' in ready) ready.release();
   }
@@ -4328,11 +4349,13 @@ async function runExplanationGeneration(
       reportReviewPhase({ reviewId, phase: 'Finding cross-file effects' });
       impact = await explanationImpact({
         clone: impactClone,
-        symbols: affectedSymbols,
+        // Only the hunks the planner plans, as its symbols: noise cut by the rules and kept sections are left out.
+        symbols: prAffectedSymbols(planningHunks, outlines),
         hunks: planningHunks,
         base: fileContents,
         head: headFileContents,
         neighbors: neighborFiles,
+        deleted: allChangedFiles.filter((file) => file.status === 'deleted').map((file) => file.filename),
         graph: dependencyGraphs.peek({ url: prUrl, baseSha: prData.baseSha, headSha: prData.headSha }),
         signal,
       });

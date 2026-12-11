@@ -368,10 +368,10 @@ void test('lookups over files in memory: references, tests, searches and the enc
   });
   assert.equal(lookups.scope, 'pr-files');
   const references = await lookups.references('parseAmount', 'head');
-  // Without a parser, whole words outside import lines.
+  // Without a parser, whole words, import lines too: a removed symbol's import is a use (callers leave it out).
   assert.deepEqual(
     references.sites.map((one) => `${one.path}:${one.line}`).sort(),
-    ['src/cart.ts:3', 'src/money.ts:1', 'tests/money.test.ts:1']
+    ['src/cart.ts:1', 'src/cart.ts:3', 'src/money.ts:1', 'tests/money.test.ts:1']
   );
   assert.deepEqual((await lookups.testsFor('parseAmount')).sites.map((one) => one.path), ['tests/money.test.ts']);
   assert.equal(await lookups.enclosing?.('src/cart.ts', 3, 'head'), 'addLineItem');
@@ -411,7 +411,7 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
     tools: {
       references: (input) => {
         asked.push(input);
-        if ((input as { wholeRepo?: boolean }).wholeRepo) return Promise.reject(new ResearchToolError('too large'));
+        if ((input as { wholeRepo?: boolean }).wholeRepo) return Promise.reject(new ResearchToolError('too large', { uncharged: true }));
         return Promise.resolve({
           symbol: 'x',
           references: [{ repo: 'a/b', path: 'src/c.ts', rev: 'b'.repeat(40), startLine: 4, endLine: 4, kind: 'call', text: 'x()' }],
@@ -421,7 +421,7 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
         });
       },
       tests_for: () => Promise.resolve({ symbol: 'x', references: [], unchecked: [], scope: [], truncated: false }),
-      search: () => Promise.reject(new Error('git failed')),
+      search: () => Promise.reject(new ResearchToolError('Too many matches; narrow the pattern or paths.')),
     },
     text: () => Promise.resolve('class Cart {\n  add() {\n    x();\n  }\n}\n'),
     definitions: () =>
@@ -439,7 +439,152 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
   assert.equal(found.unchecked, 1);
   assert.match(found.note ?? '', /only the PR’s folders/);
   // Any other failure is the map's to record as a gap.
-  await assert.rejects(lookups.search('x', 'head'), /git failed/);
+  // A charged refusal is not narrowed: the map records it as a failed lookup.
+  await assert.rejects(lookups.search('x', 'head'), /Too many matches/);
   assert.equal(await lookups.enclosing?.('src/c.ts', 3, 'head'), 'Cart.add');
   assert.equal(innermostName([], 3), undefined);
+});
+
+// ── Review round 1 ──────────────────────────────────────────────────────────
+
+void test('a file the PR deletes is not at head in the files-in-memory lookups', async () => {
+  const lookups = memoryImpactLookups({
+    base: { 'src/old.ts': 'legacyRound(1);\n', 'src/keep.ts': 'legacyRound(2);\n' },
+    head: {},
+    deleted: ['src/old.ts'],
+  });
+  assert.deepEqual(
+    (await lookups.references('legacyRound', 'head')).sites.map((one) => one.path),
+    ['src/keep.ts']
+  );
+  assert.deepEqual(
+    (await lookups.references('legacyRound', 'base')).sites.map((one) => one.path).sort(),
+    ['src/keep.ts', 'src/old.ts']
+  );
+});
+
+void test('an entry whose only signal is "no tests" is listed, so the planner can ask a tested question', () => {
+  const map: ImpactMap = {
+    scope: 'repository',
+    gaps: [],
+    entries: [
+      {
+        label: 'ApplyDiscount',
+        name: 'ApplyDiscount',
+        path: 'pricing/discount.go',
+        kind: 'function',
+        change: 'modified',
+        callers: [],
+        implementers: [],
+        tests: [],
+        readers: [],
+        dependents: [],
+        totals: { callers: 0, implementers: 0, tests: 0, readers: 0, dependents: 0 },
+        testsChecked: true,
+        usesChecked: true,
+      },
+    ],
+  };
+  const section = impactPromptSection(map);
+  assert.match(section, /`ApplyDiscount` function, modified/);
+  assert.match(section, /tests: none name it/);
+});
+
+void test('changed keys skip lockfiles, fixtures, test and generated files, and a manifest’s dependencies', () => {
+  const hunk = (filePath: string, content: string) => ({ filePath, hunkHeader: '@@ -1,4 +1,4 @@', content });
+  const keys = changedKeys([
+    hunk('package-lock.json', '-    "lodash": "4.17.20",\n+    "lodash": "4.17.21",\n'),
+    hunk('Cargo.lock', '-version = "1.0.1"\n+version = "1.0.2"\n'),
+    hunk('tests/fixtures/config.json', '-  "maxAttempts": 3,\n+  "maxAttempts": 5,\n'),
+    hunk('src/__fixtures__/app.yaml', '-retries: 3\n+retries: 4\n'),
+    hunk(
+      'package.json',
+      '-    "typescript": "^5.4.0",\n+    "typescript": "^5.5.0",\n-  "maxWorkers": 2,\n+  "maxWorkers": 4,\n'
+    ),
+    hunk('Cargo.toml', '-serde = { version = "1.0" }\n+serde = { version = "1.1" }\n'),
+    hunk('config/app.yaml', '-retryLimit: 3\n+retryLimit: 5\n'),
+  ]);
+  assert.deepEqual(
+    keys.map((key) => `${key.path}:${key.key}`),
+    ['package.json:maxWorkers', 'config/app.yaml:retryLimit']
+  );
+});
+
+void test('a removed symbol still imported or re-exported has uses left; callers never count an import', () => {
+  const removed = impactEntry(
+    {
+      label: 'legacyRound',
+      name: 'legacyRound',
+      path: 'src/round.ts',
+      kind: 'function',
+      change: 'removed',
+      wants: { callers: false, tests: false, readers: false, dependents: true },
+    },
+    {
+      references: {
+        sites: [
+          site('src/index.ts', 1, "export { legacyRound } from './round';"),
+          site('src/pay.ts', 1, "import { legacyRound } from './round';"),
+        ],
+      },
+    },
+    new Map()
+  );
+  assert.equal(removed.totals.dependents, 2);
+  assert.match(impactPromptSection({ scope: 'repository', gaps: [], entries: [removed] }), /still used at head \(2\)/);
+  const changed = impactEntry(
+    {
+      label: 'parseAmount',
+      name: 'parseAmount',
+      path: 'src/parse.ts',
+      kind: 'function',
+      change: 'modified',
+      wants: { callers: true, tests: false, readers: false, dependents: false },
+    },
+    {
+      references: {
+        sites: [site('src/cart.ts', 1, "import { parseAmount } from './money';"), site('src/cart.ts', 5, 'parseAmount(x)')],
+      },
+    },
+    new Map()
+  );
+  assert.deepEqual(
+    changed.callers.map((one) => one.line),
+    [5]
+  );
+});
+
+void test('a lookup still running when the map is cancelled is aborted and handed back, for the clone’s release', async () => {
+  let aborted = false;
+  let finish = () => {};
+  let started = () => {};
+  const running = new Promise<void>((resolve) => (started = resolve));
+  const pending: Promise<unknown>[] = [];
+  const lookups: ImpactLookups = {
+    scope: 'repository',
+    references: (_name, _rev, signal) =>
+      new Promise((resolve) => {
+        signal?.addEventListener('abort', () => (aborted = true), { once: true });
+        finish = () => resolve({ sites: [] });
+        started();
+      }),
+    testsFor: () => Promise.resolve({ sites: [] }),
+    search: () => Promise.resolve({ sites: [] }),
+  };
+  const controller = new AbortController();
+  const map = collectImpact({
+    symbols: [symbol({ name: 'a' })],
+    hunks: [],
+    lookups,
+    signal: controller.signal,
+    onPending: (work) => pending.push(work),
+  });
+  await running;
+  // Cancelling stops the wait at once, whatever the lookup does.
+  controller.abort(new Error('cancelled'));
+  await assert.rejects(map, /cancelled/);
+  assert.equal(aborted, true, 'the lookup’s own signal aborted');
+  assert.equal(pending.length, 1, 'the running lookup is handed back');
+  finish();
+  await Promise.all(pending);
 });

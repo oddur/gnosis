@@ -55,18 +55,21 @@ export interface ImpactLookupResult {
   note?: string;
 }
 
-/** The lookups, at the PR's base or head. Each may throw: the map records a gap and goes on. */
+/**
+ * The lookups, at the PR's base or head. Each may throw: the map records a gap and goes on. `signal` aborts when the
+ * map's time runs out or the explanation is cancelled: a lookup should not start more work after it.
+ */
 export interface ImpactLookups {
   /** Where they read: the repository (the research clone) or only the PR's files and their imports. */
   scope: 'repository' | 'pr-files';
   /** Syntax-checked references to an identifier: calls, constructions, type uses. */
-  references(name: string, rev: 'base' | 'head'): Promise<ImpactLookupResult>;
+  references(name: string, rev: 'base' | 'head', signal?: AbortSignal): Promise<ImpactLookupResult>;
   /** Test files that name an identifier, at head. */
-  testsFor(name: string): Promise<ImpactLookupResult>;
+  testsFor(name: string, signal?: AbortSignal): Promise<ImpactLookupResult>;
   /** Lines matching a pattern (POSIX extended and JavaScript at once: `impactPatterns`). */
-  search(pattern: string, rev: 'base' | 'head'): Promise<ImpactLookupResult>;
+  search(pattern: string, rev: 'base' | 'head', signal?: AbortSignal): Promise<ImpactLookupResult>;
   /** The innermost definition around a line, as `Owner.name` or `name`. */
-  enclosing?(path: string, line: number, rev: 'base' | 'head'): Promise<string | undefined>;
+  enclosing?(path: string, line: number, rev: 'base' | 'head', signal?: AbortSignal): Promise<string | undefined>;
 }
 
 export type ImpactChange = 'modified' | 'removed';
@@ -143,6 +146,23 @@ const CONSTANT =
 /** `"maxAttempts": 3`, `max_attempts: 3`, `MAX_ATTEMPTS=3`, `max_attempts = 3`. */
 const CONFIG_KEY = /^\s*(?:-\s+)?["']?([A-Za-z_][\w.-]{2,})["']?\s*[:=]/;
 
+/** Lockfiles: every key in them is generated. */
+const LOCKFILE =
+  /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.ya?ml|bun\.lockb?|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|composer\.lock|Gemfile\.lock|go\.sum|[^/]*\.lock)$/i;
+/** Fixtures, snapshots and test data: their keys are test inputs, not settings. */
+const FIXTURE = /(^|\/)(fixtures?|__fixtures__|__snapshots__|testdata|test-data|mocks?|__mocks__)\//i;
+/** Package manifests, whose dependency maps list versions. */
+const MANIFEST = /(^|\/)(package\.json|composer\.json|Cargo\.toml|pyproject\.toml|Pipfile|deno\.json|bower\.json)$/i;
+/** A dependency entry's value: a version range, a tag, a workspace, git or file reference, or a TOML table. */
+const DEPENDENCY_VALUE =
+  /[:=]\s*(["']\s*([\^~<>=*]|\d|latest|next|workspace:|npm:|file:|link:|git\+|git:|github:|https?:)|\{)/i;
+
+/** A file whose keys and constants can be settings: not a test, fixture, generated file or lockfile. */
+const keyFile = (path: string) => {
+  const kinds = pathFileKinds(path);
+  return !kinds.test.value && !kinds.generated.value && !LOCKFILE.test(path) && !FIXTURE.test(path);
+};
+
 /**
  * The constants and configuration keys a PR's hunks change: an UPPER_CASE constant in code, or a key in a
  * configuration file, with whether it was added, modified (on both sides) or removed. In the hunks' order, once each.
@@ -154,9 +174,12 @@ export function changedKeys(hunks: readonly Hunk[]): ChangedKey[] {
   >();
   for (const hunk of hunks) {
     const config = CONFIG_FILE.test(hunk.filePath);
-    if (!config && isTestFile(hunk.filePath)) continue;
+    if (!keyFile(hunk.filePath)) continue;
+    const manifest = MANIFEST.test(hunk.filePath);
     for (const line of parseDiffLines(hunk.hunkHeader, hunk.content)) {
       if (line.type !== 'add' && line.type !== 'remove') continue;
+      // A manifest's dependency entries are versions, not settings code reads.
+      if (manifest && DEPENDENCY_VALUE.test(line.text)) continue;
       const match = (config ? CONFIG_KEY : CONSTANT).exec(line.text);
       const key = match?.[1];
       if (!key) continue;
@@ -344,11 +367,11 @@ export function impactEntry(
     diffLines.get(site.path)?.has(site.line) ? { ...site, inDiff: true } : site;
   const own = (site: ImpactSite) =>
     site.path === target.path && !!target.own && site.line >= target.own.start && site.line <= target.own.end;
-  const uses = unique((raw.references?.sites ?? []).map(mark)).filter(
-    (site) => !own(site) && !IMPORT_LINE.test(site.text)
-  );
-  const callers = target.wants.callers ? uses.filter((site) => !site.inDiff && !isTestFile(site.path)) : [];
-  // Every use left at head breaks once the symbol is gone, a test's too.
+  const uses = unique((raw.references?.sites ?? []).map(mark)).filter((site) => !own(site));
+  const callers = target.wants.callers
+    ? uses.filter((site) => !site.inDiff && !isTestFile(site.path) && !IMPORT_LINE.test(site.text))
+    : [];
+  // Every use left at head breaks once the symbol is gone, a test's too, and an import or re-export of it most of all.
   const dependents = target.wants.dependents ? uses : [];
   const readers = target.wants.readers
     ? unique((raw.readers?.sites ?? []).map(mark)).filter(
@@ -428,6 +451,8 @@ export async function collectImpact(input: {
   /** Gaps known before any lookup, such as why there is no clone. */
   gaps?: string[];
   signal?: AbortSignal;
+  /** A lookup still running when the time ran out or the map was cancelled: release the clone only once it settles. */
+  onPending?: (work: Promise<unknown>) => void;
   now?: () => number;
 }): Promise<ImpactMap> {
   const caps = { ...IMPACT_CAPS, ...input.caps };
@@ -443,26 +468,44 @@ export async function collectImpact(input: {
   const notes = new Set<string>();
   let unchecked = 0;
 
-  /** One lookup within the time left; undefined when it failed or ran out of time. */
-  const within = async <T>(what: string, run: () => Promise<T>): Promise<T | undefined> => {
+  /**
+   * One lookup within the time left; undefined when it failed. Its signal aborts when the time runs out or `signal`
+   * does, and a lookup still running then is handed to `onPending`, so its caller releases the clone only once it
+   * settles.
+   */
+  const within = async <T>(what: string, run: (lookup: AbortSignal) => Promise<T>): Promise<T | undefined> => {
     signal?.throwIfAborted();
     const left = deadline - now();
     if (left <= 0) throw new OutOfTime();
+    const stop = new AbortController();
+    const cancel = () => stop.abort(signal?.reason);
+    signal?.addEventListener('abort', cancel, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const work = run(stop.signal).finally(() => {
+      settled = true;
+    });
     try {
       return await Promise.race([
-        run(),
+        work,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new OutOfTime()), left);
+          // Cancelling stops the wait at once, whether or not the lookup honours its signal.
+          stop.signal.addEventListener('abort', () => reject(new OutOfTime()), { once: true });
         }),
       ]);
     } catch (error) {
+      if (!settled) {
+        stop.abort(new OutOfTime());
+        input.onPending?.(work.catch(() => undefined));
+      }
       signal?.throwIfAborted();
       if (error instanceof OutOfTime) throw error;
       failures.set(what, (failures.get(what) ?? 0) + 1);
       return undefined;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
     }
   };
   const noted = (result: ImpactLookupResult | undefined) => {
@@ -481,15 +524,17 @@ export async function collectImpact(input: {
       if (target.wants.callers || target.wants.dependents)
         raw.references = noted(
           textual
-            ? await within('search', () => lookups.search(impactPatterns.word(target.name), 'head'))
-            : await within('references', () => lookups.references(target.name, 'head'))
+            ? await within('search', (stop) => lookups.search(impactPatterns.word(target.name), 'head', stop))
+            : await within('references', (stop) => lookups.references(target.name, 'head', stop))
         );
       if (target.wants.readers)
-        raw.readers = noted(await within('search', () => lookups.search(impactPatterns.word(target.name), 'head')));
+        raw.readers = noted(
+          await within('search', (stop) => lookups.search(impactPatterns.word(target.name), 'head', stop))
+        );
       if (target.implementersOf) {
         const found = noted(
-          await within('search', () =>
-            lookups.search(impactPatterns.implementers(target.implementersOf as string), 'head')
+          await within('search', (stop) =>
+            lookups.search(impactPatterns.implementers(target.implementersOf as string), 'head', stop)
           )
         );
         // A method's overriders are its owner's implementers.
@@ -498,7 +543,7 @@ export async function collectImpact(input: {
           sites: found.sites.map((site) => ({ ...site, kind: 'implementation' })),
         };
       }
-      if (target.wants.tests) raw.tests = noted(await within('tests', () => lookups.testsFor(target.name)));
+      if (target.wants.tests) raw.tests = noted(await within('tests', (stop) => lookups.testsFor(target.name, stop)));
       const entry = impactEntry(target, raw, diffLines, caps.sitesPerSymbol);
       // The dependency graph's callers the lookups missed (only callers: it reads one hop of imports, not importers).
       if (target.wants.callers) {
@@ -532,7 +577,7 @@ export async function collectImpact(input: {
       for (const entry of entries)
         for (const site of [...entry.callers, ...entry.readers, ...entry.dependents]) {
           if (site.in) continue;
-          const name = await within('enclosing', () => enclosing(site.path, site.line, 'head'));
+          const name = await within('enclosing', (stop) => enclosing(site.path, site.line, 'head', stop));
           if (name) site.in = name;
         }
     } catch (error) {
@@ -580,7 +625,10 @@ function entryLines(entry: ImpactEntry): string[] {
     );
   if (entry.testsChecked)
     rows.push(totals.tests ? `  tests: ${list(entry.tests, totals.tests)}` : '  tests: none name it');
-  const relations = totals.callers + totals.implementers + totals.readers + (entry.change === 'removed' ? 1 : 0);
+  // No test naming a changed function is a signal too: it points the planner at a `tested` question.
+  const untested = entry.testsChecked && !totals.tests ? 1 : 0;
+  const relations =
+    totals.callers + totals.implementers + totals.readers + (entry.change === 'removed' ? 1 : 0) + untested;
   if (!relations) return [];
   return [`\`${entry.label}\` ${entry.kind}, ${entry.change}, ${entry.path}`, ...rows];
 }
@@ -680,13 +728,19 @@ export function topicImpactSignals(
 export function memoryImpactLookups(input: {
   base: Readonly<Record<string, string>>;
   head: Readonly<Record<string, string>>;
+  /** Files the PR deletes: at base only, never at head. */
+  deleted?: readonly string[];
   references?: (path: string, text: string, name: string) => Promise<{ line: number; kind: string }[] | undefined>;
   definitions?: (
     path: string,
     text: string
   ) => Promise<readonly { name: string; start: number; end: number }[] | undefined>;
 }): ImpactLookups {
-  const side = (rev: 'base' | 'head') => (rev === 'base' ? input.base : { ...input.base, ...input.head });
+  const gone = new Set(input.deleted ?? []);
+  const headFiles = Object.fromEntries(
+    Object.entries({ ...input.base, ...input.head }).filter(([path]) => !gone.has(path))
+  );
+  const side = (rev: 'base' | 'head') => (rev === 'base' ? input.base : headFiles);
   const linesOf = (text: string) => text.split(/\r?\n/);
   const grep = (files: Readonly<Record<string, string>>, test: (line: string) => boolean): ImpactSite[] => {
     const out: ImpactSite[] = [];
@@ -717,7 +771,8 @@ export function memoryImpactLookups(input: {
               text: (lines[reference.line - 1] ?? '').trim().slice(0, 300),
               kind: reference.kind,
             });
-        else sites.push(...grep({ [path]: text }, (line) => wordTest(name)(line) && !IMPORT_LINE.test(line)));
+        // Imports included: a removed symbol's import is a use; callers and readers leave them out (`impactEntry`).
+        else sites.push(...grep({ [path]: text }, wordTest(name)));
       }
       return { sites };
     },

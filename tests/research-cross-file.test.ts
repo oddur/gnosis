@@ -356,7 +356,7 @@ void test('the research-covered line: answered with ids, open, not researched, a
   );
   assert.equal(
     line,
-    '\n\n<research_covered>callers-contract: answered [F2] · removed-dependents: not researched · other: not researched</research_covered>'
+    '\n\n<research_covered>callers-contract: partly answered [F2] · removed-dependents: not researched · other: not researched</research_covered>'
   );
   assert.equal(researchCoveredLine(undefined), '');
   assert.equal(researchCoveredLine([], []), '');

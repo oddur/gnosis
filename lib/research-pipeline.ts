@@ -296,6 +296,7 @@ const SKIPPED_NOTE: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   failed: 'Failed; written without research',
   tiny: 'Skipped: a small change',
   'docs-only': 'Skipped: only docs, config or tests changed',
+  'chore-only': 'Skipped: the open questions are all about tests or chores',
   'single-pass': 'Needs “Write sections in parallel”; written without research',
   local: 'Needs a PR; local changes are written without research',
 };
@@ -357,7 +358,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       : { kind: 'per-topic', lookups: new Map(topics.map((topic) => [topic.id, tier.lookups])) };
   const funded = (id: string) =>
     plan.kind === 'combined' ? plan.topics.includes(id) : plan.kind === 'per-topic' && (plan.lookups.get(id) ?? 0) > 0;
-  if (!topics.some((topic) => funded(topic.id))) return finish(emptyOutcome({ ...base, skipped: 'no-questions' }));
+  // Every topic with questions is chore or tests: cross-file research gives them no lookups.
+  if (!topics.some((topic) => funded(topic.id))) return finish(emptyOutcome({ ...base, skipped: 'chore-only' }));
   const deps = request.deps;
   request.onEvent?.({ type: 'start', topics: topics.length });
   /** Cross-file research: per topic, what happened to each of its questions. */
@@ -521,7 +523,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     }
     const open = topics.flatMap((topic) => {
       const answered = reused.get(topic.id)?.answered ?? new Set<number>();
-      for (const index of answered) cover(topic.id, index, 'answered');
+      // Researched before: open until a cached fact answers it (an earlier run may have found nothing).
+      for (const index of answered) cover(topic.id, index, 'open');
       const indexes = (topic.openQuestions ?? []).flatMap((_, index) => (answered.has(index) ? [] : [index]));
       const questions = indexes.map((index) => (topic.openQuestions ?? [])[index]);
       if (!questions.length) answeredWhole.add(topic.id);
@@ -591,11 +594,16 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   const outcome = emptyOutcome({ ...base, topics: done.length, lookups, dropped, downgraded });
   if (coverage) {
     // The answering findings' ids as numbered: each topic's findings keep their order when renumbered.
-    done.forEach(({ result }, index) =>
+    done.forEach(({ topic, result }, index) =>
       result.findings.forEach((finding, at) => {
-        const answered = answeredBy.get(finding);
         const id = numbered[index].findings[at]?.id;
-        if (answered && id) cover(answered.topicId, answered.index, 'answered', id);
+        if (!id) return;
+        const answered = answeredBy.get(finding);
+        if (answered) cover(answered.topicId, answered.index, 'answered', id);
+        // A cached fact or author claim answers the questions the cache says it does.
+        else if (finding.kind !== 'open-question')
+          for (const question of reused.get(topic.id)?.questionsOf?.get(finding.id) ?? [])
+            cover(topic.id, question, 'answered', id);
       })
     );
     outcome.coverage = coverage;

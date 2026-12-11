@@ -17,12 +17,20 @@ export function cloneImpactLookups(input: {
   definitions?: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>;
 }): ImpactLookups {
   const sha = (rev: 'base' | 'head') => (rev === 'base' ? input.baseSha : input.headSha);
-  /** The whole repository, else the PR's folders when the whole repository is too large to search. */
-  const wide = async <T>(run: (wholeRepo: boolean) => Promise<T>): Promise<{ result: T; narrowed: boolean }> => {
+  /**
+   * The whole repository, else the PR's folders when the tools refuse the whole repository for its size before any
+   * work (an uncharged refusal). Any other error is the map's to record as a failed lookup. Nothing starts after `signal`.
+   */
+  const wide = async <T>(
+    run: (wholeRepo: boolean) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<{ result: T; narrowed: boolean }> => {
+    signal?.throwIfAborted();
     try {
       return { result: await run(true), narrowed: false };
     } catch (error) {
-      if (!(error instanceof ResearchToolError)) throw error;
+      if (!(error instanceof ResearchToolError && error.uncharged)) throw error;
+      signal?.throwIfAborted();
       return { result: await run(false), narrowed: true };
     }
   };
@@ -46,24 +54,28 @@ export function cloneImpactLookups(input: {
   const definitions = new Map<string, Promise<SyntaxDefinition[] | undefined>>();
   return {
     scope: 'repository',
-    async references(name, rev) {
-      const { result, narrowed } = await wide((wholeRepo) =>
-        input.tools.references({ symbol: name, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) })
+    async references(name, rev, signal) {
+      const { result, narrowed } = await wide(
+        (wholeRepo) => input.tools.references({ symbol: name, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) }),
+        signal
       );
       return fromReferences(result, narrowed);
     },
-    async testsFor(name) {
+    async testsFor(name, signal) {
+      signal?.throwIfAborted();
       return fromReferences(await input.tools.tests_for({ symbol: name, rev: input.headSha }), false);
     },
-    async search(pattern, rev) {
-      const { result, narrowed } = await wide((wholeRepo) =>
-        input.tools.search({ pattern, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) })
+    async search(pattern, rev, signal) {
+      const { result, narrowed } = await wide(
+        (wholeRepo) => input.tools.search({ pattern, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) }),
+        signal
       );
       return fromSearch(result, narrowed);
     },
     ...(input.text && input.definitions
       ? {
-          async enclosing(path: string, line: number, rev: 'base' | 'head') {
+          async enclosing(path: string, line: number, rev: 'base' | 'head', signal?: AbortSignal) {
+            signal?.throwIfAborted();
             const key = `${rev}\0${path}`;
             let text = texts.get(key);
             if (!text)

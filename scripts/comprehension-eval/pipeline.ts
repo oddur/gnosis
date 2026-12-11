@@ -603,10 +603,19 @@ async function caseImpact(
     'release' in ready
       ? ready.lookups
       : memoryImpactLookups({ base: files.base, head: files.head, references: crossFile.references, definitions });
+  // Lookups the map stopped waiting for settle before the clone is released.
+  const pending: Promise<unknown>[] = [];
   try {
-    return await collectImpact({ symbols, hunks, lookups, gaps: 'release' in ready ? [] : [ready.unavailable], signal });
+    return await collectImpact({
+      symbols,
+      hunks,
+      lookups,
+      gaps: 'release' in ready ? [] : [ready.unavailable],
+      signal,
+      onPending: (work) => pending.push(work),
+    });
   } finally {
-    if ('release' in ready) ready.release();
+    if ('release' in ready) void Promise.allSettled(pending).then(() => ready.release());
   }
 }
 

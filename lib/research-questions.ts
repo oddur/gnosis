@@ -138,31 +138,40 @@ const STATUS_RANK: Record<CoverageStatus, number> = { answered: 2, open: 1, 'not
 
 /**
  * The writer's line: per question kind, answered (with its finding ids), open, or not researched. A kind asked more
- * than once reads as its best status, with every id. Kinds the impact map flags but no question asked read as not
- * researched. Empty when there is nothing to say.
+ * than once whose questions ended differently reads as "partly answered" (with every id) or "partly open", never as
+ * all answered. Kinds the impact map flags but no question asked read as not researched. Empty when there is nothing
+ * to say.
  */
 export function researchCoveredLine(
   coverage: readonly QuestionCoverage[] | undefined,
   flagged: readonly ResearchQuestionKind[] = []
 ): string {
-  const byKind = new Map<QuestionKindOrOther, { status: CoverageStatus; ids: string[] }>();
+  const byKind = new Map<QuestionKindOrOther, { status: CoverageStatus; ids: string[]; mixed: boolean }>();
   for (const item of coverage ?? []) {
     const known = byKind.get(item.kind);
     const ids = [...(known?.ids ?? []), ...(item.ids ?? [])];
     const status = !known || STATUS_RANK[item.status] > STATUS_RANK[known.status] ? item.status : known.status;
-    byKind.set(item.kind, { status, ids: [...new Set(ids)] });
+    byKind.set(item.kind, {
+      status,
+      ids: [...new Set(ids)],
+      mixed: !!known && (known.mixed || known.status !== item.status),
+    });
   }
-  for (const kind of flagged) if (!byKind.has(kind)) byKind.set(kind, { status: 'not-researched', ids: [] });
+  for (const kind of flagged)
+    if (!byKind.has(kind)) byKind.set(kind, { status: 'not-researched', ids: [], mixed: false });
   if (!byKind.size) return '';
   const order = [...RESEARCH_QUESTION_KINDS, 'other' as const];
   const parts = order.flatMap((kind) => {
     const entry = byKind.get(kind);
     if (!entry) return [];
+    // Questions of one kind that ended differently: some answered, the rest not, so the rest stay open points.
     const said =
       entry.status === 'answered'
-        ? `answered${entry.ids.length ? ` [${entry.ids.join(', ')}]` : ''}`
+        ? `${entry.mixed ? 'partly answered' : 'answered'}${entry.ids.length ? ` [${entry.ids.join(', ')}]` : ''}`
         : entry.status === 'open'
-          ? 'open'
+          ? entry.mixed
+            ? 'partly open, partly not researched'
+            : 'open'
           : 'not researched';
     return [`${kind}: ${said}`];
   });
