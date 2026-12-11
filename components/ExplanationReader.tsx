@@ -38,6 +38,7 @@ import { readSavedFindings } from '../lib/research-findings';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
 import { DependencyGraphCard } from './DependencyGraphCard';
+import { isLocalUrl } from '../lib/local-url';
 import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
@@ -322,7 +323,8 @@ export function ExplanationReader({
     `${review.prUrl}\u0000${review.baseSha ?? ''}\u0000${review.headSha ?? ''}`
   );
   const openFullGraph = useMemo(
-    () => (onOpenChangesFile ? () => onOpenChangesFile({ url: review.prUrl, headSha: review.headSha, path: '', dependencies: true }) : undefined),
+    // Local work's Changes has no Dependencies view.
+    () => (onOpenChangesFile && !isLocalUrl(review.prUrl) ? () => onOpenChangesFile({ url: review.prUrl, headSha: review.headSha, path: '', dependencies: true }) : undefined),
     [onOpenChangesFile, review.prUrl, review.headSha]
   );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (

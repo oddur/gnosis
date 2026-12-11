@@ -171,6 +171,9 @@ void test("Changes' full view is unchanged: the cap with context, tests and hubs
   assert.equal(graph.modules.tests?.added, 2);
   assert.equal(shown.added, graph.modules.added - 2);
   assert.equal(shown.added, 3, 'two real imports and the hub import');
+  // A context module only a test file reached goes with it.
+  const reached = new Set(shown.edges.flatMap((e) => [e.from, e.to]));
+  assert.ok(shown.nodes.every((n) => n.status !== 'context' || reached.has(n.id)));
 });
 
 void test('a test-only import change puts no graph in the overview', () => {
@@ -260,6 +263,59 @@ void test("the call view's test note counts files, not definitions", () => {
   const view = overviewView(nodes, edges, 'calls');
   assert.equal(view.tests, 1);
   assert.match(view.notes[0], /^1 test file\b/);
+});
+
+void test('a moved definition called from 20 places in 5 files: grouped by file, still a card, the move marked', () => {
+  const nodes: NodeMap = new Map();
+  const edges: GraphEdge[] = [];
+  nodes.set('src/format.ts#format', { label: 'format()', detail: 'format.ts', status: 'moved', movedFrom: 'util.ts' });
+  for (let f = 0; f < 5; f++)
+    for (let i = 0; i < 4; i++) {
+      nodes.set(`src/client${f}.ts#call${i}`, { label: `call${i}()`, detail: `client${f}.ts`, status: 'context' });
+      edges.push(edge(`src/client${f}.ts#call${i}`, 'src/format.ts#format', 'unchanged'));
+    }
+  const view = overviewView(nodes, edges, 'calls');
+  assert.equal(view.shape, 'folders');
+  assert.equal(view.nodes.find((n) => n.id.startsWith('src/format.ts#'))?.status, 'moved', 'the folder with the move says so');
+  assert.equal(view.edges.length, 5, 'each file calls what moved');
+  assert.ok(view.edges.every((e) => e.count === 4));
+  assert.equal(overviewChanged(view), true);
+  // A call-view group reads as its file in the list.
+  const titles = changeList({ view: 'calls', nodes: view.nodes, edges: view.edges }).map((group) => group.title);
+  assert.deepEqual([...titles].sort(), ['client0.ts', 'client1.ts', 'client2.ts', 'client3.ts', 'client4.ts', 'format.ts']);
+});
+
+void test('changes only inside folders still show a card', () => {
+  // Two folders, each with its changes inside: grouped, no edge between them.
+  const nodes: NodeMap = new Map();
+  const edges: GraphEdge[] = [];
+  for (const folder of ['a', 'b'])
+    for (let i = 1; i < 10; i++) {
+      node(nodes, `src/${folder}/m${i}.ts`, 'changed');
+      node(nodes, `src/${folder}/m0.ts`, 'changed');
+      edges.push(edge(`src/${folder}/m${i}.ts`, `src/${folder}/m0.ts`, 'added'));
+    }
+  const grouped = overviewView(nodes, edges, 'modules');
+  assert.equal(grouped.shape, 'folders');
+  assert.deepEqual(grouped.edges, []);
+  assert.match(grouped.nodes[0].detail ?? '', /\b9 changed imports inside\b/);
+  assert.equal(overviewChanged(grouped), true);
+  // One folder: the list.
+  const one = overviewView(new Map([...nodes].filter(([id]) => id.startsWith('src/a/'))), edges.filter((e) => e.from.startsWith('src/a/')), 'modules', { ...OVERVIEW_CAPS, nodes: 5, edges: 5 });
+  assert.equal(one.shape, 'list');
+  assert.equal(overviewChanged(one), true);
+});
+
+void test('overview cycles: only those still whole without test files', () => {
+  const nodes: NodeMap = new Map();
+  for (const id of ['src/a.ts', 'src/b.ts', 'src/c.ts', 'tests/t.test.ts']) node(nodes, id, 'changed');
+  const edges = [edge('src/a.ts', 'src/b.ts', 'added'), edge('src/b.ts', 'src/a.ts', 'added'), edge('src/c.ts', 'tests/t.test.ts', 'added'), edge('tests/t.test.ts', 'src/c.ts', 'added')];
+  const view = overviewView(nodes, edges, 'modules', OVERVIEW_CAPS, [['src/a.ts', 'src/b.ts', 'src/a.ts'], ['src/c.ts', 'tests/t.test.ts', 'src/c.ts']]);
+  assert.deepEqual(view.cycles, [['src/a.ts', 'src/b.ts', 'src/a.ts']]);
+  const graph = { ...hubGraphFixture(), cycles: [['src/a.ts', 'src/b.ts', 'src/a.ts'], ['src/c.ts', 'tests/t.test.ts', 'src/c.ts']], overviewViews: { modules: view, calls: overviewView(new Map(), [], 'calls') } };
+  const [diagram] = overviewDependencyDiagrams(graph);
+  assert.equal(diagram.dependency?.cycles, 1);
+  assert.match(diagram.takeaway, /New import cycle: src\/a\.ts → src\/b\.ts → src\/a\.ts\./);
 });
 
 /** `count` changed modules in each of `folders`, each importing the next folder's first module. */

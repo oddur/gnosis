@@ -1057,11 +1057,6 @@ export function LocalWorkspace({
               onBack={onBack}
               onOpenChanges={() => openTab('changes')}
               onOpenChangesFile={(file) => {
-                // The worktree's Changes has no Dependencies view: the full graph is a PR's.
-                if (file.dependencies) {
-                  openTab('changes');
-                  return;
-                }
                 // Changes follows the explanation's comparison: Branch scope with its base.
                 const target = explainedLocal?.base ?? base;
                 setJump({

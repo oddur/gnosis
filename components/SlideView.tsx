@@ -1,5 +1,6 @@
 import { DiagramStack } from './ExplanationDiagrams';
 import { DependencyGraphCard } from './DependencyGraphCard';
+import { isLocalUrl } from '../lib/local-url';
 import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { SchemaDiagramCard } from './SchemaDiagramCard';
@@ -881,7 +882,7 @@ function SlideViewContent({
     `${singleReview?.prUrl ?? ''}\u0000${singleReview?.baseSha ?? ''}\u0000${singleReview?.headSha ?? ''}`
   );
   const openFullGraph = useMemo(
-    () => (onOpenChangesFile && singleReview ? () => onOpenChangesFile({ url: singleReview.prUrl, headSha: singleReview.headSha, path: '', dependencies: true }) : undefined),
+    () => (onOpenChangesFile && singleReview && !isLocalUrl(singleReview.prUrl) ? () => onOpenChangesFile({ url: singleReview.prUrl, headSha: singleReview.headSha, path: '', dependencies: true }) : undefined),
     [onOpenChangesFile, singleReview]
   );
   const dependencyCard = graphShown && graphState?.status === 'ready' && (

@@ -162,6 +162,8 @@ export function rememberChangesFile(subjectId: string, path: string) {
   position.selected = path;
   try { localStorage.setItem(`gnosis-changes-position:${subjectId}`, JSON.stringify(position)); } catch { /* Optional position. */ }
 }
+/** Requests to open the Dependencies view already used: a view mounted again (a tab switch) does not reopen it. */
+const openedGraphRequests = new WeakSet<ChangesInitialFile>();
 export interface ChangesInitialFile {
   url: string;
   path: string;
@@ -1570,10 +1572,9 @@ export function PrChangesView({
   const graphSnapshot = ownGraph ?? askedGraph;
   const graphRequest = useMemo<DependencyGraphRequest | undefined>(() => graphSnapshot && snapshotGraphRequest(graphSnapshot), [graphSnapshot]);
   // The Explanation overview's "Full graph in Changes" opens the Dependencies view once its PR's changes are here.
-  const graphAsked = useRef<ChangesInitialFile>(undefined);
   useEffect(() => {
-    if (!initialFile?.dependencies || !graphRequest || graphAsked.current === initialFile || graphRequest.url !== initialFile.url) return;
-    graphAsked.current = initialFile;
+    if (!initialFile?.dependencies || !graphRequest || openedGraphRequests.has(initialFile) || graphRequest.url !== initialFile.url) return;
+    openedGraphRequests.add(initialFile);
     setGraphOpen(true);
   }, [initialFile, graphRequest]);
   // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
