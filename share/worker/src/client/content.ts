@@ -8,7 +8,7 @@ import {
 
 /**
  * The content page's script (src/pages.ts `contentPage`), bundled by scripts/build-client.mjs. It runs in the sandboxed
- * frame on the content origin, before the reader's script (src/explanation-reader.tsx):
+ * frame on the content origin, after the reader's script (src/explanation-reader.tsx), which registers the reader:
  *
  *   1. tells the shell it is ready; the shell answers with its URL fragment (`#key=…&s=3&v=2`);
  *   2. fetches the link's metadata, then the chosen version's envelope (`v=` or the latest), from its own origin;
@@ -26,7 +26,7 @@ interface Metadata {
 }
 
 /**
- * The reader (src/explanation-reader.tsx, inlined after this script). It gets the decrypted snapshot and only the
+ * The reader (src/explanation-reader.tsx, inlined before this script). It gets the decrypted snapshot and only the
  * reader's own fragment keys, never the key, and answers with the snapshot's title, or null when it can't show it.
  */
 interface Reader {

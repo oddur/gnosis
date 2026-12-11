@@ -151,9 +151,10 @@ export function contentPolicy(origins: { content: string; shell: string }, id: s
 }
 
 /**
- * The content page and its policy: the reader's stylesheet, a first message, the report form, then the content
- * client (src/client/content.ts) and the reader (src/explanation-reader.tsx, which sees `data-link` and waits for the
- * client instead of reading an inlined snapshot).
+ * The content page and its policy: the reader's stylesheet, a first message, the report form, then the reader
+ * (src/explanation-reader.tsx, which sees `data-link` and waits for the client instead of reading an inlined snapshot)
+ * and the content client (src/client/content.ts). The reader comes first: the parser may run the client's fetches
+ * before it reaches a later script, so the reader must be registered before the client starts.
  */
 export async function contentDocument(
   input: { id: string; contentOrigin: string; shellOrigin: string; client: string; reader: ReaderParts },
@@ -174,11 +175,11 @@ export async function contentDocument(
 <body data-link="${escapeHtml(id)}" data-shell="${escapeHtml(shellOrigin)}">
 <div id="root"><div class="snapshot-error" role="status"><p id="status">Opening the explanation…</p></div></div>
 <footer class="share-report"><details id="report"><summary>Report this link</summary><p>Tell us what is wrong. The report goes to the Gnosis team and does not include the link’s key.</p><textarea id="report-reason" maxlength="2000" aria-label="What is wrong"></textarea><p><button type="button" id="report-send">Send report</button> <span id="report-status" role="status"></span></p></details></footer>
-<script>${client}</script>
 <script>${reader.script}</script>
+<script>${client}</script>
 </body>
 </html>
 `;
-  const hashes = await Promise.all([client, reader.script, SVG_ILLUSTRATION_SCRIPT].map(hash));
+  const hashes = await Promise.all([reader.script, client, SVG_ILLUSTRATION_SCRIPT].map(hash));
   return { html, csp: contentPolicy({ content: contentOrigin, shell: shellOrigin }, id, hashes) };
 }

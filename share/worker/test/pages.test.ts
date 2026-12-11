@@ -118,7 +118,7 @@ void test('the content page runs only its own script, talks only to this link, a
   const csp = response.headers.get('Content-Security-Policy') ?? '';
   const directives = new Map(csp.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
   assert.equal(directives.get('default-src'), "'none'");
-  // Its two scripts (the client, then the reader) and the illustration frames' one, by hash, and nothing else.
+  // Its two scripts (the reader, then the client) and the illustration frames' one, by hash, and nothing else.
   assert.equal(
     directives.get('script-src'),
     [...inlineHashes(html, 'script'), sha(SVG_ILLUSTRATION_SCRIPT)].join(' ')
@@ -137,10 +137,11 @@ void test('the content page runs only its own script, talks only to this link, a
   // The content page has no preview text: it gets everything from the decrypted snapshot.
   assert.ok(!html.includes('Preview text'));
   // The bundled client is inert inside its script element and checks the message origin.
-  const [script, readerScript] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+  const [readerScript, script] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
   assert.ok(script.length > 1000 && !/<\/script/i.test(script));
   assert.ok(script.includes('gnosis-ready') && script.includes('AES-GCM'));
-  // Then the exported file's reader, as the app builds it, with its stylesheet: not a placeholder.
+  // Before it, the exported file's reader, as the app builds it, with its stylesheet: not a placeholder.
+  // oxlint-disable-next-line typescript/no-unsafe-argument -- src/generated is built by the worker's own scripts; unbuilt, its type is unknown here
   const template = readerParts(READER_TEMPLATE);
   assert.equal(readerScript, template.script);
   assert.ok(html.includes(template.style));

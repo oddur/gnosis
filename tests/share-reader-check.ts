@@ -34,8 +34,9 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
   const page = (doc: { html: string; csp: string }, extra: Record<string, string> = {}) =>
     new Response(doc.html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': doc.csp, ...extra } });
   partition.protocol.handle('https', (request) => {
-    requests.push(`${request.method} ${request.url} ${JSON.stringify([...request.headers])} ${request.referrer}`);
     const url = new URL(request.url);
+    // What goes over HTTP: browsers never send the fragment, though Electron hands the navigation's to the handler.
+    requests.push(`${request.method} ${url.origin}${url.pathname}${url.search} ${JSON.stringify([...request.headers])} ${request.referrer}`);
     if (url.origin === SHELL && url.pathname === `/e/${ID}`) return page(shell, { 'X-Frame-Options': 'DENY' });
     if (url.origin === CONTENT && url.pathname === `/c/${ID}`) return page(content);
     if (url.origin === CONTENT && url.pathname === `/api/links/${ID}`)

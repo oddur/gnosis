@@ -191,8 +191,8 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
     `allow-same-origin` gives the frame its own origin, share.gnosis.to, never gnosis.to.
   - The fragment goes to the frame by `postMessage`, to that exact origin, after the frame says it is ready.
 - **`GET /c/:id` (content origin):**
-  - The reader: the content script, then the exported file's reader (`src/explanation-reader.tsx`), which renders
-    the decrypted snapshot with the same view and checks as an HTML export.
+  - The reader: the exported file's reader (`src/explanation-reader.tsx`), then the content script, which decrypts
+    the snapshot and hands it to the reader. It renders with the same view and checks as an HTML export.
   - The CSP is `default-src 'none'`, its two scripts and the illustration frames' script by hash, and `connect-src`
     only for this link's metadata, blobs and report URL. It also has `frame-ancestors <shell origin>`,
     `frame-src 'none'` and `form-action 'none'`.
