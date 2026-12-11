@@ -23,7 +23,9 @@ import {
   type RunResearch,
   MAX_FINDINGS_PER_TOPIC,
 } from './research-findings';
+import { topicImpactSection, type ImpactLookups, type ImpactMap } from './impact-map';
 import { researcherMessage, researcherMessageAll, researcherSystem } from './research-prompt';
+import type { QuestionCoverage, TypedQuestion } from './research-questions';
 
 /**
  * The research step (research design Q2, Q5), between planning and writing, behind the "Research before writing"
@@ -39,6 +41,13 @@ import { researcherMessage, researcherMessageAll, researcherSystem } from './res
  * none), and the verification note says so. Research never blocks the explanation; cancellation still cancels.
  */
 
+/**
+ * Cross-file research (the impact map, typed questions, lookups by risk, what research covered): on unless the
+ * internal switch says `off` (src/main.ts reads GNOSIS_CROSS_FILE_RESEARCH), so one build can run both ways. The
+ * comprehension eval's `--cross-file` comparison sets it per arm.
+ */
+export const crossFileResearchEnabled = (value: string | undefined) => value?.trim().toLowerCase() !== 'off';
+
 export type ResearchMode = 'automatic' | 'off';
 /** The setting as saved: only an explicit Off is Off. Unset (or anything else) is Automatic, the default. */
 export const researchMode = (value: unknown): ResearchMode => (value === 'off' ? 'off' : 'automatic');
@@ -50,6 +59,14 @@ export interface ResearchDeps {
   /** Blob ids at a pinned PR's commits, for the findings cache. Without it (or `cache`), nothing is reused. */
   blobIds?: BlobIds;
   cache?: FindingsCache;
+  /**
+   * The impact map's lookups on the PR's research clone (lib/impact-lookups.ts), for cross-file research. `release`
+   * lets the clone be evicted again. Unavailable says why, and the map falls back to the PR's own files.
+   */
+  impactLookups?: (
+    pr: ResearchPr,
+    signal?: AbortSignal
+  ) => Promise<{ lookups: ImpactLookups; release: () => void } | { unavailable: string }>;
 }
 
 let registered: ResearchDeps | undefined;
@@ -111,6 +128,104 @@ export function researchTier(change: ResearchChange | undefined, topics: number,
 
 export interface ResearchTopicInput extends ResearchTopic {
   openQuestions?: string[];
+  /** Cross-file research: the same questions typed (lib/research-questions.ts), one per entry of `openQuestions`. */
+  typedQuestions?: TypedQuestion[];
+  /** Cross-file research: what its lookups are allocated by (`allocateLookups`). */
+  risk?: TopicRisk;
+}
+
+// ── Budget by risk (cross-file research) ─────────────────────────────────────────────────────────────────────────
+
+/** What a topic's research budget is allocated by. */
+export interface TopicRisk {
+  /** Hunks a reviewer should look at closely: a critical topic, a public API change, a look-closely tag. */
+  lookClosely: boolean;
+  /** Uses outside the diff the impact map found for its symbols: callers, implementers, readers, dependents. */
+  outside: number;
+  /** Only tests, docs or generated files, or a test or docs topic: nothing to research. */
+  choreOrTests: boolean;
+}
+
+const QUIET_CATEGORIES = new Set(['tests', 'docs', 'generated', 'agent']);
+
+/**
+ * A planned topic's risk, from what is known before research: a test or docs topic, or one of only tests, docs or
+ * generated files, is chore or tests; a critical topic, one that changes the public API, or one with a look-closely
+ * tag looks closely; `outside` is the impact map's count for its files (lib/impact-map.ts `topicImpactSignals`).
+ */
+export function topicRisk(input: {
+  files: readonly string[];
+  importance?: string;
+  slideType?: string;
+  /** Files whose public API the PR changes. */
+  apiFiles?: ReadonlySet<string>;
+  /** Code-class tags known for its hunks (lib/hunk-tags.ts), if any. */
+  lookTags?: number;
+  outside: number;
+}): TopicRisk {
+  const choreOrTests =
+    input.slideType === 'test' ||
+    input.slideType === 'docs' ||
+    (input.files.length > 0 && input.files.every((file) => QUIET_CATEGORIES.has(fileCategory(file))));
+  const lookClosely =
+    input.importance === 'critical' ||
+    !!input.lookTags ||
+    input.files.some((file) => input.apiFiles?.has(file) ?? false);
+  return { lookClosely, outside: input.outside, choreOrTests };
+}
+
+/** A small PR's one call when a topic is risky: a little more than SMALL_CHANGE_LOOKUPS. */
+export const SMALL_RISKY_LOOKUPS = 8;
+/** A researched topic's lookups never go below this. */
+export const MIN_TOPIC_LOOKUPS = 4;
+
+const risky = (risk: TopicRisk | undefined) => !!risk && !risk.choreOrTests && (risk.lookClosely || risk.outside > 0);
+
+export type LookupPlan =
+  | { kind: 'skip' }
+  | { kind: 'combined'; lookups: number; topics: string[] }
+  | { kind: 'per-topic'; lookups: Map<string, number> };
+
+/**
+ * Lookups by risk, within the tier's overall bound (pure):
+ * - chore- or test-only topics get none, and make no call;
+ * - small PRs (one combined call): SMALL_CHANGE_LOOKUPS, or SMALL_RISKY_LOOKUPS when a topic is risky;
+ * - per-topic: a routine topic gets the tier's lookups B, a risky one (look closely, or uses outside the diff) half as
+ *   many again. The sum never passes what the tier spends today, B for each topic with questions: routine topics give
+ *   way first, down to MIN_TOPIC_LOOKUPS, then risky ones.
+ */
+export function allocateLookups(
+  tier: ResearchTier,
+  topics: readonly { id: string; questions: number; risk?: TopicRisk }[]
+): LookupPlan {
+  if (tier.kind === 'skip') return { kind: 'skip' };
+  const asked = topics.filter((topic) => topic.questions > 0);
+  const eligible = asked.filter((topic) => !topic.risk?.choreOrTests);
+  if (!eligible.length) return { kind: 'skip' };
+  if (tier.kind === 'combined')
+    return {
+      kind: 'combined',
+      lookups: eligible.some((topic) => risky(topic.risk)) ? SMALL_RISKY_LOOKUPS : SMALL_CHANGE_LOOKUPS,
+      topics: eligible.map((topic) => topic.id),
+    };
+  const base = tier.lookups;
+  const bound = asked.length * base;
+  const high = eligible.filter((topic) => risky(topic.risk));
+  const routine = eligible.filter((topic) => !risky(topic.risk));
+  let riskyLookups = base + Math.ceil(base / 2);
+  let routineLookups = base;
+  const sum = () => high.length * riskyLookups + routine.length * routineLookups;
+  if (sum() > bound && routine.length)
+    routineLookups = Math.max(MIN_TOPIC_LOOKUPS, Math.floor((bound - high.length * riskyLookups) / routine.length));
+  if (sum() > bound && high.length)
+    riskyLookups = Math.max(MIN_TOPIC_LOOKUPS, Math.floor((bound - routine.length * routineLookups) / high.length));
+  return {
+    kind: 'per-topic',
+    lookups: new Map([
+      ...high.map((topic) => [topic.id, riskyLookups] as const),
+      ...routine.map((topic) => [topic.id, routineLookups] as const),
+    ]),
+  };
 }
 
 export type ResearchEvent =
@@ -131,6 +246,11 @@ export interface ResearchRequest {
   firstNumber?: number;
   /** The PR's size, for `researchTier`. Without it, every topic with questions is researched on its own. */
   change?: ResearchChange;
+  /**
+   * Cross-file research: typed questions with their recipes, lookups by risk (`allocateLookups`), each topic's part of
+   * the impact map in its researcher's message, and what research covered per question (`coverage`).
+   */
+  crossFile?: { impact?: ImpactMap };
   onEvent?: (event: ResearchEvent) => void;
 }
 
@@ -142,6 +262,8 @@ export interface ResearchOutcome {
   /** Open questions, including uncited facts: the overview's open points, never prose. */
   openQuestions: Finding[];
   summary: ResearchSummary;
+  /** Cross-file research: per topic id, what research did with each question (lib/research-questions.ts). */
+  coverage?: Map<string, QuestionCoverage[]>;
 }
 
 const emptyOutcome = (summary: ResearchSummary): ResearchOutcome => ({
@@ -150,6 +272,19 @@ const emptyOutcome = (summary: ResearchSummary): ResearchOutcome => ({
   openQuestions: [],
   summary,
 });
+
+/** A topic's questions typed: its typed list, else each free-form question as `other`. */
+const typedOf = (topic: ResearchTopicInput): TypedQuestion[] =>
+  (topic.openQuestions ?? []).map((question, index) => topic.typedQuestions?.[index] ?? { kind: 'other', target: '', question });
+
+/** Every question of every topic, not researched yet. */
+const notResearched = (topics: readonly ResearchTopicInput[]) =>
+  new Map(
+    topics.map((topic) => [
+      topic.id,
+      typedOf(topic).map((question): QuestionCoverage => ({ kind: question.kind, target: question.target, status: 'not-researched' })),
+    ])
+  );
 
 const isUnavailable = (error: unknown) => error instanceof Error && error.name === 'ResearchUnavailableError';
 
@@ -187,7 +322,10 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
 
 /** One researcher call's topics and the questions it asks for each. */
 interface ResearchJob {
-  topics: { topic: ResearchTopicInput; questions: string[] }[];
+  /** Each topic's questions, with their indexes in the topic's list. */
+  topics: { topic: ResearchTopicInput; questions: string[]; indexes: number[] }[];
+  /** The call's tool uses. */
+  lookups: number;
 }
 
 /** Runs research for the planned topics and checks what it returns. Throws only when `signal` cancels. */
@@ -196,7 +334,9 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   signal?.throwIfAborted();
   const topics = request.topics.filter((topic) => topic.openQuestions?.length);
   const base: ResearchSummary = { topics: 0, planned: topics.length, lookups: 0, kept: 0, dropped: 0, downgraded: 0 };
+  const crossFile = request.crossFile;
   const finish = (outcome: ResearchOutcome) => {
+    if (crossFile && !outcome.coverage) outcome.coverage = notResearched(topics);
     request.onEvent?.({ type: 'finish', summary: outcome.summary });
     return outcome;
   };
@@ -205,8 +345,33 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     return finish(emptyOutcome({ ...base, skipped: tier.reason }));
   if (!request.deps) return finish(emptyOutcome({ ...base, skipped: 'unavailable' }));
   if (tier.kind === 'skip') return finish(emptyOutcome({ ...base, skipped: 'no-questions' }));
+  // Cross-file research allocates lookups by risk, and a topic given none makes no call. Otherwise every topic gets the
+  // tier's.
+  const plan: LookupPlan = crossFile
+    ? allocateLookups(
+        tier,
+        topics.map((topic) => ({ id: topic.id, questions: topic.openQuestions?.length ?? 0, risk: topic.risk }))
+      )
+    : tier.kind === 'combined'
+      ? { kind: 'combined', lookups: tier.lookups, topics: topics.map((topic) => topic.id) }
+      : { kind: 'per-topic', lookups: new Map(topics.map((topic) => [topic.id, tier.lookups])) };
+  const funded = (id: string) =>
+    plan.kind === 'combined' ? plan.topics.includes(id) : plan.kind === 'per-topic' && (plan.lookups.get(id) ?? 0) > 0;
+  if (!topics.some((topic) => funded(topic.id))) return finish(emptyOutcome({ ...base, skipped: 'no-questions' }));
   const deps = request.deps;
   request.onEvent?.({ type: 'start', topics: topics.length });
+  /** Cross-file research: per topic, what happened to each of its questions. */
+  const coverage = crossFile ? notResearched(topics) : undefined;
+  const cover = (topicId: string, index: number, status: QuestionCoverage['status'], id?: string) => {
+    const item = coverage?.get(topicId)?.[index];
+    if (!item) return;
+    if (status === 'answered') {
+      item.status = 'answered';
+      if (id && !item.ids?.includes(id)) item.ids = [...(item.ids ?? []), id];
+    } else if (item.status === 'not-researched') item.status = status;
+  };
+  /** Fresh checked findings that answer a question: their ids change when the step numbers them. */
+  const answeredBy = new Map<Finding, { topicId: string; index: number }>();
 
   // The limit covers the cache, the calls and their checks; the caller's signal still cancels everything.
   const limit = new AbortController();
@@ -214,7 +379,6 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   const deadline = Date.now() + timeoutMs;
   const timer = setTimeout(() => limit.abort(new Error('Research ran past its time limit')), timeoutMs);
   const stop = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
-  const maxLookups = tier.lookups;
   // Read through a function: the limit can pass during any await.
   const stopped = () => stop.aborted;
   const cacheContext: CacheContext | undefined =
@@ -243,6 +407,7 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     });
 
   const researchJob = async (job: ResearchJob) => {
+    const maxLookups = job.lookups;
     const one = job.topics.length === 1 && tier.kind === 'per-topic';
     const topic: ResearchTopicInput = one
       ? job.topics[0].topic
@@ -252,20 +417,32 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
           narrativeBrief: 'Every topic of this pull request, each with its own open questions.',
           files: [...new Set(job.topics.flatMap(({ topic: t }) => t.files))],
         };
-    const asked = job.topics.flatMap(({ topic: t, questions }) =>
-      questions.map((question) => ({ topicId: t.id, files: t.files, question }))
+    const asked = job.topics.flatMap(({ topic: t, questions, indexes }) =>
+      questions.map((question, at) => ({ topicId: t.id, files: t.files, question, index: indexes[at] }))
     );
     const questions = asked.map((item) => item.question);
+    // Cross-file research: one system prompt for every call (the recipes, no budget), so the calls share the prompt
+    // cache; the budget and the topic's part of the impact map go in the message.
+    const impactOf = (t: ResearchTopicInput) => (crossFile ? topicImpactSection(crossFile.impact, t.files) : '');
+    const extra = crossFile ? { lookups: maxLookups } : undefined;
     const raw = await deps.runResearch(topic, questions, {
       pr: request.pr,
       signal: stop,
       maxLookups,
-      systemPrompt: researcherSystem(maxLookups),
-      content: one ? researcherMessage(topic, questions, request.pr) : researcherMessageAll(job.topics, request.pr),
+      systemPrompt: crossFile ? researcherSystem(undefined, { typed: true }) : researcherSystem(maxLookups),
+      content: one
+        ? researcherMessage(topic, questions, request.pr, { ...extra, impact: impactOf(job.topics[0].topic) })
+        : researcherMessageAll(
+            job.topics.map((item) => ({ ...item, impact: impactOf(item.topic) })),
+            request.pr,
+            extra
+          ),
       model: request.model,
       deadline,
     });
     if (stopped()) return;
+    // Every question the call asked was researched: open until a checked finding answers it.
+    for (const item of asked) cover(item.topicId, item.index, 'open');
     calls++;
     lookups += Number.isSafeInteger(raw.lookups) && raw.lookups > 0 ? raw.lookups : 0;
     callers.push(...noteCallers(raw.callersChecked));
@@ -289,6 +466,14 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     });
     const checked = await checkFindings(kept, { readAtRev: deps.readAtRev, pr: request.pr, revs: raw.revs });
     if (stopped()) return;
+    // A checked fact or author claim answers its question; its id is set once the step numbers the findings.
+    if (coverage)
+      for (const finding of checked.findings) {
+        const item = finding.question !== undefined ? asked[finding.question - 1] : undefined;
+        if (!item || item.topicId !== finding.topicId || finding.kind === 'open-question') continue;
+        cover(item.topicId, item.index, 'answered');
+        answeredBy.set(finding, { topicId: item.topicId, index: item.index });
+      }
     dropped += checked.counts.dropped + parsed.rejected + capped;
     downgraded += checked.counts.downgraded;
     for (const { topic: t } of job.topics) {
@@ -336,13 +521,23 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     }
     const open = topics.flatMap((topic) => {
       const answered = reused.get(topic.id)?.answered ?? new Set<number>();
-      const questions = (topic.openQuestions ?? []).filter((_, index) => !answered.has(index));
+      for (const index of answered) cover(topic.id, index, 'answered');
+      const indexes = (topic.openQuestions ?? []).flatMap((_, index) => (answered.has(index) ? [] : [index]));
+      const questions = indexes.map((index) => (topic.openQuestions ?? [])[index]);
       if (!questions.length) answeredWhole.add(topic.id);
-      return questions.length ? [{ topic, questions }] : [];
+      // A topic the plan gives no lookups makes no call: its questions stay not researched.
+      return questions.length && funded(topic.id) ? [{ topic, questions, indexes }] : [];
     });
     if (answeredWhole.size) progress();
     jobs =
-      tier.kind === 'combined' ? (open.length ? [{ topics: open }] : []) : open.map((item) => ({ topics: [item] }));
+      plan.kind === 'combined'
+        ? open.length
+          ? [{ topics: open, lookups: plan.lookups }]
+          : []
+        : open.map((item) => ({
+            topics: [item],
+            lookups: plan.kind === 'per-topic' ? (plan.lookups.get(item.topic.id) ?? tier.lookups) : tier.lookups,
+          }));
     let next = 0;
     const worker = async () => {
       while (next < jobs.length && !stop.aborted) {
@@ -394,6 +589,17 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     request.firstNumber
   );
   const outcome = emptyOutcome({ ...base, topics: done.length, lookups, dropped, downgraded });
+  if (coverage) {
+    // The answering findings' ids as numbered: each topic's findings keep their order when renumbered.
+    done.forEach(({ result }, index) =>
+      result.findings.forEach((finding, at) => {
+        const answered = answeredBy.get(finding);
+        const id = numbered[index].findings[at]?.id;
+        if (answered && id) cover(answered.topicId, answered.index, 'answered', id);
+      })
+    );
+    outcome.coverage = coverage;
+  }
   if (answeredWhole.size) outcome.summary.reused = done.filter(({ topic }) => answeredWhole.has(topic.id)).length;
   if (calls) outcome.summary.calls = calls;
   // Topics whose call never finished: the limit stopped them. A topic partly answered from the cache still counts.

@@ -1,0 +1,445 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { AffectedSymbol } from '../lib/explanation-context';
+import { cloneImpactLookups, innermostName } from '../lib/impact-lookups';
+import {
+  changedKeys,
+  collectImpact,
+  graphCallers,
+  IMPACT_CAPS,
+  impactEntry,
+  impactLines,
+  impactPatterns,
+  impactPromptSection,
+  impactTargets,
+  implementerName,
+  memoryImpactLookups,
+  topicImpactSection,
+  topicImpactSignals,
+  type ImpactLookups,
+  type ImpactMap,
+  type ImpactSite,
+  type ImpactTarget,
+} from '../lib/impact-map';
+import { ResearchToolError } from '../lib/research-tools';
+import type { SyntaxDefinition } from '../lib/syntax-scope';
+
+// The impact map (lib/impact-map.ts) is pure but for its injected lookups: these tests give it fakes, and files in
+// memory. No model, no clone.
+
+const symbol = (over: Partial<AffectedSymbol> & Pick<AffectedSymbol, 'name'>): AffectedSymbol => ({
+  path: 'src/money/parse.ts',
+  kind: 'function',
+  change: 'modified',
+  side: 'after',
+  start: 3,
+  end: 9,
+  cite: over.name,
+  ...over,
+});
+
+const HUNK = {
+  filePath: 'src/money/parse.ts',
+  hunkHeader: '@@ -3,5 +3,7 @@',
+  content: [
+    ' export function parseAmount(input: string): number {',
+    "   const cleaned = input.trim();",
+    '-  return Number(cleaned);',
+    '+  const [whole, fraction] = cleaned.split(".");',
+    '+  return Number(whole) * 100 + Number(fraction);',
+    ' }',
+  ].join('\n'),
+};
+
+const site = (path: string, line: number, text = 'x', more: Partial<ImpactSite> = {}): ImpactSite => ({ path, line, text, ...more });
+
+/** Lookups that answer from tables; a name in `fail` throws. */
+function fakeLookups(table: {
+  references?: Record<string, ImpactSite[]>;
+  tests?: Record<string, ImpactSite[]>;
+  search?: (pattern: string) => ImpactSite[];
+  fail?: string[];
+  enclosing?: (path: string, line: number) => string | undefined;
+}): ImpactLookups & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    scope: 'repository',
+    references(name) {
+      calls.push(`references ${name}`);
+      if (table.fail?.includes(name)) return Promise.reject(new Error('boom'));
+      return Promise.resolve({ sites: table.references?.[name] ?? [] });
+    },
+    testsFor(name) {
+      calls.push(`tests ${name}`);
+      return Promise.resolve({ sites: table.tests?.[name] ?? [] });
+    },
+    search(pattern) {
+      calls.push(`search ${pattern.length > 40 ? 'implementers' : 'word'}`);
+      return Promise.resolve({ sites: table.search?.(pattern) ?? [] });
+    },
+    ...(table.enclosing ? { enclosing: (p: string, line: number) => Promise.resolve(table.enclosing?.(p, line)) } : {}),
+  };
+}
+
+void test('changed keys: constants in code and keys in configuration, with how they changed', () => {
+  const keys = changedKeys([
+    {
+      filePath: 'app/settings.py',
+      hunkHeader: '@@ -1,4 +1,4 @@',
+      content: ' UPLOAD_BUCKET = "x"\n-UPLOAD_RETRY_LIMIT = 3\n+RETRY_POLICY = {"uploads": 5}\n-TIMEOUT_SECONDS = 10\n+TIMEOUT_SECONDS = 20\n',
+    },
+    { filePath: 'config/app.yaml', hunkHeader: '@@ -1,2 +1,2 @@', content: '-retry.maxAttempts: 3\n+retry.maxAttempts: 5\n' },
+    // A test file's constants are not the code's.
+    { filePath: 'tests/test_settings.py', hunkHeader: '@@ -1 +1 @@', content: '-EXPECTED_LIMIT = 3\n+EXPECTED_LIMIT = 5\n' },
+    // Lower-case code names are not constants.
+    { filePath: 'src/a.ts', hunkHeader: '@@ -1 +1 @@', content: '-const limit = 3;\n+export const MAX_ITEMS: number = 4;\n' },
+  ]);
+  assert.deepEqual(
+    keys.map((key) => [key.path, key.key, key.kind, key.change]),
+    [
+      ['app/settings.py', 'UPLOAD_RETRY_LIMIT', 'constant', 'removed'],
+      ['app/settings.py', 'RETRY_POLICY', 'constant', 'added'],
+      ['app/settings.py', 'TIMEOUT_SECONDS', 'constant', 'modified'],
+      ['config/app.yaml', 'maxAttempts', 'config key', 'modified'],
+      ['src/a.ts', 'MAX_ITEMS', 'constant', 'added'],
+    ]
+  );
+});
+
+void test('targets: changed and removed definitions and keys, never added ones or tests, capped', () => {
+  const { targets, skipped } = impactTargets(
+    [
+      symbol({ name: 'parseAmount' }),
+      symbol({ name: 'InvalidAmountError', kind: 'class', change: 'added' }),
+      symbol({ name: 'legacyRound', change: 'removed', side: 'before' }),
+      symbol({ name: 'CacheStore', kind: 'interface', path: 'src/store.ts' }),
+      symbol({ name: 'set', kind: 'method', owner: 'CacheStore', path: 'src/store.ts' }),
+      symbol({ name: 'save', kind: 'method', owner: 'SessionCache', path: 'src/session.ts' }),
+      symbol({ name: 'it parses', kind: 'test' }),
+      symbol({ name: 'helper', path: 'tests/helpers.ts' }),
+    ],
+    [
+      { path: 'app/settings.py', key: 'UPLOAD_RETRY_LIMIT', kind: 'constant', change: 'removed' },
+      { path: 'app/settings.py', key: 'RETRY_POLICY', kind: 'constant', change: 'added' },
+    ]
+  );
+  assert.deepEqual(
+    targets.map((target) => [target.label, target.change, target.implementersOf ?? '-', Object.entries(target.wants).filter(([, on]) => on).map(([key]) => key).join('+')]),
+    [
+      ['parseAmount', 'modified', '-', 'callers+tests'],
+      ['legacyRound', 'removed', '-', 'dependents'],
+      ['CacheStore', 'modified', 'CacheStore', 'callers'],
+      // Its owner is a target: the owner's entry lists the implementers once.
+      ['set', 'modified', '-', 'callers+tests'],
+      // A method of a type that is not a target: its overriders are its owner's implementers.
+      ['save', 'modified', 'SessionCache', 'callers+tests'],
+      ['UPLOAD_RETRY_LIMIT', 'removed', '-', 'dependents'],
+    ]
+  );
+  assert.deepEqual(skipped, []);
+  const capped = impactTargets(
+    Array.from({ length: 5 }, (_, index) => symbol({ name: `f${index}` })),
+    [],
+    3
+  );
+  assert.equal(capped.targets.length, 3);
+  assert.deepEqual(capped.skipped, ['f3', 'f4']);
+});
+
+void test('an entry keeps callers outside the diff and outside the symbol, never imports or tests, capped per symbol', () => {
+  const target: ImpactTarget = {
+    label: 'parseAmount',
+    name: 'parseAmount',
+    path: 'src/money/parse.ts',
+    kind: 'function',
+    change: 'modified',
+    own: { start: 3, end: 9 },
+    wants: { callers: true, tests: true, readers: false, dependents: false },
+  };
+  const diff = new Map([['src/money/parse.ts', new Set([3, 4, 5, 6, 7, 8])], ['src/checkout/cart.ts', new Set([40])]]);
+  const callers = Array.from({ length: 10 }, (_, index) => site(`src/caller${index}.ts`, 5, 'parseAmount(x)'));
+  const entry = impactEntry(
+    target,
+    {
+      references: {
+        sites: [
+          site('src/money/parse.ts', 4, 'parseAmount(input)'),
+          site('src/checkout/cart.ts', 40, 'parseAmount(price)'),
+          site('src/checkout/cart.ts', 11, "import { parseAmount } from '../money';"),
+          site('tests/money/parse.test.ts', 6, 'parseAmount("12.50")'),
+          ...callers,
+          callers[0],
+        ],
+      },
+      tests: { sites: [site('tests/money/parse.test.ts', 6), site('tests/money/parse.test.ts', 9)] },
+    },
+    diff,
+    IMPACT_CAPS.sitesPerSymbol
+  );
+  assert.equal(entry.totals.callers, 10, 'the same site twice counts once; own lines, the diff, imports and tests are left out');
+  assert.equal(entry.callers.length, IMPACT_CAPS.sitesPerSymbol);
+  assert.ok(entry.callers.every((caller) => caller.path.startsWith('src/caller')));
+  assert.deepEqual(
+    entry.tests.map((test) => test.path),
+    ['tests/money/parse.test.ts'],
+    'one site per test file'
+  );
+  assert.ok(entry.testsChecked && entry.usesChecked);
+});
+
+void test('a removed symbol lists every use left at head; implementers name their type', () => {
+  const removed = impactEntry(
+    { label: 'legacyRound', name: 'legacyRound', path: 'src/round.ts', kind: 'function', change: 'removed', wants: { callers: false, tests: false, readers: false, dependents: true } },
+    { references: { sites: [site('src/pay.ts', 3, 'legacyRound(x)'), site('tests/round.test.ts', 2, 'legacyRound(1)')] } },
+    new Map()
+  );
+  assert.deepEqual(removed.dependents.map((one) => one.path), ['src/pay.ts', 'tests/round.test.ts']);
+  const typed = impactEntry(
+    { label: 'CacheStore', name: 'CacheStore', path: 'src/store.ts', kind: 'interface', change: 'modified', implementersOf: 'CacheStore', wants: { callers: true, tests: false, readers: false, dependents: false } },
+    {
+      implementers: {
+        sites: [
+          site('src/redis.ts', 4, 'export class RedisStore implements CacheStore {'),
+          site('src/rs/store.rs', 9, 'impl CacheStore for DiskStore {'),
+          // The interface itself extending another one is not its implementer.
+          site('src/store.ts', 2, 'export interface CacheStore extends Closeable {'),
+        ],
+      },
+    },
+    new Map()
+  );
+  assert.deepEqual(typed.implementers.map((one) => one.in), ['RedisStore', 'DiskStore']);
+});
+
+void test('implementer patterns read alike in git grep -E and in JavaScript', () => {
+  const lines = [
+    'export class RedisStore implements CacheStore {',
+    'class MemoryStore extends Base implements Other, CacheStore {',
+    'impl CacheStore for DiskStore {',
+    'impl<T> store::CacheStore<T> for Wrapped<T> {',
+    'class PgStore(CacheStore):',
+    'public class SqlStore : CacheStore',
+  ];
+  const decoys = ['const store: CacheStore = make();', 'class CacheStoreFactory {', 'implements MyCacheStore {'];
+  const pattern = impactPatterns.implementers('CacheStore');
+  const js = new RegExp(pattern);
+  for (const line of lines) assert.ok(js.test(line), line);
+  for (const line of decoys) assert.ok(!js.test(line), line);
+  assert.deepEqual(lines.map(implementerName), ['RedisStore', 'MemoryStore', 'DiskStore', 'Wrapped', 'PgStore', 'SqlStore']);
+  // The same pattern in Git's extended regular expressions, as the research clone's search runs it.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impact-patterns-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a.txt'), [...lines, ...decoys].join('\n') + '\n');
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['add', '-A'], { cwd: dir });
+    const found = execFileSync('git', ['grep', '-n', '-E', '-e', pattern, '--', 'a.txt'], { cwd: dir, encoding: 'utf8' });
+    assert.deepEqual(
+      found.trim().split('\n').map((row) => Number(row.split(':')[1])),
+      lines.map((_, index) => index + 1)
+    );
+    const word = execFileSync('git', ['grep', '-c', '-E', '-e', impactPatterns.word('CacheStore'), '--', 'a.txt'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(word.trim(), `a.txt:${lines.length + 1}`, 'a whole word: not CacheStoreFactory or MyCacheStore');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test('collecting fails soft: a lookup that throws is a gap, and the rest are still looked up', async () => {
+  const lookups = fakeLookups({
+    references: { parseAmount: [site('src/cart.ts', 11, 'parseAmount(price) * 100')] },
+    tests: { parseAmount: [] },
+    fail: ['formatCents'],
+    enclosing: (file) => (file === 'src/cart.ts' ? 'addLineItem' : undefined),
+  });
+  const map = await collectImpact({
+    symbols: [symbol({ name: 'formatCents', path: 'src/money/format.ts' }), symbol({ name: 'parseAmount' })],
+    hunks: [HUNK],
+    lookups,
+  });
+  assert.deepEqual(map.entries.map((entry) => entry.label), ['formatCents', 'parseAmount']);
+  assert.equal(map.entries[0].usesChecked, false, 'its references failed: not "no callers"');
+  assert.deepEqual(map.entries[1].callers, [site('src/cart.ts', 11, 'parseAmount(price) * 100', { in: 'addLineItem' })]);
+  assert.ok(map.gaps.some((gap) => /1 references lookup failed/.test(gap)));
+  const section = impactPromptSection(map);
+  assert.match(section, /^<impact_map>/);
+  assert.match(section, /src\/cart\.ts:11 addLineItem/);
+  assert.match(section, /tests: none name it/);
+  // The map is leads for questions, never facts.
+  assert.match(section, /not findings/);
+  // formatCents was not checked, so it is never listed as having no callers.
+  assert.doesNotMatch(section, /No callers or readers outside the diff: `formatCents`/);
+});
+
+void test('collecting stops at its time limit and names what it did not look up', async () => {
+  let clock = 0;
+  const lookups = fakeLookups({ references: { a: [site('src/x.ts', 1, 'a()')] } });
+  const map = await collectImpact({
+    symbols: [symbol({ name: 'a' }), symbol({ name: 'b' }), symbol({ name: 'c' })],
+    hunks: [],
+    lookups: {
+      ...lookups,
+      // Each lookup takes the clock past the limit: the first symbol finishes, the rest are not started.
+      references: (name, rev) => {
+        clock += 600;
+        return lookups.references(name, rev);
+      },
+    },
+    caps: { timeMs: 1000 },
+    now: () => clock,
+  });
+  assert.deepEqual(map.entries.map((entry) => entry.label), ['a']);
+  assert.ok(map.gaps.some((gap) => gap.includes('b, c not looked up')), map.gaps.join('\n'));
+});
+
+void test('the planner section stays within its line cap; a topic gets only its files', () => {
+  const many = (index: number) => ({
+    label: `f${index}`,
+    name: `f${index}`,
+    path: index % 2 ? 'src/a.ts' : 'src/b.ts',
+    kind: 'function',
+    change: 'modified' as const,
+    callers: [site('src/c.ts', index + 1, '', { in: 'caller' })],
+    implementers: [],
+    tests: [],
+    readers: [],
+    dependents: [],
+    totals: { callers: 1, implementers: 0, tests: 0, readers: 0, dependents: 0 },
+    testsChecked: true,
+    usesChecked: true,
+  });
+  const map: ImpactMap = { scope: 'repository', entries: Array.from({ length: 30 }, (_, index) => many(index)), gaps: ['one gap'] };
+  const lines = impactLines(map);
+  assert.ok(lines.length <= IMPACT_CAPS.lines, `${lines.length} lines`);
+  assert.ok(lines.some((line) => /more changed symbols .* left out/.test(line)));
+  const topic = topicImpactSection(map, ['src/a.ts']);
+  assert.match(topic, /^<impact>/);
+  assert.doesNotMatch(topic, /`f0`/, 'src/b.ts is another topic’s');
+  assert.match(topic, /`f1`/);
+  assert.equal(topicImpactSection(map, ['src/other.ts']), '');
+  assert.equal(impactPromptSection(undefined), '');
+  assert.equal(impactPromptSection({ scope: 'repository', entries: [], gaps: [] }), '');
+});
+
+void test('topic signals count uses outside the diff and name the question kinds they point to', () => {
+  const entry = (over: Partial<ImpactMap['entries'][number]>): ImpactMap['entries'][number] => ({
+    label: 'x',
+    name: 'x',
+    path: 'src/a.ts',
+    kind: 'function',
+    change: 'modified',
+    callers: [],
+    implementers: [],
+    tests: [],
+    readers: [],
+    dependents: [],
+    totals: { callers: 0, implementers: 0, tests: 0, readers: 0, dependents: 0 },
+    testsChecked: false,
+    usesChecked: true,
+    ...over,
+  });
+  const map: ImpactMap = {
+    scope: 'repository',
+    entries: [
+      entry({ totals: { callers: 3, implementers: 0, tests: 0, readers: 0, dependents: 0 }, testsChecked: true }),
+      entry({ path: 'config/app.yaml', kind: 'config key', totals: { callers: 0, implementers: 0, tests: 0, readers: 2, dependents: 0 } }),
+      entry({ path: 'src/b.ts', change: 'removed', totals: { callers: 0, implementers: 0, tests: 0, readers: 0, dependents: 1 } }),
+    ],
+    gaps: [],
+  };
+  assert.deepEqual(topicImpactSignals(map, ['src/a.ts']), { outside: 3, flagged: ['callers-contract', 'tested'] });
+  assert.deepEqual(topicImpactSignals(map, ['config/app.yaml', 'src/b.ts']), { outside: 3, flagged: ['config-readers', 'removed-dependents'] });
+  assert.deepEqual(topicImpactSignals(undefined, ['src/a.ts']), { outside: 0, flagged: [] });
+});
+
+void test('lookups over files in memory: references, tests, searches and the enclosing definition', async () => {
+  const lookups = memoryImpactLookups({
+    base: {
+      'src/cart.ts': "import { parseAmount } from './money';\nexport function addLineItem(price: string) {\n  return parseAmount(price) * 100;\n}\n",
+      'tests/money.test.ts': "assert.equal(parseAmount('1'), 1);\n",
+    },
+    head: { 'src/money.ts': 'export function parseAmount(input: string) {}\n' },
+    definitions: (_path, text) =>
+      Promise.resolve(text.includes('addLineItem') ? [{ name: 'addLineItem', start: 2, end: 4 }] : []),
+  });
+  assert.equal(lookups.scope, 'pr-files');
+  const references = await lookups.references('parseAmount', 'head');
+  // Without a parser, whole words outside import lines.
+  assert.deepEqual(
+    references.sites.map((one) => `${one.path}:${one.line}`).sort(),
+    ['src/cart.ts:3', 'src/money.ts:1', 'tests/money.test.ts:1']
+  );
+  assert.deepEqual((await lookups.testsFor('parseAmount')).sites.map((one) => one.path), ['tests/money.test.ts']);
+  assert.equal(await lookups.enclosing?.('src/cart.ts', 3, 'head'), 'addLineItem');
+  // The base side has no head-only file.
+  assert.ok(!(await lookups.references('parseAmount', 'base')).sites.some((one) => one.path === 'src/money.ts'));
+});
+
+void test('the dependency graph adds callers outside the diff that the lookups did not find', () => {
+  const graph = {
+    calls: {
+      nodes: [
+        { id: 'src/jobs.ts#rebill', label: 'rebill()', path: 'src/jobs.ts', line: 7, status: 'context' as const },
+        { id: 'src/money/parse.ts#parseAmount', label: 'parseAmount()', path: 'src/money/parse.ts', line: 3, status: 'changed' as const },
+        { id: 'src/money/other.ts#other', label: 'other()', path: 'src/money/other.ts', line: 2, status: 'changed' as const },
+      ],
+      edges: [
+        { from: 'src/jobs.ts#rebill', to: 'src/money/parse.ts#parseAmount', status: 'unchanged' as const },
+        { from: 'src/money/other.ts#other', to: 'src/money/parse.ts#parseAmount', status: 'added' as const },
+      ],
+      total: { nodes: 3, edges: 2 },
+      omitted: { nodes: 0, edges: 0 },
+      added: 1,
+      removed: 0,
+    },
+  };
+  assert.deepEqual(graphCallers(graph, { name: 'parseAmount', path: 'src/money/parse.ts' }, new Map()), [
+    { path: 'src/jobs.ts', line: 7, text: '', kind: 'call', in: 'rebill' },
+  ]);
+  assert.deepEqual(graphCallers(undefined, { name: 'parseAmount', path: 'src/money/parse.ts' }, new Map()), []);
+});
+
+void test('clone lookups search the whole repository, else the PR’s folders with a note; enclosing names the owner', async () => {
+  const asked: unknown[] = [];
+  const lookups = cloneImpactLookups({
+    baseSha: 'a'.repeat(40),
+    headSha: 'b'.repeat(40),
+    tools: {
+      references: (input) => {
+        asked.push(input);
+        if ((input as { wholeRepo?: boolean }).wholeRepo) return Promise.reject(new ResearchToolError('too large'));
+        return Promise.resolve({
+          symbol: 'x',
+          references: [{ repo: 'a/b', path: 'src/c.ts', rev: 'b'.repeat(40), startLine: 4, endLine: 4, kind: 'call', text: 'x()' }],
+          unchecked: ['README.md'],
+          scope: ['src'],
+          truncated: false,
+        });
+      },
+      tests_for: () => Promise.resolve({ symbol: 'x', references: [], unchecked: [], scope: [], truncated: false }),
+      search: () => Promise.reject(new Error('git failed')),
+    },
+    text: () => Promise.resolve('class Cart {\n  add() {\n    x();\n  }\n}\n'),
+    definitions: () =>
+      Promise.resolve([
+        { kind: 'class', name: 'Cart', start: 1, end: 5 },
+        { kind: 'method', name: 'add', start: 2, end: 4 },
+      ] as SyntaxDefinition[]),
+  });
+  const found = await lookups.references('x', 'head');
+  assert.deepEqual(asked, [
+    { symbol: 'x', rev: 'b'.repeat(40), wholeRepo: true },
+    { symbol: 'x', rev: 'b'.repeat(40) },
+  ]);
+  assert.deepEqual(found.sites, [{ path: 'src/c.ts', line: 4, text: 'x()', kind: 'call' }]);
+  assert.equal(found.unchecked, 1);
+  assert.match(found.note ?? '', /only the PR’s folders/);
+  // Any other failure is the map's to record as a gap.
+  await assert.rejects(lookups.search('x', 'head'), /git failed/);
+  assert.equal(await lookups.enclosing?.('src/c.ts', 3, 'head'), 'Cart.add');
+  assert.equal(innermostName([], 3), undefined);
+});

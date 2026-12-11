@@ -6,7 +6,7 @@ import * as TreeSitter from 'web-tree-sitter';
 import { getProvider } from '../lib/provider';
 import type { RawFindings } from '../lib/research-findings';
 import type { ResearchDeps } from '../lib/research-pipeline';
-import { createSyntaxEngine, syntaxLanguage } from '../lib/syntax-scope';
+import { createSyntaxEngine, syntaxLanguage, type SyntaxDefinition, type SyntaxReference } from '../lib/syntax-scope';
 import { createResearchRepos } from '../src/research-repo';
 import { createResearchRunner, type ResearchToolCall } from '../src/research-runner';
 import { createResearchService } from '../src/research-service';
@@ -28,6 +28,10 @@ const offline = {
 
 export interface OfflineResearch {
   deps: ResearchDeps;
+  /** Tree-sitter definitions of a file's text, or undefined for a language without a grammar: outlines for the impact map. */
+  definitions: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>;
+  /** Tree-sitter references to a name in a file's text, or undefined for a language without a grammar. */
+  references: (path: string, text: string, symbol: string) => Promise<SyntaxReference[] | undefined>;
   /** Where the research clone fetches `repo` from. */
   setRemote(repo: string, url: string): void;
   dispose(): Promise<void>;
@@ -52,13 +56,18 @@ export function createOfflineResearch(options: {
     context: () => ({ account: 'eval', token: '' }),
     remote: (repo) => remotes.get(repo) ?? 'file:///nowhere',
   });
+  const references = async (file: string, text: string, symbol: string) => {
+    const language = syntaxLanguage(file);
+    return language ? engine.references(language, text, symbol) : undefined;
+  };
+  const definitions = async (file: string, text: string) => {
+    const language = syntaxLanguage(file);
+    return language ? (await engine.definitions(language, text)).definitions : undefined;
+  };
   const service = createResearchService({
     repos,
     github: () => offline,
-    references: async (file, text, symbol) => {
-      const language = syntaxLanguage(file);
-      return language ? engine.references(language, text, symbol) : undefined;
-    },
+    references,
     // The server under Node with tsx, by absolute paths: the CLI starts it in its own folder.
     server: () => ({
       command: process.execPath,
@@ -71,11 +80,17 @@ export function createOfflineResearch(options: {
     github: () => offline,
     generate: (name) => (generateOptions) => getProvider(name).generate(generateOptions),
     ...(options.onToolCall ? { onToolCall: options.onToolCall } : {}),
+    // The impact map's lookups on the clone (cross-file research), with the same parser.
+    references,
+    definitions,
   });
   return {
+    definitions,
+    references,
     deps: {
       readAtRev: runner.readAtRev,
       blobIds: runner.blobIds,
+      ...(runner.impactLookups ? { impactLookups: runner.impactLookups } : {}),
       runResearch: async (...args: Parameters<typeof runner.runResearch>) => {
         const raw = await runner.runResearch(...args);
         options.onRaw?.(raw);

@@ -18,6 +18,7 @@
     {
       "id": "coupon-under-threshold",
       "kind": "before-after",
+      "crossFile": true,
       "question": "A customer orders 6 items at 1000 cents each with a 1500-cent coupon. What shippingCents and totalCents does POST /orders return?",
       "expected": "shippingCents 490 and totalCents 5890. The coupon comes off first, so the discounted subtotal is 4500, below FREE_SHIPPING_MIN_CENTS (5000), so shipping is charged; tax is 20% of 4500 = 900; 4500 + 490 + 900 = 5890.",
       "keyFacts": ["5890", "490"],
@@ -41,6 +42,7 @@
     {
       "id": "where-free-shipping",
       "kind": "where",
+      "crossFile": true,
       "question": "Where would you change the order value at which shipping becomes free?",
       "expected": "FREE_SHIPPING_MIN_CENTS in src/config.ts (5000), which orderTotal in src/orders/pricing.ts compares with the discounted subtotal.",
       "keyFacts": ["FREE_SHIPPING_MIN_CENTS"]
@@ -48,6 +50,7 @@
     {
       "id": "double-email",
       "kind": "risk",
+      "crossFile": true,
       "question": "Two fulfilment runs pick up the same paid order. Can the customer get the shipped email twice?",
       "expected": "No. markShipped only updates an order whose status is still 'paid' and returns false otherwise; only the run whose markShipped returns true calls notify.",
       "keyFacts": ["markShipped", ["still paid", "status is paid", "returns false", "only a paid order", "status = 'paid'"]]
@@ -55,6 +58,7 @@
     {
       "id": "booking-fails",
       "kind": "risk",
+      "crossFile": true,
       "question": "What happens to an order, and to the customer, when the carrier booking fails?",
       "expected": "The error is logged, the order stays paid and no email is sent; the next fulfilment run tries to book it again.",
       "keyFacts": [["stays paid", "remains paid", "still paid", "left paid"], ["next run", "retried", "tries again"]]

@@ -1,0 +1,105 @@
+import type { ImpactLookupResult, ImpactLookups, ImpactSite } from './impact-map';
+import { ResearchToolError, type ResearchCodeTools } from './research-tools';
+import type { ReferencesResult, SearchResult } from './research-tools-types';
+import type { SyntaxDefinition } from './syntax-scope';
+
+/**
+ * The impact map's lookups on a research clone (lib/impact-map.ts `ImpactLookups`): the research tools at the PR's
+ * commits, called directly, without a model or a tool budget. Each search covers the whole repository first; when that
+ * is too large, the PR's folders, with a note. Enclosing definitions come from tree-sitter on the file's text.
+ */
+export function cloneImpactLookups(input: {
+  tools: Pick<ResearchCodeTools, 'references' | 'tests_for' | 'search'>;
+  baseSha: string;
+  headSha: string;
+  /** A file's text at a commit, or undefined. */
+  text?: (rev: string, path: string) => Promise<string | undefined>;
+  definitions?: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>;
+}): ImpactLookups {
+  const sha = (rev: 'base' | 'head') => (rev === 'base' ? input.baseSha : input.headSha);
+  /** The whole repository, else the PR's folders when the whole repository is too large to search. */
+  const wide = async <T>(run: (wholeRepo: boolean) => Promise<T>): Promise<{ result: T; narrowed: boolean }> => {
+    try {
+      return { result: await run(true), narrowed: false };
+    } catch (error) {
+      if (!(error instanceof ResearchToolError)) throw error;
+      return { result: await run(false), narrowed: true };
+    }
+  };
+  const NARROWED = 'The repository is too large to search whole: some lookups searched only the PR’s folders.';
+  const fromReferences = (found: ReferencesResult, narrowed: boolean): ImpactLookupResult => ({
+    sites: found.references.map(
+      (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text, kind: match.kind })
+    ),
+    truncated: found.truncated,
+    unchecked: found.unchecked.length,
+    ...(narrowed ? { note: NARROWED } : found.note ? { note: found.note } : {}),
+  });
+  const fromSearch = (found: SearchResult, narrowed: boolean): ImpactLookupResult => ({
+    sites: found.matches.map(
+      (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text.trim(), kind: 'text' })
+    ),
+    truncated: found.truncated,
+    ...(narrowed ? { note: NARROWED } : {}),
+  });
+  const texts = new Map<string, Promise<string | undefined>>();
+  const definitions = new Map<string, Promise<SyntaxDefinition[] | undefined>>();
+  return {
+    scope: 'repository',
+    async references(name, rev) {
+      const { result, narrowed } = await wide((wholeRepo) =>
+        input.tools.references({ symbol: name, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) })
+      );
+      return fromReferences(result, narrowed);
+    },
+    async testsFor(name) {
+      return fromReferences(await input.tools.tests_for({ symbol: name, rev: input.headSha }), false);
+    },
+    async search(pattern, rev) {
+      const { result, narrowed } = await wide((wholeRepo) =>
+        input.tools.search({ pattern, rev: sha(rev), ...(wholeRepo ? { wholeRepo } : {}) })
+      );
+      return fromSearch(result, narrowed);
+    },
+    ...(input.text && input.definitions
+      ? {
+          async enclosing(path: string, line: number, rev: 'base' | 'head') {
+            const key = `${rev}\0${path}`;
+            let text = texts.get(key);
+            if (!text)
+              texts.set(
+                key,
+                (text = (input.text as NonNullable<typeof input.text>)(sha(rev), path).catch(() => undefined))
+              );
+            const body = await text;
+            if (body === undefined) return undefined;
+            let found = definitions.get(key);
+            if (!found)
+              definitions.set(
+                key,
+                (found = (input.definitions as NonNullable<typeof input.definitions>)(path, body).catch(
+                  () => undefined
+                ))
+              );
+            return innermostName(await found, line);
+          },
+        }
+      : {}),
+  };
+}
+
+/** The innermost definition around a line, as `Owner.name` when another definition holds it, else `name`. */
+export function innermostName(definitions: readonly SyntaxDefinition[] | undefined, line: number): string | undefined {
+  const around = (definitions ?? [])
+    .filter((definition) => definition.kind !== 'key' && definition.start <= line && definition.end >= line)
+    .sort((a, b) => a.end - a.start - (b.end - b.start));
+  const inner = around[0];
+  if (!inner) return undefined;
+  const owner = around.find(
+    (definition) =>
+      definition !== inner &&
+      definition.kind !== 'impl' &&
+      (definition.start < inner.start || definition.end > inner.end)
+  );
+  return owner && /^[A-Za-z_$][\w$]*$/.test(owner.name) ? `${owner.name}.${inner.name}` : inner.name;
+}

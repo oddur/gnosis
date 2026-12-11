@@ -41,6 +41,13 @@ import {
   OPEN_QUESTIONS_SCHEMA_FIELD,
   PLANNER_OPEN_QUESTIONS_DIRECTIVE,
 } from './research-prompt';
+import {
+  normalizeTypedQuestions,
+  PLANNER_TYPED_QUESTIONS_DIRECTIVE,
+  questionText,
+  RESEARCH_COVERED_DIRECTIVE,
+  TYPED_QUESTIONS_SCHEMA_FIELD,
+} from './research-questions';
 
 // ── System prompt & schema constants ─────────────────────────────
 
@@ -480,18 +487,24 @@ const PLANNER_FIELDS_RETRY =
 /**
  * The planner's user message suffix: noise instructions and the `noise` schema field are added when the level is on.
  * The `shapes` field is asked for only when the planner detects them (no `shape` set). With research on, each topic
- * also lists its open questions (lib/research-prompt.ts).
+ * also lists its open questions (lib/research-prompt.ts); with cross-file research (`typed`), each question has a kind
+ * from a fixed list and a target (lib/research-questions.ts).
  */
 export function plannerUserSuffix(
   noiseLevel: NoiseLevel = 'off',
   shape?: Pick<ShapeInfo, 'primary' | 'extras'>,
-  openQuestions = false
+  openQuestions: boolean | 'typed' = false
 ): string {
   let suffix = PLANNER_USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
-  if (openQuestions)
+  if (openQuestions) {
+    const typed = openQuestions === 'typed';
     suffix =
-      `\n\n${PLANNER_OPEN_QUESTIONS_DIRECTIVE}` +
-      suffix.replace('      "narrativeBrief": string\n', `      "narrativeBrief": string,\n${OPEN_QUESTIONS_SCHEMA_FIELD}\n`);
+      `\n\n${typed ? PLANNER_TYPED_QUESTIONS_DIRECTIVE : PLANNER_OPEN_QUESTIONS_DIRECTIVE}` +
+      suffix.replace(
+        '      "narrativeBrief": string\n',
+        `      "narrativeBrief": string,\n${typed ? TYPED_QUESTIONS_SCHEMA_FIELD : OPEN_QUESTIONS_SCHEMA_FIELD}\n`
+      );
+  }
   if (noiseLevel === 'off') return suffix;
   return (
     `\n\n${noisePlannerDirective(noiseLevel)}` +
@@ -518,6 +531,11 @@ export async function planReview(
     /** Research runs after planning: each topic also lists its open questions (lib/research-prompt.ts). */
     openQuestions?: boolean;
     /**
+     * Cross-file research: the open questions are typed (lib/research-questions.ts). Each topic keeps `typedQuestions`,
+     * and `openQuestions` holds the same questions as text.
+     */
+    typedQuestions?: boolean;
+    /**
      * An update after a push (lib/explanation-reuse.ts): the sections it keeps, fixed. The planner plans only the hunks
      * listed and gives each topic an `after` field, a kept section's label or "end".
      */
@@ -529,7 +547,8 @@ export async function planReview(
 ): Promise<PlannerOutput> {
   const provider = providerWithin(providerName, 'explanation');
   const kept = toolOpts?.kept?.length ? toolOpts.kept : undefined;
-  const suffix = plannerUserSuffix(noiseLevel, shape, toolOpts?.openQuestions === true);
+  const typed = toolOpts?.openQuestions === true && toolOpts.typedQuestions === true;
+  const suffix = plannerUserSuffix(noiseLevel, shape, typed ? 'typed' : toolOpts?.openQuestions === true);
   const userMessage =
     prMetadata +
     (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) +
@@ -583,10 +602,23 @@ export async function planReview(
   for (const topic of parsed.topics) {
     topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
     delete topic.diagrams;
-    // Optional and checked: strings only, capped; anything else reads as none.
-    const questions = normalizeOpenQuestions(topic.openQuestions);
-    if (questions) topic.openQuestions = questions;
-    else delete topic.openQuestions;
+    // Optional and checked: strings only, capped; anything else reads as none. Typed questions keep known kinds only,
+    // and their text is what research numbers and caches.
+    if (typed) {
+      const typedQuestions = normalizeTypedQuestions(topic.openQuestions);
+      if (typedQuestions) {
+        topic.typedQuestions = typedQuestions;
+        topic.openQuestions = typedQuestions.map(questionText);
+      } else {
+        delete topic.typedQuestions;
+        delete topic.openQuestions;
+      }
+    } else {
+      delete topic.typedQuestions;
+      const questions = normalizeOpenQuestions(topic.openQuestions);
+      if (questions) topic.openQuestions = questions;
+      else delete topic.openQuestions;
+    }
     // Placement among kept sections, checked where it is applied (lib/explanation-reuse.ts `plannedPlacement`).
     if (!kept || typeof topic.after !== 'string') delete topic.after;
   }
@@ -701,6 +733,11 @@ export interface GenerateSlideOptions {
   /** The model call, injectable for tests; the provider's by default. */
   generate?: (options: GenerateOptions) => Promise<string>;
   /**
+   * Cross-file research ran: every writer's system prompt says how to read <research_covered> (lib/research-questions.ts).
+   * The same for every writer of a run, so they share the prompt cache.
+   */
+  researchCovered?: boolean;
+  /**
    * The writer draws its own SVG illustration, as before diagram intents: the older illustration evals only. The app's
    * writers never draw; the diagram pipeline does (lib/diagram-pipeline.ts).
    */
@@ -717,9 +754,11 @@ export interface GenerateSlideOptions {
  * the prompt cache. Anything per section goes in the user message.
  */
 export function writerSystemPrompt(
-  opts: Pick<GenerateSlideOptions, 'instructions' | 'reviewSuggestions' | 'educationMode' | 'shape' | 'hasClaudeContext' | 'legacyIllustration'>
+  opts: Pick<GenerateSlideOptions, 'instructions' | 'reviewSuggestions' | 'educationMode' | 'shape' | 'hasClaudeContext' | 'legacyIllustration' | 'researchCovered'>
 ): string {
   const reviewSuggestionsDirective = opts.reviewSuggestions === false ? REVIEW_SUGGESTIONS_DISABLED : '';
+  // Cross-file research: one line, the same for every writer of the run; each section's coverage is in its context.
+  const coveredDirective = opts.researchCovered ? `\n\n${RESEARCH_COVERED_DIRECTIVE}` : '';
   // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
   const educationDirective = `\n${termsDirective(opts.educationMode === true)}`;
   const claudeContextDirective = opts.hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
@@ -733,7 +772,8 @@ export function writerSystemPrompt(
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +
     educationDirective +
-    claudeContextDirective;
+    claudeContextDirective +
+    coveredDirective;
   if (opts.instructions?.trim()) {
     system += `\n\nCUSTOM REVIEWER INSTRUCTIONS (take precedence over style guidelines):\n${opts.instructions.trim()}`;
   }
@@ -767,7 +807,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   const provider = { generate: opts.generate ?? ((options: GenerateOptions) => cli.generate(options)) };
 
   const legacyIllustration = opts.legacyIllustration === true;
-  const system = writerSystemPrompt({ instructions, reviewSuggestions, educationMode, shape: opts.shape, hasClaudeContext, legacyIllustration });
+  const system = writerSystemPrompt({ instructions, reviewSuggestions, educationMode, shape: opts.shape, hasClaudeContext, legacyIllustration, researchCovered: opts.researchCovered });
   // Research findings (lib/research-prompt.ts): the directive goes in the user message, after the context and before
   // the schema, only when this section's context carries findings. The system prompt stays the same for every writer.
   const findingsNote = writerFindingsNote(topicContext);

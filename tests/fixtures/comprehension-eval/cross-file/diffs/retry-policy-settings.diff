@@ -1,0 +1,25 @@
+diff --git a/app/settings.py b/app/settings.py
+index dfc57af..baf807d 100644
+--- a/app/settings.py
++++ b/app/settings.py
+@@ -1,5 +1,6 @@
+ """Settings the app reads at import time."""
+ 
+ UPLOAD_BUCKET = "uploads-prod"
+-UPLOAD_RETRY_LIMIT = 3
++# Attempts per kind of delivery, the first try included.
++RETRY_POLICY = {"uploads": 5, "webhooks": 3}
+ WEBHOOK_TIMEOUT_SECONDS = 10
+diff --git a/app/uploads/worker.py b/app/uploads/worker.py
+index 99b018a..00281c9 100644
+--- a/app/uploads/worker.py
++++ b/app/uploads/worker.py
+@@ -8,7 +8,7 @@ class UploadFailed(Exception):
+ 
+ def upload_file(path: str, data: bytes) -> None:
+     last_error = None
+-    for _ in range(settings.UPLOAD_RETRY_LIMIT):
++    for _ in range(settings.RETRY_POLICY["uploads"]):
+         try:
+             put_object(settings.UPLOAD_BUCKET, path, data)
+             return

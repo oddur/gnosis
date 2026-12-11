@@ -6,15 +6,26 @@ import type { Effort } from '../../lib/effort';
 import { excerptTally, normalizeSectionExcerpts } from '../../lib/explanation-excerpts';
 import { groundExplanationSections } from '../../lib/explanation-grounding-pass';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationInstructions } from '../../lib/explanation-options';
-import { explanationPublicApi } from '../../lib/explanation-outlines';
+import { explanationPublicApi, outlineFiles, readExplanationOutlines } from '../../lib/explanation-outlines';
 import { GENERAL_DETECTED } from '../../lib/explanation-shape';
 import { hunkOwners, ownedHunkIds, resolveDiffHunks, shownElsewhere } from '../../lib/hunk-ownership';
 import type { ModelId, Provider } from '../../lib/models';
 import { getProvider, type GenerateOptions } from '../../lib/provider';
 import type { ResearchSummary } from '../../lib/explanation-verification';
 import type { Finding, FindingSource, ResearchPr } from '../../lib/research-findings';
-import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../../lib/research-pipeline';
+import { runTopicResearch, sectionFindingMaterial, topicRisk, type ResearchDeps } from '../../lib/research-pipeline';
 import { findingsBlock } from '../../lib/research-prompt';
+import { researchCoveredLine } from '../../lib/research-questions';
+import {
+  collectImpact,
+  impactPromptSection,
+  memoryImpactLookups,
+  topicImpactSignals,
+  type ImpactMap,
+} from '../../lib/impact-map';
+import { prAffectedSymbols } from '../../lib/explanation-context';
+import type { SyntaxDefinition, SyntaxReference } from '../../lib/syntax-scope';
+import type { CaseRepoFiles } from './repo';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
 import { writeExplanationBrief, type BriefResult } from '../../lib/explanation-brief-pass';
 import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide, TopicPlan } from '../../lib/types';
@@ -66,6 +77,9 @@ import type { EvalExplanation } from './render';
  * against the new diff, are kept as they are; the planner sees them as fixed and plans only the other hunks; the
  * written sections are placed among the kept ones; the overview is written again from all of them. Fewer than
  * `REUSE_MIN_SHARE` kept writes everything, as main does.
+ *
+ * With `crossFile` (`--cross-file`'s new arm, with `research`), cross-file research runs as main runs it: the impact
+ * map before planning, typed open questions, lookups by risk, and each writer's research-covered line.
  */
 export interface PipelineInput {
   title: string;
@@ -81,6 +95,17 @@ export interface PipelineInput {
   research?: { deps: ResearchDeps; pr: ResearchPr };
   /** Write the Brief after the overview. */
   brief?: boolean;
+  /**
+   * Cross-file research, as main runs it when it is on (the `--cross-file` comparison's new arm; needs `research`):
+   * the impact map from the case's repository before planning (outlines from its base and head files), typed open
+   * questions, lookups by risk, each researcher's part of the map, and the research-covered line for the writers.
+   * Without it, the pipeline is today's: the comparison's baseline arm.
+   */
+  crossFile?: {
+    files: CaseRepoFiles;
+    definitions: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>;
+    references?: (path: string, text: string, symbol: string) => Promise<SyntaxReference[] | undefined>;
+  };
   /**
    * Diagrams in Automatic mode, as the app's default: `render` is the eval's renderer (scripts/diagram-eval/render.ts),
    * PNGs for the diagram reviewer or a throw with the parse or lint error. Off when unset.
@@ -98,6 +123,8 @@ export interface PipelineResult {
   plan: PlannerOutput;
   /** With research: what it did, and every finding and open question. */
   research?: { summary: ResearchSummary; findings: Finding[]; openQuestions: Finding[] };
+  /** With `crossFile`: the impact map the planner and researchers saw, and what research covered per section. */
+  crossFile?: { impact: ImpactMap; plannerSection: string; covered: Record<string, string> };
   /** With `brief`: the Brief, or why there is none. */
   brief?: BriefResult;
   /** The sections as main would save them, for a later update (`previous`). */
@@ -161,23 +188,35 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   const planning = hunks.filter((hunk) => !keptHunks.has(hunk.id));
   const hunkIndex = formatHunkIndexForPrompt(planning);
   const publicApi = explanationPublicApi(hunks, new Map());
+  // Files whose public API the PR changes: a topic touching one looks closely (cross-file research's budget by risk).
+  const apiFiles = new Set(publicApi.filter((file) => file.changes.length).map((file) => file.path));
 
   const plannerContext =
     buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, planning, [], publicApi) +
     `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
+  // Cross-file research (src/main.ts does the same): the impact map before planning, on the case's research clone,
+  // else on its files. No model call.
+  const crossFile = input.research && input.crossFile ? { ...input.crossFile, research: input.research } : undefined;
+  const impact = crossFile ? await caseImpact(crossFile, planning, signal) : undefined;
+  const impactSection = impact ? impactPromptSection(impact) : '';
   const plan: PlannerOutput =
     keptCount && !planning.length
       ? { summary: input.previous?.overview ?? '', riskLevel: 'low', riskRationale: '', storyArc: '', topics: [] }
       : await stage('planner', () =>
           planReview(
             hunkIndex,
-            plannerContext,
+            impactSection ? `${plannerContext}\n\n${impactSection}` : plannerContext,
             provider,
             model,
             undefined,
             false,
             signal,
-            { effort, openQuestions: !!input.research, ...(keptCount ? { kept: kept.map((section) => section.slide) } : {}) },
+            {
+              effort,
+              openQuestions: !!input.research,
+              ...(crossFile ? { typedQuestions: true } : {}),
+              ...(keptCount ? { kept: kept.map((section) => section.slide) } : {}),
+            },
             'off'
           )
         );
@@ -289,13 +328,29 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   const outcome = research
     ? await stage('research', () =>
         runTopicResearch({
-          topics: topics.map((topic, index) => ({
-            id: topicId(index),
-            title: topic.title,
-            narrativeBrief: topic.narrativeBrief,
-            openQuestions: topic.openQuestions,
-            files: [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))],
-          })),
+          topics: topics.map((topic, index) => {
+            const topicFiles = filesOf(topic);
+            return {
+              id: topicId(index),
+              title: topic.title,
+              narrativeBrief: topic.narrativeBrief,
+              openQuestions: topic.openQuestions,
+              files: topicFiles,
+              ...(crossFile
+                ? {
+                    ...(topic.typedQuestions ? { typedQuestions: topic.typedQuestions } : {}),
+                    risk: topicRisk({
+                      files: topicFiles,
+                      importance: topic.importance,
+                      slideType: topic.slideType,
+                      apiFiles,
+                      outside: topicImpactSignals(impact, topicFiles).outside,
+                    }),
+                  }
+                : {}),
+            };
+          }),
+          ...(crossFile ? { crossFile: { impact } } : {}),
           pr: research.pr,
           deps: research.deps,
           model: { provider, model, effort },
@@ -304,9 +359,15 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       )
     : undefined;
   // Checked findings sit beside the diff, as main adds them (lib/research-prompt.ts); the grounding pass accepts them.
+  // With cross-file research, one line says what research covered per question kind (lib/research-questions.ts).
+  const covered = topics.map((topic, index) =>
+    crossFile ? researchCoveredLine(outcome?.coverage?.get(topicId(index)), topicImpactSignals(impact, filesOf(topic)).flagged) : ''
+  );
   const writerContexts = contexts.map(
     (context, index) =>
-      context + findingsBlock(outcome?.findings.get(topicId(index)) ?? [], outcome?.sources.get(topicId(index)) ?? [])
+      context +
+      findingsBlock(outcome?.findings.get(topicId(index)) ?? [], outcome?.sources.get(topicId(index)) ?? []) +
+      covered[index]
   );
   const allFindingIds = outcome
     ? [...[...outcome.findings.values()].flat(), ...outcome.openQuestions].map((finding) => ({
@@ -330,6 +391,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           effort,
           educationMode: false,
           shape: writerShape,
+          ...(crossFile ? { researchCovered: true } : {}),
           signal,
         });
         const diffHunks = resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, index), hunkMap);
@@ -473,6 +535,15 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     ...(input.diagrams ? { overviewDiagrams: drawn.get('overview') ?? [] } : {}),
     ...(reuse ? { reuse } : {}),
     ...(brief ? { brief } : {}),
+    ...(impact
+      ? {
+          crossFile: {
+            impact,
+            plannerSection: impactSection,
+            covered: Object.fromEntries(topics.map((_, index) => [topicId(index), covered[index].trim()])),
+          },
+        }
+      : {}),
     ...(outcome
       ? {
           research: {
@@ -510,6 +581,33 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       })),
     },
   };
+}
+
+/**
+ * A case's impact map (cross-file research), as main builds it before planning: the changed symbols from outlines of
+ * the case repository's base and head files, looked up on the case's research clone, else on its files with the reason
+ * as a gap. No model call.
+ */
+async function caseImpact(
+  crossFile: NonNullable<PipelineInput['crossFile']> & { research: NonNullable<PipelineInput['research']> },
+  hunks: ReturnType<typeof buildIndexedHunks>,
+  signal?: AbortSignal
+): Promise<ImpactMap> {
+  const { files, definitions, research } = crossFile;
+  const outlines = await readExplanationOutlines(outlineFiles(hunks), files.base, files.head, (path, text) => definitions(path, text));
+  const symbols = prAffectedSymbols(hunks, outlines);
+  const ready = research.deps.impactLookups
+    ? await research.deps.impactLookups(research.pr, signal)
+    : { unavailable: 'Research has no clone of this repository.' };
+  const lookups =
+    'release' in ready
+      ? ready.lookups
+      : memoryImpactLookups({ base: files.base, head: files.head, references: crossFile.references, definitions });
+  try {
+    return await collectImpact({ symbols, hunks, lookups, gaps: 'release' in ready ? [] : [ready.unavailable], signal });
+  } finally {
+    if ('release' in ready) ready.release();
+  }
 }
 
 /**

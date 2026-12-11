@@ -1,0 +1,35 @@
+diff --git a/docs/pricing.md b/docs/pricing.md
+index f0b57f0..c86154a 100644
+--- a/docs/pricing.md
++++ b/docs/pricing.md
+@@ -1,3 +1,3 @@
+ # Pricing
+ 
+-Discounts take up to 100% off an order's subtotal.
++Discounts take at most 50% off an order's subtotal, rounded to the nearest cent.
+diff --git a/pricing/discount.go b/pricing/discount.go
+index fb69739..a5d1063 100644
+--- a/pricing/discount.go
++++ b/pricing/discount.go
+@@ -1,13 +1,17 @@
+ package pricing
+ 
+-// ApplyDiscount takes percent off a total in cents.
++// maxDiscountPercent is the most any one discount may take off.
++const maxDiscountPercent = 50
++
++// ApplyDiscount takes percent off a total in cents, at most maxDiscountPercent, and rounds the discount to the nearest
++// cent (half a cent rounds up).
+ func ApplyDiscount(totalCents int64, percent int) int64 {
+ 	if percent <= 0 {
+ 		return totalCents
+ 	}
+-	if percent > 100 {
+-		percent = 100
++	if percent > maxDiscountPercent {
++		percent = maxDiscountPercent
+ 	}
+-	discount := totalCents * int64(percent) / 100
++	discount := (totalCents*int64(percent) + 50) / 100
+ 	return totalCents - discount
+ }
