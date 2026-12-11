@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from 'radix-ui';
 import { AlarmClock, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
-import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup } from '../lib/triage';
+import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry } from '../lib/triage';
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 
 /**
@@ -25,8 +25,6 @@ export interface TriageListProps {
   onSelect: (id: string) => void;
   /** The repository as the Overview names it: its short name, or owner/repo where two share one. */
   repoLabel: (repo: string) => string;
-  /** Each group's open steps, folded ones included: the group headings' counts. */
-  openByGroup?: Partial<Record<TriageGroup, number>>;
   /** Decide is long: it folds after its first few until "Show all N", remembered for the day. */
   decide?: { total: number; open: boolean; toggle: () => void };
   /** Handled today: folded until the reader unfolds it, remembered for the day. Its count is every handled step. */
@@ -35,18 +33,24 @@ export interface TriageListProps {
   openSteps?: number;
 }
 
-function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, openByGroup }: TriageListProps) {
+/**
+ * Each group's heading counts its rows, so the number is what the reader sees; To decide, folded, says how many of how
+ * many ("5 of 9").
+ */
+function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled }: TriageListProps) {
   return (
     <>
       {TRIAGE_GROUPS.map((group) => {
         const rows = entries.filter((entry) => entry.group === group);
         const folded = group === 'handled' && !!handled;
         if (!rows.length && !(folded && handled.total > 0)) return null;
+        // Folded, Handled today still shows the selected step when it is a handled one: its name says so.
+        const handledLabel = folded ? `${TRIAGE_GROUP_LABEL.handled}, ${handled.total}${!handled.open && rows.length ? ', showing the selected step' : ''}` : '';
         return (
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
             {folded ? (
               <h2 className="triage-group-heading">
-                <button type="button" className="triage-group-toggle" aria-expanded={handled.open} data-triage-handled-toggle onClick={handled.toggle}>
+                <button type="button" className="triage-group-toggle" aria-expanded={handled.open} aria-label={handledLabel} data-triage-handled-toggle onClick={handled.toggle}>
                   <ChevronRight size={12} aria-hidden="true" className="triage-group-chevron" />
                   {TRIAGE_GROUP_LABEL[group]}
                   <span className="triage-group-count">{handled.total}</span>
@@ -55,7 +59,7 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, o
             ) : (
               <h2 className="triage-group-heading">
                 {TRIAGE_GROUP_LABEL[group]}
-                <span className="triage-group-count">{(group === 'handled' ? rows.length : (openByGroup?.[group] ?? rows.filter((entry) => entry.open).length)) || ''}</span>
+                <span className="triage-group-count">{group === 'decide' && decide && !decide.open ? `${rows.length} of ${decide.total}` : rows.length}</span>
               </h2>
             )}
             {rows.length > 0 && <ul>

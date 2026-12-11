@@ -14,7 +14,8 @@
  *   groups; after that a step that joins goes to the bottom, marked New, so no open step moves above the selection. The
  *   baseline is fixed once Triage was shown today and the first full status read since launch has finished (`settled`):
  *   steps that only appear because their status arrived late are not New.
- * - **Snoozed and muted** steps leave the page. One that comes back the same day (its snooze woke) is open again.
+ * - **Snoozed and muted** steps leave the page. One that comes back the same day (its snooze woke) is open again,
+ *   at the bottom under New once the list holds. A parked step waits on its action in its own group.
  * - **Open steps** are on the page and not handled: never acted on, or only opened. Those in Next up and the buckets are
  *   the sidebar's badge and the page's "N open"; Decide's count is on its own group heading only, as a long backlog
  *   of decisions is a list to work through, not a count of what needs you now.
@@ -73,6 +74,8 @@ export interface TriageDay {
   decideOpen?: boolean;
   /** The reader unfolded Handled today. */
   handledOpen?: boolean;
+  /** When each step under Handled today stopped being open, for its order (`mergeTriage`). */
+  handledAt?: Partial<Record<string, number>>;
 }
 
 /** The start of the Triage day `now` is in: the last morning boundary, on the local calendar. */
@@ -103,6 +106,8 @@ const isOpen = (mark: TriageMark | undefined, live: boolean) => {
   const outcome = shownOutcome(mark, live);
   return live && (outcome === undefined || outcome === 'opened');
 };
+/** Under Handled today: not open, and not parked (a parked step waits on its action in its own group). */
+const isHandled = (mark: TriageMark | undefined, live: boolean) => !isOpen(mark, live) && !(live && mark?.outcome === 'parked');
 /** Counted in the badge and "N open": open, and not a decision. */
 const counts = (entry: Pick<TriageEntry, 'open' | 'kept'>) => entry.open && entry.kept.source !== 'decide';
 
@@ -110,9 +115,10 @@ const counts = (entry: Pick<TriageEntry, 'open' | 'kept'>) => entry.open && entr
  * The day with the page's steps merged in: new steps join (at the bottom, marked New, once the baseline is fixed),
  * kept rows are refreshed, and a snoozed step that came back is open again. The same object when nothing changed, so
  * a status tick writes nothing. `settled`: the first full status read since launch has finished (no PR left
- * unchecked, the PR list read done). Until then, and until Triage is shown, the list follows the page.
+ * unchecked, the PR list read done). Until then, and until Triage is shown, the list follows the page. `now` stamps a
+ * step that stopped being open without a mark of its own (it moved on elsewhere), for Handled today's order.
  */
-export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { settled = true }: { settled?: boolean } = {}): TriageDay {
+export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { settled = true, now = 0 }: { settled?: boolean; now?: number } = {}): TriageDay {
   const ids = live.map((step) => step.id);
   const here = new Set(ids);
   let order = day.order;
@@ -144,15 +150,35 @@ export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { sett
     for (const step of live) steps[step.id] = sameKept(steps[step.id], keptStep(step)) ? steps[step.id] : keptStep(step);
   }
   let marks = day.marks;
+  const woke: string[] = [];
   for (const [id, mark] of Object.entries(day.marks)) {
     if (!mark || !setAside(mark.outcome)) continue;
     if (!here.has(id) && !mark.left) marks = { ...marks, [id]: { ...mark, left: true } };
     // Its snooze woke, or it was unmuted: it needs you again.
-    else if (here.has(id) && mark.left) marks = without(marks, id);
+    else if (here.has(id) && mark.left) {
+      marks = without(marks, id);
+      woke.push(id);
+    }
   }
+  // Once the list holds, a step that woke joins at the bottom, under New, so no open step moves above the selection.
+  if (day.seen && settled && woke.length) {
+    const back = new Set(woke);
+    order = [...order.filter((id) => !back.has(id)), ...woke];
+    fresh = [...fresh.filter((id) => !back.has(id)), ...woke];
+  }
+  // When each step stopped being open: its mark's time, else now (it moved on by itself, or left after it was opened).
+  const before = day.handledAt ?? {};
+  let handledAt = before;
+  for (const id of order) {
+    const mark = marks[id];
+    const handled = isHandled(mark, here.has(id));
+    if (handled && before[id] === undefined) handledAt = { ...handledAt, [id]: mark && mark.outcome !== 'opened' ? mark.at : now };
+    else if (!handled && before[id] !== undefined) handledAt = without(handledAt, id);
+  }
+  if (Object.keys(handledAt).some((id) => !listed.has(id))) handledAt = Object.fromEntries(Object.entries(handledAt).filter(([id]) => listed.has(id)));
   const open = order.filter((id) => isOpen(marks[id], here.has(id)) && steps[id]?.source !== 'decide').length;
-  if (order === day.order && fresh === day.fresh && steps === day.steps && marks === day.marks && open === day.open) return day;
-  return { ...day, order, fresh, steps, marks, open };
+  if (order === day.order && fresh === day.fresh && steps === day.steps && marks === day.marks && open === day.open && handledAt === before) return day;
+  return { ...day, order, fresh, steps, marks, open, ...(Object.keys(handledAt).length || day.handledAt ? { handledAt } : {}) };
 }
 
 /**
@@ -191,7 +217,7 @@ export interface TriageEntry {
   group: TriageGroup;
   /** Its group while open: where it goes back to when it needs you again. */
   place: TriagePlace;
-  /** When it was handled, for Handled today's order. */
+  /** When it stopped being open (`TriageDay.handledAt`, else its mark's time), for Handled today's order. */
   at?: number;
 }
 /**
@@ -207,8 +233,10 @@ export function placedEntries(day: TriageDay, live: ReadonlySet<string>): Triage
     const mark = day.marks[id];
     const outcome = shownOutcome(mark, here);
     const open = isOpen(mark, here);
+    const handled = isHandled(mark, here);
     const place: TriagePlace = fresh.has(id) ? 'new' : triageGroup(kept);
-    return [{ id, kept, live: here, ...(outcome ? { outcome } : {}), open, fresh: fresh.has(id), group: open ? place : 'handled', place, ...(mark && !open ? { at: mark.at } : {}) }];
+    const at = day.handledAt?.[id] ?? mark?.at;
+    return [{ id, kept, live: here, ...(outcome ? { outcome } : {}), open, fresh: fresh.has(id), group: handled ? 'handled' : place, place, ...(handled && at !== undefined ? { at } : {}) }];
   });
   return TRIAGE_GROUPS.flatMap((group) => entries.filter((entry) => entry.place === group));
 }
@@ -218,8 +246,8 @@ export function placedEntries(day: TriageDay, live: ReadonlySet<string>): Triage
  */
 export function triageEntries(day: TriageDay, live: ReadonlySet<string>): TriageEntry[] {
   const placed = placedEntries(day, live);
-  const handled = placed.filter((entry) => !entry.open).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
-  return [...placed.filter((entry) => entry.open), ...handled];
+  const handled = placed.filter((entry) => entry.group === 'handled').sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity));
+  return [...placed.filter((entry) => entry.group !== 'handled'), ...handled];
 }
 /** The open steps the badge and "N open" count: Next up and the buckets, New included, never decisions. */
 export const openCount = (entries: readonly Pick<TriageEntry, 'open' | 'kept'>[]) => entries.filter(counts).length;
@@ -365,8 +393,14 @@ export function overlayDay(disk: TriageDay, mine: TriageDay): TriageDay {
     const other = disk.marks[id];
     if (mark && (!other || mark.at >= other.at)) marks[id] = mark;
   }
+  const { decideOpen: _decide, handledOpen: _handled, ...rest } = disk;
+  const handledAt = { ...mine.handledAt, ...disk.handledAt };
   return {
-    ...disk,
+    ...rest,
+    // The folds as this window left them: its change is the one not saved yet.
+    ...(mine.decideOpen ? { decideOpen: true } : {}),
+    ...(mine.handledOpen ? { handledOpen: true } : {}),
+    ...(Object.keys(handledAt).length ? { handledAt } : {}),
     seen: disk.seen || mine.seen,
     order,
     steps,
@@ -520,6 +554,9 @@ export function parseTriage(text: string | null | undefined, now: number): Triag
       if (read && listed.has(id)) results[id] = read;
     }
   const selected = typeof value.selected === 'string' && listed.has(value.selected) ? value.selected : undefined;
+  const handledAt = isRecord(value.handledAt)
+    ? Object.fromEntries(Object.entries(value.handledAt).filter(([id, at]) => listed.has(id) && typeof at === 'number' && Number.isFinite(at)) as [string, number][])
+    : undefined;
   return {
     version: 1,
     day: value.day,
@@ -534,5 +571,6 @@ export function parseTriage(text: string | null | undefined, now: number): Triag
     open: typeof value.open === 'number' && Number.isFinite(value.open) && value.open >= 0 ? Math.floor(value.open) : 0,
     ...(value.decideOpen === true ? { decideOpen: true } : {}),
     ...(value.handledOpen === true ? { handledOpen: true } : {}),
+    ...(handledAt ? { handledAt } : {}),
   };
 }

@@ -111,7 +111,7 @@ import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters'
 /** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
 type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -305,7 +305,7 @@ export function OverviewPage(props: OverviewPageProps) {
     if (!account || !listReady) return;
     // Shown, with every status read: the list holds from here, and what joins later is New.
     updateTriage(account, (value) => {
-      const merged = mergeTriage(value, liveSteps, { settled: statusSettled });
+      const merged = mergeTriage(value, liveSteps, { settled: statusSettled, now: Date.now() });
       return shown ? seeTriage(merged) : merged;
     });
   }, [account, listReady, liveSteps, savedDay, shown, statusSettled]);
@@ -322,19 +322,12 @@ export function OverviewPage(props: OverviewPageProps) {
   const decideOpen = !!day?.decideOpen;
   const handledOpen = !!day?.handledOpen;
   const handledTotal = allEntries.filter((entry) => entry.group === 'handled').length;
-  const openByGroup = useMemo(() => {
-    const open: Partial<Record<TriageEntry['group'], number>> = {};
-    for (const entry of allEntries) if (entry.open) open[entry.group] = (open[entry.group] ?? 0) + 1;
-    return open;
-  }, [allEntries]);
   const firstSelected = day ? selectedEntry(day, allEntries) : undefined;
   // Decide folds after its first few, and Handled today until the reader unfolds it; the selected step always shows.
   const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id, handledOpen), [allEntries, decideOpen, firstSelected?.id, handledOpen]);
-  // The Triage bar's steps: every step in its place, as the list was before Handled today, Decide folded as it shows.
-  const barEntries = useMemo(() => {
-    const listed = new Set(shownEntries(allEntries, decideOpen, firstSelected?.id, true).map((entry) => entry.id));
-    return placed.filter((entry) => listed.has(entry.id));
-  }, [allEntries, placed, decideOpen, firstSelected?.id]);
+  // The Triage bar's steps: the open ones as the list shows them, and the selected one if it is not open, where it shows,
+  // so its "N of M" is what the reader sees and a PR opened from a handled step still has its bar.
+  const barEntries = useMemo(() => entries.filter((entry) => entry.open || entry.id === firstSelected?.id), [entries, firstSelected?.id]);
   const selected = firstSelected;
   const writeDay = useCallback(
     (change: (value: TriageDay) => TriageDay) => {
@@ -1016,7 +1009,6 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
               <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps}
-                openByGroup={openByGroup}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined}
                 handled={{ total: handledTotal, open: handledOpen, toggle: () => writeDay((value) => showHandled(value, !value.handledOpen)) }} />
             }

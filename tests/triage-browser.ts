@@ -223,7 +223,8 @@ void app.whenReady().then(async () => {
     await key('o');
     await wait(`!!document.querySelector('${BAR}')`);
     assert.equal(await js<number>(`document.querySelectorAll('.workspace-panel').length`), panels, 'The same tab, no new one');
-    assert.equal(await js(`document.querySelector('${BAR} .session-bar-position').textContent`), 'Triage · 4 of 11');
+    // Its place among the open steps as the list shows them: #322 leads Next up now that three are handled.
+    assert.equal(await js(`document.querySelector('${BAR} .session-bar-position').textContent`), 'Triage · 1 of 8');
     assert.match(await js<string>(`document.querySelector('${BAR} .session-bar-next').textContent`), /^Next#323 /);
     assert.deepEqual(await js(`[...document.querySelectorAll('${BAR} button kbd')].map((k) => k.textContent)`), ['[', ']']);
     assert.equal(await js(`document.querySelector('${BAR}').dataset.finished ?? null`), null, 'Not done here yet');
@@ -306,16 +307,20 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('${STEP}')?.dataset.sessionStep === ${JSON.stringify(snoozed)} && [...document.querySelectorAll('${STEP} [role=status]')].some((s) => s.textContent.startsWith('Snoozed'))`);
     await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').click()`);
     await wait(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').getAttribute('aria-expanded') === 'false'`);
-    // Back to an open step, then the snooze wakes: the step is open again, back in its own group.
+    // Back to an open step, then the snooze wakes: the step is open again, at the bottom under New, so nothing moves
+    // above the selection.
     await js(`document.querySelector('${ROWS}[data-open]').click()`);
     await wait(`!!document.querySelector('${ROWS}[aria-current=true][data-open]')`);
     // The PR's address, from the day Triage saved.
     const snoozedUrl = await js<string>(`Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => JSON.parse(localStorage.getItem(key)).steps[${JSON.stringify(snoozed)}]?.url).find(Boolean) ?? ''`);
     const woke = await js<string[]>(`window.fixtureSnoozeWake(${JSON.stringify(snoozedUrl)}, { kind: 'comment', actor: 'lena' })`);
     assert.ok(woke.length > 0, `The fixture woke ${snoozedUrl}`);
-    await wait(`document.querySelector('${TRIAGE} [data-triage-group=${snoozedGroup}] [data-triage-row="${snoozed}"]')?.dataset.open === 'true'`);
+    const selectedBefore = await js<string>(`document.querySelector('${ROWS}[aria-current=true]').dataset.triageRow`);
+    const above = () => js<string[]>(`(() => { const rows = [...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.triageRow); return rows.slice(0, rows.indexOf(${JSON.stringify(selectedBefore)})); })()`);
+    const aboveBefore = await above();
+    await wait(`document.querySelector('${TRIAGE} [data-triage-group=new] [data-triage-row="${snoozed}"]')?.dataset.open === 'true'`);
     assert.equal(await handledCount(), '5');
-    assert.equal(Number(await groupCount()), countBefore, `${snoozedGroup}'s count is back`);
+    assert.deepEqual(await above(), aboveBefore, 'Nothing moved above the selection');
     await countsMatchRows();
 
     step = 'done';
