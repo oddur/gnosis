@@ -142,7 +142,11 @@ const CONTENT_STYLE =
  * its own two, by hash, and the illustration frames' one (a srcdoc frame inherits the page's policy), as in an
  * exported file (lib/explanation-export-html.ts `exportPolicy`).
  */
-export function contentPolicy(origins: { content: string; shell: string }, id: string, scriptHashes: readonly string[]): string {
+export function contentPolicy(
+  origins: { content: string; shell: string },
+  id: string,
+  scriptHashes: readonly string[]
+): string {
   return [
     "default-src 'none'",
     `script-src ${[...new Set(scriptHashes)].join(' ')}`,

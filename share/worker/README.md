@@ -125,15 +125,20 @@ Errors are `{error, message}`. `error` is a stable code: `unauthorized`, `forbid
 The app signs in in the browser first. The device flow stays as its fallback, "Use a code instead", for when the
 browser can't return to the app (for example a development build without the `gnosis://` handler).
 
-**Browser sign-in.** The app makes a PKCE verifier (kept in its main process only), its S256 challenge, and a random
+**Browser sign-in.** The app first asks `GET /api/auth/methods` → `{web: boolean}`: `web` is true when the client
+secret is set. When it is false, or in a development build (which can't receive `gnosis://`), Sign in with GitHub runs
+the device flow. Otherwise the app makes a PKCE verifier (kept in its main process only), its S256 challenge, and a random
 `state`, then opens the system browser:
 
 | Step | Call | What happens |
 | --- | --- | --- |
 | 1 | `GET /api/auth/web/start?challenge=<S256>&state=<app state>&redirect=gnosis` | Checks the inputs (`challenge`: 43 base64url characters; `state`: 16–128; `redirect` must be `gnosis`), stores them with a new nonce for 10 minutes, and redirects (`302`) to GitHub's authorize page with `scope=` and the nonce as `state`. |
-| 2 | `GET /api/auth/web/callback?code&state` (GitHub) | Claims the nonce (once, within 10 minutes), exchanges GitHub's code with the client secret, reads the user id, revokes the GitHub token, and makes a handoff code that works once for 2 minutes. Answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`, with a "Return to Gnosis" link. If the user cancelled on GitHub, the page opens `gnosis://share-signin?error=denied&state=<app state>`. |
-| 3 | `POST /api/auth/web/exchange` `{code, verifier}` | The app checks `state` first. The Worker deletes the code as it reads it, checks `base64url(SHA-256(verifier))` against the challenge, and answers `200 {status: "signed_in", accessToken, accessTokenExpiresAt, refreshToken, account}`, as the device flow does. `400 invalid_code`: unknown, used, expired, or a wrong verifier (which also spends the code). |
+| 2 | `GET /api/auth/web/callback?code&state` (GitHub) | Claims the nonce (once, within 10 minutes), exchanges GitHub's code with the client secret, reads the user id and login, revokes the GitHub token, and makes a handoff code that works once for 2 minutes. It keeps only the id and login with the code; no account is saved yet. Answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`, with a "Return to Gnosis" link. |
+| 3 | `POST /api/auth/web/exchange` `{code, verifier}` | The app checks `state` first. The Worker deletes the code as it reads it, checks `base64url(SHA-256(verifier))` against the challenge, then saves the account as the device flow does (restoring a deleted one, refusing a banned one with `403 banned`), and answers `200 {status: "signed_in", accessToken, accessTokenExpiresAt, refreshToken, account}`, as the device flow does. `400 invalid_code`: unknown, used, expired, or a wrong verifier (which also spends the code). |
 
+- Once a start request is valid, every failure page also opens `gnosis://share-signin?error=<code>&state=<app state>`,
+  so the app stops waiting and says why: `denied`, `expired`, `rate_limited`, `misconfigured`, `github_error` or
+  `failed`. An invalid start, or a callback with an unknown nonce, gets no way back to the app.
 - The return address is fixed: `redirect` names it, it is not a URL, and anything but `gnosis` is refused.
 - No token goes into a URL. The handoff code is useless without the verifier, and the Worker stores only its hash.
 - The callback page has `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and the CSP `default-src 'none'`

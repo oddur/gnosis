@@ -1,12 +1,4 @@
-import {
-  GITHUB_ACCESS_TOKEN_URL,
-  USER_AGENT,
-  accountFromGitHubToken,
-  form,
-  github,
-  issueSession,
-  loadAccount,
-} from './auth';
+import { GITHUB_ACCESS_TOKEN_URL, USER_AGENT, form, github, githubUser, issueSession, saveAccount } from './auth';
 import { LIMITS, type Context } from './env';
 import { BASE_HEADERS, HttpError, base64Url, escapeHtml, json, readJson, sha256Base64, sha256Base64Url } from './http';
 import { clientKey, rateLimit } from './limits';
@@ -95,12 +87,21 @@ export async function signInPage(
   });
 }
 
-/** An error from a page step, as a page: the browser shows it, not JSON. */
-async function failedPage(error: unknown): Promise<Response> {
+/** The error codes the app is told on `gnosis://share-signin?error=…` (lib/deep-link.ts reads the same list). */
+export const RETURN_ERRORS = ['denied', 'expired', 'rate_limited', 'misconfigured', 'github_error', 'failed'] as const;
+
+/**
+ * An error from a page step, as a page: the browser shows it, not JSON. Once the request names a valid app state, the
+ * page also opens Gnosis with the error code, so the app stops waiting and says why at once.
+ */
+async function failedPage(error: unknown, appState?: string): Promise<Response> {
   if (!(error instanceof HttpError)) throw error;
+  const code = error.code === 'github_unavailable' ? 'github_error' : error.code;
+  const returned = (RETURN_ERRORS as readonly string[]).includes(code) ? code : 'failed';
   const response = await signInPage(error.status, {
     title: 'Sign-in didn’t finish',
     text: `${error.message} Return to Gnosis and sign in again.`,
+    ...(appState ? { returnUrl: returnUrl({ error: returned, state: appState }) } : {}),
   });
   for (const [name, value] of Object.entries(error.headers)) response.headers.set(name, value);
   return response;
@@ -108,17 +109,23 @@ async function failedPage(error: unknown): Promise<Response> {
 
 // ── 1. Start ──
 
+/** Whether browser sign-in can work here: it needs the client secret. The app asks before it opens the browser. */
+export function signInMethods(ctx: Context): Response {
+  return json({ web: !!ctx.env.GITHUB_CLIENT_ID && !!ctx.env.GITHUB_CLIENT_SECRET });
+}
+
 export async function startWebSignIn(ctx: Context, request: Request): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const challenge = params.get('challenge') ?? '';
+  const state = params.get('state') ?? '';
+  // The return address is never taken from the request: `redirect` only names the one this Worker knows. An invalid
+  // request gets no way back to the app.
+  if (params.get('redirect') !== 'gnosis' || !CHALLENGE.test(challenge) || !APP_STATE.test(state))
+    return failedPage(new HttpError(400, 'bad_request', 'This sign-in link is not valid.'));
   try {
     await rateLimit(ctx, await clientKey(ctx, request, 'web-signin'), LIMITS.signInsPerHour);
     if (!ctx.env.GITHUB_CLIENT_ID || !ctx.env.GITHUB_CLIENT_SECRET)
       throw new HttpError(500, 'misconfigured', 'gnosis.to is not set up for browser sign-in.');
-    const params = new URL(request.url).searchParams;
-    const challenge = params.get('challenge') ?? '';
-    const state = params.get('state') ?? '';
-    // The return address is never taken from the request: `redirect` only names the one this Worker knows.
-    if (params.get('redirect') !== 'gnosis' || !CHALLENGE.test(challenge) || !APP_STATE.test(state))
-      throw new HttpError(400, 'bad_request', 'This sign-in link is not valid.');
     const nonce = random32();
     await ctx.env.DB.prepare('INSERT INTO web_signins (nonce, challenge, app_state, created_at) VALUES (?, ?, ?, ?)')
       .bind(nonce, challenge, state, ctx.now())
@@ -136,7 +143,7 @@ export async function startWebSignIn(ctx: Context, request: Request): Promise<Re
       headers: { ...BASE_HEADERS, Location: authorize.href, 'Cache-Control': 'no-store' },
     });
   } catch (error) {
-    return failedPage(error);
+    return failedPage(error, state);
   }
 }
 
@@ -150,9 +157,10 @@ interface PendingRow {
 }
 
 export async function webSignInCallback(ctx: Context, request: Request): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const nonce = params.get('state') ?? '';
+  let appState: string | undefined;
   try {
-    const params = new URL(request.url).searchParams;
-    const nonce = params.get('state') ?? '';
     if (!RANDOM_32.test(nonce)) throw new HttpError(400, 'bad_request', 'This sign-in link is not valid.');
     const handoff = random32();
     // Claims the sign-in: one callback per nonce, within 10 minutes of its start. A second visit finds it claimed.
@@ -162,7 +170,15 @@ export async function webSignInCallback(ctx: Context, request: Request): Promise
     )
       .bind(await sha256Base64Url(handoff), nonce, ctx.now() - LIMITS.webSignInMs)
       .first<PendingRow>();
-    if (!pending) throw new HttpError(400, 'bad_request', 'This sign-in expired or was already used.');
+    if (!pending) {
+      // Late, or a second visit: the app hears "expired" if the sign-in is still known. An unknown nonce gets no return.
+      const known = await ctx.env.DB.prepare('SELECT app_state FROM web_signins WHERE nonce = ?')
+        .bind(nonce)
+        .first<{ app_state: string }>();
+      appState = known?.app_state;
+      throw new HttpError(400, 'expired', 'This sign-in expired or was already used.');
+    }
+    appState = pending.app_state;
     const drop = () =>
       ctx.env.DB.prepare('DELETE FROM web_signins WHERE nonce = ?')
         .bind(nonce)
@@ -173,7 +189,7 @@ export async function webSignInCallback(ctx: Context, request: Request): Promise
     const code = params.get('code') ?? '';
     if (githubError || !GITHUB_CODE.test(code)) {
       await drop();
-      // Cancelled on GitHub: the app stops waiting at once. Any other answer is shown here.
+      // Cancelled on GitHub: the app stops waiting at once, as it does for every failure from here on.
       if (githubError === 'access_denied')
         return await signInPage(200, {
           title: 'Sign-in cancelled',
@@ -183,16 +199,19 @@ export async function webSignInCallback(ctx: Context, request: Request): Promise
       throw new HttpError(400, 'github_error', 'GitHub didn’t finish the sign-in.');
     }
 
-    let account;
+    // Only who signed in is kept with the code. The account is saved (a deleted one restored, a banned one refused) at
+    // the exchange, once the verifier matches.
+    let user;
     try {
-      const token = await exchangeGitHubCode(ctx, code);
-      account = await accountFromGitHubToken(ctx, token);
+      user = await githubUser(ctx, await exchangeGitHubCode(ctx, code));
     } catch (error) {
       await drop();
       throw error;
     }
-    await ctx.env.DB.prepare('UPDATE web_signins SET account_id = ?, handoff_expires_at = ? WHERE nonce = ?')
-      .bind(account.id, ctx.now() + LIMITS.handoffMs, nonce)
+    await ctx.env.DB.prepare(
+      'UPDATE web_signins SET github_id = ?, github_login = ?, handoff_expires_at = ? WHERE nonce = ?'
+    )
+      .bind(user.id, user.login, ctx.now() + LIMITS.handoffMs, nonce)
       .run();
     return await signInPage(200, {
       title: 'Signed in to gnosis.to',
@@ -200,7 +219,7 @@ export async function webSignInCallback(ctx: Context, request: Request): Promise
       returnUrl: returnUrl({ code: handoff, state: pending.app_state }),
     });
   } catch (error) {
-    return failedPage(error);
+    return failedPage(error, appState);
   }
 }
 
@@ -238,15 +257,14 @@ export async function exchangeWebSignIn(ctx: Context, request: Request): Promise
   const refused = () => new HttpError(400, 'invalid_code', 'This sign-in expired or was already used. Start again.');
   // Deleted as it is read: a code works once, even if the verifier is wrong, and only within its 2 minutes.
   const row = await ctx.env.DB.prepare(
-    `DELETE FROM web_signins WHERE handoff_hash = ? AND account_id IS NOT NULL AND handoff_expires_at > ?
-     RETURNING challenge, account_id`
+    `DELETE FROM web_signins WHERE handoff_hash = ? AND github_id IS NOT NULL AND handoff_expires_at > ?
+     RETURNING challenge, github_id, github_login`
   )
     .bind(await sha256Base64Url(code), ctx.now())
-    .first<{ challenge: string; account_id: number }>();
+    .first<{ challenge: string; github_id: number; github_login: string }>();
   if (!row || !sameText(await sha256Base64Url(verifier), row.challenge)) throw refused();
-  const account = await loadAccount(ctx, row.account_id);
-  if (!account || account.deleted_at !== null) throw refused();
-  if (account.banned) throw new HttpError(403, 'banned', 'This account can’t share links.');
+  // Only now, with the verifier checked: save the account, as the device flow does (refusing a banned one).
+  const account = await saveAccount(ctx, { id: row.github_id, login: row.github_login });
   return json({ status: 'signed_in', ...(await issueSession(ctx, account)) });
 }
 

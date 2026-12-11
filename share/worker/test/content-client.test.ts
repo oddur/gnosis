@@ -77,7 +77,11 @@ function frame(h: Harness, id: string, serverError = false) {
   // The reader's script comes after the client's, as in the page.
   context.GNOSIS_READER = {
     render(snapshot: { meta?: { title?: string } }, view: { version: number; fragment: string }) {
-      rendered.push({ snapshot: JSON.parse(JSON.stringify(snapshot)) as typeof snapshot, version: view.version, fragment: view.fragment });
+      rendered.push({
+        snapshot: JSON.parse(JSON.stringify(snapshot)) as typeof snapshot,
+        version: view.version,
+        fragment: view.fragment,
+      });
       waiting?.();
       return snapshot.meta?.title ?? null;
     },
@@ -96,9 +100,26 @@ function frame(h: Harness, id: string, serverError = false) {
     new Promise<void>((resolve) => {
       waiting = resolve;
     });
-  const share = context.GNOSIS_SHARE as { updateFragment(fragment: string): void; openFragment(fragment: string): void };
-  const documentData = (context.document as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
-  return { posted, shown, rendered, followed, fetched, requests, send, next, context, share, documentData, unmounts: () => unmounts };
+  const share = context.GNOSIS_SHARE as {
+    updateFragment(fragment: string): void;
+    openFragment(fragment: string): void;
+  };
+  const documentData = (context.document as { documentElement: { dataset: Record<string, string> } }).documentElement
+    .dataset;
+  return {
+    posted,
+    shown,
+    rendered,
+    followed,
+    fetched,
+    requests,
+    send,
+    next,
+    context,
+    share,
+    documentData,
+    unmounts: () => unmounts,
+  };
 }
 
 void test('the frame says it is ready, takes the fragment only from the shell, and decrypts the latest version', async () => {

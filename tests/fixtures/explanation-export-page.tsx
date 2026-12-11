@@ -29,6 +29,7 @@ import { fixtureBrief } from './explanation-brief';
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
  * Sign in with GitHub waits as the browser sign-in does: `window.__shareReturn()` is the browser coming back,
  * `window.__shareTimeout()` its 10 minutes running out, and Cancel or Use a code instead end it as main does.
+ * `&code-only` answers that browser sign-in isn't available, so Sign in with GitHub goes straight to the code.
  * `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build does.
  * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
@@ -140,6 +141,8 @@ function ShareFixture() {
         build,
         info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
         status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null, ...(params.has('plaintext') ? { plaintext: true } : {}) }),
+        // `&code-only`: gnosis.to has no client secret yet, or a development build: Sign in with GitHub shows a code.
+        signInMethod: () => Promise.resolve(params.has('code-only') ? 'code' : 'web'),
         beginWebSignIn: () => Promise.resolve({ id: `web-${++share.webStarts}`, expiresAt: Date.UTC(2026, 11, 7, 12, 10) }),
         completeWebSignIn: (id) =>
           new Promise((resolve, reject) => {

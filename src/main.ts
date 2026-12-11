@@ -2641,7 +2641,8 @@ const getShareService = (): ShareService => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
-    openBrowser: (url) => shell.openExternal(url),
+    // Only a packaged build receives gnosis:// (development registers gnosis-dev://), so only it signs in in the browser.
+    openBrowser: app.isPackaged ? (url) => shell.openExternal(url) : undefined,
   }));
 };
 registerShareLinks(ipcMain, getShareService);

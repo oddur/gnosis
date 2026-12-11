@@ -12,7 +12,7 @@ import {
   type ShareLinkPreview,
   type ShareSession,
 } from '../lib/share-client';
-import type { ShareSignInReturn } from '../lib/deep-link';
+import type { ShareSignInError, ShareSignInReturn } from '../lib/deep-link';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
 
@@ -95,6 +95,16 @@ function sameState(a: string, b: string): boolean {
   for (let index = 0; index < a.length; index++) diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
   return diff === 0;
 }
+
+/** What the dialog says when gnosis.to sends a browser sign-in back with an error. */
+const RETURN_MESSAGES: Record<ShareSignInError, string> = {
+  denied: 'The sign-in was cancelled on GitHub.',
+  expired: 'The sign-in took too long. Start again.',
+  rate_limited: 'Too many sign-ins from this network in the last hour. Try again later.',
+  misconfigured: 'gnosis.to can’t sign in with the browser right now. Use a code instead.',
+  github_error: 'GitHub didn’t finish the sign-in. Try again, or use a code instead.',
+  failed: 'The sign-in didn’t finish. Try again, or use a code instead.',
+};
 
 const signInAgain = () => new ShareApiError('unauthorized', 'Sign in to gnosis.to again.');
 
@@ -336,6 +346,11 @@ export function createShareService(deps: {
             // A saved sign-in the keychain no longer opens is replaced, not read. Nothing is kept in memory if the
             // save fails: the sign-in failed.
             await sessions.update(() => signed, { readCurrent: false });
+            // Cancelled while it saved: the user said no, so the new sign-in is not kept.
+            if (cancelled()) {
+              await forget().catch(() => {});
+              throw new Error('The sign-in was cancelled.');
+            }
             return signedIn(signed.account.login);
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
@@ -347,6 +362,20 @@ export function createShareService(deps: {
         }
       })();
       return active.completion;
+    },
+
+    /**
+     * How Sign in with GitHub runs: in the browser when this build can open one and receive gnosis:// (packaged), and
+     * gnosis.to has its client secret; otherwise with a code. Asked each time, so a secret set later takes effect.
+     */
+    async signInMethod(): Promise<'web' | 'code'> {
+      if (!deps.openBrowser) return 'code';
+      try {
+        return (await deps.client.signInMethods()).web ? 'web' : 'code';
+      } catch {
+        // gnosis.to can't say: the code flow reports its own errors.
+        return 'code';
+      }
     },
 
     /**
@@ -409,11 +438,16 @@ export function createShareService(deps: {
           });
           const link = await Promise.race([active.arrived, cancelled, timedOut]);
           timer.abort();
-          if ('error' in link) throw new ShareApiError('denied', 'The sign-in was cancelled on GitHub.');
+          if ('error' in link) throw new ShareApiError(link.error, RETURN_MESSAGES[link.error]);
           const session = await deps.client.exchangeWebCode(link.code, active.verifier, signal);
           if (signal.aborted || web !== active) throw cancelledError();
           // As the device flow: a saved sign-in the keychain no longer opens is replaced, not read.
           await sessions.update(() => session, { readCurrent: false });
+          // Cancelled while it saved: the user said no, so the new sign-in is not kept.
+          if (signal.aborted || web !== active) {
+            await forget().catch(() => {});
+            throw cancelledError();
+          }
           return signedIn(session.account.login);
         } catch (error) {
           if (signal.aborted) throw cancelledError();
@@ -494,6 +528,7 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-status', () => service().status());
   ipcMain.handle('share-sign-in-begin', () => service().beginSignIn());
   ipcMain.handle('share-sign-in-complete', (_event, id: unknown) => service().completeSignIn(String(id)));
+  ipcMain.handle('share-sign-in-method', () => service().signInMethod());
   ipcMain.handle('share-web-sign-in-begin', () => service().beginWebSignIn());
   ipcMain.handle('share-web-sign-in-complete', (_event, id: unknown) => service().completeWebSignIn(String(id)));
   ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));

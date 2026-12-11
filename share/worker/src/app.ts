@@ -12,7 +12,7 @@ import {
   reportLink,
 } from './links';
 import { configOrigin, contentPage, shellPage } from './pages';
-import { exchangeWebSignIn, startWebSignIn, webSignInCallback } from './web-signin';
+import { exchangeWebSignIn, signInMethods, startWebSignIn, webSignInCallback } from './web-signin';
 
 type Handler = (ctx: Context, request: Request, params: string[]) => Promise<Response>;
 interface Route {
@@ -33,6 +33,7 @@ const SHELL_ROUTES: Route[] = [
   route('GET', `/e/${ID}`, (ctx, _request, [id]) => shellPage(ctx, id)),
   route('POST', '/api/auth/device', (ctx, request) => startDeviceFlow(ctx, request)),
   route('POST', '/api/auth/device/token', (ctx, request) => finishDeviceFlow(ctx, request)),
+  route('GET', '/api/auth/methods', (ctx) => Promise.resolve(signInMethods(ctx))),
   route('GET', '/api/auth/web/start', (ctx, request) => startWebSignIn(ctx, request)),
   route('GET', '/api/auth/web/callback', (ctx, request) => webSignInCallback(ctx, request)),
   route('POST', '/api/auth/web/exchange', (ctx, request) => exchangeWebSignIn(ctx, request)),

@@ -30,7 +30,10 @@ interface Metadata {
  * reader's own fragment keys, never the key, and answers with the snapshot's title, or null when it can't show it.
  */
 interface Reader {
-  render(snapshot: unknown, context: { version: number; versions: Metadata['versions']; fragment: string }): string | null;
+  render(
+    snapshot: unknown,
+    context: { version: number; versions: Metadata['versions']; fragment: string }
+  ): string | null;
   follow(fragment: string): void;
   /** Takes the view down (its listeners too) before a message replaces it. */
   unmount(): void;

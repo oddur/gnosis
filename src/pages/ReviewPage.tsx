@@ -1247,6 +1247,7 @@ function ReviewPageContent({
       status: () => window.electronAPI.shareStatus(),
       beginSignIn: () => window.electronAPI.shareBeginSignIn(),
       completeSignIn: (id) => window.electronAPI.shareCompleteSignIn(id),
+      signInMethod: () => window.electronAPI.shareSignInMethod(),
       beginWebSignIn: () => window.electronAPI.shareBeginWebSignIn(),
       completeWebSignIn: (id) => window.electronAPI.shareCompleteWebSignIn(id),
       cancelSignIn: (id) => window.electronAPI.shareCancelSignIn(id),

@@ -490,13 +490,16 @@ export function parseDeepLink(raw: string, schemes: readonly string[]): { target
 
 // ── The gnosis.to sign-in's return (share/worker/src/web-signin.ts) ──
 
-/** The return of the browser sign-in: a one-time code for the pending sign-in whose `state` matches, or GitHub's "no". */
-export type ShareSignInReturn = { state: string; code: string } | { state: string; error: 'denied' };
+/** Why a browser sign-in failed, as gnosis.to says it (share/worker/src/web-signin.ts `RETURN_ERRORS`). */
+export const SHARE_SIGNIN_ERRORS = ['denied', 'expired', 'rate_limited', 'misconfigured', 'github_error', 'failed'] as const;
+export type ShareSignInError = (typeof SHARE_SIGNIN_ERRORS)[number];
+/** The return of the browser sign-in: a one-time code for the pending sign-in whose `state` matches, or why it failed. */
+export type ShareSignInReturn = { state: string; code: string } | { state: string; error: ShareSignInError };
 const SHARE_SIGNIN_STATE = /^[A-Za-z0-9_-]{16,128}$/;
 const SHARE_SIGNIN_CODE = /^[A-Za-z0-9_-]{43}$/;
 
 /**
- * Reads `gnosis://share-signin?code=…&state=…` (or `error=denied&state=…`). It is not a navigation target: main hands
+ * Reads `gnosis://share-signin?code=…&state=…` (or `error=<code>&state=…`). It is not a navigation target: main hands
  * it to the share service, which uses it only when `state` matches the sign-in it started. Anything else, including an
  * extra path or a repeated parameter, is null and goes on to `parseDeepLink`, which refuses the unknown route.
  */
@@ -512,7 +515,8 @@ export function parseShareSignInLink(raw: unknown, schemes: readonly string[]): 
   const code = values.get('code');
   const error = values.get('error');
   if (code !== undefined && error === undefined && SHARE_SIGNIN_CODE.test(code)) return { state, code };
-  if (error === 'denied' && code === undefined) return { state, error: 'denied' };
+  const known = SHARE_SIGNIN_ERRORS.find((item) => item === error);
+  if (known && code === undefined) return { state, error: known };
   return null;
 }
 

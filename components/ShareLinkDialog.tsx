@@ -18,6 +18,8 @@ export interface ShareLinkActions {
   /** Which repositories are private (src/explanation-export.ts). */
   info: (repos: string[]) => Promise<ExplanationExportInfo>;
   status: () => Promise<ShareStatus>;
+  /** How Sign in with GitHub runs: `web` when this build and gnosis.to can do the browser sign-in, else `code`. */
+  signInMethod: () => Promise<'web' | 'code'>;
   /** Sign in with GitHub: main opens the system browser; the sign-in comes back as gnosis://share-signin. */
   beginWebSignIn: () => Promise<ShareWebSignIn>;
   completeWebSignIn: (id: string) => Promise<ShareStatus>;
@@ -173,6 +175,16 @@ export function ShareLinkDialog({
       cancelled = true;
     };
   }, [open, signedIn, code, review.reviewId, version]);
+
+  /** Sign in with GitHub: in the browser when it can return to Gnosis, otherwise with a code. */
+  async function signIn() {
+    const at = session.current;
+    setError('');
+    setSigningIn(true);
+    const method = await latest.current.signInMethod().catch(() => 'code' as const);
+    if (at !== session.current) return;
+    await (method === 'web' ? signInWithBrowser() : signInWithCode());
+  }
 
   /** The browser sign-in: waits until GitHub sends the user back to Gnosis, Cancel, or 10 minutes (the service's). */
   async function signInWithBrowser() {
@@ -427,7 +439,7 @@ export function ShareLinkDialog({
               </p>
             </div>
             <div className="github-auth-actions share-link-signin-actions">
-              <Button disabled={signingIn} data-share-sign-in="" onClick={() => void signInWithBrowser()}>
+              <Button disabled={signingIn} data-share-sign-in="" onClick={() => void signIn()}>
                 {signingIn ? 'Starting…' : 'Sign in with GitHub'}
               </Button>
               <button type="button" className="workbench-help-link" disabled={signingIn} data-share-use-code="" onClick={() => void signInWithCode()}>

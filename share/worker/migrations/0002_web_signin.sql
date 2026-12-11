@@ -9,7 +9,8 @@ CREATE TABLE web_signins (
   created_at INTEGER NOT NULL,          -- ms since epoch; GitHub must return within 10 minutes
   handoff_hash TEXT,                    -- SHA-256 of the handoff code, base64url; set once, by the callback
   handoff_expires_at INTEGER,           -- the code works for 2 minutes
-  account_id INTEGER                    -- who signed in, set with the code
+  github_id INTEGER,                    -- who signed in, set with the code; the account is saved only at the exchange,
+  github_login TEXT                     -- after the verifier matches
 );
 CREATE UNIQUE INDEX web_signins_handoff ON web_signins (handoff_hash) WHERE handoff_hash IS NOT NULL;
 CREATE INDEX web_signins_created ON web_signins (created_at);

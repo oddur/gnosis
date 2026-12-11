@@ -160,6 +160,11 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
       if (status === 200 && isObject(body) && body.status === 'signed_in') return { status: 'signed_in', session: parseSession(body) };
       throw new ShareApiError('bad_response', 'gnosis.to sent an answer Gnosis can’t read.');
     },
+    /** Whether gnosis.to can do the browser sign-in (it needs its client secret). */
+    async signInMethods(signal?: AbortSignal): Promise<{ web: boolean }> {
+      const { body } = await call('GET', '/api/auth/methods', { signal, timeoutMs: 10_000 });
+      return { web: isObject(body) && body.web === true };
+    },
     /**
      * The page the system browser opens for the browser sign-in (share/worker/src/web-signin.ts). It returns only to
      * `gnosis://share-signin`; `redirect` names that, it is not an address.

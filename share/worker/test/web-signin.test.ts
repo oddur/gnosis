@@ -164,7 +164,56 @@ void test('a handoff code expires after 2 minutes, and a sign-in GitHub returns 
   h.clock.now += 10 * 60 * 1000 + 1;
   const page = await callback(h, { code: h.github.authorizeWeb(USER), state: late.nonce });
   assert.equal(page.status, 400);
-  assert.equal((await returnLink(page)).href, undefined);
+  // The app hears why at once, and gets no code.
+  const { url } = await returnLink(page);
+  assert.equal(url?.searchParams.get('error'), 'expired');
+  assert.equal(url?.searchParams.get('state'), APP_STATE);
+  assert.equal(url?.searchParams.get('code'), null);
+});
+
+void test('a failure after GitHub returns sends the app the reason, never a code', async () => {
+  const h = harness();
+  const started = await start(h);
+  // A code GitHub doesn't accept.
+  const page = await callback(h, { code: 'not-a-real-code', state: started.nonce });
+  assert.equal(page.status, 502);
+  const { url } = await returnLink(page);
+  assert.equal(url?.searchParams.get('error'), 'github_error');
+  assert.equal(url?.searchParams.get('state'), APP_STATE);
+  assert.equal(url?.searchParams.get('code'), null);
+  assert.equal(rows(h), 0);
+});
+
+void test('a deleted or banned account is saved only after the verifier matches', async () => {
+  const h = harness();
+  const first = await approved(h);
+  const session = (await (await exchange(h, first.code, first.verifier)).json()) as { accessToken: string };
+  assert.equal((await h.call('DELETE', '/api/me', { token: session.accessToken })).status, 204);
+  const deletedAt = () => h.db.row<{ deleted_at: number | null }>('SELECT deleted_at FROM accounts')?.deleted_at;
+  assert.notEqual(deletedAt(), null);
+
+  // GitHub came back, and a wrong verifier was tried: the deleted account stays deleted.
+  const second = await approved(h);
+  assert.notEqual(deletedAt(), null, 'the callback restores nothing');
+  assert.equal((await exchange(h, second.code, pkce().verifier)).status, 400);
+  assert.notEqual(deletedAt(), null, 'nor does a wrong verifier');
+  const third = await approved(h);
+  assert.equal((await exchange(h, third.code, third.verifier)).status, 200);
+  assert.equal(deletedAt(), null, 'signing in again restores it, as the device flow does');
+
+  h.db.db.exec('UPDATE accounts SET banned = 1');
+  const banned = await approved(h);
+  const refused = await exchange(h, banned.code, banned.verifier);
+  assert.equal(refused.status, 403);
+  assert.equal(((await refused.json()) as { error: string }).error, 'banned');
+});
+
+void test('the app can ask whether browser sign-in is set up', async () => {
+  const ready = await harness().call('GET', '/api/auth/methods');
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { web: true });
+  const noSecret = await harness({ GITHUB_CLIENT_SECRET: undefined }).call('GET', '/api/auth/methods');
+  assert.deepEqual(await noSecret.json(), { web: false });
 });
 
 void test('start refuses any return other than gnosis, and bad PKCE or state', async () => {
@@ -184,6 +233,7 @@ void test('start refuses any return other than gnosis, and bad PKCE or state', a
     assert.equal(response.status, 400, JSON.stringify(overrides));
     assert.equal(location, null);
     assert.match(response.headers.get('Content-Type') ?? '', /^text\/html/);
+    assert.equal((await returnLink(response)).href, undefined, 'an invalid start gets no way back to the app');
   }
   assert.equal(rows(h), 0);
 });
@@ -208,22 +258,13 @@ void test('cancelling on GitHub sends the app back with the error, and drops the
   assert.equal(rows(h), 0);
 });
 
-void test('a banned account gets no handoff code', async () => {
-  const h = harness();
-  await approved(h);
-  h.db.db.exec('UPDATE accounts SET banned = 1');
-  const started = await start(h);
-  const page = await callback(h, { code: h.github.authorizeWeb(USER), state: started.nonce });
-  assert.equal(page.status, 403);
-  assert.equal((await returnLink(page)).href, undefined);
-});
-
 void test('start and exchange are rate limited per client address', async () => {
   const h = harness();
   for (let index = 0; index < 30; index++) assert.equal((await start(h)).response.status, 302);
   const limited = (await start(h)).response;
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get('Retry-After')) > 0);
+  assert.equal((await returnLink(limited)).url?.searchParams.get('error'), 'rate_limited', 'the app hears why');
   assert.equal((await start(h, {})).response.status, 429);
 
   const other = harness();
@@ -243,6 +284,7 @@ void test('without the client secret, browser sign-in fails closed before GitHub
   const { response, location } = await start(h);
   assert.equal(response.status, 500);
   assert.equal(location, null);
+  assert.equal((await returnLink(response)).url?.searchParams.get('error'), 'misconfigured', 'the app hears why');
   assert.equal(rows(h), 0);
 });
 

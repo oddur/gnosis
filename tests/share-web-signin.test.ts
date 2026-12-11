@@ -23,7 +23,9 @@ const encryption = {
   decrypt: (data: Buffer) => Buffer.from(data.toString('utf8').split('').reverse().join(''), 'base64').toString('utf8'),
 };
 
-function setup() {
+function setup(options: { browser?: boolean } = {}) {
+  const hooks: { onSave?: () => void } = {};
+  const methods = { web: true };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-web-'));
   const clock = { now: Date.UTC(2026, 11, 12, 12) };
   const opened: string[] = [];
@@ -34,6 +36,7 @@ function setup() {
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   const fetcher: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.pathname === '/api/auth/methods') return Promise.resolve(json(methods));
     if (url.pathname !== '/api/auth/web/exchange' || init?.method !== 'POST') return Promise.resolve(json({ error: 'not_found', message: 'x' }, 404));
     const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { code: string; verifier: string };
     exchanges.push(body);
@@ -54,15 +57,25 @@ function setup() {
   const service = createShareService({
     client: createShareClient({ origin: ORIGIN, fetch: fetcher }),
     linkOrigin: ORIGIN,
-    encryption,
+    // Saving runs `onSave` first: a test can act while the session is being saved.
+    encryption: {
+      ...encryption,
+      encrypt: (text: string) => {
+        hooks.onSave?.();
+        return encryption.encrypt(text);
+      },
+    },
     sessionFile: path.join(dir, 'share-session.enc'),
     linksFile: path.join(dir, 'share-links.enc'),
     version: '9.9.9',
     now: () => clock.now,
-    openBrowser: (url) => {
-      opened.push(url);
-      return Promise.resolve();
-    },
+    openBrowser:
+      options.browser === false
+        ? undefined
+        : (url) => {
+            opened.push(url);
+            return Promise.resolve();
+          },
     // A timer the test fires: no real time passes.
     wait: (ms, signal) =>
       new Promise<void>((resolve, reject) => {
@@ -84,7 +97,7 @@ function setup() {
     issued.set(code, started().challenge);
     return code;
   };
-  return { dir, clock, opened, exchanges, timers, service, started, issue };
+  return { dir, clock, opened, exchanges, timers, service, started, issue, hooks, methods };
 }
 
 void test('the browser sign-in sends only a PKCE challenge and state, and redeems the returned code with the verifier', async () => {
@@ -191,6 +204,7 @@ void test('gnosis://share-signin is read strictly', () => {
   assert.deepEqual(parseShareSignInLink(`gnosis://share-signin?code=${CODE}&state=${state}`, schemes), { state, code: CODE });
   assert.deepEqual(parseShareSignInLink(`GNOSIS://share-signin/?state=${state}&code=${CODE}`, schemes), { state, code: CODE });
   assert.deepEqual(parseShareSignInLink(`gnosis://share-signin?error=denied&state=${state}`, schemes), { state, error: 'denied' });
+  assert.deepEqual(parseShareSignInLink(`gnosis://share-signin?error=rate_limited&state=${state}`, schemes), { state, error: 'rate_limited' });
   for (const raw of [
     `gnosis-dev://share-signin?code=${CODE}&state=${state}`,
     `gnosis://share-signin/extra?code=${CODE}&state=${state}`,
@@ -206,4 +220,36 @@ void test('gnosis://share-signin is read strictly', () => {
   ])
     assert.equal(parseShareSignInLink(raw, schemes), null, raw);
   assert.equal(parseShareSignInLink(42, schemes), null);
+});
+
+void test('Sign in with GitHub uses the browser only when this build and gnosis.to can do it', async () => {
+  const ready = setup();
+  assert.equal(await ready.service.signInMethod(), 'web');
+  ready.methods.web = false;
+  assert.equal(await ready.service.signInMethod(), 'code', 'no client secret on gnosis.to yet');
+  ready.methods.web = true;
+  assert.equal(await ready.service.signInMethod(), 'web', 'asked again each time');
+  assert.equal(await setup({ browser: false }).service.signInMethod(), 'code', 'a development build');
+});
+
+void test('an error sent back from gnosis.to ends the wait at once, with its reason', async () => {
+  const context = setup();
+  const pending = await context.service.beginWebSignIn();
+  const waiting = context.service.completeWebSignIn(pending.id);
+  assert.equal(context.service.receiveWebSignIn({ state: context.started().state, error: 'rate_limited' }), true);
+  await assert.rejects(waiting, (error: Error & { code?: string }) => error.code === 'rate_limited');
+  assert.equal(context.exchanges.length, 0);
+});
+
+void test('a sign-in cancelled while it saves is not kept', async () => {
+  const context = setup();
+  const pending = await context.service.beginWebSignIn();
+  const completion = context.service.completeWebSignIn(pending.id);
+  context.hooks.onSave = () => {
+    context.hooks.onSave = undefined;
+    context.service.cancelSignIn(pending.id);
+  };
+  assert.equal(context.service.receiveWebSignIn({ state: context.started().state, code: context.issue() }), true);
+  await assert.rejects(completion, /cancelled/);
+  assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
 });

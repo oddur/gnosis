@@ -195,16 +195,20 @@ export async function finishDeviceFlow(ctx: Context, request: Request): Promise<
   if (typeof token !== 'string' || !token)
     throw new HttpError(502, 'github_error', 'GitHub did not answer the sign-in.');
 
-  const account = await accountFromGitHubToken(ctx, token);
+  const account = await saveAccount(ctx, await githubUser(ctx, token));
   return json({ status: 'signed_in', ...(await issueSession(ctx, account)) });
 }
 
+export interface GitHubUser {
+  id: number;
+  login: string;
+}
+
 /**
- * Reads who signed in with a GitHub token, revokes the token (when the client secret is set) and forgets it, then saves
- * the account. Both sign-ins use it: the device flow and the browser flow (src/web-signin.ts). A banned account is
- * refused.
+ * Reads who signed in with a GitHub token, then revokes the token (when the client secret is set) and forgets it. Both
+ * sign-ins use it: the device flow and the browser flow (src/web-signin.ts).
  */
-export async function accountFromGitHubToken(ctx: Context, token: string): Promise<Account> {
+export async function githubUser(ctx: Context, token: string): Promise<GitHubUser> {
   let user = null as { id?: unknown; login?: unknown } | null;
   try {
     const userResponse = await github(ctx, GITHUB_USER, {
@@ -224,7 +228,11 @@ export async function accountFromGitHubToken(ctx: Context, token: string): Promi
     !/^[A-Za-z0-9-]{1,39}$/.test(login)
   )
     throw new HttpError(502, 'github_error', 'GitHub did not say who signed in.');
+  return { id, login };
+}
 
+/** Saves the account that signed in, restoring a deleted one. A banned account is refused. */
+export async function saveAccount(ctx: Context, { id, login }: GitHubUser): Promise<Account> {
   const account = await ctx.env.DB.prepare(
     `INSERT INTO accounts (id, login, created_at) VALUES (?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET login = excluded.login, deleted_at = NULL

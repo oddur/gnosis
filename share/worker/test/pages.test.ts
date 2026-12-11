@@ -48,7 +48,11 @@ void test('the shell frames the content origin under a strict policy', async () 
   assert.ok(html.includes(`o=${JSON.stringify(CONTENT)}`));
   assert.ok(!html.includes("'*'"));
   // A new tab at another place opens this same page (path only), with the frame's fragment, which carries the key.
-  assert.ok(html.includes("d.type==='gnosis-open'&&typeof d.fragment==='string'&&d.fragment.length<2048)open(location.pathname+'#'"));
+  assert.ok(
+    html.includes(
+      "d.type==='gnosis-open'&&typeof d.fragment==='string'&&d.fragment.length<2048)open(location.pathname+'#'"
+    )
+  );
 });
 
 void test('GET /e/:id shows preview text only when the owner opted in, and only while the link lives', async () => {
@@ -121,10 +125,7 @@ void test('the content page runs only its own script, talks only to this link, a
   const directives = new Map(csp.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
   assert.equal(directives.get('default-src'), "'none'");
   // Its two scripts (the reader, then the client) and the illustration frames' one, by hash, and nothing else.
-  assert.equal(
-    directives.get('script-src'),
-    [...inlineHashes(html, 'script'), sha(SVG_ILLUSTRATION_SCRIPT)].join(' ')
-  );
+  assert.equal(directives.get('script-src'), [...inlineHashes(html, 'script'), sha(SVG_ILLUSTRATION_SCRIPT)].join(' '));
   assert.equal(directives.get('frame-src'), "'none'");
   assert.equal(directives.get('base-uri'), "'none'");
   assert.ok(!csp.includes('unsafe-eval') && !/script-src[^;]*unsafe-inline/.test(csp));

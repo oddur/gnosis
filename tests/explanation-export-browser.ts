@@ -236,6 +236,12 @@ void app.whenReady().then(async () => {
     await shareWait(`${shareState('waiting')}&&window.__share.webStarts===1`, 'waiting for the browser');
     await dj('window.__shareReturn()');
     await shareWait(`${shareState('signed-in')}&&document.querySelector('[data-share-create]')?.disabled===false`, 'the browser sign-in signs in');
+    // Browser sign-in not available (no client secret on gnosis.to yet, or a development build): straight to the code.
+    await loadWorkbenchPage(fixture, `${shareUrl}&code-only`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait(`${shareState('signed-out')}&&!!document.querySelector('[data-share-sign-in]')`, 'signed out, code only');
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait(`${shareState('code')}&&!!document.querySelector('[data-share-user-code]')`, 'Sign in with GitHub shows the code');
+    assert.equal(await dj('window.__share.webStarts'), 0, 'no browser sign-in was started');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
