@@ -27,7 +27,7 @@ import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/Di
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, Bot, FileDown, Link2, X } from 'lucide-react';
+import { ArrowLeft, Bot, FileDown, Link2, Share2, X } from 'lucide-react';
 import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
 import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
@@ -1273,6 +1273,8 @@ function ReviewPageContent({
     [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver.signature]
   );
   const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
+  // The Share button shows for every GitHub explanation, disabled until it is ready (canExport).
+  const canShare = !isLocal && !isWorktreeUrl(review.prUrl);
   const shownVersion = versions?.list.find((version) => version.id === versions.current);
   const readerActions = (
     <div className="review-toolbar">
@@ -1338,6 +1340,17 @@ function ReviewPageContent({
             label: `Version ${version.number} · ${new Date(version.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}${i === 0 ? ' · latest' : ''}`,
           }))}
         />
+      )}
+      {canShare && (
+        // Share link, in plain sight (an outline button: "Review PR" stays the one filled action). Below 900px the
+        // label hides and the icon stays; the menu keeps "Share link…" too. A disabled button gets no pointer events,
+        // so the reason sits on its wrapper.
+        <span className="explanation-share" title={canExport ? 'Share an encrypted link to this explanation' : 'Share is available once the explanation is ready'}>
+          <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setShareOpen(true)}>
+            <Share2 size={14} aria-hidden="true" />
+            <span className="explanation-share-label">Share</span>
+          </Button>
+        </span>
       )}
       {(canExport || canRegenerate) && (
         <EntryActions
