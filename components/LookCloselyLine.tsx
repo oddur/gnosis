@@ -9,6 +9,13 @@ import { hunkTagInfo, nextTarget, type HunkTagTarget, type LookCloselyCount } fr
 export function LookCloselyLine({ counts, onJump }: { counts: readonly LookCloselyCount[]; onJump?: (target: HunkTagTarget) => void }) {
   const jumps = useRef(new Map<string, number>());
   const [position, setPosition] = useState('');
+  // New counts (another explanation, or new tags): the jumps start again, and the old position goes.
+  const [countsSeen, setCountsSeen] = useState(counts);
+  if (countsSeen !== counts) {
+    setCountsSeen(counts);
+    setPosition('');
+    jumps.current = new Map();
+  }
   if (!counts.length) return null;
   return (
     <p className="look-closely-line" data-look-closely="">

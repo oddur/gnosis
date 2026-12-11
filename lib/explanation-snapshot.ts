@@ -1,5 +1,5 @@
 import type { DefinitionKind } from './syntax-scope';
-import { MAX_OPEN_POINT_LENGTH } from './open-points';
+import { MAX_OPEN_POINT_LENGTH, MAX_OPEN_POINTS } from './open-points';
 import { MAX_EXPLANATION_CANT_TELL, MAX_SECTION_CANT_TELL } from './explanation-cant-tell';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
 import type { DependencyDiagramData, SummaryPart } from './dependency-graph-display';
@@ -753,6 +753,8 @@ function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
 
 /** What a note's text may hold: a symbol note's sentences are capped at 320 characters, a line note's too. */
 export const NOTE_TEXT_MAX = 2000;
+/** The longest verification note a snapshot holds. */
+export const VERIFICATION_MAX = 2000;
 const NOTE_CHANGES = ['added', 'modified', 'deleted'] as const;
 
 function validateNote(v: unknown, links: LinkScope): SnapshotNote {
@@ -1186,11 +1188,11 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       overview,
       brief,
       terms,
-      verification: optionalString(root.verification, 'verification note', 2000),
+      verification: optionalString(root.verification, 'verification note', VERIFICATION_MAX),
       openPoints:
         root.openPoints === undefined
           ? undefined
-          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
+          : list(root.openPoints, 'open points', MAX_OPEN_POINTS).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
       cantTell: cantTellList(root.cantTell, "can't tell", MAX_EXPLANATION_CANT_TELL),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),

@@ -175,7 +175,9 @@ export function HunkTagChip({ tag }: { tag: HeaderTag }) {
       >
         {info.label}
       </span>
-      <span id={`${id}-meaning`} className="hunk-tag-meaning" data-hunk-tag-meaning="">
+      {/* Not displayed until the chip has keyboard focus, so it is never read twice, copied or found in the page;
+          aria-describedby still reads a hidden element's text. */}
+      <span id={`${id}-meaning`} className="hunk-tag-meaning" data-hunk-tag-meaning="" aria-hidden="true">
         {title}
       </span>
     </>

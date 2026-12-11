@@ -2127,12 +2127,12 @@ button.diff-gap-since:focus-visible { outline:2px solid var(--code-ring); outlin
 .hunk-tag { display:inline-flex; align-items:center; min-height:18px; padding:0 6px; border:1px solid var(--diff-header-line); border-radius:var(--radius-sm); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.2; white-space:nowrap; color:var(--diff-header-fg); cursor:default; }
 .hunk-tag[data-tag-group=look] { background:color-mix(in oklab, var(--code-info) 16%, transparent); border-color:var(--code-info); }
 .hunk-tag[data-tag-group=supporting] { color:var(--diff-header-muted); border-color:transparent; }
-/* Focused from the keyboard, the chip shows its meaning (the hover's text) in a small card under it; otherwise the text
-   is only the chip's description for screen readers. */
+/* Focused from the keyboard, the chip shows its meaning (the hover's text) in a small card under it. Otherwise the text
+   is not displayed: the chip's aria-describedby still reads it, and it is never copied or found in the page. */
 .diff-gap-tag { position:relative; }
 .hunk-tag:focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; }
-.hunk-tag-meaning { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:pre-line; }
-.hunk-tag:focus-visible + .hunk-tag-meaning { top:calc(100% + 4px); left:0; z-index:20; width:max-content; max-width:min(360px, 70vw); height:auto; overflow:visible; clip-path:none; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--popover-foreground); box-shadow:var(--shadow-md, 0 4px 12px rgb(0 0 0 / 18%)); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.45; pointer-events:none; }
+.hunk-tag-meaning { display:none; }
+.hunk-tag:focus-visible + .hunk-tag-meaning { display:block; position:absolute; top:calc(100% + 4px); left:0; z-index:20; width:max-content; max-width:min(360px, 70vw); white-space:pre-line; user-select:none; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--popover-foreground); box-shadow:var(--shadow-md, 0 4px 12px rgb(0 0 0 / 18%)); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.45; pointer-events:none; }
 /* "Show only: <tag>" (Changes' file filter): a hunk with another tag is one quiet bar under its header. */
 .diff-gap[data-tag-filtered] .diff-noise-label { color:var(--diff-header-muted); }
 button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }

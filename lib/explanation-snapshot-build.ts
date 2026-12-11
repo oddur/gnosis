@@ -44,6 +44,7 @@ import { explanationCantTell, explanationVerificationNote, type CantTellItem } f
 import {
   SNAPSHOT_FORMAT,
   OPEN_POINT_MAX,
+  VERIFICATION_MAX,
   CANT_TELL_MAX,
   SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
@@ -748,7 +749,7 @@ export async function buildExplanationSnapshot(
     },
     ...(overview ? { overview } : {}),
     ...(brief ? { brief } : {}),
-    ...(verification ? { verification: showHiddenCharacters(verification) } : {}),
+    ...(verification ? { verification: fitText(showHiddenCharacters(verification), VERIFICATION_MAX) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
     ...(explanationCantTellText.length ? { cantTell: explanationCantTellText } : {}),
     ...(terms && Object.keys(terms).length
@@ -849,7 +850,9 @@ export const DEFINITIONS_TIMEOUT_MS = 10_000;
  * which serves the newest first: a whole section at once would put the export's parses ahead of the tab's own nearby
  * files. Each read's budget starts when it does, so a read waiting here is never given up for it.
  */
-export const DEFINITIONS_AT_ONCE = 2;
+export /** Text cut to `max` characters with an ellipsis, so it always validates. */
+const fitText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+const DEFINITIONS_AT_ONCE = 2;
 async function fileDefinitions(
   review: ReviewGuide,
   filePath: string,

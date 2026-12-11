@@ -11,7 +11,7 @@ import {
   MAX_SECTION_CANT_TELL,
   type CantTellInput,
 } from '../lib/explanation-cant-tell';
-import { sectionCloser, validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { sectionCloser, validateExplanationSnapshot, VERIFICATION_MAX } from '../lib/explanation-snapshot';
 import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
 import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
 import type { ResearchSummary } from '../lib/explanation-verification';
@@ -112,6 +112,21 @@ void test('grounding removals are not unknowns: no item, and the verification li
   assert.doesNotMatch(draft, /Draft|from/);
   // No note saved: no line.
   assert.equal(explanationVerificationNote({ slides: slides(2, { 0: 1 }) }), undefined);
+});
+
+void test('long section titles are cut in the verification line, and the exported note always validates', async () => {
+  const review = exportFixtureReview();
+  review.verification = verification(undefined, 4);
+  review.slides.forEach((slide, index) => {
+    slide.title = `${index} ${'a very long section title '.repeat(38)}`; // Near the snapshot's 1000-character title limit.
+    slide.groundingRemoved = 1;
+  });
+  const note = explanationVerificationNote(review) ?? '';
+  for (const quote of note.match(/“[^”]*”/g) ?? []) assert.ok(quote.length <= 82 && quote.endsWith('…”'), quote);
+  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
+  assert.ok(snapshot.verification && snapshot.verification.length <= VERIFICATION_MAX);
+  const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(read.ok, JSON.stringify(read).slice(0, 300));
 });
 
 void test('the verification line leaves out what a research item already says', () => {

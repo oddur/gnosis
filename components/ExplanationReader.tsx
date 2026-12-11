@@ -329,19 +329,20 @@ export function ExplanationReader({
   const [onlyChanges, setOnlyChanges] = useState(false);
   // A folded section's heading opens it on its own (by index), until Show only changes turns off or on again. The fold
   // control that was pressed keeps focus as it changes between the heading and the section's Hide.
-  const [unfolded, setUnfolded] = useState<{ review: ReviewGuide; sections: ReadonlySet<number> }>(() => ({ review, sections: new Set() }));
-  const unfoldedSections = unfolded.review === review ? unfolded.sections : undefined;
+  // Kept by the explanation's id (`id`: review and snapshot), not the review object, which a reload replaces.
+  const [unfolded, setUnfolded] = useState<{ id: string; sections: ReadonlySet<number> }>(() => ({ id, sections: new Set() }));
+  const unfoldedSections = unfolded.id === id ? unfolded.sections : undefined;
   const foldFocus = useRef<string>(undefined);
   const showOnlyChanges = (next: boolean) => {
     setOnlyChanges(next);
-    setUnfolded({ review, sections: new Set() });
+    setUnfolded({ id, sections: new Set() });
   };
   const fold = (index: number, open: boolean) => {
     const sections = new Set(unfoldedSections);
     if (open) sections.add(index);
     else sections.delete(index);
     foldFocus.current = `[data-explanation-section="${index}"] [data-since-read-fold]`;
-    setUnfolded({ review, sections });
+    setUnfolded({ id, sections });
   };
   useEffect(() => {
     if (!foldFocus.current) return;
@@ -766,7 +767,16 @@ export function ExplanationReader({
           <span className="explanation-only-changes" data-only-changes="">
             Only changes
             <span aria-hidden="true"> · </span>
-            <Button variant="link" size="xs" className="explanation-only-changes-all" onClick={() => showOnlyChanges(false)}>
+            <Button
+              variant="link"
+              size="xs"
+              className="explanation-only-changes-all"
+              onClick={() => {
+                showOnlyChanges(false);
+                // The control goes with the filter: focus moves to the document, which stays.
+                reading.node.current?.focus({ preventScroll: true });
+              }}
+            >
               Show all
             </Button>
           </span>

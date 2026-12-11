@@ -217,8 +217,8 @@
 .snapshot-gap .diff-gap-message { font-size: var(--type-caption); color: var(--diff-code-muted, var(--muted-foreground)); }
 .snapshot-gap { min-height: 28px; }
 
-/* The sections narrow their padding with the reader (globals.css, explanation-reader at 850px): the header follows. */
-@media (max-width: 850px) {
+/* The sections narrow their padding with the reader (globals.css `@container explanation-reader`): the header follows. */
+@container explanation-reader (max-width: 850px) {
   .snapshot-header { padding-inline: 20px; }
 }
 

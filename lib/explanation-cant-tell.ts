@@ -143,8 +143,13 @@ export function shortQuestion(point: string): string {
   return `${withoutOpenEmphasis(cut).map((piece) => piece.text).join('').trimEnd()}…`;
 }
 
-/** A section title inside the verification line, which is plain text: one line, in quotes. */
-const quoted = (title: string) => `“${title.replace(/\s+/g, ' ').trim()}”`;
+/** The longest section title the verification line quotes; a longer one is cut with an ellipsis. */
+const MAX_QUOTED_TITLE = 80;
+/** A section title inside the verification line, which is plain text: one line, in quotes, cut to `MAX_QUOTED_TITLE`. */
+const quoted = (title: string) => {
+  const line = title.replace(/\s+/g, ' ').trim();
+  return `“${line.length > MAX_QUOTED_TITLE ? `${line.slice(0, MAX_QUOTED_TITLE - 1).trimEnd()}…` : line}”`;
+};
 
 /** "“A”, “B” and 2 other sections", then "the overview" when it lost claims too. */
 function namedPlaces(titles: readonly string[], overview: boolean): string | undefined {
