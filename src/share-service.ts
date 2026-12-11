@@ -13,7 +13,7 @@ import {
   type ShareSession,
 } from '../lib/share-client';
 import type { SecureEncryption } from './secure-json-store';
-import { createSecureJsonStore } from './secure-json-store';
+import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -63,6 +63,8 @@ export interface ShareLinkResult {
   id: string;
   url: string;
   expiresAt: number | null;
+  /** Once: older links' keys couldn't be read on this device, and were set aside. */
+  notice?: string;
 }
 
 const PREVIEW_TITLE_MAX = 200;
@@ -206,7 +208,16 @@ export function createShareService(deps: {
       return await run(current.accessToken);
     } catch (error) {
       if (!(error instanceof ShareApiError) || error.status !== 401) throw error;
-      return run((await refresh(current)).accessToken);
+    }
+    try {
+      return await run((await refresh(current)).accessToken);
+    } catch (error) {
+      // Refused even with a new pair: the account's sessions ended. The UI reads signed out.
+      if (error instanceof ShareApiError && error.status === 401) {
+        await forget().catch(() => {});
+        throw signInAgain();
+      }
+      throw error;
     }
   }
 
@@ -277,8 +288,9 @@ export function createShareService(deps: {
             }
             if (poll.status !== 'signed_in') continue;
             const signed = poll.session;
-            // A saved sign-in the keychain no longer opens is replaced, not read.
-            await save(signed);
+            // A saved sign-in the keychain no longer opens is replaced, not read. Nothing is kept in memory if the
+            // save fails: the sign-in failed.
+            await sessions.update(() => signed, { readCurrent: false });
             return { signedIn: true, login: signed.account.login };
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
@@ -318,6 +330,16 @@ export function createShareService(deps: {
       if (bytes > SHARE_MAX_VERSION_BYTES)
         throw new ShareApiError('too_large', `This explanation is ${Math.ceil(bytes / 1024 / 1024)} MB encrypted, and a link holds up to 10 MB. Try sharing it without code.`);
       const keyText = await exportShareKey(key);
+      // The list the key goes into must open before anything is uploaded. One the keychain can't open is set aside,
+      // not deleted, and a new one starts, so sharing works again; the user is told once.
+      let notice: string | undefined;
+      try {
+        await links.load();
+      } catch (error) {
+        if (!(error instanceof SecureStoreLockedError)) throw error;
+        await links.setAside();
+        notice = 'The keys of links made before couldn’t be read on this computer, so they were set aside. New links work as usual.';
+      }
       const created = await authed((token) => deps.client.createLink(token, { envelope, expiresInDays: options.expiresInDays, preview: options.preview }));
       const record: StoredShareLink = {
         id: created.id,
@@ -335,7 +357,7 @@ export function createShareService(deps: {
         await deps.client.deleteLink(created.id, { deleteToken: created.deleteToken }).catch(() => {});
         throw error;
       }
-      return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt };
+      return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt, ...(notice ? { notice } : {}) };
     },
 
     /** The links this device made, with their keys. Main process only (the Settings list, later). */

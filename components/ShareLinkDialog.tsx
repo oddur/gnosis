@@ -35,6 +35,9 @@ const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
 ];
 const expiryDays = (value: Expiry): ShareExpiryDays => (value === 'none' ? null : (Number(value) as ShareExpiryDays));
 
+/** A link that finished after its dialog was closed from outside: shown at the next opening for that explanation. */
+const finished = new Map<string, ShareLinkResult>();
+
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '');
 
@@ -73,7 +76,9 @@ export function ShareLinkDialog({
   const [preview, setPreview] = useState(false);
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewSummary, setPreviewSummary] = useState('');
-  const [built, setBuilt] = useState<{ code: SnapshotCode; snapshot?: ExplanationSnapshot; error?: string }>();
+  // The snapshot, for the explanation, version and code it was built from.
+  const [built, setBuilt] = useState<{ key: string; snapshot?: ExplanationSnapshot; error?: string }>();
+  const prefilled = useRef(false);
   const [info, setInfo] = useState<ExplanationExportInfo>();
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<ShareLinkResult>();
@@ -93,22 +98,29 @@ export function ShareLinkDialog({
     setCodeCopied(false);
   };
 
-  // Opening (or another explanation): the sign-in state; closing: everything goes, and a sign-in in progress is
-  // cancelled. A new version of the same explanation keeps the dialog's state: a link being made, or made, stays.
+  // Opening, closing or another explanation: a new session, with no sign-in in progress and nothing of the last
+  // explanation. A new version of the same explanation keeps the dialog's state: a link being made, or made, stays.
   useEffect(() => {
     const at = ++session.current;
+    cancelFlow();
     setError('');
     setCreated(undefined);
     setLinkCopied(false);
+    setBuilt(undefined);
+    setPreview(false);
+    setPreviewTitle('');
+    setPreviewSummary('');
+    prefilled.current = false;
     if (!open) {
-      cancelFlow();
       setStatus(undefined);
       setCode('diffs');
       setExpiry('none');
-      setPreview(false);
-      setPreviewTitle('');
-      setPreviewSummary('');
       return;
+    }
+    const done = finished.get(review.reviewId ?? '');
+    if (done) {
+      finished.delete(review.reviewId ?? '');
+      setCreated(done);
     }
     latest.current.status().then(
       (next) => at === session.current && setStatus(next),
@@ -129,17 +141,23 @@ export function ShareLinkDialog({
   }, [open, repoKey]);
   // The snapshot builds once signed in, for the chosen code.
   const signedIn = !!status?.signedIn;
+  const buildKey = `${review.reviewId}\u0000${version}\u0000${code}`;
   useEffect(() => {
     if (!open || !signedIn) return;
     let cancelled = false;
-    setBuilt((current) => (current?.code === code ? current : { code }));
+    const key = buildKey;
+    setBuilt((current) => (current?.key === key ? current : { key }));
     latest.current.build(code).then(
       (snapshot) => {
         if (cancelled) return;
-        setBuilt({ code, snapshot });
-        setPreviewTitle((title) => title || snapshot.meta.title);
+        setBuilt({ key, snapshot });
+        // Once per opening: a title the user cleared stays cleared when the snapshot builds again.
+        if (!prefilled.current) {
+          prefilled.current = true;
+          setPreviewTitle(snapshot.meta.title);
+        }
       },
-      (e: unknown) => !cancelled && setBuilt({ code, error: message(e) })
+      (e: unknown) => !cancelled && setBuilt({ key, error: message(e) })
     );
     return () => {
       cancelled = true;
@@ -183,7 +201,9 @@ export function ShareLinkDialog({
     if (at === session.current) setStatus({ signedIn: false, login: null });
   }
 
-  const snapshot = built?.code === code ? built.snapshot : undefined;
+  // Only a snapshot of this explanation, version and code: never a stale one.
+  const snapshot = built?.key === buildKey ? built.snapshot : undefined;
+  const buildError = built?.key === buildKey ? built.error : undefined;
   const answers = new Map(info?.repos.map((answer) => [answer.repo, answer.private]));
   const warnings = info ? sharePrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code) : [];
   const titleText = previewTitle.replace(/\s+/g, ' ').trim();
@@ -202,7 +222,9 @@ export function ShareLinkDialog({
         preview: preview ? { title: titleText, ...(previewSummary.trim() ? { summary: previewSummary.replace(/\s+/g, ' ').trim() } : {}) } : null,
       };
       const result = await latest.current.create(snapshot, options, repos);
+      // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
       if (at === session.current) setCreated(result);
+      else finished.set(review.reviewId ?? '', result);
     } catch (e) {
       if (at !== session.current) return;
       setError(message(e));
@@ -247,6 +269,12 @@ export function ShareLinkDialog({
               {linkCopied ? 'Copied' : 'Copy'}
             </Button>
           </div>
+          {created.notice && (
+            <p className="explanation-export-warning" role="note" data-share-notice="">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <span>{created.notice}</span>
+            </p>
+          )}
           {created.expiresAt !== null && (
             <p className="explanation-export-hint" data-share-expires={created.expiresAt}>
               Expires {new Date(created.expiresAt).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' })}.
@@ -379,9 +407,9 @@ export function ShareLinkDialog({
                 <p className="explanation-export-hint">Link previews say “Gnosis explanation · private”.</p>
               )}
             </div>
-            {built?.error && (
+            {buildError && (
               <p className="explanation-export-error" role="alert">
-                {built.error}
+                {buildError}
               </p>
             )}
             {!info ? (
@@ -416,7 +444,7 @@ export function ShareLinkDialog({
           </Button>
           {signedIn && !prompt && (
             <Button onClick={() => void create()} disabled={!ready} data-share-create="">
-              {creating ? 'Creating…' : !snapshot && !built?.error ? 'Preparing…' : 'Create link'}
+              {creating ? 'Creating…' : !snapshot && !buildError ? 'Preparing…' : 'Create link'}
             </Button>
           )}
         </DialogFooter>
