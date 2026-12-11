@@ -106,7 +106,7 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
     assert.deepEqual(requests.filter((line) => line.includes(keyText) || line.includes(encodeURIComponent(keyText))), [], 'the key is in no request');
     assert.deepEqual(
       [...new Set(requests.map((line) => line.split(' ')[1]))].sort(),
-      [`${CONTENT}/api/links/${ID}`, `${CONTENT}/api/links/${ID}/versions/1`, `${CONTENT}/c/${ID}`, `${SHELL}/e/${ID}`],
+      [`${CONTENT}/api/links/${ID}`, `${CONTENT}/api/links/${ID}/versions/1`, `${CONTENT}/c/${ID}`, `${SHELL}/e/${ID}`].sort(),
       'only the pages, the metadata and the version'
     );
     assert.deepEqual(policy, [], 'no policy violations');
