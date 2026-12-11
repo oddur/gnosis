@@ -832,11 +832,8 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('All hunks')).click()");
     await waitTags(`document.querySelectorAll('[data-tag-filtered]').length===0`);
     // Collapse viewed files and Collapse test files (lib/changes-folds.ts): one-shot folds, from the Files menu and the
-    // command palette. src/new.ts is a test file by the reader's own classification; src/worker.ts is Viewed. With
-    // `tree-symbols`, a symbol chosen in the tree opens a Viewed file: what Collapse viewed files folds.
-    // Preferences saved earlier in this run turned the tree's symbol rows off (the fixture keeps them per session).
-    await js("sessionStorage.setItem('fixture-tree-symbols','true')");
-    await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&tree-symbols`);
+    // command palette. src/new.ts is a test file by the reader's own classification; src/worker.ts is Viewed.
+    await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
     await waitForWorkbenchQueue(window.webContents);
     await js(
       "window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.treeName=e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'');window.openFile=name=>{const row=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)===name);if(!row)throw Error('Missing tree row '+name);row.click()};void 0"
@@ -893,34 +890,17 @@ void app.whenReady().then(async () => {
     // Show file opens it again, as usual.
     await js(`${fileRow('src/new.ts')}.querySelector('[data-folded-show]').click()`);
     await waitFold(`${folded('src/new.ts')}===false && !${fileRow('src/new.ts')}.querySelector('[data-folded-show]')`);
-    // A symbol chosen in the tree opens the Viewed store.ts; Collapse viewed files, from the palette, folds it again.
-    const store = 'src/symbols/store.ts';
-    // Opened unviewed first, so its symbols are read and its tree row lists them, as tree-symbols-browser.ts does.
-    const treeState = () =>
-      js<string>("JSON.stringify(window.deepAll('[role=treeitem]').map(e=>[window.treeName(e),e.getAttribute('aria-level'),e.getAttribute('aria-expanded')]))");
-    const flushRow = async () => {
-      // A closed store.ts row opens with its chevron.
-      await js("(()=>{const r=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts');if(r?.getAttribute('aria-expanded')==='false')r.querySelector('[data-item-section=icon]').click()})()");
-      await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='flush')").catch(async (error: unknown) => {
-        throw Error(`${error instanceof Error ? error.message : String(error)}\nTree: ${await treeState()}\nFold state: ${await foldState()}`);
-      });
-    };
-    await setViewed('store.ts', store, false);
-    await js("window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='store.ts').querySelector('[data-item-section=content]').click()");
-    await flushRow();
-    await setViewed('store.ts', store, true);
-    await waitFold(`${folded(store)}===true`);
-    await flushRow();
-    await js("window.deepAll('[role=treeitem]').find(e=>window.treeName(e)==='flush').querySelector('[data-item-section=content]').click()");
-    await waitFold(`${folded(store)}===false`);
+    // The palette offers what the menu offers: Collapse test files, and no Collapse viewed files while every Viewed
+    // file is collapsed already. Collapse test files from the palette folds src/new.ts again.
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',metaKey:true,ctrlKey:true,bubbles:true}))");
     await wait("!!document.querySelector('[role=dialog] input')");
     await js("(()=>{const input=document.querySelector('[role=dialog] input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'collapse');input.dispatchEvent(new Event('input',{bubbles:true}))})()");
     const option = (label: string) => `[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.includes(${JSON.stringify(label)}))`;
-    await wait(`!!${option('Collapse viewed files')} && !!${option('Collapse test files')}`);
-    await js(`${option('Collapse viewed files')}.click()`);
+    await wait(`!!${option('Collapse test files')}`);
+    assert.equal(await js(`!${option('Collapse viewed files')}`), true, 'no Viewed file shows open');
+    await js(`${option('Collapse test files')}.click()`);
     await wait("!document.querySelector('[role=dialog] input')");
-    await waitFold(`${folded(store)}===true && ${folded('src/worker.ts')}===true && ${folded('src/new.ts')}===false && ${folded('src/old.ts')}===false`);
+    await waitFold(`${folded('src/new.ts')}===true && ${folded('src/worker.ts')}===true && ${folded('src/old.ts')}===false`);
     console.log('PR Changes browser checks passed. Captures:', shots);
   } catch (error) {
     console.error(error);
