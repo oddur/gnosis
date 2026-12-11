@@ -43,7 +43,7 @@ export const RETIRED_CLAUDE_MODELS: Record<string, { label: string; successor: C
 
 export const CODEX_MODELS = [
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', quick: false },
-  { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', quick: false },
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', quick: false },
   { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', quick: false },
   { id: 'gpt-6-luna', label: 'GPT-6 Luna', quick: true },
 ] as const;
@@ -53,7 +53,8 @@ export type CodexModel = (typeof CODEX_MODELS)[number]['id'];
 /** Codex models we used to offer, as RETIRED_CLAUDE_MODELS: labels for history, successors for saved preferences. */
 export const RETIRED_CODEX_MODELS: Record<string, { label: string; successor: CodexModel }> = {
   'gpt-6.1-sol': { label: 'GPT-6.1 Sol', successor: 'gpt-6.2-sol' },
-  'gpt-6-astra': { label: 'GPT-6 Astra', successor: 'gpt-6.2-astra' },
+  'gpt-6-astra': { label: 'GPT-6 Astra', successor: 'gpt-6.3-astra' },
+  'gpt-6.2-astra': { label: 'GPT-6.2 Astra', successor: 'gpt-6.3-astra' },
 };
 export type Provider = 'claude' | 'codex';
 export type ModelId = ClaudeModel | CodexModel;

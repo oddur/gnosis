@@ -161,7 +161,7 @@ void test('saved model selections keep current models and move retired or mismat
     ['codex', 'gpt-6.1-terra', codex('gpt-6.1-terra')],
     // A model of the other provider falls back to the provider's default.
     ['codex', 'claude-opus-5-5', codex('gpt-6.2-sol')],
-    ['claude', 'gpt-6.2-astra', claude('claude-opus-5-5')],
+    ['claude', 'gpt-6.3-astra', claude('claude-opus-5-5')],
     // Unknown or missing selections get a default.
     ['gemini', 'removed', claude('claude-opus-5-5')],
     [undefined, undefined, claude('claude-opus-5-5')],
@@ -175,7 +175,8 @@ void test('saved model selections keep current models and move retired or mismat
     ['claude', 'claude-opus-4-7', claude('claude-opus-5-5')],
     ['claude', 'claude-sonnet-4-6', claude('claude-sonnet-5-5')],
     ['codex', 'gpt-6.1-sol', codex('gpt-6.2-sol')],
-    ['codex', 'gpt-6-astra', codex('gpt-6.2-astra')],
+    ['codex', 'gpt-6-astra', codex('gpt-6.3-astra')],
+    ['codex', 'gpt-6.2-astra', codex('gpt-6.3-astra')],
   ] as const) {
     assert.deepEqual(normalizeModelSelection(provider, saved), expected, `${provider} ${saved}`);
     // The successor itself is stable.
