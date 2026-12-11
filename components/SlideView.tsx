@@ -91,6 +91,8 @@ import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-d
 import type { DiffHunk, DiffSide, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
 import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
 import { useChatProviderProblem } from '@/lib/use-chat-available';
+import { explanationCantTell } from '@/lib/explanation-cant-tell';
+import { ExplanationCantTell } from '@/components/ExplanationCantTell';
 
 export interface SlideViewProps {
   presentation?: 'narrative' | 'code';
@@ -937,6 +939,14 @@ function SlideViewContent({
     ),
     [slide.diffHunks, excerptScope, review, fileMetadataMap, diffAppearance, onInspectCode]
   );
+  // What this section could not determine (lib/explanation-cant-tell.ts), at the end of its text.
+  const cantTell = useMemo(
+    () =>
+      presentation !== 'code' && review
+        ? explanationCantTell(review).sections[sectionNumber - 1]?.map((item) => item.text)
+        : undefined,
+    [presentation, review, sectionNumber]
+  );
 
   const narrativeContent = (
     <div className="review-narrative px-8 py-10 flex flex-col gap-6">
@@ -980,6 +990,7 @@ function SlideViewContent({
           )}
         </ExcerptContext.Provider>
       </TermSectionContext.Provider>
+      <ExplanationCantTell items={cantTell} />
 
       {/* Saved D2 diagrams and mechanisms keep their place in the prose. Mermaid and SVG diagrams sit above the code
           (DiagramStack), or here when the section has no code column. */}

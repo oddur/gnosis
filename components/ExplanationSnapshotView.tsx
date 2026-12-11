@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
+import { ExplanationCantTell } from './ExplanationCantTell';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -742,6 +743,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     text={(value) => termMarkdown(value, snapshot.terms)}
                     onReadSection={(section) => go(section)}
                     sectionHref={(section) => `#s=${section}`}
+                    cantTell={snapshot.cantTell}
                     outline={outlineNav}
                     diagrams={overviewDiagrams}
                     end={
@@ -769,6 +771,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                       Change overview
                     </h2>
                     <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                    <ExplanationCantTell items={snapshot.cantTell?.map((item) => termMarkdown(item, snapshot.terms))} variant="overview" />
                     <ExplanationOpenPoints points={snapshot.openPoints} capped />
                     {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   </div>
@@ -828,11 +831,14 @@ function SnapshotSectionView({
   terms,
   note,
   openPoints,
+  cantTell,
   lookClosely,
 }: {
   lookClosely?: ReactNode;
   note?: string;
   openPoints?: string[];
+  /** One section has no overview: the explanation's "Can't tell" items close its prose. */
+  cantTell?: string[];
   section: SnapshotSection;
   index: number;
   desktop: boolean;
@@ -981,12 +987,14 @@ function SnapshotSectionView({
             )}
           </ExcerptContext.Provider>
         </TermSectionContext.Provider>
+        <ExplanationCantTell items={section.cantTell} />
         {section.mechanism && (
           <MechanismDiagram scene={section.mechanism} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
+        <ExplanationCantTell items={cantTell?.map((item) => termMarkdown(item, terms))} variant="overview" />
         <ExplanationOpenPoints points={openPoints} capped />
         {lookClosely}
         {note && <p className="explanation-verification">{note}</p>}

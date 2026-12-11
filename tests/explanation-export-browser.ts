@@ -41,6 +41,10 @@ void app.whenReady().then(async () => {
     const briefUrl = await build('diffs', 'brief');
     // A file exported with Brief · Full (removed), from the Brief view: `view` is still read, and ignored.
     const oldBriefUrl = await build('diffs', 'brief', (snapshot) => ({ ...snapshot, view: 'brief' }) as ExplanationSnapshot, 'brief-old');
+    // With "Can't tell" items (lib/explanation-cant-tell.ts): an open question, a research timeout and a removal.
+    const cantTellUrl = await build('diffs', 'brief&cant-tell', undefined, 'brief-cant-tell');
+    // The same without a Brief: the items show in the overview.
+    const cantTellOverviewUrl = await build('diffs', 'plain&cant-tell', undefined, 'overview-cant-tell');
     // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
     const dependenciesUrl = await build('diffs', 'dependencies');
     // The overview's own view of a large app's PR: test files left out and hub imports named in quiet notes.
@@ -476,6 +480,7 @@ void app.whenReady().then(async () => {
     };
     await open(briefUrl);
     await briefChecks('a new export');
+    assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, "no items: no Can't tell line");
     await wait(`!!${intro}.querySelector('.explanation-overview-diagrams [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')`, 'the architecture map draws under the Brief');
     assert.equal(await js(`${intro}.querySelector('.explanation-overview-diagrams').getBoundingClientRect().top>=${intro}.querySelector('.explanation-overview-aside').getBoundingClientRect().bottom`), true, 'the diagrams sit below');
     await capture('brief-desktop');
@@ -492,6 +497,38 @@ void app.whenReady().then(async () => {
     // An export made with Brief · Full, which saved `view: brief`: it still opens, as one document.
     await open(oldBriefUrl);
     await briefChecks('an old export with a view');
+    // "Can't tell", as the tab shows it: the Brief lists the explanation's items after What it means, and section 2,
+    // which lost claims to the grounding check, ends its text with its own line.
+    await open(cantTellUrl);
+    await wait(`!!${intro}?.querySelector('[data-cant-tell=brief]')`, "the Brief's Can't tell part");
+    assert.deepEqual(
+      await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3')].map(h=>h.textContent)`),
+      ['What changed', 'Why', 'What it means', "What this can't tell you"]
+    );
+    const exportedItems = await js<string[]>(`[...${intro}.querySelectorAll('[data-cant-tell=brief] li')].map(li=>li.textContent)`);
+    assert.ok(exportedItems.some((item) => /^Research ran out of time/.test(item)), JSON.stringify(exportedItems));
+    assert.ok(exportedItems.some((item) => /Research left this open: Does any caller rely on the old queue limit\?/.test(item)), JSON.stringify(exportedItems));
+    assert.ok(exportedItems.some((item) => /were removed because the code didn't support them/.test(item)), JSON.stringify(exportedItems));
+    const exportedLine = (section: number) => `document.querySelector('[data-snapshot-section="${section}"] [data-cant-tell=section]')`;
+    await wait(`!!${exportedLine(2)}`, "section 2's Can't tell line");
+    assert.equal(await js(`${exportedLine(2)}.querySelector('h3').textContent`), "Can't tell");
+    assert.match(await js<string>(`${exportedLine(2)}.textContent`), /Some claims in this section were removed/);
+    assert.equal(await js(`!!${exportedLine(1)}`), false, 'section 1 has no items');
+    await js(`${intro}.querySelector('[data-cant-tell=brief]').scrollIntoView({block:'center'})`);
+    await capture('cant-tell-brief');
+    await js("document.querySelector('[data-theme-toggle]').click()");
+    await capture('cant-tell-brief-other-theme');
+    await js(`${exportedLine(2)}.scrollIntoView({block:'center'})`);
+    await capture('cant-tell-section-other-theme');
+    await js("document.querySelector('[data-theme-toggle]').click()");
+    await capture('cant-tell-section');
+    await open(cantTellOverviewUrl);
+    await wait(`!!${intro}?.querySelector('[data-cant-tell=overview]')`, "the overview's Can't tell line without a Brief");
+    assert.equal(await js(`${intro}.querySelector('[data-cant-tell=overview] h3').textContent`), "What this can't tell you");
+    assert.match(await js<string>(`${intro}.querySelector('[data-cant-tell=overview]').textContent`), /Research ran out of time/);
+    assert.equal(await js(`!!${intro}.querySelector('[data-explanation-brief]')`), false);
+    await js(`${intro}.querySelector('[data-cant-tell=overview]').scrollIntoView({block:'center'})`);
+    await capture('cant-tell-overview');
 
     // The dependency graph's change, as the app shows it (components/DependencyChange.tsx): the summary line, the
     // change named in words on the nodes, the fold opening and closing from the export's own drawings, and the list.

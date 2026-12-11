@@ -6298,6 +6298,17 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-open-points ul { padding-inline-start:20px;list-style:disc; }
 .explanation-open-points li { color:var(--muted-foreground); }
 .explanation-open-points li::marker { color:var(--muted-foreground); }
+/* "Can't tell" (lib/explanation-cant-tell.ts): what the explanation could not determine. Quiet at a section's end; a
+   plain part of the Brief after What it means. The label says it in words. */
+.explanation-cant-tell { margin-top:4px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.explanation-cant-tell[data-cant-tell=overview] { margin-top:12px; }
+.explanation-cant-tell-title { margin:0 0 2px;font-size:var(--type-caption);font-weight:600;color:var(--muted-foreground); }
+.explanation-cant-tell-list { margin:0;padding-inline-start:20px;list-style:disc; }
+.explanation-cant-tell-list li::marker { color:var(--muted-foreground); }
+.explanation-cant-tell .reading-prose { font-size:inherit;line-height:inherit;color:inherit; }
+.explanation-cant-tell-brief .explanation-cant-tell-list { display:flex;flex-direction:column;gap:4px; }
+.explanation-cant-tell-brief .explanation-cant-tell-list li { color:var(--muted-foreground); }
+.explanation-cant-tell-brief .reading-prose { color:inherit; }
 /* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
 .narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 .narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }
