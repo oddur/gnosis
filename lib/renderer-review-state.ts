@@ -1,6 +1,23 @@
 import { FILE_PROGRESS_KEY, isReviewStateKey, type FileProgressPatch } from './review-state';
 import { registerSettled } from './test-settled';
 let saved: Record<string, unknown> | undefined;
+/**
+ * Who reads review state during render and must follow it (lib/use-since-read.ts): told once saved state loads, and
+ * after a write to a key `watched` names. Other writes (scroll positions, drafts) tell no one.
+ */
+const stateListeners = new Set<() => void>();
+let stateVersion = 0;
+const watched = (key: string) => key.startsWith('gnosis-explanation-read:');
+function notifyState() {
+  stateVersion++;
+  for (const listener of stateListeners) listener();
+}
+export function subscribeReviewState(listener: () => void): () => void {
+  stateListeners.add(listener);
+  return () => stateListeners.delete(listener);
+}
+/** Changes when saved state loads, and on each write to a watched key. */
+export const reviewStateVersion = () => stateVersion;
 /** Saves sent to the main process and not yet answered. Quit waits for them. */
 const sending = new Set<Promise<unknown>>();
 /** Keys with a save in flight, so a repeated value is never skipped behind a different one. */
@@ -104,6 +121,7 @@ export async function initializeReviewState() {
     }
   }
   saved = await window.electronAPI.loadReviewState(legacy);
+  notifyState();
   window.electronAPI.onFlushReviewState(() => flushReviewState({ quit: true }));
   // Import is committed before any old copy is removed. A failed cleanup is safe to retry.
   try {
@@ -134,6 +152,7 @@ export async function writeReviewState(key: string, value: unknown) {
     else saved[key] = value;
   } else if (value === null) localStorage.removeItem(key);
   else localStorage.setItem(key, JSON.stringify(value));
+  if (watched(key)) notifyState();
 }
 export async function patchFileProgress(patch: FileProgressPatch) {
   if (native()) {
