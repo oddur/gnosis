@@ -229,7 +229,7 @@ void test('the picture names each change in words and reserves the row on unchan
   const prepared = prepareMermaid(source, 'architecture', DIAGRAM_TOKENS.light, false);
   assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-added'>Added<\/span>"\]:::added/);
   assert.match(prepared, /m0[0-9a-z]+\[".*<span class='dg-status dg-status-changed'>Moved<\/span>"\]:::changed/);
-  assert.match(prepared, /g0[0-9a-z]+\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::removed/);
+  assert.match(prepared, /g0[0-9a-z]+\[".*<span class='dg-status dg-status-old'>Old place<\/span>"\]:::old/);
   // Unchanged nodes carry the same row, hidden: every node is as tall.
   assert.match(prepared, /n0[0-9a-z]+\[".*<span class='dg-status dg-status-none'>[^<]+<\/span>"\]:::context/);
   const removed = prepareMermaid(dependencyMermaid(modulesOf()).source, 'architecture', DIAGRAM_TOKENS.dark, true);
@@ -240,6 +240,35 @@ void test('the picture names each change in words and reserves the row on unchan
   assert.match(prepareMermaid('flowchart LR\n  A["Cache"]:::added', 'architecture', DIAGRAM_TOKENS.light, false), /dg-new/);
   // A removed node in any flowchart says so in words too, not only struck and dashed.
   assert.match(prepareMermaid('flowchart LR\n  A["Old cache"]:::removed', 'architecture', DIAGRAM_TOKENS.light, false), /A\["Old cache<br\/><span class='dg-removed'>removed<\/span>"\]:::removed/);
+});
+
+void test('the picture draws its change in the diff hues: green added, red removed, the old place muted', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    for (const data of [modulesOf(), callsOf()]) {
+      const source = dependencyMermaid(data).source;
+      const prepared = prepareMermaid(source, 'architecture', tokens, theme === 'dark');
+      const classDef = (role: string) => prepared.split('\n').find((line) => line.startsWith(`classDef ${role} `)) ?? '';
+      assert.match(classDef('added'), new RegExp(`fill:${tokens.successTint},stroke:${tokens.success},`));
+      assert.match(classDef('removed'), new RegExp(`fill:${tokens.dangerTint},stroke:${tokens.danger},.*stroke-dasharray`));
+      // Changed keeps the accent ring, never green or red.
+      assert.match(classDef('changed'), new RegExp(`stroke:${tokens.ring},`));
+      assert.doesNotMatch(classDef('changed'), new RegExp(`${tokens.success}|${tokens.danger}`));
+      // Each added edge (==>) and removed one (-.->) is coloured by its index; unchanged edges keep the line colour.
+      const edges = source.split('\n').filter((line) => /\s(?:==>|-\.->|-->)/.test(line));
+      const indexes = (pattern: RegExp) => edges.flatMap((line, index) => (pattern.test(line) ? [index] : [])).join(',');
+      if (indexes(/==>/)) assert.ok(prepared.includes(`linkStyle ${indexes(/==>/)} stroke:${tokens.success}`), 'added edges in green');
+      if (indexes(/-\.->/)) assert.ok(prepared.includes(`linkStyle ${indexes(/-\.->/)} stroke:${tokens.danger}`), 'removed edges in red');
+    }
+    // A moved node's old place is a move, not a removal: muted, dashed, struck.
+    const moved = prepareMermaid(dependencyMermaid(callsOf()).source, 'architecture', tokens, theme === 'dark');
+    assert.match(moved, /^\s*g0[0-9a-z]+\[.*\]:::old$/m);
+    assert.doesNotMatch(moved, /^\s*g0[0-9a-z]+\[.*\]:::removed$/m);
+    assert.match(moved, new RegExp(`classDef old fill:transparent,stroke:${tokens.mutedForeground},.*stroke-dasharray`));
+  }
+  // The model's diagrams keep the accent: no diff hue, no linkStyle.
+  const model = prepareMermaid('flowchart LR\n  A["Cache"]:::added ==> B["Old"]:::removed', 'architecture', DIAGRAM_TOKENS.light, false);
+  assert.doesNotMatch(model, new RegExp(`${DIAGRAM_TOKENS.light.success}|${DIAGRAM_TOKENS.light.danger}|linkStyle`));
 });
 
 void test('an export carries each view with its folds drawn open, and reads it back', async () => {

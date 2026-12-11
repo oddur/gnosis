@@ -7347,7 +7347,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 /* The dependency graph (components/DependencyGraphCard.tsx): the diagram card with a Modules | Calls switch, and what
    the graph left out. Its change (components/DependencyChange.tsx): a legend whose marks are line styles and labelled
    chips, never colour alone; a Show as list switch; the summary line under the picture, + in the added colour and −
-   in the removed one (the picture's: accent for added, muted for removed); the list with its glyphs. */
+   in the removed one (the diff's, as in components/DiffStats.tsx: green for added, red for removed); the list with
+   its glyphs. */
 .dependency-graph-bar { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:8px 16px 0; }
 .dependency-graph-switch button { height:24px;padding:0 8px; }
 .dependency-change-bar { display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px 16px 0; }
@@ -7360,16 +7361,20 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .dependency-legend { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:0;padding:0;list-style:none;color:var(--muted-foreground);font-size:var(--type-caption); }
 .dependency-legend li { display:inline-flex;align-items:center;gap:6px; }
 .dependency-legend svg { flex:none;stroke:var(--muted-foreground); }
+.dependency-legend [data-mark='edge-added'] svg { stroke:var(--color-success); }
+.dependency-legend [data-mark='edge-removed'] svg { stroke:var(--color-danger); }
 .dependency-legend-more { height:22px;padding:0 6px;font-size:var(--type-caption);color:var(--muted-foreground); }
-/* Each chip as the picture draws it: a tint only with a border of its own hue (accent on the ring). */
-.dependency-legend-chip { padding:0 5px;border:1px solid var(--ring);border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:var(--accent-foreground);background:var(--accent); }
-.dependency-legend-chip:is([data-kind='changed'],[data-kind='moved']) { color:var(--foreground);background:transparent; }
-.dependency-legend-chip:is([data-kind='removed'],[data-kind='old']) { color:var(--muted-foreground);border-color:var(--muted-foreground);border-style:dashed;background:transparent; }
+/* Each chip as the picture draws it (lib/diagram-theme.ts): a tint only with a border of its own hue, green for
+   added, red and dashed for removed; changed and moved on the ring, an old place muted. */
+.dependency-legend-chip { padding:0 5px;border:1px solid var(--ring);border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:var(--foreground);background:transparent; }
+.dependency-legend-chip[data-kind='added'] { color:var(--color-success);border-color:var(--color-success);background:var(--status-success-bg); }
+.dependency-legend-chip[data-kind='removed'] { color:var(--color-danger);border-color:var(--color-danger);border-style:dashed;background:var(--status-danger-bg); }
+.dependency-legend-chip[data-kind='old'] { color:var(--muted-foreground);border-color:var(--muted-foreground);border-style:dashed; }
 .dependency-change-footer { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:0 16px 10px; }
 .dependency-summary { margin:0;color:var(--foreground);font-size:var(--type-caption);line-height:1.5;font-variant-numeric:tabular-nums; }
 .dependency-summary-sep { color:var(--muted-foreground); }
-.dependency-summary-added { color:var(--accent-foreground);font-weight:600; }
-.dependency-summary-removed { color:var(--muted-foreground);font-weight:600; }
+.dependency-summary-added { color:var(--color-success);font-weight:600; }
+.dependency-summary-removed { color:var(--color-danger);font-weight:600; }
 .dependency-fold-controls { display:flex;flex-wrap:wrap;gap:6px; }
 .dependency-fold-controls button,.dependency-list-fold { height:24px;padding:0 8px;font-size:var(--type-caption); }
 .dependency-list { display:flex;flex-direction:column;gap:10px;margin:0;padding:12px 16px;list-style:none;font-size:var(--type-control);line-height:1.5; }
@@ -7381,7 +7386,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .dependency-list-row[data-nested] { padding-left:36px; }
 .dependency-list-row .dependency-list-fold { align-self:center;margin-left:4px; }
 .dependency-glyph { flex:none;display:inline-block;width:1.1em;font-family:var(--font-mono);font-weight:700;text-align:center;color:var(--muted-foreground); }
-.dependency-glyph[data-mark='added'] { color:var(--accent-foreground); }
+.dependency-glyph[data-mark='added'] { color:var(--color-success); }
+.dependency-glyph[data-mark='removed'] { color:var(--color-danger); }
 .dependency-glyph[data-mark='changed'] { color:var(--ring); }
 .dependency-glyph[data-mark='moved'] { color:var(--foreground); }
 .dependency-list-name { overflow-wrap:anywhere; }

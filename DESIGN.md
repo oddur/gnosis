@@ -450,7 +450,8 @@ These rules apply wherever the interface shows what changed: diffs, explanation 
 - **Name every change in words.** Each change says what it is: "Added", "Removed", "Changed", "Moved", or a + − ~ glyph that screen readers hear as a word. Colour, a dash pattern or a strike-through can support the word, but never replaces it.
 - **Change emphasis never shifts layout.** Turning change highlighting on or off keeps every element in place. Reserve the space for a mark on unchanged items too, for example a hidden label row, so nothing reflows when the marks appear.
 - **Border every tint in its own hue.** A tinted area, such as a node, chip or band, has a 1px border of the same hue with at least 3:1 contrast against the tint, for example `--accent` with a `--ring` border. A tint without a border is not a change mark.
-- **Keep the change hues for change.** Category colours (kinds, groups, owners, languages) never use the added, removed or changed hues. In diagrams, those hues are the accent tint and ring for added and changed, and muted ink for removed. In diffs, they are `--color-success`, `--color-danger` and `--color-warning`.
+- **Use the diff hues for change.** Diagrams that mark a change use the same hues as code diffs, because readability comes first: green for added (`--color-success`, a `--status-success-bg` tint) and red for removed (`--color-danger`, a `--status-danger-bg` tint, dashed). Changed and moved keep the accent ring, never green or red. A moved node's old place is muted, because a move is not a removal. Today this is the dependency graph and its export.
+- **Keep the change hues for change.** Category colours (kinds, groups, owners, languages) never use the added, removed or changed hues: green, red, amber (`--color-warning`) or the accent used for changed.
 
 ## Do's and Don'ts
 

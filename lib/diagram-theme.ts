@@ -12,7 +12,9 @@ import { outlineClass } from './class-diagram';
  * - removed: muted, dashed, struck label, a "removed" marker.
  * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
  * - external: dashed outline, no fill.
- * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
+ * Every role has a mark besides colour. The dependency graph alone (lib/dependency-graph-display.ts) draws its change
+ * in the diff hues, green for added and red for removed (`dependencyGraphClassDefs`); the model's diagrams keep the
+ * accent and muted ink.
  */
 export interface DiagramTokens {
   background: string;
@@ -25,6 +27,12 @@ export interface DiagramTokens {
   border: string;
   input: string;
   ring: string;
+  /** The diff's added ink and tint (components/DiffStats.tsx), for the dependency graph. */
+  success: string;
+  successTint: string;
+  /** The diff's removed ink and tint. */
+  danger: string;
+  dangerTint: string;
   fontSans: string;
   fontMono: string;
 }
@@ -45,6 +53,10 @@ export const DIAGRAM_TOKENS: Record<'light' | 'dark', DiagramTokens> = {
     border: '#e1e5ec',
     input: '#d5dbe5',
     ring: '#345fc1',
+    success: '#216e39',
+    successTint: '#edf6ef',
+    danger: '#b42336',
+    dangerTint: '#fceef0',
     fontSans: FONT_SANS,
     fontMono: FONT_MONO,
   },
@@ -59,6 +71,10 @@ export const DIAGRAM_TOKENS: Record<'light' | 'dark', DiagramTokens> = {
     border: '#343b48',
     input: '#424b5c',
     ring: '#9bb8ff',
+    success: '#85cf99',
+    successTint: '#203228',
+    danger: '#ff9ba5',
+    dangerTint: '#3b252c',
     fontSans: FONT_SANS,
     fontMono: FONT_MONO,
   },
@@ -76,6 +92,10 @@ export const TOKEN_VARIABLES: Record<keyof DiagramTokens, string> = {
   border: '--border',
   input: '--input',
   ring: '--ring',
+  success: '--color-success',
+  successTint: '--status-success-bg',
+  danger: '--color-danger',
+  dangerTint: '--status-danger-bg',
   fontSans: '--font-sans',
   fontMono: '--font-mono',
 };
@@ -180,6 +200,40 @@ export function roleClassDefs(tokens: DiagramTokens): string {
 }
 
 /**
+ * The dependency graph's classDefs: added and removed in the diff's hues, each tint bordered in its own ink, removed
+ * dashed; changed as everywhere (the accent ring); `old`, a moved node's old place, muted and dashed, as a move is not a
+ * removal.
+ */
+export function dependencyGraphClassDefs(tokens: DiagramTokens): string {
+  return [
+    `classDef changed fill:${tokens.card},stroke:${tokens.ring},stroke-width:2.5px,color:${tokens.foreground}`,
+    `classDef added fill:${tokens.successTint},stroke:${tokens.success},stroke-width:1.5px,color:${tokens.foreground}`,
+    `classDef removed fill:${tokens.dangerTint},stroke:${tokens.danger},stroke-width:1.25px,stroke-dasharray:5 4,color:${tokens.foreground}`,
+    `classDef old fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1.25px,stroke-dasharray:5 4,color:${tokens.mutedForeground}`,
+    `classDef context fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}`,
+  ].join('\n');
+}
+
+/**
+ * The dependency graph's edge colours by index (lib/dependency-graph-display.ts writes one edge per line): added
+ * (`==>`) in the diff's added ink, removed (`-.->`) in its removed ink. Unchanged edges keep the line colour.
+ */
+function dependencyGraphLinkStyles(source: string, tokens: DiagramTokens): string[] {
+  const added: number[] = [];
+  const removed: number[] = [];
+  let index = 0;
+  for (const line of source.split('\n')) {
+    if (/\s==>/.test(line)) added.push(index++);
+    else if (/\s-\.->/.test(line)) removed.push(index++);
+    else if (/\s-->/.test(line)) index++;
+  }
+  return [
+    ...(added.length ? [`linkStyle ${added.join(',')} stroke:${tokens.success}`] : []),
+    ...(removed.length ? [`linkStyle ${removed.join(',')} stroke:${tokens.danger}`] : []),
+  ];
+}
+
+/**
  * CSS inside the SVG (Mermaid's `themeCSS`, scoped to the diagram): the marks that are not colour, the code font for
  * identifiers, and quieter clusters. The reader adds hover and focus states in src/globals.css.
  */
@@ -193,12 +247,14 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
     // The dependency graph's change words: a chip in the role's own colour, never struck with a removed name.
     `.dg-status{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;font-family:${tokens.fontSans};text-decoration:none;}`,
-    `.dg-status-added{color:${tokens.accentForeground};}`,
+    // Added and removed in the diff's hues; changed and moved keep the accent ring; an old place stays muted.
+    `.dg-status-added{color:${tokens.success};border-color:${tokens.success};}`,
     `.dg-status-changed{color:${tokens.foreground};}`,
-    `.dg-status-removed,.dg-status-old{color:${tokens.mutedForeground};border-color:${tokens.mutedForeground};border-style:dashed;}`,
+    `.dg-status-removed{color:${tokens.danger};border-color:${tokens.danger};border-style:dashed;}`,
+    `.dg-status-old{color:${tokens.mutedForeground};border-color:${tokens.mutedForeground};border-style:dashed;}`,
     `.dg-status-none{visibility:hidden;}`,
     `.dg-fold-label{display:inline-block;text-decoration:none;}`,
-    `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
+    `.node.removed .nodeLabel,.node.old .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
     `.node.changed .nodeLabel{font-weight:600;}`,
     `.edgeLabel,.edgeLabel p{color:${tokens.mutedForeground};font-size:12px;}`,
     `.edgeLabel rect,.labelBkg{background:${tokens.card};}`,
@@ -359,6 +415,11 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
       ? replaceNodeLabel(prepared, node.id, open, close, label)
       : // Defined without a label: give it one where it is first used.
         prepared.replace(new RegExp(`(^|[^\\w])${node.id}(?![\\w\\[({>])`, 'm'), `$1${node.id}${open}${label}${close}`);
+  }
+  if (graph) {
+    // A moved node's old place (its `g` id) is drawn as `old`, not removed: muted, never red.
+    prepared = prepared.replace(/^(\s*g[0-9a-z]+\[.*\]):::removed$/gm, '$1:::old');
+    return [prepared, dependencyGraphClassDefs(tokens), ...dependencyGraphLinkStyles(source, tokens)].join('\n');
   }
   return `${prepared}\n${roleClassDefs(tokens)}`;
 }
