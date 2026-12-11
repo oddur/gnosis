@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ActivityService } from './activity-service';
 import { getProvider, type GenerateOptions } from '../lib/provider';
+import { usageTarget } from '../lib/model-usage';
+import { withUsageFeature } from '../lib/model-usage-scope';
 import { PROVIDERS, type Provider } from '../lib/models';
 import { explanationModel } from '../lib/explanation-options';
 import { BRIEF_MIN_SECTIONS, briefActivityNote, readSavedBrief } from '../lib/explanation-brief';
@@ -96,8 +98,7 @@ export function createBriefService(deps: Dependencies) {
     );
     let pausedBy: Error | undefined;
     const generate = (options: GenerateOptions) =>
-      (deps.provider ?? getProvider)(provider)
-        .generate(options)
+      withUsageFeature('write-brief', usageTarget(review.prUrl), () => (deps.provider ?? getProvider)(provider).generate(options))
         .catch((error: unknown) => {
           if (!signal.aborted && deps.pauseFrom(provider, error))
             pausedBy = error instanceof Error ? error : new Error('The AI provider’s usage limit was reached.');

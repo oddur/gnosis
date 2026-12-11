@@ -17,6 +17,12 @@ const prUrls = (value: unknown, limit: number) =>
     ? (value as string[])
     : undefined;
 
+/** What the reader chose for one diagnostics export (Settings › Diagnostics). */
+export interface DiagnosticsOptions {
+  /** Include the usage history's repositories, PR numbers and worktrees. Off unless the reader turns it on. */
+  includeUsageTargets?: boolean;
+}
+
 export interface SyncHealthDeps {
   storage: StateStorage;
   token: () => string | null;
@@ -41,7 +47,7 @@ export interface SyncHealthDeps {
   appInfo: () => Record<string, unknown>;
   /** More sections for the diagnostics file, from main and from the renderer's payload: system, startup and the
    * window's slow interactions (#345). */
-  extendReport?: (renderer: unknown) => Record<string, unknown>;
+  extendReport?: (renderer: unknown, options?: DiagnosticsOptions) => Record<string, unknown> | Promise<Record<string, unknown>>;
   now?: () => number;
 }
 
@@ -165,7 +171,7 @@ export function createSyncHealthService(deps: SyncHealthDeps) {
     changed: deps.notify,
   });
   const focusThrottle = createRefreshThrottle(undefined, now);
-  function report(renderer?: unknown) {
+  async function report(renderer?: unknown, options?: DiagnosticsOptions) {
     const token = deps.token();
     const state = detector.state();
     return {
@@ -183,7 +189,7 @@ export function createSyncHealthService(deps: SyncHealthDeps) {
         runs: state.runs,
         unconfirmed: state.suspects,
       },
-      ...deps.extendReport?.(renderer),
+      ...(await deps.extendReport?.(renderer, options)),
     };
   }
   function register() {
@@ -192,7 +198,9 @@ export function createSyncHealthService(deps: SyncHealthDeps) {
     ipcMain.handle('sync-health-enabled', (_event, enabled: unknown) => detector.setEnabled(enabled === true));
     ipcMain.handle('sync-health-clear', () => detector.clear());
     ipcMain.handle('diagnostics-report', (_event, renderer: unknown) => report(renderer));
-    ipcMain.handle('export-diagnostics', async (event, renderer: unknown) => {
+    ipcMain.handle('export-diagnostics', async (event, renderer: unknown, raw: unknown) => {
+      // Opt-in only: repositories and PRs in the usage history are left out unless the reader asked for them.
+      const choice: DiagnosticsOptions = { includeUsageTargets: !!raw && typeof raw === 'object' && (raw as DiagnosticsOptions).includeUsageTargets === true };
       const win = BrowserWindow.fromWebContents(event.sender);
       const stamp = new Date(now()).toISOString().slice(0, 10);
       const options = {
@@ -202,7 +210,7 @@ export function createSyncHealthService(deps: SyncHealthDeps) {
       };
       const chosen = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
       if (chosen.canceled || !chosen.filePath) return null;
-      fs.writeFileSync(chosen.filePath, JSON.stringify(report(renderer), null, 2));
+      fs.writeFileSync(chosen.filePath, JSON.stringify(await report(renderer, choice), null, 2));
       return chosen.filePath;
     });
     // The reader switched to a PR tab or returned to Gnosis with one open.

@@ -73,7 +73,8 @@ export const claudeProvider: LLMProvider = {
     }
 
     const env = { ...(await harnessEnvironment('claude')), ...researchTools?.env };
-    const report = beginModelCall({ usageKind, onUsage });
+    const effortArg = normalizeEffort('claude', model, effort, thinking);
+    const report = beginModelCall({ usageKind, onUsage, provider: 'claude', model, effort: effortArg, signal });
     await spawnCliStreaming({
       binPath: claudePath,
       cliName: 'Claude',
@@ -93,7 +94,7 @@ export const claudeProvider: LLMProvider = {
         '--no-session-persistence',
         ...(jsonSchema ? ['--json-schema', JSON.stringify(jsonSchema)] : []),
         '--effort',
-        normalizeEffort('claude', model, effort, thinking),
+        effortArg,
       ],
       stdinContent: images?.length
         ? JSON.stringify({
@@ -129,7 +130,13 @@ export const claudeProvider: LLMProvider = {
         return undefined;
       },
       // A failed or cancelled call used tokens too: whatever its stream reported is counted.
-    }).finally(() => report(events.getUsage()));
+    }).then(
+      () => report(events.getUsage()),
+      (error: unknown) => {
+        report(events.getUsage(), error ?? new Error('The call failed.'));
+        throw error;
+      }
+    );
 
     // A structured answer is returned as its JSON text, so callers parse one shape either way.
     const structured = jsonSchema ? events.getStructured() : undefined;
@@ -139,8 +146,9 @@ export const claudeProvider: LLMProvider = {
   async quick({ content, systemPrompt, model, cwd, usageKind, onUsage }) {
     const claudePath = resolveClaudePath();
     const env = await harnessEnvironment('claude');
-    const report = beginModelCall({ usageKind, onUsage });
+    const report = beginModelCall({ usageKind, onUsage, provider: 'claude', model, effort: 'low' });
     let usage: ModelUsage | undefined;
+    let failure: unknown;
     try {
       // JSON rather than text: the same answer, with the call's usage beside it.
       const stdout = await spawnCliQuick({
@@ -173,9 +181,12 @@ export const claudeProvider: LLMProvider = {
       });
       usage = claudeJsonResult(stdout)?.usage;
       return readClaudeJsonResult(stdout).text;
+    } catch (error) {
+      failure = error ?? new Error('The call failed.');
+      throw error;
     } finally {
       // Failed calls used tokens too: whatever the result reported is counted.
-      report(usage);
+      report(usage, failure);
     }
   },
 };

@@ -24,7 +24,7 @@ import {
   type BlobRequest,
 } from './github-graphql-batch';
 export { GITHUB_PR_FILE_LIMIT } from './inspection-limits';
-import { getProvider } from './provider';
+import { providerFor } from './provider';
 import type { DiffSource } from './diffSource';
 import type {
   ChangedFile,
@@ -577,7 +577,8 @@ export async function extractImportsWithLLM(
     )
   );
   if (!entries.length) return [];
-  const provider = getProvider(providerName);
+  // Inside an explanation: its run and PR are kept.
+  const provider = providerFor(providerName, 'imports');
   const quickModel = (provider.models.find((model) => model.quick) ?? provider.models[0]).id;
   const batches: string[] = [];
   for (const entry of entries) {

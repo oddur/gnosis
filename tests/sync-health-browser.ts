@@ -197,6 +197,14 @@ void app.whenReady().then(async () => {
       'number',
       'The export carries the slow-interaction buffer'
     );
+    // Token usage leaves out repositories and PRs unless the reader turns them on, for that export.
+    const targets = "document.querySelector('[role=switch][aria-label=\"Include repositories and PRs in token usage\"]')";
+    assert.equal(await js(`${targets}.getAttribute('aria-checked')`), 'false');
+    assert.deepEqual(await js('window.exportedDiagnosticsOptions'), { includeUsageTargets: false });
+    await click('Include repositories and PRs in token usage');
+    await wait(`${targets}.getAttribute('aria-checked')==='true'`);
+    await click('Export diagnostics…');
+    await wait('window.exportedDiagnosticsOptions?.includeUsageTargets===true');
     win.setSize(720, 700);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
 

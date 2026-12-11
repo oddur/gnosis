@@ -5,16 +5,14 @@ import { after, mock, test } from 'node:test';
 import { generateSlide } from '../lib/agent';
 import {
   addUsage,
-  appendUsageLog,
   claudeUsage,
   codexUsage,
   createRunUsage,
   formatTokens,
-  usageDiagnostics,
+  legacyUsageRows,
   usageLine,
-  USAGE_LOG_LIMIT,
+  usageTarget,
   type ModelUsage,
-  type UsageLogEntry,
 } from '../lib/model-usage';
 import { beginModelCall, runUsageSettled, withoutRunUsage, withRunUsage } from '../lib/model-usage-scope';
 import type { GenerateOptions } from '../lib/provider';
@@ -289,47 +287,44 @@ void test('the Activity line: only input without cache figures, nothing without 
   assert.deepEqual(addUsage({ input: 1 }, { output: 1 }), { input: 1, output: 1 });
 });
 
-void test('the rolling log keeps the last runs, numbers only, and the diagnostics read it back', () => {
+void test('the old rolling log reads as imported summary rows, one per run and kind; junk is skipped', () => {
   const run = createRunUsage();
   run.record('writer', { input: 10, cacheRead: 5, output: 1 });
-  const entry = (at: string): UsageLogEntry => ({
-    run: 'explanation',
-    at,
-    provider: 'claude',
-    model: 'claude-opus-5-5',
-    status: 'completed',
-    durationMs: 1000,
-    ...run.summary(),
+  run.record('planner', undefined);
+  const rows = legacyUsageRows({
+    runs: [
+      { junk: true },
+      { run: 'explanation', at: 'not a date', provider: 'claude', model: 'm', status: 'completed', byKind: {} },
+      {
+        run: 'explanation',
+        at: '2026-12-11T00:00:00Z',
+        provider: 'claude',
+        model: 'claude-opus-5-5',
+        status: 'completed',
+        durationMs: 1000,
+        ...run.summary(),
+      },
+      { run: 'cross-check', at: '2026-12-11T00:01:00Z', provider: 'codex', model: 'gpt', status: 'stopped', total: {}, byKind: { 'narrative-check': { calls: 2, unreported: 0, output: 7 } } },
+    ],
   });
-  let log: unknown = [{ junk: true }];
-  for (let i = 0; i < USAGE_LOG_LIMIT + 5; i++)
-    log = appendUsageLog(log, entry(`2026-12-11T00:00:${String(i).padStart(2, '0')}Z`));
-  assert.ok(Array.isArray(log));
-  assert.equal(log.length, USAGE_LOG_LIMIT);
-  assert.equal((log as UsageLogEntry[])[0].at, '2026-12-11T00:00:05Z');
-  const report = usageDiagnostics({ runs: log });
-  assert.equal(report.limit, USAGE_LOG_LIMIT);
-  assert.equal(report.runs.length, USAGE_LOG_LIMIT);
-  assert.deepEqual(Object.keys(report.runs[0]).sort(), [
-    'at',
-    'byKind',
-    'durationMs',
-    'model',
-    'provider',
-    'run',
-    'status',
-    'total',
+  const at = Date.parse('2026-12-11T00:00:00Z');
+  assert.deepEqual(rows, [
+    { at, provider: 'claude', model: 'claude-opus-5-5', feature: 'explanation', kind: 'writer', runId: `imported-${at}-2`, outcome: 'imported', input: 10, cacheRead: 5, output: 1 },
+    // A kind whose calls reported nothing keeps every figure unknown, never 0.
+    { at, provider: 'claude', model: 'claude-opus-5-5', feature: 'explanation', kind: 'planner', runId: `imported-${at}-2`, outcome: 'imported' },
+    { at: at + 60_000, provider: 'codex', model: 'gpt', feature: 'cross-check', kind: 'narrative-check', runId: `imported-${at + 60_000}-3`, outcome: 'imported', output: 7 },
   ]);
-  assert.deepEqual(report.runs[0].byKind.writer, {
-    calls: 1,
-    unreported: 0,
-    input: 10,
-    cacheRead: 5,
-    output: 1,
-    cachedShare: 0.5,
-  });
-  assert.deepEqual(usageDiagnostics(undefined), { limit: USAGE_LOG_LIMIT, runs: [] });
-  assert.deepEqual(usageDiagnostics({ runs: 'nope' }).runs, []);
+  assert.deepEqual(legacyUsageRows(undefined), []);
+  assert.deepEqual(legacyUsageRows({ runs: 'nope' }), []);
+});
+
+void test('a review url names its repository and PR, or its worktree; never anything else', () => {
+  assert.deepEqual(usageTarget('https://github.com/acme/api/pull/42'), { repo: 'acme/api', prNumber: 42 });
+  assert.deepEqual(usageTarget('https://github.com/acme/api/pull/42/files#diff'), { repo: 'acme/api', prNumber: 42 });
+  assert.deepEqual(usageTarget('local:/Users/me/src/api.worktrees/fix#worktree'), { worktree: '/Users/me/src/api.worktrees/fix' });
+  assert.deepEqual(usageTarget('local:/Users/me/src/api#main..fix'), { worktree: '/Users/me/src/api' });
+  assert.deepEqual(usageTarget('https://example.com/x'), {});
+  assert.deepEqual(usageTarget(undefined), {});
 });
 
 void test('two writers in one run send the same system prompt, with and without research findings', async () => {

@@ -1,6 +1,7 @@
 import { claudeProvider } from './providers/claude';
 import { codexProvider } from './providers/codex';
-import type { ModelCallKind, ModelUsage } from './model-usage';
+import type { ModelCallKind, ModelUsage, UsageFeature, UsageTarget } from './model-usage';
+import { withUsageFallback, withUsageFeature } from './model-usage-scope';
 import type { ModelId, Provider } from './types';
 
 /** In-memory screenshots; providers own temporary attachment storage and cleanup. */
@@ -94,4 +95,33 @@ const providers: Record<Provider, LLMProvider> = {
 
 export function getProvider(name: Provider): LLMProvider {
   return providers[name];
+}
+
+/**
+ * The provider, with each of its calls recorded in the usage history under `feature` (lib/model-usage-scope.ts). A
+ * target replaces the one the call runs in; without one it is kept, as is the run being counted. App code reaches the
+ * providers through this, so no call goes unattributed (tests/model-usage-coverage.test.ts).
+ */
+export function providerFor(name: Provider, feature: UsageFeature, target?: UsageTarget): LLMProvider {
+  const provider = getProvider(name);
+  return {
+    name: provider.name,
+    models: provider.models,
+    generate: (options) => withUsageFeature(feature, target, () => provider.generate(options)),
+    quick: (options) => withUsageFeature(feature, target, () => provider.quick(options)),
+  };
+}
+
+/**
+ * The provider, with each of its calls recorded under the feature it runs in, or `fallback` outside any: for passes an
+ * entry point shares (an explanation's planner and writers also write a proactive review, a briefing).
+ */
+export function providerWithin(name: Provider, fallback: UsageFeature): LLMProvider {
+  const provider = getProvider(name);
+  return {
+    name: provider.name,
+    models: provider.models,
+    generate: (options) => withUsageFallback(fallback, () => provider.generate(options)),
+    quick: (options) => withUsageFallback(fallback, () => provider.quick(options)),
+  };
 }
