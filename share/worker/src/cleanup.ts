@@ -1,12 +1,13 @@
 import { Budget, OPS, subrequestLimit, sweepBatch, type Context } from './env';
 import { IN_FLIGHT_MS, purgeLink, sweepBlobs, type LinkRow } from './links';
 import { pruneRateLimits } from './limits';
+import { pruneWebSignIns } from './web-signin';
 
 /**
  * The cron trigger (wrangler.toml), hourly. Each run cleans at most SWEEP_BATCH links and stays under
  * SUBREQUEST_LIMIT (OPS counts each step's D1 and R2 calls); the next run carries on:
  *
- *   1. drops old rate-limit counters;
+ *   1. drops old rate-limit counters and browser sign-ins past their lifetime;
  *   2. purges links past their expiry, and creates abandoned part way (src/links.ts `createLink`), with at most half
  *      the batch, so sweeps always get a share;
  *   3. sweeps blobs left behind by a purge, a prune, a failed write or an account deletion, with the rest.
@@ -19,9 +20,14 @@ export async function cleanup(ctx: Context): Promise<{ expired: number; swept: n
   const batch = sweepBatch(ctx.env);
   const now = ctx.now();
   let failed = 0;
-  budget.take(1);
+  budget.take(2);
   try {
     await pruneRateLimits(ctx);
+  } catch {
+    failed++;
+  }
+  try {
+    await pruneWebSignIns(ctx);
   } catch {
     failed++;
   }

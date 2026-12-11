@@ -367,6 +367,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   shareStatus: (): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-status'),
   shareBeginSignIn: (): Promise<import('./share-service').ShareSignInPrompt> => ipcRenderer.invoke('share-sign-in-begin'),
   shareCompleteSignIn: (id: string): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-sign-in-complete', id),
+  /** The browser sign-in: main opens the system browser and keeps the PKCE verifier and state. */
+  shareBeginWebSignIn: (): Promise<import('./share-service').ShareWebSignIn> => ipcRenderer.invoke('share-web-sign-in-begin'),
+  shareCompleteWebSignIn: (id: string): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-web-sign-in-complete', id),
   shareCancelSignIn: (id?: string): Promise<void> => ipcRenderer.invoke('share-sign-in-cancel', id),
   shareSignOut: (): Promise<void> => ipcRenderer.invoke('share-sign-out'),
   shareResetSignIn: (): Promise<void> => ipcRenderer.invoke('share-reset-sign-in'),

@@ -67,6 +67,7 @@ const MESSAGES: Record<string, string> = {
   banned: 'This account can’t share links.',
   denied: 'The sign-in was cancelled on GitHub.',
   expired: 'The sign-in code expired. Start again.',
+  invalid_code: 'The sign-in expired or was already used. Start again.',
   not_found: 'This link no longer exists.',
   forbidden: 'This link belongs to another gnosis.to account.',
   deleted: 'This link was already deleted.',
@@ -157,6 +158,19 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
       if (status === 202 && isObject(body) && (body.status === 'pending' || body.status === 'slow_down'))
         return { status: body.status, interval: typeof body.interval === 'number' && body.interval > 0 ? body.interval : 5 };
       if (status === 200 && isObject(body) && body.status === 'signed_in') return { status: 'signed_in', session: parseSession(body) };
+      throw new ShareApiError('bad_response', 'gnosis.to sent an answer Gnosis can’t read.');
+    },
+    /**
+     * The page the system browser opens for the browser sign-in (share/worker/src/web-signin.ts). It returns only to
+     * `gnosis://share-signin`; `redirect` names that, it is not an address.
+     */
+    webSignInUrl(challenge: string, state: string): string {
+      return `${origin}/api/auth/web/start?${new URLSearchParams({ challenge, state, redirect: 'gnosis' })}`;
+    },
+    /** Trades the one-time code from `gnosis://share-signin` and the PKCE verifier for a session. */
+    async exchangeWebCode(code: string, verifier: string, signal?: AbortSignal): Promise<ShareSession> {
+      const { status, body } = await call('POST', '/api/auth/web/exchange', { json: { code, verifier }, signal });
+      if (status === 200 && isObject(body) && body.status === 'signed_in') return parseSession(body);
       throw new ShareApiError('bad_response', 'gnosis.to sent an answer Gnosis can’t read.');
     },
     async refresh(refreshToken: string): Promise<ShareSession> {

@@ -3,7 +3,8 @@ import { HttpError, base64Url, fromBase64UrlText, json, readJson } from './http'
 import { clientKey, rateLimit } from './limits';
 
 /**
- * Sign-in: GitHub's device flow with no scopes, through the Worker.
+ * Sign-in with GitHub, no scopes, through the Worker. The app uses the browser flow (src/web-signin.ts) and keeps this
+ * device flow as its fallback, "Use a code instead":
  *
  *   1. POST /api/auth/device         → the Worker asks GitHub for a device code; the app shows the user code.
  *   2. POST /api/auth/device/token   → the app polls; once the user approves, the Worker gets a GitHub token, reads the
@@ -17,9 +18,9 @@ import { clientKey, rateLimit } from './limits';
  */
 
 const GITHUB_DEVICE_CODE = 'https://github.com/login/device/code';
-const GITHUB_ACCESS_TOKEN = 'https://github.com/login/oauth/access_token';
 const GITHUB_USER = 'https://api.github.com/user';
-const USER_AGENT = 'gnosis-share-worker';
+export const GITHUB_ACCESS_TOKEN_URL = 'https://github.com/login/oauth/access_token';
+export const USER_AGENT = 'gnosis-share-worker';
 
 type TokenType = 'access' | 'refresh';
 interface TokenPayload {
@@ -85,7 +86,7 @@ export async function verifyToken(ctx: Context, token: string, type: TokenType):
   return { sub, typ, ep, exp };
 }
 
-async function issueSession(ctx: Context, account: Pick<Account, 'id' | 'login' | 'session_epoch'>) {
+export async function issueSession(ctx: Context, account: Pick<Account, 'id' | 'login' | 'session_epoch'>) {
   const now = Math.floor(ctx.now() / 1000);
   const base = { sub: account.id, ep: account.session_epoch };
   const accessExpires = now + LIMITS.accessTokenSeconds;
@@ -97,7 +98,7 @@ async function issueSession(ctx: Context, account: Pick<Account, 'id' | 'login' 
   };
 }
 
-const loadAccount = (ctx: Context, id: number) =>
+export const loadAccount = (ctx: Context, id: number) =>
   ctx.env.DB.prepare('SELECT id, login, session_epoch, banned, bytes_used, deleted_at FROM accounts WHERE id = ?')
     .bind(id)
     .first<Account>();
@@ -119,7 +120,7 @@ export async function authenticate(ctx: Context, request: Request, allowBanned =
   return account;
 }
 
-async function github(ctx: Context, url: string, init: RequestInit): Promise<Response> {
+export async function github(ctx: Context, url: string, init: RequestInit): Promise<Response> {
   try {
     return await ctx.fetch(url, init);
   } catch {
@@ -127,7 +128,7 @@ async function github(ctx: Context, url: string, init: RequestInit): Promise<Res
   }
 }
 
-const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
+export const form = (values: Record<string, string>) => new URLSearchParams(values).toString();
 
 export async function startDeviceFlow(ctx: Context, request: Request): Promise<Response> {
   await rateLimit(ctx, await clientKey(ctx, request, 'signin'), LIMITS.signInsPerHour);
@@ -160,7 +161,7 @@ export async function finishDeviceFlow(ctx: Context, request: Request): Promise<
   const deviceCode = body.deviceCode;
   if (typeof deviceCode !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(deviceCode))
     throw new HttpError(400, 'bad_request', 'deviceCode is required.');
-  const response = await github(ctx, GITHUB_ACCESS_TOKEN, {
+  const response = await github(ctx, GITHUB_ACCESS_TOKEN_URL, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -194,6 +195,16 @@ export async function finishDeviceFlow(ctx: Context, request: Request): Promise<
   if (typeof token !== 'string' || !token)
     throw new HttpError(502, 'github_error', 'GitHub did not answer the sign-in.');
 
+  const account = await accountFromGitHubToken(ctx, token);
+  return json({ status: 'signed_in', ...(await issueSession(ctx, account)) });
+}
+
+/**
+ * Reads who signed in with a GitHub token, revokes the token (when the client secret is set) and forgets it, then saves
+ * the account. Both sign-ins use it: the device flow and the browser flow (src/web-signin.ts). A banned account is
+ * refused.
+ */
+export async function accountFromGitHubToken(ctx: Context, token: string): Promise<Account> {
   let user = null as { id?: unknown; login?: unknown } | null;
   try {
     const userResponse = await github(ctx, GITHUB_USER, {
@@ -223,7 +234,7 @@ export async function finishDeviceFlow(ctx: Context, request: Request): Promise<
     .first<Account>();
   if (!account) throw new HttpError(500, 'internal', 'The account could not be saved.');
   if (account.banned) throw new HttpError(403, 'banned', 'This account can’t share links.');
-  return json({ status: 'signed_in', ...(await issueSession(ctx, account)) });
+  return account;
 }
 
 /** Best effort: the token has no scopes and is dropped anyway; revoking it also takes it off the user's GitHub list. */

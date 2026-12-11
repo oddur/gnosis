@@ -7,7 +7,10 @@ import { CODE_OPTIONS, ChoiceSwitch, explanationRepos } from './ExplanationExpor
 import { sharePrivacyWarnings, type ExplanationExportInfo, type ExplanationSnapshot, type SnapshotCode } from '../lib/explanation-snapshot';
 import type { ShareExpiryDays } from '../lib/share-client';
 import type { ReviewGuide } from '../lib/types';
-import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus } from '../src/share-service';
+import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus, ShareWebSignIn } from '../src/share-service';
+
+/** The docs on sharing: what gnosis.to stores, and why it asks GitHub who you are. */
+export const SHARE_DOCS_URL = 'https://gnosis.to/docs/explanations/#share-an-explanation-as-a-link';
 
 export interface ShareLinkActions {
   /** The snapshot for the open scope, as Export as HTML builds it; no model calls. */
@@ -15,6 +18,10 @@ export interface ShareLinkActions {
   /** Which repositories are private (src/explanation-export.ts). */
   info: (repos: string[]) => Promise<ExplanationExportInfo>;
   status: () => Promise<ShareStatus>;
+  /** Sign in with GitHub: main opens the system browser; the sign-in comes back as gnosis://share-signin. */
+  beginWebSignIn: () => Promise<ShareWebSignIn>;
+  completeWebSignIn: (id: string) => Promise<ShareStatus>;
+  /** Use a code instead: GitHub's device flow. */
   beginSignIn: () => Promise<ShareSignInPrompt>;
   completeSignIn: (id: string) => Promise<ShareStatus>;
   cancelSignIn: (id?: string) => Promise<void>;
@@ -44,7 +51,8 @@ const message = (error: unknown) =>
 /**
  * Share link (the explanation's menu, beside Export as HTML): an encrypted link on gnosis.to.
  *
- * The first time, the user signs in to gnosis.to with GitHub (a code to enter on GitHub, no scopes). Then: Code, expiry,
+ * The first time, the user signs in to gnosis.to with GitHub, no scopes: in the browser, which returns to Gnosis (one
+ * click after the first approval), or with a code to enter on GitHub when the browser can't return. Then: Code, expiry,
  * and preview text, which is off by default (link previews then say "Gnosis explanation · private"). The private-repo
  * warning matches the export dialog's. Create link encrypts the snapshot under a new key in the main process and
  * uploads it; the link shows only once gnosis.to confirmed it. The key is in the link's fragment, which never reaches
@@ -69,6 +77,7 @@ export function ShareLinkDialog({
   const id = useId();
   const [status, setStatus] = useState<ShareStatus>();
   const [prompt, setPrompt] = useState<ShareSignInPrompt>();
+  const [waiting, setWaiting] = useState<ShareWebSignIn>();
   const [signingIn, setSigningIn] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
   const [code, setCode] = useState<SnapshotCode>('diffs');
@@ -94,6 +103,7 @@ export function ShareLinkDialog({
     if (flow.current) void latest.current.cancelSignIn(flow.current).catch(() => {});
     flow.current = undefined;
     setPrompt(undefined);
+    setWaiting(undefined);
     setSigningIn(false);
     setCodeCopied(false);
   };
@@ -164,7 +174,39 @@ export function ShareLinkDialog({
     };
   }, [open, signedIn, code, review.reviewId, version]);
 
-  async function signIn() {
+  /** The browser sign-in: waits until GitHub sends the user back to Gnosis, Cancel, or 10 minutes (the service's). */
+  async function signInWithBrowser() {
+    const at = session.current;
+    let id: string | undefined;
+    setError('');
+    setSigningIn(true);
+    try {
+      const next = await latest.current.beginWebSignIn();
+      if (at !== session.current) return void latest.current.cancelSignIn(next.id).catch(() => {});
+      id = next.id;
+      flow.current = id;
+      setWaiting(next);
+      setSigningIn(false);
+      const result = await latest.current.completeWebSignIn(id);
+      if (at !== session.current || flow.current !== id) return;
+      flow.current = undefined;
+      setWaiting(undefined);
+      setStatus(result);
+    } catch (e) {
+      // Cancelled, or replaced by Use a code instead: that step already set the dialog.
+      if (at !== session.current || (id !== undefined && flow.current !== id)) return;
+      flow.current = undefined;
+      setWaiting(undefined);
+      setSigningIn(false);
+      setError(message(e));
+    }
+  }
+
+  /** Use a code instead: ends a browser sign-in in progress, then GitHub's device flow. */
+  async function signInWithCode() {
+    if (flow.current) void latest.current.cancelSignIn(flow.current).catch(() => {});
+    flow.current = undefined;
+    setWaiting(undefined);
     const at = session.current;
     setError('');
     setSigningIn(true);
@@ -269,6 +311,9 @@ export function ShareLinkDialog({
               {linkCopied ? 'Copied' : 'Copy'}
             </Button>
           </div>
+          <p className="explanation-export-hint" data-share-encrypted="">
+            Encrypted. Only this link can open it, so anyone you send it to can read it.
+          </p>
           {created.notice && (
             <p className="explanation-export-warning" role="note" data-share-notice="">
               <TriangleAlert size={16} aria-hidden="true" />
@@ -296,7 +341,7 @@ export function ShareLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !creating && onOpenChange(next)}>
-      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
+      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : waiting ? 'waiting' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
         <DialogHeader>
           <DialogTitle>Share link</DialogTitle>
           <DialogDescription>An encrypted link on gnosis.to. The key is in the link, so gnosis.to can’t read the explanation.</DialogDescription>
@@ -335,6 +380,21 @@ export function ShareLinkDialog({
               Code expires at {new Date(prompt.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
             </p>
           </div>
+        ) : waiting ? (
+          <div className="github-device-prompt" data-share-waiting="">
+            <p role="status">
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for GitHub…
+            </p>
+            <p className="github-auth-hint">Approve in your browser. Gnosis opens again when you’re done.</p>
+            <div className="github-auth-actions share-link-signin-actions">
+              <Button size="sm" variant="outline" data-share-cancel-sign-in="" onClick={cancelFlow}>
+                Cancel sign-in
+              </Button>
+              <button type="button" className="workbench-help-link" data-share-use-code="" onClick={() => void signInWithCode()}>
+                Use a code instead
+              </button>
+            </div>
+          </div>
         ) : !signedIn && status.error ? (
           <div className="share-link-signin" data-share-locked="">
             <p className="explanation-export-error" role="alert">
@@ -357,12 +417,23 @@ export function ShareLinkDialog({
           </div>
         ) : !signedIn ? (
           <div className="share-link-signin" data-share-signed-out="">
-            <p className="explanation-export-hint">
-              Sign in to gnosis.to with GitHub to create links and delete them later. Gnosis asks GitHub for no access, and doesn’t send your GitHub token.
-            </p>
-            <Button className="justify-self-start" disabled={signingIn} data-share-sign-in="" onClick={() => void signIn()}>
-              {signingIn ? 'Starting…' : 'Sign in with GitHub'}
-            </Button>
+            <div className="explanation-export-hint share-link-why" data-share-why="">
+              <p>gnosis.to asks GitHub only who you are, with no access to your repositories or code. It uses that to keep your links under your account and to limit abuse.</p>
+              <p>
+                Gnosis encrypts the explanation on this computer, and only the link can decrypt it: anyone with the link can read it, and gnosis.to can’t recover a lost one.{' '}
+                <button type="button" className="workbench-help-link" data-share-learn-more="" onClick={() => void latest.current.openExternal(SHARE_DOCS_URL).catch((e: unknown) => setError(message(e)))}>
+                  Learn more
+                </button>
+              </p>
+            </div>
+            <div className="github-auth-actions share-link-signin-actions">
+              <Button disabled={signingIn} data-share-sign-in="" onClick={() => void signInWithBrowser()}>
+                {signingIn ? 'Starting…' : 'Sign in with GitHub'}
+              </Button>
+              <button type="button" className="workbench-help-link" disabled={signingIn} data-share-use-code="" onClick={() => void signInWithCode()}>
+                Use a code instead
+              </button>
+            </div>
           </div>
         ) : (
           <>

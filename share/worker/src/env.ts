@@ -51,9 +51,12 @@ export interface Env {
   CONTENT_ORIGIN: string;
   /** Secret. Signs session tokens (HMAC-SHA-256). At least 32 random bytes. */
   SESSION_SECRET: string;
-  /** The GitHub OAuth app's client id (device flow enabled). */
+  /** The GitHub OAuth app's client id (device flow enabled; callback URL `<SHELL_ORIGIN>/api/auth/web/callback`). */
   GITHUB_CLIENT_ID: string;
-  /** Secret, optional. When set, the Worker revokes each sign-in's GitHub token as soon as it has read the user id. */
+  /**
+   * Secret. The browser sign-in (src/web-signin.ts) exchanges GitHub's code with it, and the Worker revokes each
+   * sign-in's GitHub token with it as soon as it has read the user id. Without it only the device flow works.
+   */
   GITHUB_CLIENT_SECRET?: string;
   /** Origins allowed to call the API from a browser, comma-separated. Empty: no CORS (the app calls from its main process). */
   ALLOWED_ORIGINS?: string;
@@ -90,8 +93,13 @@ export const LIMITS = {
   smallBodyBytes: 8 * 1024,
   accessTokenSeconds: 60 * 60,
   refreshTokenSeconds: 30 * 24 * 60 * 60,
-  /** Per client address per hour: starting a sign-in, and reports. */
+  /** Per client address per hour: starting a sign-in (each flow counts on its own), and reports. */
   signInsPerHour: 30,
+  /** Per client address per hour: handoff codes exchanged by the browser sign-in (src/web-signin.ts). */
+  exchangesPerHour: 30,
+  /** The browser sign-in: GitHub must send the user back within 10 minutes, and the app's code works for 2. */
+  webSignInMs: 10 * 60 * 1000,
+  handoffMs: 2 * 60 * 1000,
   reportsPerHour: 10,
 } as const;
 

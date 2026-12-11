@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { handle } from '../src/app';
 import type { Context, D1Database, D1PreparedStatement, D1Result, Env, R2Bucket, R2ObjectBody } from '../src/env';
@@ -6,7 +6,7 @@ import type { Context, D1Database, D1PreparedStatement, D1Result, Env, R2Bucket,
 /**
  * Fakes for the Worker's bindings, so its handlers run under Node without a network or a Cloudflare account:
  *
- *   - D1: node:sqlite running the real migration (migrations/0001_init.sql), so every query is real SQLite SQL.
+ *   - D1: node:sqlite running the real migrations (migrations/*.sql, in order), so every query is real SQLite SQL.
  *   - R2: a Map of keys to bytes.
  *   - GitHub: a fetch that plays the device flow and GET /user, and records every call.
  */
@@ -59,7 +59,11 @@ export class FakeD1 implements D1Database {
   /** Commits the next batch, then fails it: D1 lost the answer, not the write. */
   failAfterNextBatch = false;
   constructor() {
-    this.db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+    const folder = new URL('../migrations/', import.meta.url);
+    for (const file of readdirSync(folder)
+      .filter((name) => name.endsWith('.sql'))
+      .sort())
+      this.db.exec(readFileSync(new URL(file, folder), 'utf8'));
   }
   prepare(query: string) {
     return new FakeStatement(this.db, query);
@@ -162,10 +166,14 @@ export class FakeR2 implements R2Bucket {
   }
 }
 
-/** GitHub's device flow and GET /user. `approve(deviceCode, user)` makes the next poll for that code succeed. */
+/**
+ * GitHub's device flow, its web flow's code exchange, and GET /user. `approve(deviceCode, user)` makes the next poll
+ * for that code succeed; `authorizeWeb(user)` gives the code GitHub would put on the callback URL.
+ */
 export class FakeGitHub {
   readonly calls: { url: string; method: string; body: string; authorization: string | null }[] = [];
   private readonly approved = new Map<string, { id: number; login: string }>();
+  private readonly webCodes = new Map<string, { id: number; login: string }>();
   private readonly tokens = new Map<string, { id: number; login: string }>();
   readonly revoked: string[] = [];
   private next = 0;
@@ -173,6 +181,13 @@ export class FakeGitHub {
 
   approve(deviceCode: string, user: { id: number; login: string }) {
     this.approved.set(deviceCode, user);
+  }
+
+  /** The user approved on github.com/login/oauth/authorize: the code GitHub sends back, good once. */
+  authorizeWeb(user: { id: number; login: string }): string {
+    const code = `web${++this.next}`;
+    this.webCodes.set(code, user);
+    return code;
   }
 
   fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -192,6 +207,19 @@ export class FakeGitHub {
         expires_in: 900,
         interval: 5,
       });
+    }
+    if (url === 'https://github.com/login/oauth/access_token' && new URLSearchParams(body).has('code')) {
+      const params = new URLSearchParams(body);
+      if (params.get('client_secret') !== 'test-client-secret') return reply({ error: 'incorrect_client_credentials' });
+      if (params.get('redirect_uri') !== `${SHELL}/api/auth/web/callback`)
+        return reply({ error: 'redirect_uri_mismatch' });
+      const code = params.get('code') ?? '';
+      const user = this.webCodes.get(code);
+      if (!user) return reply({ error: 'bad_verification_code' });
+      this.webCodes.delete(code);
+      const token = `gho_secret_${code}_${++this.next}`;
+      this.tokens.set(token, user);
+      return reply({ access_token: token, token_type: 'bearer', scope: '' });
     }
     if (url === 'https://github.com/login/oauth/access_token') {
       const code = new URLSearchParams(body).get('device_code') ?? '';

@@ -17,6 +17,7 @@ lockfile, and the root `tsconfig.json` excludes this folder.
 | `src/index.ts` | The Worker's entry: `fetch` and the cron's `scheduled`. |
 | `src/app.ts` | The router. The shell origin serves `/e/*` and the API. The content origin serves `/c/*` and the read-only calls. |
 | `src/auth.ts` | GitHub device-flow sign-in and the Worker's session tokens. |
+| `src/web-signin.ts` | Browser sign-in: GitHub's web flow, handed back to the app with a one-time code bound to PKCE. |
 | `src/links.ts` | Links, versions, limits, delete, the owner's list, reports. |
 | `src/pages.ts` | The shell page and the content page, with their headers. |
 | `src/page-html.ts` | The two pages' HTML and CSPs, as pure functions. The app's browser check serves the same pages. |
@@ -59,8 +60,9 @@ deployment: `wrangler.toml` holds its database id, content origin and client id.
 4. Set these in `wrangler.toml`. They hold the live deployment's values. A separate deployment replaces all of them, plus `SHELL_ORIGIN` and the two
    gnosis.to routes; the app's link base (`https://gnosis.to`) is fixed in `lib/share-crypto.ts`. Deploy only from main.
    - `database_id`: printed by step 2.
-   - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on. It needs no
-     callback URL that matters and no scopes.
+   - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on, and its
+     **Authorization callback URL** must be `https://gnosis.to/api/auth/web/callback` (`<SHELL_ORIGIN>/api/auth/web/callback`).
+     It needs no scopes.
    - `CONTENT_ORIGIN`, and the third `routes` entry (a Worker custom domain, so the deploy creates its DNS record and
      certificate; delete any existing DNS record for that host first): the content origin, `https://share.gnosis.to`.
      It must differ from gnosis.to. It is another origin on the same site, which is an accepted trade-off. The reader
@@ -71,7 +73,7 @@ deployment: `wrangler.toml` holds its database id, content origin and client id.
 5. Set the secrets:
    ```sh
    openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
-   npx wrangler secret put GITHUB_CLIENT_SECRET   # optional: lets the Worker revoke each sign-in's GitHub token
+   npx wrangler secret put GITHUB_CLIENT_SECRET   # the OAuth app's client secret: browser sign-in needs it
    ```
 6. Deploy from a checkout with the app's packages installed (`npm ci` at the root), so the build can inline the reader:
    `npx wrangler deploy`. The routes take only `gnosis.to/e/*`, `gnosis.to/api/*` and share.gnosis.to. GitHub Pages
@@ -96,7 +98,7 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `SWEEP_BATCH` | var | Links one cron run, or one `DELETE /api/me`, cleans up. Default 10. |
 | `SUBREQUEST_LIMIT` | var | D1 queries and R2 calls one invocation may make. Default 50, the free plan's limit. On the Workers paid plan, set it to `1000` and raise `SWEEP_BATCH` (for example to `100`). |
 | `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
-| `GITHUB_CLIENT_SECRET` | secret, optional | Used only to revoke the sign-in's GitHub token. |
+| `GITHUB_CLIENT_SECRET` | secret | Exchanges GitHub's code in the browser sign-in, and revokes each sign-in's GitHub token. Without it, browser sign-in fails closed and only the device flow works. |
 
 ### Takedowns
 
@@ -118,7 +120,29 @@ Errors are `{error, message}`. `error` is a stable code: `unauthorized`, `forbid
 `expired`, `too_large`, `quota_exceeded`, `rate_limited` (with `Retry-After`), `bad_envelope`, `bad_preview`,
 `bad_expiry`, `bad_request`. Authenticated calls send `Authorization: Bearer <accessToken>`.
 
-### Sign-in (GitHub device flow, no scopes)
+### Sign-in (GitHub, no scopes)
+
+The app signs in in the browser first. The device flow stays as its fallback, "Use a code instead", for when the
+browser can't return to the app (for example a development build without the `gnosis://` handler).
+
+**Browser sign-in.** The app makes a PKCE verifier (kept in its main process only), its S256 challenge, and a random
+`state`, then opens the system browser:
+
+| Step | Call | What happens |
+| --- | --- | --- |
+| 1 | `GET /api/auth/web/start?challenge=<S256>&state=<app state>&redirect=gnosis` | Checks the inputs (`challenge`: 43 base64url characters; `state`: 16–128; `redirect` must be `gnosis`), stores them with a new nonce for 10 minutes, and redirects (`302`) to GitHub's authorize page with `scope=` and the nonce as `state`. |
+| 2 | `GET /api/auth/web/callback?code&state` (GitHub) | Claims the nonce (once, within 10 minutes), exchanges GitHub's code with the client secret, reads the user id, revokes the GitHub token, and makes a handoff code that works once for 2 minutes. Answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`, with a "Return to Gnosis" link. If the user cancelled on GitHub, the page opens `gnosis://share-signin?error=denied&state=<app state>`. |
+| 3 | `POST /api/auth/web/exchange` `{code, verifier}` | The app checks `state` first. The Worker deletes the code as it reads it, checks `base64url(SHA-256(verifier))` against the challenge, and answers `200 {status: "signed_in", accessToken, accessTokenExpiresAt, refreshToken, account}`, as the device flow does. `400 invalid_code`: unknown, used, expired, or a wrong verifier (which also spends the code). |
+
+- The return address is fixed: `redirect` names it, it is not a URL, and anything but `gnosis` is refused.
+- No token goes into a URL. The handoff code is useless without the verifier, and the Worker stores only its hash.
+- The callback page has `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, and the CSP `default-src 'none'`
+  with only its own style and its one script by hash, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`.
+  Errors in steps 1 and 2 are pages too, not JSON.
+- Rate limits per client address: 30 starts and 30 exchanges an hour. The hourly cleanup drops sign-ins past their
+  lifetime.
+
+**Device flow.**
 
 | Call | Body | Answer |
 | --- | --- | --- |
@@ -161,7 +185,7 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
 - **The last 20 versions:** adding the 21st deletes the oldest, from D1 first and then from R2.
 - **1 GB per account:** every kept version of every live link. The versions that an update prunes count toward the room.
 - **Writes:** 60 per account per hour (`WRITES_PER_HOUR`).
-- **Per client address:** 30 sign-in starts and 10 reports per hour. The address is stored only as a keyed hash in an
+- **Per client address:** 30 sign-in starts of each kind, 30 browser sign-in exchanges and 10 reports per hour. The address is stored only as a keyed hash in an
   hourly counter, and the cleanup drops it.
 - **Expiry:** none (until deleted), or 7, 30 or 90 days. A read checks it at once, so an expired link returns `410`. The
   hourly cron deletes the expired link's blobs and leaves a tombstone.

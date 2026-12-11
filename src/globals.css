@@ -6262,6 +6262,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-export-link { display:grid;gap:8px;justify-items:start; }
 /* Share link (components/ShareLinkDialog.tsx): the sign-in, the account line, and the created link with Copy. */
 .share-link-signin { display:grid;gap:10px; }
+.share-link-why { display:grid;gap:6px;line-height:1.45; }
+.share-link-why p { margin:0; }
+.share-link-why .workbench-help-link { font-size:inherit; }
+.share-link-signin-actions { align-items:center;gap:12px; }
 .share-link-account { display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0;font-size:var(--type-control);color:var(--muted-foreground); }
 .share-link-account strong { color:var(--foreground);font-weight:600; }
 .share-link-result { display:flex;align-items:center;gap:8px; }

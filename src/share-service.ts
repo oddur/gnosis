@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { encryptPayload, exportShareKey, generateShareKey, shareLinkUrl } from '../lib/share-crypto';
@@ -12,15 +12,19 @@ import {
   type ShareLinkPreview,
   type ShareSession,
 } from '../lib/share-client';
+import type { ShareSignInReturn } from '../lib/deep-link';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
  *
- * - **Sign-in:** GitHub's device flow through the Worker, with no scopes. The Worker's session (access and refresh
- *   tokens) is kept encrypted with the system keychain (safeStorage), as the GitHub token is, and never goes to the
- *   renderer, its preferences or the logs. The app's GitHub token is never sent.
+ * - **Sign-in:** GitHub through the Worker, with no scopes. First choice is the browser flow
+ *   (share/worker/src/web-signin.ts): a PKCE verifier and a `state` that live only in this process's memory, the system
+ *   browser, and `gnosis://share-signin` back with a one-time code that only the verifier redeems. The device flow (a
+ *   code to enter on GitHub) stays as "Use a code instead". The Worker's session (access and refresh tokens) is kept
+ *   encrypted with the system keychain (safeStorage), as the GitHub token is, and never goes to the renderer, its
+ *   preferences or the logs. The app's GitHub token is never sent.
  * - **A link:** the snapshot is checked, encrypted under a new random key (lib/share-crypto.ts), and uploaded. The key
  *   goes only into the link's fragment and into this device's encrypted list of links, with the link's delete token,
  *   title and repositories, so the Settings list can rebuild the link and delete it after sign-out. The server sees
@@ -42,6 +46,12 @@ export interface ShareSignInPrompt {
   id: string;
   userCode: string;
   verificationUri: string;
+  expiresAt: number;
+}
+
+/** A browser sign-in in progress: the dialog waits on it until GitHub sends the user back, or it times out. */
+export interface ShareWebSignIn {
+  id: string;
   expiresAt: number;
 }
 
@@ -73,8 +83,18 @@ const PREVIEW_TITLE_MAX = 200;
 const PREVIEW_SUMMARY_MAX = 300;
 /** The longest wait between sign-in polls while gnosis.to can't be reached. */
 const MAX_POLL_BACKOFF_MS = 60_000;
+/** How long a browser sign-in waits for GitHub to send the user back (the Worker keeps it as long). */
+export const WEB_SIGNIN_MS = 10 * 60_000;
 /** An access token this close to expiry is refreshed before use. */
 const REFRESH_MARGIN_MS = 60_000;
+
+/** Compares two states in time that depends only on their length. */
+function sameState(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let index = 0; index < a.length; index++) diff |= a.charCodeAt(index) ^ b.charCodeAt(index);
+  return diff === 0;
+}
 
 const signInAgain = () => new ShareApiError('unauthorized', 'Sign in to gnosis.to again.');
 
@@ -125,6 +145,8 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
+  /** Opens the system browser (shell.openExternal), for the browser sign-in. */
+  openBrowser?: (url: string) => Promise<void>;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
@@ -144,6 +166,20 @@ export function createShareService(deps: {
   const plaintext = () => !!deps.encryption.allowPlaintext;
 
   let flow: { id: string; controller: AbortController; deviceCode: string; expiresAt: number; interval: number; completion?: Promise<ShareStatus> } | undefined;
+  /** The browser sign-in: its verifier and state never leave this process, except the verifier to gnosis.to once. */
+  let web:
+    | {
+        id: string;
+        state: string;
+        verifier: string;
+        expiresAt: number;
+        controller: AbortController;
+        returned: boolean;
+        arrive: (link: ShareSignInReturn) => void;
+        arrived: Promise<ShareSignInReturn>;
+        completion?: Promise<ShareStatus>;
+      }
+    | undefined;
   let refreshing: Promise<ShareSession> | undefined;
 
   function cancel(id?: string) {
@@ -151,7 +187,12 @@ export function createShareService(deps: {
       flow.controller.abort();
       flow = undefined;
     }
+    if (web && (!id || web.id === id)) {
+      web.controller.abort();
+      web = undefined;
+    }
   }
+  const signedIn = (login: string): ShareStatus => ({ signedIn: true, login, ...(plaintext() ? { plaintext: true } : {}) });
 
   /**
    * A pair refreshed while it could not be saved: used until a save works, so a new pair is never lost (the old
@@ -295,7 +336,7 @@ export function createShareService(deps: {
             // A saved sign-in the keychain no longer opens is replaced, not read. Nothing is kept in memory if the
             // save fails: the sign-in failed.
             await sessions.update(() => signed, { readCurrent: false });
-            return { signedIn: true, login: signed.account.login, ...(plaintext() ? { plaintext: true } : {}) };
+            return signedIn(signed.account.login);
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
         } catch (error) {
@@ -303,6 +344,83 @@ export function createShareService(deps: {
           throw error;
         } finally {
           if (flow === active) flow = undefined;
+        }
+      })();
+      return active.completion;
+    },
+
+    /**
+     * Starts the browser sign-in: a new PKCE pair and state, then the system browser at gnosis.to, which sends the user
+     * to GitHub and back to `gnosis://share-signin`. After the first approval GitHub returns at once.
+     */
+    async beginWebSignIn(): Promise<ShareWebSignIn> {
+      cancel();
+      if (!deps.openBrowser) throw new Error('This build can’t open the browser to sign in. Use a code instead.');
+      const verifier = randomBytes(32).toString('base64url');
+      const challenge = createHash('sha256').update(verifier).digest('base64url');
+      let arrive: (link: ShareSignInReturn) => void = () => {};
+      const arrived = new Promise<ShareSignInReturn>((resolve) => (arrive = resolve));
+      const active = {
+        id: randomUUID(),
+        state: randomBytes(32).toString('base64url'),
+        verifier,
+        expiresAt: now() + WEB_SIGNIN_MS,
+        controller: new AbortController(),
+        returned: false,
+        arrive,
+        arrived,
+      };
+      // Pending before the browser opens, so a quick return finds it.
+      web = active;
+      try {
+        await deps.openBrowser(deps.client.webSignInUrl(challenge, active.state));
+      } catch (error) {
+        if (web === active) web = undefined;
+        throw error;
+      }
+      return { id: active.id, expiresAt: active.expiresAt };
+    },
+
+    /**
+     * A `gnosis://share-signin` link from the OS. Used only when its state matches the pending browser sign-in, and only
+     * once; anything else is ignored. True when it was used.
+     */
+    receiveWebSignIn(link: ShareSignInReturn): boolean {
+      const active = web;
+      if (!active || active.returned || now() >= active.expiresAt || !sameState(link.state, active.state)) return false;
+      active.returned = true;
+      active.arrive(link);
+      return true;
+    },
+
+    /** Waits for the browser sign-in to come back, then trades its code for a session and saves it. 10 minutes at most. */
+    completeWebSignIn(id: string): Promise<ShareStatus> {
+      const active = web;
+      if (!active || active.id !== id) return Promise.reject(new Error('This sign-in is no longer active. Start again.'));
+      active.completion ??= (async () => {
+        const signal = active.controller.signal;
+        const timer = new AbortController();
+        const cancelledError = () => new Error('The sign-in was cancelled.');
+        try {
+          if (signal.aborted) throw cancelledError();
+          const cancelled = new Promise<never>((_resolve, reject) => signal.addEventListener('abort', () => reject(cancelledError()), { once: true }));
+          const timedOut = wait(Math.max(0, active.expiresAt - now()), AbortSignal.any([signal, timer.signal])).then(() => {
+            throw new ShareApiError('expired', 'GitHub didn’t send you back to Gnosis within 10 minutes. Try again, or use a code instead.');
+          });
+          const link = await Promise.race([active.arrived, cancelled, timedOut]);
+          timer.abort();
+          if ('error' in link) throw new ShareApiError('denied', 'The sign-in was cancelled on GitHub.');
+          const session = await deps.client.exchangeWebCode(link.code, active.verifier, signal);
+          if (signal.aborted || web !== active) throw cancelledError();
+          // As the device flow: a saved sign-in the keychain no longer opens is replaced, not read.
+          await sessions.update(() => session, { readCurrent: false });
+          return signedIn(session.account.login);
+        } catch (error) {
+          if (signal.aborted) throw cancelledError();
+          throw error;
+        } finally {
+          timer.abort();
+          if (web === active) web = undefined;
         }
       })();
       return active.completion;
@@ -376,6 +494,8 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-status', () => service().status());
   ipcMain.handle('share-sign-in-begin', () => service().beginSignIn());
   ipcMain.handle('share-sign-in-complete', (_event, id: unknown) => service().completeSignIn(String(id)));
+  ipcMain.handle('share-web-sign-in-begin', () => service().beginWebSignIn());
+  ipcMain.handle('share-web-sign-in-complete', (_event, id: unknown) => service().completeWebSignIn(String(id)));
   ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));
   ipcMain.handle('share-sign-out', () => service().signOut());
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
