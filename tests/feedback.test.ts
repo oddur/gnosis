@@ -59,8 +59,17 @@ function harness({
   requested = false,
   approved = false,
   locked = false,
+  permission = 'WRITE',
   refuse,
-}: { paginate?: boolean; denied?: boolean; requested?: boolean; approved?: boolean; locked?: boolean; refuse?: number } = {}) {
+}: {
+  paginate?: boolean;
+  denied?: boolean;
+  requested?: boolean;
+  approved?: boolean;
+  locked?: boolean;
+  permission?: string;
+  refuse?: number | Record<string, unknown>;
+} = {}) {
   const writes: unknown[] = [],
     reads: string[] = [];
   const client = {
@@ -80,12 +89,14 @@ function harness({
             locked,
             state: 'OPEN',
           };
-      return { data: { data: { repository: { pullRequest: pr } } } };
+      return { data: { data: { repository: { viewerPermission: permission, pullRequest: pr } } } };
     },
     issues: {
       createComment: async (input: unknown) => {
         await Promise.resolve();
-        if (refuse) throw Object.assign(new Error('Resource not accessible by integration'), { status: refuse });
+        if (typeof refuse === 'number')
+          throw Object.assign(new Error('Resource not accessible by integration'), { status: refuse });
+        if (refuse) throw Object.assign(new Error(String(refuse.message)), refuse);
         writes.push(input);
       },
     },
@@ -143,21 +154,66 @@ void test('a PR comment is refused before any write when its text, PR or action 
   assert.equal(h.writes.length, 1, '65,000 characters is allowed');
 });
 void test('a locked conversation or GitHub’s refusal reads as a reason, not a status code', async () => {
-  const locked = harness({ locked: true, denied: true });
-  await assert.rejects(
-    locked.service.feedbackAction(locked.client, { prUrl: url, action: 'comment', body: 'Hi' }),
-    /locked\. Only collaborators/
-  );
-  assert.deepEqual(locked.writes, []);
-  const collaborator = harness({ locked: true });
-  await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'comment', body: 'Hi' });
-  assert.equal(collaborator.writes.length, 1, 'a collaborator can comment on a locked conversation');
+  // The PR's author can update it without write access: on a locked conversation only write access comments.
+  for (const config of [{ denied: true, permission: 'READ' }, { permission: 'TRIAGE' }, { permission: '' }]) {
+    const locked = harness({ locked: true, ...config });
+    for (const req of [
+      { prUrl: url, action: 'comment' as const, body: 'Hi' },
+      { prUrl: url, action: 'reply' as const, sourceId: 'C1', body: 'Hi' },
+    ])
+      await assert.rejects(locked.service.feedbackAction(locked.client, req), /locked\. Only collaborators/);
+    assert.deepEqual(locked.writes, []);
+  }
+  for (const permission of ['WRITE', 'MAINTAIN', 'ADMIN']) {
+    const collaborator = harness({ locked: true, permission });
+    await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'comment', body: 'Hi' });
+    await collaborator.service.feedbackAction(collaborator.client, { prUrl: url, action: 'reply', sourceId: 'C1', body: 'Hi' });
+    assert.equal(collaborator.writes.length, 2, `${permission} can comment and reply on a locked conversation`);
+  }
+  const unlocked = harness({ permission: 'READ' });
+  await unlocked.service.feedbackAction(unlocked.client, { prUrl: url, action: 'comment', body: 'Hi' });
+  assert.equal(unlocked.writes.length, 1, 'read access comments on an open conversation');
   for (const [status, reason] of [
     [403, /cannot comment on this PR/],
     [422, /may be locked/],
   ] as const) {
     const h = harness({ refuse: status });
     await assert.rejects(h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }), reason);
+    await assert.rejects(
+      h.service.feedbackAction(h.client, { prUrl: url, action: 'reply', sourceId: 'C1', body: 'Hi' }),
+      reason,
+      'a reply reads the same reason'
+    );
+  }
+});
+void test('a rate limit or SAML single sign-on 403 keeps its own message, not "cannot comment"', async () => {
+  const refusals = [
+    {
+      status: 403,
+      message: 'API rate limit exceeded for user ID 1.',
+      response: { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '4102444800' } },
+    },
+    { status: 403, message: 'You have exceeded a secondary rate limit.', response: { headers: { 'retry-after': '60' } } },
+    { status: 429, message: 'Too many requests', response: { headers: {} } },
+  ];
+  for (const refuse of refusals) {
+    const h = harness({ refuse });
+    await assert.rejects(h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }), (error: Error) => {
+      assert.equal(error.name, 'GitHubBackoffError');
+      assert.match(error.message, /API limit/);
+      return true;
+    });
+  }
+  const sso = 'Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.';
+  for (const refuse of [
+    { status: 403, message: sso, response: { headers: {} } },
+    { status: 403, message: 'Forbidden', response: { headers: { 'x-github-sso': 'required; url=https://github.com/orgs/o/sso' } } },
+  ]) {
+    const h = harness({ refuse });
+    await assert.rejects(
+      h.service.feedbackAction(h.client, { prUrl: url, action: 'comment', body: 'Hi' }),
+      (error: Error) => error.message === refuse.message
+    );
   }
 });
 void test('review requests refresh permissions and decisions, target one reviewer, and avoid duplicate requests', async () => {

@@ -4,7 +4,7 @@ import { chunked, mapBounded } from '../lib/bounded';
 import { aliasedGraphql } from '../lib/github-graphql-batch';
 import { isCacheRecord } from '../lib/github-cache';
 import { createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
-import { feedbackReplyBody } from '../lib/review-threads';
+import { commentLocked, feedbackReplyBody, LOCKED_CONVERSATION } from '../lib/review-threads';
 import type {
   FeedbackEvent,
   GitHubReviewComment,
@@ -59,6 +59,8 @@ interface FeedbackPage {
   timelineItems?: { nodes: TimelineNode[]; pageInfo: { hasPreviousPage: boolean } };
   viewerCanUpdate?: boolean;
   locked?: boolean;
+  /** The repository's `viewerPermission`, folded in from the first page's read. */
+  viewerPermission?: string | null;
   state?: string;
 }
 const pageFields = 'pageInfo { hasNextPage endCursor }';
@@ -82,7 +84,10 @@ function feedbackOf(
     reviews,
     requestedReviewers: requests.flatMap((r) => (r.requestedReviewer?.login ? [r.requestedReviewer.login] : [])),
     viewerCanUpdate: pr.viewerCanUpdate === true,
-    ...(pr.locked === true ? { locked: true } : {}),
+    // Only people with write access can comment on a locked conversation; a PR author may lack it.
+    ...(pr.locked === true
+      ? { locked: true, viewerCanWrite: ['ADMIN', 'MAINTAIN', 'WRITE'].includes(pr.viewerPermission ?? '') }
+      : {}),
     state: pr.state ?? 'OPEN',
     ...(pr.timelineItems
       ? { events: feedbackEvents(pr.timelineItems.nodes), earlierEvents: pr.timelineItems.pageInfo.hasPreviousPage }
@@ -95,9 +100,17 @@ interface Pull extends FeedbackPage {
   baseRefOid: string;
   reviewThreads: Page<ThreadNode>;
 }
-/** GitHub's refusal of a conversation comment, in words. Other errors pass through unchanged. */
+/**
+ * GitHub's refusal of a conversation comment, in words. A rate limit keeps its own message (`githubRateLimit`), and a
+ * 403 for SAML single sign-on keeps GitHub's, which says which organization to authorize. Other errors pass through.
+ */
 export function commentError(error: unknown): unknown {
-  const status = (error as { status?: unknown } | null)?.status;
+  const e = error as { status?: unknown; message?: string; response?: { headers?: Record<string, unknown> } } | null;
+  const status = e?.status;
+  const limited = githubRateLimit(error);
+  if (limited) return limited;
+  if (status === 403 && (e?.response?.headers?.['x-github-sso'] || /\bSAML\b|single sign-on/i.test(e?.message ?? '')))
+    return error;
   if (status === 403) return new Error('GitHub refused the comment: your account cannot comment on this PR, or its conversation is locked.');
   if (status === 404) return new Error('GitHub could not find this PR, or your account cannot see it.');
   if (status === 422) return new Error('GitHub refused the comment. The conversation may be locked, or the text is not valid.');
@@ -250,14 +263,14 @@ export function createReviewThreadService(now = Date.now) {
   async function fetchThreads(client: Octokit, prUrl: string): Promise<GitHubReviewThreads> {
     const variables = parseUrl(prUrl);
     const page = (cursor: string | null) =>
-      graphql<{ repository: { pullRequest: Pull | null } | null }>(
+      graphql<{ repository: { pullRequest: Pull | null; viewerPermission?: string | null } | null }>(
         client,
-        `query ReviewThreads($owner:String!,$repo:String!,$number:Int!,$cursor:String,$summary:Boolean!) { rateLimit { cost } repository(owner:$owner,name:$repo) { pullRequest(number:$number) { ${pullFields(' @include(if:$summary)', ',after:$cursor')} } } }`,
+        `query ReviewThreads($owner:String!,$repo:String!,$number:Int!,$cursor:String,$summary:Boolean!) { rateLimit { cost } repository(owner:$owner,name:$repo) { viewerPermission @include(if:$summary) pullRequest(number:$number) { ${pullFields(' @include(if:$summary)', ',after:$cursor')} } } }`,
         { ...variables, cursor, summary: cursor === null }
       ).then((data) => {
         const pr = data.repository?.pullRequest;
         if (!pr) throw new Error('This PR is unavailable or your account cannot read it.');
-        return pr;
+        return cursor === null ? { ...pr, viewerPermission: data.repository?.viewerPermission } : pr;
       });
     const first = await page(null);
     const revision = { headSha: first.headRefOid, baseSha: first.baseRefOid };
@@ -516,15 +529,16 @@ export function createReviewThreadService(now = Date.now) {
       const query = `query { rateLimit { cost } ${targets
         .map(
           ({ owner, repo, number }, i) =>
-            `p${i}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}) { pullRequest(number:${number}) { ${pullFields('', '')} } }`
+            `p${i}: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}) { viewerPermission pullRequest(number:${number}) { ${pullFields('', '')} } }`
         )
         .join(' ')} }`;
       // A PR with an error under its alias is left to its own read.
-      const answer = await aliasedGraphql<Record<string, { pullRequest: Pull | null } | null>>(client, query);
+      const answer = await aliasedGraphql<Record<string, { pullRequest: Pull | null; viewerPermission?: string | null } | null>>(client, query);
       const saved: string[] = [];
       const incomplete: string[] = [];
       for (const [i, { url }] of targets.entries()) {
-        const pr = answer.failed(`p${i}`) ? undefined : answer.data[`p${i}`]?.pullRequest;
+        const found = answer.failed(`p${i}`) ? undefined : answer.data[`p${i}`];
+        const pr = found?.pullRequest ? { ...found.pullRequest, viewerPermission: found.viewerPermission } : undefined;
         if (!pr?.comments || !pr.reviews || !pr.reviewRequests) continue;
         if (
           [pr.comments, pr.reviews, pr.reviewRequests, pr.reviewThreads].some((page) => page.pageInfo.hasNextPage) ||
@@ -573,19 +587,22 @@ export function createReviewThreadService(now = Date.now) {
         const url = new URL(source.url);
         if (`${url.origin}${url.pathname}` !== req.prUrl.replace(/\/$/, ''))
           throw new Error('The feedback source URL is invalid.');
-        await client.issues.createComment({
-          owner,
-          repo,
-          issue_number: pull_number,
-          body: feedbackReplyBody(source.url, body),
-        });
+        if (commentLocked(feedback)) throw new Error(LOCKED_CONVERSATION);
+        try {
+          await client.issues.createComment({
+            owner,
+            repo,
+            issue_number: pull_number,
+            body: feedbackReplyBody(source.url, body),
+          });
+        } catch (error) {
+          throw commentError(error);
+        }
       } else if (req.action === 'comment') {
         // A top-level comment on the conversation, posted as written.
         const body = typeof req.body === 'string' ? req.body.trim() : '';
         if (!body || body.length > 65000) throw new Error('Enter a comment of at most 65,000 characters.');
-        // A locked conversation takes comments only from collaborators, who can update the PR.
-        if (feedback.locked && !feedback.viewerCanUpdate)
-          throw new Error('This conversation is locked. Only collaborators can comment.');
+        if (commentLocked(feedback)) throw new Error(LOCKED_CONVERSATION);
         try {
           await client.issues.createComment({ owner, repo, issue_number: pull_number, body });
         } catch (error) {

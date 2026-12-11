@@ -77,6 +77,8 @@ export interface PrFeedback {
   viewerCanUpdate: boolean;
   /** The conversation is locked: only collaborators can comment. Absent when not locked, and in older saved discussions. */
   locked?: boolean;
+  /** On a locked conversation: the reader has write access to the repository, so can still comment. */
+  viewerCanWrite?: boolean;
   state: string;
   /** The latest timeline events, oldest first. Absent in older saved discussions. */
   events?: FeedbackEvent[];
@@ -99,6 +101,10 @@ export interface GitHubReviewThreads {
   baseSha: string;
   threads: GitHubReviewThread[];
 }
+/** Whether a locked conversation keeps the reader from commenting or replying: only write access can. */
+export const commentLocked = (feedback: Pick<PrFeedback, 'locked' | 'viewerCanWrite'> | undefined) =>
+  !!feedback?.locked && !feedback.viewerCanWrite;
+export const LOCKED_CONVERSATION = 'This conversation is locked. Only collaborators can comment.';
 /** GitHub's text for a reply to conversation feedback. */
 export const feedbackReplyBody = (sourceUrl: string, body: string) => `In reply to [this feedback](${sourceUrl}):\n\n${body}`;
 export interface ReviewThreadAction {

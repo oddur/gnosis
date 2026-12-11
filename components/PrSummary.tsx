@@ -1,4 +1,4 @@
-import { hasVisibleNavigationOverlay } from '../lib/workspace-navigation';
+import { hasVisibleNavigationOverlay, SCROLL_INTENT } from '../lib/workspace-navigation';
 import { registerSettled } from '../lib/test-settled';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
@@ -140,6 +140,7 @@ function ScrollKeeper() {
     panel.addEventListener('wheel', stop, { capture: true, passive: true });
     panel.addEventListener('pointerdown', stop, { capture: true });
     panel.addEventListener('keydown', stop, { capture: true });
+    panel.addEventListener(SCROLL_INTENT, stop, { capture: true });
     for (const type of ['wheel', 'pointerdown', 'keydown', 'focusin'])
       panel.addEventListener(type, watch, { capture: true, passive: true });
     return () => {
@@ -150,6 +151,7 @@ function ScrollKeeper() {
       panel.removeEventListener('wheel', stop, { capture: true });
       panel.removeEventListener('pointerdown', stop, { capture: true });
       panel.removeEventListener('keydown', stop, { capture: true });
+      panel.removeEventListener(SCROLL_INTENT, stop, { capture: true });
       for (const type of ['wheel', 'pointerdown', 'keydown', 'focusin']) panel.removeEventListener(type, watch, { capture: true });
       for (const shadow of shadows) shadow.removeEventListener('scroll', record, { capture: true });
       // Forget rows the virtualized lists have unmounted.
@@ -576,12 +578,14 @@ function PrSummaryContent({
     const timer = setTimeout(stop, 5000);
     element.addEventListener('wheel', stop, { passive: true });
     element.addEventListener('pointerdown', stop);
+    element.addEventListener(SCROLL_INTENT, stop);
     return () => {
       stop();
       cancelAnimationFrame(frame);
       clearTimeout(timer);
       element.removeEventListener('wheel', stop);
       element.removeEventListener('pointerdown', stop);
+      element.removeEventListener(SCROLL_INTENT, stop);
     };
   }, [activeUrl, position, tab]);
   const remember = () => {

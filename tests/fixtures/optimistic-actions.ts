@@ -346,12 +346,18 @@ export function installOptimisticActionsFixture(mocks: Record<string, unknown>, 
         publish(prUrl, ['discussion', 'metadata', 'signals']);
       },
       patches: () => service.layer.list().map((patch) => `${patch.change.action}:${patch.status}`),
-      /** Locks or unlocks the conversation on GitHub for a reader who is not a collaborator; shown on the next `refresh`. */
+      /**
+       * Locks or unlocks the conversation on GitHub for a reader without write access, who can still update the PR as
+       * its author can; shown on the next `refresh`.
+       */
       lock: (prUrl: string, locked: boolean) => {
         const feedback = github.get(prUrl)?.feedback;
         if (!feedback) throw Error(`No discussion for ${prUrl}`);
-        feedback.locked = locked || undefined;
-        feedback.viewerCanUpdate = !locked;
+        if (locked) Object.assign(feedback, { locked: true, viewerCanWrite: false });
+        else {
+          delete feedback.locked;
+          delete feedback.viewerCanWrite;
+        }
       },
     },
   });
