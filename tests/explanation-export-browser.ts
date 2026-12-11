@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, session } from 'electron';
 import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor } from './workbench-ready';
+import { assertDiffHues, diffHues } from './dependency-graph-hues';
 import { explanationExportHtml } from '../lib/explanation-export-html';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
 
@@ -485,6 +486,8 @@ void app.whenReady().then(async () => {
     ], 'the summary line');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
     assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
+    // The export draws the same hues as the app.
+    assertDiffHues(await js<Record<string, string>>(diffHues(graph)));
     await js(`${graph}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
     await wait(`${graphDrawn}&&!${graph}.querySelector('svg g.node.dg-fold')&&${graph}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens from its exported drawing');
     await js(`[...${graph}.querySelectorAll('.dependency-fold-controls button')].find(b=>b.textContent.startsWith('Hide 12')).click()`);

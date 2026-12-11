@@ -199,6 +199,11 @@ export function displayGraph(data: DependencyDiagramData, open: ReadonlySet<stri
  * "Removed", "Changed", "Moved") and reserves that row on unchanged nodes too, so the marks never move the layout.
  */
 export const DEPENDENCY_GRAPH_MARK = '%% dependency-graph';
+/**
+ * The line before an edge that changed only because one of its ends moved (`DisplayEdge.moved`): lib/diagram-theme.ts
+ * draws it in neutral ink, never as an added or removed import.
+ */
+export const MOVE_EDGE_MARK = '%% move';
 
 /** A label Mermaid reads as written: its specials as entity codes. */
 const labelPart = (text: string) =>
@@ -275,7 +280,9 @@ export function dependencyMermaid(
       to = ids.get(edge.to);
     if (!from || !to) continue;
     const words = edgeWords(edge);
-    if (edge.status === 'added') lines.push(`  ${from} ==>|${words}| ${to}`);
+    // A move's edges: dashed at the old place, solid at the new one, neither thick.
+    if (edge.moved) lines.push(`  ${MOVE_EDGE_MARK}`, edge.status === 'removed' ? `  ${from} -.->|${words}| ${to}` : `  ${from} -->|${words}| ${to}`);
+    else if (edge.status === 'added') lines.push(`  ${from} ==>|${words}| ${to}`);
     else if (edge.status === 'removed') lines.push(`  ${from} -.->|${words}| ${to}`);
     else lines.push(`  ${from} -->${words ? `|${words}|` : ''} ${to}`);
   }
@@ -368,7 +375,8 @@ export interface ListGroup {
 }
 
 const nodeMark = (node: DisplayNode): ChangeMark => (node.ghostOf ? 'moved' : node.status === 'moved' ? 'moved' : node.status === 'context' ? 'unchanged' : node.status);
-const edgeMark = (edge: DisplayEdge): ChangeMark => (edge.status === 'unchanged' ? 'unchanged' : edge.status);
+// A move's edge is a move, as the picture draws it: never an added or removed import.
+const edgeMark = (edge: DisplayEdge): ChangeMark => (edge.moved ? 'moved' : edge.status === 'unchanged' ? 'unchanged' : edge.status);
 const noteOf = (node: DisplayNode) => (node.ghostOf ? `${node.detail ? `${node.detail}, ` : ''}old place` : nodeNote(node));
 
 /**
@@ -445,9 +453,9 @@ export function listText(groups: readonly ListGroup[]): string {
 
 // ── The legend ──────────────────────────────────────────────────────────────
 
-export type LegendMark = 'edge-added' | 'edge-removed' | 'edge-unchanged' | 'node-added' | 'node-removed' | 'node-changed' | 'node-moved' | 'fold' | 'cycle';
+export type LegendMark = 'edge-added' | 'edge-removed' | 'edge-unchanged' | 'edge-moved' | 'node-added' | 'node-removed' | 'node-changed' | 'node-moved' | 'fold' | 'cycle';
 /** The legend's marks in a fixed order. */
-export const LEGEND_ORDER: readonly LegendMark[] = ['edge-added', 'edge-removed', 'edge-unchanged', 'node-added', 'node-removed', 'node-changed', 'node-moved', 'fold', 'cycle'];
+export const LEGEND_ORDER: readonly LegendMark[] = ['edge-added', 'edge-removed', 'edge-unchanged', 'edge-moved', 'node-added', 'node-removed', 'node-changed', 'node-moved', 'fold', 'cycle'];
 /** The legend shows this many marks, and folds the rest into "N more". */
 export const LEGEND_LIMIT = 5;
 
@@ -455,7 +463,7 @@ export const LEGEND_LIMIT = 5;
 export function legendMarks(display: DisplayGraph): LegendMark[] {
   const present = new Set<LegendMark>();
   for (const edge of display.edges) {
-    present.add(edge.status === 'added' ? 'edge-added' : edge.status === 'removed' ? 'edge-removed' : 'edge-unchanged');
+    present.add(edge.moved ? 'edge-moved' : edge.status === 'added' ? 'edge-added' : edge.status === 'removed' ? 'edge-removed' : 'edge-unchanged');
     if (edge.cycle) present.add('cycle');
   }
   for (const node of display.nodes) {
