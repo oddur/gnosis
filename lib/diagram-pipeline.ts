@@ -300,15 +300,15 @@ export async function drawDiagram(
  * The free checks' length issues: a label, label line, name, message, note, condition, trigger, member or edge label
  * over its limit (lib/mermaid-diagram.ts, lib/decision-diagram.ts, lib/state-diagram.ts, lib/class-diagram.ts). The
  * checks return plain messages, so their openings are matched here, in one place; tests/diagram-pipeline.test.ts runs
- * each check on an over-long label to keep this list in step with them. "Source too long" is not here: it means too
- * much was drawn, not a long label.
+ * each check on an over-long label to keep this list in step with them. Not here: "Source too long" (too much was
+ * drawn, not a long label) and "State name too long" (a state is named as the code names it, so shortening can't help;
+ * type names have no length check).
  */
 const LENGTH_ISSUES = [
   /^Node label (?:line )?too long: /,
   /^Participant label too long: /,
   /^Message text too long: /,
   /^Note too long: /,
-  /^State name too long: /,
   /^Edge label "[^]*" must be 1–\d+ words/,
   /^Condition "[^]*" is longer than \d+ words/,
   /^Trigger "[^]*" is longer than \d+ words/,
@@ -328,7 +328,7 @@ export const onlyLengthIssues = (issues: readonly string[]) => issues.length > 0
 export function shortenNote(issues: readonly string[], kind: DiagramIntent['kind']): string {
   return `\n\nThese labels are still too long:\n${issues
     .slice(0, 12)
-    .map((issue) => `- ${issue}`)
+    .map((issue) => `- ${issue.replace(/\n/g, '<br/>')}`)
     .join('\n')}\n\nShorten only these labels so each fits its limit. Keep the names that identify code (functions, types, fields, routes, constants) and drop the other words. Change nothing else: the same nodes, edges, order, roles and links.\n\n${diagramLabelLimits(kind === 'illustration' ? 'architecture' : kind)}`;
 }
 

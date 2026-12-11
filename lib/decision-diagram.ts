@@ -190,9 +190,9 @@ export function lintDecision(source: string): { outline: FlowOutline; decision: 
   issues.push(...mermaidHazards(source));
   const outline = outlineFlowchart(source);
   for (const node of outline.nodes) {
-    if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: "${node.label.slice(0, 50)}…".`);
+    if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: ${node.id} "${node.label.slice(0, 50)}…".`);
     for (const line of node.label.split('\n'))
-      if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
+      if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: ${node.id} "${line.slice(0, 50)}".`);
   }
   const read = readDecision(outline);
   return { outline, decision: read.decision, issues: [...new Set([...issues, ...read.issues])] };

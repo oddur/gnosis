@@ -32,25 +32,35 @@ export const DECISION_NOT_SIMULATION = `A fixed, ordered set of checks or branch
 export type MermaidDiagramKind = 'sequence' | 'architecture' | 'decision' | 'state' | 'class';
 
 /**
- * Every label length the kind's free checks enforce (lib/mermaid-diagram.ts, lib/decision-diagram.ts,
- * lib/state-diagram.ts, lib/class-diagram.ts), from their constants. Each Mermaid prompt states it, and the one
- * shortening call after the fix restates it (lib/diagram-pipeline.ts).
+ * The label lengths the kind's free checks enforce, and only those (lib/mermaid-diagram.ts `lintMermaid`,
+ * lib/decision-diagram.ts `lintDecision`, lib/state-diagram.ts `lintState`, lib/class-diagram.ts `lintClass`), from
+ * their constants. Each Mermaid prompt states it, and the one shortening call after the fix restates it
+ * (lib/diagram-pipeline.ts). State and type names are the code's names, so no advice here shortens them.
  */
 export function diagramLabelLimits(kind: MermaidDiagramKind): string {
-  const lines = [
-    `- Every label line (a node, state, type or participant name, and each line of a label broken with <br/>) fits in ${MERMAID_LIMITS.labelLine} characters, and a whole label, all its lines together, in ${MERMAID_LIMITS.label}.`,
-  ];
-  if (kind === 'architecture')
-    lines.push(
-      `- An edge label: 1–${MERMAID_LIMITS.edgeWords} words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.`
-    );
-  if (kind === 'sequence') lines.push(`- A message fits in ${MERMAID_LIMITS.message} characters, a note in ${MERMAID_LIMITS.note}.`);
-  if (kind === 'decision') lines.push(`- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`);
-  if (kind === 'state')
-    lines.push(`- A trigger is at most ${STATE_LIMITS.triggerWords} words, its tag and guard aside, and at most ${STATE_LIMITS.triggerChars} characters with its guard.`);
-  if (kind === 'class')
-    lines.push(`- A member line fits in ${CLASS_LIMITS.member} characters. A relation label is 1–${CLASS_LIMITS.relationWords} words.`);
+  const nodes = `- Every node label: each line (lines break at <br/>) fits in ${MERMAID_LIMITS.labelLine} characters, and the whole label, all its lines together, in ${MERMAID_LIMITS.label}.`;
+  const lines = {
+    architecture: [
+      nodes,
+      `- An edge label: 1–${MERMAID_LIMITS.edgeWords} words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.`,
+    ],
+    decision: [nodes, `- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`],
+    sequence: [
+      `- Each line of a participant label (lines break at <br/>) fits in ${MERMAID_LIMITS.labelLine} characters.`,
+      `- A message fits in ${MERMAID_LIMITS.message} characters, a note in ${MERMAID_LIMITS.note}.`,
+    ],
+    state: [
+      `- A state name is at most ${MERMAID_LIMITS.labelLine} characters in total.`,
+      `- A trigger is at most ${STATE_LIMITS.triggerWords} words, its tag and guard aside, and at most ${STATE_LIMITS.triggerChars} characters with its guard.`,
+    ],
+    class: [
+      `- A member line fits in ${CLASS_LIMITS.member} characters: shorten its parameters, never its name.`,
+      `- A relation label is 1–${CLASS_LIMITS.relationWords} words.`,
+      '- Type names are exactly the code\'s names, whatever their length.',
+    ],
+  }[kind];
+  const breaks = kind === 'architecture' || kind === 'decision' || kind === 'sequence';
   return `LABEL LENGTH (checked by code; a label over a limit fails the diagram)
 ${lines.join('\n')}
-- Over a limit? Keep the code's names and drop the other words, or break a node label with <br/>. Never put a full call with all its arguments in a label.`;
+- Over a limit? Keep the code's names and drop the other words${breaks ? ', or break a label with <br/>' : ''}. Never put a full call with all its arguments in a label.`;
 }

@@ -588,10 +588,10 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
       issues.push(`Too many messages (${outline.messages.length}, limit ${limits.messages}). Omit what does not serve the takeaway.`);
     for (const p of outline.participants)
       for (const line of p.label.split('\n'))
-        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Participant label too long: "${line.slice(0, 50)}".`);
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Participant label too long: ${p.id} "${line.slice(0, 50)}".`);
     for (const m of outline.messages) {
       if (!m.text) issues.push(`Message ${m.from} → ${m.to} has no text.`);
-      if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: "${m.text.slice(0, 50)}…".`);
+      if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: ${m.from} → ${m.to} "${m.text.slice(0, 50)}…".`);
     }
     for (const n of outline.notes) if (n.length > MERMAID_LIMITS.note) issues.push(`Note too long: "${n.slice(0, 50)}…".`);
     // Every band says what it marks, so colour is never the only signal: its first line is the note. A sequence
@@ -625,9 +625,9 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
       issues.push(`Too many subgraphs (${outline.subgraphs.length}, limit ${limits.subgraphs}).`);
     if (outline.edges.length > limits.edges) issues.push(`Too many edges (${outline.edges.length}, limit ${limits.edges}).`);
     for (const node of outline.nodes) {
-      if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: "${node.label.slice(0, 50)}…".`);
+      if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: ${node.id} "${node.label.slice(0, 50)}…".`);
       for (const line of node.label.split('\n'))
-        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: ${node.id} "${line.slice(0, 50)}".`);
     }
     for (const edge of outline.edges)
       if (edge.label && !edgeLabelFits(edge.label))

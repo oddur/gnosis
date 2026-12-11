@@ -768,7 +768,6 @@ void test('the length classifier knows every length issue the free checks report
     { issues: lintMermaid(`sequenceDiagram\n  A->>B: go\n  Note over A: ${long(MERMAID_LIMITS.note + 1)}`, 'sequence').issues, expect: /^Note too long/ },
     { issues: lintDecision(`flowchart TD\n  C1{${name}?} -->|yes| R1[no]`).issues, expect: /^Node label line too long/ },
     { issues: lintDecision(`flowchart TD\n  C1{${wordsOf(DECISION_LIMITS.conditionWords + 2, 'w')}?} -->|yes| R1[no]`).issues, expect: /^Condition/ },
-    { issues: lintState(`stateDiagram-v2\n  [*] --> ${name}\n  ${name} --> B : go`).issues, expect: /^State name too long/ },
     { issues: lintState(`stateDiagram-v2\n  [*] --> A\n  A --> B : ${wordsOf(STATE_LIMITS.triggerWords + 2, 'go')}`).issues, expect: /^Trigger/ },
     { issues: lintClass(`classDiagram\n  class A {\n    +${long(CLASS_LIMITS.member + 1, 'm')}()\n  }\n  A --> B`).issues, expect: /^Member .* too long/ },
     { issues: lintClass(`classDiagram\n  A --> B : ${wordsOf(CLASS_LIMITS.relationWords + 2, 'uses')}`).issues, expect: /^Relation label/ },
@@ -786,6 +785,8 @@ void test('the length classifier knows every length issue the free checks report
     'Check C1 ("x?") has no link: add one to the line of the code that makes this check.',
     'Mermaid could not parse or render it: Parse error on line 2',
     'The answer was not valid JSON. Return only the JSON object.',
+    // A state is named as the code names it: shortening can't help.
+    ...lintState(`stateDiagram-v2\n  [*] --> ${name}\n  ${name} --> B : go`).issues.filter((issue) => /^State name too long/.test(issue)),
   ])
     assert.equal(isLengthIssue(issue), false, issue);
   assert.equal(onlyLengthIssues([]), false);
@@ -806,7 +807,8 @@ void test('only labels still too long after the fix get one shortening call; any
   assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix', 'shorten']);
   const shorten = run.calls[2].content;
   assert.match(shorten, /<previous_diagram>/);
-  assert.ok(shorten.includes(label), 'it names the label to shorten');
+  assert.ok(shorten.includes(label), 'it quotes the label to shorten');
+  assert.match(shorten, /\bC "n+"/, 'and names its node');
   assert.ok(shorten.includes(diagramLabelLimits('architecture')), 'it restates the limits');
   // Mixed issues: dropped after the fix, with no extra call.
   const mixed = JSON.stringify({ title: 'x', mermaid: `flowchart LR\n  A[${label}] --> B[Two]` });
@@ -815,7 +817,9 @@ void test('only labels still too long after the fix get one shortening call; any
   assert.equal(outcome.status, 'dropped');
   assert.equal(outcome.calls, 2);
   assert.equal(outcome.shortened, undefined);
-  assert.match(outcome.reason ?? '', /^Failed its checks after one fix: /);
+  assert.equal(outcome.failedChecks, true);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix']);
+  assert.ok(outcome.reason?.includes(label.slice(0, 30)), 'the reason names the long label');
   // Still too long after shortening: dropped.
   run = stub([unmarked, tooLong, tooLong], []);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
@@ -823,7 +827,8 @@ void test('only labels still too long after the fix get one shortening call; any
   assert.equal(outcome.shortened, true);
   assert.equal(outcome.calls, 3);
   assert.equal(outcome.failedChecks, true);
-  assert.match(outcome.reason ?? '', /shortening labels once more: Node label line too long/);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'fix', 'shorten']);
+  assert.ok(outcome.reason?.includes(label.slice(0, 30)), 'the reason names the label still too long');
 });
 
 void test("every Mermaid prompt states its label limits from the checks' constants", () => {
@@ -837,7 +842,29 @@ void test("every Mermaid prompt states its label limits from the checks' constan
   for (const [kind, prompt, own] of prompts) {
     const limits = diagramLabelLimits(kind);
     assert.ok(prompt.includes(limits), `the ${kind} prompt carries its label limits`);
-    for (const value of [MERMAID_LIMITS.labelLine, MERMAID_LIMITS.label, ...own])
-      assert.match(limits, new RegExp(`(?<!\\d)${value}(?!\\d)`), `the ${kind} limits state ${value}`);
+    for (const value of own) assert.match(limits, new RegExp(`(?<!\\d)${value}(?!\\d)`), `the ${kind} limits state ${value}`);
   }
+});
+
+void test('each kind\'s limits block states only what its checks enforce', () => {
+  const states = (text: string, value: number) => new RegExp(`(?<!\\d)${value}(?!\\d)`).test(text);
+  const { labelLine, label } = MERMAID_LIMITS;
+  // Flowcharts check every node label's lines and its whole length, and allow <br/> breaks.
+  for (const kind of ['architecture', 'decision'] as const) {
+    const limits = diagramLabelLimits(kind);
+    assert.ok(states(limits, labelLine) && states(limits, label), kind);
+    assert.match(limits, /<br\/>/, kind);
+  }
+  // A sequence checks each line of a participant label, not its whole length.
+  const sequence = diagramLabelLimits('sequence');
+  assert.ok(states(sequence, labelLine));
+  assert.ok(!states(sequence, label), 'no whole-label limit for a sequence');
+  // A state name is checked whole against the line limit, and is the code's name: no <br/> advice.
+  const state = diagramLabelLimits('state');
+  assert.ok(states(state, labelLine));
+  assert.doesNotMatch(state, /<br\/>/);
+  // Type names have no length check: the class block states no name limit and no <br/> advice.
+  const klass = diagramLabelLimits('class');
+  assert.ok(!states(klass, labelLine) && !states(klass, label), 'no name limit for a class diagram');
+  assert.doesNotMatch(klass, /<br\/>/);
 });
