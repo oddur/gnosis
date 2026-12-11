@@ -20,19 +20,25 @@ export interface CallRecord {
 interface CallScope {
   calls: CallRecord[];
   stage: string;
+  /** Changes every system prompt in this scope, after the variant: the facts comparison's "before" arm. */
+  transform?: (systemPrompt: string) => string;
 }
 
 const scope = new AsyncLocalStorage<CallScope>();
 
-/** Runs `run` with its calls recorded into `calls`. */
-export function recordCalls<T>(calls: CallRecord[], run: () => Promise<T>): Promise<T> {
-  return scope.run({ calls, stage: 'other' }, run);
+/** Runs `run` with its calls recorded into `calls`, each system prompt changed by `transform` when given. */
+export function recordCalls<T>(
+  calls: CallRecord[],
+  run: () => Promise<T>,
+  transform?: (systemPrompt: string) => string
+): Promise<T> {
+  return scope.run({ calls, stage: 'other', ...(transform ? { transform } : {}) }, run);
 }
 
 /** Runs `run` with its calls labelled `name`, inside the current record. */
 export function inStage<T>(name: string, run: () => Promise<T>): Promise<T> {
   const current = scope.getStore();
-  return current ? scope.run({ calls: current.calls, stage: name }, run) : run();
+  return current ? scope.run({ ...current, stage: name }, run) : run();
 }
 
 export function instrumentProvider(provider: LLMProvider, variant: Variant): () => void {
@@ -40,8 +46,10 @@ export function instrumentProvider(provider: LLMProvider, variant: Variant): () 
   // eslint-disable-next-line @typescript-eslint/unbound-method
   const original = provider.generate;
   provider.generate = async (options) => {
-    const { systemPrompt, applied } = applyVariant(options.systemPrompt, variant);
     const current = scope.getStore();
+    const varied = applyVariant(options.systemPrompt, variant);
+    const applied = varied.applied;
+    const systemPrompt = current?.transform ? current.transform(varied.systemPrompt) : varied.systemPrompt;
     const record: CallRecord = {
       stage: current?.stage ?? 'other',
       inputChars: systemPrompt.length + options.content.length,

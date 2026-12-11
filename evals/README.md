@@ -207,6 +207,14 @@ Two arms explain the second push. The full rewrite runs the pipeline on the seco
 
 **Cost:** without diagrams, about 191 calls for the eight cases (typical range 167–254), about 1.6M input and 280k output tokens; with `--diagrams automatic`, about 395 (311–638). The two large cases alone with diagrams (`npm run eval:comprehension -- --update --diagrams automatic --only order-pricing-review,subscription-renewals-review --yes`): about 146 calls (116–254), about 1.4M input and 230k output tokens. `--dry-run` prints the estimate, and the large cases' share, and makes no call.
 
+### Known facts (`--facts`)
+
+`npm run eval:comprehension -- --facts` checks known facts (lib/known-facts.ts) before they ship: counts about the diff that code knows (files, test files, folders, commits, sections) are filled from placeholders, and a count left in prose that disagrees with them goes through the grounding path (one rewrite, then removal). Two arms explain each case with its Brief. The "before" arm takes the known-facts directive out of every system prompt and gives the grounding pass no facts. The "after" arm is the pipeline as the app runs it. The same deterministic checker (`verifyProseCounts`) reads the count claims about the diff in the Brief, the overview and the sections of both arms. The reader and the judge grade both arms on the case's questions.
+
+**The bar:** no wrong diff count after; accuracy after not lower than before; no question misled after that was not misled before. The report prints the claims correct per arm and place, the placeholders filled, the sentences removed for an unknown fact or a wrong count, both arms' metrics, and pass or FAIL for each part.
+
+**Cost:** per case and arm, the explanation as above, the Brief (1 call, plus 1 tighten rewrite when a check fails), a reader and a judge: about 160 calls for the nine cases (typical range 142–212), about 1.2M input and 220k output tokens. `--dry-run` prints the estimate and makes no call.
+
 ### First baseline, 2026-12-08
 
 Two runs of each configuration over the nine cases, model `claude-opus-5-5`, with the same reader and judge. The cells left as — were not reported for that run.

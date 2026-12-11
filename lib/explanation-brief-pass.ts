@@ -7,7 +7,12 @@ import {
   type BriefProblem,
   type ExplanationBrief,
 } from './explanation-brief';
-import { buildGroundingMaterial, removeUngroundedSentences, type GroundingSources } from './explanation-grounding';
+import {
+  buildGroundingMaterial,
+  removeUngroundedSentences,
+  type FactSource,
+  type GroundingSources,
+} from './explanation-grounding';
 import { parseModelJson } from './json-repair';
 import { PROSE_FORM_RULES } from './prose-style';
 import type { GenerateOptions } from './provider';
@@ -47,8 +52,15 @@ export interface BriefOptions {
   deadlineMs?: number;
 }
 
+/** What the known facts did to a Brief (lib/known-facts.ts): placeholders filled, unknown ones removed, wrong counts. */
+export interface BriefFactCounts {
+  filled: number;
+  unfilled: number;
+  miscounted: number;
+}
+
 export type BriefResult =
-  | { brief: ExplanationBrief; rewritten: boolean }
+  | { brief: ExplanationBrief; rewritten: boolean; facts?: BriefFactCounts }
   | { unavailable: string };
 
 export const BRIEF_DEADLINE_MS = 90_000;
@@ -75,7 +87,7 @@ const problemList = (problems: readonly BriefProblem[]) =>
   problems
     .map((problem) =>
       problem.items?.length
-        ? `- ${problem.message}\n${problem.items.map((item) => `  - \`${item.text}\` in: ${item.sentence.slice(0, 300)}`).join('\n')}`
+        ? `- ${problem.message}\n${problem.items.map((item) => `  - ${item.kind === 'count' ? `${item.text} (${item.reason ?? 'wrong count'})` : `\`${item.text}\``} in: ${item.sentence.slice(0, 300)}`).join('\n')}`
         : `- ${problem.message}`
     )
     .join('\n');
@@ -85,15 +97,42 @@ export function removeUngroundedFromBrief(
   brief: ExplanationBrief,
   material: ReturnType<typeof buildGroundingMaterial>
 ): ExplanationBrief {
-  const strip = (text: string) => (text ? removeUngroundedSentences(text, material).text : text);
+  return mapBrief(brief, (text) => (text ? removeUngroundedSentences(text, material).text : text));
+}
+
+/** Every prose field of a Brief, each mapped. */
+function mapBrief(brief: ExplanationBrief, map: (text: string) => string): ExplanationBrief {
   return {
-    headline: strip(brief.headline),
-    lede: strip(brief.lede),
-    whatChanged: brief.whatChanged.map((idea) => ({ ...idea, title: strip(idea.title), text: strip(idea.text) })),
-    why: strip(brief.why),
-    whatItMeans: strip(brief.whatItMeans),
-    takeaways: brief.takeaways.map(strip).filter(Boolean),
+    headline: map(brief.headline),
+    lede: map(brief.lede),
+    whatChanged: brief.whatChanged.map((idea) => ({ ...idea, title: map(idea.title), text: map(idea.text) })),
+    why: map(brief.why),
+    whatItMeans: map(brief.whatItMeans),
+    takeaways: brief.takeaways.map(map).filter(Boolean),
   };
+}
+
+/**
+ * The Brief with the placeholders code knows filled, and every sentence that holds one it could not fill removed, fail
+ * closed: an unknown fact is never shown, and never goes to the tighten rewrite. Pure.
+ */
+export function fillBriefFacts(
+  brief: ExplanationBrief,
+  material: ReturnType<typeof buildGroundingMaterial>,
+  facts: FactSource | undefined
+): { brief: ExplanationBrief; filled: number; unfilled: number } {
+  let filled = 0;
+  let unfilled = 0;
+  const out = mapBrief(brief, (text) => {
+    if (!text) return text;
+    const result = facts ? facts.fill(text) : { text, filled: 0 };
+    filled += result.filled;
+    if (!result.text.includes('{{')) return result.text;
+    const stripped = removeUngroundedSentences(result.text, material, (item) => item.kind === 'placeholder');
+    unfilled += stripped.removed;
+    return stripped.text;
+  });
+  return { brief: out, filled, unfilled };
 }
 
 export async function writeExplanationBrief(input: BriefInput, options: BriefOptions): Promise<BriefResult> {
@@ -126,20 +165,34 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
     }
     return normalizeBrief(value);
   };
+  const facts = input.sources.facts;
+  const counts: BriefFactCounts = { filled: 0, unfilled: 0, miscounted: 0 };
+  // Placeholders filled, and unknown ones removed, before any check reads the Brief.
+  const withFacts = (brief: ExplanationBrief | undefined) => {
+    if (!brief) return brief;
+    const result = fillBriefFacts(brief, material, facts);
+    counts.filled += result.filled;
+    counts.unfilled += result.unfilled;
+    return result.brief;
+  };
+  const factsOf = () => (counts.filled + counts.unfilled + counts.miscounted ? { facts: { ...counts } } : {});
   let draft: ExplanationBrief | undefined;
   try {
-    draft = await call(`${BRIEF_DIRECTIVE}\n${PROSE_FORM_RULES}`);
+    draft = withFacts(await call(`${BRIEF_DIRECTIVE}\n${PROSE_FORM_RULES}`));
   } catch (error) {
     options.signal?.throwIfAborted();
     return { unavailable: unavailableReason(error, deadline) };
   }
   const first = checkBrief(draft, sections, material);
-  if (!first.length && draft) return { brief: draft, rewritten: false };
+  counts.miscounted = first.flatMap((problem) => problem.items ?? []).filter((item) => item.kind === 'count').length;
+  if (!first.length && draft) return { brief: draft, rewritten: false, ...factsOf() };
   let tightened: ExplanationBrief | undefined;
   try {
-    tightened = await call(
-      BRIEF_TIGHTEN_DIRECTIVE,
-      `\n\nDRAFT BRIEF (to fix):\n${JSON.stringify(draft ?? {})}\n\nPROBLEMS:\n${problemList(first)}`
+    tightened = withFacts(
+      await call(
+        BRIEF_TIGHTEN_DIRECTIVE,
+        `\n\nDRAFT BRIEF (to fix):\n${JSON.stringify(draft ?? {})}\n\nPROBLEMS:\n${problemList(first)}`
+      )
     );
   } catch (error) {
     options.signal?.throwIfAborted();
@@ -150,7 +203,9 @@ export async function writeExplanationBrief(input: BriefInput, options: BriefOpt
   if (!candidate) return { unavailable: briefProblemReason(first) };
   const cleaned = removeUngroundedFromBrief(candidate, material);
   const last = checkBrief(cleaned, sections, material);
-  return last.length ? { unavailable: briefProblemReason(last) } : { brief: cleaned, rewritten: !!tightened };
+  return last.length
+    ? { unavailable: briefProblemReason(last) }
+    : { brief: cleaned, rewritten: !!tightened, ...factsOf() };
 }
 
 class UnreadableBrief extends Error {}

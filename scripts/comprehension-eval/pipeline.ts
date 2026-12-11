@@ -4,7 +4,8 @@ import { parseDiffLines } from '../../lib/diff-lines';
 import { buildIndexedHunks, formatHunkIndexForPrompt } from '../../lib/diff-parse';
 import type { Effort } from '../../lib/effort';
 import { excerptTally, normalizeSectionExcerpts } from '../../lib/explanation-excerpts';
-import { groundExplanationSections } from '../../lib/explanation-grounding-pass';
+import { addGroundingStats, groundExplanationSections, type GroundingStats } from '../../lib/explanation-grounding-pass';
+import { computeKnownFacts, factSource, type KnownFacts } from '../../lib/known-facts';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationInstructions } from '../../lib/explanation-options';
 import { explanationPublicApi } from '../../lib/explanation-outlines';
 import { GENERAL_DETECTED } from '../../lib/explanation-shape';
@@ -91,6 +92,11 @@ export interface PipelineInput {
    * each of its sections defined (by index), which kept sections keep as main's `carriedTerms` does.
    */
   previous?: { slides: Slide[]; overview: string; description: string; terms?: (SectionTerms | undefined)[] };
+  /**
+   * Known facts (lib/known-facts.ts), as main uses them: placeholders filled and counts checked in the grounding pass.
+   * On unless false. The facts comparison's "before" arm turns them off (and strips the directive from the prompts).
+   */
+  facts?: boolean;
 }
 
 export interface PipelineResult {
@@ -106,6 +112,10 @@ export interface PipelineResult {
   overviewDiagrams?: ExplanationDiagram[];
   /** With `previous`: what the update kept and wrote, or why it wrote every section. */
   reuse?: { kept: number; total: number; written: number; reason?: string };
+  /** The facts code knows about this explanation, whether or not the pass used them: the facts report reads them. */
+  knownFacts: KnownFacts;
+  /** The grounding pass's counts over the sections and the overview, known-fact counts included. */
+  grounding: GroundingStats;
 }
 
 export async function explainCase(input: PipelineInput): Promise<PipelineResult> {
@@ -373,6 +383,13 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     refineExplanationText({ drafts: slides, source: explanationSource, model, effort, instructions, signal, generate })
   );
   const groundingOptions = { model, effort, instructions, signal, generate };
+  // Known facts, as main computes them once the writers are done: the case's files and its sections. The cases are
+  // diffs only, so commits and the head are unknown, and this path draws no code-class tags.
+  const knownFacts = computeKnownFacts({
+    files: [...files.values()].map((file) => ({ path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions })),
+    sections: keptCount + slides.length,
+  });
+  const factsSource = input.facts === false ? {} : { facts: factSource(knownFacts) };
   const grounded = await stage('grounding', () =>
     groundExplanationSections(
       slides.map((slide, index) => ({
@@ -381,6 +398,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           diff: slide.diffHunks,
           context: [writerContexts[index], explanationSource],
           ...findingSources(outcome?.sources.get(topicId(index))),
+          ...factsSource,
         },
         fallbackTitle: topics[index].title,
         position: keptCount + index + 1,
@@ -389,6 +407,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     )
   );
   slides = grounded.sections;
+  let grounding = grounded.stats;
   excerptPass(true);
   // The written sections' terms and findings, by the id they were written under.
   const writtenTerms = new Map(slides.map((slide, index) => [slide.id, written[index].terms]));
@@ -437,6 +456,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
               diff: slides.flatMap((slide) => slide.diffHunks),
               context: [explanationSource, ...writerContexts],
               ...findingSources(outcome ? [...outcome.sources.values()].flat() : undefined),
+              ...factsSource,
             },
           },
         ],
@@ -444,6 +464,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       )
     );
     overview = groundedOverview.sections[0].narrative;
+    grounding = addGroundingStats(grounding, groundedOverview.stats);
   }
 
   const brief = input.brief
@@ -459,6 +480,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
               diff: slides.flatMap((slide) => slide.diffHunks),
               context: [explanationSource, ...writerContexts],
               ...findingSources(outcome ? [...outcome.sources.values()].flat() : undefined),
+              ...factsSource,
             },
           },
           { model, effort, signal, generate }
@@ -470,6 +492,8 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   return {
     plan,
     slides,
+    knownFacts,
+    grounding,
     ...(input.diagrams ? { overviewDiagrams: drawn.get('overview') ?? [] } : {}),
     ...(reuse ? { reuse } : {}),
     ...(brief ? { brief } : {}),

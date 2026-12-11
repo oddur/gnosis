@@ -15,11 +15,15 @@
  * code material like the diff, but only for a sentence that references the finding (`[F3]`). Every reference must name
  * a checked finding of the right kind: never an open question, and an author claim only in a sentence that credits the
  * author (lib/research-findings.ts).
+ *
+ * Known facts (lib/known-facts.ts) add two more checks, both code-owned: a `{{fact_name}}` placeholder left in prose is
+ * an item (code could not fill it, so its sentence goes), and with `facts` given, a count about the diff that disagrees
+ * with what code counted ("changes 12 files" when it changes 5) is an item too.
  */
 
 import { STANDARD_LIBRARY_NAMES } from './grounding-stdlib';
 
-export type GroundingKind = 'identifier' | 'path' | 'literal' | 'finding';
+export type GroundingKind = 'identifier' | 'path' | 'literal' | 'finding' | 'count' | 'placeholder';
 export type FindingRefKind = 'fact' | 'author-claim' | 'open-question';
 
 export interface UngroundedItem {
@@ -77,7 +81,20 @@ export interface GroundingSources {
   findings?: readonly FindingMaterial[];
   /** Author text given directly (a PR description). */
   author?: readonly (string | null | undefined)[];
+  /** Facts code knows about the diff (lib/known-facts.ts `factSource`): placeholders are filled, counts are checked. */
+  facts?: FactSource;
 }
+
+/** What the grounding pass needs from the known facts: filling placeholders, and checking one sentence's counts. */
+export interface FactSource {
+  /** The text with every placeholder code knows filled; unknown ones are left as written. */
+  fill(text: string): { text: string; filled: number };
+  /** The count claims in one sentence that disagree with the facts, each with the right value as its reason. */
+  check(sentence: string): { text: string; reason: string }[];
+}
+
+/** A known-fact placeholder in prose, `{{files_changed}}` (lib/known-facts.ts). */
+export const FACT_PLACEHOLDER = /\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/g;
 
 /** Context blocks that are prose for the writer, not code: they never ground a name. */
 const PROSE_TAGS = [
@@ -738,6 +755,14 @@ export function splitSentences(text: string): string[] {
   return sentences;
 }
 
+/** The placeholders a piece of prose holds outside inline code, as written (`{{files_changed}}`). */
+export function placeholdersIn(text: string): string[] {
+  let masked = text;
+  for (const span of codeSpans(text))
+    masked = masked.slice(0, span.start) + ' '.repeat(span.end - span.start) + masked.slice(span.end);
+  return [...masked.matchAll(FACT_PLACEHOLDER)].map((match) => match[0]);
+}
+
 /** `[F3]` and `[F3, F5]` references to research findings in prose; never a Markdown link's text (`[F3](…)`). */
 export const FINDING_REF = /\[(F\d+(?:\s*,\s*F\d+)*)\](?!\()/g;
 
@@ -835,6 +860,13 @@ function sentenceItems(sentence: string, material: GroundingMaterial, cover?: Co
   const span = cover?.span ?? sentence;
   // A bad reference is reported where it is written; whether the author is credited reads the whole covered span.
   const items: UngroundedItem[] = findingItems(sentence, refs, material, span);
+  // A placeholder left in prose: code could not fill it, so the sentence goes. Never one inside code.
+  for (const name of placeholdersIn(sentence))
+    if (!items.some((other) => other.text === name))
+      items.push({ text: name, kind: 'placeholder', sentence: sentence.trim(), reason: 'a fact code could not fill' });
+  for (const claim of material.sources.facts?.check(sentence) ?? [])
+    if (!items.some((other) => other.text === claim.text))
+      items.push({ text: claim.text, kind: 'count', sentence: sentence.trim(), reason: claim.reason });
   const example = marksExample(sentence);
   // Names a finding shows ground only in the sentences that reference covers.
   const covering = cover?.refs ?? refs;
@@ -883,15 +915,19 @@ export function checkGrounding(markdown: string, material: GroundingMaterial): U
   return items;
 }
 
+type Fails = (sentence: string, material: GroundingMaterial, cover?: Coverage) => boolean;
+
 /** The text of a unit without the sentences that hold an ungrounded item; how many it dropped. */
-function keepGrounded(text: string, material: GroundingMaterial): { text: string; removed: number } {
+function keepGrounded(text: string, material: GroundingMaterial, fails: Fails): { text: string; removed: number } {
   const sentences = coveredSentences(text);
-  const failed = new Set(sentences.filter(({ sentence, cover }) => sentenceItems(sentence, material, cover).length).map(({ sentence }) => sentence));
+  const failed = new Set(
+    sentences.filter(({ sentence, cover }) => fails(sentence, material, cover)).map(({ sentence }) => sentence)
+  );
   // A sentence whose covering reference goes stays only if it is grounded without that cover.
   const kept = sentences.filter(({ sentence, cover }) => {
     if (failed.has(sentence)) return false;
     const closing = sentences.find((other) => other.cover === cover && findingRefs(other.sentence).length);
-    return !closing || !failed.has(closing.sentence) || !sentenceItems(sentence, material).length;
+    return !closing || !failed.has(closing.sentence) || !fails(sentence, material);
   });
   return kept.length === sentences.length
     ? { text, removed: 0 }
@@ -905,8 +941,12 @@ function keepGrounded(text: string, material: GroundingMaterial): { text: string
  */
 export function removeUngroundedSentences(
   markdown: string,
-  material: GroundingMaterial
+  material: GroundingMaterial,
+  /** Only items this accepts remove a sentence, such as placeholders alone. Every item by default. */
+  only?: (item: UngroundedItem) => boolean
 ): { text: string; removed: number } {
+  const fails: Fails = (sentence, own, cover) =>
+    sentenceItems(sentence, own, cover).some((item) => !only || only(item));
   const blocks = parseBlocks(markdown);
   let removed = 0;
   const out: (Block & { emptied?: boolean })[] = [];
@@ -924,7 +964,7 @@ export function removeUngroundedSentences(
         out.push(block);
         break;
       case 'heading': {
-        const found = sentenceItems(headingText(block.lines[0]), material).length;
+        const found = fails(headingText(block.lines[0]), material);
         if (found) removed++;
         else out.push(block);
         break;
@@ -932,12 +972,12 @@ export function removeUngroundedSentences(
       case 'table': {
         // A table whose header, or every body row, names ungrounded code goes whole; its heading may go with it.
         const body = block.lines.length - Math.min(2, block.lines.length);
-        if (sentenceItems(block.lines[0], material).length) {
+        if (fails(block.lines[0], material)) {
           removed += Math.max(1, body);
           out.push({ type: 'blank', lines: [''], emptied: true });
           break;
         }
-        const rows = block.lines.filter((row, index) => index < 2 || !sentenceItems(row, material).length);
+        const rows = block.lines.filter((row, index) => index < 2 || !fails(row, material));
         removed += block.lines.length - rows.length;
         if (body > 0 && rows.length <= 2) out.push({ type: 'blank', lines: [''], emptied: true });
         else out.push({ ...block, lines: rows });
@@ -946,7 +986,7 @@ export function removeUngroundedSentences(
       case 'paragraph':
       case 'quote': {
         const text = block.type === 'quote' ? quoteText(block.lines) : block.lines.join('\n');
-        const kept = keepGrounded(text, material);
+        const kept = keepGrounded(text, material, fails);
         removed += kept.removed;
         if (!kept.removed) out.push(block);
         else if (kept.text) {
@@ -956,7 +996,7 @@ export function removeUngroundedSentences(
         break;
       }
       case 'item': {
-        const kept = keepGrounded(itemText(block), material);
+        const kept = keepGrounded(itemText(block), material, fails);
         removed += kept.removed;
         if (!kept.removed) out.push(block);
         else if (kept.text) out.push({ ...block, lines: [block.prefix + kept.text] });

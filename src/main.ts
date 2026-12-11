@@ -226,6 +226,7 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
+import { computeKnownFacts, factSource, type KnownFactsInput } from '../lib/known-facts';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
 import { createFindingsCache } from '../lib/research-cache';
@@ -3917,6 +3918,13 @@ async function runExplanationGeneration(
     // Local work (item 7): files left out for privacy are never read, not even as context, and the prompt does not name them.
     const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
     const worktree = source instanceof WorktreeDiffSource ? source : undefined;
+    // Known facts (lib/known-facts.ts): what code counts about the diff, so prose never states a wrong count. Sections
+    // and code-class tags join once the writers are done. A working tree has no commits or head of its own.
+    const factsBase: KnownFactsInput = {
+      files: allChangedFiles.map((file) => ({ path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions })),
+      includedPaths: normalFiles.map((file) => file.filename),
+      ...(worktree ? {} : { commits: prData.commitCount, headSha: prData.headSha }),
+    };
     worktree?.withhold(withheld);
     const filteredDiff = filterDiff(worktree ? await worktree.getDiff() : diff, excludedPaths);
     const described = excluded.filter((file) => !withheld.has(file.path));
@@ -4603,7 +4611,11 @@ async function runExplanationGeneration(
               reviewId,
               groundedDraft(
                 { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks, {}, {}) },
-                { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
+                {
+                  diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)),
+                  // The planned count while writing: "Other changes" may still join, and tags are not all known yet.
+                  facts: factSource(computeKnownFacts({ ...factsBase, sections: keptCount + sortedTopics.length, sectionAlternatives: [keptCount + sortedTopics.length + 1] })),
+                },
                 { fallbackTitle: topic.title, position: slideNum }
               )
             );
@@ -4743,6 +4755,15 @@ async function runExplanationGeneration(
       if (text.details) slide.details = text.details;
       else delete slide.details;
     }
+    // The known facts, now that every section and tag is written. "Other changes" joins when a hunk is left unassigned.
+    const writtenCount = (update?.kept.length ?? 0) + resolvedSlides.length;
+    const otherSection = focusOther.length > 0 || indexedHunks.some((hunk) => !assignedIds.has(hunk.id));
+    const knownFacts = factSource(computeKnownFacts({
+      ...factsBase,
+      sections: writtenCount + (otherSection ? 1 : 0),
+      sectionAlternatives: [writtenCount],
+      hunkTags: [...(update?.kept ?? []), ...resolvedSlides].flatMap((slide) => Object.values(slide.hunkTags ?? {}).map((entry) => entry.tag)),
+    }));
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
@@ -4755,7 +4776,7 @@ async function runExplanationGeneration(
     const groundedSections = await groundExplanationSections(
       resolvedSlides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
+        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)), facts: knownFacts },
         fallbackTitle: plannerTitles.get(slide.id),
         // Its number once kept sections join (numberSections).
         position: (update?.kept.length ?? 0) + index + 1,
@@ -4818,6 +4839,7 @@ async function runExplanationGeneration(
             context: [explanationSource, ...writerSources.values()],
             // Kept sections' findings: their ids stay valid, though their lines are not saved to ground names.
             findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
+            facts: knownFacts,
           },
         }],
         groundingOptions
@@ -4858,13 +4880,14 @@ async function runExplanationGeneration(
             diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
             context: [explanationSource, ...writerSources.values()],
             findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
+            facts: knownFacts,
           },
         },
         { model, effort, conventions: request.instructions, signal, generate: (options: GenerateOptions) => providerWithin(provider, 'explanation').generate(options) }
       );
       if ('brief' in written) {
         brief = written.brief;
-        explanationBuilds.event(reviewId, { type: 'brief', status: 'done', note: briefActivityNote(written.brief, written.rewritten) });
+        explanationBuilds.event(reviewId, { type: 'brief', status: 'done', note: briefActivityNote(written.brief, written.rewritten, written.facts) });
       } else {
         briefUnavailable = written.unavailable;
         console.warn(`[brief] ${reviewId}: ${written.unavailable}`);

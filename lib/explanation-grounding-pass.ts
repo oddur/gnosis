@@ -6,6 +6,7 @@ import {
   removeUngroundedSentences,
   termMarkers,
   ungroundedInSpan,
+  type FactSource,
   type GroundingMaterial,
   type GroundingSources,
   type UngroundedItem,
@@ -46,6 +47,12 @@ export interface GroundingStats {
   removed: number;
   /** Ungrounded items found on the first check. */
   ungrounded: number;
+  /** Known-fact placeholders code filled (lib/known-facts.ts). Absent when none. */
+  filled?: number;
+  /** Placeholders code could not fill: their sentences were removed. Absent when none. */
+  unfilled?: number;
+  /** Counts about the diff that disagreed with the known facts on the first check. Absent when none. */
+  miscounted?: number;
 }
 export const emptyGroundingStats = (): GroundingStats => ({
   checked: 0,
@@ -54,6 +61,12 @@ export const emptyGroundingStats = (): GroundingStats => ({
   removed: 0,
   ungrounded: 0,
 });
+/** The known-fact counts, only those above zero: stats without facts read as they always did. */
+const factCounts = (counts: Pick<GroundingStats, 'filled' | 'unfilled' | 'miscounted'>) =>
+  Object.fromEntries(Object.entries(counts).filter(([, value]) => typeof value === 'number' && value > 0)) as Pick<
+    GroundingStats,
+    'filled' | 'unfilled' | 'miscounted'
+  >;
 export function addGroundingStats(a: GroundingStats, b: GroundingStats): GroundingStats {
   return {
     checked: a.checked + b.checked,
@@ -61,6 +74,11 @@ export function addGroundingStats(a: GroundingStats, b: GroundingStats): Groundi
     rewritten: a.rewritten + b.rewritten,
     removed: a.removed + b.removed,
     ungrounded: a.ungrounded + b.ungrounded,
+    ...factCounts({
+      filled: (a.filled ?? 0) + (b.filled ?? 0),
+      unfilled: (a.unfilled ?? 0) + (b.unfilled ?? 0),
+      miscounted: (a.miscounted ?? 0) + (b.miscounted ?? 0),
+    }),
   };
 }
 
@@ -71,6 +89,9 @@ export function groundingActivityNote(stats: GroundingStats): string | undefined
   const parts = [
     stats.removed > 0 && `Removed ${plural(stats.removed, 'claim')} we couldn't trace to the code`,
     stats.rewritten > 0 && `${plural(stats.rewritten, 'section')} corrected from the code`,
+    !!stats.miscounted && `${plural(stats.miscounted, 'wrong count')} corrected or removed`,
+    !!stats.unfilled && `${plural(stats.unfilled, 'unknown fact')} removed`,
+    !!stats.filled && `${plural(stats.filled, 'fact')} filled from the code`,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'All named code traced';
 }
@@ -82,6 +103,7 @@ These names or values do not appear in the sources you were given. Remove them o
 - A name or value is correct only when it appears in SOURCE. When the source does not give the right one, remove the sentence or say the same thing without the name.
 - Text the PR author wrote is a claim, not evidence: credit it ("The description says…") or leave it out.
 - Research findings: a listed reference like [F3] that names no checked finding, or an open question, goes with its claim. A listed author-claim reference stays only in a sentence that credits the author ("The description says … [F3]"). A listed name that only a finding's lines show needs that finding's id after the claim ([F3]); add no other ids.
+- A listed count gives the right value in its reason: write the placeholder it names, or remove the count. Never write another number for it.
 - Keep every \`\`\`excerpt fenced block and every [[term-id]] or [[term-id|shown text]] marker byte-for-byte. You may remove one with its sentence; never add one.
 - Keep the Markdown structure valid.
 ${REVIEW_PROSE_DIRECTIVE}
@@ -92,7 +114,7 @@ const listItems = (items: readonly UngroundedItem[]) =>
   items
     .map(
       (item) =>
-        `- ${item.kind === 'finding' ? item.text : `\`${item.text}\``} (${item.reason ?? item.kind}), in: ${item.sentence.slice(0, 400)}`
+        `- ${item.kind === 'finding' || item.kind === 'count' ? item.text : `\`${item.text}\``} (${item.reason ?? item.kind}), in: ${item.sentence.slice(0, 400)}`
     )
     .join('\n');
 
@@ -311,17 +333,36 @@ async function groundSection<T extends GroundedText>(
   options: GroundingPassOptions
 ): Promise<{ text: T; stats: GroundingStats }> {
   const material = buildGroundingMaterial(section.sources);
-  const stats = { ...emptyGroundingStats(), checked: 1 };
-  const items = sectionItems(section.draft, material);
-  if (!items.length) return { text: section.draft, stats: { ...stats, grounded: 1 } };
+  const stats: GroundingStats = { ...emptyGroundingStats(), checked: 1 };
+  // Known facts first: code fills the placeholders it knows; one it cannot fill stays, and its sentence goes below.
+  const facts = section.sources.facts;
+  const filled = facts ? fillSectionFacts(section.draft, facts) : { text: section.draft, filled: 0 };
+  const draft = filled.text;
+  let filledCount = filled.filled;
+  const items = sectionItems(draft, material);
+  const done = (text: T, extra: Partial<GroundingStats>) => {
+    const out: GroundingStats = { ...stats, ...extra };
+    if (filledCount) out.filled = filledCount;
+    const unfilled = items.filter((item) => item.kind === 'placeholder').length;
+    const miscounted = items.filter((item) => item.kind === 'count').length;
+    if (unfilled) out.unfilled = unfilled;
+    if (miscounted) out.miscounted = miscounted;
+    return { text, stats: out };
+  };
+  if (!items.length) return done(draft, { grounded: 1 });
   stats.ungrounded = items.length;
-  // Only the fields the rewrite sees count for it; checks, focus and file notes are only removed.
-  const rewritable = checkGrounding(rewritableText(section.draft), material);
-  let text = section.draft;
+  // Only the fields the rewrite sees count for it; checks, focus and file notes are only removed. A placeholder code
+  // could not fill is never rewritten: its sentence goes.
+  const rewritable = checkGrounding(rewritableText(draft), material).filter((item) => item.kind !== 'placeholder');
+  let text = draft;
   if (rewritable.length) {
     try {
-      const fixed = await rewriteSection(section.draft, rewritable, sourceText(section.sources), options);
-      text = { ...section.draft, ...fixed };
+      const fixed = await rewriteSection(draft, rewritable, sourceText(section.sources), options);
+      const refilled = facts
+        ? fillSectionFacts({ ...draft, ...fixed }, facts)
+        : { text: { ...draft, ...fixed }, filled: 0 };
+      text = refilled.text;
+      filledCount += refilled.filled;
       if (!checkGrounding(rewritableText(text), material).length) stats.rewritten = 1;
     } catch (error) {
       options.signal?.throwIfAborted();
@@ -329,12 +370,30 @@ async function groundSection<T extends GroundedText>(
         '[grounding] Rewrite unavailable; removing the sentences instead:',
         error instanceof Error ? error.message.slice(0, 180) : 'Unknown failure'
       );
-      text = section.draft;
+      text = draft;
     }
   }
   const result = removeUngrounded(text, material, { fallbackTitle: section.fallbackTitle, position: section.position });
-  stats.removed = result.removed;
-  return { text: result.text, stats };
+  return done(result.text, { removed: result.removed });
+}
+
+/** Every prose field of a section with the placeholders code knows filled (lib/known-facts.ts). Pure. */
+export function fillSectionFacts<T extends GroundedText>(draft: T, facts: FactSource): { text: T; filled: number } {
+  let filled = 0;
+  const fill = (text: string) => {
+    const result = facts.fill(text);
+    filled += result.filled;
+    return result.text;
+  };
+  const out = { ...draft };
+  if (draft.title) out.title = fill(draft.title);
+  out.narrative = fill(draft.narrative);
+  if (draft.details !== undefined) out.details = fill(draft.details);
+  if (draft.reviewFocus) out.reviewFocus = fill(draft.reviewFocus);
+  if (draft.reviewChecks) out.reviewChecks = draft.reviewChecks.map((check) => ({ ...check, text: fill(check.text) }));
+  if (draft.fileSummaries)
+    out.fileSummaries = draft.fileSummaries.map((file) => ({ ...file, summary: fill(file.summary) }));
+  return filled ? { text: out, filled } : { text: draft, filled: 0 };
 }
 
 /**
@@ -374,5 +433,6 @@ export function groundedDraft<T extends GroundedText>(
   titles: TitleFallback = {}
 ): T {
   const material = buildGroundingMaterial(sources);
-  return sectionItems(draft, material).length ? removeUngrounded(draft, material, titles).text : draft;
+  const filled = sources.facts ? fillSectionFacts(draft, sources.facts).text : draft;
+  return sectionItems(filled, material).length ? removeUngrounded(filled, material, titles).text : filled;
 }

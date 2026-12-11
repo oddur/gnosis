@@ -1,3 +1,4 @@
+import { KNOWN_FACTS_DIRECTIVE } from './known-facts';
 import { PROSE_STYLE_RULES } from './prose-style';
 
 /**
@@ -27,6 +28,8 @@ Introduce an illustrative value that is not in the code with "for example". Neve
 ${PROSE_STYLE_RULES}
 
 ${AUTHOR_CLAIMS_DIRECTIVE}
+
+${KNOWN_FACTS_DIRECTIVE}
 `;
 
 /**

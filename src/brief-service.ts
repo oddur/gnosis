@@ -9,6 +9,7 @@ import { PROVIDERS, type Provider } from '../lib/models';
 import { explanationModel } from '../lib/explanation-options';
 import { BRIEF_MIN_SECTIONS, briefActivityNote, readSavedBrief } from '../lib/explanation-brief';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
+import { computeKnownFacts, factSource } from '../lib/known-facts';
 import { withoutCheckMarks } from '../lib/narrative-review';
 import type { Preferences, ReviewGuide } from '../lib/types';
 
@@ -123,6 +124,21 @@ export function createBriefService(deps: Dependencies) {
           context: review.slides.flatMap((slide) => slide.contextSnippets ?? []),
           findings: (review.findings ?? []).map((finding) => ({ id: finding.id, kind: finding.kind, text: '' })),
           author: [review.prDescription],
+          // Known facts from what the saved explanation keeps: its files, head and sections. Commits are not saved, so
+          // {{commits}} is unknown here and its sentence goes; an explanation saved without its files knows no counts.
+          ...(review.changedFiles
+            ? {
+                facts: factSource(
+                  computeKnownFacts({
+                    files: review.changedFiles.map((file) => ({ path: file.filename, status: file.status, additions: file.additions, deletions: file.deletions })),
+                    ...(review.local ? {} : { headSha: review.headSha }),
+                    sections: review.slides.length,
+                    sectionAlternatives: [review.slides.filter((slide) => slide.id !== 'other-changes').length],
+                    hunkTags: review.slides.flatMap((slide) => Object.values(slide.hunkTags ?? {}).map((entry) => entry.tag)),
+                  })
+                ),
+              }
+            : {}),
         },
       },
       { model, effort, conventions: prefs.instructions, signal, generate }
@@ -156,7 +172,7 @@ export function createBriefService(deps: Dependencies) {
     }
     deps.saved(reviewId);
     if ('brief' in written) {
-      deps.activity?.finish(taskId, 'completed', briefActivityNote(written.brief, written.rewritten));
+      deps.activity?.finish(taskId, 'completed', briefActivityNote(written.brief, written.rewritten, written.facts));
       return { status: 'written' };
     }
     console.warn(`[brief] ${reviewId}: ${written.unavailable}`);

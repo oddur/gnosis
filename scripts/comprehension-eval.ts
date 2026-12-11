@@ -57,10 +57,11 @@ import { loadVariant, VARIANT_FIELDS, type Variant } from './comprehension-eval/
 import { buildIndexedHunks } from '../lib/diff-parse';
 import { serialRenderer, startElectronRenderer } from './diagram-eval/render';
 import { pipelineRender } from './diagram-eval/pipeline-adapter';
+import { factsArm, factsRunCost, formatFactsCost, formatFactsReport, newMisleads, withoutFactsDirective, type FactsArm, type FactsRun } from './comprehension-eval/facts';
 import { completedRuns, formatUpdateCost, formatUpdateReport, updateRegressions, updateRunCost, type UpdateRun } from './comprehension-eval/update';
 
 /**
- * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
+ * npm run eval:comprehension -- --yes [--dry-run] [--brief] [--update] [--facts] [--research] [--set default|context|update] [--runs N] [--parallel N] [--cases a,b] [--variant <name>]
  *
  * How well a reader understands a PR from its explanation alone. For each case in tests/fixtures/comprehension-eval/,
  * the app's explanation pipeline explains the diff (scripts/comprehension-eval/pipeline.ts); a reader model answers
@@ -75,6 +76,10 @@ import { completedRuns, formatUpdateCost, formatUpdateReport, updateRegressions,
  *
  * `--update` runs the update comparison instead (scripts/comprehension-eval/update.ts), on the update set: each case's
  * second push explained whole, and as an update that keeps the first push's unchanged sections.
+ *
+ * `--facts` runs the facts comparison instead (scripts/comprehension-eval/facts.ts): each case explained with its Brief
+ * before and after known facts (lib/known-facts.ts); the count claims about the diff checked in both, the placeholders
+ * filled, the sentences removed, and accuracy and misleads.
  */
 
 async function confirm(options: ComprehensionOptions, message: string): Promise<boolean> {
@@ -400,6 +405,7 @@ async function main() {
   const variant = loadVariant(options.variant);
   if (options.brief) return runBriefComparison(options, cases, variant);
   if (options.update) return runUpdateComparison(options, cases, variant);
+  if (options.facts) return runFactsComparison(options, cases, variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);
   const message =
     formatCost(cost, cases.length, options.runs, options.provider, options.model, options.research) +
@@ -773,6 +779,150 @@ async function runUpdateComparison(options: ComprehensionOptions, cases: readonl
   console.log(`\n${formatUpdateReport(runs)}`);
   if (failed) console.log(`\n${failed} case run${failed === 1 ? '' : 's'} failed; see their dumps.`);
   console.log(`\nCalls in all: ${all.length}. Per-case dumps: ${folder}`);
+}
+
+/**
+ * One case and run of the facts comparison: the "before" arm (no known-facts directive, no facts in the grounding pass)
+ * and the "after" arm (as the app runs now), each explained with its Brief, read and judged. Writes its dump.
+ */
+async function runFactsCase(
+  item: ComprehensionCase,
+  run: number,
+  options: ComprehensionOptions,
+  folder: string,
+  signal: AbortSignal,
+  research?: { deps: ResearchDeps; pr: ResearchPr }
+): Promise<{ result: FactsRun; calls: CallRecord[] }> {
+  const name = options.runs > 1 ? `${item.id}.run${run}` : item.id;
+  const result: FactsRun = { caseId: item.id, run };
+  const calls: CallRecord[] = [];
+  const dump: Record<string, unknown> = { id: item.id, run, mode: 'facts', provider: options.provider, model: options.model, effort: options.effort, title: item.title };
+  const generate: Generate = getProvider(options.provider).generate.bind(getProvider(options.provider));
+  for (const arm of ['before', 'after'] as const) {
+    try {
+      const armResult = await recordCalls(
+        calls,
+        async (): Promise<FactsArm> => {
+          const explained = await explainCase({
+            title: item.title,
+            description: item.description,
+            diff: caseDiff(item),
+            provider: options.provider,
+            model: options.model,
+            effort: options.effort,
+            signal,
+            stage: inStage,
+            brief: true,
+            facts: arm === 'after',
+            ...(research ? { research } : {}),
+          });
+          const rendered = renderExplanation(explained.explanation);
+          const graded = await readAndGrade(generate, item, run, item.questions, rendered, options, signal, `${arm}-`);
+          const value = factsArm({
+            graded: graded.graded,
+            explanation: explained.explanation,
+            ...(explained.brief ? { brief: explained.brief } : {}),
+            facts: explained.knownFacts,
+            grounding: explained.grounding,
+          });
+          dump[arm] = {
+            facts: explained.knownFacts,
+            grounding: explained.grounding,
+            claims: value.claims,
+            brief: explained.brief && 'brief' in explained.brief ? briefMarkdown(explained.brief.brief, explained.explanation.sections.map((section) => section.title)) : explained.brief,
+            markdown: rendered.markdown,
+            reading: graded.dump,
+          };
+          return value;
+        },
+        arm === 'before' ? withoutFactsDirective : undefined
+      );
+      result[arm] = armResult;
+    } catch (error) {
+      dump[`${arm}Error`] = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      console.log(`[eval:comprehension] ${name} (${arm}) failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (signal.aborted) break;
+    }
+  }
+  dump.calls = { ...summarizeCalls(calls), list: calls };
+  await fs.writeFile(path.join(folder, `${name}.json`), JSON.stringify(dump, null, 2) + '\n');
+  return { result, calls };
+}
+
+/** `--facts`: each case before and after known facts, with its Brief (scripts/comprehension-eval/facts.ts). */
+async function runFactsComparison(options: ComprehensionOptions, cases: readonly ComprehensionCase[], variant: Variant) {
+  const cost = factsRunCost(cases.map(changedFiles), options.runs);
+  const message =
+    formatFactsCost(cost, cases.length, options.runs, options.provider, options.model) +
+    `\nCase set: ${options.set} (${cases.length} case${cases.length === 1 ? '' : 's'}: ${cases.map((item) => item.id).join(', ')}).` +
+    `\nVariant: ${variant.name}${variant.description ? ` (${variant.description})` : ''}. Research before writing: ${options.research ? 'on' : 'off'}.`;
+  if (options.dryRun) {
+    console.log(`${message}\nDry run: nothing was called.`);
+    return;
+  }
+  if (!(await confirm(options, message))) return;
+  const folder = path.resolve(__dirname, '../.impeccable/comprehension-eval', `facts-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  await fs.mkdir(folder, { recursive: true });
+  const abort = new AbortController();
+  const interrupt = () => {
+    if (abort.signal.aborted) process.exit(130);
+    console.log('\nStopping: no more cases start. Press Ctrl-C again to quit at once.');
+    abort.abort(new Error('Interrupted'));
+  };
+  process.on('SIGINT', interrupt);
+  const restore = instrumentProvider(getProvider(options.provider), variant);
+  const research = options.research ? await researchSetup(cases) : undefined;
+  const jobs = Array.from({ length: options.runs }, (_, index) => cases.map((item) => ({ item, run: index + 1 }))).flat();
+  const runs: FactsRun[] = [];
+  const allCalls: CallRecord[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length && !abort.signal.aborted) {
+      const { item, run } = jobs[next++];
+      console.log(`[eval:comprehension] ${item.id} (facts, run ${run})`);
+      const outcome = await runFactsCase(item, run, options, folder, abort.signal, research?.byCase.get(item.id));
+      allCalls.push(...outcome.calls);
+      runs.push(outcome.result);
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(options.parallel, jobs.length) }, worker));
+  } finally {
+    restore();
+    process.off('SIGINT', interrupt);
+    await research?.dispose();
+  }
+  const order = new Map(cases.map((item, index) => [item.id, index]));
+  runs.sort((a, b) => a.run - b.run || (order.get(a.caseId) ?? 0) - (order.get(b.caseId) ?? 0));
+  const calls = summarizeCalls(allCalls);
+  const graded = (arm: 'before' | 'after') => runs.flatMap((run) => (run[arm]?.graded ? [run[arm].graded] : []));
+  await fs.writeFile(
+    path.join(folder, 'summary.json'),
+    JSON.stringify(
+      {
+        mode: 'facts',
+        provider: options.provider,
+        model: options.model,
+        effort: options.effort,
+        runs: options.runs,
+        cases: cases.map((item) => item.id),
+        before: computeMetrics(graded('before')),
+        after: computeMetrics(graded('after')),
+        claims: runs.map((run) => ({ caseId: run.caseId, run: run.run, before: run.before?.claims, after: run.after?.claims })),
+        newMisleads: newMisleads(runs),
+        calls,
+      },
+      null,
+      2
+    ) + '\n'
+  );
+  console.log(`\n${formatFactsReport(runs)}`);
+  console.log(
+    `\nCalls: ${calls.calls} (${Object.entries(calls.byStage)
+      .map(([stage, count]) => `${stage} ${count}`)
+      .join(', ')}${calls.failed ? `; ${calls.failed} failed` : ''}), about ${Math.round(calls.approxInputTokens / 1000)}k input and ${Math.round(calls.approxOutputTokens / 1000)}k output tokens.`
+  );
+  console.log(`Per-case dumps: ${folder}`);
 }
 
 void main().catch((error: unknown) => {
