@@ -123,5 +123,6 @@
   "workspace-tabs-hardening": 33,
   "terminal": 25,
   "open-in-worktree": 25,
-  "usage-report": 20
+  "usage-report": 20,
+  "fences": 30
 }

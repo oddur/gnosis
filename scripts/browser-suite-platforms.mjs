@@ -83,6 +83,8 @@ export const OS_AGNOSTIC_SUITES = [
   'schema-diff',
   // Mermaid drawings and a dialog, checked by structure only.
   'dependency-graph',
+  // Notes, a popover and an exported line, checked by structure and text only.
+  'fences',
   'sidebar',
   'response-filter',
   'feedback-inline',

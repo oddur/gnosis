@@ -1,4 +1,5 @@
 import type { DiffHunk, ReviewGuide, Slide } from './types';
+import { FENCE_CAPS, type FenceCard } from './fences';
 import { displayPath, isStatus, sectionDiffInputs, sectionLineNotes } from './section-diff-inputs';
 export { sectionDiffInputs, sectionLineNotes, type SectionDiffInput } from './section-diff-inputs';
 import { shownSymbolNotes } from './symbol-notes';
@@ -115,6 +116,8 @@ export interface SnapshotRenderers {
    * it, or when it fails or does not show in the overview, the export has none.
    */
   dependencies?: (review: ReviewGuide) => Promise<ExplanationDiagram[]>;
+  /** Fences' cards for the PR (lib/fences-cache.ts), as the tab read them. Without it, or when it fails, none. */
+  fences?: (review: ReviewGuide) => Promise<FenceCard[]>;
 }
 
 /** One file block of a section, as its code column shows it. */
@@ -536,6 +539,7 @@ export async function buildExplanationSnapshot(
   // The dependency graph, built from the code, where the tab shows it: the overview, or a single section's stack.
   // Read alongside the rest of the build, and awaited only where its diagrams go.
   const computedWork: Promise<ExplanationDiagram[]> = renderers.dependencies ? renderers.dependencies(review).catch(() => []) : Promise.resolve([]);
+  const fencesWork: Promise<FenceCard[]> = renderers.fences ? renderers.fences(review).catch(() => []) : Promise.resolve([]);
   const terms = normalizeReviewTerms(review.terms);
   const prs = prsOf(review);
   if (!prs.length) throw new Error('Only a GitHub PR’s explanation can be exported.');
@@ -718,6 +722,7 @@ export async function buildExplanationSnapshot(
   // A theme without a keyword colour has `keyword: undefined`: no key at all, so the snapshot validates in memory too.
   const palette = found && (Object.fromEntries(Object.entries(found).filter(([, value]) => typeof value === 'string')) as unknown as CodePalette);
   const first = prs[0];
+  const fences = (await fencesWork).slice(0, FENCE_CAPS.candidates);
   // Built for where section 0 shows it, as the tab builds it.
   const explanationCantTellText = cantTellText(explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length)).explanation);
   // Built from saved facts by code, as the tab builds it; a malformed saved note reads as none.
@@ -750,6 +755,7 @@ export async function buildExplanationSnapshot(
     ...(brief ? { brief } : {}),
     ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
+    ...(fences.length ? { fences } : {}),
     ...(explanationCantTellText.length ? { cantTell: explanationCantTellText } : {}),
     ...(terms && Object.keys(terms).length
       ? { terms: Object.fromEntries(Object.entries(terms).map(([id, term]) => [id, { ...term, text: withoutCodeBlocks(term.text, code) }])) }

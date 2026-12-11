@@ -8,6 +8,7 @@ import { filePrints, sliceFile, sliceMoves } from '../lib/explanation-slices';
 import {
   conflictChecker,
   definitionsOf,
+  guardsOf,
   moveProposer,
   noiseAnswer,
   referencesOf,
@@ -72,6 +73,12 @@ port.on('message', (message: CheckRequest) => {
   if (message.kind === 'definitions') {
     void definitionsOf(engine, message.path, message.text, message.disabled).then((definitions) =>
       port.postMessage({ id: message.id, definitions } satisfies CheckResponse)
+    );
+    return;
+  }
+  if (message.kind === 'guards') {
+    void guardsOf(engine, message.path, message.text, message.removed, message.readded, message.disabled).then((guards) =>
+      port.postMessage({ id: message.id, guards } satisfies CheckResponse)
     );
     return;
   }

@@ -229,6 +229,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('commit-comparison', selection, background),
   renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest): Promise<MarkdownReview> =>
     ipcRenderer.invoke('markdown-review', request),
+  /** Fences: the cards for guards a PR removes, with why each was added (src/fences-service.ts). */
+  fences: (request: import('../lib/fences').FencesRequest): Promise<import('../lib/fences').FencesResult> => ipcRenderer.invoke('fences', request),
   /** The dependency and call-graph diff of a PR, built from the code (src/dependency-graph-service.ts). */
   dependencyGraph: (request: import('../lib/dependency-graph').DependencyGraphRequest): Promise<import('../lib/dependency-graph').DependencyGraph> =>
     ipcRenderer.invoke('dependency-graph', request),

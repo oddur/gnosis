@@ -91,6 +91,8 @@ import { createMarkdownReviewService } from './markdown-review-service';
 import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type SchemaModel } from './schema-diff-service';
 import { createExtractionCache } from './schema-extraction-cache';
 import { schemaSourcesFor } from './schema-sources';
+import { createFencesService } from './fences-service';
+import { readFencesRequest } from '../lib/fences';
 import { createDependencyGraphService, createDependencyGraphWorker } from './dependency-graph-service';
 import { readDependencyGraphRequest, type DependencyGraph } from '../lib/dependency-graph';
 import { extractWithModel } from '../lib/schema-dialects/model';
@@ -7951,6 +7953,22 @@ ipcMain.handle('dependency-graph', (_event, raw: unknown) => {
   return withGitHubPriority(request.automatic ? 'background' : 'foreground', () => dependencyGraphs.graph(request, schemaSourcesFor(request, changesClient)), {
     automatic: request.automatic === true,
   });
+});
+// Fences (lib/fences.ts): the cards for guards a PR removes, read in the background after its diff loads. No model call.
+// Guards are parsed in the tree-sitter worker; history comes from a linked clone or GitHub; one result per PR head.
+const fences = createFencesService({
+  guards: (file, text, removed, readded) =>
+    conflictChecks.guards(file, text, removed, readded, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
+  readBase: (request, client) => {
+    const sources = schemaSourcesFor({ ...request, files: [] }, () => client);
+    return (file) => sources.readBase(file);
+  },
+  local: localClones,
+});
+ipcMain.handle('fences', (_event, raw: unknown) => {
+  const request = readFencesRequest(raw);
+  // Never the reader's ask: background priority, on the automatic budget, so it never holds up the diff.
+  return withGitHubPriority('background', () => fences.read(request, changesClient()), { automatic: true });
 });
 /**
  * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without

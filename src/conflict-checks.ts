@@ -24,6 +24,7 @@ import type { NoiseAnswer, NoiseRequest } from '../lib/explanation-noise';
 import { slicePr, type HunkSlices, type SliceFile, type SliceMoveFile } from '../lib/explanation-slices';
 import type { FilePrints, SymbolMove } from '../lib/moved-symbols';
 import { createPatch } from 'diff';
+import type { GuardCandidate } from '../lib/fences';
 
 /**
  * The conflict checks (lib/conflict-verify.ts) in the main process (#445 item 3), so a session's buckets do not depend
@@ -171,7 +172,9 @@ export type CheckRequest =
   | { id: number; kind: 'slices'; file: SliceFile; disabled: SyntaxLanguage[] }
   | { id: number; kind: 'slice-prints'; file: SliceFile; disabled: SyntaxLanguage[] }
   /** The proven moves among the files' candidates (sliceMoves). */
-  | { id: number; kind: 'slice-moves'; files: SliceMoveFile[] };
+  | { id: number; kind: 'slice-moves'; files: SliceMoveFile[] }
+  /** The guards among a base text's removed lines, for Fences (lib/fences-guards.ts). */
+  | { id: number; kind: 'guards'; path: string; text: string; removed: number[]; readded: string[]; disabled: SyntaxLanguage[] };
 /** One file for the noise comparison: its new text, its hunks, and whether to read its import nodes. */
 export type NoiseFile = Pick<NoiseRequest, 'language' | 'after' | 'hunks' | 'imports'>;
 export type CheckResponse =
@@ -183,6 +186,7 @@ export type CheckResponse =
   | { id: number; slices: HunkSlices[] }
   | { id: number; prints: FilePrints | null }
   | { id: number; moves: SymbolMove[] }
+  | { id: number; guards?: GuardCandidate[] }
   | { id: number; error: string };
 
 interface Job {
@@ -198,7 +202,7 @@ const jobLabel = (request: CheckRequest) =>
     ? `${request.files.length} files' noise comparison`
     : request.kind === 'slice-moves'
       ? `${request.files.length} files' moves`
-      : request.kind === 'definitions' || request.kind === 'references'
+      : request.kind === 'definitions' || request.kind === 'references' || request.kind === 'guards'
         ? request.path
         : request.file.path;
 
@@ -233,6 +237,24 @@ export async function referencesOf(
   if (!language || disabled.includes(language) || text.length > SYNTAX_MAX_CHARACTERS) return undefined;
   try {
     return await engine.references(language, text, name);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A base text's guards (createSyntaxEngine's `guards`), or undefined when it cannot be read: fail closed. */
+export async function guardsOf(
+  engine: Pick<ReturnType<typeof createSyntaxEngine>, 'guards'>,
+  path: string,
+  text: string,
+  removed: number[],
+  readded: string[],
+  disabled: readonly SyntaxLanguage[] = []
+): Promise<GuardCandidate[] | undefined> {
+  const language = syntaxLanguage(path);
+  if (!language || disabled.includes(language) || text.length > SYNTAX_MAX_CHARACTERS) return undefined;
+  try {
+    return await engine.guards(language, text, removed, readded);
   } catch {
     return undefined;
   }
@@ -399,6 +421,11 @@ export function createConflictCheckWorker(
     async references(path: string, text: string, name: string, disabled: SyntaxLanguage[] = []) {
       const response = await run({ id: ++serial, kind: 'references', path, text, name, disabled });
       return response && 'references' in response ? response.references : undefined;
+    },
+    /** A base text's guards for Fences (guardsOf), in the same worker. Undefined when it cannot be read. */
+    async guards(path: string, text: string, removed: number[], readded: string[], disabled: SyntaxLanguage[] = [], signal?: AbortSignal) {
+      const response = await run({ id: ++serial, kind: 'guards', path, text, removed, readded, disabled }, signal);
+      return response && 'guards' in response ? response.guards : undefined;
     },
     /** The move rule's proposal for a file (moveProposer), in the same worker, one job at a time with the checks. */
     async moved(
