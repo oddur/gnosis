@@ -50,12 +50,16 @@ deployment: `wrangler.toml` holds its database id, content origin and client id.
    ```sh
    npx wrangler r2 bucket create gnosis-share-blobs
    ```
-4. Edit the placeholders in `wrangler.toml`:
+4. Set these in `wrangler.toml`. They hold the live deployment's values; a separate deployment replaces all of them:
+   - `database_id`: printed by step 2.
    - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on. It needs no
      callback URL that matters and no scopes.
    - `CONTENT_ORIGIN`, and the third `routes` entry (a Worker custom domain, so the deploy creates its DNS record and
-     certificate): the content origin, `https://share.gnosis.to`. It must differ from gnosis.to. Another origin on the
-     same site is enough while nothing on gnosis.to sets cookies; if that changes, move it to its own registrable domain.
+     certificate; delete any existing DNS record for that host first): the content origin, `https://share.gnosis.to`.
+     It must differ from gnosis.to. It is another origin on the same site, which is an accepted trade-off: the reader
+     renders explanation data, never the sharer's HTML, and nothing on gnosis.to sets cookies (the API takes bearer
+     tokens from the app). Keep Bot Fight Mode and challenges off for the gnosis.to zone, since they set cookies on
+     `.gnosis.to`. If gnosis.to ever needs cookies, move the content origin to its own registrable domain.
 5. Set the secrets:
    ```sh
    openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
@@ -76,7 +80,7 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `DB` | D1 | Accounts, links, versions, reports, rate-limit counters. |
 | `BLOBS` | R2 | One object per version: `links/<id>/<n>`, the envelope JSON. |
 | `SHELL_ORIGIN` | var | `https://gnosis.to` |
-| `CONTENT_ORIGIN` | var | The content domain's origin. |
+| `CONTENT_ORIGIN` | var | The reader's origin: `https://share.gnosis.to`. |
 | `GITHUB_CLIENT_ID` | var | The OAuth app's client id. |
 | `ALLOWED_ORIGINS` | var | Browser origins allowed to call the API (CORS), comma-separated. Empty by default, because the app calls from its main process. |
 | `WRITES_PER_HOUR` | var | Writes per account per hour. Default 60. |

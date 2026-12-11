@@ -47,7 +47,7 @@ export interface Env {
   BLOBS: R2Bucket;
   /** The page origin: `https://gnosis.to`. The shell page and the API answer here. */
   SHELL_ORIGIN: string;
-  /** The content origin, another registrable domain: `https://gnosisusercontent.com`. The reader page answers here. */
+  /** The content origin, another origin than SHELL_ORIGIN: `https://share.gnosis.to`. The reader page answers here. */
   CONTENT_ORIGIN: string;
   /** Secret. Signs session tokens (HMAC-SHA-256). At least 32 random bytes. */
   SESSION_SECRET: string;
