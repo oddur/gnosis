@@ -4347,7 +4347,7 @@ async function runExplanationGeneration(
       // ── Two-phase: planner → parallel writers ──
       reportReviewPhase( { reviewId, phase: 'Planning review structure' });
 
-      const plannerContext =buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut, publicApi) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
+      const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut, publicApi) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
         version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
