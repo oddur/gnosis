@@ -64,6 +64,7 @@ import { ruleHunkTag, type DiffHunkTags, type HunkTag } from '../lib/hunk-tags';
 import type { FileCategory } from '../lib/file-categories';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
+import { newJump, setOpenViewed, unfoldFile, useFold } from '../lib/changes-folds';
 import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
@@ -108,6 +109,8 @@ export function PrFileInspection({
   onOpenCurrentFile,
   classificationControl,
   classificationTags,
+  foldScope,
+  jumpId,
   sourceLine,
   sourceEndLine,
   renderFeedbackThread,
@@ -132,6 +135,10 @@ export function PrFileInspection({
    * (lib/tree-symbol-sync.ts). Other views of a file, such as a feedback thread's, leave the tree alone.
    */
   symbolTree?: boolean;
+  /** The view whose Collapse viewed files and Collapse test files fold this file (lib/changes-folds.ts). */
+  foldScope?: string;
+  /** The jump that names `sourceLine`: a new one opens the file again, also to the same line. */
+  jumpId?: object;
   sourceLine?: number;
   /** Last line of a jump range; defaults to `sourceLine`. */
   sourceEndLine?: number;
@@ -175,11 +182,26 @@ export function PrFileInspection({
   // A file its last symbol tick marked Viewed stays open while the reader is on it (lib/symbol-file-sync.ts), and
   // collapses once they move on. A file marked Viewed by hand collapses at once, as always.
   const heldOpen = useHeldOpen(activeKey);
-  const collapsed = viewed && !jumpedOpen && !focusThreadId && !(symbolTree && heldOpen);
+  // Collapse viewed files or Collapse test files folded it (lib/changes-folds.ts): it shows collapsed, as a Viewed
+  // file does, and each fold closes it again, also when a jump had opened it.
+  const fold = useFold(foldScope, activeKey, viewed);
+  useEffect(() => {
+    if (fold) setJumpedOpen(false);
+  }, [fold]);
+  const collapsed = (viewed || fold > 0) && !jumpedOpen && !focusThreadId && !(symbolTree && heldOpen);
+  // A Viewed file that shows open is what Collapse viewed files folds; one off screen shows collapsed when it returns.
+  const openViewed = viewed && !collapsed;
+  useEffect(() => {
+    if (!foldScope || !openViewed) return;
+    setOpenViewed(foldScope, activeKey, true);
+    return () => setOpenViewed(foldScope, activeKey, false);
+  }, [foldScope, activeKey, openViewed]);
   // A symbol chosen in the file tree opens a file shown collapsed, as a jump to a line does: its diff takes the jump.
   const symbolJump = usePendingSymbolJump(symbolTree ? activeKey : '');
   useEffect(() => {
-    if (symbolJump && collapsed) setJumpedOpen(true);
+    if (!symbolJump || !collapsed) return;
+    unfoldFile(foldScope, activeKey);
+    setJumpedOpen(true);
   }, [symbolJump, collapsed]);
   const opened = useRef(!collapsed);
   if (!collapsed) opened.current = true;
@@ -996,7 +1018,10 @@ export function PrFileInspection({
   }
   useEffect(() => {
     if (sourceLine || focusThreadId) {
+      // The jump it handled already, seen again as the file mounts again, leaves a fold made since alone.
+      if (!newJump(foldScope, activeKey, jumpId) && fold) return;
       opened.current = true;
+      unfoldFile(foldScope, activeKey);
       setJumpedOpen(true);
       if (sourceLine) {
         openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
@@ -1004,7 +1029,7 @@ export function PrFileInspection({
         if (sourceJump.current && !showingPreview) seekSource(sourceJump.current);
       }
     }
-  }, [sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);
+  }, [jumpId, sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);
   function chooseMarkdownMode(mode: 'source' | 'preview') {
     const section = sectionRef.current;
     const top = Math.max(0, section?.closest('.commit-diff-stream')?.getBoundingClientRect().top ?? 0) + 130;
@@ -1093,7 +1118,21 @@ export function PrFileInspection({
         tags={classificationTags}
         actions={
           <>
-          {compactMove && !viewed && (
+          {collapsed && !viewed && (
+            // Folded by a collapse action: it opens again here, as a jump into it opens it.
+            <Button
+              variant="ghost"
+              size="sm"
+              data-folded-show=""
+              onClick={() => {
+                if (headerRef.current) keepInPlace(headerRef.current);
+                unfoldFile(foldScope, activeKey);
+              }}
+            >
+              Show file
+            </Button>
+          )}
+          {compactMove && !viewed && !collapsed && (
             <Button variant="ghost" size="sm" onClick={() => setRevealedMove(activeKey)}>
               Show file
             </Button>

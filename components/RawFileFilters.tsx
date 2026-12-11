@@ -8,6 +8,7 @@ import { fileOverrideKey, fileSource, type FileKinds } from '../lib/file-kinds';
 import type { PrChanges, PrChangeFile } from '../lib/pr-changes';
 import type { useRawFileFilters } from '../lib/use-raw-file-filters';
 import { hunkTagInfo, type HunkTag } from '../lib/hunk-tags';
+import type { CollapseKind } from '../lib/changes-folds';
 export type RawFilters = ReturnType<typeof useRawFileFilters>;
 export function RawFileFilters({
   filters,
@@ -18,6 +19,7 @@ export function RawFileFilters({
   tags = [],
   tagOnly,
   onTagOnly,
+  collapse,
 }: {
   filters: RawFilters;
   generated: number;
@@ -28,6 +30,8 @@ export function RawFileFilters({
   tags?: readonly { tag: HunkTag; files: number }[];
   tagOnly?: HunkTag;
   onTagOnly?: (tag: HunkTag | undefined) => void;
+  /** One-shot folds of the files shown now (lib/changes-folds.ts), with how many each would fold; each shows above 0. */
+  collapse?: { viewed: number; tests: number; run: (kind: CollapseKind) => void };
 }) {
   const { state, busy } = filters;
   const countId = useId();
@@ -129,6 +133,25 @@ export function RawFileFilters({
             >
               Show hidden files
             </Button>
+          )}
+          {/* After the filters and Show only: these fold files once, they hide nothing. */}
+          {collapse && (collapse.viewed > 0 || collapse.tests > 0) && (
+            <div className="raw-file-filter-collapse" data-collapse-files="">
+              <strong>Collapse now</strong>
+              <div>
+                {collapse.viewed > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => collapse.run('viewed')}>
+                    Collapse viewed files <span>{collapse.viewed}</span>
+                  </Button>
+                )}
+                {collapse.tests > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => collapse.run('tests')}>
+                    Collapse test files <span>{collapse.tests}</span>
+                  </Button>
+                )}
+              </div>
+              <p>Folds the files shown now, once. Show file opens a folded file again.</p>
+            </div>
           )}
         </Popover.Content>
       </Popover.Portal>
