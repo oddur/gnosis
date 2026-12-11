@@ -111,7 +111,7 @@ import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters'
 /** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
 type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, barSteps, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -325,9 +325,8 @@ export function OverviewPage(props: OverviewPageProps) {
   const firstSelected = day ? selectedEntry(day, allEntries) : undefined;
   // Decide folds after its first few, and Handled today until the reader unfolds it; the selected step always shows.
   const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id, handledOpen), [allEntries, decideOpen, firstSelected?.id, handledOpen]);
-  // The Triage bar's steps: the open ones as the list shows them, and the selected one if it is not open, where it shows,
-  // so its "N of M" is what the reader sees and a PR opened from a handled step still has its bar.
-  const barEntries = useMemo(() => entries.filter((entry) => entry.open || entry.id === firstSelected?.id), [entries, firstSelected?.id]);
+  // The Triage bar's steps: the open ones the list shows, and the selected one if it is not open, in their places.
+  const barEntries = useMemo(() => barSteps(entries, placed, firstSelected?.id), [entries, placed, firstSelected?.id]);
   const selected = firstSelected;
   const writeDay = useCallback(
     (change: (value: TriageDay) => TriageDay) => {

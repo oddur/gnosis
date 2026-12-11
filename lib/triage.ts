@@ -118,7 +118,7 @@ const counts = (entry: Pick<TriageEntry, 'open' | 'kept'>) => entry.open && entr
  * unchecked, the PR list read done). Until then, and until Triage is shown, the list follows the page. `now` stamps a
  * step that stopped being open without a mark of its own (it moved on elsewhere), for Handled today's order.
  */
-export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { settled = true, now = 0 }: { settled?: boolean; now?: number } = {}): TriageDay {
+export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { settled = true, now }: { settled?: boolean; now?: number } = {}): TriageDay {
   const ids = live.map((step) => step.id);
   const here = new Set(ids);
   let order = day.order;
@@ -160,20 +160,26 @@ export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { sett
       woke.push(id);
     }
   }
-  // Once the list holds, a step that woke joins at the bottom, under New, so no open step moves above the selection.
-  if (day.seen && settled && woke.length) {
+  // Once Triage was shown, a step that woke joins at the bottom, under New, so no open step moves above the selection,
+  // even while the first status read is still running.
+  if (day.seen && woke.length) {
     const back = new Set(woke);
     order = [...order.filter((id) => !back.has(id)), ...woke];
     fresh = [...fresh.filter((id) => !back.has(id)), ...woke];
   }
-  // When each step stopped being open: its mark's time, else now (it moved on by itself, or left after it was opened).
+  // When each step stopped being open: its mark's time, else now (it moved on by itself, or left after it was opened);
+  // without `now` such a step waits for a merge that has one. A newer mark (skipped, then snoozed) stamps it again.
   const before = day.handledAt ?? {};
   let handledAt = before;
   for (const id of order) {
     const mark = marks[id];
     const handled = isHandled(mark, here.has(id));
-    if (handled && before[id] === undefined) handledAt = { ...handledAt, [id]: mark && mark.outcome !== 'opened' ? mark.at : now };
-    else if (!handled && before[id] !== undefined) handledAt = without(handledAt, id);
+    const marked = mark && mark.outcome !== 'opened' ? mark.at : undefined;
+    const stamp = before[id];
+    if (handled && (stamp === undefined || (marked !== undefined && marked > stamp))) {
+      const at = marked ?? now;
+      if (at !== undefined) handledAt = { ...handledAt, [id]: at };
+    } else if (!handled && stamp !== undefined) handledAt = without(handledAt, id);
   }
   if (Object.keys(handledAt).some((id) => !listed.has(id))) handledAt = Object.fromEntries(Object.entries(handledAt).filter(([id]) => listed.has(id)));
   const open = order.filter((id) => isOpen(marks[id], here.has(id)) && steps[id]?.source !== 'decide').length;
@@ -291,6 +297,14 @@ export function moveSelection(shown: readonly TriageEntry[], placed: readonly Pi
   return walk[to].id;
 }
 /**
+ * The Triage bar's steps: the open steps the list shows, and the selected step when it is not open, each in its place in
+ * its own group (`placed`), so a PR opened from a handled step reads its place and Next goes on to the step after it.
+ */
+export function barSteps<T extends Pick<TriageEntry, 'id' | 'open'>>(shown: readonly Pick<TriageEntry, 'id'>[], placed: readonly T[], selected: string | undefined): T[] {
+  const listed = new Set(shown.map((entry) => entry.id));
+  return placed.filter((entry) => listed.has(entry.id) && (entry.open || entry.id === selected));
+}
+/**
  * The selected step as the page shows it: the saved selection while it is listed, else the first open step (none, or
  * a selection no longer listed). Undefined only when nothing is open: Triage is done.
  */
@@ -389,17 +403,20 @@ export function overlayDay(disk: TriageDay, mine: TriageDay): TriageDay {
       steps[id] = kept;
     }
   }
+  // Each step's stamp comes with its mark: from this window where its mark won, else from the disk.
+  let handledAt: Partial<Record<string, number>> = { ...disk.handledAt };
+  for (const id of mine.order) if (!disk.order.includes(id) && mine.handledAt?.[id] !== undefined) handledAt[id] = mine.handledAt[id];
   for (const [id, mark] of Object.entries(mine.marks)) {
     const other = disk.marks[id];
-    if (mark && (!other || mark.at >= other.at)) marks[id] = mark;
+    if (!mark || (other && mark.at < other.at)) continue;
+    marks[id] = mark;
+    handledAt = mine.handledAt?.[id] === undefined ? without(handledAt, id) : { ...handledAt, [id]: mine.handledAt[id] };
   }
-  const { decideOpen: _decide, handledOpen: _handled, ...rest } = disk;
-  const handledAt = { ...mine.handledAt, ...disk.handledAt };
   return {
-    ...rest,
-    // The folds as this window left them: its change is the one not saved yet.
-    ...(mine.decideOpen ? { decideOpen: true } : {}),
-    ...(mine.handledOpen ? { handledOpen: true } : {}),
+    ...disk,
+    // A fold either window opened stays open.
+    ...(disk.decideOpen || mine.decideOpen ? { decideOpen: true } : {}),
+    ...(disk.handledOpen || mine.handledOpen ? { handledOpen: true } : {}),
     ...(Object.keys(handledAt).length ? { handledAt } : {}),
     seen: disk.seen || mine.seen,
     order,
