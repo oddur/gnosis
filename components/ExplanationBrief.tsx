@@ -137,7 +137,15 @@ function BriefSectionLink({
   );
 }
 
-export type WriteBriefOutcome = { status: 'written' } | { status: 'unavailable'; reason: string };
+/** As src/brief-service.ts returns it. */
+export type WriteBriefOutcome =
+  | { status: 'written' }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'skipped'; reason: string }
+  | { status: 'cancelled' };
+
+/** How long the line waits for the explanation to load again after a run before it offers Write Brief again. */
+const RELOAD_WAIT_MS = 5000;
 
 /**
  * The quiet line under the Change overview when an explanation of two or more sections has no Brief: why ("No Brief:
@@ -169,7 +177,17 @@ export function WriteBriefOffer({
     },
     []
   );
-  useEffect(() => setState((current) => (current === 'saved' ? 'idle' : current)), [revision]);
+  // The explanation loaded again: its own line now says what the run saved, so the run's status goes.
+  useEffect(() => {
+    setState((current) => (current === 'saved' ? 'idle' : current));
+    setError('');
+  }, [revision]);
+  // No new explanation arrived (a reader that does not reload): offer Write Brief again.
+  useEffect(() => {
+    if (state !== 'saved') return;
+    const timer = setTimeout(() => setState('idle'), RELOAD_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [state]);
   const start = () => {
     cancelled.current = false;
     setError('');
@@ -177,6 +195,11 @@ export function WriteBriefOffer({
     write().then(
       (outcome) => {
         if (!mounted.current) return;
+        if (outcome.status === 'cancelled' || outcome.status === 'skipped') {
+          setState('idle');
+          if (outcome.status === 'skipped') setError(outcome.reason);
+          return;
+        }
         setState('saved');
         if (outcome.status === 'unavailable') setError(`Still no Brief: ${outcome.reason}`);
       },

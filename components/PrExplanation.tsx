@@ -134,10 +134,9 @@ export function PrExplanation({
   }, [crossCheckedAt, diagramsAt, briefAt]);
   // Write Brief saved into the explanation on screen (src/brief-service.ts): an older version too, whose history entry
   // is not the one `briefAt` follows.
-  const reloadShown = useCallback((id: string) => {
-    void reloadExplanation(id)
-      .then((next) => setReview((current) => (current?.reviewId === id ? next : current)))
-      .catch(() => {});
+  const reloadShown = useCallback(async (id: string) => {
+    const next = await reloadExplanation(id);
+    setReview((current) => (current?.reviewId === id ? next : current));
   }, []);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;

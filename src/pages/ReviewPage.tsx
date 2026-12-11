@@ -122,8 +122,8 @@ interface Props {
   commandDestination?: { destination: Extract<SearchDestination, { kind: 'review' }>; nonce: number };
   exploreInitially?: boolean;
   onShowActivity: () => void;
-  /** Main saved into this explanation (Write Brief): load it again, whichever version it is. */
-  onExplanationSaved?: (reviewId: string) => void;
+  /** Main saved into this explanation (Write Brief): load it again, whichever version it is. Rejects when it can't. */
+  onExplanationSaved?: (reviewId: string) => Promise<void>;
 }
 
 // Per-check "done" marks inside the "What to check" callout. Same
@@ -1195,7 +1195,7 @@ function ReviewPageContent({
       briefReviewId
         ? async () => {
             const outcome = await window.electronAPI.writeExplanationBrief(briefReviewId);
-            onExplanationSaved?.(briefReviewId);
+            if (outcome.status === 'written' || outcome.status === 'unavailable') await onExplanationSaved?.(briefReviewId);
             return outcome;
           }
         : undefined,

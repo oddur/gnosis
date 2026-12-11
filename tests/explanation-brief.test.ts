@@ -333,14 +333,15 @@ void test('Write Brief saves the reason when the Brief fails its checks', async 
 });
 
 void test("Write Brief without the explanation's own model uses the repository default, then Settings", async (t) => {
-  const { dir } = savedExplanation(t, (review) => {
-    delete review.generatedWith;
-    delete review.explanationOptions;
-  });
+  const ownless = () =>
+    savedExplanation(t, (review) => {
+      delete review.generatedWith;
+      delete review.explanationOptions;
+    }).dir;
   const models: unknown[] = [];
   const provider = fakeProvider((options) => (models.push(options.model), Promise.resolve(JSON.stringify(fixtureBrief()))));
-  await briefService(dir, provider, { repositoryModel: () => ({ provider: 'codex', model: 'gpt-6.2-sol' }) }).service.write('review-1');
-  await briefService(dir, provider).service.write('review-1');
+  await briefService(ownless(), provider, { repositoryModel: () => ({ provider: 'codex', model: 'gpt-6.2-sol' }) }).service.write('review-1');
+  await briefService(ownless(), provider).service.write('review-1');
   assert.deepEqual(models, ['gpt-6.2-sol', 'claude-fable-5']);
 });
 
@@ -352,7 +353,43 @@ void test('cancelAll stops every running Write Brief', async (t) => {
   );
   const running = service.write('review-1');
   service.cancelAll();
-  await assert.rejects(running, /cancelled/);
+  assert.deepEqual(await running, { status: 'cancelled' });
+});
+
+void test('Write Brief never replaces a valid saved Brief, and respects the setting', async (t) => {
+  const failing = () => Promise.resolve(JSON.stringify(fixtureBrief({ why: 'Short.', whatItMeans: 'Short.', lede: 'Short.' })));
+  // Already valid when it starts (Retry on an old Activity row, a second window): no call, nothing saved.
+  const saved = savedExplanation(t, (review) => (review.brief = fixtureBrief()));
+  const before = fs.readFileSync(saved.file, 'utf8');
+  let calls = 0;
+  const counting = fakeProvider(() => (calls++, failing()));
+  assert.deepEqual(await briefService(saved.dir, counting).service.write('review-1'), { status: 'written' });
+  assert.equal(calls, 0);
+  assert.equal(fs.readFileSync(saved.file, 'utf8'), before);
+  // Saved valid while it ran (another window): the failed run does not delete it.
+  const racing = savedExplanation(t);
+  const other = briefService(
+    racing.dir,
+    fakeProvider(() => {
+      const review = racing.read();
+      review.brief = fixtureBrief();
+      fs.writeFileSync(racing.file, JSON.stringify(review));
+      return failing();
+    })
+  );
+  assert.deepEqual(await other.service.write('review-1'), { status: 'written' });
+  assert.equal(racing.read().brief?.headline, fixtureBrief().headline);
+  assert.equal(racing.read().briefUnavailable, undefined);
+  assert.deepEqual(other.saved, []);
+  // "Write a Brief" off: nothing is written or saved, and the outcome says why.
+  const off = savedExplanation(t);
+  const offBefore = fs.readFileSync(off.file, 'utf8');
+  const result = await briefService(off.dir, counting, {
+    preferences: () => ({ provider: 'claude', model: 'claude-fable-5', instructions: '', writeBrief: false }) as unknown as Preferences,
+  }).service.write('review-1');
+  assert.deepEqual(result, { status: 'skipped', reason: 'Write a Brief is off in Settings.' });
+  assert.equal(calls, 0);
+  assert.equal(fs.readFileSync(off.file, 'utf8'), offBefore);
 });
 
 void test('a cancelled Write Brief saves nothing', async (t) => {
@@ -374,7 +411,7 @@ void test('a cancelled Write Brief saves nothing', async (t) => {
   await called;
   assert.equal(service.isRunning('review-1'), true);
   service.cancel('review-1');
-  await assert.rejects(running, /cancelled/);
+  assert.deepEqual(await running, { status: 'cancelled' }, 'a cancel is an outcome, not an error');
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.deepEqual(saved, []);
   assert.equal(activity.list()[0].status, 'cancelled');

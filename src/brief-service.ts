@@ -5,7 +5,7 @@ import type { ActivityService } from './activity-service';
 import { getProvider, type GenerateOptions } from '../lib/provider';
 import { PROVIDERS, type Provider } from '../lib/models';
 import { explanationModel } from '../lib/explanation-options';
-import { BRIEF_MIN_SECTIONS, briefActivityNote } from '../lib/explanation-brief';
+import { BRIEF_MIN_SECTIONS, briefActivityNote, readSavedBrief } from '../lib/explanation-brief';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
 import { withoutCheckMarks } from '../lib/narrative-review';
 import type { Preferences, ReviewGuide } from '../lib/types';
@@ -21,7 +21,17 @@ import type { Preferences, ReviewGuide } from '../lib/types';
  * deleted or changed while it ran saves nothing either.
  */
 
-export type WriteBriefResult = { status: 'written' } | { status: 'unavailable'; reason: string };
+/**
+ * `written` and `unavailable` were saved (or a valid Brief was already there: `written`, untouched). `skipped` saved
+ * nothing, with why. `cancelled` saved nothing: the reader, Activity, a regeneration or a delete stopped it.
+ */
+export type WriteBriefResult =
+  | { status: 'written' }
+  | { status: 'unavailable'; reason: string }
+  | { status: 'skipped'; reason: string }
+  | { status: 'cancelled' };
+
+export const WRITE_BRIEF_OFF = 'Write a Brief is off in Settings.';
 
 interface Dependencies {
   reviewsDir: () => string;
@@ -64,8 +74,11 @@ export function createBriefService(deps: Dependencies) {
     const review = load(file);
     if (review.draft || review.slides.length < BRIEF_MIN_SECTIONS)
       throw new Error('Only an explanation with two or more sections gets a Brief.');
+    // A valid Brief is never replaced: Retry on an old Activity row, a second window or an older version's reader.
+    if (readSavedBrief(review.brief, review.slides.length)) return { status: 'written' };
     const revision = fingerprint(review);
     const prefs = deps.preferences();
+    if (prefs.writeBrief === false) return { status: 'skipped', reason: WRITE_BRIEF_OFF };
     // The explanation's own provider, model and effort, as Draw uses (src/main.ts); else the repository's default, as
     // generation uses; else the review model in Settings.
     const { provider, model, effort } = explanationModel(
@@ -120,6 +133,11 @@ export function createBriefService(deps: Dependencies) {
     const current = load(file);
     if (fingerprint(current) !== revision)
       throw new Error('The explanation changed while its Brief was being written. Try Write Brief again.');
+    // Another run saved a valid Brief meanwhile: keep it.
+    if (readSavedBrief(current.brief, current.slides.length)) {
+      deps.activity?.finish(taskId, 'completed', 'Brief already written');
+      return { status: 'written' };
+    }
     if ('brief' in written) {
       current.brief = written.brief;
       delete current.briefUnavailable;
@@ -156,13 +174,10 @@ export function createBriefService(deps: Dependencies) {
       const promise = run(reviewId, controller, taskId)
         .catch((error: unknown) => {
           const cancelled = controller.signal.aborted;
-          const failure: unknown = cancelled ? controller.signal.reason : error;
-          deps.activity?.finish(
-            taskId,
-            cancelled ? 'cancelled' : 'failed',
-            cancelled ? 'Cancelled' : failure instanceof Error ? failure.message : String(failure)
-          );
-          throw failure instanceof Error ? failure : new Error(String(failure));
+          deps.activity?.finish(taskId, cancelled ? 'cancelled' : 'failed', cancelled ? 'Cancelled' : error instanceof Error ? error.message : String(error));
+          // A cancel is an outcome, not an error, wherever it came from.
+          if (cancelled) return { status: 'cancelled' } as const;
+          throw error instanceof Error ? error : new Error(String(error));
         })
         .finally(() => {
           if (running.get(reviewId)?.controller === controller) running.delete(reviewId);

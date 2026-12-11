@@ -154,7 +154,7 @@ declare global {
        * Write Brief (src/brief-service.ts): the Brief pass alone on a saved explanation. Saves the Brief, or the reason
        * there is none; the reader reloads on the history entry's `briefAt`.
        */
-      writeExplanationBrief: (reviewId: string) => Promise<{ status: 'written' } | { status: 'unavailable'; reason: string }>;
+      writeExplanationBrief: (reviewId: string) => Promise<import('../components/ExplanationBrief').WriteBriefOutcome>;
       cancelExplanationBrief: (reviewId: string) => Promise<void>;
       deleteReview: (id: string) => Promise<void>;
       deleteAllReviews: () => Promise<void>;
