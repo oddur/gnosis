@@ -282,6 +282,19 @@ export function headPushAccess(input: HeadPushInput): { canPush: boolean; reason
   return no('This PR is from a fork you can’t push to.');
 }
 
+/**
+ * How a close that failed after posting its comment begins its message (`PrCloseCommentPosted`). Errors reach the
+ * renderer through IPC as their message alone, so this fixed opening carries the service's `commentPosted` field.
+ */
+export const COMMENT_POSTED = 'Your comment was posted, but GitHub did not close the PR:';
+/** Whether a failed close already posted its comment: then Retry must not send it again. */
+export function closeCommentPosted(error: unknown): boolean {
+  if ((error as { commentPosted?: unknown } | null)?.commentPosted === true) return true;
+  return (error instanceof Error ? error.message : String(error)).includes(COMMENT_POSTED);
+}
+/** Where a PR action's failure is kept: under the PR the reader acted on, whatever URL GitHub's state reports for it. */
+export const prActionFailureKey = (memberUrl: string, action: string) => `pr-action:${memberUrl}:${action}`;
+
 /** Close PR: the request, with the optional comment trimmed (empty means none). */
 export function closeRequest(
   state: { account: string; url: string; headSha: string; baseSha: string; baseBranch: string },

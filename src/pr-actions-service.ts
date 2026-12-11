@@ -10,7 +10,7 @@ import type {
 import { chunked, mapBounded, settleInOrder } from '../lib/bounded';
 import { githubRateLimit } from '../lib/github-client';
 import { aliasedGraphql } from '../lib/github-graphql-batch';
-import { headPushAccess, singleMergePlan, draftActionBlockedReason, branchUpdateBlockedReason, closeBlockedReason, reopenBlockedReason, deleteBranchBlockedReason } from '../lib/pr-actions';
+import { headPushAccess, singleMergePlan, draftActionBlockedReason, branchUpdateBlockedReason, closeBlockedReason, reopenBlockedReason, deleteBranchBlockedReason, COMMENT_POSTED } from '../lib/pr-actions';
 
 const METHODS: MergeMethod[] = ['MERGE', 'SQUASH', 'REBASE'];
 const memberFields =
@@ -161,6 +161,13 @@ function normalize(repo: GraphRepo, checkedAt: number, account: string): PrActio
   };
 }
 export class PrMergeFailure extends Error {}
+/** A close that failed after its comment was posted. The message starts with `COMMENT_POSTED`, which survives IPC. */
+export class PrCloseCommentPosted extends Error {
+  readonly commentPosted = true;
+  constructor(reason: string) {
+    super(`${COMMENT_POSTED} ${reason}`);
+  }
+}
 interface AsyncMergeResponse {
   status: 'pending' | 'merged' | 'enqueued' | 'failed';
   details: { message?: string; uuid?: string };
@@ -552,18 +559,18 @@ export function createPrActionsService(now = Date.now) {
           const target = prActionTarget(req.url);
           await client.issues.createComment({ owner: target.owner, repo: target.repo, issue_number: target.pull_number, body: comment });
         }
-        let closed: { closePullRequest: { pullRequest: { state: string } | null } | null };
+        // Every failure after the comment is on the PR says so (`commentPosted`), so a retry never posts it twice.
         try {
-          closed = await client.graphql<typeof closed>(
+          const closed = await client.graphql<{ closePullRequest: { pullRequest: { state: string } | null } | null }>(
             'mutation($input:ClosePullRequestInput!){closePullRequest(input:$input){pullRequest{state}}}',
             { input: { pullRequestId: state.id } }
           );
+          if (closed.closePullRequest?.pullRequest?.state !== 'CLOSED')
+            throw new Error('GitHub did not confirm that this PR closed. Check it on GitHub before trying again.');
         } catch (error) {
-          if (comment) throw new Error(`Your comment was posted, but GitHub did not close the PR: ${error instanceof Error ? error.message : String(error)}`);
+          if (comment) throw new PrCloseCommentPosted(error instanceof Error ? error.message : String(error));
           throw error;
         }
-        if (closed.closePullRequest?.pullRequest?.state !== 'CLOSED')
-          throw new Error('GitHub did not confirm that this PR closed. Check it on GitHub before trying again.');
         return { status: 'completed', message: `Closed #${state.number}. You can reopen it later.` };
       }
       if (req.kind === 'mark-ready' || req.kind === 'convert-draft') {
