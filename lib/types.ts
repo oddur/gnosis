@@ -126,6 +126,11 @@ export interface Slide {
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
   shownIn?: number[];
+  /**
+   * Code-class tags (lib/hunk-tags.ts): each shown entry's tag, by `hunkTagKey`, from the rules or the writer. Absent in
+   * explanations written before tags, and when no entry has one. A kept section keeps its tags.
+   */
+  hunkTags?: Record<string, import('./hunk-tags').HunkTagEntry>;
   contextSnippets: string[];
   affectedFiles: string[];
   /** Short file header summaries scoped to the hunks in this topic. */
@@ -302,6 +307,8 @@ export interface WriterSlideOutput {
   /** Terms this section defines (lib/explanation-terms.ts); they join the review's `terms`. */
   terms?: import('./explanation-terms').SectionTerms;
   explainerIdea?: ExplainerIdea | null;
+  /** The writer's code-class tags for the hunks it shows, by hunk ID (lib/hunk-tags.ts `normalizeWriterHunkTags`). */
+  hunkTags?: Record<string, import('./hunk-tags').WriterHunkTag>;
 }
 
 export interface FileMetadata {
@@ -503,6 +510,8 @@ export interface ReviewHistoryEntry {
   styleDefault?: import('./explanation-style').StyleDefault;
   /** The explanation has symbol notes to show: Changes reads it for them (lib/symbol-notes.ts). */
   symbolNotes?: boolean;
+  /** Its sections tag hunks with code-class tags: Changes reads it for them (lib/hunk-tags.ts). */
+  hunkTags?: boolean;
   snapshot?: ReviewSnapshot;
   id: string;
   prTitle: string;

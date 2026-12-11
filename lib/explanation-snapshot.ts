@@ -12,6 +12,7 @@ import { showHiddenCharacters } from './visible-characters';
 import type { MigrationReport } from './schema-diff';
 import { validateSnapshotSchema } from './explanation-snapshot-schema';
 import { BRIEF_MAX_IDEAS, BRIEF_MAX_TAKEAWAYS, type ExplanationBrief } from './explanation-brief';
+import { isHunkTag } from './hunk-tags';
 
 /**
  * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
@@ -225,7 +226,21 @@ export interface SnapshotHunk {
   gap?: SnapshotGap;
   /** Its inline explanations, in the order the tab stacks them. */
   notes?: SnapshotNote[];
+  /**
+   * Its code-class tag (lib/hunk-tags.ts), as the tab's header shows it, with the explanation's place for the count
+   * line's jumps. Absent from files exported before tags, and from hunks with none.
+   */
+  tag?: SnapshotHunkTag;
   html: string;
+}
+
+/** A hunk's code-class tag in a snapshot. */
+export interface SnapshotHunkTag {
+  tag: import('./hunk-tags').HunkTag;
+  secondary?: import('./hunk-tags').HunkTag;
+  source: import('./hunk-tags').HunkTagSource;
+  /** The place the count line jumps to: `a41` or `b12`. */
+  at?: string;
 }
 
 /**
@@ -788,7 +803,23 @@ function validateHunk(v: unknown, links: LinkScope): SnapshotHunk {
       const notes = hunk.notes === undefined ? undefined : list(hunk.notes, 'hunk notes', SNAPSHOT_LIMITS.notesPerHunk).map((n) => validateNote(n, links));
       return notes?.length ? notes : undefined;
     })(),
+    tag: hunk.tag === undefined ? undefined : validateHunkTag(hunk.tag),
     html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
+  });
+}
+
+const TAG_SOURCES = ['file', 'change', 'explanation'] as const;
+function validateHunkTag(v: unknown): SnapshotHunkTag {
+  const tag = object(v, 'hunk tag');
+  if (!isHunkTag(tag.tag)) return fail('hunk tag is unknown');
+  if (tag.secondary !== undefined && (!isHunkTag(tag.secondary) || tag.secondary === tag.tag)) fail('hunk secondary tag is unknown');
+  const at = optionalString(tag.at, 'hunk tag place', 12);
+  if (at !== undefined && !/^[ab][1-9]\d{0,7}$/.test(at)) fail('hunk tag place is not a line');
+  return defined({
+    tag: tag.tag,
+    secondary: tag.secondary as SnapshotHunkTag['secondary'],
+    source: (TAG_SOURCES as readonly unknown[]).includes(tag.source) ? (tag.source as SnapshotHunkTag['source']) : fail('hunk tag source is unknown'),
+    at,
   });
 }
 

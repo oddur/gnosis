@@ -9,6 +9,9 @@ import { InspectionFailureNotice } from './InspectionFailureNotice';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import { useRawFileFilters } from '../lib/use-raw-file-filters';
 import { hiddenByFileFilters, hiddenByFileExtensions } from '../lib/file-kinds';
+import { fileCategory } from '../lib/file-categories';
+import { fileShownByTagFilter, HUNK_TAGS, ruleHunkTag, type HunkTag } from '../lib/hunk-tags';
+import { HunkTagsContext, tagFileKey } from '../lib/hunk-tags-changes';
 import { RawFileFilters, FileKindControl } from './RawFileFilters';
 import { usePrReadVisit } from '../lib/pr-read-context';
 import { CommitDiffStream, type CommitDiffStreamHandle } from './CommitDiffStream';
@@ -266,6 +269,8 @@ export function PrChangesView({
   const [loadErrors, setLoadErrors] = useState<InspectionFailure[]>([]);
   const [query, setQuery] = useState(''),
     [unviewed, setUnviewed] = useState(false),
+    // "Show only: <tag>" (lib/hunk-tags.ts): for this view while it is open, never saved.
+    [tagOnly, setTagOnly] = useState<HunkTag>(),
     [treeOpen, setTreeOpen] = useState(() => window.innerWidth > 700);
   // A tree that closed because the window was narrow opens again the next time this tab is shown wide,
   // as it did when tabs remounted on every visit.
@@ -466,10 +471,26 @@ export function PrChangesView({
     (!commit && !supplied && snapshots.length < subject.members.length);
   const filters = useRawFileFilters(snapshots);
   const kinds = new Map(entries.map((e) => [e.key, filters.kind(e.snapshot, e.file)]));
+  // Code-class tags (lib/hunk-tags.ts): each file's category gives its rule tag; the explanation tags the hunks its
+  // sections show. The filter menu offers the tags these hold, with how many files hold each.
+  const explainedTags = useContext(HunkTagsContext);
+  const categories = new Map(entries.map((e) => [e.key, fileCategory(e.file.path, kinds.get(e.key))]));
+  const ownChangesOf = (e: Entry) => !commit && !combined && !e.snapshot.comparison;
+  const tagPlacesOf = (e: Entry) =>
+    ownChangesOf(e) ? explainedTags?.placesFor(e.snapshot.url, e.file.path, e.snapshot.metadata.headSha) : undefined;
+  const tagFiles = HUNK_TAGS.flatMap(({ id }) => {
+    const files = entries.filter((e) => {
+      const rule = ruleHunkTag({ category: categories.get(e.key) });
+      if (rule) return rule.tag === id;
+      return ownChangesOf(e) && !!explainedTags?.files.get(id)?.has(tagFileKey(e.snapshot.url, e.file.path)) && !!tagPlacesOf(e);
+    }).length;
+    return files ? [{ tag: id, files }] : [];
+  });
   const allowed = entries.filter(
     (e) =>
       !hiddenByFileFilters(filters.kind(e.snapshot, e.file), filters.state) &&
-      !hiddenByFileExtensions(e.file.path, filters.state.hiddenExtensions)
+      !hiddenByFileExtensions(e.file.path, filters.state.hiddenExtensions) &&
+      fileShownByTagFilter(ruleHunkTag({ category: categories.get(e.key) }), tagPlacesOf(e), tagOnly)
   );
   const hidden = entries.length - allowed.length;
   // A file its ticks just marked Viewed stays listed under Unviewed only until the reader moves on from it.
@@ -566,6 +587,7 @@ export function PrChangesView({
   }, [visibleSignature, awaitingSelection]);
   const reveal = async () => {
     setUnviewed(false);
+    setTagOnly(undefined);
     await filters.update({ filters: { hideGenerated: false, hideTests: false, hiddenExtensions: [] } });
   };
   const viewedSignature = visible.map((e) => (progress.isFileViewed(viewKey(e)) ? '1' : '0')).join('');
@@ -1674,6 +1696,9 @@ export function PrChangesView({
           hidden={hidden}
           generated={[...kinds.values()].filter((k) => k.generated.value).length}
           tests={[...kinds.values()].filter((k) => k.test.value).length}
+          tags={tagFiles}
+          tagOnly={tagOnly}
+          onTagOnly={setTagOnly}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
         {ownGraph && graphRequest && (
@@ -2036,6 +2061,8 @@ export function PrChangesView({
                     onViewedNext={next}
                     filesHidden={hidden > 0}
                     autoViewSymbols={autoViewSymbols}
+                    category={categories.get(e.key)}
+                    tagOnly={tagOnly}
                     onAsk={(text) => {
                       setChatEntry(e);
                       setSelection(text);

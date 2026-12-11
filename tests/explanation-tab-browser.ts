@@ -1083,6 +1083,42 @@ void app.whenReady().then(async () => {
     await openSavedExplanation('brief=single');
     await waitBrief("!!document.querySelector('.explanation-section')");
     assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer]')"), false);
+    // Code-class tags (lib/hunk-tags.ts), with `hunk-tags`: the first two sections' first hunks are Concurrency. Each
+    // shows its chip first in its hunk header, with the meaning and source on hover; the count line under the section
+    // list counts them, and its name goes to the first, then the next.
+    // Without keep-progress: no file is Viewed, so every block shows its hunks.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&hunk-tags`);
+    await waitPage("[...document.querySelectorAll('.workbench-sidebar button')].some(b=>b.textContent.startsWith('Saved reviews'))");
+    await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
+    await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
+    await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.explanation-reader .explanation-reading-toolbar')");
+    const tagState = () =>
+      js<string>(
+        "JSON.stringify({line:document.querySelector('.look-closely-line')?.textContent,chips:[...document.querySelectorAll('.hunk-tag')].map(c=>c.closest('[data-explanation-section]')?.dataset.explanationSection+':'+c.dataset.hunkTag+':'+c.dataset.hunkTagAt+':'+Math.round(c.getBoundingClientRect().top)),doc:document.querySelector('.explanation-document')?.getBoundingClientRect().toJSON(),scroll:document.querySelector('.explanation-document')?.scrollTop})"
+      );
+    const waitTags = (expression: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nTag state: ${await tagState()}`);
+      });
+    await waitTags("document.querySelector('.explanation-outline .look-closely-line')?.textContent==='Look closely: 2 Concurrency'");
+    const chip = (section: number) => `document.querySelector('[data-explanation-section="${section}"] .diff-gap[data-hunk-header] .hunk-tag[data-hunk-tag=concurrency]')`;
+    await waitTags(`!!${chip(1)} && !!${chip(2)}`);
+    assert.match(await js<string>(`${chip(1)}.title`), /^Concurrency: .*\n.*explanation/s, 'the hover names the meaning and the source');
+    assert.equal(await js(`${chip(1)}.textContent`), 'Concurrency', 'the word always shows');
+    assert.equal(await js(`${chip(1)}.closest('.diff-gap').querySelector('.diff-gap-tag')===${chip(1)}.parentElement`), true);
+    const chipInView = (section: number) =>
+      `(()=>{const c=${chip(section)};const d=document.querySelector('.explanation-document').getBoundingClientRect();const r=c.getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom})()`;
+    await js("document.querySelector('.look-closely-line button[data-look-tag=concurrency]').click()");
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await waitTags(chipInView(1));
+    await js("document.querySelector('.look-closely-line button[data-look-tag=concurrency]').click()");
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await waitTags(chipInView(2));
+    await capture('hunk-tags');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('hunk-tags-dark');
+    await js("document.documentElement.classList.remove('dark')");
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);

@@ -32,6 +32,8 @@ import { sectionDiagramEvidence } from './diagram-evidence';
 import { imageMimeType } from './review-images';
 import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
+import { fileCategory } from './file-categories';
+import { ruleHunkTag, slideTagPlaces, viewHunkTag } from './hunk-tags';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
 import { capOpenPoint } from './open-points';
@@ -660,6 +662,8 @@ export async function buildExplanationSnapshot(
     if (code === 'diffs') {
       const inputs = sectionDiffInputs(review, slide, number, renderers.theme, appearance);
       const lineNotes = sectionLineNotes(review, slide);
+      // Code-class tags (lib/hunk-tags.ts), found as the tab finds them: the file's rule, then the section's tags by place.
+      const tagPlaces = slideTagPlaces(slide);
       files = await Promise.all(
         inputs.map(async ({ previousPath, filePath, patch, gapHunks, hidden, elsewhere, expandable, ...shown }, block) => {
           themes.add(shown.theme);
@@ -686,6 +690,8 @@ export async function buildExplanationSnapshot(
             input.status
           );
           const symbols = linker.hunkSymbols(filePath, input.hunks);
+          const fileRule = ruleHunkTag({ category: fileCategory(sourceForPath(review, filePath).path) });
+          const tags = input.hunks.map((hunk) => viewHunkTag({ fileRule, places: tagPlaces.get(filePath), hunk }));
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
           const outline = (await outlineOf(review, filePath, input.path, gapHunks, patch, definitions, fileLength, input.status, appearance, renderers)) ?? undefined;
@@ -714,6 +720,7 @@ export async function buildExplanationSnapshot(
               ...(symbols[i] ? { symbols: symbols[i] } : {}),
               ...(gaps.hunks[i] ? { gap: gaps.hunks[i] } : {}),
               ...(notes.notes[i] ? { notes: notes.notes[i] } : {}),
+              ...(tags[i] && hunk.rows.some((row) => row.type !== ' ') ? { tag: { ...tags[i].entry, ...(tags[i].at ? { at: tags[i].at } : {}) } } : {}),
               html: html[i] ?? '',
             })),
             ...(gaps.trailing ? { trailingGap: gaps.trailing } : {}),

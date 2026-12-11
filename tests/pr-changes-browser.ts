@@ -768,6 +768,57 @@ void app.whenReady().then(async () => {
       'y goes to the next line changed since you viewed'
     );
     await capture('since-viewed');
+    // Code-class tags (lib/hunk-tags.ts), with `hunk-tags` on the parity fixture: the PR's explanation tags src/scope.ts's
+    // first hunk Security and its second API. Changes finds them by place and shows the same chips; "Show only:
+    // Security" in the file filter keeps that hunk, folds the others to one bar, and hides files without one.
+    await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&syntax-scope&explanation-parity&hunk-tags`);
+    await waitForWorkbenchQueue(window.webContents);
+    await js(
+      "window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0"
+    );
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await click('Open PR');
+    await click('Changes');
+    await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='scope.ts')");
+    await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
+    const scopeRow = '.commit-stream-row[data-file="src/scope.ts"]';
+    const tagState = () =>
+      js<string>(
+        `JSON.stringify({chips:[...document.querySelectorAll('.hunk-tag')].map(c=>(c.closest('.commit-stream-row')?.dataset.file)+':'+c.dataset.hunkTag+':'+c.dataset.tagSource),bars:[...document.querySelectorAll('[data-tag-filtered]')].length,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file),menu:document.querySelector('.raw-file-filter-tags')?.textContent})`
+      );
+    const waitTags = (expression: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nTag state: ${await tagState()}`);
+      });
+    const scopeTags = `[...document.querySelectorAll(${JSON.stringify(scopeRow + ' .diff-gap[data-hunk-header] .hunk-tag')})].map(c=>c.dataset.hunkTag)`;
+    await waitTags(`${scopeTags}.includes('security')&&${scopeTags}.includes('api')`);
+    assert.equal(await js(`${scopeTags}.indexOf('security')<${scopeTags}.indexOf('api')`), true, 'in the order of the hunks');
+    assert.match(
+      await js<string>(`document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')}).title`),
+      /^Security: .*explanation/s
+    );
+    await capture('hunk-tags');
+    await click('Filter files');
+    await waitTags("[...document.querySelectorAll('.raw-file-filter-tags label')].some(l=>l.textContent.includes('Security'))");
+    await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('Security')).click()");
+    await waitTags(`[...document.querySelectorAll('.commit-stream-row')].length>0&&[...document.querySelectorAll('.commit-stream-row')].every(r=>r.dataset.file==='src/scope.ts')`);
+    await waitTags(`document.querySelectorAll(${JSON.stringify(scopeRow + ' [data-tag-filtered=security]')}).length>=1`);
+    // The Security hunk shows its code; every other hunk of the file is one bar under its header.
+    assert.equal(
+      await js(`(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')}).closest('.diff-hunk');return !hunk.querySelector('[data-tag-filtered]')})()`),
+      true
+    );
+    assert.equal(
+      await js(`(()=>{const hunk=document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=api]')}).closest('.diff-hunk');return !!hunk.querySelector('[data-tag-filtered=security]')})()`),
+      true
+    );
+    await capture('hunk-tags-show-only');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('hunk-tags-show-only-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    // All hunks again.
+    await js("[...document.querySelectorAll('.raw-file-filter-tags label')].find(l=>l.textContent.includes('All hunks')).click()");
+    await waitTags(`document.querySelectorAll('[data-tag-filtered]').length===0`);
     console.log('PR Changes browser checks passed. Captures:', shots);
   } catch (error) {
     console.error(error);

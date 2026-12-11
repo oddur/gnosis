@@ -23,7 +23,8 @@ import {
 } from '../lib/explanation-options';
 
 import { explanationFiles as setupFiles, explanationRepository, loadExplanationSetup, type SourceIdentity } from './explanation-setup';
-import { applyNoise, classifiedNoise, contextOnlyHunks, noiseRequests, normalizeNoiseReduction, ruleNoise, type NoiseReduction } from '../lib/explanation-noise';
+import { applyNoise, classifiedNoise, contextOnlyHunks, noiseRequests, normalizeNoiseReduction, ruleNoise, type ClassifiedNoise, type NoiseReduction } from '../lib/explanation-noise';
+import { explanationTagRules, sectionHunkTags, withHunkTags } from '../lib/hunk-tags';
 import { plannerEvidence } from '../lib/review-planning';
 import { hunkOwners, ownedHunkIds, ownerSections, resolveDiffHunks, shownElsewhere } from '../lib/hunk-ownership';
 import { sliceRequests } from '../lib/explanation-slices';
@@ -3847,6 +3848,8 @@ async function runExplanationGeneration(
     // The repository's style now (#480): if it changes later, an explanation that used it is out of date.
     const repositoryStyle = styleDefault(explanationDefaults(source), explanationRepository(source));
     let ruleCuts = new Map<string, string>();
+    // Each hunk's quiet-change kinds, when Reduce noise read them: the code-class tags' Chore rule reads them too.
+    let classified: ClassifiedNoise | undefined;
     if (noiseLevel !== 'off') {
       reportReviewPhase({ reviewId, phase: 'Finding noise' });
       const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
@@ -3865,7 +3868,8 @@ async function runExplanationGeneration(
         if (!focused) void noiseWorker.dispose();
       }
       signal.throwIfAborted();
-      ruleCuts = ruleNoise(indexedHunks, fileContents, headFileContents, classifiedNoise(requests, answers), noiseLevel);
+      classified = classifiedNoise(requests, answers);
+      ruleCuts = ruleNoise(indexedHunks, fileContents, headFileContents, classified, noiseLevel);
       // When every hunk is noise, the noise is the change: explain it.
       if (ruleCuts.size === indexedHunks.length) ruleCuts = new Map();
     }
@@ -3982,6 +3986,8 @@ async function runExplanationGeneration(
     let plan: Awaited<ReturnType<typeof planReview>> | null = null;
 
     const hunkMap = new Map(indexedHunks.map((h) => [h.id, h]));
+    // Code-class tags (lib/hunk-tags.ts): rules from each file's kinds and each hunk's quiet changes, then the writer's.
+    const tagRules = explanationTagRules(indexedHunks, inventory, classified && ruleNoise(indexedHunks, fileContents, headFileContents, classified, 'conservative'));
     // The terms each section's writer defined, by section id; they become the review's map (lib/explanation-terms.ts).
     const sectionTerms = new Map<string, SectionTerms>();
     // Hunks left out as noise are never placed, in a topic or in "Other changes".
@@ -4384,6 +4390,7 @@ async function runExplanationGeneration(
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
               importance: topic.importance,
+              ...withHunkTags(sectionHunkTags(diffHunks, tagRules.idOf, new Map(Object.entries(writerOutput.hunkTags ?? {})), tagRules.rule)),
             } satisfies Slide;
             if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             writerSources.set(slide.id, topicCtx);
@@ -4517,6 +4524,8 @@ async function runExplanationGeneration(
           fileSummaries: normalizeFileSummaries(aiSlide.fileSummaries, diffHunks),
           reviewChecks: aiSlide.reviewChecks,
           importance: aiSlide.importance ?? 'important',
+          // The single-shot path has no writer tags: the rules only.
+          ...withHunkTags(sectionHunkTags(diffHunks, tagRules.idOf, new Map(), tagRules.rule)),
         };
       });
     }
@@ -4823,6 +4832,7 @@ async function runExplanationGeneration(
       status: 'completed',
       explanationOptions: options,
       symbolNotes: shownSymbolNotes(reviewGuide.symbolNotes).length > 0,
+      hunkTags: reviewGuide.slides.some((slide) => !!slide.hunkTags),
       riskLevel: reviewGuide.riskLevel,
       generationDurationMs,
       summary: reviewGuide.summary,

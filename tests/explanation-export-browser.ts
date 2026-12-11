@@ -135,6 +135,14 @@ void app.whenReady().then(async () => {
         ['36 lines hidden', '+1−1', 'L45–47'],
       ]
     );
+    // Code-class tags (lib/hunk-tags.ts), as the tab shows them: the first hunk's chip first in its bar, with its meaning
+    // and source on hover, and the count line under the section list, whose name goes to that hunk.
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-file .diff-hunk > .diff-gap[data-hunk-header]')].map(b=>b.querySelector('.diff-gap-tag .hunk-tag')?.textContent??'')`),
+      ['Concurrency', '']
+    );
+    assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').title"), /^Concurrency: .*Also: Behaviour.*explanation/s);
+    assert.equal(await js("document.querySelector('.snapshot-outline .look-closely-line')?.textContent"), 'Look closely: 1 Concurrency');
 
     // The tab's layout (components/ExplanationReader.tsx): the document scrolls, the shorter column sticks beside the
     // longer one, the file header pins to the document's top and the hunk bar under it.
@@ -251,6 +259,15 @@ void app.whenReady().then(async () => {
     await wait("/^#key=abc&s=\\d$/.test(location.hash)&&location.hash.endsWith('s='+document.documentElement.dataset.readerSection)", 'Back returns, the key kept');
     await js("history.replaceState(null, '', location.pathname + location.search)");
     await capture('symbols');
+
+    // The count line's name goes to the tagged hunk (on a fresh page, so the checks after it start from the top).
+    await open(fileUrl);
+    await js("document.querySelector('.snapshot-outline .look-closely-line button[data-look-tag=concurrency]').click()");
+    await wait(
+      "document.documentElement.dataset.readerSection==='1'&&(()=>{const c=document.querySelector('[data-snapshot-section=\"1\"] .hunk-tag').getBoundingClientRect();const d=document.querySelector('.snapshot-document').getBoundingClientRect();return c.top>=d.top&&c.bottom<=d.bottom})()",
+      'the count line goes to the tagged hunk'
+    );
+    await capture('hunk-tags');
 
     // Back returns to where the reader was: a late section, reached by scrolling, with no fragment.
     await open(fileUrl);

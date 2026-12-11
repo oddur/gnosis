@@ -24,6 +24,8 @@ import { holdLandings, NEAR_VIEW, readingSectionPosition, sizeSections } from '.
 import { isResizing, RESIZE_SETTLE_MS } from '../lib/resize-activity';
 import { registerDiffHeights } from '../lib/diff-heights';
 import { findBlockElement } from '../lib/explanation-viewed-next';
+import { lookCloselyCounts } from '../lib/hunk-tags';
+import { LookCloselyLine } from './LookCloselyLine';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms } from '../lib/explanation-terms';
@@ -275,6 +277,8 @@ export function ExplanationReader({
       }),
     [review, viewedFiles]
   );
+  // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
+  const lookClosely = useMemo(() => lookCloselyCounts(review.slides), [review.slides]);
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
@@ -399,9 +403,10 @@ export function ExplanationReader({
           </li>
         ))}
       </ol>
+      <LookCloselyLine counts={lookClosely} onJump={(target) => navigate(target.section, target)} />
     </nav>
   );
-  function navigate(requestedIndex: number, block?: { filePath: string; run: number }) {
+  function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
     setRevealed(index);
@@ -755,8 +760,11 @@ function ProvenanceLine({ review }: { review: ReviewGuide }) {
  * code column (shorter than its prose) moves with the scroll, so a block in it is placed where its column starts when
  * it does not stick: the prose column's top, the same row.
  */
-function blockTop(section: HTMLElement, block?: { filePath: string; run: number }) {
-  const element = block && findBlockElement(section, block);
+function blockTop(section: HTMLElement, block?: { filePath: string; run: number; at?: string }) {
+  const file = block && findBlockElement(section, block);
+  // A count line's jump lands on its hunk's header once the block's diff has drawn it; until then, on the block.
+  const element =
+    (block?.at && file?.querySelector<HTMLElement>(`[data-hunk-tag-at="${CSS.escape(block.at)}"]`)?.closest<HTMLElement>('.diff-gap')) || file;
   if (!element) return section.getBoundingClientRect().top;
   const top = element.getBoundingClientRect().top;
   const column = element.closest<HTMLElement>('.explanation-column');

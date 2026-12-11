@@ -25,6 +25,8 @@ import type { HunkScope } from '../lib/hunk-scopes';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { ExplanationSplit } from './ExplanationSplit';
 import { ExplanationBriefTop } from './ExplanationBrief';
+import { LookCloselyLine } from './LookCloselyLine';
+import { snapshotLookClosely } from '../lib/hunk-tags-snapshot';
 import { DiffStats } from './DiffStats';
 import { ExcerptContext } from './excerpt-context';
 import { TermContext, TermSectionContext, type TermSource } from './ExplanationTerm';
@@ -589,6 +591,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       )}
     </div>
   );
+  // The count line under the section list, as the tab's (components/LookCloselyLine.tsx): from the hunks' tags.
+  const lookClosely = useMemo(() => snapshotLookClosely(sections), [sections]);
+  const jumpToTag = (target: { section: number; at: string; run: number }) => {
+    go(target.section, { focus: false });
+    const file = sectionElement(target.section)?.querySelectorAll<HTMLElement>('[data-snapshot-file]')[target.run];
+    const chip = (file ?? sectionElement(target.section))?.querySelector<HTMLElement>(`[data-hunk-tag-at="${CSS.escape(target.at)}"]`);
+    chip?.closest<HTMLElement>('.diff-gap')?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  };
   const outlineNav = (
     <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
       <h3 id={`${outlineId}-outline`}>In this explanation</h3>
@@ -609,6 +619,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
           </li>
         ))}
       </ol>
+      <LookCloselyLine counts={lookClosely} onJump={jumpToTag} />
     </nav>
   );
   return (
@@ -1199,6 +1210,7 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
         ) : undefined}
         range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
         counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
+        tag={hunk.tag && { entry: { tag: hunk.tag.tag, ...(hunk.tag.secondary ? { secondary: hunk.tag.secondary } : {}), source: hunk.tag.source }, at: hunk.tag.at }}
       />
     </div>
   );
