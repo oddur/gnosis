@@ -169,7 +169,12 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'mouseMove', x: hint.x - 20, y: hint.y });
     win.webContents.sendInputEvent({ type: 'mouseMove', x: hint.x, y: hint.y });
     await wait("[...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the cache share tooltip');
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+    // Away to the Calls label, outside the trigger and the tooltip's hover area.
+    const away = await js<{ x: number; y: number }>(
+      `(()=>{const r=${panel}.querySelector('.usage-totals dt').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`
+    );
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: away.x, y: away.y + 2 });
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: away.x, y: away.y });
     await wait("![...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the tooltip to close');
 
     // ── Daily bars: one per day, cached and uncached segments where reported, tallest where most input. ──
