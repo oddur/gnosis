@@ -165,6 +165,8 @@ export function createShareService(deps: {
   version: string;
   /** Posts a top-level PR comment through the app's comment path; GitHub's id for it. */
   postComment?: (prUrl: string, body: string) => Promise<{ commentId?: number }>;
+  /** The id of a top-level comment on the PR whose text contains `needle`, if there is one. */
+  findComment?: (prUrl: string, needle: string) => Promise<number | undefined>;
   /** Copies text to the system clipboard (main process), so a link's key never goes to the renderer. */
   copyText?: (text: string) => void;
   /** Deletes a PR comment through the app's GitHub client. */
@@ -491,17 +493,29 @@ export function createShareService(deps: {
      * Posts a made link as a comment on the PR, with the full link, and keeps the comment's id with the link so Delete
      * can delete it too. Only for a link this device made, so never before gnosis.to confirmed the upload.
      */
-    async postLinkComment(id: string, prUrl: string): Promise<{ commentId: number }> {
+    async postLinkComment(id: string, prUrl: string, options: { retry?: boolean } = {}): Promise<{ commentId: number }> {
       const pr = prOfUrl(prUrl);
       if (!pr) throw new Error('This explanation is not of a GitHub PR.');
       const link = (await links.load()).find((item) => item.id === id);
       if (!link) throw new Error('The link key is not on this device.');
+      // Only on a PR of the explanation's own repositories.
+      if (!link.repos.includes(pr.repo)) throw new Error('This link is not of this PR’s repository.');
+      // Posted already: never twice.
+      if (link.comment && link.comment.repo === pr.repo && link.comment.pr === pr.number) return { commentId: link.comment.id };
       if (!deps.postComment) throw new Error('GitHub is not available.');
+      const keep = async (commentId: number) => {
+        // The comment is posted; if its id can't be kept, only the later "delete it too" offer is missing.
+        await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item))).catch(() => {});
+        return { commentId };
+      };
+      // A retry after a failure that may have posted anyway: a comment on the PR with this link is adopted.
+      if (options.retry && deps.findComment) {
+        const found = await deps.findComment(prUrl, `/e/${link.id}#`).catch(() => undefined);
+        if (found) return keep(found);
+      }
       const { commentId } = await deps.postComment(prUrl, shareCommentBody(shareLinkUrl(deps.linkOrigin, link.id, link.key)));
       if (!commentId) throw new Error('GitHub didn’t confirm the comment.');
-      // The comment is posted; if its id can't be kept, only the later "delete it too" offer is missing.
-      await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item))).catch(() => {});
-      return { commentId };
+      return keep(commentId);
     },
 
     /** A link's full URL, rebuilt from the key this device kept. */
@@ -570,7 +584,9 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
   ipcMain.handle('share-links-list', () => service().listLinks());
   ipcMain.handle('share-link-copy', (_event, id: unknown) => service().copyLink(String(id)));
-  ipcMain.handle('share-link-comment', (_event, id: unknown, prUrl: unknown) => service().postLinkComment(String(id), String(prUrl)));
+  ipcMain.handle('share-link-comment', (_event, id: unknown, prUrl: unknown, options: unknown) =>
+    service().postLinkComment(String(id), String(prUrl), { retry: typeof options === 'object' && options !== null && (options as { retry?: unknown }).retry === true })
+  );
   ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
     service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
   );

@@ -2326,7 +2326,9 @@ ipcMain.handle('save-preferences', async (_event, prefs: Preferences) => {
   await githubClients.setCacheSizeMB(prefs.githubCacheSizeMB);
   void maintainStorage();
   // A window's copy may predate a chat save in another window: the chat fields on disk win.
-  savePreferences(keepChatPreferences(prefs, loadPreferences()));
+  // Share link's comment choices are saved on their own (save-share-comment-choice): the ones on disk win too.
+  const onDisk = loadPreferences();
+  savePreferences({ ...keepChatPreferences(prefs, onDisk), shareCommentRepos: onDisk.shareCommentRepos });
   const saved = loadPreferences();
   notifications.settingsChanged();
   // Settings › Preloading applies at once: the budget share, queue preparation and the amount.
@@ -2642,6 +2644,13 @@ registerShareLinks(ipcMain, () => {
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
     postComment: async (prUrl, body) => runFeedbackAction({ prUrl, action: 'comment', body }),
+    findComment: async (prUrl, needle) => {
+      const token = getResolvedToken();
+      if (!token) return undefined;
+      const { owner, repo, pullNumber } = parsePrUrl(prUrl);
+      const comments = await getGitHubClient(token).paginate(getGitHubClient(token).issues.listComments, { owner, repo, issue_number: pullNumber, per_page: 100 });
+      return comments.find((comment) => comment.body?.includes(needle))?.id;
+    },
     copyText: (text) => clipboard.writeText(text),
     // Through the PR comment path's refresh, as other comment writes are.
     deleteComment: async ({ repo, pr, id }) => {
@@ -2656,7 +2665,11 @@ ipcMain.handle('share-comment-choice', (_event, repo: unknown) => (typeof repo =
 ipcMain.handle('save-share-comment-choice', (_event, repo: unknown, on: unknown) => {
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
   const current = loadPreferences();
-  const choices = { ...current.shareCommentRepos, [repo]: on === true };
+  // Most recent last: the repository's old entry goes before it is added again.
+  const choices: Record<string, boolean> = Object.fromEntries([
+    ...Object.entries(current.shareCommentRepos ?? {}).filter(([name]) => name !== repo),
+    [repo, on === true],
+  ]);
   // The 200 most recent repositories.
   const kept = Object.fromEntries(Object.entries(choices).slice(-200));
   savePreferencesFile({ ...current, shareCommentRepos: kept });

@@ -23,7 +23,7 @@ export interface ShareLinkActions {
   /** Forgets a saved sign-in that can't be read (src/share-service.ts `resetSignIn`). */
   resetSignIn: () => Promise<void>;
   /** Posts a made link as a comment on the PR (src/share-service.ts `postLinkComment`). */
-  postComment: (linkId: string, prUrl: string) => Promise<{ commentId: number }>;
+  postComment: (linkId: string, prUrl: string, options?: { retry?: boolean }) => Promise<{ commentId: number }>;
   /** The last "Post the link as a comment" choice for a repository, and saving it. Only the choice is kept. */
   commentChoice: (repo: string) => Promise<boolean>;
   saveCommentChoice: (repo: string, on: boolean) => Promise<void>;
@@ -89,6 +89,9 @@ export function ShareLinkDialog({
   const [postComment, setPostComment] = useState(false);
   const [confirmPublic, setConfirmPublic] = useState(false);
   const [comment, setComment] = useState<{ state: 'posting' | 'posted' | 'failed'; error?: string }>();
+  // The saved choice loads once per opening; a click before it lands wins, and Create waits for it.
+  const [choiceLoaded, setChoiceLoaded] = useState(false);
+  const touched = useRef(false);
   const pr = prOfUrl(review.prUrl);
   const prRepo = pr?.repo ?? '';
   const [info, setInfo] = useState<ExplanationExportInfo>();
@@ -120,6 +123,8 @@ export function ShareLinkDialog({
     setComment(undefined);
     setPostComment(false);
     setConfirmPublic(false);
+    setChoiceLoaded(false);
+    touched.current = false;
     setLinkCopied(false);
     setBuilt(undefined);
     setPreview(false);
@@ -226,7 +231,8 @@ export function ShareLinkDialog({
   // Create waits for the privacy check: its warning must be read first.
   // The comment option's warning, from the PR's repository's privacy; it shows once the check is done.
   const commentHint = pr && info ? shareCommentHint(answers.get(pr.repo) ?? null) : undefined;
-  const commentReady = !postComment || (!!commentHint && (!commentHint.confirm || confirmPublic));
+  const commentReady =
+    (!pr || !commentHint || commentHint.confirm || choiceLoaded) && (!postComment || (!!commentHint && (!commentHint.confirm || confirmPublic)));
   const ready = signedIn && !!snapshot && !!info && !creating && previewValid && commentReady;
 
   // The last choice for this repository, once its privacy is known. One that needs a confirmation starts off.
@@ -234,8 +240,12 @@ export function ShareLinkDialog({
     if (!open || !prRepo || !commentHint || commentHint.confirm) return;
     let cancelled = false;
     latest.current.commentChoice(prRepo).then(
-      (on) => !cancelled && setPostComment(on),
-      () => {}
+      (on) => {
+        if (cancelled) return;
+        if (!touched.current) setPostComment(on);
+        setChoiceLoaded(true);
+      },
+      () => !cancelled && setChoiceLoaded(true)
     );
     return () => {
       cancelled = true;
@@ -243,11 +253,11 @@ export function ShareLinkDialog({
   }, [open, prRepo, commentHint?.confirm]);
 
   /** Posts the made link as a PR comment. Separate from the link: a failure leaves the link, with Retry. */
-  async function post(result: ShareLinkResult, at: number) {
-    if (!pr) return;
+  async function post(result: ShareLinkResult, at: number, retry = false) {
+    if (!pr || at !== session.current) return;
     setComment({ state: 'posting' });
     try {
-      await latest.current.postComment(result.id, review.prUrl);
+      await latest.current.postComment(result.id, review.prUrl, retry ? { retry: true } : undefined);
       if (at === session.current) setComment({ state: 'posted' });
     } catch (e) {
       if (at === session.current) setComment({ state: 'failed', error: message(e) });
@@ -268,8 +278,8 @@ export function ShareLinkDialog({
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
       if (at === session.current) setCreated(result);
       else finished.set(review.reviewId ?? '', result);
-      // Only after gnosis.to confirmed the link.
-      if (postComment && commentReady) void post(result, at);
+      // Only after gnosis.to confirmed the link, and only while this dialog still shows it.
+      if (postComment && commentReady && at === session.current) void post(result, at);
     } catch (e) {
       if (at !== session.current) return;
       setError(message(e));
@@ -329,7 +339,7 @@ export function ShareLinkDialog({
               ) : (
                 <>
                   Couldn’t post the comment{comment.error ? `: ${comment.error}` : '.'}{' '}
-                  <button type="button" className="workbench-help-link" data-share-comment-retry="" onClick={() => void post(created, session.current)}>
+                  <button type="button" className="workbench-help-link" data-share-comment-retry="" onClick={() => void post(created, session.current, true)}>
                     Retry
                   </button>
                 </>
@@ -483,6 +493,7 @@ export function ShareLinkDialog({
                     data-share-post-comment=""
                     onChange={(event) => {
                       const on = event.currentTarget.checked;
+                      touched.current = true;
                       setPostComment(on);
                       setConfirmPublic(false);
                       void latest.current.saveCommentChoice(pr.repo, on).catch(() => {});

@@ -690,9 +690,12 @@ void test('posting a made link as a PR comment sends the full link and keeps the
       posts.push({ prUrl, body });
       return Promise.resolve({ commentId: 77 });
     },
+    // The PR already has a comment with the second link (a post whose answer was lost).
+    findComment: (_prUrl, needle) => Promise.resolve(needle.includes(lost.id) ? 88 : undefined),
   });
   await service.completeSignIn((await service.beginSignIn()).id);
-  const made = await service.createLink(await snapshot(), {}, []);
+  const made = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  const lost = await service.createLink(await snapshot(), {}, ['klang/engine']);
   // Only links this device made, so never before the upload was confirmed; only GitHub PRs.
   await assert.rejects(service.postLinkComment('X00000000000000000000A', 'https://github.com/klang/engine/pull/120'), /not on this device/);
   await assert.rejects(service.postLinkComment(made.id, 'https://example.com/pull/1'), /not of a GitHub PR/);
@@ -700,6 +703,14 @@ void test('posting a made link as a PR comment sends the full link and keeps the
   assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
   assert.equal(posts.length, 1);
   assert.ok(posts[0].body.includes(made.url), 'the full link');
-  assert.deepEqual((await service.storedLinks())[0].comment, { repo: 'klang/engine', pr: 120, id: 77 });
-  assert.equal((await service.listLinks()).rows[0].hasComment, true);
+  assert.deepEqual((await service.storedLinks()).find((link) => link.id === made.id)?.comment, { repo: 'klang/engine', pr: 120, id: 77 });
+  assert.equal((await service.listLinks()).rows.find((row) => row.id === made.id)?.hasComment, true);
+  // Posted already: never twice.
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  // Another repository's PR is refused.
+  await assert.rejects(service.postLinkComment(made.id, 'https://github.com/other/repo/pull/1'), /not of this PR’s repository/);
+  // A retry adopts the comment that a lost answer had posted, rather than posting again.
+  assert.deepEqual(await service.postLinkComment(lost.id, 'https://github.com/klang/engine/pull/120', { retry: true }), { commentId: 88 });
+  assert.equal(posts.length, 1);
 });

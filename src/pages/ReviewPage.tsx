@@ -1250,7 +1250,7 @@ function ReviewPageContent({
       cancelSignIn: (id) => window.electronAPI.shareCancelSignIn(id),
       signOut: () => window.electronAPI.shareSignOut(),
       resetSignIn: () => window.electronAPI.shareResetSignIn(),
-      postComment: (id, prUrl) => window.electronAPI.sharePostComment(id, prUrl),
+      postComment: (id, prUrl, options) => window.electronAPI.sharePostComment(id, prUrl, options),
       commentChoice: (repo) => window.electronAPI.shareCommentChoice(repo),
       saveCommentChoice: (repo, on) => window.electronAPI.saveShareCommentChoice(repo, on),
       create: (snapshot, options, repos) => window.electronAPI.shareCreateLink(snapshot, options, repos),

@@ -375,7 +375,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   /** Copies a link's full URL to the clipboard in the main process; its key never comes here. */
   shareCopyLink: (id: string): Promise<void> => ipcRenderer.invoke('share-link-copy', id),
   /** Posts a made link as a PR comment; GitHub's id for it, which is kept with the link. */
-  sharePostComment: (id: string, prUrl: string): Promise<{ commentId: number }> => ipcRenderer.invoke('share-link-comment', id, prUrl),
+  sharePostComment: (id: string, prUrl: string, options?: { retry?: boolean }): Promise<{ commentId: number }> => ipcRenderer.invoke('share-link-comment', id, prUrl, options),
   shareCommentChoice: (repo: string): Promise<boolean> => ipcRenderer.invoke('share-comment-choice', repo),
   saveShareCommentChoice: (repo: string, on: boolean): Promise<void> => ipcRenderer.invoke('save-share-comment-choice', repo, on),
   shareDeleteLink: (id: string, options?: { deleteComment?: boolean }): Promise<{ commentError?: string }> => ipcRenderer.invoke('share-link-delete', id, options),
