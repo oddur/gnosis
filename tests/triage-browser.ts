@@ -4,7 +4,8 @@
  * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
  * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
  * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
- * joining at the bottom under New; the done summary once nothing is open; the outcomes kept on disk across a reload,
+ * joining at the bottom under New; handled steps leaving their groups for Handled today, folded at the bottom, so each
+ * group's count is its rows; the done summary once nothing is open; the outcomes kept on disk across a reload,
  * with g t back in; and the narrow strip that opens the list as a popover. Synthetic data only
  * (tests/fixtures/overview.ts, `?overview&session`): every write is recorded, never sent.
  *
@@ -80,6 +81,19 @@ void app.whenReady().then(async () => {
   };
   const writes = () => js<{ kind: string; url: string; comment?: string }[]>('window.fixtureOverview.writes');
   const outcomes = () => js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.outcome ?? '')`);
+  const HANDLED = `${TRIAGE} [data-triage-group=handled]`;
+  // Each group's heading count and its rows, and Handled today's count: the open groups list open rows only.
+  const groups = () =>
+    js<[string, string, number][]>(`[...document.querySelectorAll('${TRIAGE} [data-triage-list] [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelector('.triage-group-count')?.textContent ?? '', g.querySelectorAll('[data-triage-row]').length])`);
+  const handledCount = () => js<string>(`document.querySelector('${HANDLED} .triage-group-count')?.textContent ?? ''`);
+  const countsMatchRows = async () => {
+    for (const [group, count, rows] of await groups()) {
+      if (group === 'handled' || group === 'decide') continue;
+      const selectedHere = await js<number>(`document.querySelectorAll('${TRIAGE} [data-triage-group=${group}] [data-triage-row]:not([data-open])').length`);
+      assert.equal(selectedHere, 0, `${group} lists open rows only`);
+      assert.equal(count, String(rows), `${group}'s count is its rows`);
+    }
+  };
   // The card and the list's selected line are both on PR `n`.
   const onStep = (n: number) =>
     wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${n}') && document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#${n}')`);
@@ -122,6 +136,10 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
     assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
     assert.deepEqual(await outcomes(), Array(11).fill(''));
+    // The first selection is an open step, and Next up's count is its rows. Nothing is handled yet.
+    assert.equal(await js(`document.querySelector('${ROWS}[aria-current=true]')?.dataset.open ?? null`), 'true');
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '5');
+    assert.equal(await js(`!!document.querySelector('${HANDLED}')`), false);
     await capture('triage-list-card');
 
     step = 'j and k';
@@ -169,7 +187,11 @@ void app.whenReady().then(async () => {
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'review-approve' && w.url === '${url('klang/engine', 321)}')`);
     assert.equal((await writes()).find((w) => w.kind === 'review-approve')?.comment, 'Read it on the branch.');
     await onStep(324);
-    await wait(`document.querySelector('${ROWS}')?.dataset.outcome === 'done'`);
+    // Approved: #321 leaves Next up for Handled today, folded, and Next up's count drops with its rows.
+    await wait(`document.querySelector('${HANDLED} .triage-group-count')?.textContent === '1' && !document.querySelector('${ROWS}[data-triage-row$="|#321"]')`);
+    assert.equal(await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').getAttribute('aria-expanded')`), 'false');
+    await countsMatchRows();
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '4');
     await wait(`document.querySelector('${P} [data-triage-summary]')?.textContent === '8 open · 1 done today'`);
 
     step = 're-review';
@@ -191,7 +213,8 @@ void app.whenReady().then(async () => {
     await key('Enter', process.platform === 'darwin' ? 4 : 2);
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'thread-reply' && w.url === '${url('klang/engine', 312)}')`);
     await onStep(322);
-    assert.equal((await outcomes())[2], 'done', 'The answered step reads as moved');
+    assert.equal(await handledCount(), '3', 'The answered step is handled');
+    assert.ok((await outcomes()).every((outcome) => outcome === ''), 'No handled row among the open ones');
 
     step = 'open the PR';
     // O opens the PR in this tab, with the Triage bar: its place in the list, Back, and Next with their keys.
@@ -224,15 +247,19 @@ void app.whenReady().then(async () => {
     await key('[');
     await onStep(322);
     assert.equal(await js(`!!document.querySelector('${BAR}')`), false);
-    await wait(`document.querySelectorAll('${ROWS}')[3]?.dataset.outcome === 'done'`);
+    // Reviewed on the PR: handled, it shows under Handled today, folded but for this one selected row, and j goes on
+    // from its place.
+    await wait(`document.querySelector('${HANDLED} [data-triage-row$="|#322"]')?.dataset.outcome === 'done'`);
+    assert.equal(await handledCount(), '4');
     await home();
     await key('j');
     await onStep(323);
+    await wait(`!document.querySelector('${HANDLED} [data-triage-row]')`);
 
     step = 'merge a stack base';
     // The ready stack's base is a quick win. Enter takes its primary action, the merge; Esc on the confirmation gives
     // the keyboard back to Triage.
-    await js(`document.querySelectorAll('${ROWS}')[5].click()`);
+    await js(`document.querySelector('${ROWS}[data-triage-row$="|#308"]').click()`);
     await onStep(308);
     assert.equal(await js(`!!document.querySelector('${STEP} [data-session-mute]')`), false, 'No Mute on your own PR');
     await home();
@@ -246,12 +273,50 @@ void app.whenReady().then(async () => {
     assert.ok(await clickIn('[role=dialog]', 'Merge pull request'));
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'merge' && w.url === '${url('klang/cli', 308)}')`);
     // Merged: the selection moves on, and the stack's next PR joins at the bottom, under New, below the selection.
-    await wait(`document.querySelectorAll('${ROWS}')[5]?.dataset.outcome === 'done' && !document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#308')`);
+    // A done row goes to Handled today.
+    await wait(`document.querySelector('${HANDLED} .triage-group-count')?.textContent === '5' && !document.querySelector('${ROWS}[data-triage-row$="|#308"]') && !!document.querySelector('${ROWS}[aria-current=true]')`);
+    await countsMatchRows();
     await wait(`!!document.querySelector('${TRIAGE} [data-triage-group=new] [data-triage-row$="|#309"]')`);
     const order = await js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.triageRow)`);
     const selectedAt = await js<number>(`[...document.querySelectorAll('${ROWS}')].findIndex((row) => row.getAttribute('aria-current') === 'true')`);
     assert.ok(order.findIndex((id) => id.endsWith('|#309')) > selectedAt, 'New joins below the selection');
     await capture('triage-new');
+
+    step = 'snooze';
+    // Z snoozes the selected step: it leaves its group for Handled today, the group's count drops, and the selection
+    // moves on to an open step.
+    const snoozed = await js<string>(`document.querySelector('${STEP}').dataset.sessionStep`);
+    const snoozedGroup = await js<string>(`document.querySelector('${ROWS}[aria-current=true]').closest('[data-triage-group]').dataset.triageGroup`);
+    const groupCount = () => js<string>(`document.querySelector('${TRIAGE} [data-triage-group=${snoozedGroup}] .triage-group-count')?.textContent ?? ''`);
+    const countBefore = Number(await groupCount());
+    await home();
+    await key('z');
+    await wait(`document.querySelector('${HANDLED} .triage-group-count')?.textContent === '6' && !document.querySelector('${ROWS}[data-triage-row="${snoozed}"]')`);
+    await wait(`!!document.querySelector('${ROWS}[aria-current=true][data-open]')`);
+    assert.equal(Number((await groupCount()) || '0'), countBefore - 1, `${snoozedGroup}'s count drops`);
+    await countsMatchRows();
+    // Unfolded, Handled today shows the snoozed row with its mark, below every open row, and the choice is kept.
+    await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').click()`);
+    await wait(`document.querySelector('${HANDLED} [data-triage-row="${snoozed}"]')?.dataset.outcome === 'snoozed'`);
+    assert.equal(await js(`document.querySelectorAll('${HANDLED} [data-triage-row]').length`), 6);
+    assert.match(await js<string>(`document.querySelector('${HANDLED} [data-triage-row="${snoozed}"]').getAttribute('aria-label')`), /: snoozed$/);
+    await capture('triage-handled');
+    // A click on it selects it: the card says it is snoozed.
+    await js(`document.querySelector('${HANDLED} [data-triage-row="${snoozed}"]').click()`);
+    await wait(`document.querySelector('${STEP}')?.dataset.sessionStep === ${JSON.stringify(snoozed)} && [...document.querySelectorAll('${STEP} [role=status]')].some((s) => s.textContent.startsWith('Snoozed'))`);
+    await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').click()`);
+    await wait(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').getAttribute('aria-expanded') === 'false'`);
+    // Back to an open step, then the snooze wakes: the step is open again, back in its own group.
+    await js(`document.querySelector('${ROWS}[data-open]').click()`);
+    await wait(`!!document.querySelector('${ROWS}[aria-current=true][data-open]')`);
+    // The PR's address, from the day Triage saved.
+    const snoozedUrl = await js<string>(`Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => JSON.parse(localStorage.getItem(key)).steps[${JSON.stringify(snoozed)}]?.url).find(Boolean) ?? ''`);
+    const woke = await js<string[]>(`window.fixtureSnoozeWake(${JSON.stringify(snoozedUrl)}, { kind: 'comment', actor: 'lena' })`);
+    assert.ok(woke.length > 0, `The fixture woke ${snoozedUrl}`);
+    await wait(`document.querySelector('${TRIAGE} [data-triage-group=${snoozedGroup}] [data-triage-row="${snoozed}"]')?.dataset.open === 'true'`);
+    assert.equal(await handledCount(), '5');
+    assert.equal(Number(await groupCount()), countBefore, `${snoozedGroup}'s count is back`);
+    await countsMatchRows();
 
     step = 'done';
     // Skip whatever is still open: Triage is done, with today's tally and no celebration.
@@ -269,7 +334,10 @@ void app.whenReady().then(async () => {
     await capture('triage-done');
 
     step = 'kept on disk';
-    // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
+    // A reload keeps the day: g t comes back to Triage, done, every outcome where it was. Handled today is unfolded
+    // first, so every row shows, and stays unfolded for the day.
+    await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').click()`);
+    await wait(`document.querySelectorAll('${ROWS}').length === 12`);
     const kept = await js<[string, string][]>(`[...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? ''])`);
     // keep-progress: the fixture keeps localStorage across this load, as the app keeps it across a restart. The tab
     // may come back on Triage itself; from the Overview, g t goes there.

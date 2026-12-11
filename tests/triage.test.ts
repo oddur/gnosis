@@ -19,7 +19,10 @@ import {
   selectTriage,
   selectedEntry,
   serializeTriage,
+  moveSelection,
   showDecide,
+  showHandled,
+  placedEntries,
   shownEntries,
   triageDayAt,
   triageDayStart,
@@ -109,7 +112,7 @@ void test('the badge counts Next up and the buckets; Decide folds after its firs
   assert.equal(doneCount(entries()), 1, 'Only opened is not done');
 });
 
-void test('handled steps keep their place and mark; one that left by itself moved on; a woken snooze is open again', () => {
+void test('handled steps go to Handled today with their mark; one that left by itself moved on; a woken snooze is open again', () => {
   let day = seeTriage(mergeTriage(newTriageDay(NOW), [step(1), step(2), step(3), step(4)]));
   day = markTriage(day, step(1).id, { outcome: 'done', at: NOW, act: 'merged', note: 'Merged #1.' });
   day = markTriage(day, step(2).id, { outcome: 'snoozed', at: NOW });
@@ -118,7 +121,10 @@ void test('handled steps keep their place and mark; one that left by itself move
   const live = [step(4)];
   day = mergeTriage(day, live);
   const entries = triageEntries(day, new Set(live.map((each) => each.id)));
-  assert.deepEqual(entries.map((entry) => [entry.kept.number, entry.outcome ?? 'open', entry.open]), [[1, 'done', false], [2, 'snoozed', false], [3, 'done', false], [4, 'opened', true]]);
+  // Open steps first, in their groups; then Handled today in the order they were handled, the one that moved on by
+  // itself (no mark) last.
+  assert.deepEqual(entries.map((entry) => [entry.kept.number, entry.outcome ?? 'open', entry.open, entry.group]), [[4, 'opened', true, 'next'], [1, 'done', false, 'handled'], [2, 'snoozed', false, 'handled'], [3, 'done', false, 'handled']]);
+  assert.ok(entries.every((entry) => entry.place === 'next'), 'Each keeps its own group as its place');
   assert.equal(day.open, 1, 'The badge counts open steps: an opened step still needs you');
   assert.equal(openCount(entries), 1);
   assert.deepEqual(triageTally(day, entries).map((line) => line.text), ['1 merged', '1 snoozed', '1 moved on elsewhere']);
@@ -126,7 +132,9 @@ void test('handled steps keep their place and mark; one that left by itself move
   const back = [step(2), step(4)];
   day = mergeTriage(day, back);
   assert.equal(day.marks[step(2).id], undefined);
-  assert.equal(triageEntries(day, new Set(back.map((each) => each.id))).find((entry) => entry.kept.number === 2)?.open, true);
+  const woke = triageEntries(day, new Set(back.map((each) => each.id)));
+  assert.deepEqual(woke.filter((entry) => entry.group === 'next').map((entry) => entry.kept.number), [2, 4], 'Back in Next up, in its place before #4');
+  assert.equal(woke.find((entry) => entry.kept.number === 2)?.open, true);
   assert.equal(day.open, 2);
 });
 
@@ -194,8 +202,10 @@ void test('a restart keeps the day: the browser check’s saved day survives sav
   assert.ok(after.order.includes(s309.id), '#309 keeps its row');
   const shown = triageEntries(after, new Set(steps.map((each) => each.id)));
   assert.equal(shown.filter((entry) => entry.outcome).length, 12);
-  // The work Next up had no room for is under its bucket: merges under Ready to merge, the failing stack under To fix.
-  assert.deepEqual([...new Set(shown.map((entry) => entry.group))], ['next', 'merge', 'fix', 'decide', 'new']);
+  // Every step was handled: all under Handled today. Each keeps its place: the work Next up had no room for under its
+  // bucket, merges under Ready to merge, the failing stack under To fix.
+  assert.deepEqual([...new Set(shown.map((entry) => entry.group))], ['handled']);
+  assert.deepEqual([...new Set(placedEntries(after, new Set(steps.map((each) => each.id))).map((entry) => entry.place))], ['next', 'merge', 'fix', 'decide', 'new']);
 });
 
 void test('the store: per account, a write starts from what is saved, and an unchanged day writes nothing', () => {
@@ -319,4 +329,69 @@ void test('round 2: a day this window could not save is laid over the disk, newe
   assert.equal(parseTriage(saved.get(triageKey('sam')), NOW).marks[step(1).id]?.outcome, 'skipped', 'Saved once storage takes it');
   assert.equal(overlayDay(newTriageDay(NOW + 86_400_000), day).day, triageDayStart(NOW + 86_400_000), 'An ended day gives way');
   resetTriageStore();
+});
+
+void test('the groups list open steps only, so their counts are their rows; Handled today is in the order handled', () => {
+  const live = [step(1), step(2), step(3), step(4, 'more', 'fix'), step(5, 'more', 'fix'), step(6, 'decide')];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const here = new Set(live.map((each) => each.id));
+  day = markTriage(day, step(3).id, { outcome: 'skipped', at: NOW + 1 });
+  day = markTriage(day, step(1).id, { outcome: 'snoozed', at: NOW + 2 });
+  day = markTriage(day, step(5, 'more', 'fix').id, { outcome: 'done', at: NOW + 3 });
+  day = markTriage(day, step(2).id, { outcome: 'opened', at: NOW + 4 });
+  const entries = triageEntries(day, here);
+  const group = (name: string) => entries.filter((entry) => entry.group === name);
+  assert.deepEqual(group('next').map((entry) => entry.kept.number), [2], 'Only open rows in Next up; opened is still open');
+  assert.ok(['next', 'fix', 'decide'].every((name) => group(name).every((entry) => entry.open)));
+  assert.deepEqual(group('handled').map((entry) => entry.kept.number), [3, 1, 5], 'In the order handled, not the list order');
+  assert.equal(entries.findIndex((entry) => entry.group === 'handled'), entries.length - 3, 'Handled today is last');
+  assert.equal(openCount(entries), group('next').length + group('fix').length, 'The badge is the groups’ rows, decisions aside');
+  // Folded by default: j and k walk open steps only, except a handled step the reader selected.
+  assert.ok(shownEntries(entries, false, undefined).every((entry) => entry.open));
+  assert.deepEqual(shownEntries(entries, false, step(1).id).filter((entry) => !entry.open).map((entry) => entry.kept.number), [1]);
+  assert.equal(shownEntries(entries, false, undefined, true).length, entries.length);
+  day = showHandled(day, true);
+  assert.equal(parseTriage(serializeTriage(day), NOW).handledOpen, true, 'Unfolded is remembered for the day');
+  assert.equal(showHandled(day, true), day);
+});
+
+void test('the selection: first open by default, next open after an action from the step’s place, handled steps only on request', () => {
+  const live = [step(1), step(2), step(3), step(4)];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const here = new Set(live.map((each) => each.id));
+  day = markTriage(day, step(1).id, { outcome: 'snoozed', at: NOW });
+  assert.equal(selectedEntry(day, triageEntries(day, here))?.id, step(2).id, 'The first selection is open');
+  // #2 was just handled: it shows under Handled today now, but the next open step is the one after its place.
+  day = markTriage(day, step(2).id, { outcome: 'done', at: NOW + 1 });
+  assert.equal(triageEntries(day, here).at(-1)?.id, step(2).id);
+  assert.equal(nextOpen(placedEntries(day, here), step(2).id), step(3).id);
+  // j and k walk the open steps; Handled today folded is passed over.
+  const shown = () => shownEntries(triageEntries(day, here), false, day.selected);
+  assert.equal(moveSelection(shown(), placedEntries(day, here), step(4).id, 1, false), step(4).id, 'The last open step: j stays');
+  // A handled step is selected when the reader picks it (or comes back to it from its PR); j goes on from its place.
+  day = selectTriage(day, step(2).id);
+  assert.equal(selectedEntry(day, triageEntries(day, here))?.id, step(2).id);
+  assert.equal(moveSelection(shown(), placedEntries(day, here), step(2).id, 1, false), step(3).id);
+  assert.equal(moveSelection(shown(), placedEntries(day, here), step(2).id, -1, false), step(2).id, 'Nothing open before it');
+  // Unfolded, j and k walk into Handled today and through it, as it shows.
+  const unfolded = shownEntries(triageEntries(day, here), false, day.selected, true);
+  assert.equal(moveSelection(unfolded, placedEntries(day, here), step(4).id, 1, true), step(1).id);
+  day = selectTriage(day, step(1).id);
+  // The last open step handled: nothing to select, Triage is done.
+  day = markTriage(markTriage(day, step(3).id, { outcome: 'skipped', at: NOW + 2 }), step(4).id, { outcome: 'muted', at: NOW + 3 });
+  assert.equal(nextOpen(placedEntries(day, here), step(4).id), undefined);
+  assert.equal(selectedEntry(selectTriage(day, undefined), triageEntries(day, here)), undefined);
+});
+
+void test('a woken snooze goes back to its own group, in its place among the open steps', () => {
+  const live = [step(1, 'more', 'fix'), step(2, 'more', 'fix'), step(3, 'more', 'fix')];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  day = markTriage(day, step(2, 'more', 'fix').id, { outcome: 'snoozed', at: NOW });
+  // Snoozed, it leaves the page, and shows under Handled today.
+  const away = live.filter((each) => each.member.number !== 2);
+  day = mergeTriage(day, away);
+  assert.deepEqual(triageEntries(day, new Set(away.map((each) => each.id))).map((entry) => [entry.kept.number, entry.group]), [[1, 'fix'], [3, 'fix'], [2, 'handled']]);
+  // It woke: back on the page, open, between #1 and #3 under To fix.
+  day = mergeTriage(day, live);
+  assert.deepEqual(triageEntries(day, new Set(live.map((each) => each.id))).map((entry) => [entry.kept.number, entry.group]), [[1, 'fix'], [2, 'fix'], [3, 'fix']]);
 });

@@ -111,7 +111,7 @@ import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters'
 /** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
 type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -309,7 +309,10 @@ export function OverviewPage(props: OverviewPageProps) {
       return shown ? seeTriage(merged) : merged;
     });
   }, [account, listReady, liveSteps, savedDay, shown, statusSettled]);
+  // The list as it shows (open steps in their groups, then Handled today), and every step in its own group, handled
+  // ones too: the place a step keeps all day, which the next open step and the Triage bar read.
   const allEntries = useMemo(() => (day ? triageEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
+  const placed = useMemo(() => (day ? placedEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
   const openSteps = openCount(allEntries);
   // The sidebar's badge, from the page's steps and the day's marks, computed as this renders whether or not the page is
   // on screen (a hidden page runs no effects, but still renders), and for the day it is now.
@@ -317,14 +320,21 @@ export function OverviewPage(props: OverviewPageProps) {
   const doneSteps = doneCount(allEntries);
   const decideTotal = allEntries.filter((entry) => entry.group === 'decide').length;
   const decideOpen = !!day?.decideOpen;
+  const handledOpen = !!day?.handledOpen;
+  const handledTotal = allEntries.filter((entry) => entry.group === 'handled').length;
   const openByGroup = useMemo(() => {
     const open: Partial<Record<TriageEntry['group'], number>> = {};
     for (const entry of allEntries) if (entry.open) open[entry.group] = (open[entry.group] ?? 0) + 1;
     return open;
   }, [allEntries]);
   const firstSelected = day ? selectedEntry(day, allEntries) : undefined;
-  // Decide folds after its first few; the selected step always shows.
-  const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id), [allEntries, decideOpen, firstSelected?.id]);
+  // Decide folds after its first few, and Handled today until the reader unfolds it; the selected step always shows.
+  const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id, handledOpen), [allEntries, decideOpen, firstSelected?.id, handledOpen]);
+  // The Triage bar's steps: every step in its place, as the list was before Handled today, Decide folded as it shows.
+  const barEntries = useMemo(() => {
+    const listed = new Set(shownEntries(allEntries, decideOpen, firstSelected?.id, true).map((entry) => entry.id));
+    return placed.filter((entry) => listed.has(entry.id));
+  }, [allEntries, placed, decideOpen, firstSelected?.id]);
   const selected = firstSelected;
   const writeDay = useCallback(
     (change: (value: TriageDay) => TriageDay) => {
@@ -332,22 +342,21 @@ export function OverviewPage(props: OverviewPageProps) {
     },
     [account]
   );
-  // The selection after an action: the next open step after this one, else the done summary. It walks the whole list,
-  // folded decisions included: the selected step always shows.
-  const latestEntries = useRef(entries);
-  latestEntries.current = entries;
-  const latestAll = useRef(allEntries);
-  latestAll.current = allEntries;
+  // The selection after an action: the next open step after this one, else the done summary. It walks every step in
+  // its own group, folded decisions included (the selected step always shows), so a step handled a moment ago, now
+  // under Handled today, still leads on to the step after its place.
+  const latestEntries = useRef(barEntries);
+  latestEntries.current = barEntries;
+  const latestPlaced = useRef(placed);
+  latestPlaced.current = placed;
   const advance = useCallback(
-    (from: string) => writeDay((value) => selectTriage(value, nextOpen(latestAll.current.map((entry) => (entry.id === from ? { ...entry, open: false } : entry)), from))),
+    (from: string) => writeDay((value) => selectTriage(value, nextOpen(latestPlaced.current.map((entry) => (entry.id === from ? { ...entry, open: false } : entry)), from))),
     [writeDay]
   );
   const select = useCallback((id: string | undefined) => writeDay((value) => selectTriage(value, id)), [writeDay]);
   const moveTriage = (direction: 1 | -1) => {
-    if (!entries.length) return;
-    const at = selected ? entries.findIndex((entry) => entry.id === selected.id) : -1;
-    const to = at < 0 ? (direction > 0 ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, at + direction));
-    select(entries[to].id);
+    const to = moveSelection(entries, placed, selected?.id, direction, handledOpen);
+    if (to) select(to);
   };
   const mark = useCallback(
     (id: string, outcome: StepOutcome, act?: TriageAct, extra: { note?: string; park?: Park } = {}) => {
@@ -357,7 +366,7 @@ export function OverviewPage(props: OverviewPageProps) {
     [writeDay]
   );
   // A PR Triage opened shows the Triage bar: where it is in the list, and the way back and on (components/TriageBar.tsx).
-  const barKey = account ? JSON.stringify(entries.map((entry) => [entry.id, entry.kept.title, entry.open])) : '';
+  const barKey = account ? JSON.stringify(barEntries.map((entry) => [entry.id, entry.kept.title, entry.open])) : '';
   useEffect(() => {
     if (!account) {
       publishSession(null);
@@ -1008,7 +1017,8 @@ export function OverviewPage(props: OverviewPageProps) {
             list={
               <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps}
                 openByGroup={openByGroup}
-                decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined} />
+                decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined}
+                handled={{ total: handledTotal, open: handledOpen, toggle: () => writeDay((value) => showHandled(value, !value.handledOpen)) }} />
             }
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}

@@ -6390,6 +6390,12 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .triage-group-heading { display:flex; align-items:baseline; gap:6px; padding:0 8px 4px; font-size:var(--type-caption); font-weight:500; line-height:1.45; color:var(--muted-foreground); }
 .triage-group-count { margin-left:auto; font-variant-numeric:tabular-nums; }
 .triage-group ul { display:flex; flex-direction:column; gap:1px; }
+/* Handled today: its heading is the fold's button, the same caption type as the other headings. */
+.triage-group-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:6px; margin:-2px -4px; padding:2px 4px; border-radius:4px; font:inherit; color:inherit; text-align:left; }
+.triage-group-toggle:hover { color:var(--foreground); background:var(--secondary); }
+.triage-group-chevron { flex:none; transition:transform 120ms ease-out; }
+.triage-group-toggle[aria-expanded=true] .triage-group-chevron { transform:rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .triage-group-chevron { transition:none; } }
 .triage-row { width:100%; display:flex; align-items:flex-start; gap:8px; padding:5px 8px; border-radius:5px; text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
 .triage-row:hover { background:var(--secondary); }
 .triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent); }

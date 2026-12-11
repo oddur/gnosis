@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from 'radix-ui';
-import { AlarmClock, Check, ChevronDown, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
+import { AlarmClock, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
 import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup } from '../lib/triage';
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 
 /**
  * Triage's list (lib/triage.ts): one line per step, grouped Next up, the buckets (Ready to merge, To reply, To review,
- * To fix) and To decide, then the steps that joined later under New. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
+ * To fix) and To decide, then the steps that joined later under New, open steps only; what was handled today is under
+ * Handled today at the bottom, folded until the reader unfolds it. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
  * it is. The selected line is the card beside it (components/GuidedSession.tsx). Lines are not tab stops: the list
  * moves with j and k from the Triage root, and a click selects.
  *
@@ -28,23 +29,36 @@ export interface TriageListProps {
   openByGroup?: Partial<Record<TriageGroup, number>>;
   /** Decide is long: it folds after its first few until "Show all N", remembered for the day. */
   decide?: { total: number; open: boolean; toggle: () => void };
+  /** Handled today: folded until the reader unfolds it, remembered for the day. Its count is every handled step. */
+  handled?: { total: number; open: boolean; toggle: () => void };
   /** The open steps the page heading and the sidebar badge count (lib/triage.ts, `openCount`). */
   openSteps?: number;
 }
 
-function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGroup }: TriageListProps) {
+function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, openByGroup }: TriageListProps) {
   return (
     <>
       {TRIAGE_GROUPS.map((group) => {
         const rows = entries.filter((entry) => entry.group === group);
-        if (!rows.length) return null;
+        const folded = group === 'handled' && !!handled;
+        if (!rows.length && !(folded && handled.total > 0)) return null;
         return (
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
-            <h2 className="triage-group-heading">
-              {TRIAGE_GROUP_LABEL[group]}
-              <span className="triage-group-count">{(openByGroup?.[group] ?? rows.filter((entry) => entry.open).length) || ''}</span>
-            </h2>
-            <ul>
+            {folded ? (
+              <h2 className="triage-group-heading">
+                <button type="button" className="triage-group-toggle" aria-expanded={handled.open} data-triage-handled-toggle onClick={handled.toggle}>
+                  <ChevronRight size={12} aria-hidden="true" className="triage-group-chevron" />
+                  {TRIAGE_GROUP_LABEL[group]}
+                  <span className="triage-group-count">{handled.total}</span>
+                </button>
+              </h2>
+            ) : (
+              <h2 className="triage-group-heading">
+                {TRIAGE_GROUP_LABEL[group]}
+                <span className="triage-group-count">{(group === 'handled' ? rows.length : (openByGroup?.[group] ?? rows.filter((entry) => entry.open).length)) || ''}</span>
+              </h2>
+            )}
+            {rows.length > 0 && <ul>
               {rows.map((entry) => {
                 const outcome = entry.outcome ?? 'open';
                 const Mark = MARK[outcome];
@@ -76,7 +90,7 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGrou
                   </li>
                 );
               })}
-            </ul>
+            </ul>}
             {group === 'decide' && decide && (
               <button type="button" className="triage-more" aria-expanded={decide.open} data-triage-decide-more onClick={decide.toggle}>
                 {decide.open ? 'Show fewer' : `Show all ${decide.total}`}
