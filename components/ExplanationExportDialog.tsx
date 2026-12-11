@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, Copy, LockKeyhole, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Check, Copy, Link, LockKeyhole, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { LoadingIndicator } from './LoadingState';
@@ -13,7 +13,7 @@ import {
   type SnapshotCode,
 } from '../lib/explanation-snapshot';
 import type { ReviewGuide } from '../lib/types';
-import { normalizePassphrase } from '../lib/passphrase-crypto';
+import { normalizePassphrase, passFragment } from '../lib/passphrase-crypto';
 import { MIN_PASSPHRASE_LENGTH, passphraseStrength } from '../lib/passphrase-strength';
 
 /** The generator and its 60 KB wordlist load when Encrypt is first turned on, not with the review page. */
@@ -107,6 +107,10 @@ export function explanationRepos(review: Pick<ReviewGuide, 'prUrl' | 'snapshot'>
  * one of six random words, or the user's own (at least 12 characters, typed twice, with a strength hint). The
  * passphrase lives in this dialog's state only, and goes to the main process with the snapshot; it is never logged,
  * stored or remembered.
+ *
+ * After an encrypted export the dialog stays open on its result, with Copy link ending: `#pass=…`, which opens the
+ * file without the passphrase screen once it is added to the hosted file's URL. The passphrase is forgotten when the
+ * dialog closes, as before; it never goes into the toast.
  */
 export function ExplanationExportDialog({
   open,
@@ -140,6 +144,15 @@ export function ExplanationExportDialog({
   const [kept, setKept] = useState(false);
   const [own, setOwn] = useState('');
   const [confirm, setConfirm] = useState('');
+  // An encrypted export's result: where it went, and its link ending (`#pass=…`) until the dialog closes.
+  const [exported, setExported] = useState<{ path: string; ending: string }>();
+  const [endingCopied, setEndingCopied] = useState(false);
+  // Each opening of the dialog is a session; a save that finishes after the dialog closed keeps nothing of it.
+  const session = useRef(0);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const showingResult = useRef(false);
+  showingResult.current = exported !== undefined;
   // Each wordlist request has a number; a result for an older one (closed, Encrypt off, another mode) is dropped.
   const wordsRequest = useRef(0);
   // Every passphrase is dropped when the dialog closes or Encrypt goes off: the next export starts plain.
@@ -150,6 +163,9 @@ export function ExplanationExportDialog({
     setKept(false);
     setOwn('');
     setConfirm('');
+    setExported(undefined);
+    setEndingCopied(false);
+    session.current++;
   };
   const regenerate = () => {
     const request = ++wordsRequest.current;
@@ -172,7 +188,7 @@ export function ExplanationExportDialog({
       setEncrypt(false);
       setMode('generate');
       forget();
-    }
+    } else if (showingResult.current) forget(); // Another explanation or version: the old link ending goes.
     setGeneration((n) => n + 1);
   }, [open, review.reviewId, version]);
   const repos = explanationRepos(review);
@@ -222,12 +238,16 @@ export function ExplanationExportDialog({
     if (!snapshot || !info || saving || passphrase === '') return;
     setSaving(true);
     setError('');
+    const at = session.current;
     try {
       // Encrypt off: the plain export, exactly as before.
       const path = await (passphrase === undefined ? latest.current.save(snapshot) : latest.current.save(snapshot, { passphrase }));
       if (path) {
-        onOpenChange(false);
         toast.add({ title: 'Explanation exported', description: path });
+        // Encrypted: the dialog stays on its result, so its link ending can still be copied.
+        if (passphrase === undefined) onOpenChange(false);
+        // Closed during the save (or another session since): the passphrase is not brought back.
+        else if (isOpen.current && session.current === at) setExported({ path, ending: passFragment(passphrase) });
       }
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(e));
@@ -235,6 +255,49 @@ export function ExplanationExportDialog({
       setSaving(false);
     }
   }
+  if (exported)
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="explanation-export-dialog sm:max-w-md" data-export-done="">
+          <DialogHeader>
+            <DialogTitle>Explanation exported</DialogTitle>
+            <DialogDescription className="explanation-export-path">{exported.path}</DialogDescription>
+          </DialogHeader>
+          <div className="explanation-export-link">
+            <Button
+              size="sm"
+              variant="outline"
+              data-copy-link-ending=""
+              autoFocus
+              aria-describedby={`${id}-link-ending`}
+              onClick={() => {
+                setError('');
+                void navigator.clipboard.writeText(exported.ending).then(
+                  () => setEndingCopied(true),
+                  () => setError('Couldn’t copy the link ending.')
+                );
+              }}
+            >
+              {endingCopied ? <Check aria-hidden="true" /> : <Link aria-hidden="true" />}
+              {endingCopied ? 'Copied' : 'Copy link ending'}
+            </Button>
+            <p id={`${id}-link-ending`} className="explanation-export-hint">
+              Put it after the file’s URL wherever you host it, in place of anything after #. Anyone with the full link can read the explanation.
+            </p>
+          </div>
+          {error && (
+            <p className="explanation-export-error" role="alert">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            <Button onClick={() => onOpenChange(false)} data-export-close="">
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent className="explanation-export-dialog sm:max-w-md" showCloseButton={!saving}>

@@ -8,7 +8,7 @@ import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitF
 import { assertDiffHues, diffHues } from './dependency-graph-hues';
 import { explanationExportHtml, SNAPSHOT_SLOT } from '../lib/explanation-export-html';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
-import { encryptWithPassphrase } from '../lib/passphrase-crypto';
+import { encryptWithPassphrase, takePassFragment } from '../lib/passphrase-crypto';
 
 /**
  * Export as HTML (docs: Exporting an explanation): the fixture page builds a snapshot of a synthetic explanation with the
@@ -17,7 +17,8 @@ import { encryptWithPassphrase } from '../lib/passphrase-crypto';
  * sections render, the diagrams draw in both themes, J and K move between sections, `#s=` opens a section, the code and
  * its gaps show, phones fold the code under the prose, and the page makes no network request and breaks no policy.
  * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
- * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included.
+ * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
+ * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export.
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -81,7 +82,7 @@ void app.whenReady().then(async () => {
     });
     const dj = <T = unknown>(code: string) => fixture.webContents.executeJavaScript(code) as Promise<T>;
     const dialogDump =
-      "({encrypt:document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt,submit:document.querySelector('[data-export-submit]')?.disabled,mode:document.querySelector('[data-passphrase-mode][aria-checked=true]')?.dataset.passphraseMode,generated:document.querySelector('[data-generated-passphrase]')?.textContent,strength:document.querySelector('[data-passphrase-strength]')?.dataset.passphraseStrength,weak:!!document.querySelector('[data-passphrase-weak]'),mismatch:!!document.querySelector('[data-passphrase-mismatch]'),saves:window.__saves})";
+      "({encrypt:document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt,submit:document.querySelector('[data-export-submit]')?.disabled,mode:document.querySelector('[data-passphrase-mode][aria-checked=true]')?.dataset.passphraseMode,generated:document.querySelector('[data-generated-passphrase]')?.textContent,strength:document.querySelector('[data-passphrase-strength]')?.dataset.passphraseStrength,weak:!!document.querySelector('[data-passphrase-weak]'),mismatch:!!document.querySelector('[data-passphrase-mismatch]'),done:!!document.querySelector('[data-export-done]'),copied:window.__copied,saves:window.__saves})";
     const dialogWait = (expression: string, label: string) => waitFor(fixture.webContents, expression, { label, dump: dialogDump });
     const submit = "document.querySelector('[data-export-submit]')";
     const saves = (n: number) => `(window.__saves??[]).length===${n}`;
@@ -124,6 +125,27 @@ void app.whenReady().then(async () => {
     await dialogWait(`document.querySelector('[data-export-encrypt]').dataset.exportEncrypt==='off'&&!document.querySelector('[data-own-passphrase]')&&!${submit}.disabled`, 'Encrypt off again');
     await dj(`${submit}.click()`);
     await dialogWait(`${saves(4)}&&window.__saves[3].args===1`, 'Encrypt off: the plain export again');
+    // Encrypted and saved: the dialog stays on its result and offers Copy link ending, `#pass=` with the passphrase
+    // encoded, here one typed with spaces, `&`, `#`, `=` and accents. The passphrase itself is not on the page.
+    const own = 'Tom & Jerry #42 = ünïcode';
+    await dj(
+      "window.__copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copied.push(text)}}});window.__savePath='/tmp/explanation-encrypted.html';void 0"
+    );
+    await dj("document.querySelector('[data-encrypt-toggle]').click()");
+    await dialogWait("document.querySelector('[data-export-encrypt]')?.dataset.exportEncrypt==='on'", 'Encrypt on again');
+    await dj("document.querySelector('[data-passphrase-mode=own]').click()");
+    await dialogWait("!!document.querySelector('[data-own-passphrase]')", 'Use my own again');
+    await typeInto('[data-own-passphrase]', own);
+    await typeInto('[data-confirm-passphrase]', own);
+    await dialogWait(`!${submit}.disabled`, 'the own passphrase is usable');
+    await dj(`${submit}.click()`);
+    await dialogWait(`${saves(5)}&&!!document.querySelector('[data-export-done] [data-copy-link-ending]')`, 'an encrypted export offers Copy link ending');
+    assert.equal(await dj("document.body.textContent.includes('Jerry #42')||document.body.textContent.includes('ünïcode')"), false, 'the passphrase is not on the page');
+    await dj("document.querySelector('[data-copy-link-ending]').click()");
+    await dialogWait('(window.__copied??[]).length===1', 'Copy link ending copies');
+    const ending = await dj<string>('window.__copied[0]');
+    assert.equal(ending, `#pass=${encodeURIComponent(own)}`, 'the link ending');
+    assert.equal(takePassFragment(`${ending}&s=3`).passphrase, own, 'the ending carries the passphrase back');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -692,6 +714,43 @@ void app.whenReady().then(async () => {
     );
     await key('k');
     await wait("location.hash==='#s=2'", 'K moves to section 2 after unlock');
+    // A link with the passphrase (`#pass=`, the dialog's Copy link ending): it opens without the passphrase screen, and
+    // `pass` leaves the URL, other keys kept. A wrong one shows the screen, saying so. Nothing keeps the passphrase.
+    const openFresh = async (url: string) => {
+      await win.loadURL('about:blank');
+      await win.loadURL(url);
+    };
+    const byLink = "document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.snapshotLocked===undefined&&document.documentElement.dataset.snapshotUnlockedBy==='link'";
+    const passLink = `${encryptedUrl}#pass=${encodeURIComponent(PASSPHRASE)}`;
+    await openFresh(passLink);
+    await wait(byLink, '#pass= unlocks without the screen');
+    assert.equal(await js("location.href.includes('pass=')"), false, 'pass leaves the URL');
+    assert.equal(await js("!!document.querySelector('[data-unlock-input]')"), false);
+    await wait(settled, 'the file opened by its link settles');
+    assert.equal(await js<string>(readerView), plainView, 'the link opens the same reader');
+    assert.equal(
+      await js(`[document.documentElement.outerHTML,document.title,JSON.stringify({...localStorage}),JSON.stringify({...sessionStorage}),JSON.stringify(history.state)].some(t=>t.includes(${JSON.stringify(PASSPHRASE)})||t.includes(${JSON.stringify(encodeURIComponent(PASSPHRASE))}))`),
+      false,
+      'the passphrase is not in the page, title or storage'
+    );
+    await openFresh(`${passLink}&s=3`);
+    await wait(
+      `${byLink}&&/^#s=3(&|$)/.test(location.hash)&&(()=>{const s=document.querySelector('[data-snapshot-section="3"]');if(!s)return false;const top=s.getBoundingClientRect().top;return document.documentElement.dataset.readerSection==='3'&&top>=0&&top<200})()`,
+      '#pass=…&s=3 opens section 3'
+    );
+    await openFresh(`${encryptedUrl}#pass=${encodeURIComponent('orbit maple')}&s=2`);
+    await wait("document.querySelector('[data-unlock-error]')?.dataset.unlockError==='link'&&!!document.querySelector('[data-unlock-input]')", "a wrong #pass= shows the screen, saying so");
+    assert.equal(await js('location.hash'), '#s=2', 'pass leaves the URL, s stays');
+    assert.equal(await js("document.querySelector('[data-unlock-input]').value"), '', 'the field starts empty');
+    // A `#pass=` added to the open page, after its fragment: taken out and tried while the screen shows.
+    await js(`location.hash=${JSON.stringify(`#s=2#pass=${encodeURIComponent(PASSPHRASE)}`)}`);
+    await wait(`${byLink}&&document.documentElement.dataset.readerSection==='2'&&!location.href.includes('pass=')`, 'a #pass= added to the page unlocks it, at section 2');
+    // A plain file ignores `pass`, and drops it from the URL all the same.
+    await openFresh(`${fileUrl}#pass=x&s=2`);
+    await wait("document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.readerSection==='2'&&!location.hash.includes('pass')", 'a plain file ignores pass');
+    // A `#pass=` added after the open reader's fragment: the reader still follows `s` (popstate comes first), and pass goes.
+    await js("location.hash='#s=3#pass=abc'");
+    await wait("document.documentElement.dataset.readerSection==='3'&&location.hash==='#s=3'", 'the open reader lands on section 3, pass removed');
     // No WebCrypto or gzip streams: a plain "can't decrypt in this browser", and no passphrase field.
     await win.loadURL(unsupportedUrl);
     await wait('document.documentElement.dataset.snapshotUnsupported!==undefined', "the browser can't decrypt");

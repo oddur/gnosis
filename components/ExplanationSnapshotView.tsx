@@ -110,6 +110,8 @@ const SymbolHoverContext = createContext<SymbolHover | undefined>(undefined);
 function mergedFragment(current: string, target: string): string {
   const to = parseReaderFragment(target);
   const pairs = parseReaderFragment(current);
+  // A link's passphrase (src/explanation-reader.tsx takes it out first) is never written back.
+  pairs.delete('pass');
   for (const key of ['s', 'sid', 'line', 'path']) {
     const value = to.get(key);
     if (value === undefined) pairs.delete(key);
@@ -342,6 +344,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (updateUrl) {
         const pairs = parseReaderFragment(window.location.hash);
         pairs.set('s', String(index));
+        pairs.delete('pass');
         pairs.delete('line');
         pairs.delete('path');
         history.replaceState(null, '', withSectionId(`#${formatReaderFragment(pairs)}`, sections));

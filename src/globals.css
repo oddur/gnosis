@@ -6258,6 +6258,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-export-own > p { grid-column:1 / -1; }
 .explanation-export-strength { margin:0;font-size:var(--type-caption);color:var(--muted-foreground);min-height:1.4em; }
 .explanation-export-strength[data-passphrase-strength=strong] { color:var(--color-success); }
+.explanation-export-path { font-family:var(--font-mono);word-break:break-all; }
+.explanation-export-link { display:grid;gap:8px;justify-items:start; }
 
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }

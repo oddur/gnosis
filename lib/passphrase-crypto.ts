@@ -1,4 +1,13 @@
-import { ShareCryptoError, decryptPayload, encryptPayload, fromBase64Url, isShareEnvelope, toBase64Url, type ShareEnvelope } from './share-crypto';
+import {
+  ShareCryptoError,
+  decryptPayload,
+  encryptPayload,
+  fromBase64Url,
+  isShareEnvelope,
+  parseShareFragment,
+  toBase64Url,
+  type ShareEnvelope,
+} from './share-crypto';
 
 /**
  * Passphrase encryption for an exported explanation file (Export as HTML › Encrypt).
@@ -129,4 +138,45 @@ export async function decryptWithPassphrase(value: unknown, passphrase: string):
     if (error instanceof ShareCryptoError && error.reason === 'key') throw new PassphraseCryptoError('Wrong passphrase.', 'passphrase');
     throw new PassphraseCryptoError(error instanceof ShareCryptoError && error.reason === 'size' ? error.message : 'The encrypted explanation is damaged.', 'damaged');
   }
+}
+
+// ── The passphrase in a link ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** The fragment key that carries a passphrase: `#pass=<url-encoded passphrase>`, beside the reader's own (`&s=3`). */
+export const PASS_FRAGMENT_KEY = 'pass';
+
+/**
+ * The link ending for a passphrase, `#pass=…`, to put after a hosted file's URL (Export as HTML's Copy link ending).
+ * Beyond encodeURIComponent, `!'()*.~` are escaped too, so the ending always ends in a letter, a digit or a `%XX`
+ * escape, and an autolinker that trims trailing punctuation can't cut the passphrase short.
+ */
+export function passFragment(passphrase: string): string {
+  const encoded = encodeURIComponent(normalizePassphrase(passphrase)).replace(/[!'()*.~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `#${PASS_FRAGMENT_KEY}=${encoded}`;
+}
+
+/**
+ * The passphrase a fragment carries, if any, and the fragment without it. Only each `pass` pair and the separator
+ * before it are removed; the rest stays exactly as written, so `#pass=…&s=3` leaves `#s=3`, and an empty result is
+ * `''`. A `#` inside the fragment also separates pairs, so a link ending added after a URL that already had one
+ * (`#s=3#pass=…`) still works. With more than one `pass`, the first non-empty one counts. With none, the fragment comes
+ * back unchanged.
+ */
+export function takePassFragment(hash: string): { passphrase?: string; hash: string } {
+  let passphrase: string | undefined;
+  let found = false;
+  let kept = '';
+  // Pairs and the separators between them: [pair, separator, pair, …].
+  const pieces = hash.replace(/^#/, '').split(/([&#])/);
+  for (let at = 0; at < pieces.length; at += 2) {
+    const part = pieces[at];
+    const pass = part ? parseShareFragment(part).get(PASS_FRAGMENT_KEY) : undefined;
+    if (pass === undefined) kept += (kept ? (pieces[at - 1] ?? '') : '') + part;
+    else {
+      found = true;
+      if (passphrase === undefined && normalizePassphrase(pass)) passphrase = pass;
+    }
+  }
+  if (!found) return { hash };
+  return { ...(passphrase === undefined ? {} : { passphrase }), hash: kept ? `#${kept}` : '' };
 }

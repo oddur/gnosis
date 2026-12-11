@@ -16,7 +16,7 @@ import { fixtureBrief } from './explanation-brief';
  * with the app's own renderers (Mermaid in both themes, Pierre's highlighting) and the fixture's symbol links, as the
  * Explanation tab's menu does, and
  * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog,
- * whose Export records what it would send on `window.__saves`;
+ * whose Export records what it would send on `window.__saves` (and reports a save to `window.__savePath` when set);
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code;
@@ -67,7 +67,7 @@ const build = (code: SnapshotCode) =>
         ),
     }
   );
-const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string; __saves?: { args: number; passphrase?: string }[] };
+const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string; __saves?: { args: number; passphrase?: string }[]; __savePath?: string };
 build(params.get('code') === 'none' ? 'none' : 'diffs').then(
   (snapshot: ExplanationSnapshot) => {
     state.__snapshotJson = JSON.stringify(snapshot);
@@ -90,9 +90,10 @@ if (root && params.has('dialog'))
         build,
         info: (repos) => Promise.resolve({ readerBytes: 1_890_000, repos: repos.map((repo) => ({ repo, private: params.has('public') ? false : true })) }),
         // What Export sent, for the dialog's checks (tests/explanation-export-browser.ts): how many arguments, and the passphrase.
+        // Cancelled, unless a check sets `__savePath` to stand for a saved file.
         save: (...args) => {
           (state.__saves ??= []).push({ args: args.length, passphrase: args[1]?.passphrase });
-          return Promise.resolve(null);
+          return Promise.resolve(state.__savePath ?? null);
         },
       }}
     />
