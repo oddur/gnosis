@@ -40,11 +40,11 @@ import { reviewDiffSource } from './review-threads';
 import { snapshotLinker, snapshotScopes, type SnapshotLinker } from './explanation-snapshot-symbols';
 import type { SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
-import { explanationCantTell, explanationVerificationNote, type CantTellItem } from './explanation-cant-tell';
+import { explanationCantTell, explanationVerificationNote, fitCodePoints, type CantTellItem } from './explanation-cant-tell';
+import { VERIFICATION_MAX } from './explanation-verification';
 import {
   SNAPSHOT_FORMAT,
   OPEN_POINT_MAX,
-  VERIFICATION_MAX,
   CANT_TELL_MAX,
   SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
@@ -722,7 +722,8 @@ export async function buildExplanationSnapshot(
   const explanationCantTellText = cantTellText(cantTell.explanation);
   // Built from saved facts by code, as the tab builds it, with each fact once beside the "Can't tell" items; a
   // malformed saved note reads as none.
-  const verification = explanationVerificationNote(review);
+  // The overview's text shows only without a Brief, and never for one section (it has no overview).
+  const verification = explanationVerificationNote(review, { overviewShown: !brief && !single });
   // Research's open points, as the tab shows them: questions, never facts.
   // Transformed first, then cut to the shared length, so it always validates.
   const openPoints = (Array.isArray(review.openPoints) ? review.openPoints : [])
@@ -749,7 +750,8 @@ export async function buildExplanationSnapshot(
     },
     ...(overview ? { overview } : {}),
     ...(brief ? { brief } : {}),
-    ...(verification ? { verification: fitText(showHiddenCharacters(verification), VERIFICATION_MAX) } : {}),
+    // Cut again only if hidden characters' markers lengthened it past the limit, so it always validates.
+    ...(verification ? { verification: fitCodePoints(showHiddenCharacters(verification), VERIFICATION_MAX) } : {}),
     ...(openPoints.length ? { openPoints } : {}),
     ...(explanationCantTellText.length ? { cantTell: explanationCantTellText } : {}),
     ...(terms && Object.keys(terms).length
@@ -850,9 +852,7 @@ export const DEFINITIONS_TIMEOUT_MS = 10_000;
  * which serves the newest first: a whole section at once would put the export's parses ahead of the tab's own nearby
  * files. Each read's budget starts when it does, so a read waiting here is never given up for it.
  */
-export /** Text cut to `max` characters with an ellipsis, so it always validates. */
-const fitText = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
-const DEFINITIONS_AT_ONCE = 2;
+export const DEFINITIONS_AT_ONCE = 2;
 async function fileDefinitions(
   review: ReviewGuide,
   filePath: string,

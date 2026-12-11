@@ -808,6 +808,18 @@ void app.whenReady().then(async () => {
     const securityChip = `document.querySelector(${JSON.stringify(scopeRow + ' .hunk-tag[data-hunk-tag=security]')})`;
     assert.equal(await js(`${securityChip}.tabIndex`), 0);
     assert.match(await js<string>(`document.getElementById(${securityChip}.getAttribute('aria-describedby'))?.textContent ?? ''`), /^Security: /);
+    // Focused from the keyboard, the chip of the file's last hunk shows its meaning in a card the file's frame does not
+    // clip: above the chip when there is no room below.
+    const lastChip = `[...document.querySelectorAll(${JSON.stringify(scopeRow + ' .diff-gap[data-hunk-header] .hunk-tag')})].at(-1)`;
+    await js(`${lastChip}.scrollIntoView({block:'center'}); ${lastChip}.focus({focusVisible:true})`);
+    // The card and the box that clips it (the nearest ancestor that does not show overflow).
+    const cardRects = `(()=>{const chip=${lastChip};const card=chip.nextElementSibling;let c=chip.parentElement;while(c&&getComputedStyle(c).overflowY==='visible')c=c.parentElement;return {display:getComputedStyle(card).display,above:card.hasAttribute('data-above'),card:card.getBoundingClientRect().toJSON(),clip:c?.getBoundingClientRect().toJSON()}})()`;
+    const fitCheck = `()=>{const r=${cardRects};return r.display==='block'&&!!r.clip&&r.card.height>0&&r.card.top>=r.clip.top-1&&r.card.bottom<=r.clip.bottom+1}`;
+    const fits = `(${fitCheck})()`;
+    await wait(fits).catch(async (error: unknown) => {
+      throw Error(`${error instanceof Error ? error.message : String(error)}\nCard: ${JSON.stringify(await js(cardRects))}`);
+    });
+    await js(`${lastChip}.blur()`);
     await capture('hunk-tags');
     await click('Filter files');
     await waitTags("[...document.querySelectorAll('.raw-file-filter-tags label')].some(l=>l.textContent.includes('Security'))");

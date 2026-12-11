@@ -4,6 +4,7 @@ import {
   cantTellItems,
   explanationCantTell,
   explanationVerificationNote,
+  fitCodePoints,
   shortQuestion,
   type CantTellItem,
   groupCantTell,
@@ -106,6 +107,10 @@ void test('grounding removals are not unknowns: no item, and the verification li
   // More than two sections: the rest are counted. The overview is named when it lost claims, with or without a Brief.
   const many = explanationVerificationNote({ slides: slides(4, { 0: 1, 1: 1, 2: 1, 3: 1 }), verification: verification(undefined, 5), overviewGroundingRemoved: 1 }) ?? '';
   assert.match(many, /2 other sections and the overview/);
+  // With a Brief the overview's text is hidden: the line does not name it.
+  const brief = explanationVerificationNote({ slides: slides(2, { 0: 1 }), verification: verification(undefined, 2), overviewGroundingRemoved: 1 }, { overviewShown: false }) ?? '';
+  assert.match(brief, /Section 1 title/);
+  assert.doesNotMatch(brief, /overview/);
   // A draft section is not named; saved before the counts, the line has the total without places.
   const draft = explanationVerificationNote({ slides: [{ title: 'Draft', groundingRemoved: 2, draftStatus: 'writing' }], verification: verification(undefined, 2) }) ?? '';
   assert.match(draft, /2 claims removed/);
@@ -123,6 +128,9 @@ void test('long section titles are cut in the verification line, and the exporte
   });
   const note = explanationVerificationNote(review) ?? '';
   for (const quote of note.match(/“[^”]*”/g) ?? []) assert.ok(quote.length <= 82 && quote.endsWith('…”'), quote);
+  // Cut by code points: an emoji at the cut is kept whole or left out, never split.
+  assert.equal(fitCodePoints('ab😀cd', 4), 'ab😀…');
+  assert.equal(fitCodePoints('ab😀', 3), 'ab😀');
   const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, renderers());
   assert.ok(snapshot.verification && snapshot.verification.length <= VERIFICATION_MAX);
   const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));

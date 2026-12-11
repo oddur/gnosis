@@ -2133,6 +2133,7 @@ button.diff-gap-since:focus-visible { outline:2px solid var(--code-ring); outlin
 .hunk-tag:focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; }
 .hunk-tag-meaning { display:none; }
 .hunk-tag:focus-visible + .hunk-tag-meaning { display:block; position:absolute; top:calc(100% + 4px); left:0; z-index:20; width:max-content; max-width:min(360px, 70vw); white-space:pre-line; user-select:none; padding:6px 8px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--popover); color:var(--popover-foreground); box-shadow:var(--shadow-md, 0 4px 12px rgb(0 0 0 / 18%)); font-family:var(--font-sans); font-size:var(--type-caption); line-height:1.45; pointer-events:none; }
+.hunk-tag:focus-visible + .hunk-tag-meaning[data-above] { top:auto; bottom:calc(100% + 4px); }
 /* "Show only: <tag>" (Changes' file filter): a hunk with another tag is one quiet bar under its header. */
 .diff-gap[data-tag-filtered] .diff-noise-label { color:var(--diff-header-muted); }
 button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }

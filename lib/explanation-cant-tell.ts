@@ -1,4 +1,4 @@
-import { readVerification, verificationNote, type ResearchSummary } from './explanation-verification';
+import { readVerification, verificationNote, VERIFICATION_MAX, type ResearchSummary } from './explanation-verification';
 import { MAX_OPEN_POINTS } from './open-points';
 
 /**
@@ -145,11 +145,26 @@ export function shortQuestion(point: string): string {
 
 /** The longest section title the verification line quotes; a longer one is cut with an ellipsis. */
 const MAX_QUOTED_TITLE = 80;
+const characters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+/**
+ * Text cut to at most `max` code points with an ellipsis, between whole characters: never inside an emoji or another
+ * character made of several code points.
+ */
+export function fitCodePoints(text: string, max: number): string {
+  if (Array.from(text).length <= max) return text;
+  let kept = '';
+  let points = 0;
+  for (const { segment } of characters.segment(text)) {
+    const size = Array.from(segment).length;
+    if (points + size > max - 1) return `${kept.trimEnd()}…`;
+    kept += segment;
+    points += size;
+  }
+  return text;
+}
+
 /** A section title inside the verification line, which is plain text: one line, in quotes, cut to `MAX_QUOTED_TITLE`. */
-const quoted = (title: string) => {
-  const line = title.replace(/\s+/g, ' ').trim();
-  return `“${line.length > MAX_QUOTED_TITLE ? `${line.slice(0, MAX_QUOTED_TITLE - 1).trimEnd()}…` : line}”`;
-};
+const quoted = (title: string) => `“${fitCodePoints(title.replace(/\s+/g, ' ').trim(), MAX_QUOTED_TITLE)}”`;
 
 /** "“A”, “B” and 2 other sections", then "the overview" when it lost claims too. */
 function namedPlaces(titles: readonly string[], overview: boolean): string | undefined {
@@ -184,16 +199,21 @@ export function cantTellItems(input: CantTellInput): CantTellItem[] {
 /**
  * The verification note for section 0 (lib/explanation-verification.ts), with each fact in one place: what research did
  * not finish is left out when a "Can't tell" item says it, and claims the grounding check removed are named by where
- * they were removed (sections, and the overview). None without a saved note. Pure.
+ * they were removed (sections, and the overview when its text shows: `overviewShown`). At most `VERIFICATION_MAX`
+ * code points, the same text in the tab and an export. None without a saved note. Pure.
  */
-export function explanationVerificationNote(input: CantTellInput): string | undefined {
+export function explanationVerificationNote(
+  input: CantTellInput,
+  { overviewShown = true }: { overviewShown?: boolean } = {}
+): string | undefined {
   const verification = readVerification(input.verification);
   if (!verification) return undefined;
   const removedIn = input.slides.flatMap((slide) => (!slide.draftStatus && removedCount(slide.groundingRemoved) ? [slide.title] : []));
-  return verificationNote(verification, {
+  const note = verificationNote(verification, {
     researchInCantTell: !!savedResearchItem(input),
-    removedIn: namedPlaces(removedIn, removedCount(input.overviewGroundingRemoved) > 0),
+    removedIn: namedPlaces(removedIn, overviewShown && removedCount(input.overviewGroundingRemoved) > 0),
   });
+  return fitCodePoints(note, VERIFICATION_MAX);
 }
 
 /** Two items that say the same thing: the same text, whatever the case, spacing and trailing punctuation. */

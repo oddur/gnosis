@@ -1,6 +1,7 @@
 import type { DefinitionKind } from './syntax-scope';
 import { MAX_OPEN_POINT_LENGTH, MAX_OPEN_POINTS } from './open-points';
 import { MAX_EXPLANATION_CANT_TELL, MAX_SECTION_CANT_TELL } from './explanation-cant-tell';
+import { VERIFICATION_MAX } from './explanation-verification';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
 import type { DependencyDiagramData, SummaryPart } from './dependency-graph-display';
 import type { GraphEdge, GraphNode } from './dependency-graph';
@@ -753,8 +754,7 @@ function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
 
 /** What a note's text may hold: a symbol note's sentences are capped at 320 characters, a line note's too. */
 export const NOTE_TEXT_MAX = 2000;
-/** The longest verification note a snapshot holds. */
-export const VERIFICATION_MAX = 2000;
+export { VERIFICATION_MAX };
 const NOTE_CHANGES = ['added', 'modified', 'deleted'] as const;
 
 function validateNote(v: unknown, links: LinkScope): SnapshotNote {

@@ -362,7 +362,7 @@ export function ExplanationReader({
     [review, diffAppearance, kindOverrides]
   );
   // A count line's jump keeps focus on its button: the reader may press it again for the next hunk.
-  const lookCloselyLine = <LookCloselyLine counts={lookClosely} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
+  const lookCloselyLine = <LookCloselyLine counts={lookClosely} scope={id} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
@@ -614,7 +614,7 @@ export function ExplanationReader({
                 <ExplanationOpenPoints points={review.openPoints} />
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
-                <ExplanationVerificationLine review={review} />
+                <ExplanationVerificationLine review={review} overviewShown={false} />
               </>
             }
           />
@@ -639,7 +639,7 @@ export function ExplanationReader({
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
-          <ExplanationVerificationLine review={review} />
+          <ExplanationVerificationLine review={review} overviewShown />
         </div>
         {overviewStack}
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
@@ -678,7 +678,7 @@ export function ExplanationReader({
                 {overviewContext}
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
-                <ExplanationVerificationLine review={review} />
+                <ExplanationVerificationLine review={review} overviewShown={!!singleSectionSummary(review.summary, s.narrative)} />
               </div>
             ) : undefined
           }
@@ -952,7 +952,8 @@ function PairedSection({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [ready, forceReady]);
+    // A folded section and an open one render different elements: observe the one now shown.
+  }, [ready, forceReady, collapsed]);
   const column = useCallback(
     (element: HTMLDivElement | null) => (element ? layout.column(index, element) : undefined),
     [layout, index]
@@ -1007,7 +1008,7 @@ function PairedSection({
             type="button"
             className="since-read-fold"
             aria-expanded={true}
-            aria-label={`Hide ${title}: unchanged since you read`}
+            aria-label={`Unchanged since you read · Hide ${title}`}
             data-since-read-fold=""
             onClick={() => onFold(false)}
           >

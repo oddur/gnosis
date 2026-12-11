@@ -78,6 +78,9 @@ export function writerAccess(run: {
   };
 }
 
+/** The longest verification note: the exported snapshot's limit (lib/explanation-snapshot.ts), and the tab's too. */
+export const VERIFICATION_MAX = 2000;
+
 const short = (sha: string) => sha.slice(0, 7);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 

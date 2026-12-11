@@ -9,10 +9,13 @@ import type { ReviewGuide } from '../lib/types';
  */
 export function ExplanationVerificationLine({
   review,
+  overviewShown,
 }: {
   review: Pick<ReviewGuide, 'verification' | 'slides' | 'overviewGroundingRemoved'>;
+  /** The overview's text shows here, so the line may name it as a place claims were removed from. */
+  overviewShown: boolean;
 }) {
-  const note = useMemo(() => explanationVerificationNote(review), [review]);
+  const note = useMemo(() => explanationVerificationNote(review, { overviewShown }), [review, overviewShown]);
   if (!note) return null;
   return <p className="explanation-verification">{note}</p>;
 }

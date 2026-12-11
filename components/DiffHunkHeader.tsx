@@ -172,6 +172,12 @@ export function HunkTagChip({ tag }: { tag: HeaderTag }) {
         data-tag-source={tag.entry.source}
         data-hunk-tag-at={tag.at}
         title={title}
+        onFocus={(event) => {
+          const chip = event.currentTarget;
+          placeMeaning(chip);
+          // Again once styles have caught up with :focus-visible, should they not have when focus arrived.
+          requestAnimationFrame(() => placeMeaning(chip));
+        }}
       >
         {info.label}
       </span>
@@ -182,6 +188,22 @@ export function HunkTagChip({ tag }: { tag: HeaderTag }) {
       </span>
     </>
   );
+}
+
+/**
+ * Puts the focus card above the chip when the box that clips it (a file's frame, which clips overflow) has no room for
+ * it below, as under a file's last short hunk.
+ */
+function placeMeaning(chip: HTMLElement) {
+  const card = chip.nextElementSibling as HTMLElement | null;
+  if (!card) return;
+  delete card.dataset.above;
+  // Shown only when focused from the keyboard (:focus-visible); otherwise there is nothing to place.
+  if (getComputedStyle(card).display === 'none') return;
+  let clip = chip.parentElement;
+  while (clip && getComputedStyle(clip).overflowY === 'visible') clip = clip.parentElement;
+  const bottom = clip ? clip.getBoundingClientRect().bottom : window.innerHeight;
+  if (card.getBoundingClientRect().bottom > bottom) card.dataset.above = '';
 }
 
 /** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
