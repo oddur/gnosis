@@ -253,6 +253,23 @@ const MIGRATION_HUNK = [
   '+);',
 ].join('\n');
 
+/**
+ * A new file split across sections, as in a review where a section's gap over another section's constants also heads
+ * the next hunk: section 3 shows the import and the struct, section 2 the constants between them. Labels are the
+ * slicer's (lib/explanation-slices.ts): a constant goes by its name, never its value.
+ */
+export const LIMITS_FILE = 'src/limits.rs';
+const LIMITS_HUNK = [
+  '+use std::sync::Arc;',
+  '+',
+  '+const LIMIT_CODE: &str = "LIMIT";',
+  '+const LIMIT_TEXT: &str = "Too many, try later";',
+  '+',
+  '+pub struct Limits {',
+  '+    shared: Arc<u32>,',
+  '+}',
+].join('\n');
+
 /** The worker's definitions on each side, as tree-sitter reads them. */
 export const WORKER_DEFINITIONS = {
   after: [definition('start', 1, 3), definition('pause', 5, 7), definition('stop', 8, 10)],
@@ -284,6 +301,18 @@ export function exportParityFixtureReview(): ReviewGuide {
     { filename: worker, status: 'modified', additions: 4, deletions: 3 },
     { filename: migration, status: 'added', additions: 5, deletions: 0 },
   ];
+  const limits = `${prefix}${LIMITS_FILE}`;
+  const limitsSlice = (start: number, end: number, label: string, sliceId: string) => ({
+    filePath: limits,
+    hunkHeader: '@@ -0,0 +1,8 @@',
+    content: LIMITS_HUNK,
+    language: 'rust',
+    renderedHtml: highlighted,
+    lineRanges: [{ start, end }],
+    label,
+    sliceId,
+  });
+  review.changedFiles.push({ filename: limits, status: 'added', additions: 8, deletions: 0 });
   review.totalFilesChanged = review.changedFiles.length;
   const [, second, third] = review.slides;
   second.diffHunks = [
@@ -294,6 +323,14 @@ export function exportParityFixtureReview(): ReviewGuide {
   second.affectedFiles = [worker, migration];
   third.diffHunks = [...third.diffHunks, slice(9, 12, 'fn stop', 'w-stop')];
   third.affectedFiles = [...third.affectedFiles, worker];
+  // The new file, after the others: section 2 shows its constants, section 3 its import and struct. Each slice has its
+  // own tag, so the struct's chip can only be the struct's.
+  second.diffHunks.push(limitsSlice(2, 4, 'const LIMIT_CODE, const LIMIT_TEXT', 'l-consts'));
+  second.affectedFiles.push(limits);
+  second.hunkTags = { ...second.hunkTags, 'l-consts': { tag: 'api', source: 'explanation' } };
+  third.diffHunks.push(limitsSlice(0, 1, 'use std::sync::Arc', 'l-use'), limitsSlice(5, 7, 'struct Limits', 'l-struct'));
+  third.affectedFiles.push(limits);
+  third.hunkTags = { ...third.hunkTags, 'l-use': { tag: 'chore', source: 'explanation' }, 'l-struct': { tag: 'security', source: 'explanation' } };
   // Inline explanations: symbol notes on the worker's `start` (above its hunk's first row) and `pause` (under the row
   // before it), one naming a changed symbol; and an older explanation's line note on `start`'s new line.
   review.symbolNotes = [
