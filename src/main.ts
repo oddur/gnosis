@@ -3832,6 +3832,7 @@ async function countModelUsage<T extends RunStatus>(
       if (!summary.total.calls) return;
       // How the run ended, beside its calls' rows: diagnostics show a cross-check stopped at the usage limit.
       appData.recordRun({ runId: usage.id, feature, at: Date.now(), status });
+      notifyLocalChange('usage-history-changed');
       done?.(summary);
     });
   }
@@ -5089,6 +5090,8 @@ async function runExplanationGeneration(
       // What the update kept and wrote, for "since you read" and the queue (lib/since-read.ts).
       ...(reviewGuide.reuse ? { reuse: { from: reviewGuide.reuse.from, kept: reviewGuide.reuse.kept, written: reviewGuide.reuse.written } } : {}),
     });
+    // Settings › Usage names its runs from this entry: an open report reads it again.
+    notifyLocalChange('usage-history-changed');
 
     await checkpoint?.clear().catch((error: unknown) => console.warn('[main] Could not remove generation checkpoint:', error));
     explanationBuilds.event(reviewId, { type: 'finish', status: 'completed' });
@@ -7583,7 +7586,8 @@ ipcMain.handle('usage-export-csv', async (event, days: unknown): Promise<string 
   const win = BrowserWindow.fromWebContents(event.sender);
   const saveOpts = {
     title: 'Export usage',
-    defaultPath: `gnosis-usage-${days}-days-${new Date().toISOString().slice(0, 10)}.csv`,
+    // Today's local date, as the report's days are.
+    defaultPath: `gnosis-usage-${days}-days-${new Date().toLocaleDateString('sv-SE')}.csv`,
     filters: [{ name: 'CSV', extensions: ['csv'] }],
   };
   const chosen = win ? await dialog.showSaveDialog(win, saveOpts) : await dialog.showSaveDialog(saveOpts);

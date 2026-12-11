@@ -1444,6 +1444,7 @@ const mocks = {
       fixtureWindow.fixtureUsageReports?.[days] ?? {
         days,
         since: Date.now() - days * 86_400_000,
+        stored: 0,
         totals: { calls: 0, failed: 0, cancelled: 0, cacheCalls: 0 },
         daily: [],
         byFeature: [],

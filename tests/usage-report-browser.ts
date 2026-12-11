@@ -199,6 +199,15 @@ void app.whenReady().then(async () => {
     // Leaving the bars clears the readout's day, so the captures show every bar undimmed.
     await js(`${panel}.querySelectorAll('.usage-bar')[${busiest}].dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:document.body}))`);
     await wait(`!${panel}.querySelector('.usage-bar[data-active]')`, 'the bars to clear');
+    // From the keyboard: the chart is one tab stop, and End and Home read the last and first days out.
+    await js(`${panel}.querySelector('.usage-bars').focus()`);
+    await js(`${panel}.querySelector('.usage-bars').dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true}))`);
+    await wait(`${panel}.querySelector('.usage-bar:last-child')?.dataset.active==='true'`, 'End to select the last day');
+    assert.ok((await js<string>(`${panel}.querySelector('.usage-chart-readout').textContent`)).includes(formatTokens(sums[sums.length - 1])));
+    await js(`${panel}.querySelector('.usage-bars').dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true}))`);
+    await wait(`${panel}.querySelector('.usage-bar:first-child')?.dataset.active==='true'`, 'Home to select the first day');
+    await js('document.activeElement.blur()');
+    await wait(`!${panel}.querySelector('.usage-bar[data-active]')`, 'the bars to clear on blur');
     // The text alternative: a table of the same days.
     assert.equal(await js(`${panel}.querySelectorAll('.usage-chart table.sr-only tbody tr').length`), 30);
     assert.equal(await js(`${panel}.querySelector('.usage-legend').children.length >= 2`), true);
@@ -236,6 +245,16 @@ void app.whenReady().then(async () => {
     await js(`${panel}.querySelector('[data-table=runs]').scrollIntoView({block:'end'})`);
     await both('usage-top-runs');
     await js(`${panel}.scrollIntoView({block:'start'})`);
+
+    // ── A failed read shows no numbers, only the failure and Retry, which reads again. ──
+    await js("window.__usageReport=window.electronAPI.usageReport;window.electronAPI.usageReport=()=>Promise.reject(new Error('worker gone'))");
+    await click('7 days');
+    await wait(`!!${panel}.querySelector('.usage-report-failed') && !${panel}.querySelector('.usage-totals')`, 'the failed read');
+    await js('window.electronAPI.usageReport=window.__usageReport');
+    await click('Retry', panel);
+    await wait(`${ready(7)} && !${panel}.querySelector('.usage-report-failed')`, 'the retried read');
+    await click('30 days');
+    await wait(ready(30));
 
     // ── The period switch. ──
     await click('7 days');

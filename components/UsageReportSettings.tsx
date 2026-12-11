@@ -59,6 +59,8 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
   const [days, setDays] = useState<UsagePeriod>(DEFAULT_USAGE_PERIOD);
   const [report, setReport] = useState<UsageReport>();
   const [error, setError] = useState('');
+  /** The last read failed: no numbers are shown, only the failure and Retry. */
+  const [readFailed, setReadFailed] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState<'export' | 'clear'>();
   const [confirmingClear, setConfirmingClear] = useState(false);
@@ -78,10 +80,14 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
         if (id < shown.current || next.days !== period.current) return;
         shown.current = id;
         setReport(next);
-        setError('');
+        setReadFailed(false);
       },
       () => {
-        if (id >= shown.current) setError('Could not read the usage history. Saved data may still be loading; reopen Settings in a moment.');
+        // Only the latest read counts; numbers from another period never stay up under the new choice.
+        if (id !== requested.current) return;
+        shown.current = id;
+        setReport(undefined);
+        setReadFailed(true);
       }
     );
   }, [days, version]);
@@ -114,10 +120,12 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
       setBusy(undefined);
     }
   }
-  // The last report stays up while another period is read, so the panel does not jump.
+  // The last report stays up, faded, while another period is read, so the panel does not jump.
   const current = report;
   const ready = report?.days === days;
   const empty = !!current && current.totals.calls === 0 && current.totals.input === undefined && current.totals.output === undefined;
+  /** Clear removes the whole history, so it waits only for a history with nothing in it, whatever the period. */
+  const nothingStored = !current || current.stored === 0;
   return (
     <div className="usage-report" data-testid="usage-report" data-state={ready ? 'ready' : 'loading'} data-days={days} aria-busy={!ready}>
       <div className="usage-report-heading">
@@ -129,13 +137,13 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
           </p>
         </div>
         <div className="usage-report-actions">
-          <Button size="sm" variant="outline" disabled={!!busy || !api.exportUsageCsv || empty} onClick={() => void exportCsv()}>
+          <Button size="sm" variant="outline" disabled={!!busy || !api.exportUsageCsv || !ready || empty} onClick={() => void exportCsv()}>
             {busy === 'export' ? 'Saving…' : 'Export CSV…'}
           </Button>
           <Button
             size="sm"
             variant="outline"
-            disabled={!!busy || confirmingClear || !api.clearUsageHistory || empty}
+            disabled={!!busy || confirmingClear || !api.clearUsageHistory || nothingStored}
             onClick={() => setConfirmingClear(true)}
           >
             Clear usage history…
@@ -182,7 +190,17 @@ export function UsageReportSettings({ onOpenExplanation }: { onOpenExplanation?:
           {error}
         </p>
       )}
-      {!current && !error && <p className="settings-description">Reading usage…</p>}
+      {readFailed && (
+        <div className="usage-report-failed" role="alert">
+          <p className="text-sm text-[var(--color-danger)]">
+            Could not read the usage history. Saved data may still be loading.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => setVersion((v) => v + 1)}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {!current && !readFailed && <p className="settings-description">Reading usage…</p>}
       {current && empty && (
         <p className="settings-description usage-report-empty" data-testid="usage-empty">
           No AI calls in the last {current.days} days. Usage appears here after the next AI call.
@@ -250,7 +268,8 @@ function UsageReportBody({ report, onOpenExplanation }: { report: UsageReport; o
 
 /**
  * Input per day: one bar each, uncached input in the full tone and cached input in a lighter tone of the same hue.
- * Input whose split wasn't reported stacks on top in a neutral tone. Hovering or focusing a bar reads it out below.
+ * Input whose split wasn't reported stacks on top in a neutral tone. Pointing at a bar reads it out below; so does
+ * focusing the chart and moving through the days with the arrow keys, Home and End.
  */
 function UsageChart({ daily }: { daily: UsageReportDay[] }) {
   const titleId = useId();
@@ -268,6 +287,20 @@ function UsageChart({ daily }: { daily: UsageReportDay[] }) {
     return `${dayLabel(day.start, { weekday: 'short', month: 'short', day: 'numeric' })}: ${parts.join(' · ')}`;
   };
   const height = (value: number | undefined) => (max && value ? `${(value / max) * 100}%` : '0');
+  const readoutId = useId();
+  const move = (event: React.KeyboardEvent) => {
+    const last = daily.length - 1;
+    const from = active ?? last;
+    const next =
+      event.key === 'ArrowLeft' ? Math.max(0, from - 1)
+        : event.key === 'ArrowRight' ? Math.min(last, from + 1)
+          : event.key === 'Home' ? 0
+            : event.key === 'End' ? last
+              : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    setActive(next);
+  };
   const label = (index: number) => index === 0 || index === daily.length - 1 || (daily.length > 7 && index === Math.floor(daily.length / 2));
   return (
     <section className="usage-chart" aria-labelledby={titleId}>
@@ -279,15 +312,28 @@ function UsageChart({ daily }: { daily: UsageReportDay[] }) {
           {hasUnsplit && <li><span className="usage-swatch" data-part="unsplit" aria-hidden="true" />Cache not reported</li>}
         </ul>
       </div>
-      <div className="usage-chart-plot" aria-hidden="true">
-        <span className="usage-chart-max numeric">{max ? formatTokens(max) : ''}</span>
-        <div className="usage-bars" data-days={daily.length} onMouseLeave={() => setActive(undefined)}>
+      <div className="usage-chart-plot">
+        <span className="usage-chart-max numeric" aria-hidden="true">{max ? formatTokens(max) : ''}</span>
+        {/* One tab stop for the whole chart; the arrow keys move through the days and the readout says each one. */}
+        <div
+          className="usage-bars"
+          data-days={daily.length}
+          tabIndex={0}
+          role="group"
+          aria-label="Input per day. Use the arrow keys to read each day."
+          aria-describedby={readoutId}
+          onMouseLeave={() => setActive(undefined)}
+          onFocus={() => setActive((current) => current ?? daily.length - 1)}
+          onBlur={() => setActive(undefined)}
+          onKeyDown={move}
+        >
           {daily.map((day, index) => (
             <div
               key={day.start}
               className="usage-bar"
               data-day={index}
               data-active={active === index || undefined}
+              aria-hidden="true"
               onMouseEnter={() => setActive(index)}
             >
               <div className="usage-bar-stack">
@@ -301,8 +347,8 @@ function UsageChart({ daily }: { daily: UsageReportDay[] }) {
           ))}
         </div>
       </div>
-      <p className="usage-chart-readout numeric" aria-hidden="true">
-        {active !== undefined && daily[active] ? describe(daily[active]) : 'Point at a day to read its input.'}
+      <p id={readoutId} className="usage-chart-readout numeric" aria-live="polite">
+        {active !== undefined && daily[active] ? describe(daily[active]) : 'Point at a day, or focus the chart and use the arrow keys, to read its input.'}
       </p>
       <table className="sr-only">
         <caption>Input tokens per day</caption>

@@ -115,6 +115,39 @@ void test('the cache share is over the calls that reported cache figures only', 
   assert.deepEqual({ cached: today.cached, uncached: today.uncached, unsplit: today.unsplit }, { cached: 1000, uncached: 1000, unsplit: 5000 });
 });
 
+void test('imported summary rows count toward the tokens, never toward the cache share or its calls', () => {
+  const db = memory();
+  insertModelUsage(db, [
+    row({ input: 1000, cacheRead: 500 }),
+    // A summary row from the old log, with a very different share: the share's calls can't include it, so nor can the share.
+    row({ input: 9000, cacheRead: 0, outcome: 'imported' }),
+  ]);
+  const report = usageReport(db, { days: 7, now: NOW });
+  assert.equal(report.totals.calls, 1);
+  assert.equal(report.totals.input, 10_000);
+  assert.equal(report.totals.cacheCalls, 1);
+  assert.equal(report.totals.cachedShare, 0.5);
+  assert.equal(report.byFeature[0].cachedShare, 0.5, 'groups agree with the totals');
+  assert.equal(report.stored, 2, 'the history holds both rows');
+});
+
+void test('where a clock change skips midnight, that day starts when it can and the others at midnight', () => {
+  // Chile starts daylight saving time at midnight: Sunday 6 September 2026 begins at 01:00.
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/Santiago';
+  try {
+    const bounds = usageDayBounds(Date.parse('2026-09-06T12:00:00-03:00'), 7);
+    assert.equal(new Date(bounds[5]).toISOString(), '2026-09-05T04:00:00.000Z', 'Saturday from midnight, UTC−4');
+    assert.equal(new Date(bounds[6]).toISOString(), '2026-09-06T04:00:00.000Z', 'Sunday from 01:00, UTC−3');
+    assert.equal(new Date(bounds[7]).toISOString(), '2026-09-07T03:00:00.000Z', 'Monday from midnight, UTC−3');
+    // Asked on the day after, the days before still start at their own midnight, not at 01:00.
+    const later = usageDayBounds(Date.parse('2026-09-07T12:00:00-03:00'), 7);
+    assert.equal(new Date(later[4]).toISOString(), '2026-09-05T04:00:00.000Z');
+  } finally {
+    process.env.TZ = zone;
+  }
+});
+
 void test('each table groups by its column, most input first, with unknown input last', () => {
   const db = memory();
   insertModelUsage(db, [

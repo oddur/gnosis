@@ -334,6 +334,7 @@ export function modelUsageDiagnostics(db: DatabaseSync, options: { includeTarget
 }
 
 // ── Settings › Usage (lib/model-usage-report.ts) ──
+// The cache share is over `cache_calls` exactly: real calls that reported both figures, never imported summary rows.
 
 const REPORT_TOTALS_SQL = `
   COALESCE(SUM(outcome<>'imported'),0) AS calls,
@@ -341,8 +342,8 @@ const REPORT_TOTALS_SQL = `
   COALESCE(SUM(outcome='cancelled'),0) AS cancelled,
   SUM(input) AS input, SUM(cache_read) AS cache_read, SUM(output) AS output,
   COALESCE(SUM(outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL),0) AS cache_calls,
-  SUM(CASE WHEN input IS NOT NULL AND cache_read IS NOT NULL THEN input END) AS paired_input,
-  SUM(CASE WHEN input IS NOT NULL AND cache_read IS NOT NULL THEN cache_read END) AS paired_read`;
+  SUM(CASE WHEN outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL THEN input END) AS paired_input,
+  SUM(CASE WHEN outcome<>'imported' AND input IS NOT NULL AND cache_read IS NOT NULL THEN cache_read END) AS paired_read`;
 
 interface ReportTotalsRow {
   calls: number;
@@ -465,9 +466,11 @@ export function usageReport(db: DatabaseSync, options: { days: UsagePeriod; now:
   const totals = db
     .prepare(`SELECT ${REPORT_TOTALS_SQL} FROM model_usage WHERE at >= ? AND at < ?`)
     .get(since, until) as unknown as ReportTotalsRow;
+  const { stored } = db.prepare('SELECT COUNT(*) AS stored FROM model_usage').get() as { stored: number };
   return {
     days: options.days,
     since,
+    stored,
     totals: reportTotals(totals),
     daily: usageReportDaily(db, bounds),
     byFeature: usageReportGroups(db, 'feature', since, until),

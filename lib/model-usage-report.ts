@@ -66,6 +66,8 @@ export interface UsageReport {
   days: UsagePeriod;
   /** Local midnight of the period's first day, in ms. */
   since: number;
+  /** Rows the whole usage history holds, any period: Clear has something to remove. */
+  stored: number;
   totals: UsageReportTotals;
   daily: UsageReportDay[];
   byFeature: UsageReportGroup[];
@@ -85,13 +87,11 @@ export const USAGE_TOP_RUNS = 10;
  */
 export function usageDayBounds(now: number, days: number): number[] {
   const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
+  const [year, month, date] = [today.getFullYear(), today.getMonth(), today.getDate()];
+  // Each from its own date parts: where a clock change skips midnight, that day starts at the first time it has, and
+  // the days around it still start at midnight.
   const bounds: number[] = [];
-  for (let offset = days - 1; offset >= -1; offset--) {
-    const day = new Date(today);
-    day.setDate(today.getDate() - offset);
-    bounds.push(day.getTime());
-  }
+  for (let offset = days - 1; offset >= -1; offset--) bounds.push(new Date(year, month, date - offset).getTime());
   return bounds;
 }
 
