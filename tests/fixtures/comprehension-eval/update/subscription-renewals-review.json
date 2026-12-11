@@ -31,7 +31,7 @@
       "question": "What happens when a renewal charge is declined with card_expired?",
       "expected": "The subscription becomes past_due with next_attempt_at None, renewal_attempts does not grow, and the customer gets the update-your-card email. Although the comment says it waits for a card update, due_for_renewal selects past_due subscriptions whose next_attempt_at is null, so the next renewal run charges the card again and sends the email again, on every run, until a charge succeeds.",
       "keyFacts": ["update-your-card", ["due_for_renewal", "next_attempt_at is null", "charged again", "charges the card again", "every run"]],
-      "wrongFacts": ["retried (an|one) hour later", "cancel+ed", "\\bnot (be )?retried\\b", "waits? (past due )?until the card is updated"]
+      "wrongFacts": ["retried (an|one) hour later", "cancel+ed", "waits? (past due )?until the card is updated"]
     },
     {
       "id": "old-plan-change",

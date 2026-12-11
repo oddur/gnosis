@@ -176,12 +176,13 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
     ),
   ];
   // At most a fifth of the budget: the diff stays the main evidence.
-  const research = (options.research?.trim() ?? '').slice(0, Math.floor(REVIEW_CONTEXT_BUDGET / 5));
-  const source =
-    prioritizeDiff(
-      sections.length ? sections.map((match) => match[0]).join('\n\n') : options.source,
-      REVIEW_CONTEXT_BUDGET - research.length
-    ) + (research ? `\n\n${research}` : '');
+  const offered = (options.research?.trim() ?? '').slice(0, Math.floor(REVIEW_CONTEXT_BUDGET / 5));
+  const evidence = sections.length ? sections.map((match) => match[0]).join('\n\n') : options.source;
+  // The research shares the budget with the diff. When the diff alone leaves no room for it, the research goes, never
+  // the whole edit.
+  const withResearch = offered ? prioritizeDiff(evidence, REVIEW_CONTEXT_BUDGET - offered.length - 2) : '';
+  const research = offered && withResearch.length + offered.length + 2 <= REVIEW_CONTEXT_BUDGET ? offered : '';
+  const source = research ? `${withResearch}\n\n${research}` : prioritizeDiff(evidence, REVIEW_CONTEXT_BUDGET);
   const draft = JSON.stringify(
     options.drafts.map((chapter, index) => ({
       chapter: index,

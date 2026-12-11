@@ -142,7 +142,7 @@ export interface ChangedKey {
 const CONFIG_FILE = /\.(json|ya?ml|toml|ini|env|properties|conf)$|(^|\/)\.env(\.[\w.-]+)?$/i;
 /** `const MAX_RETRIES = 3`, `export const RETRY_LIMIT: number =`, `MAX_RETRIES = 3` (Python), `static final int X =`. */
 const CONSTANT =
-  /^\s*(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|let|var|static|final|readonly|public|private|protected|internal)\s+)*(?:[\w<>[\]]+\s+)?([A-Z][A-Z0-9_]{2,})\b\s*(?::[^=]+)?=/;
+  /^\s*(?!(?:if|elif|else|while|for|return|assert|case|and|or|not|yield|await)\b)(?:export\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:(?:const|let|var|static|final|readonly|public|private|protected|internal)\s+)*(?:[\w<>[\]]+\s+)?([A-Z][A-Z0-9_]{2,})\b\s*(?::[^=]+)?=(?!=)/;
 /** `"maxAttempts": 3`, `max_attempts: 3`, `MAX_ATTEMPTS=3`, `max_attempts = 3`. */
 const CONFIG_KEY = /^\s*(?:-\s+)?["']?([A-Za-z_][\w.-]{2,})["']?\s*[:=]/;
 
@@ -151,17 +151,32 @@ const LOCKFILE =
   /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.ya?ml|bun\.lockb?|Cargo\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|composer\.lock|Gemfile\.lock|go\.sum|[^/]*\.lock)$/i;
 /** Fixtures, snapshots and test data: their keys are test inputs, not settings. */
 const FIXTURE = /(^|\/)(fixtures?|__fixtures__|__snapshots__|testdata|test-data|mocks?|__mocks__)\//i;
-/** Package manifests, whose dependency maps list versions. */
+/** Package manifests: scripts, metadata and dependency maps. */
 const MANIFEST = /(^|\/)(package\.json|composer\.json|Cargo\.toml|pyproject\.toml|Pipfile|deno\.json|bower\.json)$/i;
-/** A dependency entry's value: a version range, a tag, a workspace, git or file reference, or a TOML table. */
-const DEPENDENCY_VALUE =
-  /[:=]\s*(["']\s*([\^~<>=*]|\d|latest|next|workspace:|npm:|file:|link:|git\+|git:|github:|https?:)|\{)/i;
 
-/** A file whose keys and constants can be settings: not a test, fixture, generated file or lockfile. */
+/** CI and workflow files: their keys (`name`, `steps`, `on`) are the CI's, not settings code reads. */
+const CI_FILE =
+  /(^|\/)(\.github|\.circleci|\.buildkite|\.gitlab)\/|(^|\/)(\.gitlab-ci|azure-pipelines|bitbucket-pipelines|\.travis|appveyor)\.ya?ml$/i;
+
+/** A file whose keys and constants can be settings: not a test, fixture, generated file, lockfile, CI file or manifest. */
 const keyFile = (path: string) => {
   const kinds = pathFileKinds(path);
-  return !kinds.test.value && !kinds.generated.value && !LOCKFILE.test(path) && !FIXTURE.test(path);
+  return (
+    !kinds.test.value &&
+    !kinds.generated.value &&
+    !LOCKFILE.test(path) &&
+    !FIXTURE.test(path) &&
+    !CI_FILE.test(path) &&
+    // A manifest's keys are scripts, metadata and dependencies, not settings.
+    !MANIFEST.test(path)
+  );
 };
+
+/**
+ * A configuration key shaped like a setting: dotted (`retry.max`), camelCase (`maxAttempts`), snake_case
+ * (`max_attempts`) or UPPER_SNAKE (`MAX_ATTEMPTS`). A plain word such as `name`, `steps` or `description` is not.
+ */
+const SETTING_KEY = /\.|[a-z][A-Z]|[A-Za-z0-9]_[A-Za-z0-9]/;
 
 /**
  * The constants and configuration keys a PR's hunks change: an UPPER_CASE constant in code, or a key in a
@@ -175,14 +190,12 @@ export function changedKeys(hunks: readonly Hunk[]): ChangedKey[] {
   for (const hunk of hunks) {
     const config = CONFIG_FILE.test(hunk.filePath);
     if (!keyFile(hunk.filePath)) continue;
-    const manifest = MANIFEST.test(hunk.filePath);
     for (const line of parseDiffLines(hunk.hunkHeader, hunk.content)) {
       if (line.type !== 'add' && line.type !== 'remove') continue;
-      // A manifest's dependency entries are versions, not settings code reads.
-      if (manifest && DEPENDENCY_VALUE.test(line.text)) continue;
       const match = (config ? CONFIG_KEY : CONSTANT).exec(line.text);
       const key = match?.[1];
       if (!key) continue;
+      if (config && !SETTING_KEY.test(key)) continue;
       // A configuration key's last segment is what code reads: `retry.maxAttempts` → `maxAttempts`.
       const name = config ? (key.split('.').at(-1) ?? key) : key;
       if (!IDENTIFIER.test(name) || name.length < 3) continue;
@@ -348,6 +361,8 @@ const unique = (sites: readonly ImpactSite[]) => {
 };
 const sorted = (sites: readonly ImpactSite[]) =>
   [...sites].sort((a, b) => Number(!!a.inDiff) - Number(!!b.inDiff) || a.path.localeCompare(b.path) || a.line - b.line);
+/** A lookup that answered, and did not stop before listing anything. */
+const listed = (result: ImpactLookupResult | undefined) => !!result && !(result.truncated && !result.sites.length);
 const IMPORT_LINE =
   /^\s*(import\b|export\s+\{[^}]*\}\s+from\b|export\s+\*|from\s+\S+\s+import\b|use\s|#include\b|require\(|const\s+\{[^}]*\}\s*=\s*require\()/;
 
@@ -405,8 +420,13 @@ export function impactEntry(
       dependents: dependents.length,
     },
     testsChecked: target.wants.tests && !!raw.tests,
+    // A lookup cut off before it listed anything (a symbol named in too many files) did not check its uses.
     usesChecked:
-      target.wants.callers || target.wants.dependents ? !!raw.references : target.wants.readers ? !!raw.readers : false,
+      target.wants.callers || target.wants.dependents
+        ? listed(raw.references)
+        : target.wants.readers
+          ? listed(raw.readers)
+          : false,
   };
 }
 
@@ -481,21 +501,28 @@ export async function collectImpact(input: {
     const cancel = () => stop.abort(signal?.reason);
     signal?.addEventListener('abort', cancel, { once: true });
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let onStop = () => {};
     let settled = false;
-    const work = run(stop.signal).finally(() => {
-      settled = true;
-    });
+    let work: Promise<T> | undefined;
     try {
+      // Started inside the try and the promise chain: a lookup that throws at once is a failed lookup, not a failed
+      // explanation.
+      work = Promise.resolve()
+        .then(() => run(stop.signal))
+        .finally(() => {
+          settled = true;
+        });
       return await Promise.race([
         work,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new OutOfTime()), left);
           // Cancelling stops the wait at once, whether or not the lookup honours its signal.
-          stop.signal.addEventListener('abort', () => reject(new OutOfTime()), { once: true });
+          onStop = () => reject(new OutOfTime());
+          stop.signal.addEventListener('abort', onStop, { once: true });
         }),
       ]);
     } catch (error) {
-      if (!settled) {
+      if (work && !settled) {
         stop.abort(new OutOfTime());
         input.onPending?.(work.catch(() => undefined));
       }
@@ -506,6 +533,7 @@ export async function collectImpact(input: {
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort', cancel);
+      stop.signal.removeEventListener('abort', onStop);
     }
   };
   const noted = (result: ImpactLookupResult | undefined) => {
@@ -614,8 +642,11 @@ function entryLines(entry: ImpactEntry): string[] {
       ? `calls to a method named ${entry.name} outside the diff (on any type)`
       : 'callers outside the diff';
   if (totals.callers) rows.push(`  ${uses} (${totals.callers}): ${list(entry.callers, totals.callers)}`);
+  // For a method, these are the types that extend or implement its owner: whether each overrides it is not checked.
+  const implementersLabel =
+    entry.kind === 'method' ? `subclasses or implementers of its type (may override ${entry.name})` : 'implementers';
   if (totals.implementers)
-    rows.push(`  implementers (${totals.implementers}): ${list(entry.implementers, totals.implementers)}`);
+    rows.push(`  ${implementersLabel} (${totals.implementers}): ${list(entry.implementers, totals.implementers)}`);
   if (totals.readers) rows.push(`  read outside the diff (${totals.readers}): ${list(entry.readers, totals.readers)}`);
   if (entry.change === 'removed' && entry.usesChecked)
     rows.push(
@@ -628,7 +659,11 @@ function entryLines(entry: ImpactEntry): string[] {
   // No test naming a changed function is a signal too: it points the planner at a `tested` question.
   const untested = entry.testsChecked && !totals.tests ? 1 : 0;
   const relations =
-    totals.callers + totals.implementers + totals.readers + (entry.change === 'removed' ? 1 : 0) + untested;
+    totals.callers +
+    totals.implementers +
+    totals.readers +
+    (entry.change === 'removed' && entry.usesChecked ? 1 : 0) +
+    untested;
   if (!relations) return [];
   return [`\`${entry.label}\` ${entry.kind}, ${entry.change}, ${entry.path}`, ...rows];
 }
@@ -723,7 +758,7 @@ ${lines.join('\n')}
 
 /** The writers' shared directive for `<impact>` (system prompt, one line, the same for every writer). */
 export const IMPACT_WRITER_DIRECTIVE =
-  'IMPACT: <impact>, when present, lists code outside the diff that search found, with file:line. You may state those relations as facts, naming the file:line given. Raise an effect on that code that neither the diff, a finding nor <impact> confirms as an open question in reviewChecks. Never name a caller, implementer or test that is not listed or shown.';
+  'IMPACT: <impact>, when present, lists code outside the diff that search found, with file:line. You may state those relations as facts, naming the file:line given. Raise an effect on that code that neither the diff, a finding nor <impact> confirms as an open question in reviewChecks. Never name a caller, implementer or test that is not listed or shown. A type listed as "may override" extends the type; say it overrides the method only when code shows it.';
 
 /** What the map says about a topic's files: uses outside the diff, and the question kinds they point to. */
 export function topicImpactSignals(

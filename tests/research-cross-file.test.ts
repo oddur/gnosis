@@ -5,6 +5,7 @@ import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import type { GenerateOptions } from '../lib/provider';
 import { IMPACT_WRITER_DIRECTIVE, type ImpactMap } from '../lib/impact-map';
 import { refineExplanationText, RESEARCH_EDIT_RULE } from '../lib/review-refinement';
+import { REVIEW_CONTEXT_BUDGET } from '../lib/prompt-budget';
 import type { RawFindings, ReadAtRev, RunResearch } from '../lib/research-findings';
 import {
   allocateLookups,
@@ -395,4 +396,17 @@ void test('the text edit reads the findings as evidence and is told to keep thei
   await refineExplanationText({ drafts, source, model: DEFAULT_CODEX_MODEL, generate });
   assert.ok(!seen[1].systemPrompt.includes(RESEARCH_EDIT_RULE));
   assert.doesNotMatch(seen[1].content, /<research_findings>/);
+});
+
+void test('on a large PR the text edit drops the research, never the whole edit', async () => {
+  const seen: GenerateOptions[] = [];
+  const generate = (options: GenerateOptions) => (seen.push(options), Promise.resolve('{"edits":[]}'));
+  const drafts = [{ title: 'TTL', narrative: 'The TTL is set [F1].' }];
+  // A diff that fits the budget alone, but not with the research beside it.
+  const diff = `<diff_hunks>\n${'+x\n'.repeat(Math.floor((REVIEW_CONTEXT_BUDGET - 2000) / 3))}</diff_hunks>`;
+  const research = `<research_findings>\n${'[F1] fact: a long finding.\n'.repeat(400)}</research_findings>`;
+  await refineExplanationText({ drafts, source: diff, research, model: DEFAULT_CODEX_MODEL, generate });
+  assert.equal(seen.length, 1, 'the edit still runs');
+  assert.doesNotMatch(seen[0].content, /<research_findings>/);
+  assert.ok(!seen[0].systemPrompt.includes(RESEARCH_EDIT_RULE));
 });

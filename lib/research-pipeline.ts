@@ -138,7 +138,7 @@ export interface ResearchTopicInput extends ResearchTopic {
 
 /** What a topic's research budget is allocated by. */
 export interface TopicRisk {
-  /** Hunks a reviewer should look at closely: a critical topic, a public API change, a look-closely tag. */
+  /** Hunks a reviewer should look at closely: a critical topic, or a public API change. */
   lookClosely: boolean;
   /** Uses outside the diff the impact map found for its symbols: callers, implementers, readers, dependents. */
   outside: number;
@@ -150,8 +150,8 @@ const QUIET_CATEGORIES = new Set(['tests', 'docs', 'generated', 'agent']);
 
 /**
  * A planned topic's risk, from what is known before research: a test or docs topic, or one of only tests, docs or
- * generated files, is chore or tests; a critical topic, one that changes the public API, or one with a look-closely
- * tag looks closely; `outside` is the impact map's count for its files (lib/impact-map.ts `topicImpactSignals`).
+ * generated files, is chore or tests; a critical topic, or one that changes the public API, looks closely (look-closely
+ * hunk tags come from the writers, after research); `outside` is the impact map's count for its files (lib/impact-map.ts `topicImpactSignals`).
  */
 export function topicRisk(input: {
   files: readonly string[];
@@ -159,8 +159,6 @@ export function topicRisk(input: {
   slideType?: string;
   /** Files whose public API the PR changes. */
   apiFiles?: ReadonlySet<string>;
-  /** Code-class tags known for its hunks (lib/hunk-tags.ts), if any. */
-  lookTags?: number;
   outside: number;
 }): TopicRisk {
   const choreOrTests =
@@ -169,7 +167,6 @@ export function topicRisk(input: {
     (input.files.length > 0 && input.files.every((file) => QUIET_CATEGORIES.has(fileCategory(file))));
   const lookClosely =
     input.importance === 'critical' ||
-    !!input.lookTags ||
     input.files.some((file) => input.apiFiles?.has(file) ?? false);
   return { lookClosely, outside: input.outside, choreOrTests };
 }

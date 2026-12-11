@@ -18,38 +18,53 @@ export function cloneImpactLookups(input: {
 }): ImpactLookups {
   const sha = (rev: 'base' | 'head') => (rev === 'base' ? input.baseSha : input.headSha);
   /**
-   * The whole repository, else the PR's folders when the tools refuse the whole repository for its size before any
-   * work (an uncharged refusal). Any other error is the map's to record as a failed lookup. Nothing starts after `signal`.
+   * The whole repository, else the PR's folders when the tools refuse the whole repository for its size: before any
+   * work (an uncharged refusal), or because the symbol is named too often. When the PR's folders are refused for the
+   * same reason, the lookup is truncated with nothing listed: the symbol is used widely, not unused. Any other error is
+   * the map's to record as a failed lookup. Nothing starts after `signal`.
    */
   const wide = async <T>(
     run: (wholeRepo: boolean) => Promise<T>,
     signal?: AbortSignal
-  ): Promise<{ result: T; narrowed: boolean }> => {
+  ): Promise<{ result?: T; narrowed: boolean }> => {
     signal?.throwIfAborted();
     try {
       return { result: await run(true), narrowed: false };
     } catch (error) {
-      if (!(error instanceof ResearchToolError && error.uncharged)) throw error;
+      if (!tooLarge(error)) throw error;
       signal?.throwIfAborted();
-      return { result: await run(false), narrowed: true };
+      try {
+        return { result: await run(false), narrowed: true };
+      } catch (narrowError) {
+        if (!tooLarge(narrowError)) throw narrowError;
+        return { narrowed: true };
+      }
     }
   };
   const NARROWED = 'The repository is too large to search whole: some lookups searched only the PR’s folders.';
-  const fromReferences = (found: ReferencesResult, narrowed: boolean): ImpactLookupResult => ({
-    sites: found.references.map(
-      (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text, kind: match.kind })
-    ),
-    truncated: found.truncated,
-    unchecked: found.unchecked.length,
-    ...(narrowed ? { note: NARROWED } : found.note ? { note: found.note } : {}),
-  });
-  const fromSearch = (found: SearchResult, narrowed: boolean): ImpactLookupResult => ({
-    sites: found.matches.map(
-      (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text.trim(), kind: 'text' })
-    ),
-    truncated: found.truncated,
-    ...(narrowed ? { note: NARROWED } : {}),
-  });
+  const TOO_MANY = 'Some changed symbols are named in too many files to list their uses.';
+  const tooMany = (): ImpactLookupResult => ({ sites: [], truncated: true, note: TOO_MANY });
+  const fromReferences = (found: ReferencesResult | undefined, narrowed: boolean): ImpactLookupResult =>
+    !found
+      ? tooMany()
+      : {
+          sites: found.references.map(
+            (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text, kind: match.kind })
+          ),
+          truncated: found.truncated,
+          unchecked: found.unchecked.length,
+          ...(narrowed ? { note: NARROWED } : found.note ? { note: found.note } : {}),
+        };
+  const fromSearch = (found: SearchResult | undefined, narrowed: boolean): ImpactLookupResult =>
+    !found
+      ? tooMany()
+      : {
+          sites: found.matches.map(
+            (match): ImpactSite => ({ path: match.path, line: match.startLine, text: match.text.trim(), kind: 'text' })
+          ),
+          truncated: found.truncated,
+          ...(narrowed ? { note: NARROWED } : {}),
+        };
   const texts = new Map<string, Promise<string | undefined>>();
   const definitions = new Map<string, Promise<SyntaxDefinition[] | undefined>>();
   return {
@@ -98,6 +113,17 @@ export function cloneImpactLookups(input: {
         }
       : {}),
   };
+}
+
+/**
+ * A refusal for size: the uncharged one before any work, or "too many" matches or files naming the symbol (the
+ * research tools' messages). The PR's folders may still fit.
+ */
+function tooLarge(error: unknown): boolean {
+  return (
+    error instanceof ResearchToolError &&
+    (error.uncharged || /^Too many (matches|files name this symbol)/.test(error.message))
+  );
 }
 
 /** The innermost definition around a line, as `Owner.name` when another definition holds it, else `name`. */

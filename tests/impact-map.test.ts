@@ -425,7 +425,7 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
         });
       },
       tests_for: () => Promise.resolve({ symbol: 'x', references: [], unchecked: [], scope: [], truncated: false }),
-      search: () => Promise.reject(new ResearchToolError('Too many matches; narrow the pattern or paths.')),
+      search: () => Promise.reject(new ResearchToolError('The pattern could not be searched.')),
     },
     text: () => Promise.resolve('class Cart {\n  add() {\n    x();\n  }\n}\n'),
     definitions: () =>
@@ -444,7 +444,7 @@ void test('clone lookups search the whole repository, else the PR’s folders wi
   assert.match(found.note ?? '', /only the PR’s folders/);
   // Any other failure is the map's to record as a gap.
   // A charged refusal is not narrowed: the map records it as a failed lookup.
-  await assert.rejects(lookups.search('x', 'head'), /Too many matches/);
+  await assert.rejects(lookups.search('x', 'head'), /could not be searched/);
   assert.equal(await lookups.enclosing?.('src/c.ts', 3, 'head'), 'Cart.add');
   assert.equal(innermostName([], 3), undefined);
 });
@@ -558,17 +558,126 @@ void test('changed keys skip lockfiles, fixtures, test and generated files, and 
     hunk('Cargo.lock', '-version = "1.0.1"\n+version = "1.0.2"\n'),
     hunk('tests/fixtures/config.json', '-  "maxAttempts": 3,\n+  "maxAttempts": 5,\n'),
     hunk('src/__fixtures__/app.yaml', '-retries: 3\n+retries: 4\n'),
+    // A manifest's keys are scripts, metadata and dependencies.
     hunk(
       'package.json',
-      '-    "typescript": "^5.4.0",\n+    "typescript": "^5.5.0",\n-  "maxWorkers": 2,\n+  "maxWorkers": 4,\n'
+      '-    "typescript": "^5.4.0",\n+    "typescript": "^5.5.0",\n-  "maxWorkers": 2,\n+  "maxWorkers": 4,\n-    "test": "a",\n+    "test": "b",\n'
     ),
     hunk('Cargo.toml', '-serde = { version = "1.0" }\n+serde = { version = "1.1" }\n'),
-    hunk('config/app.yaml', '-retryLimit: 3\n+retryLimit: 5\n'),
+    // CI files are the CI's keys.
+    hunk('.github/workflows/ci.yml', '-  timeout_minutes: 10\n+  timeout_minutes: 20\n'),
+    // Plain words are not settings; dotted, camelCase, snake_case and UPPER_SNAKE keys are.
+    hunk(
+      'config/app.yaml',
+      '-name: shop\n+name: store\n-steps: 2\n+steps: 3\n-retryLimit: 3\n+retryLimit: 5\n-max_attempts: 3\n+max_attempts: 4\n'
+    ),
+    hunk('config/app.env', '-UPLOAD_LIMIT=3\n+UPLOAD_LIMIT=5\n'),
   ]);
   assert.deepEqual(
     keys.map((key) => `${key.path}:${key.key}`),
-    ['package.json:maxWorkers', 'config/app.yaml:retryLimit']
+    ['config/app.yaml:retryLimit', 'config/app.yaml:max_attempts', 'config/app.env:UPLOAD_LIMIT']
   );
+});
+
+void test('a constant is an assignment: never a comparison or a condition', () => {
+  const keys = changedKeys([
+    {
+      filePath: 'app/limits.py',
+      hunkHeader: '@@ -1,3 +1,3 @@',
+      content: '-if MAX_ITEMS == 3:\n+if MAX_ITEMS == 4:\n-while RETRY_LIMIT == 2:\n+MAX_ITEMS = 4\n',
+    },
+  ]);
+  assert.deepEqual(
+    keys.map((key) => `${key.key}:${key.change}`),
+    ['MAX_ITEMS:added']
+  );
+});
+
+void test('a symbol named in too many files narrows to the PR’s folders, else is truncated, never "no callers"', async () => {
+  const tooMany = () => Promise.reject(new ResearchToolError('Too many files name this symbol; narrow the paths.'));
+  const references = (wholeRepo: boolean) =>
+    wholeRepo
+      ? tooMany()
+      : Promise.resolve({
+          symbol: 'save',
+          references: [{ repo: 'a/b', path: 'src/c.ts', rev: 'b'.repeat(40), startLine: 4, endLine: 4, kind: 'call', text: 'save()' }],
+          unchecked: [],
+          scope: ['src'],
+          truncated: false,
+        });
+  const lookups = (narrowed: (wholeRepo: boolean) => Promise<unknown>) =>
+    cloneImpactLookups({
+      baseSha: 'a'.repeat(40),
+      headSha: 'b'.repeat(40),
+      tools: {
+        references: (input) => narrowed((input as { wholeRepo?: boolean }).wholeRepo === true) as never,
+        tests_for: () => Promise.resolve({ symbol: 'x', references: [], unchecked: [], scope: [], truncated: false }),
+        search: (input) =>
+          (input as { wholeRepo?: boolean }).wholeRepo ? tooMany() : Promise.resolve({ matches: [], scope: [], truncated: false }),
+      },
+    });
+  const narrowedOnce = await lookups(references).references('save', 'head');
+  assert.deepEqual(narrowedOnce.sites.map((one) => one.path), ['src/c.ts']);
+  assert.match(narrowedOnce.note ?? '', /only the PR’s folders/);
+  const everywhere = lookups(() => tooMany());
+  const truncated = await everywhere.references('save', 'head');
+  assert.deepEqual([truncated.sites, truncated.truncated], [[], true]);
+  const map = await collectImpact({ symbols: [symbol({ name: 'save' })], hunks: [], lookups: everywhere });
+  assert.equal(map.entries[0].usesChecked, false);
+  assert.doesNotMatch(impactPromptSection(map), /No callers or readers outside the diff: `save`/);
+  assert.match(impactPromptSection(map), /too many files/);
+});
+
+void test('a method’s owner’s subclasses are listed as "may override", never as overriders', () => {
+  const entry = impactEntry(
+    {
+      label: 'Store.save',
+      name: 'save',
+      path: 'src/store.ts',
+      kind: 'method',
+      change: 'modified',
+      implementersOf: 'Store',
+      wants: { callers: true, tests: false, readers: false, dependents: false },
+    },
+    { implementers: { sites: [site('src/disk.ts', 3, 'export class DiskStore extends Store {')] } },
+    new Map()
+  );
+  const section = impactPromptSection({ scope: 'repository', gaps: [], entries: [entry] });
+  assert.match(section, /subclasses or implementers of its type \(may override save\) \(1\): src\/disk\.ts:3 DiskStore/);
+  assert.match(IMPACT_WRITER_DIRECTIVE, /may override/);
+});
+
+void test('a lookup that throws at once is a failed lookup, not a failed map', async () => {
+  const map = await collectImpact({
+    symbols: [symbol({ name: 'a' })],
+    hunks: [],
+    lookups: {
+      scope: 'repository',
+      references: () => {
+        throw new Error('sync boom');
+      },
+      testsFor: () => Promise.resolve({ sites: [] }),
+      search: () => Promise.resolve({ sites: [] }),
+    },
+  });
+  assert.equal(map.entries[0].usesChecked, false);
+  assert.ok(map.gaps.some((gap) => /references lookup failed/.test(gap)));
+});
+
+void test('a removed symbol whose lookup failed prints no bare header', () => {
+  const entry = impactEntry(
+    {
+      label: 'legacyRound',
+      name: 'legacyRound',
+      path: 'src/round.ts',
+      kind: 'function',
+      change: 'removed',
+      wants: { callers: false, tests: false, readers: false, dependents: true },
+    },
+    {},
+    new Map()
+  );
+  assert.equal(impactPromptSection({ scope: 'repository', gaps: [], entries: [entry] }), '');
 });
 
 void test('a removed symbol still imported or re-exported has uses left; callers never count an import', () => {
