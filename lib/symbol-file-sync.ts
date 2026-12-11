@@ -104,11 +104,11 @@ function releaseOne(fileKey: string) {
   if (held.delete(fileKey)) heldChanged();
 }
 /**
- * The reader moved on: held files collapse, but `except` (the file a jump goes into). `anchor` keeps the view in
+ * The reader moved on: held files collapse, but `except` (the file a jump goes into); with `only`, just those files. `anchor` keeps the view in
  * place first, for a collapse the reader did not ask for (scrolling it out of view); a jump moves the view anyway.
  */
-export function releaseHeld({ except, anchor = false, only }: { except?: string; anchor?: boolean; only?: string } = {}) {
-  const going = [...held].filter((key) => key !== except && (only === undefined || key === only));
+export function releaseHeld({ except, anchor = false, only }: { except?: string; anchor?: boolean; only?: string | ReadonlySet<string> } = {}) {
+  const going = [...held].filter((key) => key !== except && (only === undefined || (typeof only === 'string' ? key === only : only.has(key))));
   if (!going.length) return;
   if (anchor) beforeCollapse?.();
   for (const key of going) held.delete(key);
