@@ -222,12 +222,13 @@ void test('the changes job runs the light set on a PR, and the full set on main,
   assert.deepEqual(decide(pr, 'fail'), { ...all, heavy: 'true', native: 'true' });
   assert.deepEqual(decide({ ...pr, SHARED: 'true' }, []), { heavy: 'false', ...all, native: 'false' });
   assert.deepEqual(decide({ ...pr, APP: 'false' }, ['full-ci']), { heavy: 'true', app: 'false', site: 'false', extension: 'false', worker: 'false', native: 'false' });
-  // The share Worker's tests: on a PR when share/ or the reader's files change, and on every push to main.
+  // The share Worker's tests: on a PR when share/ or the reader's files change, and on every push to main that changes the app.
   assert.equal(decide({ ...pr, WORKER: 'true' }, []).worker, 'true');
   assert.equal(decide({ EVENT: 'push', PR: '', WORKER: 'false' }, 'fail').worker, 'true');
+  assert.equal(decide({ EVENT: 'push', PR: '', WORKER: 'false', APP: 'false' }, 'fail').worker, 'false', 'a docs-only push skips it');
   assert.deepEqual(decide({ ...pr, LISTED: 'failure' }, []), { heavy: 'false', ...all, native: 'false' });
   assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', worker: 'true', native: 'true' });
-  assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', worker: 'true', native: 'false' });
+  assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', worker: 'false', native: 'false' });
   assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
   const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc', RUN_ID: '9' };
   assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the runs cannot be read');

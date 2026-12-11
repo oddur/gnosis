@@ -47,6 +47,8 @@ void test('the shell frames the content origin under a strict policy', async () 
   assert.ok(html.includes(`postMessage({type:'gnosis-fragment',fragment:location.hash},o)`));
   assert.ok(html.includes(`o=${JSON.stringify(CONTENT)}`));
   assert.ok(!html.includes("'*'"));
+  // A new tab at another place opens this same page (path only), with the frame's fragment, which carries the key.
+  assert.ok(html.includes("d.type==='gnosis-open'&&typeof d.fragment==='string'&&d.fragment.length<2048)open(location.pathname+'#'"));
 });
 
 void test('GET /e/:id shows preview text only when the owner opted in, and only while the link lives', async () => {

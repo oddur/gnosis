@@ -93,8 +93,8 @@ jobs:
             extension:
               - 'extensions/**'
             # The share-link Worker (share/worker) and the app's files its content page inlines: the reader and its
-            # stylesheet, the content client's crypto, and the illustration script. A push to main runs it always, so a
-            # reader change this list misses is caught there.
+            # stylesheet, the content client's crypto, and the illustration script. A push to main that changes the app
+            # runs it always, so a reader change this list misses is caught there.
             worker:
               - 'share/**'
               - 'vite.reader.config.ts'
@@ -179,9 +179,10 @@ jobs:
             echo "No app change: the app's checks, and the macOS and Windows browser suites, are skipped."
             native=false
           fi
-          # The Worker's tests on every push to main: its page inlines the reader, which imports more than its filter lists.
+          # The Worker's tests on every push to main that changes the app: its page inlines the reader, which imports more
+          # than its filter lists. A docs-only push still skips it.
           worker=${WORKER:-true}
-          [ "$EVENT" = push ] && worker=true
+          [ "$EVENT" = push ] && [ "$app" = true ] && worker=true
           printf 'app=%s\nsite=%s\nextension=%s\nworker=%s\nnative=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" "$worker" "$native" |
             tee -a "$GITHUB_OUTPUT"
 
@@ -520,7 +521,7 @@ jobs:
     # The share-link Worker's tests (share/worker, see its README): the API against an in-process D1 (node:sqlite),
     # R2 and GitHub, and its pages with the app's reader built in. No network and no Cloudflare account. The reader
     # builds with the app's packages, so both installs run. It runs when share/ or the reader's files change (see
-    # `changes`), and on every push to main.
+    # `changes`), and on every push to main that changes the app.
     name: Share Worker
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.worker != 'false' }}

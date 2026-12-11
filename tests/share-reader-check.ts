@@ -11,7 +11,8 @@ import { PRIVATE_TITLE, contentDocument, readerParts, shellDocument } from '../s
  * A shared link (`https://gnosis.to/e/<id>#key=…&s=2`), served as the Worker serves it (share/worker/src/page-html.ts)
  * on two stand-in origins: the shell frames the content page, which decrypts the snapshot and renders it with the
  * exported file's reader. Checks: the reader opens at the fragment's section, J writes the section back into the
- * shell's address bar with the key kept, a new fragment in the shell moves the reader, the key never reaches a server
+ * shell's address bar with the key kept, a section link opened with a modifier opens the shell's page with the key, a
+ * new fragment in the shell moves the reader, the key never reaches a server
  * (no request's URL or headers hold it), and neither page's policy refuses anything.
  */
 const SHELL = 'https://gnosis.test';
@@ -45,6 +46,12 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
     return new Response('not found', { status: 404 });
   });
   const win = new BrowserWindow({ width: 1440, height: 900, show: true, webPreferences: { session: partition, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+  // New tabs the pages ask for, recorded and not opened.
+  const newTabs: string[] = [];
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    newTabs.push(url);
+    return { action: 'deny' };
+  });
   const policy: string[] = [];
   win.webContents.on('console-message', (event) => {
     if (/Content Security Policy|Refused to/i.test(event.message)) policy.push(event.message);
@@ -61,6 +68,7 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
       frame: await inFrame("({ready:document.documentElement.dataset.shareReady,snapshot:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,hash:location.hash,text:document.body.innerText.slice(0,300)})"),
       requests: requests.map((line) => line.slice(0, 120)),
       policy,
+      newTabs,
     });
   const until = async (check: () => Promise<boolean>, label: string) => {
     const deadline = Date.now() + 30_000;
@@ -96,6 +104,13 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
       const pairs = parseShareFragment(await shellHash());
       return pairs.get('key') === keyText && pairs.get('s') === '3';
     }, 'J to write s=3 into the shell’s fragment, key kept');
+    // A section link opened with a modifier: the shell opens its own page there, key kept, not the frame's URL.
+    await inFrame("document.querySelector('a[href^=\"#s=\"]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true,button:0}))");
+    await until(async () => newTabs.length > 0, 'the modified click to open a new tab');
+    const tab = new URL(newTabs[0]);
+    assert.equal(`${tab.origin}${tab.pathname}`, `${SHELL}/e/${ID}`, 'the shell’s page, not the frame’s');
+    assert.equal(parseShareFragment(tab.hash).get('key'), keyText, 'with the key');
+    assert.ok(parseShareFragment(tab.hash).has('s'), 'at the link’s section');
     // A new fragment in the shell's address bar: the reader follows without loading again.
     const loads = requests.length;
     await win.webContents.executeJavaScript(`location.hash=${JSON.stringify(`#key=${keyText}&s=1`)}`);

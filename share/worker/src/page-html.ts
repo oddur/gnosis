@@ -30,7 +30,8 @@ const SHELL_STYLE =
 
 /**
  * The shell's one script. It answers the frame's `gnosis-ready` with the fragment, sends it again when it changes, and
- * takes section changes and the title back. Messages are checked against the frame's origin and window both ways.
+ * takes section changes and the title back, and opens this page at another place in a new tab (a section link opened
+ * with a modifier) on the same path only. Messages are checked against the frame's origin and window both ways.
  */
 const shellScript = (contentOrigin: string) => `(function(){
 var f=document.getElementById('reader'),o=${JSON.stringify(contentOrigin)};
@@ -40,6 +41,7 @@ if(e.origin!==o||e.source!==f.contentWindow)return;var d=e.data;if(!d||typeof d!
 if(d.type==='gnosis-ready')send();
 else if(d.type==='gnosis-fragment-update'&&typeof d.fragment==='string'&&d.fragment.length<2048)history.replaceState(null,'','#'+d.fragment.replace(/^#/,''));
 else if(d.type==='gnosis-title'&&typeof d.title==='string')document.title=d.title.slice(0,300);
+else if(d.type==='gnosis-open'&&typeof d.fragment==='string'&&d.fragment.length<2048)open(location.pathname+'#'+d.fragment.replace(/^#/,''),'_blank','noopener,noreferrer');
 });
 addEventListener('hashchange',send);
 })();`;

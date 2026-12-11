@@ -156,6 +156,7 @@ function readerFragment(fragment: string): string {
 /** What the content page's script (share/worker/src/client/content.ts) gives the reader to keep the shell in step. */
 interface ShareBridge {
   updateFragment(readerFragment: string): void;
+  openFragment(readerFragment: string): void;
 }
 
 /**
@@ -180,6 +181,18 @@ function startShared(container: HTMLElement) {
     report();
   };
   window.addEventListener('popstate', report);
+  // A section, line or peek link opened in a new tab (a modifier, or the middle button): this frame's own URL would be
+  // a page without the shell or the key, so the shell opens its page at that place instead.
+  const newTab = (event: MouseEvent) => {
+    const modified = event.type === 'auxclick' ? event.button === 1 : event.button === 0 && (event.metaKey || event.ctrlKey || event.shiftKey);
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+    if (!modified || !link) return;
+    event.preventDefault();
+    event.stopPropagation();
+    bridge()?.openFragment(readerFragment(link.getAttribute('href') ?? ''));
+  };
+  document.addEventListener('click', newTab, true);
+  document.addEventListener('auxclick', newTab, true);
   document.documentElement.classList.toggle('dark', window.matchMedia('(prefers-color-scheme: dark)').matches);
   let root: Root | undefined;
   (window as { GNOSIS_READER?: unknown }).GNOSIS_READER = {
@@ -187,6 +200,8 @@ function startShared(container: HTMLElement) {
       const result = validateExplanationSnapshot(value);
       // A root of its own each time: the content page's script writes its messages into the container in between.
       root?.unmount();
+      delete document.documentElement.dataset.snapshotError;
+      delete document.documentElement.dataset.snapshotReady;
       const mount = document.createElement('div');
       container.replaceChildren(mount);
       root = createRoot(mount);
@@ -204,6 +219,11 @@ function startShared(container: HTMLElement) {
       document.title = `${result.snapshot.meta.title} · Gnosis explanation`;
       root.render(<ExplanationSnapshotView key={context.version} snapshot={result.snapshot} />);
       return result.snapshot.meta.title;
+    },
+    /** Takes the view down before the content page shows a message in its place. */
+    unmount() {
+      root?.unmount();
+      root = undefined;
     },
     /** A new fragment from the shell (typed, or Back and Forward): the view follows it as it follows popstate. */
     follow(fragment: string) {

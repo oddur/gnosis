@@ -8,7 +8,7 @@ Pull requests run a light set of checks. The heavy suites run on every push to `
 | Startup bundle, shard verification, Electron smoke    | Linux                    | Linux; Electron smoke on all platforms (on a PR, macOS's runs in `Package (macos-latest)`) |
 | `Package`: unsigned app and installers, all platforms | No                       | Yes                                                 |
 | Website, Browser extension                            | When they change         | When they change (Website on PRs only)              |
-| `Share Worker`: share/worker typecheck and tests      | When it or the reader changes | Every push to `main`                           |
+| `Share Worker`: share/worker typecheck and tests      | When it or the reader changes | Every push to `main` that changes the app      |
 | Linux browser suites, `Browser (shard n/8)`           | No                       | Yes, every suite                                    |
 | Windows unit tests, `Unit tests (windows-latest n/2)` | No                       | Yes                                                 |
 | `Check` on Windows                                    | No                       | Yes                                                 |
@@ -43,7 +43,7 @@ The `Which checks run` job (`changes`) decides two things. Its `heavy` output pi
 | App       | Check, Browser (Linux shards), Unit tests (Windows), Package, and the macOS and Windows browser suites | any file that is not documentation, the website or the extension; also the extension (its unit tests run in `npm test`) |
 | Website   | Website (the site build with its docs check, PRs only; `site.yml` builds `main`)                       | `site/`                                                                                                                 |
 | Extension | Browser extension                                                                                      | `extensions/`                                                                                                           |
-| Worker    | Share Worker (every push to `main` too: its content page inlines the reader)                           | `share/`, and the reader's files its content page inlines (`vite.reader.config.ts`, `src/explanation-reader.*`, …)       |
+| Worker    | Share Worker (every push to `main` that changes the app too: its content page inlines the reader)      | `share/`, and the reader's files its content page inlines (`vite.reader.config.ts`, `src/explanation-reader.*`, …)       |
 
 Documentation runs nothing: `docs/`, `.github/ISSUE_TEMPLATE/`, license files (`LICENSE`, `COPYING`, `NOTICE`, with or without an extension), and Markdown files, except under `tests/`, `src/`, `lib/`, `components/`, `scripts/`, `resources/` and `extensions/` (there Markdown can be test data, as in `tests/fixtures/conflicts`). A docs-only PR or push shows every job as skipped, and its Checks run still counts as passed, also for the release guard.
 

@@ -32,6 +32,8 @@ interface Metadata {
 interface Reader {
   render(snapshot: unknown, context: { version: number; versions: Metadata['versions']; fragment: string }): string | null;
   follow(fragment: string): void;
+  /** Takes the view down (its listeners too) before a message replaces it. */
+  unmount(): void;
 }
 
 /** The fragment keys the reader owns. Everything else (`key`, `v`) stays in this script. */
@@ -55,6 +57,10 @@ const shellOrigin = document.body.dataset.shell ?? '';
 let opened: { key: string; version: number } | null = null;
 
 function show(title: string, text: string) {
+  // Nothing is shown any more: the next fragment with the same key opens again rather than moving a view that is gone.
+  opened = null;
+  delete document.documentElement.dataset.shareReady;
+  reader()?.unmount();
   const root = document.getElementById('root');
   if (!root) return;
   const heading = document.createElement('h1');
@@ -167,20 +173,30 @@ addEventListener('message', (event: MessageEvent) => {
  * on the fragment of the open that last rendered, so the key (and `v=`) of what is shown is always kept, and the
  * reader can neither drop nor change them.
  */
+/** The fragment of what is shown, with the reader's keys from `fragment`: the key and `v=` always kept. */
+function withReaderKeys(fragment: string): string | null {
+  const pairs = parseShareFragment(renderedFragment);
+  if (!pairs.has('key') || typeof fragment !== 'string') return null;
+  const next = parseShareFragment(fragment);
+  for (const name of READER_KEYS) {
+    const value = next.get(name);
+    if (value === undefined) pairs.delete(name);
+    else pairs.set(name, value);
+  }
+  return formatShareFragment(pairs);
+}
+
 (window as { GNOSIS_SHARE?: unknown }).GNOSIS_SHARE = {
   updateFragment(fragment: string) {
-    const pairs = parseShareFragment(renderedFragment);
-    if (!pairs.has('key') || typeof fragment !== 'string') return;
-    const next = parseShareFragment(fragment);
-    for (const name of READER_KEYS) {
-      const value = next.get(name);
-      if (value === undefined) pairs.delete(name);
-      else pairs.set(name, value);
-    }
-    const text = formatShareFragment(pairs);
-    if (`#${text}` === renderedFragment) return;
+    const text = withReaderKeys(fragment);
+    if (text === null || `#${text}` === renderedFragment) return;
     renderedFragment = `#${text}`;
     parent.postMessage({ type: 'gnosis-fragment-update', fragment: text }, shellOrigin);
+  },
+  /** A section or line link opened in a new tab: the shell opens its own page there, with the key. */
+  openFragment(fragment: string) {
+    const text = withReaderKeys(fragment);
+    if (text !== null) parent.postMessage({ type: 'gnosis-open', fragment: text }, shellOrigin);
   },
 };
 

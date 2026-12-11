@@ -37,7 +37,7 @@ npm run typecheck
 ```
 
 `GNOSIS_READER_TEMPLATE=<path>` uses a reader template that is already built instead of building one. CI runs these in
-the `Share Worker` job when `share/` or the reader's files change, and on every push to main.
+the `Share Worker` job when `share/` or the reader's files change, and on every push to main that changes the app.
 
 `lib/share-crypto.ts` has its own tests in the app: `tests/share-crypto.test.ts`, run by the root `npm test`.
 

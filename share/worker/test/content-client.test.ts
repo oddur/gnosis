@@ -16,6 +16,7 @@ function frame(h: Harness, id: string, serverError = false) {
   const shown: { title: string; text: string }[] = [];
   const rendered: { snapshot: { meta?: { title?: string } }; version: number; fragment: string }[] = [];
   const followed: string[] = [];
+  let unmounts = 0;
   const requests: { path: string; init: string }[] = [];
   let waiting: (() => void) | null = null;
   const element = () => {
@@ -84,6 +85,9 @@ function frame(h: Harness, id: string, serverError = false) {
       followed.push(fragment);
       waiting?.();
     },
+    unmount() {
+      unmounts++;
+    },
   };
   const send = (data: unknown, origin = SHELL, source: unknown = parent) => {
     for (const listener of listeners) listener({ origin, source, data });
@@ -92,8 +96,9 @@ function frame(h: Harness, id: string, serverError = false) {
     new Promise<void>((resolve) => {
       waiting = resolve;
     });
-  const share = context.GNOSIS_SHARE as { updateFragment(fragment: string): void };
-  return { posted, shown, rendered, followed, fetched, requests, send, next, context, share };
+  const share = context.GNOSIS_SHARE as { updateFragment(fragment: string): void; openFragment(fragment: string): void };
+  const documentData = (context.document as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
+  return { posted, shown, rendered, followed, fetched, requests, send, next, context, share, documentData, unmounts: () => unmounts };
 }
 
 void test('the frame says it is ready, takes the fragment only from the shell, and decrypts the latest version', async () => {
@@ -251,6 +256,56 @@ void test('section updates build on the fragment that rendered, not on a later o
   f.share.updateFragment('s=3');
   assert.deepEqual(f.posted.at(-1), {
     message: { type: 'gnosis-fragment-update', fragment: `key=${keyText}&s=3` },
+    origin: SHELL,
+  });
+});
+
+void test('a message in place of the view takes it down, and the same key then opens again', async () => {
+  const h = harness();
+  const { accessToken } = await h.signIn();
+  const key = await generateShareKey();
+  const keyText = await exportShareKey(key);
+  const created = await h.call('POST', '/api/links', {
+    token: accessToken,
+    json: { envelope: await encryptPayload({ meta: { title: 'Again' } }, key) },
+  });
+  const { id } = (await created.json()) as { id: string };
+  const f = frame(h, id);
+  let shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&s=1` });
+  await shown;
+  assert.equal(f.documentData.shareReady, '1');
+  // Back to a fragment without the key: a message, the view unmounted, ready cleared.
+  shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: '#s=1' });
+  await shown;
+  assert.equal(f.unmounts(), 1);
+  assert.equal(f.documentData.shareReady, undefined);
+  // Forward to the same key: it opens and renders again, not a follow of a view that is gone.
+  shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&s=2` });
+  await shown;
+  assert.equal(f.rendered.length, 2);
+  assert.deepEqual(f.followed, []);
+});
+
+void test('a section link opened in a new tab goes to the shell with the key, never to this frame’s own URL', async () => {
+  const h = harness();
+  const { accessToken } = await h.signIn();
+  const key = await generateShareKey();
+  const keyText = await exportShareKey(key);
+  const created = await h.call('POST', '/api/links', {
+    token: accessToken,
+    json: { envelope: await encryptPayload({ meta: { title: 'Tabs' } }, key) },
+  });
+  const { id } = (await created.json()) as { id: string };
+  const f = frame(h, id);
+  const shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&v=1&s=1` });
+  await shown;
+  f.share.openFragment('s=3&sid=abc&key=other');
+  assert.deepEqual(f.posted.at(-1), {
+    message: { type: 'gnosis-open', fragment: `key=${keyText}&v=1&s=3&sid=abc` },
     origin: SHELL,
   });
 });
