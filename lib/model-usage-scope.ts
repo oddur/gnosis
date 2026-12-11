@@ -69,11 +69,23 @@ export interface ModelCallStart {
   signal?: AbortSignal;
 }
 
-function outcomeOf(error: unknown, signal: AbortSignal | undefined): ModelCallOutcome {
+/** Whether an abort's reason says the call was stopped by a timeout or a limit, not by someone cancelling it. */
+function stoppedByLimit(reason: unknown): boolean {
+  if (!(reason instanceof Error)) return false;
+  return reason.name === 'TimeoutError' || /\blimit\b|timed? ?out/i.test(reason.message);
+}
+
+/**
+ * How a call ended: `cancelled` when it was cancelled (its signal aborted, an AbortError, or Gnosis's own
+ * GNOSIS_CANCELLED); `failed` for any other error, including an abort by a timeout or a limit.
+ */
+export function outcomeOf(error: unknown, signal: AbortSignal | undefined): ModelCallOutcome {
   if (error === undefined) return 'ok';
-  if (signal?.aborted) return 'cancelled';
+  if (signal?.aborted) return stoppedByLimit(signal.reason) ? 'failed' : 'cancelled';
+  if (stoppedByLimit(error)) return 'failed';
   const name = error instanceof Error ? error.name : '';
-  return name === 'AbortError' ? 'cancelled' : 'failed';
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  return name === 'AbortError' || message.includes('GNOSIS_CANCELLED') ? 'cancelled' : 'failed';
 }
 
 /**

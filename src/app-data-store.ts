@@ -2,7 +2,7 @@ import { noteWork } from '../lib/perf-trace';
 import { SAVED_WORK_NO_DISK, SAVED_WORK_UNAVAILABLE } from '../lib/conflict-resolution';
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import type { MaintainResult } from './sqlite-maintain';
-import type { ModelCallRecord } from '../lib/model-usage';
+import type { ModelCallRecord, ModelRunRecord } from '../lib/model-usage';
 import type { UsageDiagnostics } from './model-usage-store';
 import type { SearchRequest, LocalSearchResponse, SearchOp } from './command-search-service';
 import { Worker } from 'node:worker_threads';
@@ -119,8 +119,25 @@ export function createAppDataStore() {
   let lost = 0;
   const updates = new Map<string, unknown>();
   const patches = new Map<string, PendingPatch>();
-  /** Model calls' usage rows waiting for the next write (src/model-usage-store.ts). */
+  /**
+   * Model calls' usage rows and runs' statuses waiting for the next write (src/model-usage-store.ts). They ride along
+   * with saved work but are not saved work: they never hold back a close or a quit, and are dropped once saved work
+   * can't be written.
+   */
   let usage: ModelCallRecord[] = [];
+  let runs: ModelRunRecord[] = [];
+  /** Bumped by Clear: rows queued before it are never written after it, even when a failed write puts them back. */
+  let usageGeneration = 0;
+  let usageDropNoted = false;
+  /** Drops queued usage, saying so once. */
+  function dropUsage() {
+    if ((usage.length || runs.length) && !usageDropNoted) {
+      usageDropNoted = true;
+      console.warn('Saved work is unavailable, so token usage is not being recorded.');
+    }
+    usage = [];
+    runs = [];
+  }
   /** Names handed to their stores. The stores own them in memory from then on. */
   const taken = new Set<string>();
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -150,7 +167,10 @@ export function createAppDataStore() {
     if (!values) throw new Error('Saved work is still loading');
     return values;
   }
-  const dirty = () => updates.size > 0 || patches.size > 0 || usage.length > 0;
+  /** Saved work waiting to be written. Usage rows are not saved work. */
+  const dirty = () => updates.size > 0 || patches.size > 0;
+  /** Anything waiting to be written, usage rows included. */
+  const waiting = () => dirty() || usage.length > 0 || runs.length > 0;
   /** A write after close cannot be saved. Count it instead of failing the caller during quit. */
   function lose(what: string) {
     lost++;
@@ -168,7 +188,7 @@ export function createAppDataStore() {
         if (failure || closed) return;
         retryDelay = Math.min(retryDelay ? retryDelay * 2 : 500, 30_000);
         setTimeout(() => {
-          if (dirty()) schedule();
+          if (waiting()) schedule();
         }, retryDelay).unref();
       });
     });
@@ -176,9 +196,17 @@ export function createAppDataStore() {
   /** Names only the kind of state in a log: never an account or a hash. */
   const kind = (name: string) => name.split(':')[0].replace(/-[a-f0-9]{64}.*$/, '');
   /** Puts failed items back for retry, under any newer change to the same rows. */
-  function requeue(states: [string, unknown][], changed: [string, PendingPatch][], rows: ModelCallRecord[] = []) {
-    // Older rows first; a store that can't write for long keeps the newest USAGE_QUEUE_LIMIT.
-    usage = [...rows, ...usage].slice(-USAGE_QUEUE_LIMIT);
+  function requeue(
+    states: [string, unknown][],
+    changed: [string, PendingPatch][],
+    sent: { rows: ModelCallRecord[]; runs: ModelRunRecord[]; generation: number } = { rows: [], runs: [], generation: usageGeneration }
+  ) {
+    // Older rows first; a store that can't write for long keeps the newest USAGE_QUEUE_LIMIT. Rows from before a Clear
+    // are dropped.
+    if (sent.generation === usageGeneration) {
+      usage = [...sent.rows, ...usage].slice(-USAGE_QUEUE_LIMIT);
+      runs = [...sent.runs, ...runs].slice(-USAGE_QUEUE_LIMIT);
+    }
     for (const [name, value] of states) if (!updates.has(name)) updates.set(name, values && name in values ? values[name] : value);
     for (const [name, change] of changed) {
       if (updates.has(name)) continue;
@@ -216,20 +244,26 @@ export function createAppDataStore() {
     if (failure) throw failure;
     if (writing) {
       await writing;
-      if (dirty()) await flush();
+      if (waiting()) await flush();
       return;
     }
-    if (!dirty()) return;
+    if (!waiting()) return;
     // Closed with a final save that failed: it stays queued for `reopen`. Until then a caller waiting for its save is
     // told it wasn't saved; it never reads as saved. (Writes after a clean close are counted as lost, as before.)
     // Never sent once closed: the worker no longer answers, so a request would wait forever.
-    if (closed || !worker) throw new Error(SAVED_WORK_UNAVAILABLE);
+    if (closed || !worker) {
+      if (dirty()) throw new Error(SAVED_WORK_UNAVAILABLE);
+      // Only usage rows: they are not saved work, and nothing waits for them.
+      dropUsage();
+      return;
+    }
     const states = [...updates];
     const changed = [...patches];
-    const rows = usage;
+    const sent = { rows: usage, runs, generation: usageGeneration };
     updates.clear();
     patches.clear();
     usage = [];
+    runs = [];
     const patchRows = (change: PendingPatch) => ({
       ...(change.header ? { header: change.header } : {}),
       put: [...change.put],
@@ -240,7 +274,8 @@ export function createAppDataStore() {
     writing = call<{ refused?: [string, string][] } | undefined>('write', {
       states,
       patches: changed.map(([name, change]) => [name, patchRows(change)]),
-      ...(rows.length ? { usage: rows } : {}),
+      ...(sent.rows.length ? { usage: sent.rows } : {}),
+      ...(sent.runs.length ? { runs: sent.runs } : {}),
     })
       .then((result) => {
         retryDelay = 0;
@@ -261,20 +296,20 @@ export function createAppDataStore() {
           requeue(
             states.filter(([name, value]) => keep(name, value)),
             changed.filter(([name, change]) => keep(name, patchRows(change))),
-            rows
+            sent
           );
           if (dropped) return;
           throw error;
         }
         // A disk or lock failure: keep the latest snapshot and retry.
-        requeue(states, changed, rows);
+        requeue(states, changed, sent);
         throw error;
       })
       .finally(() => {
         writing = undefined;
       });
     await writing;
-    if (dirty()) await flush();
+    if (waiting()) await flush();
   }
   const store = {
     async open(directory: string) {
@@ -323,7 +358,7 @@ export function createAppDataStore() {
       const loaded = await call<Record<string, unknown>>('open', { directory });
       // Reopened after a close: the copy in memory is newer than the disk, and the stores own what they took.
       values ??= loaded;
-      if (dirty()) schedule();
+      if (waiting()) schedule();
     },
     /**
      * Opens saved data again after `close`, when the app keeps running: a quit that could not save, and you kept
@@ -423,9 +458,25 @@ export function createAppDataStore() {
      * fails the caller. After a clean close it is counted as lost.
      */
     recordUsage(row: ModelCallRecord) {
-      if (late()) { lose('usage row'); return; }
+      // Saved work failed, or its worker is gone (closed): dropped quietly, never queued for a later write.
+      if (failure || closed) {
+        usage.push(row);
+        dropUsage();
+        return;
+      }
       usage.push(row);
       if (usage.length > USAGE_QUEUE_LIMIT) usage = usage.slice(-USAGE_QUEUE_LIMIT);
+      schedule();
+    },
+    /** Stores how a run ended, beside its calls' rows, as recordUsage stores a row. */
+    recordRun(run: ModelRunRecord) {
+      if (failure || closed) {
+        runs.push(run);
+        dropUsage();
+        return;
+      }
+      runs.push(run);
+      if (runs.length > USAGE_QUEUE_LIMIT) runs = runs.slice(-USAGE_QUEUE_LIMIT);
       schedule();
     },
     /** Usage history totals and the last runs, for the diagnostics export. Queued rows are written first. */
@@ -438,7 +489,9 @@ export function createAppDataStore() {
     usageSize: () => call<{ calls: number; bytes: number }>('usage-size'),
     /** Empties the usage history, queued rows included. Returns its size after. */
     async clearUsage() {
+      usageGeneration++;
       usage = [];
+      runs = [];
       await flush().catch(() => undefined);
       return call<{ calls: number; bytes: number }>('usage-clear');
     },

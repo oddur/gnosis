@@ -15,13 +15,14 @@ import { maintainDatabase, type MaintainState } from './sqlite-maintain';
 import {
   MODEL_USAGE_MIGRATION,
   clearModelUsage,
+  insertModelRuns,
   insertModelUsage,
   migrateModelUsage,
   modelUsageDiagnostics,
   modelUsageSize,
   pruneModelUsage,
 } from './model-usage-store';
-import { LEGACY_USAGE_LOG_KEY, type ModelCallRecord } from '../lib/model-usage';
+import { LEGACY_USAGE_LOG_KEY, type ModelCallRecord, type ModelRunRecord } from '../lib/model-usage';
 import type { LocalSearchResponse, SearchOp, SearchRequest } from './command-search-service';
 import { parentPort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -36,7 +37,7 @@ let file = '';
 const maintenance: MaintainState = {};
 type Request = { id: number } & (
   | { method: 'open'; args: { directory: string } }
-  | { method: 'write'; args: { states: [string, unknown][]; patches: [string, unknown][]; usage?: ModelCallRecord[] } }
+  | { method: 'write'; args: { states: [string, unknown][]; patches: [string, unknown][]; usage?: ModelCallRecord[]; runs?: ModelRunRecord[] } }
   | { method: 'close' | 'clear-github' | 'usage-size' | 'usage-clear'; args?: undefined }
   | { method: 'usage-prune'; args: { now: number } }
   | { method: 'usage-diagnostics'; args: { includeTargets: boolean; now: number } }
@@ -323,6 +324,7 @@ port.on('message', (request: Request) => {
           for (const [name, change] of args.patches) item(name, () => patch(name, change));
           // Model calls' usage rows: a row the worker refuses is dropped alone.
           for (const row of args.usage ?? []) item('model-usage', () => insertModelUsage(db, [row]));
+          for (const run of args.runs ?? []) item('model-usage-run', () => insertModelRuns(db, [run]));
         });
         result = { refused };
       } else if (method === 'clear-github') {

@@ -164,7 +164,7 @@ import { createSearchIndexer } from './command-search-service';
 import { createSyncHealthService } from './sync-health-service';
 import type { QueueViewAction } from '../lib/saved-views';
 import { createActivityService } from './activity-service';
-import { createRunUsage, usageLine, usageTarget, type RunUsageSummary, type UsageFeature } from '../lib/model-usage';
+import { createRunUsage, usageLine, usageTarget, type RunStatus, type RunUsageSummary, type UsageFeature } from '../lib/model-usage';
 import { runUsageSettled, setModelCallSink, withoutRunUsage, withRunUsage, withUsageFeature } from '../lib/model-usage-scope';
 import { createReviewThreadService } from './review-thread-service';
 import { createReviewComment, submitPrReview } from './review-write-service';
@@ -1216,9 +1216,10 @@ let usagePrunedAt: number | undefined;
 async function pruneUsageHistory() {
   const now = Date.now();
   if (usagePrunedAt !== undefined && now - usagePrunedAt < USAGE_PRUNE_INTERVAL_MS) return;
-  usagePrunedAt = now;
   try {
     const removed = await appData.pruneUsage(now);
+    // Only once it has pruned: a failed prune is tried again at the next maintenance.
+    usagePrunedAt = now;
     if (removed) console.log(`[usage] Removed ${removed} usage rows older than 90 days.`);
   } catch (error) {
     console.warn('[usage] Could not prune the usage history:', error instanceof Error ? error.message : error);
@@ -3690,20 +3691,28 @@ const USAGE_SETTLE_MS = 5_000;
  * (lib/model-usage-scope.ts). Each call's row goes to the usage history as it settles, under the run's id; once they
  * have all settled, the run's summary goes to `done` without holding the caller back.
  */
-async function countModelUsage<T>(
+async function countModelUsage<T extends RunStatus>(
   feature: UsageFeature,
   url: string,
   fn: () => Promise<T>,
   done?: (summary: RunUsageSummary) => void
 ): Promise<T> {
   const usage = createRunUsage();
-  const value = await withUsageFeature(feature, usageTarget(url), () => withRunUsage(usage, fn));
-  if (done) void runUsageSettled(usage, USAGE_SETTLE_MS).then(() => {
-    const summary = usage.summary();
-    // Every call answered from a checkpoint: nothing to show.
-    if (summary.total.calls) done(summary);
-  });
-  return value;
+  let status: RunStatus = 'failed';
+  try {
+    const value = await withUsageFeature(feature, usageTarget(url), () => withRunUsage(usage, fn));
+    status = value;
+    return value;
+  } finally {
+    void runUsageSettled(usage, USAGE_SETTLE_MS).then(() => {
+      const summary = usage.summary();
+      // Every call answered from a checkpoint: nothing to show or record.
+      if (!summary.total.calls) return;
+      // How the run ended, beside its calls' rows: diagnostics show a cross-check stopped at the usage limit.
+      appData.recordRun({ runId: usage.id, feature, at: Date.now(), status });
+      done?.(summary);
+    });
+  }
 }
 
 /**

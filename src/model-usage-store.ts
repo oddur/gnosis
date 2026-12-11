@@ -1,9 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  count,
   legacyUsageRows,
+  legacyUsageRuns,
+  RUN_STATUSES,
   USAGE_FEATURES,
   type ModelCallOutcome,
   type ModelCallRecord,
+  type ModelRunRecord,
+  type RunStatus,
 } from '../lib/model-usage';
 
 /**
@@ -17,7 +22,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How many runs the diagnostics export lists. */
 export const USAGE_DIAGNOSTIC_RUNS = 20;
 
-/** Creates the table and its indexes, and imports the old rolling log once. Runs inside the caller's transaction. */
+/**
+ * Creates the tables and their indexes, and imports the old rolling log once. Runs inside the caller's transaction.
+ * The import never fails the migration: a row or run that can't be stored is skipped, and the skips are logged once.
+ * Returns how many rows were imported.
+ */
 export function migrateModelUsage(db: DatabaseSync, legacyLog: unknown): number {
   db.exec(`
     CREATE TABLE IF NOT EXISTS model_usage(
@@ -27,18 +36,36 @@ export function migrateModelUsage(db: DatabaseSync, legacyLog: unknown): number 
       outcome TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS model_usage_at ON model_usage(at);
     CREATE INDEX IF NOT EXISTS model_usage_feature_at ON model_usage(feature, at);
+    CREATE TABLE IF NOT EXISTS model_usage_runs(
+      run_id TEXT PRIMARY KEY, feature TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS model_usage_runs_at ON model_usage_runs(at);
   `);
-  const rows = legacyUsageRows(legacyLog);
-  insertModelUsage(db, rows);
-  return rows.length;
+  let imported = 0;
+  let skipped = 0;
+  // A failed statement rolls back alone; the migration's transaction goes on.
+  for (const row of legacyUsageRows(legacyLog))
+    try {
+      insertModelUsage(db, [row]);
+      imported++;
+    } catch {
+      skipped++;
+    }
+  for (const run of legacyUsageRuns(legacyLog))
+    try {
+      insertModelRuns(db, [run]);
+    } catch {
+      skipped++;
+    }
+  if (skipped) console.warn(`Skipped ${skipped} entries of the old usage log that could not be imported.`);
+  return imported;
 }
 
 const OUTCOMES = new Set<ModelCallOutcome>(['ok', 'failed', 'cancelled', 'imported']);
 const FEATURES = new Set<string>(USAGE_FEATURES);
 const text = (value: unknown, max: number) => typeof value === 'string' && value.length > 0 && value.length <= max;
 const optionalText = (value: unknown, max: number) => value === undefined || text(value, max);
-const tokens = (value: unknown) =>
-  value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+/** A token figure or duration as stored: a whole number, or NULL when it is unknown or not a count. */
+const figure = (value: unknown) => count(value) ?? null;
 
 /** Why a row from main can't be stored, or undefined when it can. */
 export function usageRowProblem(row: unknown): string | undefined {
@@ -51,7 +78,6 @@ export function usageRowProblem(row: unknown): string | undefined {
   if (!optionalText(r.repo, 300) || !optionalText(r.worktree, 4096) || !optionalText(r.runId, 100)) return 'bad target';
   if (r.prNumber !== undefined && !(typeof r.prNumber === 'number' && Number.isSafeInteger(r.prNumber) && r.prNumber > 0))
     return 'bad PR number';
-  if (![r.input, r.cacheRead, r.cacheWrite, r.output, r.durationMs].every(tokens)) return 'bad figures';
   if (typeof r.outcome !== 'string' || !OUTCOMES.has(r.outcome as ModelCallOutcome)) return 'unknown outcome';
   return undefined;
 }
@@ -77,24 +103,47 @@ export function insertModelUsage(db: DatabaseSync, rows: readonly ModelCallRecor
       row.prNumber ?? null,
       row.worktree ?? null,
       row.runId ?? null,
-      row.input ?? null,
-      row.cacheRead ?? null,
-      row.cacheWrite ?? null,
-      row.output ?? null,
-      row.durationMs ?? null,
+      // A figure that isn't a count is stored as unknown; the call is still recorded.
+      figure(row.input),
+      figure(row.cacheRead),
+      figure(row.cacheWrite),
+      figure(row.output),
+      figure(row.durationMs),
       row.outcome
     );
   }
 }
 
-/** Removes rows older than the retention period, as of `now`. Returns how many were removed. */
+/** Why a run's status can't be stored, or undefined when it can. */
+export function runProblem(run: unknown): string | undefined {
+  if (!run || typeof run !== 'object') return 'not a run';
+  const r = run as Record<string, unknown>;
+  if (!text(r.runId, 100)) return 'no run id';
+  if (typeof r.feature !== 'string' || !FEATURES.has(r.feature)) return 'unknown feature';
+  if (typeof r.at !== 'number' || !Number.isFinite(r.at)) return 'no time';
+  if (typeof r.status !== 'string' || !RUN_STATUSES.has(r.status as RunStatus)) return 'unknown status';
+  return undefined;
+}
+
+/** Stores how runs ended. Runs inside the caller's transaction; a run that can't be stored throws. */
+export function insertModelRuns(db: DatabaseSync, runs: readonly ModelRunRecord[]): void {
+  const insert = db.prepare('INSERT OR REPLACE INTO model_usage_runs(run_id,feature,at,status) VALUES (?,?,?,?)');
+  for (const run of runs) {
+    const problem = runProblem(run);
+    if (problem) throw new Error(`Invalid usage run: ${problem}`);
+    insert.run(run.runId, run.feature, Math.round(run.at), run.status);
+  }
+}
+
+/** Removes rows and runs older than the retention period, as of `now`. Returns how many rows were removed. */
 export function pruneModelUsage(db: DatabaseSync, now: number, days = USAGE_RETENTION_DAYS): number {
-  const result = db.prepare('DELETE FROM model_usage WHERE at < ?').run(now - days * DAY_MS);
-  return Number(result.changes);
+  const before = now - days * DAY_MS;
+  db.prepare('DELETE FROM model_usage_runs WHERE at < ?').run(before);
+  return Number(db.prepare('DELETE FROM model_usage WHERE at < ?').run(before).changes);
 }
 
 export function clearModelUsage(db: DatabaseSync): void {
-  db.exec('DELETE FROM model_usage');
+  db.exec('DELETE FROM model_usage; DELETE FROM model_usage_runs');
 }
 
 /** The calls stored and the table's size on disk, with its indexes. */
@@ -103,7 +152,9 @@ export function modelUsageSize(db: DatabaseSync): { calls: number; bytes: number
   let bytes: number;
   try {
     const row = db
-      .prepare("SELECT SUM(pgsize) AS bytes FROM dbstat WHERE name IN ('model_usage','model_usage_at','model_usage_feature_at')")
+      .prepare(
+        "SELECT SUM(pgsize) AS bytes FROM dbstat WHERE name IN ('model_usage','model_usage_at','model_usage_feature_at','model_usage_runs','sqlite_autoindex_model_usage_runs_1','model_usage_runs_at')"
+      )
       .get() as { bytes: number | null };
     bytes = row.bytes ?? 0;
   } catch {
@@ -187,6 +238,8 @@ export function usageTotalsBy(
 export interface UsageRunDiagnostics extends UsageHistoryTotals {
   runId: string;
   at: string;
+  /** How the run ended, when it was recorded: `stopped` is a cross-check stopped at the usage limit. */
+  status?: RunStatus;
   durationMs: number;
   features: string[];
   providers: string[];
@@ -223,7 +276,8 @@ export function modelUsageDiagnostics(db: DatabaseSync, options: { includeTarget
       `SELECT run_id, MIN(at) AS started, MAX(at + COALESCE(duration_ms,0)) AS ended,
         GROUP_CONCAT(DISTINCT feature) AS features, GROUP_CONCAT(DISTINCT provider) AS providers,
         GROUP_CONCAT(DISTINCT model) AS models, MAX(repo) AS repo, MAX(pr_number) AS pr_number,
-        MAX(worktree) AS worktree, ${TOTALS_SQL}
+        MAX(worktree) AS worktree, (SELECT status FROM model_usage_runs r WHERE r.run_id = model_usage.run_id) AS status,
+        ${TOTALS_SQL}
        FROM model_usage WHERE run_id IS NOT NULL AND at >= ? GROUP BY run_id ORDER BY MAX(at) DESC LIMIT ?`
     )
     .all(since, USAGE_DIAGNOSTIC_RUNS) as unknown as (TotalsRow & {
@@ -236,8 +290,11 @@ export function modelUsageDiagnostics(db: DatabaseSync, options: { includeTarget
     repo: string | null;
     pr_number: number | null;
     worktree: string | null;
+    status: string | null;
   })[];
-  const kinds = db.prepare(`SELECT kind AS key, ${TOTALS_SQL} FROM model_usage WHERE run_id = ? GROUP BY kind ORDER BY kind`);
+  const kinds = db.prepare(
+    `SELECT kind AS key, ${TOTALS_SQL} FROM model_usage WHERE run_id = ? AND at >= ? GROUP BY kind ORDER BY kind`
+  );
   return {
     source: 'usage-history',
     retentionDays: USAGE_RETENTION_DAYS,
@@ -247,13 +304,14 @@ export function modelUsageDiagnostics(db: DatabaseSync, options: { includeTarget
     runs: runs.reverse().map((run) => ({
       runId: run.run_id,
       at: new Date(run.started).toISOString(),
+      ...(run.status && RUN_STATUSES.has(run.status as RunStatus) ? { status: run.status as RunStatus } : {}),
       durationMs: Math.max(0, run.ended - run.started),
       features: split(run.features),
       providers: split(run.providers),
       models: split(run.models),
       ...totals(run),
       byKind: keyed(
-        (kinds.all(run.run_id) as unknown as (TotalsRow & { key: string })[]).map((row) => ({ key: row.key, ...totals(row) }))
+        (kinds.all(run.run_id, since) as unknown as (TotalsRow & { key: string })[]).map((row) => ({ key: row.key, ...totals(row) }))
       ),
       ...(options.includeTargets && run.repo ? { repo: run.repo } : {}),
       ...(options.includeTargets && run.pr_number !== null ? { prNumber: run.pr_number } : {}),

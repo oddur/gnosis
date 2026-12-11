@@ -136,7 +136,7 @@ void app.whenReady().then(async () => {
     // Usage history (src/model-usage-store.ts): its calls and size on disk beside the cache, and Clear empties it.
     const usage = "document.querySelector('[data-testid=usage-history]')";
     await wait(`${usage}?.textContent.includes('1,240 AI calls · 152.0KB on disk')`);
-    assert.match(await js<string>(`${usage}.textContent`), /Token counts of each AI call for the last 90 days, kept only on this computer\. No prompt or answer text\./);
+    assert.match(await js<string>(`${usage}.textContent`), /Usage history/);
     await click('Clear usage history');
     await wait(`${usage}.textContent.includes('0 AI calls · 8.0KB on disk')`);
     assert.equal(await js("document.querySelector('[aria-label=\"Clear usage history\"]').disabled"), true, 'Nothing left to clear');

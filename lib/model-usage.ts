@@ -45,8 +45,11 @@ export type ModelCallKind =
   | 'conflict-suggest'
   | 'other';
 
-const count = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+/** A reported token count as a whole number, at most Number.MAX_SAFE_INTEGER; undefined when it isn't a count. */
+export const count = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.min(Math.round(value), Number.MAX_SAFE_INTEGER)
+    : undefined;
 
 const hasAny = (usage: ModelUsage) =>
   usage.input !== undefined ||
@@ -284,6 +287,19 @@ export interface ModelCallRecord extends UsageTarget, ModelUsage {
   outcome: ModelCallOutcome;
 }
 
+/** How a run ended. `stopped`: a cross-check that stopped at the provider's usage limit. */
+export type RunStatus = 'completed' | 'failed' | 'cancelled' | 'stopped';
+export const RUN_STATUSES = new Set<RunStatus>(['completed', 'failed', 'cancelled', 'stopped']);
+
+/** One run's status, stored beside its calls' rows. */
+export interface ModelRunRecord {
+  runId: string;
+  feature: UsageFeature;
+  /** When the run ended, in ms. */
+  at: number;
+  status: RunStatus;
+}
+
 /** The target of a review url: a GitHub PR's repository and number, or a local review's worktree. */
 export function usageTarget(url: string | undefined): UsageTarget {
   if (!url) return {};
@@ -307,6 +323,7 @@ interface LegacyUsageLogEntry {
   at: string;
   provider: string;
   model: string;
+  status?: unknown;
   byKind: Record<string, unknown>;
 }
 
@@ -357,4 +374,15 @@ export function legacyUsageRows(saved: unknown): ModelCallRecord[] {
     }
   });
   return rows;
+}
+
+/** The old log's runs' statuses, under the run ids legacyUsageRows gives them. */
+export function legacyUsageRuns(saved: unknown): ModelRunRecord[] {
+  const runs = saved && typeof saved === 'object' ? (saved as { runs?: unknown }).runs : undefined;
+  if (!Array.isArray(runs)) return [];
+  return runs.flatMap((run: unknown, index): ModelRunRecord[] => {
+    if (!isLegacyEntry(run) || !RUN_STATUSES.has(run.status as RunStatus)) return [];
+    const at = Date.parse(run.at);
+    return [{ runId: `imported-${at}-${index}`, feature: run.run === 'cross-check' ? 'cross-check' : 'explanation', at, status: run.status as RunStatus }];
+  });
 }

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createRunUsage, type ModelCallRecord } from '../lib/model-usage';
 import {
   beginModelCall,
+  outcomeOf,
   setModelCallSink,
   withoutRunUsage,
   withRunUsage,
@@ -16,8 +17,10 @@ import { providerFor, providerWithin, type LLMProvider } from '../lib/provider';
 import { claudeProvider } from '../lib/providers/claude';
 import { setBinaryOverride } from '../lib/providers/shared';
 import { createAppDataStore } from '../src/app-data-store';
+import { assertPerf, perfBudget } from './perf-budget';
 import {
   clearModelUsage,
+  insertModelRuns,
   insertModelUsage,
   migrateModelUsage,
   modelUsageDiagnostics,
@@ -77,6 +80,8 @@ void test('the migration creates the usage table, its columns and its indexes', 
   ]);
   const indexes = (db.prepare('PRAGMA index_list(model_usage)').all() as { name: string }[]).map((i) => i.name).sort();
   assert.deepEqual(indexes, ['model_usage_at', 'model_usage_feature_at']);
+  const runColumns = (db.prepare('PRAGMA table_info(model_usage_runs)').all() as { name: string }[]).map((c) => c.name);
+  assert.deepEqual(runColumns, ['run_id', 'feature', 'at', 'status']);
   const columnsOf = (index: string) =>
     (db.prepare(`PRAGMA index_info(${index})`).all() as { name: string }[]).map((c) => c.name);
   assert.deepEqual(columnsOf('model_usage_at'), ['at']);
@@ -233,16 +238,69 @@ void test('pruning removes rows older than 90 days, as of the clock it is given'
   assert.equal(pruneModelUsage(db, NOW + DAY), 1);
   assert.equal(pruneModelUsage(db, NOW + DAY), 0);
   assert.equal(modelUsageSize(db).calls, 1);
+  insertModelRuns(db, [{ runId: 'old', feature: 'explanation', at: NOW - 100 * DAY, status: 'completed' }]);
+  pruneModelUsage(db, NOW);
+  assert.equal((db.prepare('SELECT COUNT(*) AS n FROM model_usage_runs').get() as { n: number }).n, 0);
 });
 
 void test('a row that is not one is refused: no prompt-sized text, no unknown feature or outcome', () => {
   const db = memory();
   assert.throws(() => insertModelUsage(db, [row({ feature: 'secret' as never })]), /unknown feature/);
   assert.throws(() => insertModelUsage(db, [row({ outcome: 'done' as never })]), /unknown outcome/);
-  assert.throws(() => insertModelUsage(db, [row({ input: -1 })]), /bad figures/);
   assert.throws(() => insertModelUsage(db, [row({ model: 'x'.repeat(201) })]), /no model/);
   assert.throws(() => insertModelUsage(db, [row({ prNumber: 0 })]), /bad PR number/);
   assert.equal(modelUsageSize(db).calls, 0);
+});
+
+void test('a figure that is not a count is stored as unknown, and the call is kept; fractions are rounded', () => {
+  const db = memory();
+  insertModelUsage(db, [row({ input: 1.6, cacheRead: -1, cacheWrite: Number.NaN, output: 1e300, durationMs: 12.4 })]);
+  assert.deepEqual(
+    { ...db.prepare('SELECT input, cache_read, cache_write, output, duration_ms FROM model_usage').get() },
+    { input: 2, cache_read: null, cache_write: null, output: Number.MAX_SAFE_INTEGER, duration_ms: 12 }
+  );
+});
+
+void test('how a call ended: cancelled by its signal or by Gnosis; failed by an error, a timeout or a limit', () => {
+  const aborted = (reason?: unknown) => {
+    const controller = new AbortController();
+    controller.abort(reason);
+    return controller.signal;
+  };
+  assert.equal(outcomeOf(undefined, aborted()), 'ok');
+  assert.equal(outcomeOf(new Error('GNOSIS_CANCELLED'), undefined), 'cancelled');
+  assert.equal(outcomeOf(new Error('anything'), aborted()), 'cancelled');
+  assert.equal(outcomeOf(new Error('Write Brief cancelled.'), aborted(new Error('Write Brief cancelled.'))), 'cancelled');
+  assert.equal(outcomeOf(Object.assign(new Error('x'), { name: 'AbortError' }), undefined), 'cancelled');
+  assert.equal(outcomeOf(new Error('GNOSIS_CANCELLED'), aborted(new DOMException('The operation timed out.', 'TimeoutError'))), 'failed');
+  assert.equal(outcomeOf(new Error('GNOSIS_CANCELLED'), aborted(new Error('Briefing output exceeded its limit.'))), 'failed');
+  assert.equal(outcomeOf(new Error('Credit balance is too low'), undefined), 'failed');
+  assert.equal(outcomeOf('weird', undefined), 'failed');
+});
+
+void test('the import never fails the migration: what can’t be stored is skipped, the rest is imported', () => {
+  const db = new DatabaseSync(':memory:');
+  const at = '2026-12-10T00:00:00Z';
+  const imported = migrateModelUsage(db, {
+    runs: [
+      { run: 'explanation', at, provider: 'p'.repeat(500), model: 'm', status: 'completed', byKind: { writer: { input: 5 } } },
+      { run: 'explanation', at, provider: 'claude', model: 'm', status: 'weird', byKind: { writer: { input: 1e300, output: -4 }, 'BAD KIND': { input: 1 } } },
+      { run: 'cross-check', at, provider: 'claude', model: 'm', status: 'stopped', byKind: { 'narrative-check': { output: 7 } } },
+    ],
+  });
+  assert.equal(imported, 2);
+  assert.deepEqual(
+    db.prepare('SELECT kind, input, output FROM model_usage ORDER BY id').all().map((r) => ({ ...r })),
+    [
+      { kind: 'writer', input: Number.MAX_SAFE_INTEGER, output: null },
+      { kind: 'narrative-check', input: null, output: 7 },
+    ]
+  );
+  // The run whose status isn't one keeps its rows, without a status.
+  assert.deepEqual(db.prepare('SELECT feature, status FROM model_usage_runs').all().map((r) => ({ ...r })), [
+    { feature: 'explanation', status: 'completed' },
+    { feature: 'cross-check', status: 'stopped' },
+  ]);
 });
 
 void test('diagnostics: totals per kind and per feature and the last runs; repositories and PRs only when asked', () => {
@@ -257,6 +315,7 @@ void test('diagnostics: totals per kind and per feature and the last runs; repos
   // Older than the retention period: not counted.
   rows.push(row({ at: NOW - 91 * DAY, feature: 'chat', kind: 'chat', input: 1_000_000 }));
   insertModelUsage(db, rows);
+  insertModelRuns(db, [{ runId: 'run-24', feature: 'cross-check', at: NOW, status: 'stopped' }]);
   const plain = modelUsageDiagnostics(db, { includeTargets: false, now: NOW });
   assert.equal(plain.source, 'usage-history');
   assert.equal(plain.retentionDays, 90);
@@ -277,6 +336,8 @@ void test('diagnostics: totals per kind and per feature and the last runs; repos
   assert.equal(last.durationMs, 3000);
   assert.deepEqual(Object.keys(last.byKind), ['planner', 'writer']);
   assert.equal(last.byKind.writer.failed, 1);
+  assert.equal(last.status, 'stopped', 'a run keeps how it ended');
+  assert.equal(plain.runs[18].status, undefined);
   const text = JSON.stringify(plain);
   assert.doesNotMatch(text, /acme|\/Users\/me|prNumber|"repo"|worktree/, 'no repository, PR or path by default');
   const opted = modelUsageDiagnostics(db, { includeTargets: true, now: NOW });
@@ -305,6 +366,8 @@ void test('saved work: the old log is imported once and removed; rows are writte
   const legacy = {
     runs: [
       { run: 'explanation', at: new Date(NOW - DAY).toISOString(), provider: 'claude', model: 'claude-opus-5-5', status: 'completed', total: {}, byKind: { writer: { calls: 3, unreported: 0, input: 900, cacheRead: 600, output: 30 } } },
+      // Can't be stored: skipped, and saved work still opens.
+      { run: 'explanation', at: new Date(NOW - DAY).toISOString(), provider: 'x'.repeat(100), model: 'm', status: 'completed', total: {}, byKind: { planner: { input: 1 } } },
     ],
   };
   seed.prepare("INSERT INTO records VALUES ('model-usage-log','header',?)").run(JSON.stringify(legacy));
@@ -316,6 +379,8 @@ void test('saved work: the old log is imported once and removed; rows are writte
     let report = await store.usageDiagnostics(false, NOW);
     assert.deepEqual(report.byKind.writer, { calls: 0, failed: 0, cancelled: 0, unreported: 0, imported: 1, input: 900, cacheRead: 600, output: 30, cachedShare: 600 / 900 });
     assert.equal(report.runs.length, 1);
+    assert.equal(report.runs[0].status, 'completed');
+    store.recordRun({ runId: 'run-x', feature: 'chat', at: NOW, status: 'cancelled' });
     store.recordUsage(row({ at: NOW - 100 * DAY, kind: 'chat', feature: 'chat' }));
     store.recordUsage(row({ input: 10 }));
     // A row the worker refuses is dropped alone.
@@ -330,8 +395,19 @@ void test('saved work: the old log is imported once and removed; rows are writte
     report = await store.usageDiagnostics(false, NOW);
     assert.equal(report.byKind.writer.imported, 1);
     assert.equal(report.byKind.writer.calls, 1);
+    // Rows queued before a Clear are not written after it.
+    store.recordUsage(row());
     assert.deepEqual(await store.clearUsage(), { calls: 0, bytes: (await store.usageSize()).bytes });
+    await store.flush();
     assert.equal((await store.usageSize()).calls, 0);
+    // Usage rows are not saved work: once closed, a late row is dropped quietly, and closing again does not fail.
+    await store.close();
+    const lost = store.lostWrites();
+    store.recordUsage(row());
+    store.recordRun({ runId: 'late', feature: 'chat', at: NOW, status: 'completed' });
+    await store.flush();
+    await store.close();
+    assert.equal(store.lostWrites(), lost, 'not counted as lost saved work');
   } finally {
     await store.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -371,9 +447,7 @@ void test('performance: 20k rows insert, and summing 90 days stays fast', () => 
   const diagnosticsMs = performance.now() - started;
   assert.equal(byFeature.reduce((sum, t) => sum + t.calls, 0), 20_000);
   assert.equal(byKind.length, kinds.length);
-  console.log(`[usage perf] insert 20k rows: ${insertMs.toFixed(0)} ms; sum 90 days by feature and kind: ${sumMs.toFixed(1)} ms; diagnostics: ${diagnosticsMs.toFixed(1)} ms`);
-  // Generous bounds for slow CI runners: locally these take a small fraction.
-  assert.ok(insertMs < 5_000, `insert took ${insertMs} ms`);
-  assert.ok(sumMs < 500, `sum took ${sumMs} ms`);
-  assert.ok(diagnosticsMs < 1_000, `diagnostics took ${diagnosticsMs} ms`);
+  assertPerf('usage history: insert 20k rows', insertMs, perfBudget(1_000));
+  assertPerf('usage history: sum 90 days by feature and kind (20k rows)', sumMs, perfBudget(150));
+  assertPerf('usage history: diagnostics (20k rows)', diagnosticsMs, perfBudget(400));
 });
