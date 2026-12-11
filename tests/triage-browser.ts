@@ -523,6 +523,7 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${TRIAGE} [data-triage-list]').style.width = ''`);
     // Narrow: the list is the popover; its rows keep their badges on one line.
     win.setSize(760, 900);
+    await wait(`window.innerWidth <= 800`);
     await wait(`!!document.querySelector('${TRIAGE} [data-triage-strip]')`);
     await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').click()`);
     const POPOVER_ROWS = '[data-triage-popover] [data-triage-row]';

@@ -239,6 +239,8 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
       const item = itemOf(member);
       if (item) localStorage.setItem(sinceReadKey(item.subject.id), JSON.stringify({ current: { reviewId, sections: [] } }));
     };
+    // #321's explanation was never opened: the saved list has it unread.
+    review.unread = true;
     updated(reviews[1], 'badges-322-v2', 'badges-322-v1', 2);
     opened(reviews[1], 'badges-322-v1');
     updated(reviews[2], 'badges-323-v3', 'badges-323-v2', 1);

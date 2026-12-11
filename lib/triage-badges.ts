@@ -6,10 +6,11 @@ import type { QueueItem, ReviewMember } from './workbench';
  * Triage's row badges (components/TriagePage.tsx): what the reader has of a PR's explanation and files, at a glance.
  * Pure. In priority order, at most `TRIAGE_BADGE_CAP` of them:
  *
- * - **Updated**: the saved explanation updates a version the reader opened, and they have not opened it. The words are
+ * - **Updated**: the saved explanation, current for the PR's head, updates a version the reader opened, and they have
+ *   not opened it. An explanation of an older head shows no badge. The words are
  *   the queue's (lib/since-read.ts `explanationUpdate`): "Updated · 2 rewritten", or "Updated since you read" when the
  *   reader is further behind.
- * - **Explanation ready**: a saved explanation for the PR's current head that the reader has not opened. An update is
+ * - **Explanation ready**: a saved explanation for the PR's current head, unread and not opened. An update is
  *   Updated instead: both would name the same explanation.
  * - **Partly viewed**: some of the PR's files at this head are viewed, not all ("Partly viewed · 3 of 8 files").
  */
@@ -25,8 +26,8 @@ export interface TriageBadge {
 }
 
 export interface TriageBadgeInput {
-  /** The PR's saved explanation, completed; `current` when it explains the PR's head now. */
-  explanation?: { id: string; reuse?: { from: string; written: number }; current: boolean };
+  /** The PR's saved explanation, completed; `current` when it explains the PR's head now, `unread` until it is opened. */
+  explanation?: { id: string; reuse?: { from: string; written: number }; current: boolean; unread: boolean };
   /** The version of the explanation the reader opened last (lib/use-since-read.ts `openedVersion`). */
   opened?: string;
   /** The PR's files at this head that read as viewed (lib/file-view-progress.ts `viewedFileCount`). */
@@ -35,9 +36,13 @@ export interface TriageBadgeInput {
 
 export function triageBadges({ explanation, opened, files }: TriageBadgeInput, cap = TRIAGE_BADGE_CAP): TriageBadge[] {
   const badges: TriageBadge[] = [];
-  const update = explanation && explanationUpdate(explanation, opened);
-  if (explanation && update) badges.push({ kind: 'updated', text: explanationUpdateBadge(update), label: explanationStateLabel(explanation, opened) });
-  else if (explanation?.current && explanation.id !== opened) badges.push({ kind: 'ready', text: 'Explanation ready', label: 'Explanation ready' });
+  // An explanation of an older head says nothing here: the PR changed since it.
+  const shown = explanation?.current ? explanation : undefined;
+  const update = shown && explanationUpdate(shown, opened);
+  if (shown && update) badges.push({ kind: 'updated', text: explanationUpdateBadge(update), label: explanationStateLabel(shown, opened) });
+  // Never opened: unread in the saved list, and not the version the read record names (a record can be missing for
+  // one opened before records were kept, so unread decides).
+  else if (shown?.unread && shown.id !== opened) badges.push({ kind: 'ready', text: 'Explanation ready', label: 'Explanation ready' });
   if (files && files.viewed > 0 && files.viewed < files.total) {
     const text = `Partly viewed · ${files.viewed.toLocaleString()} of ${files.total.toLocaleString()} files`;
     badges.push({ kind: 'partly', text, label: text });
@@ -63,7 +68,7 @@ export function triageBadgeSource(item: QueueItem, member: ReviewMember): Triage
   const owner = review && (members.some((one) => one.url === review.prUrl) ? review.prUrl : members[0]?.url);
   const explanation =
     review && (review.status ?? 'completed') === 'completed' && owner === member.url
-      ? { id: review.id, ...(review.reuse ? { reuse: review.reuse } : {}), current: !!explanationFor(item, member.url) }
+      ? { id: review.id, ...(review.reuse ? { reuse: review.reuse } : {}), current: !!explanationFor(item, member.url), unread: !!review.unread }
       : undefined;
   return { subject: item.subject.id, ...(explanation ? { explanation } : {}), pr: { url: member.url, baseSha: member.baseSha, headSha: member.headSha } };
 }

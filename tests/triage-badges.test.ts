@@ -4,7 +4,7 @@ import { TRIAGE_BADGE_CAP, triageBadgeSource, triageBadges } from '../lib/triage
 import type { QueueItem, ReviewMember } from '../lib/workbench';
 
 const kinds = (input: Parameters<typeof triageBadges>[0], cap?: number) => triageBadges(input, cap).map((badge) => badge.kind);
-const current = { id: 'v2', current: true };
+const current = { id: 'v2', current: true, unread: true };
 
 void test('Explanation ready: a saved explanation for the current head the reader has not opened', () => {
   assert.deepEqual(kinds({ explanation: current }), ['ready']);
@@ -14,12 +14,14 @@ void test('Explanation ready: a saved explanation for the current head the reade
   assert.match(badge.text, /explanation ready/i);
   // Opened already, or for an older head: no badge.
   assert.deepEqual(kinds({ explanation: current, opened: 'v2' }), []);
-  assert.deepEqual(kinds({ explanation: { id: 'v2', current: false } }), []);
+  assert.deepEqual(kinds({ explanation: { ...current, current: false } }), []);
   assert.deepEqual(kinds({}), []);
+  // Opened with no read record (one opened before records were kept): the saved list says it is read, so no badge.
+  assert.deepEqual(kinds({ explanation: { ...current, unread: false } }), []);
 });
 
 void test('Updated: the queue’s words, with the count only when it follows the version opened', () => {
-  const update = { id: 'v2', current: true, reuse: { from: 'v1', written: 2 } };
+  const update = { id: 'v2', current: true, unread: true, reuse: { from: 'v1', written: 2 } };
   const [badge] = triageBadges({ explanation: update, opened: 'v1' });
   assert.equal(badge.kind, 'updated');
   assert.match(badge.text, /^Updated\b/);
@@ -27,12 +29,12 @@ void test('Updated: the queue’s words, with the count only when it follows the
   // The tooltip is the queue's line.
   assert.match(badge.label, /2 sections rewritten/);
   // Further behind: no number it can't vouch for.
-  const [behind] = triageBadges({ explanation: { id: 'v3', current: true, reuse: { from: 'v2', written: 1 } }, opened: 'v1' });
+  const [behind] = triageBadges({ explanation: { id: 'v3', current: true, unread: true, reuse: { from: 'v2', written: 1 } }, opened: 'v1' });
   assert.equal(behind.kind, 'updated');
   assert.match(behind.text, /since you read/i);
   assert.doesNotMatch(behind.text, /\d/);
-  // An update of an older head still says it updated.
-  assert.deepEqual(kinds({ explanation: { ...update, current: false }, opened: 'v1' }), ['updated']);
+  // An update of an older head shows nothing: the PR changed since it.
+  assert.deepEqual(kinds({ explanation: { ...update, current: false }, opened: 'v1' }), []);
   // Updated takes the place of Explanation ready: both would name the same explanation.
   assert.deepEqual(kinds({ explanation: update, opened: 'v1' }), ['updated']);
   // Never opened: ready. Opened this one: nothing.
@@ -52,7 +54,7 @@ void test('Partly viewed: some files viewed, not none and not all', () => {
 void test('In priority order, capped at two', () => {
   assert.equal(TRIAGE_BADGE_CAP, 2);
   const files = { viewed: 1, total: 4 };
-  assert.deepEqual(kinds({ explanation: { id: 'v2', current: true, reuse: { from: 'v1', written: 1 } }, opened: 'v1', files }), ['updated', 'partly']);
+  assert.deepEqual(kinds({ explanation: { id: 'v2', current: true, unread: true, reuse: { from: 'v1', written: 1 } }, opened: 'v1', files }), ['updated', 'partly']);
   assert.deepEqual(kinds({ explanation: current, files }), ['ready', 'partly']);
   // The cap keeps the first: a cap of one keeps the explanation's badge over Partly viewed.
   assert.deepEqual(kinds({ explanation: current, files }, 1), ['ready']);
@@ -66,11 +68,11 @@ void test('A step’s source: its item’s completed explanation on this PR, cur
   const pr = member(1);
   const item = (extra: Partial<QueueItem>): QueueItem =>
     ({ subject: { id: 'subject-1', members: [pr] }, attention: 'requested', ...extra }) as unknown as QueueItem;
-  const review = { id: 'v2', prUrl: pr.url, status: 'completed', reuse: { from: 'v1', kept: 3, written: 2 } };
+  const review = { id: 'v2', prUrl: pr.url, status: 'completed', unread: true, reuse: { from: 'v1', kept: 3, written: 2 } };
   const source = triageBadgeSource(item({ review } as Partial<QueueItem>), pr);
   assert.equal(source.subject, 'subject-1');
   assert.deepEqual(source.pr, { url: pr.url, baseSha: 'base-1', headSha: 'head-1' });
-  assert.deepEqual(source.explanation, { id: 'v2', reuse: review.reuse, current: true });
+  assert.deepEqual(source.explanation, { id: 'v2', reuse: review.reuse, current: true, unread: true });
   // For an older version of the subject: kept, not current.
   assert.equal(triageBadgeSource(item({ review, reviewOutdated: true } as Partial<QueueItem>), pr).explanation?.current, false);
   // Still generating: none.
