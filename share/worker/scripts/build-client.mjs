@@ -36,17 +36,17 @@ writeFileSync(
 
 async function readerTemplate() {
   if (process.env.GNOSIS_READER_TEMPLATE) return readFileSync(process.env.GNOSIS_READER_TEMPLATE, 'utf8');
-  let vite;
+  // Vite's ESM entry, from its package.json: resolving 'vite' through require would load its deprecated CJS build.
+  let manifest;
   try {
-    // Vite's ESM entry, from its package.json: resolving 'vite' through require would load its deprecated CJS build.
-    const manifest = createRequire(path.join(repo, 'package.json')).resolve('vite/package.json');
-    const exported = JSON.parse(readFileSync(manifest, 'utf8')).exports['.'];
-    const entry = typeof exported.import === 'string' ? exported.import : exported.import.default;
-    vite = await import(pathToFileURL(path.join(path.dirname(manifest), entry)).href);
+    manifest = createRequire(path.join(repo, 'package.json')).resolve('vite/package.json');
   } catch (error) {
-    if (error?.code !== 'MODULE_NOT_FOUND' && error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+    if (error?.code !== 'MODULE_NOT_FOUND') throw error;
     throw new Error('The reader builds with the app’s packages: run `npm ci` at the repository root first.');
   }
+  const exported = JSON.parse(readFileSync(manifest, 'utf8')).exports['.'];
+  const entry = typeof exported.import === 'string' ? exported.import : exported.import.default;
+  const vite = await import(pathToFileURL(path.join(path.dirname(manifest), entry)).href);
   const outDir = path.join(root, '.reader-build');
   const cwd = process.cwd();
   process.chdir(repo);

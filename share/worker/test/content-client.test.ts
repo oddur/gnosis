@@ -309,3 +309,31 @@ void test('a section link opened in a new tab goes to the shell with the key, ne
     origin: SHELL,
   });
 });
+
+void test('while a newer fragment is still loading, the reader’s place changes are dropped, so its v= is not undone', async () => {
+  const h = harness();
+  const { accessToken } = await h.signIn();
+  const key = await generateShareKey();
+  const keyText = await exportShareKey(key);
+  const created = await h.call('POST', '/api/links', {
+    token: accessToken,
+    json: { envelope: await encryptPayload({ meta: { title: 'One' } }, key) },
+  });
+  const { id } = (await created.json()) as { id: string };
+  await h.call('PUT', `/api/links/${id}/versions`, {
+    token: accessToken,
+    json: { envelope: await encryptPayload({ meta: { title: 'Two' } }, key) },
+  });
+  const f = frame(h, id);
+  let shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&v=1&s=1` });
+  await shown;
+  const count = f.posted.length;
+  shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&v=2&s=1` });
+  // The view still shows v=1 and reports a move: nothing goes to the shell while v=2 loads.
+  f.share.updateFragment('s=4');
+  assert.equal(f.posted.length, count);
+  await shown;
+  assert.equal(f.rendered.at(-1)?.snapshot.meta?.title, 'Two');
+});

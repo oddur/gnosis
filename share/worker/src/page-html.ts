@@ -128,7 +128,14 @@ const CONTENT_STYLE =
   '.share-report{max-width:40rem;margin:48px auto;padding:0 24px 48px;font-size:var(--type-caption);color:var(--muted-foreground)}' +
   '.share-report summary{cursor:pointer}.share-report p{margin:8px 0}' +
   '.share-report textarea{width:100%;min-height:80px;font:inherit;color:var(--foreground);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:8px}' +
-  '.share-report button{font:inherit;color:var(--foreground);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:4px 12px;cursor:pointer}';
+  '.share-report button{font:inherit;color:var(--foreground);background:var(--card);border:1px solid var(--border);border-radius:var(--radius-md);padding:4px 12px;cursor:pointer}' +
+  // On a wide screen the reader is one screen that scrolls inside: the report bar takes its own line below it, and
+  // opens upward over the reader, so the page itself never scrolls (J and K would scroll the header away).
+  '@media screen and (min-width:851px){' +
+  '.snapshot-reader{height:calc(100dvh - 36px)}' +
+  '.share-report{box-sizing:border-box;position:relative;height:36px;max-width:none;margin:0;padding:8px 24px;border-top:1px solid var(--border)}' +
+  '.share-report details[open]{position:absolute;left:0;right:0;bottom:0;padding:8px 24px 16px;background:var(--background);border-top:1px solid var(--border)}' +
+  '.share-report details[open]>*{max-width:40rem}}';
 
 /**
  * The content page's policy. Its only requests are this link's metadata, its blobs, and a report about it. Scripts:

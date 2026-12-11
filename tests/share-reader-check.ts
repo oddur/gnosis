@@ -104,6 +104,8 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
       const pairs = parseShareFragment(await shellHash());
       return pairs.get('key') === keyText && pairs.get('s') === '3';
     }, 'J to write s=3 into the shell’s fragment, key kept');
+    // The reader scrolls inside its own box: the content page itself stays at its top, header in view.
+    assert.equal(await inFrame('document.scrollingElement.scrollTop'), 0, 'the page itself does not scroll');
     // A section link opened with a modifier: the shell opens its own page there, key kept, not the frame's URL.
     await inFrame("document.querySelector('a[href^=\"#s=\"]').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true,button:0}))");
     await until(async () => newTabs.length > 0, 'the modified click to open a new tab');

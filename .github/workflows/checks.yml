@@ -100,8 +100,8 @@ jobs:
               - 'vite.reader.config.ts'
               - 'src/explanation-reader.*'
               - 'src/{globals,tokens}.css'
-              - 'components/ExplanationSnapshotView.tsx'
-              - 'lib/{share-crypto,explanation-export-html,svg-illustration-document,explanation-snapshot}*.ts'
+              - 'components/{ExplanationSnapshotView,ExplanationUnlock}.tsx'
+              - 'lib/{share-crypto,explanation-export-html,svg-illustration-document,explainer-motion,passphrase-crypto,explanation-snapshot}*.ts'
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -541,9 +541,12 @@ jobs:
       - run: npm ci
       - run: npm ci
         working-directory: share/worker
-      - run: npm run typecheck
+      # One build (the content script and the reader), then the typecheck and the tests on it.
+      - run: npm run build
         working-directory: share/worker
-      - run: npm test
+      - run: npx tsc --noEmit
+        working-directory: share/worker
+      - run: npx tsx --test test/*.test.ts
         working-directory: share/worker
 
   site:

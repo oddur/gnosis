@@ -59,6 +59,8 @@ let opened: { key: string; version: number } | null = null;
 function show(title: string, text: string) {
   // Nothing is shown any more: the next fragment with the same key opens again rather than moving a view that is gone.
   opened = null;
+  // Shown only for the newest open (older ones stop before): it has finished.
+  settled = generation;
   delete document.documentElement.dataset.shareReady;
   reader()?.unmount();
   const root = document.getElementById('root');
@@ -93,6 +95,9 @@ class LoadError extends Error {}
 
 /** Each fragment starts a new open; a newer one makes the older one's results stale, and they are dropped. */
 let generation = 0;
+/** The last open that finished. While a newer one loads, the reader's place changes are dropped: they would build on
+ * the fragment of what is still shown, and undo the newer one's `v=` or key in the shell. */
+let settled = 0;
 /**
  * The fragment of the open that last rendered (or moved to a section of what is shown). Section updates build on it,
  * so they keep the key and version of what the reader actually shows, whatever arrived since.
@@ -110,6 +115,7 @@ async function open(fragment: string, mine: number) {
   const requested = Number(pairs.get('v'));
   if (opened && opened.key === keyText && (!requested || requested === opened.version)) {
     renderedFragment = fragment;
+    settled = mine;
     reader()?.follow(readerPart(fragment));
     return;
   }
@@ -148,6 +154,7 @@ async function open(fragment: string, mine: number) {
   if (!current()) return;
   opened = { key: keyText, version };
   renderedFragment = fragment;
+  settled = mine;
   renderSnapshot(snapshot, version, metadata, fragment);
 }
 
@@ -163,9 +170,13 @@ addEventListener('message', (event: MessageEvent) => {
   const data = event.data as { type?: unknown; fragment?: unknown } | null;
   if (data?.type !== 'gnosis-fragment' || typeof data.fragment !== 'string') return;
   const mine = ++generation;
-  open(data.fragment, mine).catch((error: unknown) => {
-    if (mine === generation) fail(error);
-  });
+  open(data.fragment, mine)
+    .catch((error: unknown) => {
+      if (mine === generation) fail(error);
+    })
+    .finally(() => {
+      if (mine === generation) settled = mine;
+    });
 });
 
 /**
@@ -175,6 +186,7 @@ addEventListener('message', (event: MessageEvent) => {
  */
 /** The fragment of what is shown, with the reader's keys from `fragment`: the key and `v=` always kept. */
 function withReaderKeys(fragment: string): string | null {
+  if (settled !== generation) return null;
   const pairs = parseShareFragment(renderedFragment);
   if (!pairs.has('key') || typeof fragment !== 'string') return null;
   const next = parseShareFragment(fragment);

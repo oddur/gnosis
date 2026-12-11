@@ -185,7 +185,8 @@ function startShared(container: HTMLElement) {
   // a page without the shell or the key, so the shell opens its page at that place instead.
   const newTab = (event: MouseEvent) => {
     const modified = event.type === 'auxclick' ? event.button === 1 : event.button === 0 && (event.metaKey || event.ctrlKey || event.shiftKey);
-    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#"]') : null;
+    // The reader's own links only, as the view writes them (`refreshLinks`): sections, lines and peeks.
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#s="], a[data-target][href^="#"]') : null;
     if (!modified || !link) return;
     event.preventDefault();
     event.stopPropagation();
@@ -224,6 +225,8 @@ function startShared(container: HTMLElement) {
     unmount() {
       root?.unmount();
       root = undefined;
+      delete document.documentElement.dataset.snapshotError;
+      delete document.documentElement.dataset.snapshotReady;
     },
     /** A new fragment from the shell (typed, or Back and Forward): the view follows it as it follows popstate. */
     follow(fragment: string) {
