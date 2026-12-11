@@ -560,6 +560,12 @@ export interface ReviewHistoryEntry {
   diagramsAt?: string;
   /** When Write Brief saved a Brief, or the reason there is none, into the saved explanation: the reader reloads it. */
   briefAt?: string;
+  /**
+   * Set when the explanation updated an earlier one after a push (`ReviewGuide.reuse`, lib/explanation-reuse.ts): the
+   * version it updated and how many sections it kept and wrote. "Since you read" (lib/since-read.ts) follows `from`
+   * back to the version the reader opened; the queue says how many sections were rewritten.
+   */
+  reuse?: { from: string; kept: number; written: number };
 }
 
 export interface StartReviewResult {
