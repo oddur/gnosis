@@ -7338,11 +7338,15 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-diagram-mermaid .dg-linked:focus-visible { outline:2px solid var(--ring);outline-offset:3px;border-radius:6px; }
 .explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:opacity 140ms ease, stroke-width 140ms ease; }
 .explanation-diagram-mermaid svg[data-hover] :is(.flowchart-link, path[data-id]):not(.dg-hot) { opacity:.22; }
+/* A hot edge's label (and the label span inside it) stays at full strength. */
 .explanation-diagram-mermaid svg[data-hover] .edgeLabel { opacity:.35; }
-/* The dependency graph's edges (it marks nodes with .dg-status) keep their own colour when hot, so the arrowhead
-   matches; the other edges fading is the emphasis. */
+.explanation-diagram-mermaid svg[data-hover] :is(.edgeLabel.dg-hot, .edgeLabel.dg-hot .edgeLabel) { opacity:1; }
+/* The dependency graph (it marks nodes with .dg-status) keeps its change colours when hot, so arrowheads and node
+   borders match: its hot edges only grow a little wider. Other diagrams take the ring. */
 .explanation-diagram-mermaid:not(:has(.dg-status)) :is(.flowchart-link, path[data-id]).dg-hot { stroke:var(--ring) !important;stroke-width:2px !important; }
-.explanation-diagram-mermaid g.node.dg-hot :is(rect, polygon, circle, ellipse, path).label-container { stroke:var(--ring); }
+.explanation-diagram-mermaid:not(:has(.dg-status)) g.node.dg-hot :is(rect, polygon, circle, ellipse, path).label-container { stroke:var(--ring); }
+.explanation-diagram-mermaid:has(.dg-status) path.dg-hot.edge-thickness-normal { stroke-width:2px !important; }
+.explanation-diagram-mermaid:has(.dg-status) path.dg-hot.edge-thickness-thick { stroke-width:4.5px !important; }
 @media (prefers-reduced-motion: reduce) {
   .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
 }

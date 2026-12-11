@@ -1,6 +1,7 @@
 import { CANONICAL_BAND, outlineFlowchart, type DiagramRole, type MermaidKind } from './mermaid-diagram';
 import { outlineState } from './state-diagram';
 import { outlineClass } from './class-diagram';
+import { MOVE_EDGE_MARK } from './dependency-graph-display';
 
 /**
  * The fixed visual language of explanation diagrams (docs/diagrams.md), from the app's tokens (src/tokens.css). The
@@ -217,7 +218,8 @@ export function dependencyGraphClassDefs(tokens: DiagramTokens): string {
 /**
  * The dependency graph's edge colours by index (lib/dependency-graph-display.ts writes one edge per line): added
  * (`==>`) in the diff's added ink, removed (`-.->`) in its removed ink. Unchanged edges, and a move's edges (after
- * `%% move`), keep the line colour: a move is not an added or removed import.
+ * `MOVE_EDGE_MARK`, or labelled "before the move" or "after the move" in a source saved before the mark), keep the line
+ * colour: a move is not an added or removed import.
  */
 function dependencyGraphLinkStyles(source: string, tokens: DiagramTokens): string[] {
   const added: number[] = [];
@@ -225,12 +227,13 @@ function dependencyGraphLinkStyles(source: string, tokens: DiagramTokens): strin
   let index = 0;
   let moved = false;
   for (const line of source.split('\n')) {
-    if (/^\s*%% move\s*$/.test(line)) {
+    if (line.trim() === MOVE_EDGE_MARK) {
       moved = true;
       continue;
     }
     const edge = /\s==>/.test(line) ? 'added' : /\s-\.->/.test(line) ? 'removed' : /\s-->/.test(line) ? 'unchanged' : undefined;
     if (!edge) continue;
+    if (/\|(?:before|after) the move\|/.test(line)) moved = true;
     if (!moved && edge === 'added') added.push(index);
     else if (!moved && edge === 'removed') removed.push(index);
     index++;

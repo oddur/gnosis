@@ -375,7 +375,8 @@ export interface ListGroup {
 }
 
 const nodeMark = (node: DisplayNode): ChangeMark => (node.ghostOf ? 'moved' : node.status === 'moved' ? 'moved' : node.status === 'context' ? 'unchanged' : node.status);
-const edgeMark = (edge: DisplayEdge): ChangeMark => (edge.status === 'unchanged' ? 'unchanged' : edge.status);
+// A move's edge is a move, as the picture draws it: never an added or removed import.
+const edgeMark = (edge: DisplayEdge): ChangeMark => (edge.moved ? 'moved' : edge.status === 'unchanged' ? 'unchanged' : edge.status);
 const noteOf = (node: DisplayNode) => (node.ghostOf ? `${node.detail ? `${node.detail}, ` : ''}old place` : nodeNote(node));
 
 /**
