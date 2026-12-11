@@ -1303,6 +1303,18 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
   );
 }
 
+/** The same warnings for a shared link (components/ShareLinkDialog.tsx): the link, not a file, is what is passed on. */
+export function sharePrivacyWarnings(repos: readonly RepoPrivacy[], code: SnapshotCode): string[] {
+  const who = 'Anyone with the link can read it.';
+  return repos.flatMap(({ repo, private: isPrivate }) =>
+    isPrivate === false
+      ? []
+      : isPrivate === null
+        ? [`Couldn’t check whether ${repo} is private. Treat this link as containing private code.`]
+        : [code === 'diffs' ? `This link contains code from ${repo}. ${who}` : `This link describes changes in ${repo}. ${who}`]
+  );
+}
+
 /**
  * The sections whose code changes a symbol: each file block of its path whose outline lists its id (the tab's outline,
  * lib/symbol-outline.ts), at the entry's first changed line. Without an id, or outlines, none: a guess by name could

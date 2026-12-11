@@ -19,8 +19,9 @@ import { checkSharedReader } from './share-reader-check';
  * its gaps show, phones fold the code under the prose, and the page makes no network request and breaks no policy.
  * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
  * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
- * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Last, the
- * same snapshot as a shared link, in the share Worker's pages (tests/share-reader-check.ts).
+ * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Share link's
+ * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out. Last,
+ * the same snapshot as a shared link, in the share Worker's pages (tests/share-reader-check.ts).
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -149,6 +150,63 @@ void app.whenReady().then(async () => {
     const ending = await dj<string>('window.__copied[0]');
     assert.equal(ending, `#pass=${encodeURIComponent(own)}`, 'the link ending');
     assert.equal(takePassFragment(`${ending}&s=3`).passphrase, own, 'the ending carries the passphrase back');
+
+    // Share link (components/ShareLinkDialog.tsx) on a fake gnosis.to: signed out, then GitHub's code with Copy and
+    // Open, then signed in, then a link with the chosen expiry and no preview text, then Copy.
+    const shareUrl = `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=diffs&share`;
+    const shareDump =
+      "({state:document.querySelector('[data-share-state]')?.dataset.shareState,done:!!document.querySelector('[data-share-done]'),create:document.querySelector('[data-share-create]')?.disabled,error:document.querySelector('[data-share-error]')?.textContent,share:window.__share,copied:window.__copied})";
+    const shareWait = (expression: string, label: string) => waitFor(fixture.webContents, expression, { label, dump: shareDump });
+    const stubClipboard = "window.__copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copied.push(text)}}});void 0";
+    await loadWorkbenchPage(fixture, shareUrl, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await dj(stubClipboard);
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&!!document.querySelector('[data-share-sign-in]')", 'Share link opens signed out');
+    assert.equal(await dj("!!document.querySelector('[data-share-create]')"), false, 'no Create link while signed out');
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='code'&&document.querySelector('[data-share-user-code]')?.textContent==='WXYZ-1234'", 'the sign-in code shows');
+    await dj("document.querySelector('[data-share-copy-code]').click()");
+    await shareWait("window.__copied.includes('WXYZ-1234')", 'Copy code copies the code');
+    await dj("document.querySelector('[data-share-open-github]').click()");
+    await shareWait("window.__share.opened.includes('https://github.com/login/device')", 'Open GitHub opens the device page');
+    await dj('window.__shareApprove()');
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-in'&&document.querySelector('[data-share-account]')?.textContent.includes('octo')&&document.querySelector('[data-share-create]')?.disabled===false", 'signed in, ready to create');
+    // Preview text is off by default; a private repository is named in the warning.
+    assert.equal(await dj("document.querySelector('[data-share-preview]').checked"), false, 'preview text off by default');
+    assert.equal(await dj("[...document.querySelectorAll('[data-share-private]')].some(p=>p.textContent.includes('klang/engine'))"), true, 'the private-repo warning');
+    await dj("document.querySelector('[data-share-expiry=\"30\"]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("!!document.querySelector('[data-share-done]')&&window.__share.created.length===1", 'the link is created');
+    assert.deepEqual(await dj("window.__share.created[0].options"), { expiresInDays: 30, preview: null }, 'expiry sent, no preview text');
+    assert.deepEqual(await dj("window.__share.created[0].repos"), ['klang/engine']);
+    const link = await dj<string>("document.querySelector('[data-share-url]').value");
+    assert.match(link, /^https:\/\/gnosis\.to\/e\/\w{22}#key=/, 'the link shows');
+    await dj("document.querySelector('[data-share-copy]').click()");
+    await shareWait(`window.__copied.at(-1)===${JSON.stringify(link)}`, 'Copy copies the link');
+    // Signed in already: opted-in preview text starts as the explanation's title, and Sign out signs out.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
+    await dj("document.querySelector('[data-share-preview]').click()");
+    await shareWait("document.querySelector('[data-share-preview-title]')?.value.length>0", 'the preview title field shows');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait('window.__share.created.length===1', 'the link with preview text is created');
+    const sent = await dj<{ options: { expiresInDays: number | null; preview: { title: string } | null }; title: string }>('window.__share.created[0]');
+    assert.equal(sent.options.preview?.title, sent.title, 'the preview title is the explanation’s');
+    assert.equal(sent.options.expiresInDays, null, 'no expiry by default');
+    // The explanation changes while Create link runs, and again after: the dialog finishes and keeps the link.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&hold`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'ready to create');
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("window.__share.created.length===1&&document.querySelector('[data-share-create]')?.textContent==='Creating…'", 'Create link runs');
+    await dj('window.__shareBump()');
+    await dj('window.__shareRelease()');
+    await shareWait("!!document.querySelector('[data-share-done]')", 'the link shows after a version change during Create');
+    await dj('window.__shareBump()');
+    await shareWait("document.documentElement.dataset.shareVersion==='2'", 'a second version change is rendered');
+    assert.equal(await dj("!!document.querySelector('[data-share-done]')&&!!document.querySelector('[data-share-url]')?.value"), true, 'the link stays after a version change');
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
+    await dj("document.querySelector('[data-share-sign-out]').click()");
+    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&window.__share.signOuts===1", 'Sign out signs out');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.

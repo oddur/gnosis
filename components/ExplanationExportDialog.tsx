@@ -25,7 +25,7 @@ const loadWords = () =>
     throw error;
   }));
 
-const CODE_OPTIONS: { value: SnapshotCode; label: string; description: string }[] = [
+export const CODE_OPTIONS: { value: SnapshotCode; label: string; description: string }[] = [
   { value: 'diffs', label: 'Diffs', description: 'Each section’s code, as the Explanation tab shows it.' },
   { value: 'none', label: 'No code', description: 'No code blocks or diffs; names of functions and files in the prose stay.' },
 ];
@@ -37,7 +37,7 @@ const PASSPHRASE_OPTIONS: { value: PassphraseMode; label: string }[] = [
 ];
 
 /** A row of choices as one radio group: arrows move the choice, as the tab's switches do. */
-function ChoiceSwitch<T extends string>({
+export function ChoiceSwitch<T extends string>({
   options,
   value,
   onChange,

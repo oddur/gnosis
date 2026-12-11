@@ -322,6 +322,8 @@ import { createChangeSignals, parseChangedPrs, CHANGED_PRS_QUERY, CHANGE_PAGE, t
 import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadObservation } from '../lib/pr-heads';
 import { prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
+import { createShareService, registerShareLinks, type ShareService } from './share-service';
+import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
 import type {
   ChangedFile,
   DiffHunk,
@@ -2615,6 +2617,26 @@ registerExplanationExport({
     const [owner, name] = repo.split('/');
     return (await getGitHubClient(token).rest.repos.get({ owner, repo: name })).data.private;
   },
+});
+
+// Share link (src/share-service.ts): gnosis.to sign-in and encrypted links. The Worker's origin is fixed; only a
+// development or test build may point it elsewhere. Made on first use, once userData and safeStorage are ready.
+let shareService: ShareService | undefined;
+registerShareLinks(ipcMain, () => {
+  if (shareService) return shareService;
+  const origin = !app.isPackaged && process.env.GNOSIS_SHARE_ORIGIN ? process.env.GNOSIS_SHARE_ORIGIN : SHARE_ORIGIN;
+  return (shareService = createShareService({
+    client: createShareClient({ origin }),
+    linkOrigin: origin,
+    encryption: {
+      available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (data) => safeStorage.decryptString(data),
+    },
+    sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
+    linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
+    version: app.getVersion(),
+  }));
 });
 
 ipcMain.handle('import-review', async (event): Promise<ReviewHistoryEntry | null> => {

@@ -204,3 +204,16 @@ An encrypted file opens on a passphrase screen. The browser decrypts it on the r
 - After an encrypted export, select **Copy link ending** to copy `#pass=` and the passphrase. Put it after the file's URL wherever you host it, in place of anything after `#`. The file then opens without the passphrase screen, and the reader removes the passphrase from the address bar, but the browser can still keep the full link in its history and suggestions. Anyone with the full link can read the file.
 - The file uses PBKDF2-SHA256 (600,000 iterations, a random salt) and AES-256-GCM in the browser's Web Crypto. A browser without Web Crypto shows that it can't decrypt the file.
 - Generated passphrases use the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
+
+## Share an explanation as a link
+
+A link on gnosis.to opens the explanation in a browser, for example from a PR description. It shows the same reader as an exported file. The explanation is encrypted on your computer. The key is in the link after `#`, which browsers do not send to a server, so gnosis.to stores only data it can't read.
+
+1. In the **Explanation actions** menu (**⋯**), select **Share link…**.
+2. The first time, select **Sign in with GitHub**. Copy the code, select **Open GitHub**, and enter the code there. Gnosis asks GitHub for no access, and does not send your GitHub token to gnosis.to.
+3. Choose **Code** and when the link **Expires**: no expiry, or after 7, 30 or 90 days.
+4. To let chat apps show a title when someone pastes the link, select **Show title in link previews**. It is off by default. gnosis.to stores this title and summary unencrypted. Without it, previews say "Gnosis explanation · private".
+5. Read the warning when the PR is in a private repository: anyone with the link can read the explanation.
+6. Select **Create link**, then **Copy**.
+
+A link holds up to 10 MB. Gnosis keeps each link's key on this computer, encrypted with your system's keychain. **Sign out** is in the dialog.

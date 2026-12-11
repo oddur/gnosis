@@ -363,6 +363,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
    */
   exportExplanationHtml: (snapshot: unknown, options?: { passphrase?: string }): Promise<string | null> =>
     ipcRenderer.invoke('export-explanation-html', snapshot, options),
+  /** Share link (src/share-service.ts): the gnosis.to sign-in. The session itself never reaches this side. */
+  shareStatus: (): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-status'),
+  shareBeginSignIn: (): Promise<import('./share-service').ShareSignInPrompt> => ipcRenderer.invoke('share-sign-in-begin'),
+  shareCompleteSignIn: (id: string): Promise<import('./share-service').ShareStatus> => ipcRenderer.invoke('share-sign-in-complete', id),
+  shareCancelSignIn: (id?: string): Promise<void> => ipcRenderer.invoke('share-sign-in-cancel', id),
+  shareSignOut: (): Promise<void> => ipcRenderer.invoke('share-sign-out'),
+  shareResetSignIn: (): Promise<void> => ipcRenderer.invoke('share-reset-sign-in'),
+  /** Encrypts the snapshot under a new key and uploads it; the link (`…#key=…`) once gnosis.to confirmed it. */
+  shareCreateLink: (snapshot: unknown, options: import('./share-service').ShareLinkOptions, repos: string[]): Promise<import('./share-service').ShareLinkResult> =>
+    ipcRenderer.invoke('share-create-link', snapshot, options, repos),
   importReview: (): Promise<ReviewHistoryEntry | null> => ipcRenderer.invoke('import-review'),
   syncHealth: (): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health'),
   checkSyncHealth: (urls: string[]): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health-check-now', urls),

@@ -27,12 +27,13 @@ import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/Di
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, Bot, FileDown, X } from 'lucide-react';
+import { ArrowLeft, Bot, FileDown, Link2, X } from 'lucide-react';
 import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
 import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
 import { EntryActions } from '../../components/EntryActions';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
+import { ShareLinkDialog, type ShareLinkActions } from '../../components/ShareLinkDialog';
 import { Button } from '../../components/ui/button';
 import { Markdown } from '../../components/Markdown';
 import { explanationMarkdown } from '../../lib/finding-chips';
@@ -270,6 +271,7 @@ function ReviewPageContent({
   const kindOverrides = useFileKindOverrides();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useSessionDraft('explore-open', exploreInitially ?? false);
   const generatingExplainers = useRef(new Set<string>());
@@ -1237,6 +1239,22 @@ function ReviewPageContent({
     }),
     [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver, kindOverrides]
   );
+  // Share link (components/ShareLinkDialog.tsx): the same snapshot, encrypted and uploaded by the main process.
+  const shareActions = useMemo<ShareLinkActions>(
+    () => ({
+      build: exportActions.build,
+      info: exportActions.info,
+      status: () => window.electronAPI.shareStatus(),
+      beginSignIn: () => window.electronAPI.shareBeginSignIn(),
+      completeSignIn: (id) => window.electronAPI.shareCompleteSignIn(id),
+      cancelSignIn: (id) => window.electronAPI.shareCancelSignIn(id),
+      signOut: () => window.electronAPI.shareSignOut(),
+      resetSignIn: () => window.electronAPI.shareResetSignIn(),
+      create: (snapshot, options, repos) => window.electronAPI.shareCreateLink(snapshot, options, repos),
+      openExternal: (url) => window.electronAPI.openExternal(url),
+    }),
+    [exportActions]
+  );
   // What a snapshot would hold: the dialog builds again when it changes, not when the actions are new closures.
   const exportVersion = useMemo(
     () =>
@@ -1327,7 +1345,14 @@ function ReviewPageContent({
             ...(canRegenerate
               ? [[{ label: REGENERATE_LABEL, detail: regenerateBlocked, disabled: !!regenerateBlocked, icon: <Bot size={14} />, run: regenerateWithSettings }]]
               : []),
-            ...(canExport ? [[{ label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) }]] : []),
+            ...(canExport
+              ? [
+                  [
+                    { label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) },
+                    { label: 'Share link…', icon: <Link2 size={14} />, run: () => setShareOpen(true) },
+                  ],
+                ]
+              : []),
           ]}
         />
       )}
@@ -1580,7 +1605,10 @@ function ReviewPageContent({
       />
 
       {canExport && (
-        <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} version={exportVersion} actions={exportActions} />
+        <>
+          <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} version={exportVersion} actions={exportActions} />
+          <ShareLinkDialog open={active && shareOpen} onOpenChange={setShareOpen} review={review} version={exportVersion} actions={shareActions} />
+        </>
       )}
       <ShortcutOverlay open={active && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {!commandCenter && (
