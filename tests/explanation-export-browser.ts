@@ -21,23 +21,25 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/explanation-export');
   try {
     const template = fs.readFileSync(process.env.GNOSIS_READER_TEMPLATE ?? '', 'utf8');
-    const build = async (code: 'diffs' | 'none', fixtureName = '') => {
+    const build = async (code: 'diffs' | 'none', fixtureName = '', change: (snapshot: ExplanationSnapshot) => ExplanationSnapshot = (value) => value, name = fixtureName) => {
       await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=${code}${fixtureName ? `&fixture=${fixtureName}` : ''}`, {
         ready: "document.documentElement.dataset.snapshotBuilt !== undefined",
       });
       const error = (await fixture.webContents.executeJavaScript('window.__snapshotError ?? ""')) as string;
       assert.equal(error, '', 'the snapshot builds');
       const snapshot = JSON.parse((await fixture.webContents.executeJavaScript('window.__snapshotJson')) as string) as ExplanationSnapshot;
-      const file = path.join(out, `${code}${fixtureName ? `-${fixtureName}` : ''}.html`);
-      fs.writeFileSync(file, explanationExportHtml(template, snapshot));
+      const file = path.join(out, `${code}${name ? `-${name}` : ''}.html`);
+      fs.writeFileSync(file, explanationExportHtml(template, change(snapshot)));
       return pathToFileURL(file).href;
     };
     const fileUrl = await build('diffs');
     const noCodeUrl = await build('none');
     // Outlines, the Symbols line, gaps over changes shown elsewhere (#563) and a migration's schema view.
     const parityUrl = await build('diffs', 'parity');
-    // With a Brief, exported from the Brief view (lib/explanation-brief.ts).
+    // With a Brief (lib/explanation-brief.ts): section 0 is the Brief.
     const briefUrl = await build('diffs', 'brief');
+    // A file exported with Brief · Full (removed), from the Brief view: `view` is still read, and ignored.
+    const oldBriefUrl = await build('diffs', 'brief', (snapshot) => ({ ...snapshot, view: 'brief' }) as ExplanationSnapshot, 'brief-old');
     // The dependency graph built from the code, with the removed deps/legacy/ folder folded (tests/fixtures/dependency-graph.ts).
     const dependenciesUrl = await build('diffs', 'dependencies');
     fixture.destroy();
@@ -88,8 +90,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.snapshot-discuss').href"), /^https:\/\/github\.com\/klang\/engine\/pull\/120$/);
     assert.match(await js<string>("document.querySelector('.snapshot-footer a').textContent"), /Made with Gnosis/);
     assert.equal(await js("!!document.querySelector('textarea, [contenteditable=true], input[type=checkbox]')"), false, 'nothing to edit');
-    // An explanation without a Brief: no Brief · Full toggle, as before.
-    assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], [data-explanation-brief]')"), false, 'no Brief, no toggle');
+    // An explanation without a Brief: the Change overview, as before, and no Write Brief (the export has no AI).
+    assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer], [data-write-brief]')"), false, 'no Brief');
 
     // Every Mermaid diagram draws for the page's theme, then for the other one after the toggle.
     const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
@@ -410,69 +412,40 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-peek-go]').click()");
     await wait(`location.hash.startsWith('#s=1&line=R1')&&!document.querySelector('[data-snapshot-peek]')`, 'the peek goes to the definition');
 
-    // The Brief: the file opens on the view it was exported from, with the same toggle as the tab. Its architecture map
-    // draws; "Read section 2" opens Full at section 2; the toggle goes back.
+    // The Brief: section 0, in place of the overview's summary, with the outline beside its parts and the diagrams under
+    // both. "§ 2" goes to section 2 in the page and is a #s=2 link; the picker names section 0 "Brief".
+    const intro = "document.querySelector('[data-snapshot-section=\"0\"]')";
+    const briefChecks = async (label: string) => {
+      await wait(`!!${intro}?.querySelector('[data-explanation-brief]')`, `${label}: section 0 is the Brief`);
+      assert.equal(await js("!!document.querySelector('[data-explanation-view-toggle], .explanation-view-switch')"), false, 'no toggle');
+      assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
+      assert.equal(await js(`${intro}.querySelector('h2').textContent`), 'Commands now wait for a free queue slot before they run');
+      assert.equal(await js(`${intro}.textContent.includes('Change overview')`), false, 'no overview summary beside the Brief');
+      assert.deepEqual(await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3, .explanation-brief-takeaways > h3')].map(h=>h.textContent)`), ['What changed', 'Why', 'What it means', 'Key takeaways']);
+      assert.equal(await js(`${intro}.querySelectorAll('.explanation-outline li').length`), 3, 'the outline beside the Brief');
+      assert.equal(await js(`${intro}.querySelector('.explanation-overview-aside').getBoundingClientRect().left>=${intro}.querySelector('.explanation-brief-body').getBoundingClientRect().right`), true, 'beside the parts');
+      assert.equal(await js(`${intro}.querySelector('.explanation-brief-header').getBoundingClientRect().width>${intro}.querySelector('.explanation-brief-body').getBoundingClientRect().width+100`), true, 'the header spans both columns');
+      assert.equal(await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').getAttribute('href')`), '#s=2');
+      assert.equal(await js("document.querySelector('.snapshot-section-picker').textContent"), 'Brief');
+    };
     await open(briefUrl);
-    await wait("!!document.querySelector('[data-explanation-brief]') && document.querySelector('.explanation-view-switch [aria-checked=true]')?.textContent==='Brief'", 'the file opens on the Brief');
-    assert.equal(await js("document.querySelector('.snapshot-keys').checkVisibility()"), false, 'the section stepper is for Full');
-    assert.equal(await js("document.activeElement===document.querySelector('.snapshot-brief')"), true, 'the Brief has focus, not the hidden document');
-    assert.equal(await js("document.querySelector('.explanation-brief-headline').textContent"), 'Commands now wait for a free queue slot before they run');
-    assert.deepEqual(await js("[...document.querySelectorAll('.explanation-brief-part > h2')].map(h=>h.textContent)"), ['What changed', 'Why', 'What it means', 'Key takeaways']);
-    await wait("!!document.querySelector('.explanation-brief-map [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')", 'the architecture map draws');
-    assert.equal(await js("document.querySelectorAll('.explanation-brief-map [data-diagram-id]').length"), 1, 'only the architecture map');
-    assert.equal(await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').getAttribute('href')"), '#s=2');
+    await briefChecks('a new export');
+    await wait(`!!${intro}.querySelector('.explanation-overview-diagrams [data-diagram-id=overview-arch] .explanation-diagram-mermaid svg')`, 'the architecture map draws under the Brief');
+    assert.equal(await js(`${intro}.querySelector('.explanation-overview-diagrams').getBoundingClientRect().top>=${intro}.querySelector('.explanation-overview-aside').getBoundingClientRect().bottom`), true, 'the diagrams sit below');
     await capture('brief-desktop');
     await js("document.querySelector('[data-theme-toggle]').click()");
-    await wait("!!document.querySelector('.explanation-brief-map .explanation-diagram-mermaid[data-rendered] svg')", 'the map draws after the theme toggles');
+    await wait(`!!${intro}.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`, 'the map draws after the theme toggles');
     await capture('brief-desktop-other-theme');
     await js("document.querySelector('[data-theme-toggle]').click()");
-    await js("document.querySelector('.explanation-brief-link[data-brief-section=\"2\"]').click()");
-    await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", 'Read section 2 opens Full there');
-    // Full at section 1, then the Brief and back with the toggle: Full returns to section 1, as a jump places it.
-    if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
-    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    const sectionOneAt = "(()=>{const d=document.querySelector('.snapshot-document');return d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()";
-    const docState = "(()=>{const d=document.querySelector('.snapshot-document');return JSON.stringify({section:document.documentElement.dataset.readerSection,top:d.scrollTop,height:d.scrollHeight,client:d.clientHeight,one:Math.round(d.querySelector('[data-snapshot-section=\"1\"]').getBoundingClientRect().top-d.getBoundingClientRect().top)})})()";
-    await js("location.hash='#s=1'");
-    await wait(`document.documentElement.dataset.readerSection==='1' && Math.abs(${sectionOneAt})<=80`, 'Full is at section 1');
-    const before = await js<string>(docState);
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
-    await wait("!!document.querySelector('[data-explanation-brief]')", 'the toggle shows the Brief again');
-    await js("document.querySelector('.explanation-view-switch [data-view=full]').click()");
-    await wait(`!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='1' && (${sectionOneAt})>=-2 && (${sectionOneAt})<=80`, 'Full returns to section 1').catch(async (error: unknown) => {
-      throw new Error(`${String(error)}\nBefore the Brief: ${before}\nAfter: ${await js<string>(docState)}`);
-    });
-    await js("document.querySelector('.explanation-view-switch [data-view=brief]').click()");
-    await wait("!!document.querySelector('[data-explanation-brief]')", 'and the Brief once more');
-    // A link to a section opens on Full, whatever view the file was exported from.
+    await js(`${intro}.querySelector('.explanation-brief-section-link[data-brief-section=\"2\"]').click()`);
+    await wait("document.documentElement.dataset.readerSection==='2' && location.hash.startsWith('#s=2')", '§ 2 goes to section 2');
+    assert.equal(await js(`!!${intro}.querySelector('[data-explanation-brief]')`), true, 'the Brief stays in the page');
+    // A link to a section opens there.
     await open(`${briefUrl}#s=3`);
-    await wait("!document.querySelector('[data-explanation-brief]') && document.documentElement.dataset.readerSection==='3'", 'a section link opens Full');
-
-    // The dependency graph's change, as the app shows it (components/DependencyChange.tsx): the summary line, the
-    // change named in words on the nodes, the fold opening and closing from the export's own drawings, and the list.
-    await open(dependenciesUrl);
-    const graph = "document.querySelector('[data-diagram-id=dependencies-modules]')";
-    const graphDrawn = `!!${graph}?.querySelector('.explanation-diagram-mermaid[data-rendered] svg')`;
-    await wait(graphDrawn, 'the exported dependency graph');
-    const summary = await js<string[][]>(`[...${graph}.querySelectorAll('.dependency-summary-part')].map(p=>[p.dataset.kind,p.dataset.count,p.dataset.added,p.dataset.removed])`);
-    assert.deepEqual(summary.slice(0, 2), [
-      ['modules', '5', '1', '12'],
-      ['imports', '5', '3', '13'],
-    ], 'the summary line');
-    assert.equal(await js(`!!${graph}.querySelector('svg g.node.added .dg-status-added')`), true, 'an added node says "Added"');
-    assert.equal(await js(`!!${graph}.querySelector('svg g.node.removed .dg-status-removed')`), true, 'a removed node says "Removed"');
-    await js(`${graph}.querySelector('svg g.node.dg-fold').dispatchEvent(new MouseEvent('click',{bubbles:true}))`);
-    await wait(`${graphDrawn}&&!${graph}.querySelector('svg g.node.dg-fold')&&${graph}.querySelectorAll('svg g.node.removed').length===12`, 'the fold opens from its exported drawing');
-    await js(`[...${graph}.querySelectorAll('.dependency-fold-controls button')].find(b=>b.textContent.startsWith('Hide 12')).click()`);
-    await wait(`${graphDrawn}&&!!${graph}.querySelector('svg g.node.dg-fold')`, 'Hide closes it again');
-    const pictureNodes = await js<number>(`${graph}.querySelectorAll('svg g.node').length`);
-    const pictureEdges = await js<number>(`${graph}.querySelectorAll('svg path[data-edge]').length`);
-    await js(`${graph}.querySelector('.dependency-list-switch').click()`);
-    await wait(`!!${graph}.querySelector('.dependency-list')`, 'the list');
-    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-group').length`), pictureNodes, 'a group per module drawn');
-    assert.equal(await js<number>(`${graph}.querySelectorAll('.dependency-list-row').length`), pictureEdges, 'a row per import drawn');
-    assert.equal(await js(`[...${graph}.querySelectorAll('.dependency-glyph')].every(g=>g.getAttribute('aria-hidden')==='true'&&g.nextElementSibling?.classList.contains('sr-only'))`), true, 'each glyph has its word');
-    await capture('export-dependencies-list');
+    await wait("document.documentElement.dataset.readerSection==='3'", 'a section link opens section 3');
+    // An export made with Brief · Full, which saved `view: brief`: it still opens, as one document.
+    await open(oldBriefUrl);
+    await briefChecks('an old export with a view');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));

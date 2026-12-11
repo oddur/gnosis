@@ -645,9 +645,12 @@ if (shapeScenario === 'detected')
 if (shapeScenario === 'user') Object.assign(review, { shape: 'bugfix', shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'user' });
 if (shapeScenario === 'general') Object.assign(review, { shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'detected' });
 if (shapeScenario === 'earlier') review.shape = 'small-fix';
-// The Brief (lib/explanation-brief.ts, tests/explanation-tab-browser.ts), with `?brief`: a saved Brief; `?brief=unavailable`:
-// the reason there is none; `?brief=single`: a Brief saved on a one-section explanation, which shows no toggle.
+// The Brief (lib/explanation-brief.ts, tests/explanation-tab-browser.ts), section 0 in place of the Change overview, with
+// `?brief`: a saved Brief; `?brief=unavailable`: the reason there is none; `?brief=single`: a Brief saved on a
+// one-section explanation, which shows none; `&brief-setting=off`: "Write a Brief" off. Without `?brief`, the
+// explanation was saved before the Brief. Write Brief saves `fixtureBrief()` (below).
 const briefScenario = new URLSearchParams(location.search).get('brief');
+let briefWritten = false;
 if (briefScenario === '') review.brief = fixtureBrief();
 if (briefScenario === 'unavailable') review.briefUnavailable = 'The Brief failed its checks: The Brief has 812 words; it must have 150–700.';
 if (briefScenario === 'single') Object.assign(review, { slides: [review.slides[0]], brief: fixtureBrief() });
@@ -938,8 +941,7 @@ let prefs: Preferences = {
   ...(sessionStorage.getItem('fixture-predict-navigation') === 'false' ? { predictNavigation: false } : {}),
   ...(JSON.parse(sessionStorage.getItem('fixture-preloading') ?? '{}') as Partial<Preferences>),
   prInactivityDays: JSON.parse(sessionStorage.getItem('fixture-inactivity-days') ?? '30') as Preferences['prInactivityDays'],
-  // Brief · Full per repository survives a reload, as preferences.json does (tests/explanation-tab-browser.ts).
-  ...(sessionStorage.getItem('fixture-explanation-views') ? { explanationViews: JSON.parse(sessionStorage.getItem('fixture-explanation-views') ?? '{}') as Preferences['explanationViews'] } : {}),
+  ...(new URLSearchParams(location.search).get('brief-setting') === 'off' ? { writeBrief: false } : {}),
   // Diff appearance survives a reload, as preferences.json does (tests/noise-filter-browser.ts).
   ...(sessionStorage.getItem('fixture-diff-appearance') ? { diffAppearance: JSON.parse(sessionStorage.getItem('fixture-diff-appearance') ?? '{}') as Preferences['diffAppearance'] } : {}),
   instructions: '',
@@ -1418,7 +1420,6 @@ const mocks = {
     sessionStorage.setItem('fixture-preloading', JSON.stringify({ preloadAmount: next.preloadAmount, prepareQueue: next.prepareQueue, preloadBudgetPercent: next.preloadBudgetPercent }));
     if (next.diffHighlighter) sessionStorage.setItem('fixture-diff-highlighter', next.diffHighlighter);
     sessionStorage.setItem('fixture-inactivity-days', JSON.stringify(next.prInactivityDays ?? 30));
-    if (next.explanationViews) sessionStorage.setItem('fixture-explanation-views', JSON.stringify(next.explanationViews));
     if (next.diffAppearance) sessionStorage.setItem('fixture-diff-appearance', JSON.stringify(next.diffAppearance));
     if (next.treeSymbols !== undefined) sessionStorage.setItem('fixture-tree-symbols', JSON.stringify(next.treeSymbols));
     if (onboardingScenario) {
@@ -1513,7 +1514,23 @@ const mocks = {
     ...history.filter(entry => !isMutedReview(entry, fixtureMutedUrls())),
     ...(new URLSearchParams(location.search).has('navigation-history') ? [{ ...history[0], id: 'local-history-review', prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined }] : []),
   ]),
-  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : dependencyScenario ? { ...review, snapshot: undefined } : diagramScenario ? { ...review } : review),
+  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : dependencyScenario ? { ...review, snapshot: undefined } : diagramScenario || briefWritten ? { ...review } : review),
+  // Write Brief (src/brief-service.ts): `window.__writeBrief` holds each call; `window.__finishBrief()` saves the fixture
+  // Brief and reports the saved explanation changed (`briefAt`), as main does.
+  writeExplanationBrief: (reviewId: string) =>
+    new Promise<{ status: 'written' }>((resolve) => {
+      const calls = ((window as unknown as { __writeBrief?: string[] }).__writeBrief ??= []);
+      calls.push(reviewId);
+      (window as unknown as { __finishBrief?: () => void }).__finishBrief = () => {
+        review.brief = fixtureBrief();
+        delete review.briefUnavailable;
+        briefWritten = true;
+        history[0].briefAt = new Date().toISOString();
+        window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
+        resolve({ status: 'written' });
+      };
+    }),
+  cancelExplanationBrief: () => Promise.resolve(),
   // Draw (`?explanation-diagrams`): the illustration is drawn and saved, the architecture is dropped; the queue then
   // reports the saved explanation changed (`diagramsAt`), as main does.
   drawExplanationDiagram: (_reviewId: string, placeId: string, intentId: string) => {

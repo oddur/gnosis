@@ -117,9 +117,11 @@ export function PrExplanation({
   const crossCheckedAt = item.review?.id === review?.reviewId ? item.review?.crossCheckedAt : undefined;
   // A diagram was drawn into the saved explanation (Draw): show it in place.
   const diagramsAt = item.review?.id === review?.reviewId ? item.review?.diagramsAt : undefined;
+  // Write Brief saved a Brief, or the reason there is none (src/brief-service.ts): section 0 changes in place.
+  const briefAt = item.review?.id === review?.reviewId ? item.review?.briefAt : undefined;
   useEffect(() => {
     const id = review?.reviewId;
-    if (!(crossCheckedAt || diagramsAt) || !id) return;
+    if (!(crossCheckedAt || diagramsAt || briefAt) || !id) return;
     let cancelled = false;
     void reloadExplanation(id)
       .then((next) => {
@@ -129,7 +131,7 @@ export function PrExplanation({
     return () => {
       cancelled = true;
     };
-  }, [crossCheckedAt, diagramsAt]);
+  }, [crossCheckedAt, diagramsAt, briefAt]);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;
     let cancelled = false;

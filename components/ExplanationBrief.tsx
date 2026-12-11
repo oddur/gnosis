@@ -1,78 +1,101 @@
-import { useId, type ReactNode } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Bot } from 'lucide-react';
 import { Markdown } from './Markdown';
-import type { ExplanationBrief as Brief, ExplanationView } from '../lib/explanation-brief';
+import { Button } from './ui/button';
+import type { ExplanationBrief as Brief } from '../lib/explanation-brief';
 
 /**
- * The Brief (lib/explanation-brief.ts): the explanation as one page of prose for a reader who does not read the code.
- * A reading layout, with no code column: the headline as the page's title, the lede, What changed (each idea links to
- * its section in Full), Why, What it means and Key takeaways, with the overview's architecture map when it has one.
+ * The Brief (lib/explanation-brief.ts) as section 0 of an explanation, in place of the Change overview. Its parts sit
+ * on the sections' prose/code grid:
+ * - the headline and lede across both columns;
+ * - What changed (each idea with a "§ N" jump to its section), Why and What it means in the prose column;
+ * - in the code column, the caller's outline ("In this explanation"), then Key takeaways, then the caller's context;
+ * - the caller's overview diagrams, full width, and then its end lines (open points, shape, provenance, verification).
  * Shared by the Explanation tab (components/ExplanationReader.tsx) and the exported reader
- * (components/ExplanationSnapshotView.tsx).
+ * (components/ExplanationSnapshotView.tsx); each renders it inside its own section 0 element.
  */
-export function ExplanationBriefView({
+export function ExplanationBriefTop({
   brief,
+  headingId,
   sectionTitles,
-  map,
   text = (value) => value,
   onReadSection,
   sectionHref,
+  outline,
+  context,
+  diagrams,
+  end,
 }: {
   brief: Brief;
-  /** Section titles in order, for the "Read section N" links. */
+  /** The headline's id: section 0's heading. */
+  headingId: string;
+  /** Section titles in order, for the "§ N" links' names. */
   sectionTitles: readonly string[];
-  /** The overview's architecture map, drawn by the caller with the overview's diagram stack. */
-  map?: ReactNode;
   /** Markdown as the reader shows it: finding chips and term links in the app, already done in an export. */
   text?: (value: string) => string;
+  /** A "§ N" link: go to section N in this page. */
   onReadSection: (section: number) => void;
-  /** The link a "Read section N" button also is, where the page has addresses (the exported reader). */
+  /** The address a "§ N" link also is, where the page has addresses (the exported reader). */
   sectionHref?: (section: number) => string;
+  outline?: ReactNode;
+  context?: ReactNode;
+  diagrams?: ReactNode;
+  end?: ReactNode;
 }) {
   const id = useId();
   return (
-    <article className="explanation-brief" aria-labelledby={`${id}-headline`} data-explanation-brief="">
-      <header className="explanation-brief-header">
+    <>
+      <header className="explanation-brief-header" data-explanation-brief="">
         <p className="explanation-brief-eyebrow">Brief</p>
-        <h1 id={`${id}-headline`} className="explanation-brief-headline" tabIndex={-1}>
+        <h2 id={headingId} className="explanation-brief-headline" tabIndex={-1}>
           {brief.headline}
-        </h1>
+        </h2>
         <Markdown className="reading-prose explanation-brief-lede">{text(brief.lede)}</Markdown>
       </header>
-      {map && <div className="explanation-brief-map">{map}</div>}
-      <section className="explanation-brief-part" aria-labelledby={`${id}-changed`}>
-        <h2 id={`${id}-changed`}>What changed</h2>
-        <ol className="explanation-brief-ideas">
-          {brief.whatChanged.map((idea, index) => (
-            <li key={index} data-brief-idea={idea.section}>
-              <h3>{idea.title}</h3>
-              <Markdown className="reading-prose">{text(idea.text)}</Markdown>
-              <BriefSectionLink
-                section={idea.section}
-                title={sectionTitles[idea.section - 1]}
-                href={sectionHref?.(idea.section)}
-                onRead={onReadSection}
-              />
-            </li>
-          ))}
-        </ol>
-      </section>
-      <section className="explanation-brief-part" aria-labelledby={`${id}-why`}>
-        <h2 id={`${id}-why`}>Why</h2>
-        <Markdown className="reading-prose">{text(brief.why)}</Markdown>
-      </section>
-      <section className="explanation-brief-part" aria-labelledby={`${id}-means`}>
-        <h2 id={`${id}-means`}>What it means</h2>
-        <Markdown className="reading-prose">{text(brief.whatItMeans)}</Markdown>
-      </section>
-      <section className="explanation-brief-part explanation-brief-takeaways" aria-labelledby={`${id}-takeaways`}>
-        <h2 id={`${id}-takeaways`}>Key takeaways</h2>
-        <Markdown className="reading-prose">{brief.takeaways.map((item) => `- ${text(item)}`).join('\n')}</Markdown>
-      </section>
-    </article>
+      <div className="explanation-introduction-text explanation-brief-body">
+        <section className="explanation-brief-part" aria-labelledby={`${id}-changed`}>
+          <h3 id={`${id}-changed`}>What changed</h3>
+          <ol className="explanation-brief-ideas">
+            {brief.whatChanged.map((idea, index) => (
+              <li key={index} data-brief-idea={idea.section}>
+                <div className="explanation-brief-idea-head">
+                  <h4>{idea.title}</h4>
+                  <BriefSectionLink
+                    section={idea.section}
+                    title={sectionTitles[idea.section - 1]}
+                    href={sectionHref?.(idea.section)}
+                    onRead={onReadSection}
+                  />
+                </div>
+                <Markdown className="reading-prose">{text(idea.text)}</Markdown>
+              </li>
+            ))}
+          </ol>
+        </section>
+        <section className="explanation-brief-part" aria-labelledby={`${id}-why`}>
+          <h3 id={`${id}-why`}>Why</h3>
+          <Markdown className="reading-prose">{text(brief.why)}</Markdown>
+        </section>
+        <section className="explanation-brief-part" aria-labelledby={`${id}-means`}>
+          <h3 id={`${id}-means`}>What it means</h3>
+          <Markdown className="reading-prose">{text(brief.whatItMeans)}</Markdown>
+        </section>
+      </div>
+      <div className="explanation-overview-aside">
+        {outline}
+        <section className="explanation-brief-takeaways" aria-labelledby={`${id}-takeaways`}>
+          <h3 id={`${id}-takeaways`}>Key takeaways</h3>
+          <Markdown className="reading-prose">{brief.takeaways.map((item) => `- ${text(item)}`).join('\n')}</Markdown>
+        </section>
+        {context}
+      </div>
+      {diagrams}
+      {end && <div className="explanation-brief-end">{end}</div>}
+    </>
   );
 }
 
+/** "§ N": a jump to section N in the same page, named by the section's title. */
 function BriefSectionLink({
   section,
   title,
@@ -84,103 +107,116 @@ function BriefSectionLink({
   href?: string;
   onRead: (section: number) => void;
 }) {
-  const label = `Read section ${section}`;
-  const content = (
-    <>
-      <span>
-        {label}
-        {title && <span className="explanation-brief-link-title">: {title}</span>}
-      </span>
-      <ArrowRight size={14} aria-hidden="true" />
-    </>
-  );
+  const label = `Read section ${section}${title ? `: ${title}` : ''}`;
   return href ? (
     <a
-      className="explanation-brief-link"
-      href={href}
+      className="explanation-brief-section-link"
       data-brief-section={section}
+      aria-label={label}
+      title={label}
+      href={href}
       onClick={(event) => {
         event.preventDefault();
         onRead(section);
       }}
     >
-      {content}
+      § {section}
     </a>
   ) : (
-    <button type="button" className="explanation-brief-link" data-brief-section={section} onClick={() => onRead(section)}>
-      {content}
+    <button
+      type="button"
+      className="explanation-brief-section-link"
+      data-brief-section={section}
+      aria-label={label}
+      title={label}
+      onClick={() => onRead(section)}
+    >
+      § {section}
     </button>
   );
 }
 
+export type WriteBriefOutcome = { status: 'written' } | { status: 'unavailable'; reason: string };
+
 /**
- * Brief · Full, at the top of the Explanation tab and the exported reader. Without a Brief (one that failed its
- * checks), Brief is disabled and says why: "Brief unavailable".
+ * The quiet line under the Change overview when an explanation of two or more sections has no Brief: why ("No Brief:
+ * the reason" for one that failed), and Write Brief, which runs the Brief pass alone on the saved explanation
+ * (src/brief-service.ts). The explanation reloads when it is saved; until then the line says it is writing, with
+ * Cancel. Shown only with Settings › Review › "Write a Brief" on.
  */
-export function ExplanationViewToggle({
-  view,
-  onChange,
-  unavailable,
+export function WriteBriefOffer({
+  reason,
+  write,
+  cancel,
 }: {
-  view: ExplanationView;
-  onChange: (view: ExplanationView) => void;
-  /** Why there is no Brief, when one was wanted. */
-  unavailable?: string;
+  /** Why the saved Brief failed; none for an explanation saved without one. */
+  reason?: string;
+  write: () => Promise<WriteBriefOutcome>;
+  cancel?: () => void;
 }) {
-  const id = useId();
-  const options: { value: ExplanationView; label: string }[] = [
-    { value: 'brief', label: 'Brief' },
-    { value: 'full', label: 'Full' },
-  ];
-  const enabled = (value: ExplanationView) => value === 'full' || !unavailable;
+  const [state, setState] = useState<'idle' | 'writing'>('idle');
+  const [error, setError] = useState('');
+  const cancelled = useRef(false);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    []
+  );
+  const start = () => {
+    cancelled.current = false;
+    setError('');
+    setState('writing');
+    write().then(
+      () => {
+        if (mounted.current) setState('idle');
+      },
+      (failure: unknown) => {
+        if (!mounted.current) return;
+        setState('idle');
+        if (cancelled.current) return;
+        setError(
+          failure instanceof Error
+            ? failure.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
+            : String(failure)
+        );
+      }
+    );
+  };
+  const writing = state === 'writing';
   return (
-    <div className="explanation-view-toggle" data-explanation-view-toggle="">
-      <span id={`${id}-label`} className="sr-only">
-        Explanation view
-      </span>
-      <div className="explanation-view-switch" role="radiogroup" aria-labelledby={`${id}-label`}>
-        {options.map((option) => (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={view === option.value}
-            aria-disabled={!enabled(option.value) || undefined}
-            aria-describedby={!enabled(option.value) ? `${id}-unavailable` : undefined}
-            tabIndex={view === option.value ? 0 : -1}
-            data-view={option.value}
-            title={!enabled(option.value) ? unavailable : undefined}
+    <div className="explanation-brief-offer" data-brief-offer={reason ? 'failed' : 'missing'}>
+      <p className="explanation-brief-offer-text" title={reason}>
+        {reason ? (
+          <>
+            <span className="explanation-brief-offer-label">No Brief:</span> {reason}
+          </>
+        ) : (
+          'Write a Brief for this explanation'
+        )}
+      </p>
+      <div className="explanation-brief-offer-actions">
+        <Button size="sm" variant="outline" onClick={start} disabled={writing} data-write-brief="">
+          <Bot size={16} aria-hidden="true" />
+          {writing ? 'Writing Brief…' : 'Write Brief'}
+        </Button>
+        {writing && cancel && (
+          <Button
+            size="sm"
+            variant="ghost"
             onClick={() => {
-              if (enabled(option.value)) onChange(option.value);
-            }}
-            onKeyDown={(event) => {
-              const step =
-                event.key === 'ArrowRight' || event.key === 'ArrowDown'
-                  ? 1
-                  : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-                    ? -1
-                    : 0;
-              if (!step) return;
-              event.preventDefault();
-              const index = options.findIndex((item) => item.value === view);
-              const next = options[(index + step + options.length) % options.length];
-              if (!enabled(next.value)) return;
-              onChange(next.value);
-              event.currentTarget.parentElement
-                ?.querySelectorAll<HTMLButtonElement>('[role=radio]')
-                [options.indexOf(next)]?.focus();
+              cancelled.current = true;
+              cancel();
             }}
           >
-            {option.label}
-          </button>
-        ))}
+            Cancel
+          </Button>
+        )}
       </div>
-      {unavailable && (
-        <span id={`${id}-unavailable`} className="explanation-view-unavailable" data-brief-unavailable="" title={unavailable}>
-          <strong>Brief unavailable</strong>
-          <span className="explanation-view-unavailable-reason">{unavailable}</span>
-        </span>
-      )}
+      <p className="explanation-brief-offer-status" role="status">
+        {writing ? 'Writing the Brief. It also shows in Activity.' : error}
+      </p>
     </div>
   );
 }

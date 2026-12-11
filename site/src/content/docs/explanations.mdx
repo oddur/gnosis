@@ -81,22 +81,22 @@ Regenerate writes a new version. Gnosis keeps the earlier versions: when an expl
 
 ### The Brief
 
-The Brief is the explanation on one page, for a reader who does not want to read the code. Select **Brief** at the top of the Explanation tab to open it, and **Full** to go back to the sections. Gnosis remembers your choice for each repository. Full is the default.
+The Brief is the explanation on one page, for a reader who does not want to read the code. When an explanation has a Brief, the Brief is at the top of the Explanation tab, in place of the change overview. The section list calls it **Brief**.
 
 The Brief has these parts:
 
 - **A headline:** the change in one line.
 - **A lede:** two or three sentences on what changed and why it matters.
-- **What changed:** two to five key ideas. Select **Read section N** under an idea to open that section in Full.
+- **What changed:** two to five key ideas. Select **§ N** beside an idea to go to section N.
 - **Why:** the reason for the change, from the PR description and what research found.
 - **What it means:** the effect on users, operators and other teams, and what is and is not guaranteed.
-- **Key takeaways:** three to five points.
+- **Key takeaways:** three to five points, beside the text under **In this explanation**.
 
-The Brief also shows the change overview's architecture diagram, when the overview has one.
+The overview's diagrams are under the Brief. Open points, the shape and the line that tells which commit and model the explanation used are at the end.
 
-Gnosis writes the Brief with one more AI request after the sections and the overview are finished. It reads their text, the PR title and description and the research findings, not the code. Then code checks it: 150 to 700 words, no code blocks, about six code names at most, every part present, and every code name found in the code that the explanation read. A Brief that fails gets one rewrite. If it still fails, there is no Brief: **Brief unavailable** shows beside the toggle with the reason, and Activity shows the same reason. The explanation itself is saved in either case.
+Gnosis writes the Brief with one more AI request after the sections and the overview are finished. It reads their text, the PR title and description and the research findings, not the code. Then code checks it: 150 to 700 words, no code blocks, about six code names at most, every part present, and every code name found in the code that the explanation read. A Brief that fails gets one rewrite. If it still fails, there is no Brief: the top of the explanation is the change overview, with **No Brief** and the reason under it. Activity shows the same reason. The explanation itself is saved in either case.
 
-Only explanations with two or more sections get a Brief. Explanations made before the Brief have none. **Regenerate** writes a new Brief, and each version keeps its own. Turn it off with <Setting name="Write a Brief" section="Review" />.
+Only explanations with two or more sections get a Brief. Explanations made before the Brief have none. When an explanation has no Brief, select **Write Brief** under the change overview. Gnosis then writes only the Brief, with the explanation's own model, and shows it at the top when it is ready. It shows in Activity as **Write Brief**. **Regenerate** writes a new Brief, and each version keeps its own. Turn the Brief off with <Setting name="Write a Brief" section="Review" />. When it is off, Gnosis writes no new Briefs and does not show **Write Brief**, but it still shows the Briefs it wrote.
 
 ### How the explanation is written
 
@@ -183,7 +183,7 @@ In the file:
 
 - On a wide screen, the text is on the left and the diagrams and code are on the right. On a phone, the diagrams and code are folded under each section.
 - Press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
-- When the file has a Brief, it opens on the view you exported from: **Brief** or **Full**. Use the same toggle to change it.
+- When the explanation has a Brief, the Brief is at the top of the file, as in the Explanation tab.
 - Select **Discuss on the PR →** to comment on GitHub. The file is read-only.
 - Select the sun or moon button to change between the light and dark theme. The file follows your system's theme until you change it.
 

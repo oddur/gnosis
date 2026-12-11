@@ -17,7 +17,7 @@ export interface BriefIdea {
   title: string;
   /** One short paragraph: the concept, not the mechanics. */
   text: string;
-  /** The section (1-based) of the full explanation that covers it: "Read section N". */
+  /** The section (1-based) of the explanation that covers it: the idea's "§ N" link. */
   section: number;
 }
 
@@ -303,5 +303,24 @@ export function readBriefUnavailable(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 500) : undefined;
 }
 
-/** The view a reader opens an explanation in. Full is the default and the only view without a Brief. */
-export type ExplanationView = 'brief' | 'full';
+/**
+ * What section 0 of an explanation of two or more sections shows: the Brief when a valid one is saved, else the Change
+ * overview. Under the overview, `offer` is the quiet "Write Brief" line: the reason a Brief failed, or none for an
+ * explanation saved without one. No offer with "Write a Brief" off, for a draft, or for one section, which has no
+ * section 0 and gets no Brief.
+ */
+export type ExplanationTop =
+  | { kind: 'brief'; brief: ExplanationBrief }
+  | { kind: 'overview'; offer?: { reason?: string } };
+
+export function explanationTop(
+  review: { draft?: unknown; slides: readonly unknown[]; brief?: unknown; briefUnavailable?: unknown },
+  setting: boolean | undefined
+): ExplanationTop {
+  if (review.draft || review.slides.length < BRIEF_MIN_SECTIONS) return { kind: 'overview' };
+  const brief = readSavedBrief(review.brief, review.slides.length);
+  if (brief) return { kind: 'brief', brief };
+  if (setting === false) return { kind: 'overview' };
+  const reason = readBriefUnavailable(review.briefUnavailable);
+  return { kind: 'overview', offer: reason ? { reason } : {} };
+}

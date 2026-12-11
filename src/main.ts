@@ -58,6 +58,7 @@ import { normalizeEffort, type Effort } from '../lib/effort';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { openReviewCheckpoint, reviewFingerprint, collectReviewTopics } from './review-checkpoint';
 import { createExplanationBuilds } from './explanation-builds';
+import { createBriefService } from './brief-service';
 import { stackDependencyOrder } from '../lib/stack-overview';
 import { createConflictResolutionService } from './conflict-resolution-service';
 import { CONFLICT_FILE_LIMIT, validateConflictRequest, type ConflictRequest } from '../lib/conflict-resolution';
@@ -229,7 +230,6 @@ import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../l
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote } from '../lib/explanation-brief';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
-import { normalizeExplanationViews } from '../lib/explanation-view';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { definitionKey } from '../lib/decision-diagram';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
@@ -1954,7 +1954,8 @@ function readPreferencesFile(): Preferences {
     if (!('autoBriefings' in stored)) stored.autoBriefings = stored.proactiveMode === true;
     stored.repositorySettings = normalizeRepositorySettings(stored.repositorySettings);
     stored.localExplanationPreferences = normalizeLocalExplanationPreferences(stored.localExplanationPreferences);
-    if (stored.explanationViews !== undefined) stored.explanationViews = normalizeExplanationViews(stored.explanationViews);
+    // The removed Brief · Full choice (`explanationViews`): ignored, and dropped at the next save.
+    delete stored.explanationViews;
     stored.repositoryBriefingDailyLimit = normalizeBriefingLimit(stored.repositoryBriefingDailyLimit);
     stored.githubCacheSizeMB = normalizeGitHubCacheMB(stored.githubCacheSizeMB);
     stored.prInactivityDays = normalizePrInactivityDays(stored.prInactivityDays);
@@ -1984,7 +1985,7 @@ function savePreferences(prefs: Preferences): void {
 function savePreferencesFile(prefs: Preferences): void {
   const file = getPreferencesPath(), temporary = file + '.tmp';
   try {
-  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), ...(prefs.explanationViews !== undefined ? { explanationViews: normalizeExplanationViews(prefs.explanationViews) } : {}), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), editor: editorPreference(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
+  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), editor: editorPreference(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
     fs.renameSync(temporary, file);
   } finally { fs.rmSync(temporary, { force: true }); preferencesFile.clear(); }
 }
@@ -2445,6 +2446,36 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
   }
 });
 
+/**
+ * Write Brief (src/brief-service.ts): the Brief pass alone on a saved explanation, with its own provider, model and
+ * effort. It respects the provider's usage pause, shows in Activity as "Write Brief", and saves `brief` or
+ * `briefUnavailable`; the reader reloads on `briefAt`. A regeneration or a delete cancels it.
+ */
+const briefService = createBriefService({
+  reviewsDir: getReviewsDir,
+  preferences: loadPreferences,
+  activity: activities,
+  installed: (provider) => checkCliInstalled(provider, [`${os.homedir()}/.volta/bin/${provider}`]).installed,
+  paused: (provider) => {
+    const pause = workbench.providerPause(provider);
+    return pause && conflictPauseNotice(pause, Date.now());
+  },
+  pauseFrom: (provider, error) => {
+    const pause = providerPause(provider, error, Date.now());
+    if (pause) workbench.noteProviderPause(pause);
+    return !!pause;
+  },
+  saved: (reviewId) => updateHistoryEntry(reviewId, { briefAt: new Date().toISOString() }),
+});
+handleInteractive('write-explanation-brief', (event, reviewId: unknown) => {
+  if (event.senderFrame !== event.sender.mainFrame) throw new Error('Write Brief can only be requested by the review window.');
+  if (!isReviewId(reviewId)) throw new Error('Invalid explanation.');
+  return briefService.write(reviewId);
+});
+ipcMain.handle('cancel-explanation-brief', (_event, reviewId: unknown) => {
+  if (isReviewId(reviewId)) briefService.cancel(reviewId);
+});
+
 ipcMain.handle('load-draft-review', async (_event, id: unknown) => {
   if (!isReviewId(id)) throw new Error('Invalid explanation.');
   const review = explanationBuilds.draft(id);
@@ -2485,6 +2516,7 @@ ipcMain.handle('mark-review-read', (_event, id: string) => {
 ipcMain.handle('delete-review', (_event, id: string) => {
   assertReviewId(id);
   abortDiagramDraws(id);
+  briefService.cancel(id);
   const reviewPath = path.join(getReviewsDir(), `${id}.json`);
   const promptPath = path.join(getReviewsDir(), `${id}-prompt.md`);
   if (fs.existsSync(reviewPath)) fs.unlinkSync(reviewPath);
@@ -5357,6 +5389,7 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
   // Cancel any in-flight generation for this PR, and Draws on the explanation this one replaces.
   cancelExistingGenerationForPr(request.prUrl);
   abortDiagramDraws(request.previousReviewId);
+  briefService.cancel(request.previousReviewId);
 
   // Track and fire off background generation (no await)
   const abortController = new AbortController();

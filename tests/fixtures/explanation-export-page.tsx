@@ -19,7 +19,7 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=parity` builds the explanation whose sections show what the tab shows beside the code: file outlines and
  * the Symbols line, focused sections' gaps (#563), and a migration's schema view, read as the tab reads it.
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code.
- * `?fixture=brief` adds a Brief (lib/explanation-brief.ts) and exports from the Brief view, so the file opens on it.
+ * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  */
 applyTheme('system');
 applyFixtureTheme();
@@ -32,7 +32,7 @@ const build = (code: SnapshotCode) =>
     review,
     // The tab's symbol links for the fixture, and the queue file's definitions as tree-sitter reads them: this page has
     // no file reads (lib/explanation-snapshot-render.ts reads through the app's cache), and no schema service.
-    { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z'), symbols: exportFixtureSymbols(), ...(brief ? { view: 'brief' as const } : {}) },
+    { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z'), symbols: exportFixtureSymbols() },
     {
       ...appSnapshotRenderers(),
       definitions: (file) =>

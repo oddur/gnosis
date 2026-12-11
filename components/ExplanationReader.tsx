@@ -41,8 +41,8 @@ import { DependencyGraphCard } from './DependencyGraphCard';
 import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
-import { readBriefUnavailable, readSavedBrief, type ExplanationView } from '../lib/explanation-brief';
-import { ExplanationBriefView, ExplanationViewToggle } from './ExplanationBrief';
+import { explanationTop } from '../lib/explanation-brief';
+import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
 export interface ExplanationReaderHandle {
@@ -72,12 +72,11 @@ interface Props {
   onReview?: () => void;
   /** "Change" on the shape line: opens the explanation's options with Shape focused. */
   onChangeShape?: () => void;
-  /** Brief · Full (components/ExplanationBrief.tsx): the repository's remembered view. Full when absent. */
-  view?: ExplanationView;
-  /** The reader chose a view with the toggle: remember it for the repository. */
-  onViewChange?: (view: ExplanationView) => void;
-  /** The view on screen, for the export: Full whenever the explanation has no Brief. */
-  onShownViewChange?: (view: ExplanationView) => void;
+  /** Settings › Review › "Write a Brief": with it off, an explanation without a Brief offers no Write Brief. */
+  writeBriefSetting?: boolean;
+  /** Write Brief (src/brief-service.ts) on the saved explanation; it reloads once saved. */
+  onWriteBrief?: () => Promise<WriteBriefOutcome>;
+  onCancelBrief?: () => void;
 }
 export function ExplanationReader({
   ref,
@@ -95,28 +94,18 @@ export function ExplanationReader({
   onOpenChangesFile,
   onReview,
   onChangeShape,
-  view = 'full',
-  onViewChange,
-  onShownViewChange,
+  writeBriefSetting,
+  onWriteBrief,
+  onCancelBrief,
 }: Props) {
-  // The Brief (lib/explanation-brief.ts): its toggle shows for two or more sections, once the explanation is saved with
-  // a Brief or with the reason it has none. A section jump ("Read section N", the section picker) shows Full without
-  // changing the remembered view.
-  const brief = useMemo(
-    () => (review.draft || singleSection(review) ? undefined : readSavedBrief(review.brief, review.slides.length)),
-    [review]
-  );
-  const briefUnavailable = review.draft || singleSection(review) || brief ? undefined : readBriefUnavailable(review.briefUnavailable);
-  const hasViewToggle = !!brief || !!briefUnavailable;
-  const [chosenView, setChosenView] = useState<ExplanationView>(view);
-  useEffect(() => setChosenView(view), [view]);
-  const shownView: ExplanationView = brief && chosenView === 'brief' ? 'brief' : 'full';
-  useEffect(() => onShownViewChange?.(shownView), [shownView, onShownViewChange]);
-  const fullActive = active && shownView === 'full';
+  // Section 0 (lib/explanation-brief.ts): the Brief when a valid one is saved, else the Change overview, with Write
+  // Brief under it when the setting is on.
+  const opening = useMemo(() => explanationTop(review, writeBriefSetting), [review, writeBriefSetting]);
+  const brief = opening.kind === 'brief' ? opening.brief : undefined;
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
-  const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), fullActive);
+  const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), active);
   useBeforeDiffLayoutChange(() => {
-    if (fullActive) reading.preserve();
+    if (active) reading.preserve();
   });
   // One observer and one frame of writes for every sticky column, instead of one forced layout per section.
   // Ref cleanups unobserve each element, so a hidden or closed tab leaves nothing observed.
@@ -168,7 +157,7 @@ export function ExplanationReader({
   const readingNode = reading.node;
   useEffect(() => {
     const element = readingNode.current;
-    if (!fullActive || !element) return;
+    if (!active || !element) return;
     const sections = [...element.querySelectorAll<HTMLElement>(':scope > section')];
     const fresh = () => ({ review, width: element.clientWidth, sections: new WeakSet<Element>() });
     if (sized.current.review !== review || sized.current.width !== element.clientWidth) sized.current = fresh();
@@ -205,16 +194,16 @@ export function ExplanationReader({
       heights.disconnect();
       stopHolding();
     };
-  }, [review, fullActive, readingNode]);
+  }, [review, active, readingNode]);
   useEffect(() => {
-    if (!fullActive) {
+    if (!active) {
       navigating.current = false;
       stopFollowing.current();
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = 0;
       cancelAnimationFrame(frame.current);
     }
-  }, [fullActive]);
+  }, [active]);
   useEffect(() => {
     const element = reading.node.current;
     if (!element) return;
@@ -286,6 +275,7 @@ export function ExplanationReader({
     [review, viewedFiles]
   );
   const outlineHeading = useId();
+  const briefHeading = useId();
   const hasOutline = outline.length > 1;
   // The explanation's terms (lib/explanation-terms.ts): each opens its definition in place; the overview lists them.
   const terms = useMemo(() => normalizeReviewTerms(review.terms), [review.terms]);
@@ -334,30 +324,11 @@ export function ExplanationReader({
   const dependencyCard = graphShown && graphState?.status === 'ready' && (
     <DependencyGraphCard graph={graphState.graph} onOpenInChanges={openOverviewLink} />
   );
-  // The Brief shows the overview's architecture map, when it has one, with the overview's diagram stack.
-  const briefMapPlaces = useMemo(
-    () => [{ placeId: 'overview', diagrams: overviewDiagrams.filter((diagram) => diagram.kind === 'architecture') }],
-    [overviewDiagrams]
-  );
   const briefText = useCallback(
     (text: string) => explanationMarkdown(text, { findings: review.findings }, terms),
     [review.findings, terms]
   );
-  const briefDocument = brief && shownView === 'brief' && (
-    <div className="explanation-brief-document" aria-label="Explanation Brief" tabIndex={0} data-diff-scroller="">
-      <ExplanationBriefView
-        brief={brief}
-        sectionTitles={review.slides.map((slide) => slide.title)}
-        text={briefText}
-        onReadSection={readFromBrief}
-        map={
-          briefMapPlaces[0].diagrams.length > 0 ? (
-            <DiagramStack places={briefMapPlaces} variant="overview" onOpenInChanges={openOverviewLink} />
-          ) : undefined
-        }
-      />
-    </div>
-  );
+  const sectionTitles = useMemo(() => review.slides.map((slide) => slide.title), [review.slides]);
   const overviewStack = (overviewDiagrams.length > 0 || !!review.overviewDiagramPlan || !!dependencyCard) && (
     <div className="explanation-overview-diagrams">
       <DiagramStack
@@ -392,38 +363,39 @@ export function ExplanationReader({
   const remaining = files.filter((f) => !viewedFiles.has(f));
   const uncovered = files.filter((f) => !covered.has(f));
   const unknownFiles = Math.max(0, review.totalFilesChanged - files.length);
-  /**
-   * "Read section N" in the Brief: Full opens at that section. The document is hidden until then, so its scroll restore
-   * is aimed at the section, and puts it there once it shows (lib/use-explanation-scroll.ts).
-   */
-  const focusOnShow = useRef<number | undefined>(undefined);
-  function readFromBrief(requestedIndex: number) {
-    const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
-    if (!Number.isFinite(index)) return;
-    reading.aim(index);
-    setRevealed(index);
-    lastSection.current = index;
-    jumped.current = true;
-    setSection(index);
-    onReadingSection(index);
-    focusOnShow.current = index;
-    setChosenView('full');
-  }
-  useEffect(() => {
-    const index = focusOnShow.current;
-    if (shownView !== 'full' || index === undefined) return;
-    focusOnShow.current = undefined;
-    const target = reading.node.current?.querySelector<HTMLElement>(`[data-explanation-section="${index}"]`);
-    const heading = target?.querySelector<HTMLElement>('h2') ?? target;
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-  }, [shownView, reading.node]);
+  const outlineNav = hasOutline && (
+    <nav className="explanation-outline" aria-labelledby={outlineHeading}>
+      <h3 id={outlineHeading}>In this explanation</h3>
+      <ol>
+        {outline.map((row, i) => (
+          <li key={row.id}>
+            <button type="button" onClick={() => navigate(i + 1)} data-viewed={row.done || undefined}>
+              <span className="explanation-outline-index">{i + 1}</span>
+              <span className="explanation-outline-title">{row.title}</span>
+              <span className="explanation-outline-meta">
+                {row.done ? (
+                  <>
+                    <Check size={14} aria-hidden="true" /> Viewed
+                  </>
+                ) : row.files === 0 ? (
+                  row.shownIn.length ? (
+                    `Code in ${row.shownIn.length === 1 ? 'section' : 'sections'} ${row.shownIn.join(', ')}`
+                  ) : (
+                    'No code'
+                  )
+                ) : row.viewed > 0 ? (
+                  `${row.viewed} of ${row.files} viewed`
+                ) : (
+                  `${row.files} ${row.files === 1 ? 'file' : 'files'}`
+                )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
   function navigate(requestedIndex: number, block?: { filePath: string; run: number }) {
-    if (shownView === 'brief') {
-      readFromBrief(requestedIndex);
-      return;
-    }
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
     setRevealed(index);
@@ -461,11 +433,6 @@ export function ExplanationReader({
     navigate: (index) => navigate(index),
     navigateToBlock: (index, block) => navigate(index, block),
     showCode: (index = inspected) => {
-      // The Full document is hidden behind the Brief: open Full at the section, whose code starts at its top.
-      if (shownView === 'brief') {
-        readFromBrief(index);
-        return;
-      }
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {
@@ -486,7 +453,7 @@ export function ExplanationReader({
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const container = reading.node.current;
-      if (!fullActive || !container || !container.clientHeight || navigating.current) return;
+      if (!active || !container || !container.clientHeight || navigating.current) return;
       // The exported reader's rule: at the document's end, a short last section counts once its top shows.
       const sections = sectionElements.current;
       const position = readingSectionPosition(container, sections);
@@ -518,7 +485,36 @@ export function ExplanationReader({
       aria-label="Explanation document"
       tabIndex={0}
     >
-      {!single && (
+      {!single && brief && (
+        <section
+          className="explanation-introduction"
+          data-explanation-section="0"
+          data-has-outline=""
+          data-brief=""
+          aria-labelledby={briefHeading}
+          tabIndex={-1}
+        >
+          <ExplanationBriefTop
+            brief={brief}
+            headingId={briefHeading}
+            sectionTitles={sectionTitles}
+            text={briefText}
+            onReadSection={(index) => navigate(index)}
+            outline={outlineNav}
+            context={overviewContext}
+            diagrams={overviewStack}
+            end={
+              <>
+                <ExplanationOpenPoints points={review.openPoints} />
+                <ShapeLineView review={review} onChange={onChangeShape} />
+                <ProvenanceLine review={review} />
+                <ExplanationVerificationLine review={review} />
+              </>
+            }
+          />
+        </section>
+      )}
+      {!single && !brief && (
       <section
         className="explanation-introduction"
         data-explanation-section="0"
@@ -528,6 +524,9 @@ export function ExplanationReader({
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{summary}</Markdown>
+          {opening.kind === 'overview' && opening.offer && onWriteBrief && (
+            <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} />
+          )}
           <ExplanationOpenPoints points={review.openPoints} />
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
@@ -540,36 +539,7 @@ export function ExplanationReader({
             reading help and review context follow the outline there. */}
         {hasOutline && (
           <div className="explanation-overview-aside">
-            <nav className="explanation-outline" aria-labelledby={outlineHeading}>
-              <h3 id={outlineHeading}>In this explanation</h3>
-              <ol>
-                {outline.map((row, i) => (
-                  <li key={row.id}>
-                    <button type="button" onClick={() => navigate(i + 1)} data-viewed={row.done || undefined}>
-                      <span className="explanation-outline-index">{i + 1}</span>
-                      <span className="explanation-outline-title">{row.title}</span>
-                      <span className="explanation-outline-meta">
-                        {row.done ? (
-                          <>
-                            <Check size={14} aria-hidden="true" /> Viewed
-                          </>
-                        ) : row.files === 0 ? (
-                          row.shownIn.length ? (
-                            `Code in ${row.shownIn.length === 1 ? 'section' : 'sections'} ${row.shownIn.join(', ')}`
-                          ) : (
-                            'No code'
-                          )
-                        ) : row.viewed > 0 ? (
-                          `${row.viewed} of ${row.files} viewed`
-                        ) : (
-                          `${row.files} ${row.files === 1 ? 'file' : 'files'}`
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            </nav>
+            {outlineNav}
             {overviewContext}
           </div>
         )}
@@ -648,24 +618,14 @@ export function ExplanationReader({
   );
   return (
     <div className="explanation-reader" data-chat-open={chatOpen || undefined}>
-      <div className="explanation-reading-toolbar" data-explanation-view={hasViewToggle ? shownView : undefined}>
-        {hasViewToggle && (
-          <ExplanationViewToggle
-            view={shownView}
-            unavailable={briefUnavailable}
-            onChange={(next) => {
-              setChosenView(next);
-              onViewChange?.(next);
-            }}
-          />
-        )}
-        <nav className="explanation-section-navigation" aria-label="Explanation navigation" hidden={shownView === 'brief'}>
+      <div className="explanation-reading-toolbar">
+        <nav className="explanation-section-navigation" aria-label="Explanation navigation">
           <SearchableSelect
             label="Explanation section"
             value={String(section)}
             onValueChange={(v) => navigate(Number(v))}
             options={[
-              ...(single ? [] : [{ value: '0', label: 'Change overview' }]),
+              ...(single ? [] : [{ value: '0', label: brief ? 'Brief' : 'Change overview' }]),
               ...review.slides.map((s, i) => ({ value: String(i + 1), label: s.title })),
             ]}
           />
@@ -690,7 +650,7 @@ export function ExplanationReader({
             Next section <ArrowDown size={16} aria-hidden="true" />
           </Button>
         </nav>
-        <span className="explanation-file-progress" hidden={shownView === 'brief'}>
+        <span className="explanation-file-progress">
           {files.filter((f) => viewedFiles.has(f)).length.toLocaleString()}/
           {Math.max(files.length, review.totalFilesChanged).toLocaleString()} files viewed
         </span>
@@ -698,8 +658,7 @@ export function ExplanationReader({
       </div>
       <TermContext.Provider value={termSource}>
         <FindingContext.Provider value={findingSource}>
-          {briefDocument}
-          <ExplanationSplit hidden={shownView === 'brief'}>{document}</ExplanationSplit>
+          <ExplanationSplit>{document}</ExplanationSplit>
         </FindingContext.Provider>
       </TermContext.Provider>
     </div>
