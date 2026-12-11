@@ -628,6 +628,40 @@ void app.whenReady().then(async () => {
       await js(`[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-file="src/worker.ts"] [data-hidden-target]')].map(t=>t.textContent.replace(' ↗',''))`),
       ['fn start, fn pause: section 2', '1 line left out']
     );
+    // A gap over section 2's constants that also heads the struct below: the constants, by name, lead the bar in a
+    // segment of their own; the struct's chip, lines and counts follow it, never inside it.
+    const limitsBar = `[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-file="src/limits.rs"] .diff-gap[data-hunk-header]')].find(b=>b.querySelector('.diff-gap-lead'))`;
+    await wait(`!!${limitsBar}`, 'section 3 shows the gap over the constants');
+    const limits = await js<{ targets: string[]; chip?: string; at?: string; chipInLead: boolean; chipAfterLead: boolean; rangeInLead: boolean; range?: string; counts?: string; beside: boolean }>(
+      `(()=>{const b=${limitsBar};const lead=b.querySelector('.diff-gap-lead');const chip=b.querySelector('.hunk-tag');const range=b.querySelector('[data-hunk-range]');
+        return {targets:[...lead.querySelectorAll('[data-hidden-target]')].map(t=>t.textContent.replace(' ↗','')),chip:chip?.dataset.hunkTag,at:chip?.dataset.hunkTagAt,
+          chipInLead:lead.contains(chip),chipAfterLead:!!chip&&!!(lead.compareDocumentPosition(chip)&Node.DOCUMENT_POSITION_FOLLOWING),rangeInLead:lead.contains(range),
+          range:range?.querySelector('[aria-hidden]')?.textContent,counts:b.querySelector('.diff-gap-counts > [aria-hidden]')?.textContent,
+          beside:!!chip&&chip.getBoundingClientRect().left>=lead.getBoundingClientRect().right}})()`
+    );
+    assert.equal(limits.targets.length, 1, JSON.stringify(limits));
+    assert.match(limits.targets[0], /const LIMIT_CODE, const LIMIT_TEXT: section 2$/, 'the constants go by their names');
+    assert.ok(!/[="]/.test(limits.targets[0]), `no value in the names: ${limits.targets[0]}`);
+    assert.deepEqual(
+      [limits.chip, limits.at, limits.range, limits.counts],
+      ['security', 'a6', 'L6–8', '+3'],
+      "the bar's chip, lines and counts are the struct's"
+    );
+    assert.equal(limits.chipInLead || limits.rangeInLead, false, 'the hunk heads its own part of the bar');
+    assert.equal(limits.chipAfterLead && limits.beside, true, 'the chip follows the hidden constants');
+    // Pinned, the bar is where the reader is: what the gap leaves out goes, and its chip starts where the chip of the
+    // file's first bar, which has no lead, does. Room below, so the last file of the last section can scroll under.
+    const limitsFile = `document.querySelector('[data-snapshot-section="3"] [data-snapshot-file="src/limits.rs"]')`;
+    await js("document.querySelector('.snapshot-document').style.paddingBottom='2000px'");
+    await js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${limitsFile}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10})()`);
+    await wait(`${limitsBar}?.hasAttribute('data-stuck')`, 'the bar over the constants pins');
+    const pinned = await js<{ width: number; opacity: string; chip: number; first: number }>(
+      `(()=>{const b=${limitsBar};const first=${limitsFile}.querySelector('.diff-gap[data-hunk-header] .hunk-tag');const lead=b.querySelector('.diff-gap-lead');
+        return {width:lead.getBoundingClientRect().width,opacity:getComputedStyle(lead).opacity,chip:Math.round(b.querySelector('.hunk-tag').getBoundingClientRect().left),first:Math.round(first.getBoundingClientRect().left)}})()`
+    );
+    assert.ok(pinned.width <= 1 && pinned.opacity === '0', `pinned, the lead folds away: ${JSON.stringify(pinned)}`);
+    assert.ok(Math.abs(pinned.chip - pinned.first) <= 1, `pinned, the chip lines up with a bar without a lead: ${JSON.stringify(pinned)}`);
+    await js("document.querySelector('.snapshot-document').style.paddingBottom=''");
 
     // The migration's schema view, first in the section's diagram stack, as the tab's: its table, the table it
     // references with the edge between them, and a row that opens its statement's line in the section's code.
