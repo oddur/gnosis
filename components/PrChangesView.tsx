@@ -79,7 +79,7 @@ import { useCommandCenter, type AppCommand } from '../lib/command-center';
 import { inFrontPanel } from './GitHubReviewThread';
 import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
-import { collapseTargets, foldFiles, syncFolds, type CollapseKind } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, syncFolds, useOpenViewed, type CollapseKind } from '../lib/changes-folds';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
 import type { FileSymbols } from '../lib/tree-symbol-paths';
@@ -561,15 +561,17 @@ export function PrChangesView({
       : [];
   // Collapse viewed files and Collapse test files (lib/changes-folds.ts): one-shot folds of the files shown now. A
   // file held open by its ticks folds too.
+  // Folds are this view's own: another view of the same files never shows them.
+  const foldScope = useId();
+  // Collapse viewed files folds the Viewed files that show open now; the others are collapsed already.
+  const openViewed = useOpenViewed(foldScope);
   const collapseRead = {
     key: viewKey,
-    viewed: (e: Entry) => progress.isFileViewed(viewKey(e)),
+    viewed: (e: Entry) => progress.isFileViewed(viewKey(e)) && openViewed.has(viewKey(e)),
     // The shared test signal, with the reader's own classification (lib/file-kinds.ts).
     test: (e: Entry) => !!kinds.get(e.key)?.test.value,
   };
   const collapseCounts = { viewed: collapseTargets(visible, 'viewed', collapseRead).length, tests: collapseTargets(visible, 'tests', collapseRead).length };
-  // Folds are this view's own: another view of the same files never shows them.
-  const foldScope = useId();
   const collapseFiles = (kind: CollapseKind) => {
     const keys = collapseTargets(visible, kind, collapseRead);
     if (!keys.length) return;

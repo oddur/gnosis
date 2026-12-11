@@ -361,6 +361,14 @@ export function reuseBlocker(input: {
 export const NOT_COVERED_NARRATIVE = 'Not covered by the sections above: no section explains these changes.';
 
 /**
+ * Every hunk with a place in an explanation: cut as noise on purpose, shown by a section written now, or, after a push,
+ * shown by a kept section. Any other changed hunk is not covered (`notCoveredHunks`).
+ */
+export function placedHunkIds(input: { cut: Iterable<string>; written: Iterable<string>; kept?: Iterable<string> }): Set<string> {
+  return new Set([...input.cut, ...input.written, ...(input.kept ?? [])]);
+}
+
+/**
  * The changed hunks with no place: not shown by a section (kept or written) and not cut as noise. `placed` holds the
  * ids of both. They go to "Other changes".
  */

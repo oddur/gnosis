@@ -12,6 +12,7 @@ import {
   matchPushSections,
   NOT_COVERED_NARRATIVE,
   notCoveredHunks,
+  placedHunkIds,
   placeSections,
   pruneHeads,
   plannedPlacement,
@@ -347,10 +348,12 @@ void test('after a push, every changed hunk is in a section or in the not-covere
   const topics = [['h2', 'h3', 'h0', 'nope'], ['h4', 'h6', 'h8', 'h3']];
   const owners = hunkOwners(topics, new Map(hunks.map((h) => [h.id, h])), cut);
   const written = topics.map((ids, index) => ownedHunkIds(ids, owners, index));
-  const notCovered = notCoveredHunks(hunks, new Set([...cut, ...owners.keys(), ...keptIds])).map((h) => h.id);
+  const placed = placedHunkIds({ cut: cut.keys(), written: owners.keys(), kept: keptIds });
+  const notCovered = notCoveredHunks(hunks, placed).map((h) => h.id);
   assert.deepEqual(notCovered, ['h5', 'h7']);
   const shown = [...keptIds, ...written.flat(), ...notCovered];
   assert.deepEqual([...new Set(shown)].sort(), hunks.map((h) => h.id).filter((id) => !cut.has(id)).sort());
   assert.ok(!shown.includes('h8'), 'a hunk the noise rules cut is not shown as not covered');
+  assert.ok(placed.has('h8') && placed.has('h0') && placed.has('h2') && !placed.has('h5'), 'cut, kept and written hunks have a place');
   assert.ok(NOT_COVERED_NARRATIVE.trim(), 'the group says what it holds');
 });

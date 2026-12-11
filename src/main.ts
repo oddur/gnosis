@@ -232,7 +232,7 @@ import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { wantsBrief, briefActivityNote, BRIEF_MIN_SECTIONS } from '../lib/explanation-brief';
-import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, notCoveredHunks, NOT_COVERED_NARRATIVE, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
+import { autoUpdateDue, countedSections, pruneHeads, matchPushSections, keptUnits, notCoveredHunks, NOT_COVERED_NARRATIVE, placedHunkIds, placeSections, plannedPlacement, reuseActivityLine, reuseBlocker, sectionGist, staleNameCheck, tooFewKept, withoutDanglingRefs, type HeadSeen, type KeptSection, type ReuseInfo, type ReuseSettings } from '../lib/explanation-reuse';
 import { findingRefs, type GroundingSources } from '../lib/explanation-grounding';
 import { withStableIds } from '../lib/section-ids';
 import { writeExplanationBrief } from '../lib/explanation-brief-pass';
@@ -4268,8 +4268,6 @@ async function runExplanationGeneration(
       const plannedTopics = focus ? validateFocusTopics(plan.topics, focus) : plan.topics;
       const plannerNoise = focus ? focusPlannerNoise(plan.noise, plannedTopics, focus) : plan.noise;
       noise = applyNoise(plannedTopics, indexedHunks, ruleCuts, plannerNoise, noiseLevel, plannerEvidence(planningHunks).complete);
-      assignedIds.clear();
-      for (const id of noise.cut.keys()) assignedIds.add(id);
       if (noise.cut.size) console.log(`[main] Reduce noise (${noiseLevel}) left out ${noise.cut.size} hunks`);
 
       // Sort topics by planner's order
@@ -4287,6 +4285,8 @@ async function runExplanationGeneration(
       const owners = focus && cutUnits
         ? hunkOwners(sortedTopics.map((topic) => topic.hunkIds), focus.units, cutUnits)
         : hunkOwners(sortedTopics.map((topic) => topic.hunkIds), hunkMap, noise.cut);
+      // The hunks the written sections show: with Focused sections, those whose every unit has a place.
+      let writtenIds: Iterable<string> = owners.keys();
       if (focus && cutUnits) {
         // Units no section lists: left out and listed, or to "Other changes" when they are small together.
         // A moved old copy follows its new copy: covered when a section owns it, else cut or left over with it.
@@ -4300,9 +4300,11 @@ async function runExplanationGeneration(
             leftOut: [...noise.leftOut, ...movedNoise].sort((a, b) => a.filePath.localeCompare(b.filePath) || a.startLine - b.startLine),
           };
         // A hunk is placed only when every unit of it has a place; any other goes whole to "Other changes".
-        for (const hunkId of leftovers.placed) assignedIds.add(hunkId);
-      } else for (const id of owners.keys()) assignedIds.add(id);
-      for (const id of update?.hunkIds ?? []) assignedIds.add(id);
+        writtenIds = leftovers.placed;
+      }
+      // Every hunk with a place (lib/explanation-reuse.ts `placedHunkIds`); the rest goes to "Other changes".
+      assignedIds.clear();
+      for (const id of placedHunkIds({ cut: noise.cut.keys(), written: writtenIds, kept: update?.hunkIds })) assignedIds.add(id);
       explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${keptCount + idx + 1}`, title: topic.title })) });
       const draftBase: Parameters<typeof explanationBuilds.draftBase>[1] = {
         snapshot: reviewSnapshot,

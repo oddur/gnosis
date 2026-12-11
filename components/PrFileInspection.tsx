@@ -64,7 +64,7 @@ import { ruleHunkTag, type DiffHunkTags, type HunkTag } from '../lib/hunk-tags';
 import type { FileCategory } from '../lib/file-categories';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
-import { unfoldFile, useFold } from '../lib/changes-folds';
+import { newJump, setOpenViewed, unfoldFile, useFold } from '../lib/changes-folds';
 import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
@@ -189,6 +189,13 @@ export function PrFileInspection({
     if (fold) setJumpedOpen(false);
   }, [fold]);
   const collapsed = (viewed || fold > 0) && !jumpedOpen && !focusThreadId && !(symbolTree && heldOpen);
+  // A Viewed file that shows open is what Collapse viewed files folds; one off screen shows collapsed when it returns.
+  const openViewed = viewed && !collapsed;
+  useEffect(() => {
+    if (!foldScope || !openViewed) return;
+    setOpenViewed(foldScope, activeKey, true);
+    return () => setOpenViewed(foldScope, activeKey, false);
+  }, [foldScope, activeKey, openViewed]);
   // A symbol chosen in the file tree opens a file shown collapsed, as a jump to a line does: its diff takes the jump.
   const symbolJump = usePendingSymbolJump(symbolTree ? activeKey : '');
   useEffect(() => {
@@ -1011,6 +1018,8 @@ export function PrFileInspection({
   }
   useEffect(() => {
     if (sourceLine || focusThreadId) {
+      // The jump it handled already, seen again as the file mounts again, leaves a fold made since alone.
+      if (!newJump(foldScope, activeKey, jumpId) && fold) return;
       opened.current = true;
       unfoldFile(foldScope, activeKey);
       setJumpedOpen(true);

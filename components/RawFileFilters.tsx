@@ -30,7 +30,7 @@ export function RawFileFilters({
   tags?: readonly { tag: HunkTag; files: number }[];
   tagOnly?: HunkTag;
   onTagOnly?: (tag: HunkTag | undefined) => void;
-  /** One-shot folds of the files shown now (lib/changes-folds.ts), with how many each would fold. */
+  /** One-shot folds of the files shown now (lib/changes-folds.ts), with how many each would fold; each shows above 0. */
   collapse?: { viewed: number; tests: number; run: (kind: CollapseKind) => void };
 }) {
   const { state, busy } = filters;
@@ -135,16 +135,20 @@ export function RawFileFilters({
             </Button>
           )}
           {/* After the filters and Show only: these fold files once, they hide nothing. */}
-          {collapse && (
+          {collapse && (collapse.viewed > 0 || collapse.tests > 0) && (
             <div className="raw-file-filter-collapse" data-collapse-files="">
               <strong>Collapse now</strong>
               <div>
-                <Button variant="outline" size="sm" disabled={!collapse.viewed} onClick={() => collapse.run('viewed')}>
-                  Collapse viewed files <span>{collapse.viewed}</span>
-                </Button>
-                <Button variant="outline" size="sm" disabled={!collapse.tests} onClick={() => collapse.run('tests')}>
-                  Collapse test files <span>{collapse.tests}</span>
-                </Button>
+                {collapse.viewed > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => collapse.run('viewed')}>
+                    Collapse viewed files <span>{collapse.viewed}</span>
+                  </Button>
+                )}
+                {collapse.tests > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => collapse.run('tests')}>
+                    Collapse test files <span>{collapse.tests}</span>
+                  </Button>
+                )}
               </div>
               <p>Folds the files shown now, once. Show file opens a folded file again.</p>
             </div>

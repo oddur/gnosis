@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { collapseTargets, foldFiles, foldOf, resetFolds, syncFolds, unfoldFile } from '../lib/changes-folds';
+import { collapseTargets, foldFiles, foldOf, newJump, resetFolds, syncFolds, unfoldFile } from '../lib/changes-folds';
 import { effectiveFileKinds, pathFileKinds } from '../lib/file-kinds';
 
 interface File {
@@ -68,4 +68,17 @@ void test('a change to the Viewed mark, by any path, ends the fold; so do a new 
   assert.ok(foldOf('view', 'rev:t', false) > 0, 'the rest stay folded');
   syncFolds('view', isViewed);
   assert.equal(foldOf('view', 'rev:t', false), 0, 'the view closed');
+});
+
+void test('a jump seen again as the file mounts again is not new: a fold made since stays', () => {
+  resetFolds();
+  const jump = { line: 12 };
+  assert.equal(newJump('view', 'rev:a', jump), true);
+  assert.equal(newJump('view', 'rev:a', jump), false, 'the same jump, as the file mounts again');
+  assert.equal(newJump('view', 'rev:a', { line: 12 }), true, 'a new jump to the same line');
+  assert.equal(newJump('other view', 'rev:a', jump), true);
+  assert.equal(newJump(undefined, 'rev:a', jump), true);
+  syncFolds('view', () => false);
+  assert.equal(newJump('view', 'rev:a', jump), true, 'the view closed');
+  resetFolds();
 });
