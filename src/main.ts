@@ -4775,6 +4775,10 @@ async function runExplanationGeneration(
     // A rewrite may move or drop an excerpt: they show only the section's own lines again.
     resolvedSlides = groundedSections.sections;
     for (const [index, slide] of resolvedSlides.entries()) {
+      // What the check removed from this section: its "Can't tell" line (lib/explanation-cant-tell.ts).
+      const removed = groundedSections.perSection[index]?.removed ?? 0;
+      if (removed) slide.groundingRemoved = removed;
+      else delete slide.groundingRemoved;
       const text = excerptPass(slide, index);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;

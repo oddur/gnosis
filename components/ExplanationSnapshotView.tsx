@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
+import { ExplanationCantTell } from './ExplanationCantTell';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -742,6 +743,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     text={(value) => termMarkdown(value, snapshot.terms)}
                     onReadSection={(section) => go(section)}
                     sectionHref={(section) => `#s=${section}`}
+                    cantTell={snapshot.cantTell}
                     outline={outlineNav}
                     diagrams={overviewDiagrams}
                     end={
@@ -981,6 +983,7 @@ function SnapshotSectionView({
             )}
           </ExcerptContext.Provider>
         </TermSectionContext.Provider>
+        <ExplanationCantTell items={section.cantTell} />
         {section.mechanism && (
           <MechanismDiagram scene={section.mechanism} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}

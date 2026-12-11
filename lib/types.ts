@@ -129,6 +129,12 @@ export interface Slide {
    */
   narrativeChecks?: import('./narrative-review').NarrativeCheck[];
   reviewFocus: string | null;
+  /**
+   * Sentences, checks or headings the grounding check removed from this section because they named code its sources do
+   * not show (lib/explanation-grounding-pass.ts): the section's "Can't tell" line (lib/explanation-cant-tell.ts). Absent
+   * when none were removed, and in explanations written before the count was saved.
+   */
+  groundingRemoved?: number;
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
   shownIn?: number[];

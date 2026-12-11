@@ -48,6 +48,7 @@ import { useReviewDependencyGraph } from '../lib/dependency-graph-cache';
 import { useInsertWithoutShift } from './DependencyGraphCard';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
 import { explanationTop } from '../lib/explanation-brief';
+import { explanationCantTell } from '../lib/explanation-cant-tell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
@@ -117,6 +118,11 @@ export function ExplanationReader({
   // Brief under it when the setting is on.
   const opening = useMemo(() => explanationTop(review, writeBriefSetting), [review, writeBriefSetting]);
   const brief = opening.kind === 'brief' ? opening.brief : undefined;
+  // What the explanation as a whole could not determine (lib/explanation-cant-tell.ts), in the Brief.
+  const cantTell = useMemo(
+    () => (brief ? explanationCantTell(review).explanation.map((item) => item.text) : undefined),
+    [brief, review]
+  );
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
   const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), active);
   useBeforeDiffLayoutChange(() => {
@@ -578,6 +584,7 @@ export function ExplanationReader({
             onReadSection={(index) => navigate(index)}
             sectionBadge={(index) => badges[index - 1] && <SinceReadBadge change={badges[index - 1] as 'new' | 'rewritten'} />}
             afterHeadline={sinceReadStrip || undefined}
+            cantTell={cantTell}
             outline={outlineNav}
             context={overviewContext}
             diagrams={overviewStack}

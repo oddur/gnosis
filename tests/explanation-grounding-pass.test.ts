@@ -85,6 +85,8 @@ void test('a rewrite that still names ungrounded code: those sentences are remov
   assert.deepEqual(checkGrounding(result.sections[0].narrative, material), []);
   assert.equal(result.stats.rewritten, 0);
   assert.equal(result.stats.removed, 2);
+  // Each section's own counts, for its "Can't tell" line.
+  assert.deepEqual(result.perSection.map((stats) => stats.removed), [2]);
 });
 
 void test('fail closed: a failed, timed-out or unusable rewrite removes the sentences', async () => {

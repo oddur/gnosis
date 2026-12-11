@@ -1089,6 +1089,39 @@ void app.whenReady().then(async () => {
     await openSavedExplanation('brief=single');
     await waitBrief("!!document.querySelector('.explanation-section')");
     assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer]')"), false);
+    // "Can't tell" (lib/explanation-cant-tell.ts): with no items (the plain `brief` fixture), no line anywhere; with
+    // `cant-tell`, the Brief lists the explanation's items after What it means, and section 2, which lost claims to the
+    // grounding check, ends its text with its own line. Section 1 has none.
+    const sectionText = (section: number) => `document.querySelector('[data-explanation-section="${section}"] .slide-prose')`;
+    await openSavedExplanation('brief');
+    await waitBrief(`!!${intro}?.querySelector('[data-explanation-brief]') && !!${sectionText(2)}`);
+    assert.equal(await js("!!document.querySelector('[data-cant-tell]')"), false, 'no items: no line');
+    await openSavedExplanation('brief&cant-tell');
+    await waitBrief(`!!${intro}?.querySelector('[data-cant-tell=brief]') && !!${sectionText(2)}`);
+    assert.deepEqual(
+      await js(`[...${intro}.querySelectorAll('.explanation-brief-part > h3')].map(h=>h.textContent)`),
+      ['What changed', 'Why', 'What it means', "What this can't tell you"]
+    );
+    const briefItems = await js<string[]>(`[...${intro}.querySelectorAll('[data-cant-tell=brief] li')].map(li=>li.textContent)`);
+    assert.ok(briefItems.length >= 3 && briefItems.length <= 4, JSON.stringify(briefItems));
+    assert.ok(briefItems.some((item) => /^Research ran out of time/.test(item)), 'the research timeout');
+    assert.ok(briefItems.some((item) => /Research left this open: Does any caller rely on the old queue limit\?/.test(item)), 'the open question');
+    assert.ok(briefItems.some((item) => /were removed because the code didn't support them/.test(item)), 'the removal');
+    const sectionLine = (section: number) => `document.querySelector('[data-explanation-section="${section}"] [data-cant-tell=section]')`;
+    await waitBrief(`!!${sectionLine(2)}`);
+    assert.equal(await js(`${sectionLine(2)}.querySelector('h3').textContent`), "Can't tell", 'said in words');
+    assert.match(await js<string>(`${sectionLine(2)}.textContent`), /Some claims in this section were removed/);
+    assert.equal(await js(`!!${sectionLine(1)}`), false, 'section 1 has no items');
+    // At the end of the section's text, in the prose column, never beside the code.
+    assert.equal(await js(`!!${sectionLine(2)}.closest('.explanation-section-text')`), true);
+    await js(`${intro}.querySelector('[data-cant-tell=brief]').scrollIntoView({block:'center'})`);
+    await capture('cant-tell-brief');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('cant-tell-brief-dark');
+    await js(`${sectionLine(2)}.scrollIntoView({block:'center'})`);
+    await capture('cant-tell-section-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    await capture('cant-tell-section');
     // Code-class tags (lib/hunk-tags.ts), with `hunk-tags`: the first two sections' first hunks are Concurrency. Each
     // shows its chip first in its hunk header, with the meaning and source on hover; the count line under the section
     // list counts them, and its name goes to the first, then the next.
