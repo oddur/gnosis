@@ -190,6 +190,7 @@ function decide(env: Record<string, string>, labels: string[] | 'fail') {
         APP_MARKDOWN: 'false',
         SITE: 'false',
         EXTENSION: 'false',
+        WORKER: 'false',
         ...env,
       },
     });
@@ -207,23 +208,27 @@ function decide(env: Record<string, string>, labels: string[] | 'fail') {
 
 void test('the changes job runs the light set on a PR, and the full set on main, for full-ci, and when labels fail', { skip: process.platform === 'win32' }, () => {
   const pr = { EVENT: 'pull_request' };
-  const all = { app: 'true', site: 'true', extension: 'true' };
-  const none = { app: 'false', site: 'false', extension: 'false', heavy: 'false', native: 'false' };
+  const all = { app: 'true', site: 'true', extension: 'true', worker: 'true' };
+  const none = { app: 'false', site: 'false', extension: 'false', worker: 'false', heavy: 'false', native: 'false' };
   const label = (name: string, state = 'open') => ({ ...pr, ACTION: 'labeled', LABEL: name, STATE: state });
   assert.deepEqual(decide(label('bug'), ['bug', 'full-ci']), none, 'another label runs nothing');
   assert.deepEqual(decide({ ...label('bug'), ACTION: 'unlabeled' }, ['full-ci']), none);
   assert.deepEqual(decide(label('full-ci', 'closed'), ['full-ci']), none, 'nothing runs on a closed PR');
-  assert.deepEqual(decide(label('full-ci'), ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
-  assert.deepEqual(decide({ ...label('native-ci'), ACTION: 'unlabeled' }, []), { heavy: 'false', app: 'true', site: 'false', extension: 'false', native: 'false' });
-  assert.deepEqual(decide(pr, ['bug']), { heavy: 'false', app: 'true', site: 'false', extension: 'false', native: 'false' });
-  assert.deepEqual(decide(pr, ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
+  assert.deepEqual(decide(label('full-ci'), ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', worker: 'false', native: 'true' });
+  assert.deepEqual(decide({ ...label('native-ci'), ACTION: 'unlabeled' }, []), { heavy: 'false', app: 'true', site: 'false', extension: 'false', worker: 'false', native: 'false' });
+  assert.deepEqual(decide(pr, ['bug']), { heavy: 'false', app: 'true', site: 'false', extension: 'false', worker: 'false', native: 'false' });
+  assert.deepEqual(decide(pr, ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', worker: 'false', native: 'true' });
   assert.deepEqual(decide(pr, ['native-ci']), { heavy: 'false', ...all, native: 'true' });
   assert.deepEqual(decide(pr, 'fail'), { ...all, heavy: 'true', native: 'true' });
   assert.deepEqual(decide({ ...pr, SHARED: 'true' }, []), { heavy: 'false', ...all, native: 'false' });
-  assert.deepEqual(decide({ ...pr, APP: 'false' }, ['full-ci']), { heavy: 'true', app: 'false', site: 'false', extension: 'false', native: 'false' });
+  assert.deepEqual(decide({ ...pr, APP: 'false' }, ['full-ci']), { heavy: 'true', app: 'false', site: 'false', extension: 'false', worker: 'false', native: 'false' });
+  // The share Worker's tests: on a PR when share/ or the reader's files change, and on every push to main that changes the app.
+  assert.equal(decide({ ...pr, WORKER: 'true' }, []).worker, 'true');
+  assert.equal(decide({ EVENT: 'push', PR: '', WORKER: 'false' }, 'fail').worker, 'true');
+  assert.equal(decide({ EVENT: 'push', PR: '', WORKER: 'false', APP: 'false' }, 'fail').worker, 'false', 'a docs-only push skips it');
   assert.deepEqual(decide({ ...pr, LISTED: 'failure' }, []), { heavy: 'false', ...all, native: 'false' });
-  assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
-  assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', native: 'false' });
+  assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', worker: 'true', native: 'true' });
+  assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', worker: 'false', native: 'false' });
   assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
   const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc', RUN_ID: '9' };
   assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the runs cannot be read');
