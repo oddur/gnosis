@@ -222,7 +222,8 @@ function readIntent(raw: unknown): EvalDiagramIntent | undefined {
 }
 
 function readAttempt(raw: Loose): EvalAttempt {
-  const stage = raw.stage === 'fix' || raw.stage === 'repair' || raw.stage === 'fallback' ? raw.stage : 'generate';
+  // The shortening call after a fix is a fix too.
+  const stage = raw.stage === 'shorten' ? 'fix' : raw.stage === 'fix' || raw.stage === 'repair' || raw.stage === 'fallback' ? raw.stage : 'generate';
   const review = record(raw.review) ? raw.review : {};
   const verdict =
     review.verdict === 'ok' || review.verdict === 'fix' || review.verdict === 'reject' ? review.verdict : undefined;

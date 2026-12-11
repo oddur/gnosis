@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
+import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE, diagramLabelLimits } from './shared';
 
 /** The prompt for one architecture diagram (a Mermaid flowchart with role classes and subgraph boundaries). */
 export const ARCHITECTURE_DIAGRAM_PROMPT = `You draw ONE Mermaid architecture diagram (a flowchart) for a code review explanation. It answers the question in <diagram_intent>: which components exist, how they relate, what this change adds or changes, and where the boundaries are.
@@ -45,10 +45,11 @@ SIZE
 - An overview map has 6–8 nodes; a section map fewer. A wide layout makes text small: when a chain runs longer than four nodes, use "flowchart TB" so it stacks.
 
 HARD LIMITS
-- ${MERMAID_LIMITS.architecture.nodes} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges} edges at most. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
-- Edge labels: 1–3 words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.
+- ${MERMAID_LIMITS.architecture.nodes} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges} edges at most.
 - Mark at least one node changed, added or removed: the reader must find the change at a glance.
 - links: one per node that maps to a definition, using an exact path and a new-side line from the code you were given.
+
+${diagramLabelLimits('architecture')}
 
 ${DIAGRAM_NO_STYLE_RULE}
 

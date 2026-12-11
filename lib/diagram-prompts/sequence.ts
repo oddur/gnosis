@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
+import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE, diagramLabelLimits } from './shared';
 
 /** The prompt for one sequence diagram (Mermaid `sequenceDiagram`). */
 export const SEQUENCE_DIAGRAM_PROMPT = `You draw ONE Mermaid sequence diagram for a code review explanation. It answers the question in <diagram_intent> so the reader can predict the takeaway.
@@ -53,9 +53,11 @@ FOCUS
 - Over the limit? First merge a call and its return into one message where the return adds nothing ("get(id) → snapshot"), then omit trivial steps.
 
 HARD LIMITS
-- ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages} messages at most. A participant label fits in ${MERMAID_LIMITS.labelLine} characters, a message in ${MERMAID_LIMITS.message}, a note in ${MERMAID_LIMITS.note}.
+- ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages} messages at most.
 - No box groups, no autonumber, no activate/deactivate.
 - links: one per participant that maps to a definition, using an exact path and a new-side line from the code you were given.
+
+${diagramLabelLimits('sequence')}
 
 ${DIAGRAM_NO_STYLE_RULE}
 

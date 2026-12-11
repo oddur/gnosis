@@ -1,3 +1,8 @@
+import { CLASS_LIMITS } from '../class-diagram';
+import { DECISION_LIMITS } from '../decision-diagram';
+import { MERMAID_LIMITS } from '../mermaid-diagram';
+import { STATE_LIMITS } from '../state-diagram';
+
 /** Rules every diagram prompt shares (lib/diagram-prompts/*.ts). */
 export const DIAGRAM_FAITHFUL_RULES = `FAITHFUL
 - Every node, edge, participant and message must be supported by the code you are given. An import is not a call. Leave out anything you cannot verify; never invent behaviour, timings or guarantees.
@@ -22,3 +27,30 @@ export const DIAGRAM_OMIT_RULE = `If the code does not support the intended diag
  * never an interactive explainer or an animated mechanism. Every prompt that can propose a simulation carries it.
  */
 export const DECISION_NOT_SIMULATION = `A fixed, ordered set of checks or branches (guards, validation, permission checks, routing, fallback chains, feature-flag branching) is a static decision diagram, never a simulation. Use a simulation only when state changes over time (queues, races, retries, rate limits).`;
+
+/** The Mermaid diagram kinds, each with its own free checks. */
+export type MermaidDiagramKind = 'sequence' | 'architecture' | 'decision' | 'state' | 'class';
+
+/**
+ * Every label length the kind's free checks enforce (lib/mermaid-diagram.ts, lib/decision-diagram.ts,
+ * lib/state-diagram.ts, lib/class-diagram.ts), from their constants. Each Mermaid prompt states it, and the one
+ * shortening call after the fix restates it (lib/diagram-pipeline.ts).
+ */
+export function diagramLabelLimits(kind: MermaidDiagramKind): string {
+  const lines = [
+    `- Every label line (a node, state, type or participant name, and each line of a label broken with <br/>) fits in ${MERMAID_LIMITS.labelLine} characters, and a whole label, all its lines together, in ${MERMAID_LIMITS.label}.`,
+  ];
+  if (kind === 'architecture')
+    lines.push(
+      `- An edge label: 1–${MERMAID_LIMITS.edgeWords} words, at most ${MERMAID_LIMITS.edgeChars} characters, plus an optional condition in parentheses of at most ${MERMAID_LIMITS.edgeCondition} characters.`
+    );
+  if (kind === 'sequence') lines.push(`- A message fits in ${MERMAID_LIMITS.message} characters, a note in ${MERMAID_LIMITS.note}.`);
+  if (kind === 'decision') lines.push(`- A condition in a diamond is at most ${DECISION_LIMITS.conditionWords} words.`);
+  if (kind === 'state')
+    lines.push(`- A trigger is at most ${STATE_LIMITS.triggerWords} words, its tag and guard aside, and at most ${STATE_LIMITS.triggerChars} characters with its guard.`);
+  if (kind === 'class')
+    lines.push(`- A member line fits in ${CLASS_LIMITS.member} characters. A relation label is 1–${CLASS_LIMITS.relationWords} words.`);
+  return `LABEL LENGTH (checked by code; a label over a limit fails the diagram)
+${lines.join('\n')}
+- Over a limit? Keep the code's names and drop the other words, or break a node label with <br/>. Never put a full call with all its arguments in a label.`;
+}
