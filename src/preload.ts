@@ -201,6 +201,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   clearGitHubCache: (): Promise<void> => ipcRenderer.invoke('clear-github-cache'),
   storageSizes: (): Promise<{ savedWorkBytes: number; githubCacheBytes: number }> =>
     ipcRenderer.invoke('storage-sizes'),
+  /** The usage history's calls and size on disk (src/model-usage-store.ts). */
+  usageHistorySize: (): Promise<{ calls: number; bytes: number }> => ipcRenderer.invoke('usage-history-size'),
+  /** Empties the usage history; returns its size after. */
+  clearUsageHistory: (): Promise<{ calls: number; bytes: number }> => ipcRenderer.invoke('usage-history-clear'),
   getPreparedInventories: (revisions: InspectionRevision[]): Promise<PreparedInventories> =>
     ipcRenderer.invoke('prepared-inventories', revisions),
   preparePrReview: (url: string, revision: { baseSha: string; headSha: string }): Promise<void> =>
@@ -355,8 +359,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   diagnosticsReport: (): Promise<unknown> => ipcRenderer.invoke('diagnostics-report'),
   /** Saves one diagnostics file: app, system and startup details, sync health, and this window's slow interactions. */
-  exportDiagnostics: (renderer?: import('../lib/diagnostics').RendererDiagnostics): Promise<string | null> =>
-    ipcRenderer.invoke('export-diagnostics', renderer),
+  exportDiagnostics: (
+    renderer?: import('../lib/diagnostics').RendererDiagnostics,
+    options?: { includeUsageTargets?: boolean }
+  ): Promise<string | null> => ipcRenderer.invoke('export-diagnostics', renderer, options),
   refreshOpenPr: (urls: string[]) => ipcRenderer.send('refresh-open-pr', urls),
   refreshQueueRows: (urls: string[]) => ipcRenderer.send('refresh-queue-rows', urls),
   prOpenViewHover: (targets: OpenTarget[]) => ipcRenderer.send('pr-open-view-hover', targets),
