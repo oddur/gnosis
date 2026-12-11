@@ -7339,7 +7339,9 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:opacity 140ms ease, stroke-width 140ms ease; }
 .explanation-diagram-mermaid svg[data-hover] :is(.flowchart-link, path[data-id]):not(.dg-hot) { opacity:.22; }
 .explanation-diagram-mermaid svg[data-hover] .edgeLabel { opacity:.35; }
-.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]).dg-hot { stroke:var(--ring) !important;stroke-width:2px !important; }
+/* The dependency graph's edges (it marks nodes with .dg-status) keep their own colour when hot, so the arrowhead
+   matches; the other edges fading is the emphasis. */
+.explanation-diagram-mermaid:not(:has(.dg-status)) :is(.flowchart-link, path[data-id]).dg-hot { stroke:var(--ring) !important;stroke-width:2px !important; }
 .explanation-diagram-mermaid g.node.dg-hot :is(rect, polygon, circle, ellipse, path).label-container { stroke:var(--ring); }
 @media (prefers-reduced-motion: reduce) {
   .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
@@ -7390,6 +7392,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .dependency-glyph[data-mark='removed'] { color:var(--color-danger); }
 .dependency-glyph[data-mark='changed'] { color:var(--ring); }
 .dependency-glyph[data-mark='moved'] { color:var(--foreground); }
+/* A move's import or call, before or after: neutral, as the picture draws it. */
+.dependency-list-row[data-ref$=':moved'] > .dependency-glyph { color:var(--muted-foreground); }
 .dependency-list-name { overflow-wrap:anywhere; }
 .dependency-list-name[data-mark='removed'] { color:var(--muted-foreground);text-decoration:line-through;text-decoration-thickness:1px; }
 .dependency-list-note { color:var(--muted-foreground);font-size:var(--type-caption);font-weight:400; }

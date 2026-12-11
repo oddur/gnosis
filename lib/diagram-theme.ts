@@ -216,16 +216,25 @@ export function dependencyGraphClassDefs(tokens: DiagramTokens): string {
 
 /**
  * The dependency graph's edge colours by index (lib/dependency-graph-display.ts writes one edge per line): added
- * (`==>`) in the diff's added ink, removed (`-.->`) in its removed ink. Unchanged edges keep the line colour.
+ * (`==>`) in the diff's added ink, removed (`-.->`) in its removed ink. Unchanged edges, and a move's edges (after
+ * `%% move`), keep the line colour: a move is not an added or removed import.
  */
 function dependencyGraphLinkStyles(source: string, tokens: DiagramTokens): string[] {
   const added: number[] = [];
   const removed: number[] = [];
   let index = 0;
+  let moved = false;
   for (const line of source.split('\n')) {
-    if (/\s==>/.test(line)) added.push(index++);
-    else if (/\s-\.->/.test(line)) removed.push(index++);
-    else if (/\s-->/.test(line)) index++;
+    if (/^\s*%% move\s*$/.test(line)) {
+      moved = true;
+      continue;
+    }
+    const edge = /\s==>/.test(line) ? 'added' : /\s-\.->/.test(line) ? 'removed' : /\s-->/.test(line) ? 'unchanged' : undefined;
+    if (!edge) continue;
+    if (!moved && edge === 'added') added.push(index);
+    else if (!moved && edge === 'removed') removed.push(index);
+    index++;
+    moved = false;
   }
   return [
     ...(added.length ? [`linkStyle ${added.join(',')} stroke:${tokens.success}`] : []),

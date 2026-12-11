@@ -71,8 +71,9 @@ function pictureShape(data: DependencyDiagramData, open: ReadonlySet<string>) {
   for (const line of source.split('\n')) {
     const match = /^\s+(\w+) (==>|-\.->|-->)(?:\|([^|]*)\|)? (\w+)$/.exec(line);
     if (!match) continue;
-    const status = match[2] === '==>' ? 'added' : match[2] === '-.->' ? 'removed' : 'unchanged';
     const moved = match[3] === 'before the move' || match[3] === 'after the move';
+    // A move's edges are drawn neutral: dashed before the move, solid after it.
+    const status = moved ? (match[2] === '-.->' ? 'removed' : 'added') : match[2] === '==>' ? 'added' : match[2] === '-.->' ? 'removed' : 'unchanged';
     edges.push(`${ids.get(match[1])}→${ids.get(match[4])}:${status}${moved ? ':moved' : ''}`);
   }
   return { nodes: nodes.sort(), edges: edges.sort() };
@@ -122,7 +123,17 @@ void test('a moved node: its old place is drawn, the edges it had there removed 
   const { source } = dependencyMermaid(data);
   assert.match(source, /m0[0-9a-z]+\["save\(\)<br\/>moved from a\.ts"\]:::changed/, 'the "moved from" note stays');
   assert.match(source, /-\.->\|before the move\|/);
-  assert.match(source, /==>\|after the move\|/);
+  assert.match(source, /%% move\n\s+\w+ -->\|after the move\|/);
+  assert.match(source, /%% move\n\s+\w+ -\.->\|before the move\|/);
+  // A move-only change has no added or removed import to colour: its edges keep the line colour in both themes.
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const styles = prepareMermaid(source, 'architecture', tokens, theme === 'dark')
+      .split('\n')
+      .filter((line) => line.startsWith('linkStyle'));
+    assert.deepEqual(styles, [], `${theme}: no success or danger link styles`);
+  }
+  assert.deepEqual(legendMarks(displayGraph(data)), ['edge-moved', 'node-moved']);
   // A move is counted as a move, not as an added and a removed call.
   assert.deepEqual(parts(data), [
     ['definitions', 2, 0, 0],
@@ -220,7 +231,7 @@ void test('the list as text: glyphs for added, removed, changed and moved, group
 
 void test('the legend names the marks drawn, in a fixed order, and the card folds it past the limit', () => {
   assert.deepEqual(legendMarks(displayGraph(modulesOf())), ['edge-added', 'edge-removed', 'edge-unchanged', 'node-added', 'node-changed', 'fold', 'cycle']);
-  assert.deepEqual(legendMarks(displayGraph(callsOf())), ['edge-added', 'edge-removed', 'node-added', 'node-moved']);
+  assert.deepEqual(legendMarks(displayGraph(callsOf())), ['edge-added', 'edge-removed', 'edge-moved', 'node-added', 'node-moved']);
   assert.ok(legendMarks(displayGraph(modulesOf())).length > LEGEND_LIMIT, 'the fixture has more marks than the legend shows at first');
 });
 
@@ -254,9 +265,11 @@ void test('the picture draws its change in the diff hues: green added, red remov
       // Changed keeps the accent ring, never green or red.
       assert.match(classDef('changed'), new RegExp(`stroke:${tokens.ring},`));
       assert.doesNotMatch(classDef('changed'), new RegExp(`${tokens.success}|${tokens.danger}`));
-      // Each added edge (==>) and removed one (-.->) is coloured by its index; unchanged edges keep the line colour.
-      const edges = source.split('\n').filter((line) => /\s(?:==>|-\.->|-->)/.test(line));
-      const indexes = (pattern: RegExp) => edges.flatMap((line, index) => (pattern.test(line) ? [index] : [])).join(',');
+      // Each added edge (==>) and removed one (-.->) is coloured by its index; unchanged edges, and a move's edges
+      // (after `%% move`), keep the line colour.
+      const lines = source.split('\n');
+      const edges = lines.flatMap((line, at) => (/\s(?:==>|-\.->|-->)/.test(line) ? [{ line, moved: /^\s*%% move$/.test(lines[at - 1]) }] : []));
+      const indexes = (pattern: RegExp) => edges.flatMap((edge, index) => (!edge.moved && pattern.test(edge.line) ? [index] : [])).join(',');
       if (indexes(/==>/)) assert.ok(prepared.includes(`linkStyle ${indexes(/==>/)} stroke:${tokens.success}`), 'added edges in green');
       if (indexes(/-\.->/)) assert.ok(prepared.includes(`linkStyle ${indexes(/-\.->/)} stroke:${tokens.danger}`), 'removed edges in red');
     }
