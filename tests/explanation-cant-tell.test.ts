@@ -57,6 +57,12 @@ void test('an open question is cut at its first question mark, never inside code
   const long = shortQuestion(`${'word '.repeat(46)}\`${'x'.repeat(30)}\` tail?`);
   assert.ok(long.endsWith('…') && long.length <= 240, long);
   assert.equal((long.match(/`/g) ?? []).length % 2, 0, `no open code span: ${long}`);
+  // A mark followed by closing emphasis or a quote ends the question too.
+  assert.equal(shortQuestion('Is it *really safe?* More.'), 'Is it *really safe?*');
+  assert.equal(shortQuestion('Is it “safe?” More.'), 'Is it “safe?”');
+  // A cut never leaves emphasis open: the open run goes with the rest.
+  const bold = shortQuestion(`${'word '.repeat(40)}**${'bold '.repeat(20)}** tail?`);
+  assert.ok(bold.endsWith('…') && !bold.includes('**'), bold);
   const link = shortQuestion(`${'word '.repeat(46)}[a link](https://x.test/${'p'.repeat(30)}) tail?`);
   assert.ok(!link.includes('[') && link.endsWith('…'), link);
 });
@@ -109,15 +115,29 @@ void test('overview removals: listed only where the overview text shows; older e
   const overview = explanationCantTell(input, [], 'overview').explanation;
   assert.deepEqual(summary(overview), [['grounding', undefined]]);
   assert.match(overview[0].text, /overview/);
-  // Saved before the counts: one line without places, wherever section 0 shows it.
-  for (const top of ['brief', 'overview', 'single'] as const) {
+  // A single section that shows the overview's summary under it lists the overview's removals; one that does not, none.
+  const one = { slides: slides(1), verification: verification(undefined, 1), overviewGroundingRemoved: 1 };
+  assert.deepEqual(summary(explanationCantTell(one, [], 'single-summary').explanation), [['grounding', undefined]]);
+  assert.match(explanationCantTell(one, [], 'single-summary').explanation[0].text, /overview/);
+  assert.deepEqual(explanationCantTell(one, [], 'single').explanation, []);
+  // Saved before the counts: one line without places where the overview text may show; none in the Brief, which hides it.
+  for (const top of ['overview', 'single', 'single-summary'] as const) {
     const old = explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) }, [], top);
     assert.deepEqual(summary(old.explanation), [['grounding', undefined]], top);
     assert.deepEqual(old.sections, [[], []]);
   }
+  assert.deepEqual(explanationCantTell({ slides: slides(2), verification: verification(undefined, 2) }, [], 'brief').explanation, []);
   assert.equal(cantTellTop(true, 3), 'brief');
   assert.equal(cantTellTop(false, 3), 'overview');
   assert.equal(cantTellTop(true, 1), 'single');
+  assert.equal(cantTellTop(false, 1, true), 'single-summary');
+});
+
+void test('a section title in the grounding sentence has its Markdown escaped', () => {
+  const [item] = cantTellItems({ slides: [{ title: 'Fix `parse` in *core* [docs]', groundingRemoved: 1 }, { title: 'Other' }] });
+  assert.match(item.text, /\\`parse\\`/);
+  assert.match(item.text, /\\\*core\\\*/);
+  assert.match(item.text, /\\\[docs\\\]/);
 });
 
 
@@ -125,7 +145,8 @@ void test('items are deduplicated per place and capped: 3 per section, 4 for the
   const grouped = groupCantTell(
     [
       { text: 'Research left this open: Is it safe?', source: 'open-question' },
-      { text: 'research left this open — is it safe', source: 'open-question' },
+      { text: '  research left   this open: is it safe ', source: 'open-question' },
+      { text: 'Research left this open: is it `safe`?', source: 'open-question' },
       ...Array.from({ length: 6 }, (_, i) => ({ text: `Explanation item ${i}.`, source: 'research' })),
       ...Array.from({ length: 5 }, (_, i) => ({ text: `Section item ${i}.`, source: 'coverage', section: 2 })),
       { text: 'Section item 0.', source: 'coverage', section: 1 },
@@ -135,7 +156,8 @@ void test('items are deduplicated per place and capped: 3 per section, 4 for the
     2
   );
   assert.equal(grouped.explanation.length, MAX_EXPLANATION_CANT_TELL);
-  assert.equal(grouped.explanation.filter((item) => /is it safe/i.test(item.text)).length, 1, 'same words, once');
+  assert.equal(grouped.explanation.filter((item) => /is it safe/i.test(item.text)).length, 1, 'same text, once');
+  assert.equal(grouped.explanation.filter((item) => /`safe`/.test(item.text)).length, 1, 'code marks make another item');
   assert.equal(grouped.sections[1].length, MAX_SECTION_CANT_TELL);
   assert.deepEqual(grouped.sections[0].map((item) => item.text), ['Section item 0.'], 'deduplicated within a place only');
 });

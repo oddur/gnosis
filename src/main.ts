@@ -5048,7 +5048,9 @@ async function runExplanationGeneration(
       webSources: aiResult?.webSources,
       ...(savedFindings.length ? { findings: savedFindings } : {}),
       ...(reviewOpenPoints.length ? { openPoints: reviewOpenPoints } : {}),
-      overviewGroundingRemoved,
+      // Kept sections from an explanation saved before the counts: their removals are unknown, so it stays unset and the
+      // older one-line fallback still applies (lib/explanation-cant-tell.ts).
+      ...(update?.kept.length && typeof update.previous.overviewGroundingRemoved !== 'number' ? {} : { overviewGroundingRemoved }),
       // The verification note (lib/explanation-verification.ts), built from what was read and checked.
       verification: {
         ...(worktree ? { worktree: true } : {}),

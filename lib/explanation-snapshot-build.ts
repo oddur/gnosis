@@ -569,7 +569,8 @@ export async function buildExplanationSnapshot(
   // at the end of its text, the explanation's in the Brief, else the overview, else after a single section's text.
   const cantTell = explanationCantTell(review);
   const cantTellText = (items: readonly CantTellItem[] | undefined) =>
-    (items ?? []).map((item) => linked(showHiddenCharacters(withoutCodeBlocks(item.text, code)), CANT_TELL_MAX));
+    // Prepared as the Brief's prose is: finding references as links, symbol links, hidden characters as markers.
+    (items ?? []).map((item) => showHiddenCharacters(linked(withoutCodeBlocks(exportFindingMarkdown(item.text, review.findings, repos), code), CANT_TELL_MAX)));
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };

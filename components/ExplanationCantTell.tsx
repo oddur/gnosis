@@ -30,8 +30,8 @@ export function ExplanationCantTell({
         {title}
       </h3>
       <ul className="explanation-cant-tell-list">
-        {shown.map((item) => (
-          <li key={item}>
+        {shown.map((item, index) => (
+          <li key={index}>
             <Markdown className="reading-prose">{item}</Markdown>
           </li>
         ))}

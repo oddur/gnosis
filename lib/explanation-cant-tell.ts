@@ -32,9 +32,10 @@ export interface CantTell {
 
 /**
  * Where section 0 shows the explanation-level items: the Brief (the overview's text is hidden), the Change overview, or
- * after the text of a single section, which has no overview.
+ * after the text of a single section, which has no overview; `single-summary` when the overview's summary shows under
+ * that section (lib/explanation-shape.ts `singleSectionSummary`).
  */
-export type CantTellTop = 'brief' | 'overview' | 'single';
+export type CantTellTop = 'brief' | 'overview' | 'single' | 'single-summary';
 
 export const MAX_SECTION_CANT_TELL = 3;
 export const MAX_EXPLANATION_CANT_TELL = 4;
@@ -95,29 +96,62 @@ function markdownPieces(text: string): { text: string; atomic: boolean }[] {
   return pieces;
 }
 
+/** Closing emphasis or a closing quote, which may follow a question's mark before the space that ends it. */
+const CLOSERS = new Set(['*', '_', '"', "'", '”', '’']);
+
+/** The pieces up to the first emphasis run still open at their end (`*`, `**`, `_`…), so a cut never leaves one open. */
+function withoutOpenEmphasis(pieces: readonly { text: string; atomic: boolean }[]) {
+  const open: { run: string; index: number }[] = [];
+  const word = (index: number) => /[\p{L}\p{N}]/u.test(pieces[index]?.text ?? '');
+  for (let i = 0; i < pieces.length; ) {
+    const mark = pieces[i].text;
+    if (pieces[i].atomic || (mark !== '*' && mark !== '_')) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < pieces.length && !pieces[j].atomic && pieces[j].text === mark) j++;
+    const run = mark.repeat(j - i);
+    // An underscore inside a word (snake_case) is not emphasis.
+    if (!(mark === '_' && word(i - 1) && word(j))) {
+      if (open.at(-1)?.run === run) open.pop();
+      else open.push({ run, index: i });
+    }
+    i = j;
+  }
+  return open.length ? pieces.slice(0, open[0].index) : pieces;
+}
+
 /**
- * An open question as one item: up to its first question mark outside code and links, or the whole point when it has
- * none there. Past the length limit it is cut with an ellipsis, never inside a code span or a link: one that does not
- * fit is left out. The open points list keeps the text whole.
+ * An open question as one item: up to its first question mark outside code and links (with any closing emphasis or
+ * quote after it), or the whole point when it has none there. Past the length limit it is cut with an ellipsis, never
+ * inside a code span or a link (one that does not fit is left out), and never leaving emphasis open. The open points
+ * list keeps the text whole.
  */
 export function shortQuestion(point: string): string {
   const pieces = markdownPieces(point.replace(/\s+/g, ' ').trim());
-  const end = pieces.findIndex(
-    (piece, index) => !piece.atomic && piece.text === '?' && (pieces[index + 1]?.text ?? ' ') === ' '
-  );
-  const kept = end >= 0 ? pieces.slice(0, end + 1) : pieces;
+  let end = -1;
+  for (let i = 0; i < pieces.length && end < 0; i++) {
+    if (pieces[i].atomic || pieces[i].text !== '?') continue;
+    let j = i + 1;
+    while (j < pieces.length && !pieces[j].atomic && CLOSERS.has(pieces[j].text)) j++;
+    if ((pieces[j]?.text ?? ' ') === ' ') end = j;
+  }
+  const kept = end >= 0 ? pieces.slice(0, end) : pieces;
   const whole = kept.map((piece) => piece.text).join('');
   if (whole.length <= MAX_QUESTION_LENGTH) return whole;
-  let out = '';
+  const cut: { text: string; atomic: boolean }[] = [];
+  let length = 0;
   for (const piece of kept) {
-    if (out.length + piece.text.length > MAX_QUESTION_LENGTH - 1) break;
-    out += piece.text;
+    if (length + piece.text.length > MAX_QUESTION_LENGTH - 1) break;
+    cut.push(piece);
+    length += piece.text.length;
   }
-  return `${out.trimEnd()}…`;
+  return `${withoutOpenEmphasis(cut).map((piece) => piece.text).join('').trimEnd()}…`;
 }
 
-/** A section title inside a sentence: one line, in quotes. */
-const quoted = (title: string) => `“${title.replace(/\s+/g, ' ').trim()}”`;
+/** A section title inside a sentence: one line, in quotes, its Markdown characters escaped so it reads as written. */
+const quoted = (title: string) => `“${title.replace(/\s+/g, ' ').trim().replace(/[\\`*_[\]()<>#|~!]/g, '\\$&')}”`;
 
 function namedSections(titles: readonly string[]): string {
   const named = titles.slice(0, NAMED_SECTIONS).map(quoted);
@@ -141,15 +175,17 @@ export function cantTellItems(input: CantTellInput, top: CantTellTop = 'brief'):
     !slide.draftStatus && removedCount(slide.groundingRemoved) ? [{ index, title: slide.title }] : []
   );
   const counted = typeof input.overviewGroundingRemoved === 'number';
-  if (removedIn.length && top !== 'single')
+  const single = top === 'single' || top === 'single-summary';
+  if (removedIn.length && !single)
     items.push({
       text: `Some claims about ${namedSections(removedIn.map((slide) => slide.title))} ${REMOVED}`,
       source: 'grounding',
     });
-  if (counted && removedCount(input.overviewGroundingRemoved) && top === 'overview')
+  if (counted && removedCount(input.overviewGroundingRemoved) && (top === 'overview' || top === 'single-summary'))
     items.push({ text: `Some claims in the overview ${REMOVED}`, source: 'grounding' });
-  // An explanation saved before the counts were kept: one line without places.
-  if (!counted && !removedIn.length && verification && verification.grounding.removed > 0)
+  // An explanation saved before the counts were kept: one line without places. Not in the Brief, which hides the
+  // overview, where the removals may have been.
+  if (!counted && !removedIn.length && top !== 'brief' && verification && verification.grounding.removed > 0)
     items.push({ text: `Some claims ${REMOVED}`, source: 'grounding' });
   for (const point of input.openPoints ?? []) {
     if (typeof point !== 'string' || !point.trim()) continue;
@@ -160,8 +196,13 @@ export function cantTellItems(input: CantTellInput, top: CantTellTop = 'brief'):
   return items;
 }
 
-/** Two items that say the same thing: the same words, whatever the case, spacing and punctuation. */
-const sameKey = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** Two items that say the same thing: the same text, whatever the case, spacing and trailing punctuation. */
+const sameKey = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[\s.!?…:;,]+$/u, '');
 
 /**
  * Items grouped by where they show: deduplicated within each place, in the order given, at most
@@ -201,6 +242,9 @@ export function explanationCantTell(
   return groupCantTell([...cantTellItems(input, top), ...extra], input.slides.length);
 }
 
-/** Where section 0 shows the explanation-level items, from whether there is a Brief and how many sections. */
-export const cantTellTop = (hasBrief: boolean, sections: number): CantTellTop =>
-  sections === 1 ? 'single' : hasBrief ? 'brief' : 'overview';
+/**
+ * Where section 0 shows the explanation-level items, from whether there is a Brief, how many sections, and whether a
+ * single section shows the overview's summary under it.
+ */
+export const cantTellTop = (hasBrief: boolean, sections: number, singleSummary = false): CantTellTop =>
+  sections === 1 ? (singleSummary ? 'single-summary' : 'single') : hasBrief ? 'brief' : 'overview';

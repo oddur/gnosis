@@ -120,12 +120,13 @@ export function ExplanationReader({
   const opening = useMemo(() => explanationTop(review, writeBriefSetting), [review, writeBriefSetting]);
   const brief = opening.kind === 'brief' ? opening.brief : undefined;
   // What the explanation as a whole could not determine (lib/explanation-cant-tell.ts): in the Brief, else in the
-  // Change overview, else after a single section's text.
-  const cantTell = useMemo(
-    () =>
-      explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length)).explanation.map((item) => item.text),
-    [brief, review]
-  );
+  // Change overview, else after a single section's text (with the overview's removals when its summary shows there).
+  const cantTell = useMemo(() => {
+    const singleSummary = review.slides.length === 1 && !!singleSectionSummary(review.summary, review.slides[0].narrative);
+    return explanationCantTell(review, [], cantTellTop(!!brief, review.slides.length, singleSummary)).explanation.map(
+      (item) => item.text
+    );
+  }, [brief, review]);
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
   const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), active);
   useBeforeDiffLayoutChange(() => {
@@ -616,7 +617,7 @@ export function ExplanationReader({
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
           )}
-          <ExplanationCantTell items={cantTell} variant="overview" />
+          <ExplanationCantTell items={cantTell.map(briefText)} variant="overview" />
           <ExplanationOpenPoints points={review.openPoints} />
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
@@ -653,7 +654,7 @@ export function ExplanationReader({
                 {singleSectionSummary(review.summary, s.narrative) && (
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
-                <ExplanationCantTell items={cantTell} variant="overview" />
+                <ExplanationCantTell items={cantTell.map(briefText)} variant="overview" />
                 <ExplanationOpenPoints points={review.openPoints} />
                 {lookCloselyLine}
                 {overviewContext}
