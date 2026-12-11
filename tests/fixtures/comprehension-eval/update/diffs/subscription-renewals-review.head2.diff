@@ -41,6 +41,84 @@ index 7a8b2b8..316feca 100644
      repository.save(subscription)
 -    return jsonify(plan=subscription.plan)
 +    return jsonify(plan=subscription.plan, charged_cents=charge)
+diff --git a/billing/invoices.py b/billing/invoices.py
+new file mode 100644
+index 0000000..89f669d
+--- /dev/null
++++ b/billing/invoices.py
+@@ -0,0 +1,38 @@
++from dataclasses import dataclass, field
++from datetime import date
++
++from .settings import TAX_RATES
++
++
++@dataclass
++class InvoiceLine:
++    description: str
++    amount_cents: int
++
++
++@dataclass
++class Invoice:
++    number: str
++    customer_id: str
++    issued_on: date
++    lines: list[InvoiceLine] = field(default_factory=list)
++    tax_cents: int = 0
++
++    @property
++    def total_cents(self) -> int:
++        return sum(line.amount_cents for line in self.lines) + self.tax_cents
++
++
++def invoice_number(issued_on: date, sequence: int) -> str:
++    """INV-2026-00042: the year and a sequence that restarts each year, padded to five digits."""
++    return f"INV-{issued_on.year}-{sequence:05d}"
++
++
++def build_invoice(customer, charges, issued_on: date, sequence: int) -> Invoice:
++    """One invoice for a customer's charges of a period. Tax follows the customer's country; unknown countries pay none."""
++    invoice = Invoice(invoice_number(issued_on, sequence), customer.id, issued_on)
++    for charge in charges:
++        invoice.lines.append(InvoiceLine(charge.reason, charge.amount_cents))
++    rate = TAX_RATES.get(customer.country, 0)
++    invoice.tax_cents = round(sum(line.amount_cents for line in invoice.lines) * rate)
++    return invoice
+diff --git a/billing/jobs/reminders.py b/billing/jobs/reminders.py
+new file mode 100644
+index 0000000..72681ab
+--- /dev/null
++++ b/billing/jobs/reminders.py
+@@ -0,0 +1,28 @@
++from datetime import datetime, timedelta
++
++# Days before the period ends when the customer is reminded that the subscription renews.
++REMINDER_DAYS = (7, 1)
++
++
++def reminders_due(subscription, now: datetime) -> list[int]:
++    """The reminders due for a subscription now: each of REMINDER_DAYS whose day has come and that was not sent yet."""
++    due = []
++    for days in REMINDER_DAYS:
++        at = subscription.period_end - timedelta(days=days)
++        if at <= now < subscription.period_end and days not in subscription.reminders_sent:
++            due.append(days)
++    return due
++
++
++def send_renewal_reminders(repository, mailer, now: datetime) -> int:
++    """Emails every reminder that is due. Annual plans only: monthly ones renew too often to remind. Returns how many."""
++    sent = 0
++    for subscription in repository.renewing_within(now, timedelta(days=max(REMINDER_DAYS))):
++        if subscription.interval != "year":
++            continue
++        for days in reminders_due(subscription, now):
++            mailer.send(subscription.customer_id, "renewal-reminder", {"days": days, "renews_on": subscription.period_end.date()})
++            subscription.reminders_sent.append(days)
++            sent += 1
++        repository.save(subscription)
++    return sent
 diff --git a/billing/jobs/renewals.py b/billing/jobs/renewals.py
 new file mode 100644
 index 0000000..ef06c1b
@@ -116,12 +194,12 @@ index 0000000..ed8fc66
 +    next_attempt_at: datetime | None = None
 diff --git a/billing/proration.py b/billing/proration.py
 new file mode 100644
-index 0000000..0c8fa7a
+index 0000000..38d6939
 --- /dev/null
 +++ b/billing/proration.py
 @@ -0,0 +1,18 @@
 +from datetime import datetime
-+from decimal import ROUND_HALF_UP, Decimal
++from decimal import ROUND_DOWN, Decimal
 +
 +from .settings import PLAN_PRICES_CENTS
 +
@@ -129,7 +207,7 @@ index 0000000..0c8fa7a
 +def prorated_charge(old_plan: str, new_plan: str, now: datetime, period_start: datetime, period_end: datetime) -> int:
 +    """What a plan change costs now, in cents: the price difference for the part of the period that is left.
 +
-+    A downgrade gives no refund: the charge is never below zero.
++    A downgrade gives no refund: the charge is never below zero. A part of a cent is dropped, never charged.
 +    """
 +    left = (period_end - now).total_seconds()
 +    whole = (period_end - period_start).total_seconds()
@@ -137,7 +215,7 @@ index 0000000..0c8fa7a
 +        return 0
 +    difference = PLAN_PRICES_CENTS[new_plan] - PLAN_PRICES_CENTS[old_plan]
 +    share = Decimal(left) / Decimal(whole)
-+    return max(0, int((Decimal(difference) * share).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
++    return max(0, int((Decimal(difference) * share).quantize(Decimal("1"), rounding=ROUND_DOWN)))
 diff --git a/billing/repository.py b/billing/repository.py
 index fbc65e8..627c77d 100644
 --- a/billing/repository.py
@@ -166,10 +244,10 @@ index fbc65e8..627c77d 100644
 +    def set_status(self, subscription_id, status: Status):
 +        self.db.exec("update subscriptions set status = %s where id = %s", (status.value, subscription_id))
 diff --git a/billing/settings.py b/billing/settings.py
-index 03892bc..64f6ed4 100644
+index 03892bc..f0f297a 100644
 --- a/billing/settings.py
 +++ b/billing/settings.py
-@@ -1,3 +1,10 @@
+@@ -1,3 +1,17 @@
  import os
  
  DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://localhost/billing")
@@ -180,6 +258,31 @@ index 03892bc..64f6ed4 100644
 +    "team": 2900,
 +    "business": 9900,
 +}
++
++# Seats each plan includes, and the price of each seat above them, per period.
++INCLUDED_SEATS = {"starter": 3, "team": 10, "business": 50}
++SEAT_PRICE_CENTS = 400
++
++# Tax by the customer's country.
++TAX_RATES = {"DE": 0.19, "FR": 0.2, "IS": 0.24}
+diff --git a/billing/usage.py b/billing/usage.py
+new file mode 100644
+index 0000000..fad1907
+--- /dev/null
++++ b/billing/usage.py
+@@ -0,0 +1,12 @@
++from .settings import INCLUDED_SEATS, SEAT_PRICE_CENTS
++
++
++def seat_overage_cents(plan: str, active_seats: int) -> int:
++    """What seats above the plan's included seats cost this period. Starter includes 3, team 10, business 50."""
++    extra = max(0, active_seats - INCLUDED_SEATS[plan])
++    return extra * SEAT_PRICE_CENTS
++
++
++def active_seats(members) -> int:
++    """Members who signed in this period count as seats; invited members who never signed in do not."""
++    return sum(1 for member in members if member.last_sign_in is not None)
 diff --git a/billing/validation.py b/billing/validation.py
 new file mode 100644
 index 0000000..0eabd70
@@ -225,6 +328,27 @@ index bfd7723..280af99 100644
 +            repository.save(subscription)
 +        return "", 204
      return "", 204
+diff --git a/tests/test_invoices.py b/tests/test_invoices.py
+new file mode 100644
+index 0000000..c5cdfde
+--- /dev/null
++++ b/tests/test_invoices.py
+@@ -0,0 +1,15 @@
++from datetime import date
++from types import SimpleNamespace
++
++from billing.invoices import build_invoice, invoice_number
++
++
++def test_numbers_restart_each_year():
++    assert invoice_number(date(2026, 1, 2), 42) == "INV-2026-00042"
++
++
++def test_tax_follows_the_country():
++    customer = SimpleNamespace(id="c1", country="IS")
++    invoice = build_invoice(customer, [SimpleNamespace(reason="team", amount_cents=2900)], date(2026, 4, 1), 1)
++    assert invoice.tax_cents == 696
++    assert invoice.total_cents == 3596
 diff --git a/tests/test_proration.py b/tests/test_proration.py
 new file mode 100644
 index 0000000..abbbf31
@@ -290,3 +414,21 @@ index 0000000..1fde895
 +    assert sub.status == Status.PAST_DUE
 +    assert sub.next_attempt_at is None
 +    assert fakes.mailer.sent == [(sub.customer_id, "update-your-card")]
+diff --git a/tests/test_usage.py b/tests/test_usage.py
+new file mode 100644
+index 0000000..fcac084
+--- /dev/null
++++ b/tests/test_usage.py
+@@ -0,0 +1,12 @@
++from types import SimpleNamespace
++
++from billing.usage import active_seats, seat_overage_cents
++
++
++def test_seats_above_the_plan_cost_extra():
++    assert seat_overage_cents("team", 12) == 800
++
++
++def test_invited_members_who_never_signed_in_are_not_seats():
++    members = [SimpleNamespace(last_sign_in=None), SimpleNamespace(last_sign_in="2026-04-01")]
++    assert active_seats(members) == 1

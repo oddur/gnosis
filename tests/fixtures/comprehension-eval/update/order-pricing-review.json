@@ -5,8 +5,8 @@
   "scale": "large",
   "diffPath": "diffs/order-pricing-review.head2.diff",
   "previousDiffPath": "diffs/order-pricing-review.head1.diff",
-  "title": "Price orders on the server and ship paid orders in batches",
-  "description": "POST /orders now validates the request and prices the order on the server with orderTotal: the coupon comes off first, then shipping and tax follow the discounted subtotal. A fulfilment job books paid orders with the carrier, marks them shipped and emails the tracking link.",
+  "title": "Orders: server-side pricing, stock holds, fulfilment, shipping emails and refunds",
+  "description": "This PR reworks how orders are taken and shipped. Each part is separate:\n- Pricing: POST /orders prices the order on the server with orderTotal. The coupon comes off first, then shipping and tax follow the discounted subtotal.\n- Validation: validateOrderRequest refuses a malformed request with 422.\n- Stock: creating an order holds its stock for 30 minutes with Inventory.reserve; a short line refuses the order with 409, and releaseExpired returns unpaid holds.\n- Fulfilment: a job books paid orders with the carrier in batches and marks them shipped.\n- Emails: the shipped email waits out the customer's quiet hours.\n- Refunds: POST /orders/:id/refund decides what is paid back.\n- Config, docs and tests for each.",
   "questions": [
     {
       "id": "what-changed",

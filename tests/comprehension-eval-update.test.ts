@@ -72,6 +72,10 @@ void test('--update runs on the update set, alone', () => {
   assert.throws(() => parseComprehensionArgs(['--update', '--set', 'context']), /update set/);
   assert.throws(() => parseComprehensionArgs(['--set', 'update']), /--update/);
   assert.throws(() => parseComprehensionArgs(['--update', '--research']), /alone/);
+  assert.equal(parseComprehensionArgs(['--update']).diagrams, 'off');
+  assert.equal(parseComprehensionArgs(['--update', '--diagrams', 'automatic']).diagrams, 'automatic');
+  assert.throws(() => parseComprehensionArgs(['--diagrams', 'automatic']), /--update/);
+  assert.throws(() => parseComprehensionArgs(['--update', '--diagrams', 'on']), /off or automatic/);
 });
 
 void test('the estimate: about 120–180 calls for the six small cases, more with the two large ones', () => {
@@ -140,4 +144,25 @@ void test('a failed run is left out of the numbers and fails the bar, by name', 
   assert.ok(report.includes('broke'));
   assert.ok(!report.includes('pass'), report);
   assert.ok(formatUpdateReport([done]).includes('pass'));
+});
+
+void test('diagram calls count as explanation calls, and the bar is on the large cases when there are some', () => {
+  const call = (stage: string) => ({ stage, inputChars: 400, outputChars: 0, ms: 0 });
+  assert.deepEqual(
+    (({ explanationCalls, diagramCalls }) => ({ explanationCalls, diagramCalls }))(armCost(['planner', 'diagram-intents', 'diagrams', 'diagrams', 'reader'].map(call))),
+    { explanationCalls: 4, diagramCalls: 3 }
+  );
+  const run = (caseId: string, scale: 'large' | undefined, full: number, reuse: number): UpdateRun => ({
+    caseId,
+    run: 1,
+    ...(scale ? { scale } : {}),
+    full: graded({ a: 'correct' }),
+    reuse: graded({ a: 'correct' }),
+    calls: { full: Array.from({ length: full }, () => call('writers')), first: [], reuse: Array.from({ length: reuse }, () => call('writers')) },
+  });
+  // Small cases save little; the large one saves half: the bar passes on the large one.
+  const report = formatUpdateReport([run('small', undefined, 10, 9), run('big', 'large', 20, 10)]);
+  assert.ok(report.includes('pass') && !report.includes('FAIL'), report);
+  assert.ok(formatUpdateReport([run('small', undefined, 10, 9), run('big', 'large', 20, 15)]).includes('FAIL'));
+  assert.ok(updateCaseCost(14, 14, true).typical > updateCaseCost(14, 14).typical);
 });

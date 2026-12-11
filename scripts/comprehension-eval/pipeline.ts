@@ -17,11 +17,17 @@ import { runTopicResearch, sectionFindingMaterial, type ResearchDeps } from '../
 import { findingsBlock } from '../../lib/research-prompt';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
 import { writeExplanationBrief, type BriefResult } from '../../lib/explanation-brief-pass';
-import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide } from '../../lib/types';
+import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide, TopicPlan } from '../../lib/types';
+import { extractDiagramIntents } from '../../lib/diagram-intents';
+import { capDiagramContext, DIAGRAM_CONCURRENCY, drawDiagrams, type RenderableDiagram } from '../../lib/diagram-pipeline';
+import { capDiagramIntents, type ExplanationDiagram } from '../../lib/explanation-diagrams';
+import { evidenceInSection } from '../../lib/diagram-evidence';
+import type { GenerationImage } from '../../lib/provider';
 import {
   countedSections,
   matchPushSections,
   placeSections,
+  sectionGist,
   plannedPlacement,
   staleNameCheck,
   tooFewKept,
@@ -76,6 +82,11 @@ export interface PipelineInput {
   /** Write the Brief after the overview. */
   brief?: boolean;
   /**
+   * Diagrams in Automatic mode, as the app's default: `render` is the eval's renderer (scripts/diagram-eval/render.ts),
+   * PNGs for the diagram reviewer or a throw with the parse or lint error. Off when unset.
+   */
+  diagrams?: { render: (diagram: RenderableDiagram, signal?: AbortSignal) => Promise<{ images: GenerationImage[] }> };
+  /**
    * An update after a push: the explanation of the previous revision, whose unchanged sections are kept, with the terms
    * each of its sections defined (by index), which kept sections keep as main's `carriedTerms` does.
    */
@@ -91,6 +102,8 @@ export interface PipelineResult {
   brief?: BriefResult;
   /** The sections as main would save them, for a later update (`previous`). */
   slides: Slide[];
+  /** With `diagrams`: the overview's diagrams that were shown. */
+  overviewDiagrams?: ExplanationDiagram[];
   /** With `previous`: what the update kept and wrote, or why it wrote every section. */
   reuse?: { kept: number; total: number; written: number; reason?: string };
 }
@@ -174,6 +187,42 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
     topics.map((topic) => topic.hunkIds),
     hunkMap
   );
+  // Diagrams in Automatic mode, as the app draws them (src/main.ts): one intents call for the overview and every
+  // section, kept ones included so the overview map is drawn from all of them; then each new section's and the
+  // overview's diagrams, drawn, checked, fixed and reviewed (lib/diagram-pipeline.ts `drawDiagrams`). Kept sections
+  // keep the diagrams they have, and cost no call.
+  const keptTopics: TopicPlan[] = kept.map((section, index) => ({
+    title: section.slide.title,
+    slideType: section.slide.slideType,
+    importance: section.slide.importance ?? 'important',
+    hunkIds: section.hunkIds,
+    dependsOn: [],
+    order: index,
+    narrativeBrief: sectionGist(section.slide),
+  }));
+  const diagramTopics = [...keptTopics, ...topics];
+  const filesOf = (topic: TopicPlan) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))];
+  const intents =
+    input.diagrams && diagramTopics.length
+      ? await stage('diagram-intents', () =>
+          extractDiagramIntents(
+            { plan: { ...plan, topics: diagramTopics }, plannerContext, affectedSymbols: '', files: diagramTopics.map(filesOf) },
+            { generate, model, effort, signal }
+          )
+        )
+      : undefined;
+  const places = intents
+    ? capDiagramIntents([
+        { placeId: 'overview', title: 'Change overview', diagrams: intents.overview },
+        ...topics.map((topic, index) => ({
+          placeId: `slide-${keptCount + index + 1}`,
+          title: topic.title,
+          diagrams: intents.sections[keptCount + index] ?? [],
+        })),
+      ])
+    : [];
+  const sectionDiagrams = (index: number) =>
+    (places[index + 1]?.diagrams ?? []).map((diagram) => ({ kind: diagram.kind, title: diagram.title, takeaway: diagram.takeaway }));
   const contexts = topics.map((topic, index) =>
     buildTopicContext(
       topic,
@@ -193,11 +242,49 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
       publicApi,
       undefined,
       [],
-      []
+      sectionDiagrams(index)
     )
   );
 
   const topicId = (index: number) => `slide-${keptCount + index + 1}`;
+  const drawn = new Map<string, ExplanationDiagram[]>();
+  if (input.diagrams && places.some((place) => place.diagrams.length)) {
+    const render = input.diagrams.render;
+    const topicHunks = topics.map((topic, index) => resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, index), hunkMap));
+    const allHunks = [...kept.flatMap((section) => section.slide.diffHunks), ...topicHunks.flat()];
+    const overviewContext = buildTopicContext(
+      {
+        title: 'Change overview',
+        slideType: 'feature',
+        importance: 'important',
+        hunkIds: [...new Set(diagramTopics.flatMap((topic) => topic.hunkIds))],
+        dependsOn: [],
+        order: 0,
+        narrativeBrief: plan.summary,
+      },
+      hunkMap, {}, {}, {}, input.title, input.description, plan.storyArc, diagramTopics, null, [], new Map(), undefined, undefined, publicApi, undefined, [], []
+    );
+    const outcomes = await stage('diagrams', () =>
+      drawDiagrams(
+        places
+          .filter((place) => place.diagrams.length)
+          .map((place) => {
+            const index = place.placeId === 'overview' ? -1 : topics.findIndex((_, i) => topicId(i) === place.placeId);
+            const hunks = index < 0 ? allHunks : topicHunks[index];
+            return {
+              placeId: place.placeId,
+              intents: place.diagrams,
+              context: capDiagramContext(index < 0 ? overviewContext : contexts[index]),
+              inScope: (evidence: unknown) => evidenceInSection(evidence, hunks),
+              linkable: () => true,
+            };
+          }),
+        { generate, model, effort, signal, concurrency: DIAGRAM_CONCURRENCY, renderDiagram: render }
+      )
+    );
+    for (const outcome of outcomes)
+      if (outcome.status === 'ready' && outcome.diagram) drawn.set(outcome.placeId, [...(drawn.get(outcome.placeId) ?? []), outcome.diagram]);
+  }
   const research = input.research;
   const outcome = research
     ? await stage('research', () =>
@@ -250,6 +337,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
           slide: {
             id: topicId(index),
             slideNumber: keptCount + index + 1,
+            ...(input.diagrams ? { diagrams: drawn.get(topicId(index)) ?? [] } : {}),
             title: output.title || topic.title,
             slideType: topic.slideType,
             narrative: output.narrative,
@@ -382,6 +470,7 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
   return {
     plan,
     slides,
+    ...(input.diagrams ? { overviewDiagrams: drawn.get('overview') ?? [] } : {}),
     ...(reuse ? { reuse } : {}),
     ...(brief ? { brief } : {}),
     ...(outcome

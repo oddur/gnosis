@@ -201,7 +201,11 @@ Two arms explain the second push. The full rewrite runs the pipeline on the seco
 
 **The bar:** the update misleads on no question that the full rewrite answers correctly, and it makes at least 40% fewer explanation calls (the reader's and judge's calls are left out; the first push's explanation is reported apart, since the app pays for it once whatever happens next). The report prints both arms' metrics, calls and input tokens, what each update kept, pass or FAIL for each part of the bar, and the savings and misleads for the large cases on their own beside the small ones and the total.
 
-**Cost:** about 187 calls for the eight cases (typical range 163–246), about 1.5M input and 280k output tokens; the two large cases alone (`--only order-pricing-review,subscription-renewals-review`) about 64 calls (typical range 58–96); the six small cases about 123. `--dry-run` prints the estimate, and the large cases' share, and makes no call.
+**Diagrams** (`--diagrams automatic`, `--update` only): both arms draw the explanation's diagrams as the app does by default: one intents call for the overview and every section, then each planned diagram drawn, checked, fixed or shortened, reviewed, repaired and, when it stays wrong, redrawn smaller (`drawDiagrams` in lib/diagram-pipeline.ts). An offscreen Electron renders them for the reviewer, as the diagram eval's renderer does (`scripts/diagram-eval/render.ts`). In the reuse arm the kept sections keep their diagrams and cost no call; the overview map is drawn again from every section. The report counts diagram calls per arm, and they count as explanation calls.
+
+**Large cases.** `order-pricing-review` and `subscription-renewals-review` are 14–15 files of separate modules (pricing, validation, stock, fulfilment, emails, refunds; plan changes, renewals, card updates, reminders, invoices, seats), with a description that lists each, so the first push should plan 6–8 sections. With large cases in the run, the savings bar is checked on them.
+
+**Cost:** without diagrams, about 191 calls for the eight cases (typical range 167–254), about 1.6M input and 280k output tokens; with `--diagrams automatic`, about 395 (311–638). The two large cases alone with diagrams (`npm run eval:comprehension -- --update --diagrams automatic --only order-pricing-review,subscription-renewals-review --yes`): about 146 calls (116–254), about 1.4M input and 230k output tokens. `--dry-run` prints the estimate, and the large cases' share, and makes no call.
 
 ### First baseline, 2026-12-08
 

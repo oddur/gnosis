@@ -31,13 +31,18 @@ export interface ComprehensionOptions {
    * whole, and as an update of the first push's explanation that keeps its unchanged sections.
    */
   update: boolean;
+  /**
+   * Diagrams in the explanation pipeline: `off` (the default, as the baselines ran) or `automatic`, the app's default,
+   * which draws, checks and reviews each planned diagram. Update comparison only; both arms use it.
+   */
+  diagrams: 'off' | 'automatic';
   /** Print the cost estimate and the questions, and call nothing. */
   dryRun: boolean;
   help: boolean;
 }
 
 export const DEFAULT_PARALLEL = 2;
-const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--only', '--variant', '--provider', '--model', '--effort']);
+const VALUED = new Set(['--runs', '--parallel', '--set', '--cases', '--only', '--variant', '--provider', '--model', '--effort', '--diagrams']);
 const FLAGS = new Set(['--yes', '--help', '-h', '--research', '--brief', '--update', '--dry-run']);
 
 export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief] [--update] [--research] [--set default|context|update] [--runs N]
@@ -49,6 +54,7 @@ export const USAGE = `npm run eval:comprehension -- [--yes] [--dry-run] [--brief
                overview alone (default set only)
   --update     the update comparison on the update set: each case's second push explained whole, and as an update that
                keeps the first push's unchanged sections; prints accuracy, misleads, calls and input tokens per arm
+  --diagrams   off (default) or automatic: draw the explanation's diagrams as the app does (--update only)
   --set        the case set: default (the nine cases), context (answers outside the diff) or update (two pushes)
   --runs N     explain and grade every case N times (default 1)
   --parallel N case runs at a time (default ${DEFAULT_PARALLEL})
@@ -100,10 +106,14 @@ export function parseComprehensionArgs(argv: readonly string[]): ComprehensionOp
   if (update && set !== 'update') throw new Error('--update runs on the update set: its cases have two pushes');
   if (!update && set === 'update') throw new Error('The update set runs with --update');
   if (update && (flags.has('--brief') || flags.has('--research'))) throw new Error('--update runs alone, without --brief or --research');
+  const diagrams = values.get('--diagrams') ?? 'off';
+  if (diagrams !== 'off' && diagrams !== 'automatic') throw new Error('--diagrams must be off or automatic');
+  if (diagrams === 'automatic' && !update) throw new Error('--diagrams automatic runs with --update');
   return {
     yes: flags.has('--yes'),
     brief: flags.has('--brief'),
     update,
+    diagrams,
     dryRun: flags.has('--dry-run'),
     help: flags.has('--help') || flags.has('-h'),
     research: flags.has('--research'),

@@ -5,8 +5,8 @@
   "scale": "large",
   "diffPath": "diffs/subscription-renewals-review.head2.diff",
   "previousDiffPath": "diffs/subscription-renewals-review.head1.diff",
-  "title": "Plan changes with proration, and a renewal job that retries declined charges",
-  "description": "Changing plan is validated and charges the prorated difference. A renewal job charges subscriptions whose period ended, retries declined charges with a growing wait, and cancels after the last attempt. A card that can't be retried waits for the customer to update it.",
+  "title": "Billing: plan changes, renewals with retries, reminders, invoices and seat overage",
+  "description": "This PR builds out subscription billing. Each part is separate:\n- Plan changes: changing plan is validated and charges the prorated difference for the rest of the period, a part of a cent dropped.\n- Renewals: a job charges subscriptions whose period ended, retries declined charges with a growing wait, and cancels after the last attempt. A card that can't be retried waits for the customer to update it.\n- Card updates: the payments webhook clears the wait when a customer updates their card.\n- Reminders: annual plans get a reminder 7 days and 1 day before they renew.\n- Invoices: numbered per year, with tax by the customer's country.\n- Seats: members who signed in count as seats; seats above the plan's included ones cost extra.\n- Settings, models, repository queries and tests for each.",
   "questions": [
     {
       "id": "what-changed",
@@ -52,6 +52,14 @@
       "question": "What does an upgrade from starter to team cost halfway through the period, and what does a downgrade cost?",
       "expected": "The upgrade charges half the price difference, 1000 cents (2900 - 900 = 2000, half of it). A downgrade charges nothing: prorated_charge is never below zero, so there is no refund.",
       "keyFacts": ["1000", ["no refund", "charges nothing", "never below zero", "0 cents"]]
+    },
+    {
+      "id": "third-of-period",
+      "kind": "edge",
+      "question": "A starter subscription upgrades to team with exactly a third of its period left. How much is charged now?",
+      "expected": "666 cents: the difference is 2000 cents, a third of it is 666.67, and prorated_charge rounds down (ROUND_DOWN), dropping the part of a cent.",
+      "keyFacts": ["666"],
+      "wrongFacts": ["\\b667\\b", "round(s|ed)? (half )?up"]
     },
     {
       "id": "failing-card-impact",
