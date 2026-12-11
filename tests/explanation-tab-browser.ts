@@ -369,7 +369,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${share}?.checkVisibility()&&${share}.textContent.trim()==='Share'&&!${share}.disabled`), true, 'the Share button');
     assert.equal(await js(`${share}.dataset.variant`), 'outline', 'outline, not a second filled action');
     await js(`${share}.click()`);
-    await wait("document.querySelector('.share-link-dialog [data-share-state]')?.dataset.shareState==='signed-out'");
+    await wait("document.querySelector('.share-link-dialog[data-share-state]')?.dataset.shareState==='signed-out'");
     await js("[...document.querySelectorAll('.share-link-dialog button')].find(b=>b.textContent.trim()==='Cancel').click()");
     await wait("!document.querySelector('.share-link-dialog')");
     assert.equal(await js('document.querySelector(\'[aria-label="Previous section"]\').disabled'), true);
