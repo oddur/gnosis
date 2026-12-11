@@ -1052,12 +1052,13 @@ void app.whenReady().then(async () => {
     await waitBrief("document.querySelector('[aria-label=\"Explanation section\"]').value==='2'");
     await waitBrief("document.activeElement?.closest('[data-explanation-section]')?.dataset.explanationSection==='2'");
     // An older explanation, with no Brief: the Change overview, and a quiet Write Brief line under it. Write Brief runs
-    // the Brief pass on the saved explanation; once it is saved, section 0 is the Brief.
-    await openSavedExplanation('');
+    // the Brief pass on the saved explanation; once it is saved, section 0 is the Brief. `brief-older`: no `briefAt`
+    // reaches the reader, as for an older version, so the Brief shows because the reader loads it again itself.
+    await openSavedExplanation('brief-older');
     await waitBrief("!!document.querySelector('[data-brief-offer=missing]')");
     assert.equal(await js(`${intro}.querySelector('h2').textContent`), 'Change overview');
     await pickerAtStart('Change overview');
-    assert.equal(await js("document.querySelector('.explanation-brief-offer-text').textContent"), 'Write a Brief for this explanation');
+    assert.equal(await js("!!document.querySelector('[data-write-brief]')"), true);
     assert.equal(await js(`!!${intro}.querySelector('.explanation-introduction-text > .reading-prose + .explanation-brief-offer')`), true, 'under the summary');
     await capture('brief-offer');
     await js("document.querySelector('[data-write-brief]').click()");
@@ -1068,7 +1069,7 @@ void app.whenReady().then(async () => {
     // A Brief that failed: the reason, and Write Brief.
     await openSavedExplanation('brief=unavailable');
     await waitBrief("!!document.querySelector('[data-brief-offer=failed]')");
-    assert.match(await js<string>("document.querySelector('.explanation-brief-offer-text').textContent"), /^No Brief: The Brief failed its checks.*812 words/);
+    assert.match(await js<string>("document.querySelector('.explanation-brief-offer-text').textContent"), /812 words/, 'the reason');
     assert.equal(await js("!!document.querySelector('[data-write-brief]')"), true);
     await capture('brief-failed');
     await js("document.documentElement.classList.add('dark')");

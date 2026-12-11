@@ -132,6 +132,13 @@ export function PrExplanation({
       cancelled = true;
     };
   }, [crossCheckedAt, diagramsAt, briefAt]);
+  // Write Brief saved into the explanation on screen (src/brief-service.ts): an older version too, whose history entry
+  // is not the one `briefAt` follows.
+  const reloadShown = useCallback((id: string) => {
+    void reloadExplanation(id)
+      .then((next) => setReview((current) => (current?.reviewId === id ? next : current)))
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;
     let cancelled = false;
@@ -589,6 +596,7 @@ export function PrExplanation({
             regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
+            onExplanationSaved={reloadShown}
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
             localCodeChanged={local ? shownReview.reviewId !== local.reviewId || local.changedFiles > 0 : undefined}

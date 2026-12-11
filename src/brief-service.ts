@@ -36,6 +36,8 @@ interface Dependencies {
   pauseFrom: (provider: Provider, error: unknown) => boolean;
   /** The saved explanation changed: tell its readers (main's `briefAt`). */
   saved: (reviewId: string) => void;
+  /** The repository's default model choice for this explanation, as generation reads it (main's explanationDefaults). */
+  repositoryModel?: (review: ReviewGuide) => Parameters<typeof explanationModel>[2];
 }
 
 /** What the Brief is written from: the sections' text and the overview. A change to these makes the Brief stale. */
@@ -64,10 +66,12 @@ export function createBriefService(deps: Dependencies) {
       throw new Error('Only an explanation with two or more sections gets a Brief.');
     const revision = fingerprint(review);
     const prefs = deps.preferences();
-    // The explanation's own provider, model and effort, as Draw uses (src/main.ts); else the review model in Settings.
+    // The explanation's own provider, model and effort, as Draw uses (src/main.ts); else the repository's default, as
+    // generation uses; else the review model in Settings.
     const { provider, model, effort } = explanationModel(
       { ...(review.explanationOptions ?? {}), ...(review.generatedWith ?? {}) },
-      { provider: prefs.provider, model: prefs.model, effort: prefs.effort, thinking: prefs.thinking }
+      { provider: prefs.provider, model: prefs.model, effort: prefs.effort, thinking: prefs.thinking },
+      deps.repositoryModel?.(review)
     );
     if (!deps.installed(provider))
       throw new Error(`${PROVIDERS[provider].label} was not found. Open Settings → Integrations for AI setup.`);
@@ -169,6 +173,10 @@ export function createBriefService(deps: Dependencies) {
     /** Stops a running Write Brief: from the reader, or when its explanation is regenerated or deleted. */
     cancel(reviewId: string | undefined) {
       if (reviewId) running.get(reviewId)?.controller.abort(new Error('Write Brief cancelled.'));
+    },
+    /** Stops every running Write Brief: all explanations were deleted. */
+    cancelAll() {
+      for (const active of running.values()) active.controller.abort(new Error('Write Brief cancelled.'));
     },
     isRunning(reviewId: string) {
       const active = running.get(reviewId);

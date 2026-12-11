@@ -122,6 +122,8 @@ interface Props {
   commandDestination?: { destination: Extract<SearchDestination, { kind: 'review' }>; nonce: number };
   exploreInitially?: boolean;
   onShowActivity: () => void;
+  /** Main saved into this explanation (Write Brief): load it again, whichever version it is. */
+  onExplanationSaved?: (reviewId: string) => void;
 }
 
 // Per-check "done" marks inside the "What to check" callout. Same
@@ -163,6 +165,7 @@ function ReviewPageContent({
   commandDestination,
   exploreInitially,
   onShowActivity,
+  onExplanationSaved,
   embedded = false,
   active = true,
   initialPreferences,
@@ -1185,11 +1188,18 @@ function ReviewPageContent({
     onFileViewedNext: fileViewedNext,
   };
   // Write Brief (components/ExplanationBrief.tsx): the Brief pass alone on this saved explanation. Main saves the result
-  // and the explanation reloads (components/PrExplanation.tsx, `briefAt`).
+  // into it, Brief or reason, and this explanation loads again: an older version too, which `briefAt` does not follow.
   const briefReviewId = review.draft ? undefined : review.reviewId;
   const writeBrief = useMemo(
-    () => (briefReviewId ? () => window.electronAPI.writeExplanationBrief(briefReviewId) : undefined),
-    [briefReviewId]
+    () =>
+      briefReviewId
+        ? async () => {
+            const outcome = await window.electronAPI.writeExplanationBrief(briefReviewId);
+            onExplanationSaved?.(briefReviewId);
+            return outcome;
+          }
+        : undefined,
+    [briefReviewId, onExplanationSaved]
   );
   const cancelBrief = useMemo(
     () => (briefReviewId ? () => void window.electronAPI.cancelExplanationBrief(briefReviewId) : undefined),

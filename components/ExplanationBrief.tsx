@@ -107,7 +107,8 @@ function BriefSectionLink({
   href?: string;
   onRead: (section: number) => void;
 }) {
-  const label = `Read section ${section}${title ? `: ${title}` : ''}`;
+  // The name starts with the visible text (WCAG 2.5.3).
+  const label = `§ ${section}${title ? `: ${title}` : ''}`;
   return href ? (
     <a
       className="explanation-brief-section-link"
@@ -148,13 +149,17 @@ export function WriteBriefOffer({
   reason,
   write,
   cancel,
+  revision,
 }: {
   /** Why the saved Brief failed; none for an explanation saved without one. */
   reason?: string;
   write: () => Promise<WriteBriefOutcome>;
   cancel?: () => void;
+  /** The explanation on screen: once it loads again after a run, the line is ready for another. */
+  revision?: unknown;
 }) {
-  const [state, setState] = useState<'idle' | 'writing'>('idle');
+  // `saved`: the run saved its outcome and the explanation is loading again; Write Brief stays off until it has.
+  const [state, setState] = useState<'idle' | 'writing' | 'saved'>('idle');
   const [error, setError] = useState('');
   const cancelled = useRef(false);
   const mounted = useRef(true);
@@ -164,13 +169,16 @@ export function WriteBriefOffer({
     },
     []
   );
+  useEffect(() => setState((current) => (current === 'saved' ? 'idle' : current)), [revision]);
   const start = () => {
     cancelled.current = false;
     setError('');
     setState('writing');
     write().then(
-      () => {
-        if (mounted.current) setState('idle');
+      (outcome) => {
+        if (!mounted.current) return;
+        setState('saved');
+        if (outcome.status === 'unavailable') setError(`Still no Brief: ${outcome.reason}`);
       },
       (failure: unknown) => {
         if (!mounted.current) return;
@@ -185,6 +193,7 @@ export function WriteBriefOffer({
     );
   };
   const writing = state === 'writing';
+  const busy = state !== 'idle';
   return (
     <div className="explanation-brief-offer" data-brief-offer={reason ? 'failed' : 'missing'}>
       <p className="explanation-brief-offer-text" title={reason}>
@@ -197,7 +206,7 @@ export function WriteBriefOffer({
         )}
       </p>
       <div className="explanation-brief-offer-actions">
-        <Button size="sm" variant="outline" onClick={start} disabled={writing} data-write-brief="">
+        <Button size="sm" variant="outline" onClick={start} disabled={busy} data-write-brief="">
           <Bot size={16} aria-hidden="true" />
           {writing ? 'Writing Brief…' : 'Write Brief'}
         </Button>
@@ -215,7 +224,7 @@ export function WriteBriefOffer({
         )}
       </div>
       <p className="explanation-brief-offer-status" role="status">
-        {writing ? 'Writing the Brief. It also shows in Activity.' : error}
+        {writing ? 'Writing the Brief. It also shows in Activity.' : error || (state === 'saved' ? 'Brief written. Loading it…' : '')}
       </p>
     </div>
   );

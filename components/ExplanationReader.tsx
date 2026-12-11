@@ -525,7 +525,7 @@ export function ExplanationReader({
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{summary}</Markdown>
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
-            <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} />
+            <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
           )}
           <ExplanationOpenPoints points={review.openPoints} />
           {!hasOutline && overviewContext}

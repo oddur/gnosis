@@ -2466,6 +2466,14 @@ const briefService = createBriefService({
     return !!pause;
   },
   saved: (reviewId) => updateHistoryEntry(reviewId, { briefAt: new Date().toISOString() }),
+  repositoryModel: (review) => {
+    try {
+      const local = review.prUrl.startsWith('local:');
+      return explanationDefaults({ kind: local ? 'local' : 'github', key: review.prUrl, cwd: local ? review.local?.path : undefined });
+    } catch {
+      return undefined;
+    }
+  },
 });
 handleInteractive('write-explanation-brief', (event, reviewId: unknown) => {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error('Write Brief can only be requested by the review window.');
@@ -2603,6 +2611,7 @@ ipcMain.handle('import-review', async (event): Promise<ReviewHistoryEntry | null
 });
 
 ipcMain.handle('delete-all-reviews', () => {
+  briefService.cancelAll();
   const dir = getReviewsDir();
   if (fs.existsSync(dir)) {
     for (const file of fs.readdirSync(dir)) {

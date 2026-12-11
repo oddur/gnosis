@@ -332,6 +332,29 @@ void test('Write Brief saves the reason when the Brief fails its checks', async 
   assert.deepEqual(task.warnings, [review.briefUnavailable]);
 });
 
+void test("Write Brief without the explanation's own model uses the repository default, then Settings", async (t) => {
+  const { dir } = savedExplanation(t, (review) => {
+    delete review.generatedWith;
+    delete review.explanationOptions;
+  });
+  const models: unknown[] = [];
+  const provider = fakeProvider((options) => (models.push(options.model), Promise.resolve(JSON.stringify(fixtureBrief()))));
+  await briefService(dir, provider, { repositoryModel: () => ({ provider: 'codex', model: 'gpt-6.2-sol' }) }).service.write('review-1');
+  await briefService(dir, provider).service.write('review-1');
+  assert.deepEqual(models, ['gpt-6.2-sol', 'claude-fable-5']);
+});
+
+void test('cancelAll stops every running Write Brief', async (t) => {
+  const { dir } = savedExplanation(t);
+  const { service } = briefService(
+    dir,
+    fakeProvider((options) => new Promise((_, reject) => options.signal?.addEventListener('abort', () => reject(new Error('GNOSIS_CANCELLED')))))
+  );
+  const running = service.write('review-1');
+  service.cancelAll();
+  await assert.rejects(running, /cancelled/);
+});
+
 void test('a cancelled Write Brief saves nothing', async (t) => {
   const { dir, file } = savedExplanation(t);
   const before = fs.readFileSync(file, 'utf8');

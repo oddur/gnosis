@@ -1516,7 +1516,8 @@ const mocks = {
   ]),
   loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : dependencyScenario ? { ...review, snapshot: undefined } : diagramScenario || briefWritten ? { ...review } : review),
   // Write Brief (src/brief-service.ts): `window.__writeBrief` holds each call; `window.__finishBrief()` saves the fixture
-  // Brief and reports the saved explanation changed (`briefAt`), as main does.
+  // Brief and reports the saved explanation changed (`briefAt`), as main does. With `&brief-older`, the explanation
+  // stands in for an older version, whose history entry `briefAt` does not reach: only the reader's own reload shows it.
   writeExplanationBrief: (reviewId: string) =>
     new Promise<{ status: 'written' }>((resolve) => {
       const calls = ((window as unknown as { __writeBrief?: string[] }).__writeBrief ??= []);
@@ -1525,8 +1526,10 @@ const mocks = {
         review.brief = fixtureBrief();
         delete review.briefUnavailable;
         briefWritten = true;
-        history[0].briefAt = new Date().toISOString();
-        window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
+        if (!new URLSearchParams(location.search).has('brief-older')) {
+          history[0].briefAt = new Date().toISOString();
+          window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
+        }
         resolve({ status: 'written' });
       };
     }),
