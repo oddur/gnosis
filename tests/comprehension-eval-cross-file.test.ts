@@ -24,7 +24,7 @@ import {
   newMisleads,
   type CrossFileRun,
 } from '../scripts/comprehension-eval/cross-file';
-import { keyFactsFound, scoreAnswers, wrongFactsFound } from '../scripts/comprehension-eval/judge';
+import { JUDGE_PROMPT, judgeContent, keyFactsFound, scoreAnswers, wrongFactsFound } from '../scripts/comprehension-eval/judge';
 import type { GradedRun } from '../scripts/comprehension-eval/metrics';
 import { caseRepoFiles, outsideDiffProblems } from '../scripts/comprehension-eval/repo';
 import { materializeResearchCase } from '../scripts/research-eval-lib';
@@ -89,6 +89,22 @@ void test('each case’s repository builds from its diff, with the callers, impl
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+void test('order-pricing-review’s "what-changed" accepts the PR’s other parts, and the judge is given that', () => {
+  const item = all.find((entry) => entry.id === 'order-pricing-review');
+  const question = item?.questions.find((entry) => entry.id === 'what-changed');
+  assert.ok(question?.acceptable?.length, 'an accepted answer');
+  const accepted = question.acceptable.join(' ');
+  for (const part of ['Inventory.reserve', '409', 'quiet hours', 'decideRefund', 'shippingCents']) assert.ok(accepted.includes(part), part);
+  // The judge's message carries it beside the expected answer, and its prompt says how to use it.
+  const content = JSON.parse(judgeContent([question], [{ id: question.id, answer: 'x', passages: [] }])) as {
+    questions: { accepted: string[] }[];
+  };
+  assert.deepEqual(content.questions[0].accepted, question.acceptable);
+  assert.match(JUDGE_PROMPT, /accepted/);
+  // Narrow: the case's other questions accept nothing new.
+  assert.ok(item?.questions.filter((entry) => entry.acceptable?.length).every((entry) => entry.id === 'what-changed'));
 });
 
 void test('a cross-file flag reaches the scored answer, for the report’s split', () => {

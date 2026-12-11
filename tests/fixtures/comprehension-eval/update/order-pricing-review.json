@@ -13,6 +13,9 @@
       "kind": "what",
       "question": "What does this change do?",
       "expected": "POST /orders validates the request with validateOrderRequest (422 on a problem) and prices the order on the server with orderTotal instead of trusting the client's total. runFulfilment books paid orders with the carrier in batches of FULFILMENT_BATCH (25), marks them shipped with markShipped and emails the tracking link once.",
+      "acceptable": [
+        "The same, also naming the PR's other listed parts: POST /orders holds stock with Inventory.reserve and refuses a short line with 409; the shipped email waits out the customer's quiet hours; POST /orders/:id/refund returns what decideRefund decides. Naming a real gap in them, such as stored orders lacking shippingCents so a shipped order's refund returns 422, is not wrong."
+      ],
       "keyFacts": ["orderTotal", ["validateOrderRequest", "422"], ["runFulfilment", "fulfilment job"]]
     },
     {
