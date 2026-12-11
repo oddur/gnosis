@@ -38,6 +38,11 @@ export type ModelCallKind =
   | 'illustration-repair'
   | 'narrative-check'
   | 'chat'
+  | 'suggestion'
+  | 'briefing'
+  | 'exploration'
+  | 'conflict'
+  | 'conflict-suggest'
   | 'other';
 
 const count = (value: unknown): number | undefined =>
@@ -158,8 +163,8 @@ export interface RunUsageSummary {
   byKind: Partial<Record<ModelCallKind, UsageTotals>>;
 }
 
-/** Collects the usage of every model call in one run. */
-export function createRunUsage() {
+/** Collects the usage of every model call in one run. `id` names the run in the usage history. */
+export function createRunUsage(id: string = globalThis.crypto.randomUUID()) {
   const all = emptyTally();
   const kinds = new Map<ModelCallKind, Tally>();
   /** Calls started and not yet reported, and who waits for them to finish. */
@@ -172,6 +177,7 @@ export function createRunUsage() {
     tally(entry, usage);
   };
   return {
+    id,
     record,
     /** A call starts: the returned function records it once it ends (only the first report counts). */
     begin(kind: ModelCallKind): (usage: ModelUsage | undefined) => void {
@@ -226,50 +232,129 @@ export function usageLine(total: UsageTotals): string | undefined {
   return `Input ${formatTokens(total.input)} tokens${share}`;
 }
 
-/** One run in the rolling usage log (diagnostics export). Numbers and model ids only: no prompt text, no PR. */
-export interface UsageLogEntry {
-  /** What ran: an explanation, or the prose cross-check that runs after one is saved. */
+/**
+ * What a model call was for, as the reader sees it: the feature whose entry point started it (lib/model-usage-scope.ts
+ * `withUsageFeature`). A call made outside any feature is `other`.
+ */
+export const USAGE_FEATURES = [
+  'explanation',
+  'briefing',
+  'chat',
+  'file-chat',
+  'draw',
+  'write-brief',
+  'exploration',
+  'conflict',
+  'symbol-notes',
+  'imports',
+  'research',
+  'cross-check',
+  'schema',
+  'other',
+] as const;
+export type UsageFeature = (typeof USAGE_FEATURES)[number];
+
+/** How a model call ended. `imported`: a summary row read from the old rolling log, one per run and kind of call. */
+export type ModelCallOutcome = 'ok' | 'failed' | 'cancelled' | 'imported';
+
+/** Where a call's work belongs: a GitHub PR, or a local worktree. Never a PR title. */
+export interface UsageTarget {
+  /** `owner/name`. */
+  repo?: string;
+  prNumber?: number;
+  /** The worktree's absolute path, for local work. */
+  worktree?: string;
+}
+
+/**
+ * One model call, as the usage history stores it (src/model-usage-store.ts): numbers, ids and names only. Never the
+ * prompt, the answer or a PR title. A token figure the CLI did not report is undefined, stored as NULL, never 0.
+ */
+export interface ModelCallRecord extends UsageTarget, ModelUsage {
+  /** When the call started, in ms. */
+  at: number;
+  provider: string;
+  model: string;
+  effort?: string;
+  feature: UsageFeature;
+  kind: ModelCallKind;
+  /** The run the call belongs to (`createRunUsage`), if any. */
+  runId?: string;
+  durationMs?: number;
+  outcome: ModelCallOutcome;
+}
+
+/** The target of a review url: a GitHub PR's repository and number, or a local review's worktree. */
+export function usageTarget(url: string | undefined): UsageTarget {
+  if (!url) return {};
+  const pr = /github\.com\/([^/\s]+)\/([^/\s#?]+)\/pull\/(\d+)/.exec(url);
+  if (pr) return { repo: `${pr[1]}/${pr[2]}`, prNumber: Number(pr[3]) };
+  if (url.startsWith('local:')) {
+    const body = url.slice('local:'.length);
+    const hash = body.lastIndexOf('#');
+    const worktree = hash < 0 ? body : body.slice(0, hash);
+    return worktree ? { worktree } : {};
+  }
+  return {};
+}
+
+/** The app-data key of the old rolling log of explanation runs (#777): imported into the usage history once, then removed. */
+export const LEGACY_USAGE_LOG_KEY = 'model-usage-log';
+
+/** One run in the old rolling log: read only to import it. */
+interface LegacyUsageLogEntry {
   run: 'explanation' | 'cross-check';
   at: string;
   provider: string;
   model: string;
-  /** `stopped`: a cross-check that stopped at the provider's usage limit. */
-  status: 'completed' | 'failed' | 'cancelled' | 'stopped';
-  durationMs?: number;
-  total: UsageTotals;
-  byKind: RunUsageSummary['byKind'];
+  byKind: Record<string, unknown>;
 }
 
-/** How many runs the log keeps. */
-export const USAGE_LOG_LIMIT = 20;
-
-/** The log with `entry` added, newest last, capped to `limit` runs. Entries that do not read as a run are dropped. */
-export function appendUsageLog(log: unknown, entry: UsageLogEntry, limit = USAGE_LOG_LIMIT): UsageLogEntry[] {
-  const runs = Array.isArray(log) ? log.filter(isUsageLogEntry) : [];
-  return [...runs, entry].slice(-limit);
-}
-
-/** The diagnostics export's `modelUsage`: the saved log (`{ runs }`) read back, oldest first, capped. */
-export function usageDiagnostics(saved: unknown): { limit: number; runs: UsageLogEntry[] } {
-  const runs = saved && typeof saved === 'object' ? (saved as { runs?: unknown }).runs : undefined;
-  return {
-    limit: USAGE_LOG_LIMIT,
-    runs: Array.isArray(runs) ? runs.filter(isUsageLogEntry).slice(-USAGE_LOG_LIMIT) : [],
-  };
-}
-
-function isUsageLogEntry(value: unknown): value is UsageLogEntry {
+function isLegacyEntry(value: unknown): value is LegacyUsageLogEntry {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
   return (
-    typeof v.run === 'string' &&
+    (v.run === 'explanation' || v.run === 'cross-check') &&
     typeof v.at === 'string' &&
+    Number.isFinite(Date.parse(v.at)) &&
     typeof v.provider === 'string' &&
     typeof v.model === 'string' &&
-    typeof v.status === 'string' &&
-    !!v.total &&
-    typeof v.total === 'object' &&
     !!v.byKind &&
     typeof v.byKind === 'object'
   );
+}
+
+/**
+ * The old rolling log (`{ runs }`) as usage rows: one `imported` summary row per run and kind of call, its tokens
+ * summed, under a run id of its own. The log kept neither each call nor its outcome, so those stay unknown. A run or
+ * kind that does not read as one is skipped.
+ */
+export function legacyUsageRows(saved: unknown): ModelCallRecord[] {
+  const runs = saved && typeof saved === 'object' ? (saved as { runs?: unknown }).runs : undefined;
+  if (!Array.isArray(runs)) return [];
+  const rows: ModelCallRecord[] = [];
+  runs.forEach((run: unknown, index) => {
+    if (!isLegacyEntry(run)) return;
+    const at = Date.parse(run.at);
+    for (const [kind, totals] of Object.entries(run.byKind)) {
+      if (!totals || typeof totals !== 'object' || !/^[a-z-]{1,40}$/.test(kind)) continue;
+      const t = totals as Record<string, unknown>;
+      const usage: ModelUsage = {};
+      for (const key of ['input', 'cacheRead', 'cacheWrite', 'output'] as const) {
+        const value = count(t[key]);
+        if (value !== undefined) usage[key] = value;
+      }
+      rows.push({
+        at,
+        provider: run.provider,
+        model: run.model,
+        feature: run.run === 'cross-check' ? 'cross-check' : 'explanation',
+        kind: kind as ModelCallKind,
+        runId: `imported-${at}-${index}`,
+        outcome: 'imported',
+        ...usage,
+      });
+    }
+  });
+  return rows;
 }

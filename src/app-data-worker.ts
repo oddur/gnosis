@@ -12,6 +12,16 @@ import {
   type SqliteSearchIndex,
 } from './sqlite-search-index';
 import { maintainDatabase, type MaintainState } from './sqlite-maintain';
+import {
+  MODEL_USAGE_MIGRATION,
+  clearModelUsage,
+  insertModelUsage,
+  migrateModelUsage,
+  modelUsageDiagnostics,
+  modelUsageSize,
+  pruneModelUsage,
+} from './model-usage-store';
+import { LEGACY_USAGE_LOG_KEY, type ModelCallRecord } from '../lib/model-usage';
 import type { LocalSearchResponse, SearchOp, SearchRequest } from './command-search-service';
 import { parentPort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
@@ -26,8 +36,10 @@ let file = '';
 const maintenance: MaintainState = {};
 type Request = { id: number } & (
   | { method: 'open'; args: { directory: string } }
-  | { method: 'write'; args: { states: [string, unknown][]; patches: [string, unknown][] } }
-  | { method: 'close' | 'clear-github'; args?: undefined }
+  | { method: 'write'; args: { states: [string, unknown][]; patches: [string, unknown][]; usage?: ModelCallRecord[] } }
+  | { method: 'close' | 'clear-github' | 'usage-size' | 'usage-clear'; args?: undefined }
+  | { method: 'usage-prune'; args: { now: number } }
+  | { method: 'usage-diagnostics'; args: { includeTargets: boolean; now: number } }
   | { method: 'search'; args: SearchRequest }
   | { method: 'search-feeds'; args: { account: string } }
   | { method: 'search-apply'; args: { account: string; ops: SearchOp[] } }
@@ -276,6 +288,19 @@ port.on('message', (request: Request) => {
             db.prepare('INSERT INTO migrations VALUES (?)').run('legacy-state-v1');
           });
         if (!db.prepare('SELECT id FROM migrations WHERE id=?').get('legacy-stores-v1')) importLegacyStores(args.directory);
+        // The usage history (src/model-usage-store.ts). The old rolling log is imported with it, once, then removed.
+        if (!db.prepare('SELECT id FROM migrations WHERE id=?').get(MODEL_USAGE_MIGRATION))
+          transaction(() => {
+            let legacy: unknown;
+            try {
+              legacy = read(LEGACY_USAGE_LOG_KEY);
+            } catch (error) {
+              console.warn('Could not read the old usage log. It is not imported:', error instanceof Error ? error.message : error);
+            }
+            migrateModelUsage(db, legacy);
+            db.prepare('DELETE FROM records WHERE name=?').run(LEGACY_USAGE_LOG_KEY);
+            db.prepare('INSERT INTO migrations VALUES (?)').run(MODEL_USAGE_MIGRATION);
+          });
         result = states();
       } else if (method === 'write') {
         // Each state and patch in its own savepoint: one the worker refuses is rolled back alone and named in the reply,
@@ -296,6 +321,8 @@ port.on('message', (request: Request) => {
         transaction(() => {
           for (const [name, value] of args.states) item(name, () => write(name, value));
           for (const [name, change] of args.patches) item(name, () => patch(name, change));
+          // Model calls' usage rows: a row the worker refuses is dropped alone.
+          for (const row of args.usage ?? []) item('model-usage', () => insertModelUsage(db, [row]));
         });
         result = { refused };
       } else if (method === 'clear-github') {
@@ -318,6 +345,15 @@ port.on('message', (request: Request) => {
         });
         searchIndex = undefined;
         result = states();
+      } else if (method === 'usage-prune') {
+        result = transaction(() => pruneModelUsage(db, args.now));
+      } else if (method === 'usage-diagnostics') {
+        result = modelUsageDiagnostics(db, args);
+      } else if (method === 'usage-size') {
+        result = modelUsageSize(db);
+      } else if (method === 'usage-clear') {
+        transaction(() => clearModelUsage(db));
+        result = modelUsageSize(db);
       } else if (method === 'review-load') {
         if (!db.prepare('SELECT id FROM migrations WHERE id=?').get('review-state-v1'))
           transaction(() => {

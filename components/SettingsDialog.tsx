@@ -20,6 +20,7 @@ import { Toggle, SettingRow } from './SettingsControls';
 import { ResearchSettings } from './ResearchSettings';
 import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
+import { UsageHistorySettings } from './UsageHistorySettings';
 import { UpdateSettings } from './UpdateSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { useSystemSettingsPanes } from './DesktopSetup';
@@ -1169,6 +1170,7 @@ export function SettingsDialog({
                   {clearingCache ? 'Restarting…' : 'Clear cache & restart'}
                 </Button>
                 {cacheError && <p role="alert" className="text-sm text-[var(--color-danger)]">{cacheError}</p>}
+                <UsageHistorySettings />
               </section>
               <section className="ai-setup-guide" aria-labelledby="ai-setup-title">
                 <h3 id="ai-setup-title">Set up an AI tool</h3>

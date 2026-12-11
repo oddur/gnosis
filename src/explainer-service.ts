@@ -4,6 +4,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { getProvider } from '../lib/provider';
+import { usageTarget } from '../lib/model-usage';
+import { withUsageFeature } from '../lib/model-usage-scope';
 import { normalizeModelSelection, PROVIDERS, type Provider } from '../lib/models';
 import { explanationModel } from '../lib/explanation-options';
 import { buildExplainerPrompt, EXPLAINER_SYSTEM, parseExplainer } from '../lib/explainer';
@@ -91,13 +93,13 @@ export function createExplainerService(deps: Dependencies) {
         retry: () => service.generate(req, owner),
       }
     );
-    const provider = (deps.provider ?? getProvider)(selection.provider);
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-explainer-'));
     try {
       const prompt = buildExplainerPrompt(review, slide, req.refinement);
       let repair = '';
       for (let attempt = 0; attempt < 2; attempt++) {
-        const raw = await provider.generate({
+        const raw = await withUsageFeature('exploration', usageTarget(review.prUrl), () => (deps.provider ?? getProvider)(selection.provider).generate({
+          usageKind: 'exploration',
           content: prompt + repair,
           systemPrompt: EXPLAINER_SYSTEM,
           model: selection.model,
@@ -106,7 +108,7 @@ export function createExplainerService(deps: Dependencies) {
           isolated: true,
           cwd,
           signal,
-        });
+        }));
         signal.throwIfAborted();
         let artifact: InteractiveExplainer;
         try {

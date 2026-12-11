@@ -70,6 +70,8 @@ import { mapBounded, settleInOrder } from '../lib/bounded';
 import { ancestryRequests, readAncestry, unanswered, withParentHead, type AncestryAnswer } from '../lib/stack-ancestry';
 import { createDiscoveryListings, nextDiscoveryListings, type DiscoveryListings, type ListedPull } from '../lib/github-discovery';
 import { getProvider } from '../lib/provider';
+import { usageTarget } from '../lib/model-usage';
+import { withUsageFeature } from '../lib/model-usage-scope';
 import { briefingPublicApi } from '../lib/public-api';
 import { parseModelJson } from '../lib/json-repair';
 import {
@@ -1646,7 +1648,10 @@ export function createWorkbenchService(deps: Deps) {
         let output = 0;
         generationStarted = true;
         arm('model');
-        const raw = await (deps.provider ?? getProvider)(p.provider).generate({
+        // A stack's briefing is recorded under its repository; a single PR's, under the PR.
+        const target = subject.members.length === 1 ? usageTarget(subject.members[0].url) : { repo: usageTarget(subject.members[0]?.url).repo };
+        const raw = await withUsageFeature('briefing', target, () => (deps.provider ?? getProvider)(p.provider).generate({
+          usageKind: 'briefing',
           model: p.model,
           thinking: p.thinking,
           effort: p.effort,
@@ -1660,7 +1665,7 @@ export function createWorkbenchService(deps: Deps) {
             output += chunk.length;
             if (output > 16000) controller.abort(new Error('Briefing output exceeded its limit.'));
           },
-        });
+        }));
         controller.signal.throwIfAborted();
         arm('evidence');
         await assertRevision();

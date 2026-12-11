@@ -104,7 +104,8 @@ async function generate(opts: GenerateOptions): Promise<string> {
     }
     const events = createCodexEventHandler(opts.onChunk, opts.onToolCall, opts.onToolResult);
     const env = { ...(await harnessEnvironment('codex')), ...opts.researchTools?.env };
-    const report = beginModelCall(opts);
+    const effortArg = normalizeEffort('codex', opts.model, opts.effort, opts.thinking);
+    const report = beginModelCall({ ...opts, provider: 'codex', effort: effortArg });
     await spawnCliStreaming({
       binPath: resolveBinaryPath('codex', [path.join(os.homedir(), '.volta/bin/codex')]),
       cliName: 'Codex',
@@ -128,7 +129,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
         '-c',
         `model_instructions_file=${JSON.stringify(instructionsPath)}`,
         '-c',
-        `model_reasoning_effort="${normalizeEffort('codex', opts.model, opts.effort, opts.thinking)}"`,
+        `model_reasoning_effort="${effortArg}"`,
         '-c',
         'approval_policy="never"',
         '-c',
@@ -163,8 +164,12 @@ async function generate(opts: GenerateOptions): Promise<string> {
         return opts.jsonSchema && /--output-schema/.test(stderr) ? new Error(stderr.trim().slice(0, 300)) : undefined;
       },
       // A failed or cancelled call used tokens too: whatever its events reported is counted.
-    }).finally(() => report(events.getUsage()));
+    }).catch((error: unknown) => {
+      report(events.getUsage(), error);
+      throw error;
+    });
     const failure = events.getFailure();
+    report(events.getUsage(), failure ? new Error(failure) : undefined);
     if (failure) throw new Error(failure);
     // The final-message file excludes commentary and reasoning, which must
     // never be concatenated into the JSON expected by the review pipeline.

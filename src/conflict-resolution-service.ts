@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { settleInOrder } from '../lib/bounded';
+import { usageTarget } from '../lib/model-usage';
+import { withUsageFeature } from '../lib/model-usage-scope';
 import fs from 'node:fs/promises';
 import {
   CONFLICT_FILE_LIMIT,
@@ -2718,9 +2720,12 @@ export function createConflictResolutionService(deps: Deps) {
           const timeout = AbortSignal.timeout(model.timeoutMs ?? 180_000);
           let raw: string;
           try {
-            raw = await model.generate(
-              { systemPrompt: MODEL_SYSTEM_PROMPT, content: modelContent(built.input) },
-              AbortSignal.any([live, timeout])
+            // Recorded in the usage history under this conflict's PR.
+            raw = await withUsageFeature('conflict', usageTarget(session.url), () =>
+              model.generate(
+                { systemPrompt: MODEL_SYSTEM_PROMPT, content: modelContent(built.input) },
+                AbortSignal.any([live, timeout])
+              )
             );
           } catch (error) {
             live.throwIfAborted();

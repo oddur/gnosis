@@ -2,6 +2,8 @@ import { noteWork } from '../lib/perf-trace';
 import { SAVED_WORK_NO_DISK, SAVED_WORK_UNAVAILABLE } from '../lib/conflict-resolution';
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import type { MaintainResult } from './sqlite-maintain';
+import type { ModelCallRecord } from '../lib/model-usage';
+import type { UsageDiagnostics } from './model-usage-store';
 import type { SearchRequest, LocalSearchResponse, SearchOp } from './command-search-service';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
@@ -94,6 +96,8 @@ export function createMemoryStorage(saved = new Map<string, string>()): StateSto
   };
 }
 export { SAVED_WORK_NO_DISK, SAVED_WORK_UNAVAILABLE };
+/** Usage rows kept in memory while saved work can't be written. */
+const USAGE_QUEUE_LIMIT = 5_000;
 export function createAppDataStore() {
   let worker: Worker | undefined;
   /** Where `open` read from, for `reopen`. */
@@ -115,6 +119,8 @@ export function createAppDataStore() {
   let lost = 0;
   const updates = new Map<string, unknown>();
   const patches = new Map<string, PendingPatch>();
+  /** Model calls' usage rows waiting for the next write (src/model-usage-store.ts). */
+  let usage: ModelCallRecord[] = [];
   /** Names handed to their stores. The stores own them in memory from then on. */
   const taken = new Set<string>();
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
@@ -144,7 +150,7 @@ export function createAppDataStore() {
     if (!values) throw new Error('Saved work is still loading');
     return values;
   }
-  const dirty = () => updates.size > 0 || patches.size > 0;
+  const dirty = () => updates.size > 0 || patches.size > 0 || usage.length > 0;
   /** A write after close cannot be saved. Count it instead of failing the caller during quit. */
   function lose(what: string) {
     lost++;
@@ -170,7 +176,9 @@ export function createAppDataStore() {
   /** Names only the kind of state in a log: never an account or a hash. */
   const kind = (name: string) => name.split(':')[0].replace(/-[a-f0-9]{64}.*$/, '');
   /** Puts failed items back for retry, under any newer change to the same rows. */
-  function requeue(states: [string, unknown][], changed: [string, PendingPatch][]) {
+  function requeue(states: [string, unknown][], changed: [string, PendingPatch][], rows: ModelCallRecord[] = []) {
+    // Older rows first; a store that can't write for long keeps the newest USAGE_QUEUE_LIMIT.
+    usage = [...rows, ...usage].slice(-USAGE_QUEUE_LIMIT);
     for (const [name, value] of states) if (!updates.has(name)) updates.set(name, values && name in values ? values[name] : value);
     for (const [name, change] of changed) {
       if (updates.has(name)) continue;
@@ -218,9 +226,11 @@ export function createAppDataStore() {
     if (closed || !worker) throw new Error(SAVED_WORK_UNAVAILABLE);
     const states = [...updates];
     const changed = [...patches];
+    const rows = usage;
     updates.clear();
     patches.clear();
-    const rows = (change: PendingPatch) => ({
+    usage = [];
+    const patchRows = (change: PendingPatch) => ({
       ...(change.header ? { header: change.header } : {}),
       put: [...change.put],
       remove: [...change.remove],
@@ -229,7 +239,8 @@ export function createAppDataStore() {
     // a bad state or patch alone and names it, and the others are saved.
     writing = call<{ refused?: [string, string][] } | undefined>('write', {
       states,
-      patches: changed.map(([name, change]) => [name, rows(change)]),
+      patches: changed.map(([name, change]) => [name, patchRows(change)]),
+      ...(rows.length ? { usage: rows } : {}),
     })
       .then((result) => {
         retryDelay = 0;
@@ -249,13 +260,14 @@ export function createAppDataStore() {
           };
           requeue(
             states.filter(([name, value]) => keep(name, value)),
-            changed.filter(([name, change]) => keep(name, rows(change)))
+            changed.filter(([name, change]) => keep(name, patchRows(change))),
+            rows
           );
           if (dropped) return;
           throw error;
         }
         // A disk or lock failure: keep the latest snapshot and retry.
-        requeue(states, changed);
+        requeue(states, changed, rows);
         throw error;
       })
       .finally(() => {
@@ -405,6 +417,30 @@ export function createAppDataStore() {
       if (late()) { lose('file progress'); return; }
       if (closed) throw new Error(SAVED_WORK_UNAVAILABLE);
       await call('progress-save', value);
+    },
+    /**
+     * Stores one model call's usage row (src/model-usage-store.ts) with the next write: never waited on, and never
+     * fails the caller. After a clean close it is counted as lost.
+     */
+    recordUsage(row: ModelCallRecord) {
+      if (late()) { lose('usage row'); return; }
+      usage.push(row);
+      if (usage.length > USAGE_QUEUE_LIMIT) usage = usage.slice(-USAGE_QUEUE_LIMIT);
+      schedule();
+    },
+    /** Usage history totals and the last runs, for the diagnostics export. Queued rows are written first. */
+    async usageDiagnostics(includeTargets: boolean, now = Date.now()) {
+      await flush().catch(() => undefined);
+      return call<UsageDiagnostics>('usage-diagnostics', { includeTargets, now });
+    },
+    /** Removes usage rows older than the retention period, as of `now`. */
+    pruneUsage: (now = Date.now()) => call<number>('usage-prune', { now }),
+    usageSize: () => call<{ calls: number; bytes: number }>('usage-size'),
+    /** Empties the usage history, queued rows included. Returns its size after. */
+    async clearUsage() {
+      usage = [];
+      await flush().catch(() => undefined);
+      return call<{ calls: number; bytes: number }>('usage-clear');
     },
     /** Writes that arrived after close, for tests and diagnostics. */
     lostWrites: () => lost,
