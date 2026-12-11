@@ -6524,6 +6524,16 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .triage-kind { color:var(--muted-foreground); }
 /* Selected, the ref and kind take the accent's ink at full strength: no opacity, so they stay above 4.5:1 (#690). */
 .triage-row[aria-current=true] :is(.triage-row-ref, .triage-kind) { color:inherit; }
+/* Badges (lib/triage-badges.ts): a third line, words always, never more than one line. The explanation's badge is the
+   accent badge, its tint bordered in its own hue; Partly viewed is a neutral outline. Never the diff hues. The first
+   badge keeps its width; a second that does not fit loses its end first, so its word stays. */
+.triage-row-badges { display:flex; gap:4px; min-width:0; margin-top:3px; overflow:hidden; white-space:nowrap; }
+.triage-badge { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; padding:0 6px; border:1px solid var(--border); border-radius:var(--radius-sm); font-size:var(--type-caption); font-weight:500; line-height:1.6; color:var(--muted-foreground); }
+.triage-badge:first-child { flex:none; max-width:100%; }
+.triage-badge:is([data-triage-badge=updated], [data-triage-badge=ready]) { background:var(--accent); border-color:var(--ring); color:var(--accent-foreground); }
+.triage-row[aria-current=true] .triage-badge { border-color:var(--ring); color:inherit; }
+/* On the selected row's accent tint, the accent badge takes the card's fill, so it stays a badge and not a ring. */
+.triage-row[aria-current=true] .triage-badge:is([data-triage-badge=updated], [data-triage-badge=ready]) { background:var(--card); color:var(--card-foreground); }
 .triage-more { margin:4px 0 0 30px; padding:2px 0; font-size:var(--type-caption); color:var(--muted-foreground); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); text-underline-offset:3px; }
 .triage-more:hover { color:var(--foreground); }
 /* Narrow: one line above the card, "3 of 9 · Next up", that opens the list as a popover. */

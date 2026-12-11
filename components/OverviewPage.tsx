@@ -114,6 +114,7 @@ type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additio
 import { openedFromTriage, publishSession } from '../lib/session-store';
 import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, showHandled, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, moveSelection, barSteps, placedEntries, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
+import { triageBadgeSource } from '../lib/triage-badges';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
 import { toast } from './ui/toast';
@@ -347,6 +348,11 @@ export function OverviewPage(props: OverviewPageProps) {
     [writeDay]
   );
   const select = useCallback((id: string | undefined) => writeDay((value) => selectTriage(value, id)), [writeDay]);
+  // The rows' badges read the step on the page now: its explanation, and its PR's head for the viewed count.
+  const badgeSource = useCallback((id: string) => {
+    const step = liveById.get(id);
+    return step ? triageBadgeSource(step.row.item, step.member) : undefined;
+  }, [liveById]);
   const moveTriage = (direction: 1 | -1) => {
     const to = moveSelection(entries, placed, selected?.id, direction, handledOpen);
     if (to) select(to);
@@ -1008,7 +1014,7 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
-              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps}
+              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps} badgeSource={badgeSource}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined}
                 handled={{ total: handledTotal, open: handledOpen, toggle: () => writeDay((value) => showHandled(value, !value.handledOpen)) }} />
             }
