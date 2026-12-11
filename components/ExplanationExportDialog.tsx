@@ -18,7 +18,12 @@ import { MIN_PASSPHRASE_LENGTH, passphraseStrength } from '../lib/passphrase-str
 
 /** The generator and its 60 KB wordlist load when Encrypt is first turned on, not with the review page. */
 let words: Promise<typeof import('../lib/passphrase-words')> | undefined;
-const loadWords = () => (words ??= import('../lib/passphrase-words'));
+const loadWords = () =>
+  (words ??= import('../lib/passphrase-words').catch((error: unknown) => {
+    // A failed load is not kept: the next Regenerate or Encrypt tries again.
+    words = undefined;
+    throw error;
+  }));
 
 const CODE_OPTIONS: { value: SnapshotCode; label: string; description: string }[] = [
   { value: 'diffs', label: 'Diffs', description: 'Each section’s code, as the Explanation tab shows it.' },
@@ -129,8 +134,6 @@ export function ExplanationExportDialog({
   const [encrypt, setEncrypt] = useState(false);
   const [mode, setMode] = useState<PassphraseMode>('generate');
   const [generated, setGenerated] = useState('');
-  const shownWords = useRef('');
-  shownWords.current = generated;
   const [copied, setCopied] = useState(false);
   // A generated passphrase is usable only once the user has it (Copy, or "I've saved this passphrase"): the dialog
   // forgets it on close, and a file sealed with words nobody kept can never be opened.
@@ -292,7 +295,10 @@ export function ExplanationExportDialog({
               </div>
               {mode === 'generate' ? (
                 <div className="explanation-export-generated">
-                  <code data-generated-passphrase="" aria-label="Generated passphrase">
+                  <span id={`${id}-generated`} className="sr-only">
+                    Generated passphrase
+                  </span>
+                  <code data-generated-passphrase="" aria-describedby={`${id}-generated`}>
                     {generated || '…'}
                   </code>
                   <Button
@@ -301,11 +307,11 @@ export function ExplanationExportDialog({
                     disabled={!generated || saving}
                     data-copy-passphrase=""
                     onClick={() => {
-                      const words = generated;
-                      void navigator.clipboard.writeText(words).then(
-                        // Only if these are still the words shown: a Regenerate since makes the user copy again.
+                      // Only if these are still the words shown: a Regenerate (or any reset) since makes the user copy again.
+                      const request = wordsRequest.current;
+                      void navigator.clipboard.writeText(generated).then(
                         () => {
-                          if (shownWords.current !== words) return;
+                          if (wordsRequest.current !== request) return;
                           setCopied(true);
                           setKept(true);
                         },

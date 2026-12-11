@@ -59,14 +59,17 @@ export function passphraseStrength(text: string): PassphraseStrength {
   const length = chars.length;
   const perChar = Math.log2(poolSize(chars));
   const unit = repeatUnit(chars);
-  let core = chars.slice(0, unit).join('');
+  // Matched and cut in lower case: one string for both, as lowering can change a string's length ('İ' becomes two units).
+  let core = chars.slice(0, unit).join('').toLowerCase();
   // A well-known password counts as one guess from a short list: about 10 bits, however often it appears.
   let bits = 0;
   for (const word of COMMON) {
     let found = false;
-    for (let at = core.toLowerCase().indexOf(word); at >= 0; at = core.toLowerCase().indexOf(word)) {
+    for (let at = core.indexOf(word); at >= 0; at = core.indexOf(word)) {
+      const before = core.length;
       core = core.slice(0, at) + core.slice(at + word.length);
       found = true;
+      if (core.length >= before) break;
     }
     if (found) bits += 10;
   }

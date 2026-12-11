@@ -150,6 +150,10 @@ void test('the strength hint: a minimum length, and weak for runs, repeats and w
   for (const weak of ['aaaaaaaaaaaa', 'password1234', 'abcdefghijklmnop', 'qwertyqwerty', 'abcabcabcabc', 'password password1', 'Password1PASSWORD'])
     assert.equal(passphraseStrength(weak).level, 'weak', weak);
   assert.equal(passphraseStrength('Tq7#vL9!xR2@mK').level, 'strong');
+  // Characters whose lower case is longer ('İ' is two units) neither hang the check nor hide the common word.
+  assert.equal(passphraseStrength('İİİİİadmin').level, 'too-short');
+  assert.notEqual(passphraseStrength('İİİİİİİadmin').level, 'too-short');
+  assert.equal(passphraseStrength('İİİİİİİadmin').bits < passphraseStrength('İİİİİİİqzxvw').bits, true, 'the common word still counts as one guess');
   assert.notEqual(passphraseStrength('lantern quietly orbits').level, 'weak');
 });
 
