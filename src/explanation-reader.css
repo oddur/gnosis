@@ -40,6 +40,7 @@
 @source "../components/SchemaDiagramCard.tsx";
 @source "../components/SymbolNoteView.tsx";
 @source "../components/InlineCodeExplanation.tsx";
+@source "../components/ExplanationUnlock.tsx";
 
 @layer base {
   html,
@@ -246,6 +247,23 @@
 .snapshot-footer a { display: inline-flex; align-items: center; gap: 4px; color: var(--foreground); font-weight: 500; }
 
 .snapshot-error { max-width: 40rem; margin: 15vh auto; padding: 0 24px; }
+
+/* An encrypted file's first screen (components/ExplanationUnlock.tsx): one card, centred, on the page's own surface. */
+.snapshot-unlock { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--background); color: var(--foreground); }
+.snapshot-unlock-card { width: min(100%, 26rem); display: grid; gap: 8px; padding: 24px; background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.snapshot-unlock-icon { color: var(--muted-foreground); }
+.snapshot-unlock-card h1 { font-size: var(--type-page-title); font-weight: 600; line-height: 1.25; margin: 0; }
+.snapshot-unlock-about { margin: 0 0 8px; font-size: var(--type-control); line-height: 1.45; color: var(--muted-foreground); }
+.snapshot-unlock-label { font-size: var(--type-control); font-weight: 600; }
+.snapshot-unlock-field { display: flex; align-items: stretch; border: 1px solid var(--input); border-radius: 5px; background: var(--background); }
+.snapshot-unlock-field:focus-within { outline: 2px solid var(--ring); outline-offset: 1px; }
+.snapshot-unlock-field input { flex: 1; min-width: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--foreground); font-family: var(--font-mono); font-size: var(--type-control); outline: none; }
+.snapshot-unlock-field:has(input[aria-invalid=true]) { border-color: var(--destructive); }
+.snapshot-unlock-reveal { display: grid; place-items: center; width: 36px; color: var(--muted-foreground); border-radius: 0 4px 4px 0; }
+.snapshot-unlock-reveal:hover { color: var(--foreground); background: var(--accent); }
+.snapshot-unlock-reveal:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.snapshot-unlock-error { margin: 0; font-size: var(--type-control); color: var(--destructive); }
+.snapshot-unlock-card [data-unlock-submit] { justify-self: start; margin-top: 8px; }
 .snapshot-error h1 { font-size: var(--type-page-title); font-weight: 600; margin-bottom: 12px; }
 
 /* The document is focused on load so keys scroll it; it is not a control, so only a keyboard focus shows a ring. */

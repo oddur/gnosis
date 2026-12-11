@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { SVG_ILLUSTRATION_SCRIPT } from './svg-illustration-document';
 import type { ExplanationSnapshot } from './explanation-snapshot';
+import type { EncryptedExport } from './passphrase-crypto';
 
 /**
  * The exported explanation file. The reader is built once, at build time, into a page template with one data slot
@@ -79,8 +80,12 @@ export function exportPolicy(scripts: readonly string[]): string {
   ].join('; ');
 }
 
-/** One self-contained HTML file: the reader's template with the snapshot in its slot and the page's policy. */
-export function explanationExportHtml(template: string, snapshot: ExplanationSnapshot): string {
+/**
+ * One self-contained HTML file: the reader's template with the snapshot in its slot and the page's policy. An
+ * encrypted file holds the passphrase-sealed record there instead (lib/passphrase-crypto.ts), and the reader asks for
+ * the passphrase before it shows anything; the page and its policy are the same.
+ */
+export function explanationExportHtml(template: string, snapshot: ExplanationSnapshot | EncryptedExport): string {
   const slot = template.indexOf(SNAPSHOT_SLOT);
   const policy = template.indexOf(POLICY_SLOT);
   if (slot < 0 || policy < 0 || policy > slot) throw new Error('The explanation reader is damaged. Reinstall Gnosis to export.');

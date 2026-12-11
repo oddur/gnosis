@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { TriangleAlert } from 'lucide-react';
+import { Check, Copy, LockKeyhole, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { LoadingIndicator } from './LoadingState';
@@ -13,19 +13,75 @@ import {
   type SnapshotCode,
 } from '../lib/explanation-snapshot';
 import type { ReviewGuide } from '../lib/types';
+import { normalizePassphrase } from '../lib/passphrase-crypto';
+import { MIN_PASSPHRASE_LENGTH, passphraseStrength } from '../lib/passphrase-strength';
+
+/** The generator and its 60 KB wordlist load when Encrypt is first turned on, not with the review page. */
+let words: Promise<typeof import('../lib/passphrase-words')> | undefined;
+const loadWords = () => (words ??= import('../lib/passphrase-words'));
 
 const CODE_OPTIONS: { value: SnapshotCode; label: string; description: string }[] = [
   { value: 'diffs', label: 'Diffs', description: 'Each section’s code, as the Explanation tab shows it.' },
   { value: 'none', label: 'No code', description: 'No code blocks or diffs; names of functions and files in the prose stay.' },
 ];
 
+type PassphraseMode = 'generate' | 'own';
+const PASSPHRASE_OPTIONS: { value: PassphraseMode; label: string }[] = [
+  { value: 'generate', label: 'Generate a passphrase' },
+  { value: 'own', label: 'Use my own' },
+];
+
+/** A row of choices as one radio group: arrows move the choice, as the tab's switches do. */
+function ChoiceSwitch<T extends string>({
+  options,
+  value,
+  onChange,
+  labelledBy,
+  attribute,
+}: {
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+  labelledBy: string;
+  attribute: string;
+}) {
+  return (
+    <div className="explanation-diagrams-switch" role="radiogroup" aria-labelledby={labelledBy}>
+      {options.map((option, index) => (
+        <button
+          type="button"
+          role="radio"
+          key={option.value}
+          aria-checked={value === option.value}
+          tabIndex={value === option.value ? 0 : -1}
+          {...{ [attribute]: option.value }}
+          onClick={() => onChange(option.value)}
+          onKeyDown={(event) => {
+            const step = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            const next = options[(index + step + options.length) % options.length];
+            onChange(next.value);
+            event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=radio]')[options.indexOf(next)]?.focus();
+          }}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export interface ExplanationExportActions {
   /** The snapshot for the open scope; no model calls (lib/explanation-snapshot-build.ts). */
   build: (code: SnapshotCode) => Promise<ExplanationSnapshot>;
   /** The reader's size and which repositories are private (src/explanation-export.ts). */
   info: (repos: string[]) => Promise<ExplanationExportInfo>;
-  /** Writes the file through the native save dialog; the path, or null when cancelled. */
-  save: (snapshot: ExplanationSnapshot) => Promise<string | null>;
+  /**
+   * Writes the file through the native save dialog; the path, or null when cancelled. With a passphrase the file is
+   * encrypted (lib/passphrase-crypto.ts); without options it is the plain export.
+   */
+  save: (snapshot: ExplanationSnapshot, options?: { passphrase: string }) => Promise<string | null>;
 }
 
 /** The repositories an explanation covers: its PR's, or each of its stack's. */
@@ -38,6 +94,11 @@ export function explanationRepos(review: Pick<ReviewGuide, 'prUrl' | 'snapshot'>
  * Export as HTML (the explanation's menu): one self-contained file with the reader and this explanation, which opens
  * offline from disk. Code is the reader's choice; the size is estimated from the snapshot the file will hold, and a
  * private repository is named in a plain warning.
+ *
+ * Encrypt (off by default, and off again each time the dialog opens) seals the file under a passphrase: a generated
+ * one of six random words, or the user's own (at least 12 characters, typed twice, with a strength hint). The
+ * passphrase lives in this dialog's state only, and goes to the main process with the snapshot; it is never logged,
+ * stored or remembered.
  */
 export function ExplanationExportDialog({
   open,
@@ -62,6 +123,27 @@ export function ExplanationExportDialog({
   const [info, setInfo] = useState<ExplanationExportInfo>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [encrypt, setEncrypt] = useState(false);
+  const [mode, setMode] = useState<PassphraseMode>('generate');
+  const [generated, setGenerated] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [own, setOwn] = useState('');
+  const [confirm, setConfirm] = useState('');
+  // Every passphrase is dropped when the dialog closes or Encrypt goes off: the next export starts plain.
+  const forget = () => {
+    setGenerated('');
+    setCopied(false);
+    setOwn('');
+    setConfirm('');
+  };
+  const regenerate = () =>
+    void loadWords().then(
+      ({ generatePassphrase }) => {
+        setGenerated(generatePassphrase());
+        setCopied(false);
+      },
+      (e: unknown) => setError(e instanceof Error ? e.message : String(e))
+    );
   const cache = useRef(new Map<SnapshotCode, Promise<ExplanationSnapshot>>());
   // A new explanation or version, or the dialog opening again, build again.
   const [generation, setGeneration] = useState(0);
@@ -69,7 +151,12 @@ export function ExplanationExportDialog({
     cache.current.clear();
     setBuilt(undefined);
     setError('');
-    if (!open) setCode('diffs');
+    if (!open) {
+      setCode('diffs');
+      setEncrypt(false);
+      setMode('generate');
+      forget();
+    }
     setGeneration((n) => n + 1);
   }, [open, review.reviewId, version]);
   const repos = explanationRepos(review);
@@ -108,15 +195,20 @@ export function ExplanationExportDialog({
   const size = snapshot && info ? snapshotBytes(snapshot) + info.readerBytes : undefined;
   // Every repository in scope gets an answer: one the check left out is unknown, and so treated as private.
   const answers = new Map(info?.repos.map((answer) => [answer.repo, answer.private]));
-  const warnings = info ? exportPrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code) : [];
+  const warnings = info ? exportPrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code, encrypt) : [];
+  const strength = passphraseStrength(own);
+  const mismatch = confirm !== '' && normalizePassphrase(confirm) !== normalizePassphrase(own);
+  // The passphrase the file will be sealed with, once it is usable: generated, or typed twice and long enough.
+  const passphrase = !encrypt ? undefined : mode === 'generate' ? generated : strength.level !== 'too-short' && confirm !== '' && !mismatch ? own : '';
   // Export waits for the privacy check: its warning must be read before the file is written.
-  const ready = !!snapshot && !!info && !saving;
+  const ready = !!snapshot && !!info && !saving && passphrase !== '';
   async function save() {
-    if (!snapshot || !info || saving) return;
+    if (!snapshot || !info || saving || passphrase === '') return;
     setSaving(true);
     setError('');
     try {
-      const path = await latest.current.save(snapshot);
+      // Encrypt off: the plain export, exactly as before.
+      const path = await (passphrase === undefined ? latest.current.save(snapshot) : latest.current.save(snapshot, { passphrase }));
       if (path) {
         onOpenChange(false);
         toast.add({ title: 'Explanation exported', description: path });
@@ -140,30 +232,124 @@ export function ExplanationExportDialog({
           <span id={`${id}-code`} className="explanation-diagrams-label">
             Code
           </span>
-          <div className="explanation-diagrams-switch" role="radiogroup" aria-labelledby={`${id}-code`}>
-            {CODE_OPTIONS.map((option, index) => (
-              <button
-                type="button"
-                role="radio"
-                key={option.value}
-                aria-checked={code === option.value}
-                tabIndex={code === option.value ? 0 : -1}
-                data-code={option.value}
-                onClick={() => setCode(option.value)}
-                onKeyDown={(event) => {
-                  const step = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 0;
-                  if (!step) return;
-                  event.preventDefault();
-                  const next = CODE_OPTIONS[(index + step + CODE_OPTIONS.length) % CODE_OPTIONS.length];
-                  setCode(next.value);
-                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=radio]')[CODE_OPTIONS.indexOf(next)]?.focus();
-                }}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
+          <ChoiceSwitch options={CODE_OPTIONS} value={code} onChange={setCode} labelledBy={`${id}-code`} attribute="data-code" />
           <p className="explanation-export-hint">{CODE_OPTIONS.find((option) => option.value === code)?.description}</p>
+        </div>
+        <div className="explanation-export-encrypt" data-export-encrypt={encrypt ? 'on' : 'off'}>
+          <label className="explanation-export-encrypt-toggle">
+            <input
+              type="checkbox"
+              checked={encrypt}
+              disabled={saving}
+              data-encrypt-toggle=""
+              onChange={(event) => {
+                const on = event.currentTarget.checked;
+                setEncrypt(on);
+                setError('');
+                forget();
+                if (on && mode === 'generate') regenerate();
+              }}
+            />
+            <LockKeyhole size={14} aria-hidden="true" />
+            <span>Encrypt with a passphrase</span>
+          </label>
+          {encrypt && (
+            <>
+              <p className="explanation-export-hint" data-export-encrypt-note="">
+                Anyone with the file and the passphrase can read it, and that can’t be revoked. Gnosis doesn’t keep the passphrase: if it is lost, the file
+                can’t be opened. Send the passphrase separately from the file.
+              </p>
+              <div className="explanation-export-fields">
+                <span id={`${id}-passphrase`} className="explanation-diagrams-label">
+                  Passphrase
+                </span>
+                <ChoiceSwitch
+                  options={PASSPHRASE_OPTIONS}
+                  value={mode}
+                  labelledBy={`${id}-passphrase`}
+                  attribute="data-passphrase-mode"
+                  onChange={(next) => {
+                    if (next === mode) return;
+                    setMode(next);
+                    forget();
+                    if (next === 'generate') regenerate();
+                  }}
+                />
+              </div>
+              {mode === 'generate' ? (
+                <div className="explanation-export-generated">
+                  <code data-generated-passphrase="" aria-label="Generated passphrase">
+                    {generated || '…'}
+                  </code>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!generated}
+                    data-copy-passphrase=""
+                    onClick={() => void navigator.clipboard.writeText(generated).then(() => setCopied(true), () => setError('Couldn’t copy the passphrase. Select it and copy it yourself.'))}
+                  >
+                    {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={saving} data-regenerate-passphrase="" onClick={regenerate}>
+                    <RefreshCw aria-hidden="true" />
+                    Regenerate
+                  </Button>
+                </div>
+              ) : (
+                <div className="explanation-export-own">
+                  <label htmlFor={`${id}-own`}>Passphrase</label>
+                  <input
+                    id={`${id}-own`}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={own}
+                    disabled={saving}
+                    data-own-passphrase=""
+                    aria-describedby={`${id}-strength`}
+                    onChange={(event) => setOwn(event.currentTarget.value)}
+                  />
+                  <label htmlFor={`${id}-confirm`}>Confirm</label>
+                  <input
+                    id={`${id}-confirm`}
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={confirm}
+                    disabled={saving}
+                    data-confirm-passphrase=""
+                    aria-invalid={mismatch || undefined}
+                    aria-describedby={mismatch ? `${id}-mismatch` : undefined}
+                    onChange={(event) => setConfirm(event.currentTarget.value)}
+                  />
+                  <p id={`${id}-strength`} className="explanation-export-strength" data-passphrase-strength={own ? strength.level : 'empty'} aria-live="polite">
+                    {strength.level === 'too-short'
+                      ? `At least ${MIN_PASSPHRASE_LENGTH} characters${own ? ` (${strength.length} so far)` : ''}.`
+                      : strength.level === 'weak'
+                        ? null
+                        : strength.level === 'fair'
+                          ? 'Fair. A longer passphrase is harder to guess.'
+                          : 'Strong.'}
+                  </p>
+                  {strength.level === 'weak' && (
+                    <p className="explanation-export-warning" role="note" data-passphrase-weak="">
+                      <TriangleAlert size={16} aria-hidden="true" />
+                      <span>
+                        This passphrase looks easy to guess, and anyone with the file can keep guessing offline. A longer one, or a generated one, is safer.
+                        You can still use it.
+                      </span>
+                    </p>
+                  )}
+                  {mismatch && (
+                    <p id={`${id}-mismatch`} className="explanation-export-error" role="alert" data-passphrase-mismatch="">
+                      The passphrases don’t match.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
         <p className="explanation-export-size" data-export-size={size} aria-live="polite">
           {built?.error ? (
@@ -197,8 +383,8 @@ export function ExplanationExportDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={() => void save()} disabled={!ready}>
-            {saving ? 'Exporting…' : 'Export…'}
+          <Button onClick={() => void save()} disabled={!ready} data-export-submit="">
+            {saving ? (encrypt ? 'Encrypting…' : 'Exporting…') : 'Export…'}
           </Button>
         </DialogFooter>
       </DialogContent>
