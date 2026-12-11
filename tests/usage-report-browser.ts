@@ -173,9 +173,14 @@ void app.whenReady().then(async () => {
     const away = await js<{ x: number; y: number }>(
       `(()=>{const r=${panel}.querySelector('.usage-totals dt').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`
     );
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: away.x, y: away.y + 2 });
-    win.webContents.sendInputEvent({ type: 'mouseMove', x: away.x, y: away.y });
-    await wait("![...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the tooltip to close');
+    // Moves in a burst can be coalesced: leaving the trigger and moving on outside its hover area are two moves, each
+    // seen by the page before the next.
+    await js("window.__moves=0;document.addEventListener('pointermove',()=>window.__moves++,true)");
+    for (const [index, dy] of [2, 0, -2].entries()) {
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: away.x, y: away.y + dy });
+      await wait(`window.__moves>${index}`, 'the pointer move');
+    }
+    await wait(`${panel}.querySelector('.usage-hint').dataset.state==='closed'`, 'the tooltip to close');
 
     // ── Daily bars: one per day, cached and uncached segments where reported, tallest where most input. ──
     assert.equal(await js(`${panel}.querySelectorAll('.usage-bar').length`), 30);
