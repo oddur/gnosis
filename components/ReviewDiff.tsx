@@ -76,6 +76,8 @@ interface Props {
   inlineExplanations?: InlineExplanation[];
   /** The explanation's notes on this file's changed symbols (lib/symbol-notes.ts), as Changes shows them. */
   symbolNotes?: readonly SymbolNote[];
+  /** Fences (lib/fences.ts): this file's removed guards with an earlier fix behind them, as Changes shows them. */
+  fences?: readonly import('../lib/fences').FenceCard[];
   renderThread?: (thread: GitHubReviewThread) => ReactNode;
   /** The PR revision the topic was written against; without it, gaps reveal only lines the topic saved. */
   source?: ReviewDiffSource;
@@ -175,6 +177,7 @@ export function ReviewDiff({
   threads = [],
   inlineExplanations = [],
   symbolNotes,
+  fences,
   renderThread,
   source,
   keyScope = '',
@@ -597,6 +600,7 @@ export function ReviewDiff({
           noise={model.noise}
           moves={model.moves}
           symbolNotes={symbolNotes}
+          fences={fences}
           outline={
             outline
               ? {

@@ -13,6 +13,7 @@ import type { MigrationReport } from './schema-diff';
 import { validateSnapshotSchema } from './explanation-snapshot-schema';
 import { BRIEF_MAX_IDEAS, BRIEF_MAX_TAKEAWAYS, type ExplanationBrief } from './explanation-brief';
 import { isHunkTag } from './hunk-tags';
+import { FENCE_CAPS, readFenceCards, type FenceCard } from './fences';
 
 /**
  * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
@@ -353,6 +354,11 @@ export interface ExplanationSnapshot {
    * opens as it always did.
    */
   brief?: ExplanationBrief;
+  /**
+   * Fences (lib/fences.ts): guards the PR removes that earlier fixes added, as the tab's line and notes show them. The
+   * reader shows the line under the Brief or overview, and each card under it. Absent without cards.
+   */
+  fences?: FenceCard[];
   sections: SnapshotSection[];
   /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
   codeTheme?: {
@@ -730,6 +736,25 @@ function validateSymbol(v: unknown, links: LinkScope): SnapshotSymbol {
   const end = count(symbol.end, 'symbol end');
   if (line < 1 || end <= start || end > SYMBOL_COLUMN_MAX) fail('symbol columns are out of range');
   return defined({ line, side, start, end, target: symbolTarget(symbol.target, links), id: optionalString(symbol.id, 'symbol id', OUTLINE_ID_MAX) });
+}
+
+/** Fences' cards: at most one per guard candidate, each with known fields of sane length and a GitHub PR link. */
+function validateFences(v: unknown): FenceCard[] {
+  const raw = list(v, 'fences', FENCE_CAPS.candidates);
+  for (const item of raw) {
+    const card = object(item, 'fence');
+    const origin = object(card.origin, 'fence origin');
+    string(card.path, 'fence path', 2000);
+    string(card.guard, 'fence guard', 2000);
+    string(origin.title, 'fence PR title', 1000);
+    if (origin.author !== undefined) string(origin.author, 'fence PR author', 200);
+    prUrl(origin.url, 'fence PR');
+    date(origin.mergedAt, 'fence merge time');
+    sha(card.commit, 'fence commit');
+  }
+  const cards = readFenceCards(raw);
+  if (cards.length !== raw.length) fail('a fence is malformed');
+  return cards;
 }
 
 /** What a note's text may hold: a symbol note's sentences are capped at 320 characters, a line note's too. */
@@ -1171,6 +1196,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
         root.openPoints === undefined
           ? undefined
           : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
+      fences: root.fences === undefined ? undefined : validateFences(root.fences),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });

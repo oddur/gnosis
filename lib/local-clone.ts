@@ -210,6 +210,22 @@ export function splitPatches(diff: string) {
     return hunk ? section.slice(hunk.index).replace(/\n$/, '') : undefined;
   });
 }
+/**
+ * One line of `git blame --porcelain`: its commit, and its line and file there. Undefined for a boundary commit (a
+ * shallow or root cut, whose commit did not necessarily write the line) or output that does not read as blame.
+ */
+export function parseBlameLine(output: string): { commit: string; line: number; path: string } | undefined {
+  const lines = output.split('\n');
+  const head = /^([0-9a-f]{40}) (\d+) \d+/.exec(lines[0] ?? '');
+  if (!head || /^0+$/.test(head[1])) return undefined;
+  let path: string | undefined;
+  for (const line of lines.slice(1)) {
+    if (line.startsWith('\t')) break;
+    if (line === 'boundary') return undefined;
+    if (line.startsWith('filename ')) path = line.slice('filename '.length);
+  }
+  return path ? { commit: head[1], line: Number(head[2]), path } : undefined;
+}
 export function parseCommits(output: string, repo: string): PrCommit[] {
   const fields = output.split('\0');
   const commits: PrCommit[] = [];
@@ -487,6 +503,20 @@ export class LocalClone {
       `${base}..${head}`,
     ]);
     return parseCommits(output, this.entry.repo);
+  }
+  /**
+   * Fences (lib/fences.ts): the commit that last wrote `line` of `filePath` as of `sha`, with the line's number and path
+   * there. Moves and copies are followed and whitespace is ignored (`-w -M -C`). Undefined at a history boundary.
+   */
+  async blameLine(sha: string, filePath: string, line: number) {
+    await this.ensure(sha);
+    const output = await this.text(['blame', '--porcelain', '-w', '-M', '-C', '-L', `${line},${line}`, sha, '--', filePath], true);
+    return parseBlameLine(output);
+  }
+  /** A commit's parents, for Fences' follow-through. */
+  async parents(sha: string): Promise<string[]> {
+    await this.ensure(sha);
+    return (await this.text(['rev-list', '--parents', '-n', '1', sha])).trim().split(/\s+/).slice(1);
   }
   /** Raw bytes, so LFS pointers stay pointers. Null means the path does not exist at this commit. */
   async blob(sha: string, filePath: string): Promise<Buffer | null> {

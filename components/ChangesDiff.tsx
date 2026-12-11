@@ -53,6 +53,8 @@ import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
 import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
 import { SinceRemovedNote } from './SinceRemovedNote';
+import { FenceNote } from './FenceNote';
+import type { FenceCard } from '../lib/fences';
 import { SymbolNoteView } from './SymbolNoteView';
 import { symbolNoteLines, type SymbolNote } from '../lib/symbol-notes';
 import { SYMBOL_USES_CSS } from '../lib/symbol-uses';
@@ -1016,6 +1018,19 @@ interface SymbolNoteAnnotation {
 const isSymbolNoteAnnotation = (metadata: unknown): metadata is SymbolNoteAnnotation =>
   !!metadata && typeof metadata === 'object' && 'gnosisSymbolNote' in metadata;
 const NO_SYMBOL_NOTES: readonly SymbolNote[] = [];
+/** A Fences note (lib/fences.ts): a guard this PR removes, and the earlier fix that added it. */
+interface FenceAnnotation {
+  gnosisFence: FenceCard;
+}
+const isFenceAnnotation = (metadata: unknown): metadata is FenceAnnotation =>
+  !!metadata && typeof metadata === 'object' && 'gnosisFence' in metadata;
+const NO_FENCES: readonly FenceCard[] = [];
+/** A card as a note's place reads it: on the old side, at the guard's first removed line. */
+interface FenceMark {
+  side: 'before';
+  start: number;
+  card: FenceCard;
+}
 const NO_SINCE: ReadonlySet<number> = new Set();
 
 /** A note on lines removed since the reader viewed the file: the metadata ChangesDiff gives its own rows. */
@@ -1407,6 +1422,7 @@ export function ChangesDiff<A>({
   written = NO_WRITTEN,
   explained,
   symbolNotes = NO_SYMBOL_NOTES,
+  fences = NO_FENCES,
   symbolKey,
   autoView,
   changedLines,
@@ -1479,6 +1495,11 @@ export function ChangesDiff<A>({
    * the diff shows a change of it. Explanation diffs and Changes pass the same notes, so they read alike.
    */
   symbolNotes?: readonly SymbolNote[];
+  /**
+   * Fences (lib/fences.ts): this file's guards that the PR removes and that an earlier fix added, each a note right
+   * above the guard's first removed line. Changes and Explanation diffs pass the same cards.
+   */
+  fences?: readonly FenceCard[];
   /**
    * The file's revision key, in Changes: the file tree's symbol rows (lib/tree-symbol-sync.ts) light the symbol the
    * reader is in, as the pinned breadcrumb names it, and jump here as the outline does.
@@ -1566,6 +1587,7 @@ export function ChangesDiff<A>({
     const metadata: unknown = annotation.metadata;
     if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} />;
     if (isSymbolNoteAnnotation(metadata)) return <SymbolNoteView note={metadata.gnosisSymbolNote} />;
+    if (isFenceAnnotation(metadata)) return <FenceNote card={metadata.gnosisFence} />;
     if (isExplainedAnnotation(metadata))
       return <ExplainedNote marker={metadata.gnosisExplained} onOpen={latestExplained.current ? openExplained : undefined} />;
     if (isMoveAnnotation(metadata)) {
@@ -1756,6 +1778,28 @@ export function ChangesDiff<A>({
     }
     return result;
   }, [symbolNoteAt, slices]);
+  // Fences' notes, placed as moves' notes are: under the row right above each removed guard, or heading its hunk.
+  const fenceMarks = useMemo((): readonly FenceMark[] => fences.map((card) => ({ side: 'before', start: card.line, card })), [fences]);
+  const fenceAt = useMemo(() => (fenceMarks.length ? moveNoteLines(parts, fenceMarks, split) : undefined), [parts, fenceMarks, split]);
+  const fenceLeads = useMemo(() => {
+    const result = new Map<string, FenceCard[]>();
+    for (const [mark, at] of fenceAt ?? []) if ('hunk' in at) result.set(at.hunk, [...(result.get(at.hunk) ?? []), mark.card]);
+    return result;
+  }, [fenceAt]);
+  const fencesBySlice = useMemo(() => {
+    const result = new Map<string, DiffLineAnnotation<A>[]>();
+    for (const [mark, at] of fenceAt ?? []) {
+      if ('hunk' in at) continue;
+      const side = at.side === 'after' ? ('additions' as const) : ('deletions' as const);
+      const owner = slices.find((slice) => {
+        const [from, to] = side === 'deletions' ? slice.oldLines : slice.newLines;
+        return at.line >= from && at.line <= to;
+      });
+      const metadata: FenceAnnotation = { gnosisFence: mark.card };
+      if (owner) result.set(owner.key, [...(result.get(owner.key) ?? []), { side, lineNumber: at.line, metadata } as unknown as DiffLineAnnotation<A>]);
+    }
+    return result;
+  }, [fenceAt, slices]);
   // Lines removed since the reader viewed the file: a note where they were, placed as moves' notes are, under the row
   // above that place or heading its hunk; lines removed below a hunk's last line, under that line.
   const removedMarks = useMemo(
@@ -1790,15 +1834,16 @@ export function ChangesDiff<A>({
     return result;
   }, [removedLines, slices]);
   const sliceAnnotations = useMemo(() => {
-    if (!moveBySlice.size && !explainedBySlice.size && !removedBySlice.size && !symbolNotesBySlice.size) return bySlice;
+    if (!moveBySlice.size && !explainedBySlice.size && !removedBySlice.size && !symbolNotesBySlice.size && !fencesBySlice.size) return bySlice;
     const result = new Map(bySlice);
     for (const [key, list] of moveBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     for (const [key, list] of explainedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     for (const [key, list] of removedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
+    for (const [key, list] of fencesBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     // A symbol's note goes last under its row: right above the symbol, below any note on the row itself.
     for (const [key, list] of symbolNotesBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     return result;
-  }, [bySlice, moveBySlice, explainedBySlice, removedBySlice, symbolNotesBySlice]);
+  }, [bySlice, moveBySlice, explainedBySlice, removedBySlice, symbolNotesBySlice, fencesBySlice]);
   const targetKey = useMemo(() => {
     if (!target) return undefined;
     return slices.find((slice) => {
@@ -2677,6 +2722,19 @@ export function ChangesDiff<A>({
               <SinceRemovedNote key={`since-removed-${run.at}`} run={run} lead={split ? 'right' : 'left'} />
             ))}
           </div>
+        </div>
+      );
+    // Fences' notes over a hunk's first row head its code, in the old side's column.
+    const fenceLead = fenceLeads.get(block.key);
+    if (fenceLead)
+      current.children.push(
+        <div key={`fence-lead-${block.key}`} className="diff-move-lead" data-split={split || undefined}>
+          <div>
+            {fenceLead.map((card) => (
+              <FenceNote key={`fence-${card.id}`} card={card} lead="left" />
+            ))}
+          </div>
+          {split && <div aria-hidden="true" />}
         </div>
       );
     // Markers over a hunk's first row head its code, in one row (#564).

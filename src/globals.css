@@ -6011,6 +6011,22 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outline .look-closely-line .look-closely-tag, .look-closely-line .look-closely-tag { display:inline; width:auto; padding:0 2px; margin:0; border:0; border-radius:var(--radius-sm); background:none; font:inherit; color:var(--foreground); text-align:inherit; text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; cursor:pointer; }
 .explanation-outline .look-closely-line .look-closely-tag:hover, .look-closely-line .look-closely-tag:hover { background:var(--muted); text-decoration-color:currentColor; }
 .look-closely-line span.look-closely-tag { cursor:default; text-decoration:none; }
+/* Fences (lib/fences.ts): the quiet line under the Brief or overview, "This PR removes 2 earlier fixes: #312 · #298", and
+   the card a guard's note opens. Muted text with an icon, numbers as links in the text: no colour carries the meaning,
+   and no side stripe. */
+.fences-line { margin:10px 0 0; font-size:var(--type-caption); line-height:1.6; color:var(--muted-foreground); }
+.fences-line > p { margin:0; }
+.fences-line-icon { display:inline-block; margin-right:6px; vertical-align:-2px; }
+.fences-line-item { display:inline; padding:0 2px; margin:0; border:0; border-radius:var(--radius-sm); background:none; font:inherit; color:var(--foreground); text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; cursor:pointer; }
+.fences-line-item:hover { background:var(--muted); text-decoration-color:currentColor; }
+.fence-card { max-width:min(360px, calc(100vw - 2rem)); border:1px solid var(--border); border-radius:var(--radius); background:var(--popover); color:var(--popover-foreground); padding:10px 12px; }
+.fences-line-card { margin-top:8px; }
+.fence-card-body { display:grid; gap:4px; font-size:var(--type-caption); line-height:1.5; }
+.fence-card-body p { margin:0; }
+.fence-card-added, .fence-card-author, .fence-card-removes { color:var(--muted-foreground); }
+.fence-card-title { color:var(--foreground); font-size:var(--type-control); font-weight:600; overflow-wrap:anywhere; }
+.fence-card-link { justify-self:start; margin-top:2px; color:var(--foreground); text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; }
+.fence-card-link:hover { text-decoration-color:currentColor; }
 .explanation-introduction h2,.explanation-ending h2 { font-size:var(--type-panel-title);line-height:1.4;font-weight:650;margin-bottom:12px; }
 .explanation-context { margin-top:16px;font-size:var(--type-control); }
 .explanation-context summary { cursor:pointer;color:var(--muted-foreground); }

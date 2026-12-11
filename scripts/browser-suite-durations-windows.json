@@ -125,5 +125,6 @@
   "dependency-graph": 30,
   "terminal": 35,
   "open-in-worktree": 35,
-  "usage-report": 20
+  "usage-report": 20,
+  "fences": 30
 }

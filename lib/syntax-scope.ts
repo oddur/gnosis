@@ -2,6 +2,8 @@ import type * as TreeSitter from 'web-tree-sitter';
 import { classifyNoise, comparisonTexts, comparisonTrees, formattingEquivalent, type NoiseBlock } from './semantic-noise';
 import { importNodes, type ImportNode } from './import-nodes';
 import { isGraphLanguage, readGraphFacts, type FileFacts } from './dependency-graph-facts';
+import { findGuards } from './fences-guards';
+import type { GuardCandidate } from './fences';
 import {
   MIN_LINES,
   MOVE_GROUPS,
@@ -962,6 +964,22 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
       if (!tree) throw Error('The file did not parse');
       try {
         return readGraphFacts(tree, id, text, collectDefinitions(tree, query, id));
+      } finally {
+        tree.delete();
+      }
+    },
+    /**
+     * The guards among a base-side text's removed lines, for Fences (lib/fences-guards.ts). `removed` are line numbers
+     * from 1; `readded` the file's added lines, normalized.
+     */
+    async guards(id: SyntaxLanguage, text: string, removed: readonly number[], readded: readonly string[]): Promise<GuardCandidate[]> {
+      const { language } = await load(id);
+      if (!parser) throw Error('The parser did not start');
+      parser.setLanguage(language);
+      const tree = parse(text);
+      if (!tree) throw Error('The file did not parse');
+      try {
+        return findGuards(tree, id, new Set(removed), new Set(readded), text);
       } finally {
         tree.delete();
       }

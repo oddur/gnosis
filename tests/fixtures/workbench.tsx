@@ -13,6 +13,7 @@ import { checksMocks } from './pr-checks';
 import { markdownBefore, markdownAfter, markdownFiles } from './markdown-review';
 import { schemaDiffContents, schemaDiffFiles, schemaReportFor, withSchemaFixture } from './schema-diff';
 import { dependencyContents, dependencyFiles, dependencyGraphFixture, hubGraphFixture, withDependencyFixture } from './dependency-graph';
+import { FENCES_FILE, FENCES_URL, fencesContents, fencesFile, fencesHunk, fencesResult } from './fences';
 import { prBadgePreview } from '../../lib/pr-badge-preview';
 import { fileFilterMocks, filterFixtureFiles } from './file-filters';
 import { diffGapContents, diffGapFiles, staleDiffFiles } from './diff-gaps';
@@ -230,6 +231,8 @@ const schemaScenario = new URLSearchParams(location.search).has('schema-diff');
 if (schemaScenario) Object.assign(review, withSchemaFixture(review, prefix));
 // The dependency graph (tests/dependency-graph-browser.ts), with `?dependency-graph`: the explanation is one PR's.
 const dependencyScenario = new URLSearchParams(location.search).has('dependency-graph');
+// Fences (tests/fences-browser.ts), with `?fences`: "Fix reconnect" removes two guards that earlier fixes added.
+const fencesScenario = new URLSearchParams(location.search).has('fences');
 const dependencyHubs = new URLSearchParams(location.search).get('dependency-graph') === 'hubs';
 if (dependencyScenario) Object.assign(review, withDependencyFixture(members[0]));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
@@ -1225,10 +1228,14 @@ const mocks = {
   dependencyGraph: () =>
     // `?dependency-graph=hubs`: a large app's PR, with hubs and test files (the overview's own view).
     dependencyScenario ? Promise.resolve(dependencyHubs ? hubGraphFixture() : dependencyGraphFixture('', { legacy: true })) : Promise.reject(new Error('This fixture builds no dependency graph.')),
+  // Only `?fences` has cards, on "Fix reconnect"; elsewhere a PR removes no guard an earlier fix added.
+  fences: (request: import('../../lib/fences').FencesRequest): Promise<import('../../lib/fences').FencesResult> =>
+    Promise.resolve(fencesScenario && request.url === FENCES_URL ? fencesResult() : { candidates: 0, origins: 0, cards: [] }),
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];
     return Promise.resolve({version:1 as const,url,metadata:member,comparisonBase:member.baseSha,fetchedAt:Date.now(),files: new URLSearchParams(location.search).has('markdown-review') ? markdownFiles : new URLSearchParams(location.search).has('file-filters') ? filterFixtureFiles(url) : [
+      ...(fencesScenario && url === FENCES_URL ? [fencesFile] : []),
       ...(schemaScenario ? schemaDiffFiles : []),
       ...(dependencyScenario ? dependencyFiles : []),
       ...(new URLSearchParams(location.search).has('diff-gaps') ? diffGapFiles : []),
@@ -1270,7 +1277,7 @@ const mocks = {
     return {...snapshot, comparison:selection,comparisonBase:parent,metadata:{...snapshot.metadata,baseSha:parent,headSha:selection.lastSha}};
   },
   getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
-    const gapFile = (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
+    const gapFile = (fencesScenario ? fencesContents(request.path) : undefined) ?? (schemaScenario ? schemaDiffContents(request.path) : undefined) ?? (dependencyScenario ? dependencyContents(request.path) : undefined) ?? diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path) ?? publicApiFixtureContents(request.path);
     if (gapFile) return Promise.resolve(gapFile);
     if (new URLSearchParams(location.search).has('markdown-review')) return Promise.resolve({ before: request.path.endsWith('/new.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownBefore }, after: request.path.endsWith('/removed.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownAfter } });
     if(request.path.endsWith('.svg')) {const image={kind:'image' as const,dataUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="140"><rect width="300" height="140" fill="#5076b8"/><text x="30" y="75" fill="white">Queue flow</text></svg>')};return Promise.resolve({before:image,after:image});}
@@ -1778,6 +1785,33 @@ if (new URLSearchParams(location.search).has('symbol-links')) {
               comments: [{ id: 'symbol-links-comment', databaseId: 401, body: names, createdAt: date, url: `${url}#discussion_r401`, author: { login: 'maya', avatarUrl: '' } }],
             }],
           }),
+  });
+}
+// ?fences (tests/fences-browser.ts): "Fix reconnect" gets an explanation of its own, one PR's, whose first section shows
+// the file whose guards it removes, so its diff shows the fence notes and its overview the fence line.
+if (fencesScenario) {
+  const base = review.slides[0];
+  const explained: ReviewGuide = {
+    ...review,
+    reviewId: 'fences-review',
+    prUrl: FENCES_URL,
+    prTitle: otherTitles[0],
+    snapshot: undefined,
+    brief: undefined,
+    headSha: members[0].headSha,
+    baseSha: members[0].baseSha,
+    changedFiles: [{ filename: FENCES_FILE, status: 'modified', additions: 0, deletions: 4 }, ...(review.changedFiles ?? [])],
+    slides: [
+      { ...base, id: 'fences-section', title: 'Resume without the old checks', narrative: 'Resume no longer checks for a missing session or an expired token.', diffHunks: [{ ...base.diffHunks[0], filePath: FENCES_FILE, ...fencesHunk(), renderedHtml: '' }], affectedFiles: [FENCES_FILE], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [], mermaidDiagram: undefined, d2Diagram: undefined },
+      ...review.slides.slice(1, 2),
+    ],
+  };
+  const entry: ReviewHistoryEntry = { id: 'fences-review', prTitle: explained.prTitle, prUrl: FENCES_URL, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+  const listReviews = mocks.listReviews;
+  const loadReview = mocks.loadReview;
+  Object.assign(mocks, {
+    listReviews: async () => [...(await listReviews()), entry],
+    loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
   });
 }
 // ?deep-links: pull/404 is gone or private, and pull/777 is muted.

@@ -9,6 +9,7 @@ import { ExplanationExportDialog } from '../../components/ExplanationExportDialo
 import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
 import { overviewDependencyDiagrams } from '../../lib/dependency-graph';
 import { dependencyGraphFixture, hubGraphFixture } from './dependency-graph';
+import { FENCE_CARDS } from './fences';
 import { fixtureBrief } from './explanation-brief';
 
 /**
@@ -21,6 +22,7 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=dependencies` adds the overview's dependency graph (tests/fixtures/dependency-graph.ts), built from the code;
  * `?fixture=dependency-hubs` the hub fixture's, with its notes (test files left out, hub imports).
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
+ * `?fixture=fences` adds Fences' cards (lib/fences.ts, tests/fences-browser.ts): the overview's fence line.
  */
 applyTheme('system');
 applyFixtureTheme();
@@ -48,6 +50,8 @@ const build = (code: SnapshotCode) =>
               ? overviewDependencyDiagrams(hubGraphFixture())
               : []
         ),
+      // Fences' cards, as the tab read them (lib/fences-cache.ts exportFences); this page has no main process.
+      fences: () => Promise.resolve(params.get('fixture') === 'fences' ? FENCE_CARDS : []),
     }
   );
 const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };

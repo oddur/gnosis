@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
+import { FencesLine } from './FencesLine';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -745,8 +746,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     outline={outlineNav}
                     diagrams={overviewDiagrams}
                     end={
-                      (snapshot.openPoints?.length || snapshot.verification) && (
+                      (snapshot.openPoints?.length || snapshot.verification || snapshot.fences?.length) && (
                         <>
+                          <FencesLine cards={snapshot.fences ?? []} />
                           <ExplanationOpenPoints points={snapshot.openPoints} capped />
                           {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                         </>
@@ -769,6 +771,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                       Change overview
                     </h2>
                     <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                    <FencesLine cards={snapshot.fences ?? []} />
                     <ExplanationOpenPoints points={snapshot.openPoints} capped />
                     {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   </div>
@@ -792,6 +795,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   {...sectionCloser(snapshot, index)}
                   // One section has no section list: its count line closes its prose, as in the tab.
                   lookClosely={sections.length === 1 ? <LookCloselyLine counts={lookClosely} onJump={jumpToTag} /> : undefined}
+                  fences={sections.length === 1 ? <FencesLine cards={snapshot.fences ?? []} /> : undefined}
                 />
               ))}
               <footer className="snapshot-footer">
@@ -829,8 +833,11 @@ function SnapshotSectionView({
   note,
   openPoints,
   lookClosely,
+  fences,
 }: {
   lookClosely?: ReactNode;
+  /** Fences' line, closing a single section's prose as the overview's would (the tab's rule). */
+  fences?: ReactNode;
   note?: string;
   openPoints?: string[];
   section: SnapshotSection;
@@ -987,6 +994,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
+        {fences}
         <ExplanationOpenPoints points={openPoints} capped />
         {lookClosely}
         {note && <p className="explanation-verification">{note}</p>}

@@ -61,6 +61,8 @@ import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { normalizeInlineExplanations } from '@/lib/inline-explanations';
 import { placedSymbolNotes, shownSymbolNotes, type SymbolNote } from '@/lib/symbol-notes';
+import { useReviewFences } from '@/lib/fences-cache';
+import type { FenceCard } from '@/lib/fences';
 import { FileTypeIcon } from './FileTypeIcon';
 import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } from '@/lib/file-list-summary';
 import { FilePathLink } from '@/components/FilePathLink';
@@ -677,6 +679,13 @@ function SlideViewContent({
       if (files.has(note.filePath)) byFile.set(note.filePath, [...(byFile.get(note.filePath) ?? []), note]);
     return byFile;
   }, [review?.symbolNotes, slide.diffHunks]);
+  // Fences (lib/fences.ts): the PR's removed guards with an earlier fix behind them, by file, as Changes shows them.
+  const fenceResult = useReviewFences(review);
+  const fences = useMemo(() => {
+    const byFile = new Map<string, FenceCard[]>();
+    for (const card of fenceResult?.cards ?? []) byFile.set(card.path, [...(byFile.get(card.path) ?? []), card]);
+    return byFile;
+  }, [fenceResult]);
   // Whether any of them shows in this section's hunks: only then does the section offer the checkbox for them.
   const placesSymbolNotes = useMemo(
     () => symbolNotes.size > 0 && placedSymbolNotes([...symbolNotes.values()].flat(), slide.diffHunks).length > 0,
@@ -1359,6 +1368,7 @@ function SlideViewContent({
               showInlineExplanations ? inlineExplanations.filter((note) => note.filePath === filePath) : []
             }
             symbolNotes={showInlineExplanations ? symbolNotes.get(filePath) : undefined}
+            fences={fences.get(filePath)}
             review={review}
             enabled={expanded}
             onAsk={onAskAboutSelection}

@@ -29,6 +29,8 @@ import { explanationFileRule } from '../lib/hunk-tags-changes';
 import { useFileKindOverrides } from '../lib/use-raw-file-filters';
 import type { DiffAppearance } from '../lib/review-diff';
 import { LookCloselyLine } from './LookCloselyLine';
+import { FencesLine } from './FencesLine';
+import { fenceSection, requestFenceOpen, useReviewFences } from '../lib/fences-cache';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms } from '../lib/explanation-terms';
@@ -336,6 +338,23 @@ export function ExplanationReader({
   );
   // A count line's jump keeps focus on its button: the reader may press it again for the next hunk.
   const lookCloselyLine = <LookCloselyLine counts={lookClosely} onJump={(target) => navigate(target.section, target, { keepFocus: true })} />;
+  // Fences (lib/fences.ts): one quiet line when the PR removes guards that earlier fixes added. A number goes to the
+  // section whose code shows the guard and opens its card there; a guard no section shows opens nothing in place.
+  const fences = useReviewFences(review);
+  const fencesLine = (
+    <FencesLine
+      cards={fences?.cards ?? []}
+      onOpen={(card) => {
+        const section = fenceSection(review, card);
+        if (section === undefined) {
+          window.open(card.origin.url, '_blank', 'noopener');
+          return;
+        }
+        requestFenceOpen(card.id);
+        navigate(section, undefined, { keepFocus: true });
+      }}
+    />
+  );
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
@@ -583,6 +602,7 @@ export function ExplanationReader({
             diagrams={overviewStack}
             end={
               <>
+                {fencesLine}
                 <ExplanationOpenPoints points={review.openPoints} />
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
@@ -603,6 +623,7 @@ export function ExplanationReader({
           <h2>Change overview</h2>
           {sinceReadStrip}
           <Markdown className="reading-prose">{summary}</Markdown>
+          {fencesLine}
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
           )}
@@ -642,6 +663,7 @@ export function ExplanationReader({
                 {singleSectionSummary(review.summary, s.narrative) && (
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
+                {fencesLine}
                 <ExplanationOpenPoints points={review.openPoints} />
                 {lookCloselyLine}
                 {overviewContext}

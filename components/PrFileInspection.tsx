@@ -1,5 +1,6 @@
 import { LoadingState, LoadingIndicator } from './LoadingState';
 import { DIFF_HIGHLIGHTER } from '../lib/diff-highlighter';
+import { fileFences, usePrFences } from '../lib/fences-cache';
 import { stackFileProgressKey, stackFileSourcePath, stackFileDiscussions } from '../lib/stack-changes';
 import { GitHubReviewThread } from './GitHubReviewThread';
 import { SearchableSelect } from './SearchableSelect';
@@ -800,6 +801,10 @@ export function PrFileInspection({
     commit || combined || entry.snapshot.comparison
       ? undefined
       : symbolNotesSource?.notesFor(entry.snapshot.url, entry.file.path, entry.snapshot.metadata.headSha);
+  // Fences (lib/fences.ts): the PR's removed guards with an earlier fix behind them, read in the background once the
+  // diff has loaded; one PR's own changes only, never a commit, a range or a stack comparison.
+  const fenceResult = usePrFences(commit || combined ? undefined : entry.snapshot);
+  const fences = useMemo(() => fileFences(fenceResult, entry.file.path), [fenceResult, entry.file.path]);
   const hasInlineDrafts = annotations.some(
     (a) => a.metadata.drafts.length > 0 || a.metadata.brief.length > 0 || a.metadata.composer
   );
@@ -1425,6 +1430,7 @@ export function PrFileInspection({
                   moves={model.moves}
                   explained={explained}
                   symbolNotes={symbolNotes}
+                  fences={fences}
                   outline={{
                     quiet: model.quietSymbols,
                     symbols: model.symbols,

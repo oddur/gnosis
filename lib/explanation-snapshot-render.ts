@@ -20,6 +20,7 @@ import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
 import { fileRevisionKey, type PrFileSide } from './pr-changes';
 import { exportSchemaReport } from './schema-report-cache';
 import { exportDependencyDiagrams } from './dependency-graph-cache';
+import { exportFences } from './fences-cache';
 import { publishDiffOutline } from './diff-outlines';
 import { isWorktreeUrl } from './local-url';
 
@@ -49,6 +50,8 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     schema: exportSchemaReport,
     // The dependency graph, as the tab read it, else read now: built from the code, no model call.
     dependencies: (review) => exportDependencyDiagrams(review),
+    // Fences' cards, as the tab read them, else read now: history and PRs only, no model call.
+    fences: (review) => exportFences(review),
     // The outline's gate, moves and quiet changes, as the tab's diff has them.
     structure: (path) => pathEnabled(currentCodeIntelligence(), path),
     moves: (file) => peekFileMoves(fileRevisionKey(file.url, file.path, file.baseSha, file.headSha))?.marks,
