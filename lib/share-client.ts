@@ -20,7 +20,9 @@ export class ShareApiError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    readonly status = 0
+    readonly status = 0,
+    /** For `rate_limited`: how long gnosis.to asked to wait (Retry-After). */
+    readonly retryAfterMs?: number
   ) {
     super(message);
     this.name = 'ShareApiError';
@@ -76,6 +78,9 @@ const MESSAGES: Record<string, string> = {
   denied: 'The sign-in was cancelled on GitHub.',
   expired: 'The sign-in code expired. Start again.',
   not_found: 'This link no longer exists.',
+  forbidden: 'This link belongs to another gnosis.to account.',
+  deleted: 'This link was already deleted.',
+  removed: 'This link was taken down after a report.',
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
@@ -106,8 +111,9 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
   async function call(
     method: string,
     path: string,
-    init: { token?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal } = {}
+    init: { token?: string; json?: unknown; headers?: Record<string, string>; signal?: AbortSignal; timeoutMs?: number; network?: string } = {}
   ): Promise<{ status: number; body: unknown }> {
+    const limit = init.timeoutMs ?? timeoutMs;
     const headers: Record<string, string> = { Accept: 'application/json', ...init.headers };
     if (init.token) headers.Authorization = `Bearer ${init.token}`;
     if (init.json !== undefined) headers['Content-Type'] = 'application/json';
@@ -117,12 +123,12 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
         method,
         headers,
         body: init.json === undefined ? undefined : JSON.stringify(init.json),
-        signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+        signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(limit)]) : AbortSignal.timeout(limit),
         redirect: 'error',
       });
     } catch (error) {
       if (init.signal?.aborted) throw error;
-      throw new ShareApiError('network', 'Couldn’t reach gnosis.to. Check your connection and try again.');
+      throw new ShareApiError('network', init.network ?? 'Couldn’t reach gnosis.to. Check your connection and try again.');
     }
     const text = await response.text().catch(() => '');
     let body: unknown = null;
@@ -136,7 +142,8 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
     if (response.ok) return { status: response.status, body };
     const code = isObject(body) && typeof body.error === 'string' ? body.error : response.status === 413 ? 'too_large' : 'server_error';
     const message = MESSAGES[code] ?? (response.status >= 500 ? 'gnosis.to had a problem. Try again shortly.' : 'gnosis.to refused the request.');
-    throw new ShareApiError(code, message, response.status);
+    const retry = Number(response.headers.get('retry-after'));
+    throw new ShareApiError(code, message, response.status, Number.isFinite(retry) && retry > 0 ? retry * 1000 : undefined);
   }
 
   return {
@@ -172,7 +179,15 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
       accessToken: string,
       input: { envelope: ShareEnvelope; expiresInDays: ShareExpiryDays; preview: ShareLinkPreview | null }
     ): Promise<ShareCreated> {
-      const { status, body } = await call('POST', '/api/links', { token: accessToken, json: input });
+      // A large upload on a slow connection gets longer: at least 50 KB/s on top of the usual minute.
+      const bytes = input.envelope.ct.length + input.envelope.iv.length;
+      const { status, body } = await call('POST', '/api/links', {
+        token: accessToken,
+        json: input,
+        timeoutMs: timeoutMs + Math.ceil(bytes / 50_000) * 1000,
+        // The body may have reached gnosis.to before the connection failed. Without its key here, nobody can read it.
+        network: 'Gnosis couldn’t confirm the upload, so no link was made. If gnosis.to stored it, nobody can read it without the key. Try again.',
+      });
       if (status !== 201 || !isObject(body) || typeof body.id !== 'string' || !ID.test(body.id) || typeof body.deleteToken !== 'string' || !TOKEN.test(body.deleteToken))
         throw new ShareApiError('bad_response', 'gnosis.to didn’t confirm the link. No link was made.');
       const expiresAt = typeof body.expiresAt === 'string' ? Date.parse(body.expiresAt) : null;

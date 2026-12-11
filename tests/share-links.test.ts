@@ -32,7 +32,9 @@ interface Recorded {
 }
 
 /** The Worker's API, in memory. `polls` scripts the device-token answers; tokens are counters. */
-function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | 'expired')[] = ['signed_in']) {
+function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | 'expired' | 'network' | 'server_error' | 'rate_limited')[] = ['signed_in']) {
+  // The service's clock too (setup): a new pair expires an hour after it is made.
+  const clock = { now: Date.UTC(2026, 11, 7, 12) };
   const requests: Recorded[] = [];
   const access = new Set<string>();
   const refresh = new Set<string>();
@@ -41,12 +43,14 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
   const deleteTokens = new Map<string, string>();
   let next = 0;
   let createStatus = 201;
+  // Holds the next create's answer until the test releases it.
+  let gate: Promise<void> | undefined;
   const session = () => {
     next++;
     const pair = { accessToken: `access-${next}`, refreshToken: `refresh-${next}` };
     access.add(pair.accessToken);
     refresh.add(pair.refreshToken);
-    return { ...pair, accessTokenExpiresAt: new Date(Date.UTC(2026, 11, 7, 13)).toISOString(), account: { id: 1001, login: 'octo' } };
+    return { ...pair, accessTokenExpiresAt: new Date(clock.now + 60 * 60 * 1000).toISOString(), account: { id: 1001, login: 'octo' } };
   };
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   const error = (status: number, code: string) => json({ error: code, message: code }, status);
@@ -63,6 +67,9 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
       return json({ deviceCode: 'device-secret-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresIn: 900, interval: 5 });
     if (route === 'POST /api/auth/device/token') {
       const answer = polls.shift() ?? 'pending';
+      if (answer === 'network') throw new TypeError('fetch failed');
+      if (answer === 'server_error') return error(503, 'server_error');
+      if (answer === 'rate_limited') return new Response(JSON.stringify({ error: 'rate_limited', message: 'slow' }), { status: 429, headers: { 'Retry-After': '30' } });
       if (answer === 'denied') return error(403, 'denied');
       if (answer === 'expired') return error(410, 'expired');
       if (answer === 'signed_in') return json({ status: 'signed_in', ...session() });
@@ -80,6 +87,12 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
       return new Response(null, { status: 204 });
     }
     if (route === 'POST /api/links') {
+      if (gate) {
+        const held = gate;
+        gate = undefined;
+        await held;
+        if (!bearer || !access.has(bearer)) return error(401, 'unauthorized');
+      }
       if (!authed) return error(401, 'unauthorized');
       if (createStatus !== 201) return error(createStatus, createStatus === 413 ? 'too_large' : 'server_error');
       const id = `L${String(++next).padStart(21, '0')}`;
@@ -123,10 +136,16 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
   };
   return {
     fetch: fetcher,
+    clock,
     requests,
     links,
     deleted,
     access,
+    hold: () => {
+      let release = () => {};
+      gate = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
     revokeAll: () => {
       access.clear();
       refresh.clear();
@@ -146,7 +165,7 @@ const encryption = {
 
 function setup(worker = fakeWorker(), overrides: { linksFile?: string } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
-  const clock = { now: Date.UTC(2026, 11, 7, 12) };
+  const clock = worker.clock;
   const waits: number[] = [];
   const service = createShareService({
     client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
@@ -375,4 +394,94 @@ void test('sign out ends the session on gnosis.to and here; the links and their 
   assert.equal(fs.existsSync(path.join(context.dir, 'share-session.enc')), false);
   assert.ok(context.worker.requests.some((request) => request.url.endsWith('/api/auth/sign-out')));
   assert.equal((await context.service.storedLinks()).length, 1);
+});
+
+void test('a dropped connection or a busy gnosis.to doesn’t end sign-in: it polls less often, as long as it was asked', async () => {
+  const flaky = setup(fakeWorker(['network', 'server_error', 'signed_in']));
+  assert.deepEqual(await signIn(flaky), { signedIn: true, login: 'octo' });
+  assert.deepEqual(flaky.waits, [5000, 10000, 20000]);
+
+  const limited = setup(fakeWorker(['rate_limited', 'signed_in']));
+  assert.deepEqual(await signIn(limited), { signedIn: true, login: 'octo' });
+  assert.deepEqual(limited.waits, [5000, 30000], 'Retry-After: 30');
+});
+
+void test('a saved sign-in the keychain can’t open says so; Reset, or a new sign-in, replaces it', async () => {
+  const context = setup();
+  fs.writeFileSync(path.join(context.dir, 'share-session.enc'), 'not something the keychain wrote');
+  const locked = await context.service.status();
+  assert.equal(locked.signedIn, false);
+  assert.match(locked.error ?? '', /Could not unlock/);
+  // A new sign-in writes over it without reading it.
+  await signIn(context);
+  assert.deepEqual(await context.service.status(), { signedIn: true, login: 'octo' });
+
+  const reset = setup();
+  fs.writeFileSync(path.join(reset.dir, 'share-session.enc'), 'garbage');
+  await reset.service.resetSignIn();
+  assert.deepEqual(await reset.service.status(), { signedIn: false, login: null });
+  assert.equal(fs.existsSync(path.join(reset.dir, 'share-session.enc')), false);
+});
+
+void test('sign out refreshes an expired access token first, so gnosis.to ends every session', async () => {
+  const context = setup();
+  await signIn(context);
+  context.clock.now += 2 * 60 * 60 * 1000;
+  context.worker.access.clear();
+  await context.service.signOut();
+  const signOut = context.worker.requests.find((request) => request.url.endsWith('/api/auth/sign-out'));
+  assert.equal(signOut?.headers.authorization, 'Bearer access-2', 'with the refreshed token');
+  assert.ok(context.worker.requests.findIndex((request) => request.url.endsWith('/api/auth/refresh')) < context.worker.requests.indexOf(signOut));
+  assert.equal(context.worker.access.size, 0, 'every session ended');
+  assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
+
+  // Offline: still signed out here.
+  const offline = setup();
+  await signIn(offline);
+  offline.worker.revokeAll();
+  offline.clock.now += 2 * 60 * 60 * 1000;
+  await offline.service.signOut();
+  assert.deepEqual(await offline.service.status(), { signedIn: false, login: null });
+});
+
+void test('refreshes don’t race: a refused token that was already replaced uses the new pair, and one refresh serves all', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  const refreshes = () => context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length;
+  // gnosis.to stops taking access-1. The first upload's answer is held; the second refreshes and succeeds meanwhile.
+  context.worker.access.delete('access-1');
+  const release = context.worker.hold();
+  const held = context.service.createLink(value, {}, []);
+  await context.service.createLink(value, {}, []);
+  assert.equal(refreshes(), 1);
+  // The held upload is refused with access-1 now: it takes the pair already stored instead of refreshing again.
+  release();
+  await held;
+  assert.equal(refreshes(), 1, 'no second refresh');
+
+  // Two uploads that both find the token expired share one refresh.
+  context.clock.now += 2 * 60 * 60 * 1000;
+  await Promise.all([context.service.createLink(value, {}, []), context.service.createLink(value, {}, [])]);
+  assert.equal(refreshes(), 2);
+});
+
+void test('a refreshed pair that can’t be saved is kept for this session, not lost', { skip: process.platform === 'win32' }, async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  context.clock.now += 2 * 60 * 60 * 1000;
+  // The folder can't be written now: the refreshed pair can't be saved.
+  fs.chmodSync(context.dir, 0o500);
+  try {
+    await assert.rejects(context.service.createLink(value, {}, []), /Could not save the shared links/);
+    // The refresh token was spent; the new pair still works, without another refresh.
+    const refreshes = context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length;
+    assert.equal(refreshes, 1);
+    assert.deepEqual(await context.service.status(), { signedIn: true, login: 'octo' });
+  } finally {
+    fs.chmodSync(context.dir, 0o700);
+  }
+  await context.service.createLink(value, {}, []);
+  assert.equal(context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length, 1, 'the kept pair is used');
 });

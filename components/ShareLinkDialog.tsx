@@ -19,6 +19,8 @@ export interface ShareLinkActions {
   completeSignIn: (id: string) => Promise<ShareStatus>;
   cancelSignIn: (id?: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Forgets a saved sign-in that can't be read (src/share-service.ts `resetSignIn`). */
+  resetSignIn: () => Promise<void>;
   /** Encrypts and uploads the snapshot (src/share-service.ts); the link once gnosis.to confirmed it. */
   create: (snapshot: ExplanationSnapshot, options: ShareLinkOptions, repos: string[]) => Promise<ShareLinkResult>;
   openExternal: (url: string) => Promise<void>;
@@ -91,7 +93,8 @@ export function ShareLinkDialog({
     setCodeCopied(false);
   };
 
-  // Opening: the sign-in state; closing: everything goes, and a sign-in in progress is cancelled.
+  // Opening (or another explanation): the sign-in state; closing: everything goes, and a sign-in in progress is
+  // cancelled. A new version of the same explanation keeps the dialog's state: a link being made, or made, stays.
   useEffect(() => {
     const at = ++session.current;
     setError('');
@@ -111,7 +114,7 @@ export function ShareLinkDialog({
       (next) => at === session.current && setStatus(next),
       () => at === session.current && setStatus({ signedIn: false, login: null })
     );
-  }, [open, review.reviewId, version]);
+  }, [open, review.reviewId]);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -164,7 +167,8 @@ export function ShareLinkDialog({
         setError(message(e));
       }
     } finally {
-      if (at === session.current) setSigningIn(false);
+      // Always: a sign-in that ended after the dialog closed must not leave the button busy when it opens again.
+      setSigningIn(false);
     }
   }
 
@@ -205,7 +209,7 @@ export function ShareLinkDialog({
       // A refused session reads as signed out: the next step is to sign in again.
       void latest.current.status().then((next) => at === session.current && setStatus(next), () => {});
     } finally {
-      if (at === session.current) setCreating(false);
+      setCreating(false);
     }
   }
 
@@ -264,7 +268,7 @@ export function ShareLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !creating && onOpenChange(next)}>
-      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : signedIn ? 'signed-in' : 'signed-out'}>
+      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
         <DialogHeader>
           <DialogTitle>Share link</DialogTitle>
           <DialogDescription>An encrypted link on gnosis.to. The key is in the link, so gnosis.to can’t read the explanation.</DialogDescription>
@@ -302,6 +306,26 @@ export function ShareLinkDialog({
             <p className="github-auth-hint">
               Code expires at {new Date(prompt.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
             </p>
+          </div>
+        ) : !signedIn && status.error ? (
+          <div className="share-link-signin" data-share-locked="">
+            <p className="explanation-export-error" role="alert">
+              {status.error}
+            </p>
+            <p className="explanation-export-hint">Reset forgets the saved gnosis.to sign-in on this computer, so you can sign in again. Your links stay.</p>
+            <Button
+              variant="outline"
+              className="justify-self-start"
+              data-share-reset=""
+              onClick={() =>
+                void latest.current.resetSignIn().then(
+                  () => setStatus({ signedIn: false, login: null }),
+                  (e: unknown) => setError(message(e))
+                )
+              }
+            >
+              Reset gnosis.to sign-in
+            </Button>
           </div>
         ) : !signedIn ? (
           <div className="share-link-signin" data-share-signed-out="">

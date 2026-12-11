@@ -36,10 +36,13 @@ export function createSecureJsonStore<T>(file: string, encryption: SecureEncrypt
     cached = value;
     return structuredClone(value);
   }
-  /** Replaces the value with what `change` makes of the current one. */
-  function update(change: (current: T) => T): Promise<T> {
+  /**
+   * Replaces the value with what `change` makes of the current one. Without `change` reading it, a file that can't be
+   * read is replaced too (a new sign-in over one the keychain no longer opens).
+   */
+  function update(change: (current: T) => T, mode: { readCurrent?: boolean } = {}): Promise<T> {
     const operation = writing.then(async () => {
-      const next = change(await load());
+      const next = change(mode.readCurrent === false ? options.empty() : await load());
       if (!encryption.available()) throw new Error('Secure storage is unavailable. Unlock your system keychain, then try again.');
       const temporary = `${file}.${randomUUID()}.tmp`;
       try {

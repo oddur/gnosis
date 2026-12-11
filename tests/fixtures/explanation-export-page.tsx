@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../src/globals.css';
 import { applyTheme } from '../../lib/theme';
@@ -27,6 +28,8 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
+ * `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
+ * `version`, as a changed explanation does.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device; Delete records on `window.__shareDeleted`.
  * `&cant-tell` adds "Can't tell" items (lib/explanation-cant-tell.ts): research timed out and left an open question, and
@@ -93,12 +96,21 @@ const share: { signedIn: boolean; opened: string[]; created: { options: unknown;
   signOuts: 0,
 };
 (window as unknown as { __share: typeof share }).__share = share;
-if (root && params.has('share'))
-  createRoot(root).render(
+let release: (() => void) | undefined;
+(window as unknown as { __shareRelease: () => void }).__shareRelease = () => release?.();
+function ShareFixture() {
+  const [version, setVersion] = useState(0);
+  (window as unknown as { __shareBump: () => void }).__shareBump = () => setVersion((n) => n + 1);
+  // After each version renders: the checks wait for it before reading the dialog.
+  useEffect(() => {
+    document.documentElement.dataset.shareVersion = String(version);
+  }, [version]);
+  return (
     <ShareLinkDialog
       open
       onOpenChange={() => {}}
       review={review}
+      version={String(version)}
       actions={{
         build,
         info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: true })) }),
@@ -118,9 +130,11 @@ if (root && params.has('share'))
           share.signedIn = false;
           return Promise.resolve();
         },
-        create: (snapshot, options, repos) => {
+        resetSignIn: () => Promise.resolve(),
+        create: async (snapshot, options, repos) => {
           share.created.push({ options, repos, title: snapshot.meta.title });
-          return Promise.resolve({ id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null });
+          if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));
+          return { id: 'L000000000000000000001', url: `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`, expiresAt: null };
         },
         openExternal: (url) => {
           share.opened.push(url);
@@ -129,6 +143,8 @@ if (root && params.has('share'))
       }}
     />
   );
+}
+if (root && params.has('share')) createRoot(root).render(<ShareFixture />);
 if (root && params.has('shared-links')) {
   const deleted: string[] = [];
   (window as unknown as { __shareDeleted: string[] }).__shareDeleted = deleted;

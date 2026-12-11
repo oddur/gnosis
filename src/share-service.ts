@@ -32,6 +32,8 @@ import { createSecureJsonStore } from './secure-json-store';
 export interface ShareStatus {
   signedIn: boolean;
   login: string | null;
+  /** Why the saved sign-in can't be read; Reset forgets it. */
+  error?: string;
 }
 
 export interface ShareSignInPrompt {
@@ -87,6 +89,8 @@ export interface ShareLinkResult {
 
 const PREVIEW_TITLE_MAX = 200;
 const PREVIEW_SUMMARY_MAX = 300;
+/** The longest wait between sign-in polls while gnosis.to can't be reached. */
+const MAX_POLL_BACKOFF_MS = 60_000;
 /** An access token this close to expiry is refreshed before use. */
 const REFRESH_MARGIN_MS = 60_000;
 
@@ -165,27 +169,53 @@ export function createShareService(deps: {
     }
   }
 
+  /**
+   * A pair refreshed while it could not be saved: used until a save works, so a new pair is never lost (the old
+   * refresh token is spent once gnosis.to issued it).
+   */
+  let unsaved: ShareSession | undefined;
+  const stored = async (): Promise<ShareSession | null> => unsaved ?? (await sessions.load());
+  const save = async (next: ShareSession) => {
+    unsaved = next;
+    await sessions.update(() => next, { readCurrent: false });
+    if (unsaved === next) unsaved = undefined;
+  };
+  const forget = async () => {
+    unsaved = undefined;
+    await sessions.clear();
+  };
+
   /** A usable access token: the saved one, or a new pair from the refresh token. */
   async function session(): Promise<ShareSession> {
-    const current = await sessions.load();
+    const current = await stored();
     if (!current) throw signInAgain();
     if (current.accessTokenExpiresAt - REFRESH_MARGIN_MS > now()) return current;
     return refresh(current);
   }
-  function refresh(current: ShareSession): Promise<ShareSession> {
+  /**
+   * A new pair for `refused`, one refresh at a time. If another call already replaced the pair, that one is used. A
+   * refused refresh signs out only if its refresh token is still the stored one.
+   */
+  function refresh(refused: ShareSession): Promise<ShareSession> {
     refreshing ??= (async () => {
+      const latest = await stored().catch(() => null);
+      if (latest && latest.accessToken !== refused.accessToken && latest.accessTokenExpiresAt - REFRESH_MARGIN_MS > now()) return latest;
+      const from = latest ?? refused;
+      let next: ShareSession;
       try {
-        const next = await deps.client.refresh(current.refreshToken);
-        await sessions.update(() => next);
-        return next;
+        next = await deps.client.refresh(from.refreshToken);
       } catch (error) {
-        // The refresh token is spent or revoked: the user signs in again.
+        // The refresh token is spent or revoked: the user signs in again, unless another pair replaced it meanwhile.
         if (error instanceof ShareApiError && error.status === 401) {
-          await sessions.clear();
+          const after = await stored().catch(() => null);
+          if (!after || after.refreshToken === from.refreshToken) await forget();
           throw signInAgain();
         }
         throw error;
       }
+      // Kept in memory if the save fails, so the new pair still works this session.
+      await save(next).catch(() => {});
+      return next;
     })().finally(() => {
       refreshing = undefined;
     });
@@ -203,9 +233,20 @@ export function createShareService(deps: {
   }
 
   return {
+    /** Signed in or not, or why the saved sign-in can't be read (the keychain refused it). */
     async status(): Promise<ShareStatus> {
-      const current: ShareSession | null = await sessions.load().catch(() => null);
-      return { signedIn: !!current, login: current?.account.login ?? null };
+      try {
+        const current = await stored();
+        return { signedIn: !!current, login: current?.account.login ?? null };
+      } catch (error) {
+        return { signedIn: false, login: null, error: error instanceof Error ? error.message : String(error) };
+      }
+    },
+
+    /** Forgets a saved sign-in that can't be read, so the user can sign in again. Links and their keys stay. */
+    async resetSignIn(): Promise<void> {
+      cancel();
+      await forget();
     },
 
     async beginSignIn(): Promise<ShareSignInPrompt> {
@@ -234,9 +275,15 @@ export function createShareService(deps: {
             try {
               poll = await deps.client.pollDevice(active.deviceCode, active.controller.signal);
             } catch (error) {
-              // gnosis.to is busy: wait longer, as GitHub's slow_down asks.
+              if (cancelled()) throw error;
+              // gnosis.to asked to wait: as long as it said, or longer than before.
               if (error instanceof ShareApiError && error.code === 'rate_limited') {
-                active.interval += 5000;
+                active.interval = Math.max(active.interval + 5000, error.retryAfterMs ?? 0);
+                continue;
+              }
+              // A dropped connection or a server error: keep trying, less often, until the code expires.
+              if (error instanceof ShareApiError && (error.code === 'network' || error.status >= 500)) {
+                active.interval = Math.min(active.interval * 2, MAX_POLL_BACKOFF_MS);
                 continue;
               }
               throw error;
@@ -252,7 +299,8 @@ export function createShareService(deps: {
             }
             if (poll.status !== 'signed_in') continue;
             const signed = poll.session;
-            await sessions.update(() => signed);
+            // A saved sign-in the keychain no longer opens is replaced, not read.
+            await save(signed);
             return { signedIn: true, login: signed.account.login };
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
@@ -271,9 +319,14 @@ export function createShareService(deps: {
     /** Ends every session of the account on gnosis.to (best effort) and forgets it here. Links and their keys stay. */
     async signOut(): Promise<void> {
       cancel();
-      const current: ShareSession | null = await sessions.load().catch(() => null);
-      await sessions.clear();
-      if (current) await deps.client.signOut(current.accessToken).catch(() => {});
+      // With a fresh access token, so gnosis.to ends every session of the account; forgotten here whatever it says.
+      try {
+        if (await stored().catch(() => null)) await authed((token) => deps.client.signOut(token));
+      } catch {
+        // Offline or refused: the session is still forgotten here.
+      } finally {
+        await forget();
+      }
     },
 
     async createLink(value: unknown, rawOptions: unknown, repos: readonly string[]): Promise<ShareLinkResult> {
@@ -316,7 +369,7 @@ export function createShareService(deps: {
      */
     async listLinks(): Promise<SharedLinksList> {
       const local = await links.load();
-      const current: ShareSession | null = await sessions.load().catch(() => null);
+      const current: ShareSession | null = await stored().catch(() => null);
       let remote: Awaited<ReturnType<ShareClient['listLinks']>> | undefined;
       let error: string | undefined;
       if (current) {
@@ -354,7 +407,7 @@ export function createShareService(deps: {
         });
       rows.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
       // A refused refresh signed the user out while listing.
-      const after: ShareSession | null = current ? await sessions.load().catch(() => null) : null;
+      const after: ShareSession | null = current ? await stored().catch(() => null) : null;
       return { signedIn: !!after, login: after?.account.login ?? null, rows, ...(error ? { error } : {}) };
     },
 
@@ -372,7 +425,7 @@ export function createShareService(deps: {
      */
     async deleteLink(id: string): Promise<void> {
       const mine = (await links.load()).find((item) => item.id === id);
-      const current: ShareSession | null = await sessions.load().catch(() => null);
+      const current: ShareSession | null = await stored().catch(() => null);
       const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
       try {
         if (current) {
@@ -401,6 +454,7 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-sign-in-complete', (_event, id: unknown) => service().completeSignIn(String(id)));
   ipcMain.handle('share-sign-in-cancel', (_event, id: unknown) => service().cancelSignIn(typeof id === 'string' ? id : undefined));
   ipcMain.handle('share-sign-out', () => service().signOut());
+  ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
   ipcMain.handle('share-links-list', () => service().listLinks());
   ipcMain.handle('share-link-url', (_event, id: unknown) => service().linkUrl(String(id)));
   ipcMain.handle('share-link-delete', (_event, id: unknown) => service().deleteLink(String(id)));
