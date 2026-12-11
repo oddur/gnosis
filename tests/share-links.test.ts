@@ -578,6 +578,83 @@ void test('Delete can delete the PR comment that posted the link too; if only th
   assert.deepEqual(deletedComments, [{ repo: 'klang/engine', pr: 120, id: 77 }]);
 });
 
+void test('Copy link copies in the main process; the renderer never gets a key', async () => {
+  const copied: string[] = [];
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    copyText: (text) => copied.push(text),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, []);
+  await service.copyLink(made.id);
+  assert.deepEqual(copied, [made.url]);
+  await assert.rejects(service.copyLink('X00000000000000000000A'), /not on this device/);
+});
+
+void test('Delete falls back to the delete token when the session is refused, lapsed or doesn’t find the link', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  // The session lapsed and can't be refreshed: the delete token still deletes it.
+  const lapsed = await context.service.createLink(value, {}, []);
+  context.worker.revokeAll();
+  context.clock.now += 2 * 60 * 60 * 1000;
+  await context.service.deleteLink(lapsed.id);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: lapsed.id, by: 'token' });
+  assert.deepEqual(await context.service.storedLinks(), []);
+});
+
+void test('a list of links the keychain can’t open: gnosis.to’s links still list and delete, and the list says why', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  // A fresh service, so nothing is cached, over a links file it can't read.
+  fs.writeFileSync(path.join(context.dir, 'share-links.enc'), 'not something the keychain wrote');
+  const fresh = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: context.worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(context.dir, 'share-session.enc'),
+    linksFile: path.join(context.dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => context.clock.now,
+  });
+  const list = await fresh.listLinks();
+  assert.match(list.localError ?? '', /Could not unlock/);
+  assert.deepEqual(list.rows.map((row) => [row.id, row.hasKey]), [[made.id, false]]);
+  assert.deepEqual(await fresh.deleteLink(made.id), {});
+  assert.equal(context.worker.links.has(made.id), false);
+  assert.equal(fs.readFileSync(path.join(context.dir, 'share-links.enc'), 'utf8'), 'not something the keychain wrote', 'the unreadable file is left alone');
+});
+
+void test('a link of this account that gnosis.to no longer lists is forgotten; views must be a count', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  assert.equal((await context.service.storedLinks())[0].owner, 1001);
+  context.worker.links.delete(made.id);
+  assert.deepEqual((await context.service.listLinks()).rows, []);
+  assert.deepEqual(await context.service.storedLinks(), []);
+
+  const client = createShareClient({
+    origin: ORIGIN,
+    fetch: () => Promise.resolve(Response.json({ links: [1, -1, 2.5, '3', null].map((views, i) => ({ id: `V${String(i).padStart(21, '0')}`, views })) })),
+  });
+  assert.deepEqual((await client.listLinks('t')).map((link) => link.views), [1, null, null, null, null]);
+});
+
 void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
   const url = `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`;
   const body = shareCommentBody(url);

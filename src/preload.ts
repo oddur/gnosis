@@ -370,9 +370,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   shareCancelSignIn: (id?: string): Promise<void> => ipcRenderer.invoke('share-sign-in-cancel', id),
   shareSignOut: (): Promise<void> => ipcRenderer.invoke('share-sign-out'),
   shareResetSignIn: (): Promise<void> => ipcRenderer.invoke('share-reset-sign-in'),
-  /** Settings › Shared links: the rows (no keys), a link's full URL from the key kept here, and Delete. */
+  /** Settings › Shared links: the rows (no keys), Copy link (in main), and Delete. */
   shareLinks: (): Promise<import('./share-service').SharedLinksList> => ipcRenderer.invoke('share-links-list'),
-  shareLinkUrl: (id: string): Promise<string> => ipcRenderer.invoke('share-link-url', id),
+  /** Copies a link's full URL to the clipboard in the main process; its key never comes here. */
+  shareCopyLink: (id: string): Promise<void> => ipcRenderer.invoke('share-link-copy', id),
   /** Posts a made link as a PR comment; GitHub's id for it, which is kept with the link. */
   sharePostComment: (id: string, prUrl: string): Promise<{ commentId: number }> => ipcRenderer.invoke('share-link-comment', id, prUrl),
   shareCommentChoice: (repo: string): Promise<boolean> => ipcRenderer.invoke('share-comment-choice', repo),

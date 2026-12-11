@@ -173,7 +173,7 @@ declare global {
       shareSignOut: () => Promise<void>;
       shareResetSignIn: () => Promise<void>;
       shareLinks: () => Promise<import('./share-service').SharedLinksList>;
-      shareLinkUrl: (id: string) => Promise<string>;
+      shareCopyLink: (id: string) => Promise<void>;
       sharePostComment: (id: string, prUrl: string) => Promise<{ commentId: number }>;
       shareCommentChoice: (repo: string) => Promise<boolean>;
       saveShareCommentChoice: (repo: string, on: boolean) => Promise<void>;

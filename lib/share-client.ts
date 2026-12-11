@@ -208,7 +208,7 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
             expiresAt: time(link.expiresAt),
             expired: link.expired === true,
             previewTitle: preview,
-            views: typeof link.views === 'number' ? link.views : null,
+            views: Number.isSafeInteger(link.views) && (link.views as number) >= 0 ? (link.views as number) : null,
           },
         ];
       });
