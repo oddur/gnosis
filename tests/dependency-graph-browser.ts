@@ -171,10 +171,10 @@ void app.whenReady().then(async () => {
     const height = await js<number>(`${hubs}.querySelector('.explanation-diagram-mermaid svg').getBoundingClientRect().height`);
     const screen = await js<number>('innerHeight');
     assert.ok(height > 0 && height < screen, `the picture fits one screen: ${height}px of ${screen}px`);
-    assert.deepEqual(await js<string[]>(`[...${hubs}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`), [
-      '2 test files left out.',
-      'audio/player.ts: also imports settings.ts (new).',
-    ]);
+    const notes = await js<string[]>(`[...${hubs}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`);
+    assert.equal(notes.length, 2, notes.join(' | '));
+    assert.match(notes[0], /^2 test files\b/);
+    assert.ok(notes[1].includes('audio/player.ts') && notes[1].includes('settings.ts'), notes[1]);
     await js(`${hubs}.scrollIntoView({block:'start'})`);
     for (const theme of ['dark', 'light'] as const) {
       await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);

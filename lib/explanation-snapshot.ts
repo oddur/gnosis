@@ -495,6 +495,8 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
   const value = object(v, 'diagram');
   const kind = (DIAGRAM_KINDS as readonly unknown[]).includes(value.kind) ? (value.kind as DiagramKind) : fail('diagram kind is unknown');
   const mermaid = value.mermaid === undefined ? undefined : object(value.mermaid, 'diagram drawing');
+  // The overview's dependency list, too large to draw, has its view and no drawing (lib/dependency-graph.ts).
+  const listOnly = value.computed === true && isObject(value.dependency) && value.dependency.listOnly === true && !mermaid && value.illustration === undefined;
   // The app's own checks: a Mermaid source that could configure the renderer, or an illustration out of bounds, is out.
   const checked = normalizeExplanationDiagram({
     id: value.id,
@@ -503,7 +505,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     question: value.question,
     takeaway: value.takeaway,
     status: 'ready',
-    ...(mermaid ? { mermaid: mermaid.source } : {}),
+    ...(mermaid ? { mermaid: mermaid.source } : listOnly ? { mermaid: 'flowchart LR' } : {}),
     ...(value.illustration !== undefined ? { svgIllustration: value.illustration } : {}),
     ...(code === 'diffs' && value.links !== undefined ? { links: value.links } : {}),
     ...(value.computed === true ? { computed: true } : {}),
@@ -518,7 +520,7 @@ function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
     title: checked.title,
     question: checked.question,
     takeaway: checked.takeaway,
-    mermaid: checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
+    mermaid: !listOnly && checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
     illustration: checked.svgIllustration && (code === 'none' ? withoutEvidence(checked.svgIllustration) : checked.svgIllustration),
     links: code === 'diffs' && checked.links?.length ? checked.links : undefined,
     computed: checked.computed,

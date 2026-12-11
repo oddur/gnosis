@@ -43,7 +43,8 @@ export function DependencyGraphCard({
   }, [graph, full, showTests]);
   const [choice, setChoice] = useState<'modules' | 'calls'>(() => (diagrams[0]?.id === 'dependencies-calls' ? 'calls' : 'modules'));
   const diagram = diagrams.find((d) => d.id === `dependencies-${choice}`) ?? diagrams[0];
-  if (!diagram && !hasTests) return null;
+  // With tests shown there is always a view (DependencyGraphPanel checks); the message is for Show tests off.
+  if (!diagram && (!hasTests || showTests)) return null;
   const dropped = graph.stats.ambiguousCalls + graph.stats.unresolvedCalls;
   // The overview's own view is small: the full view's cap notes are Changes'.
   const notes = full ? graph.notes : graph.notes.filter((note) => !isCapNote(note));

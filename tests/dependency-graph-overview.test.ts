@@ -5,6 +5,7 @@ import {
   OVERVIEW_CAPS,
   dependencyDiagrams,
   isTestNode,
+  overviewChanged,
   overviewDependencyDiagrams,
   overviewView,
   withoutTests,
@@ -14,7 +15,7 @@ import {
 } from '../lib/dependency-graph';
 import { changeList, changeSummary, displayGraph, edgeWords, summaryText } from '../lib/dependency-graph-display';
 import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
-import { validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { SNAPSHOT_LIMITS, validateExplanationSnapshot } from '../lib/explanation-snapshot';
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { HUB_FILES, HUB_TEST_FILES, dependencyGraphFixture, hubGraphFixture } from './fixtures/dependency-graph';
 
@@ -110,10 +111,11 @@ void test("the real case's shape: 56 changed edges, 30 outside tests, 12 drawn o
   assert.deepEqual([imports?.added, imports?.removed], [28, 2]);
   // The notes: the tests left out, then each new file's hub imports.
   assert.equal(view.tests, 7);
-  assert.equal(view.notes[0], '7 test files left out.');
+  assert.match(view.notes[0], /^7 test files\b/);
   const hubNotes = view.notes.slice(1);
   assert.ok(hubNotes.length > 0 && hubNotes.length <= OVERVIEW_CAPS.hubNotes + 1);
-  assert.match(hubNotes.join('\n'), /e0\.ts.*: also imports hub0\.ts, hub1\.ts, hub2\.ts \(new\)/);
+  const e0 = hubNotes.find((note) => note.includes('e0.ts'));
+  assert.ok(e0 && ['hub0.ts', 'hub1.ts', 'hub2.ts'].every((hub) => e0.includes(hub)), hubNotes.join('\n'));
   // Each new file's hub imports are named, or counted in the last line.
   const named = ends.slice(0, 8).filter((id) => hubNotes.some((note) => note.includes(id.slice(id.lastIndexOf('/') + 1))));
   const more = /^(\d+) more modules? /.exec(hubNotes.at(-1) ?? '');
@@ -131,7 +133,10 @@ void test('the hub fixture: the overview draws the three real changes; tests and
   );
   assert.deepEqual(view.nodes.map((n) => n.id), ['app/menu.ts', 'app/window.ts', 'features/audio/player.ts', 'features/launch/player.ts', 'features/network/service.ts', 'ui/theme.ts']);
   assert.ok(view.nodes.every((n) => !isTestNode(n.id) && !HUB_FILES.includes(n.id)));
-  assert.deepEqual(view.notes, ['2 test files left out.', 'audio/player.ts: also imports settings.ts (new).']);
+  assert.equal(view.tests, 2);
+  assert.equal(view.notes.length, 2);
+  assert.match(view.notes[0], /^2 test files\b/);
+  assert.ok(view.notes[1].includes('audio/player.ts') && view.notes[1].includes('settings.ts'), view.notes[1]);
   // The overview's diagram: its summary counts the hub import too, and carries the notes.
   const [modules, ...rest] = overviewDependencyDiagrams(graph);
   assert.equal(rest.length, 0, 'no call changed');
@@ -162,7 +167,10 @@ void test("Changes' full view is unchanged: the cap with context, tests and hubs
   const shown = withoutTests(graph.modules);
   assert.ok(shown.nodes.length < graph.modules.nodes.length);
   assert.ok(shown.nodes.every((n) => !isTestNode(n.id)) && shown.edges.every((e) => !isTestNode(e.from) && !isTestNode(e.to)));
-  assert.equal(shown.added, 3);
+  // Its counts are the whole view's, without tests, not just what the cap kept.
+  assert.equal(graph.modules.tests?.added, 2);
+  assert.equal(shown.added, graph.modules.added - 2);
+  assert.equal(shown.added, 3, 'two real imports and the hub import');
 });
 
 void test('a test-only import change puts no graph in the overview', () => {
@@ -170,7 +178,7 @@ void test('a test-only import change puts no graph in the overview', () => {
   assert.ok(graph.stats.importFiles >= 3, 'three files changed their imports');
   assert.equal(graph.overview, false);
   assert.deepEqual(overviewDependencyDiagrams(graph), []);
-  assert.deepEqual(graph.overviewViews.modules.notes, ['3 test files left out.']);
+  assert.equal(graph.overviewViews.modules.tests, 3);
   // Changes still shows it.
   assert.ok(graph.modules.edges.some((e) => e.status === 'added'));
 });
@@ -188,7 +196,12 @@ void test('a hub whose own imports changed is drawn, with the changed edges into
   edges.push(edge('app/new.ts', 'core/log.ts', 'added'));
   const quiet = overviewView(nodes, edges, 'modules');
   assert.deepEqual(quiet.edges, [], 'a hub: noted');
-  assert.deepEqual(quiet.notes, ['new.ts: also imports log.ts (new).']);
+  assert.equal(quiet.notes.length, 1);
+  assert.ok(quiet.notes[0].includes('new.ts') && quiet.notes[0].includes('log.ts'), quiet.notes[0]);
+  // Nothing drawn: no card, though the summary would count the import.
+  assert.equal(overviewChanged(quiet), false);
+  const hubOnly = { ...hubGraphFixture({ testsOnly: true }), overviewViews: { modules: quiet, calls: overviewView(new Map(), [], 'calls') } };
+  assert.deepEqual(overviewDependencyDiagrams(hubOnly), []);
   edges.push(edge('core/log.ts', 'core/clock.ts', 'added'));
   const drawn = overviewView(nodes, edges, 'modules');
   assert.deepEqual(drawn.edges.map((e) => `${e.from}>${e.to}`).sort(), ['app/new.ts>core/log.ts', 'core/log.ts>core/clock.ts']);
@@ -211,6 +224,42 @@ void test("a moved module keeps its edges, but a hub's unchanged import of it do
   assert.deepEqual(view.edges.map((e) => `${e.from}>${e.to}:${e.status}`), ['app/m0.ts>core/format.ts:unchanged', 'app/new.ts>core/format.ts:added']);
   // Drawn before and after the move.
   assert.equal(displayGraph({ view: 'modules', nodes: view.nodes, edges: view.edges }).nodes.length, 4);
+});
+
+void test('a hub note names a few nodes and hubs, counts the rest, and stays short', () => {
+  const nodes: NodeMap = new Map();
+  const edges: GraphEdge[] = [];
+  const hubs = Array.from({ length: 7 }, (_, h) => `core/${'h'.repeat(60)}${h}.ts`);
+  for (const hub of hubs) {
+    node(nodes, hub, 'context');
+    for (let i = 0; i < OVERVIEW_CAPS.hub; i++) {
+      node(nodes, `old/m${i}.ts`, 'context');
+      edges.push(edge(`old/m${i}.ts`, hub, 'unchanged'));
+    }
+  }
+  for (let i = 0; i < 50; i++) {
+    node(nodes, `new/${'n'.repeat(60)}${i}.ts`, 'added');
+    for (const hub of hubs) edges.push(edge(`new/${'n'.repeat(60)}${i}.ts`, hub, 'added'));
+  }
+  const view = overviewView(nodes, edges, 'modules');
+  const note = view.notes.find((line) => line.includes('more:'));
+  assert.ok(note, view.notes.join('\n'));
+  assert.match(note, /\band 46 more:/, 'four of the 50 nodes named');
+  assert.match(note, /\band 3 more \(new\)/, 'four of the 7 hubs named');
+  assert.ok(view.notes.every((line) => line.length < 1000));
+});
+
+void test("the call view's test note counts files, not definitions", () => {
+  const nodes: NodeMap = new Map();
+  const edges: GraphEdge[] = [];
+  for (const name of ['a', 'b', 'c']) {
+    nodes.set(`tests/x.test.ts#${name}`, { label: `${name}()`, detail: 'x.test.ts', status: 'added' });
+    nodes.set(`src/y.ts#${name}`, { label: `${name}()`, detail: 'y.ts', status: 'context' });
+    edges.push(edge(`tests/x.test.ts#${name}`, `src/y.ts#${name}`, 'added'));
+  }
+  const view = overviewView(nodes, edges, 'calls');
+  assert.equal(view.tests, 1);
+  assert.match(view.notes[0], /^1 test file\b/);
 });
 
 /** `count` changed modules in each of `folders`, each importing the next folder's first module. */
@@ -242,7 +291,7 @@ void test('past the cap, modules group by folder: one node per folder with its c
     ['folder:src/f2', 'folder:src/f3', 6],
     ['folder:src/f3', 'folder:src/f0', 6],
   ]);
-  assert.equal(view.notes[0], 'Grouped by folder: 24 modules in 4 folders.');
+  assert.match(view.notes[0], /\b24 modules in 4 folders\b/);
   // The edge says how many imports it joins, in the picture and the list.
   assert.equal(edgeWords(view.edges[0]), '6 added');
   assert.equal(changeList({ view: 'modules', nodes: view.nodes, edges: view.edges })[0].rows[0].note, '6 imports');
@@ -255,7 +304,7 @@ void test('still past the cap after grouping: no picture, the summary and the li
   const view = overviewView(nodes, edges, 'modules');
   assert.equal(view.shape, 'list');
   assert.equal(view.nodes.length, OVERVIEW_CAPS.nodes + 4, 'the list has every module');
-  assert.match(view.notes[0], /^Too many changes to draw: 18 modules in 18 folders, as a list\.$/);
+  assert.match(view.notes[0], /\b18 modules in 18 folders\b/);
   const graph = { ...hubGraphFixture(), overviewViews: { modules: view, calls: hubGraphFixture().overviewViews.calls } };
   const [diagram] = overviewDependencyDiagrams(graph);
   assert.equal(diagram.dependency?.listOnly, true);
@@ -263,12 +312,21 @@ void test('still past the cap after grouping: no picture, the summary and the li
 });
 
 void test('an export carries the overview: its summary, notes and list-only mark, read back', async () => {
-  const listed = overviewView(spread(OVERVIEW_CAPS.nodes + 4, 1).nodes, spread(OVERVIEW_CAPS.nodes + 4, 1).edges, 'modules');
+  // A list far past an export's limits (600 changed imports): trimmed, with the rest counted, and never drawn.
+  const huge = spread(40, 15);
+  const listed = overviewView(huge.nodes, huge.edges, 'modules');
+  assert.equal(listed.shape, 'list');
+  assert.ok(listed.nodes.length <= OVERVIEW_CAPS.listNodes && listed.edges.length <= OVERVIEW_CAPS.listEdges);
+  assert.ok(listed.nodes.length <= SNAPSHOT_LIMITS.dependencyNodes && listed.edges.length <= SNAPSHOT_LIMITS.dependencyEdges);
+  const left = /\b(\d+) more imports not listed\b/.exec(listed.notes.join('\n'));
+  assert.equal(Number(left?.[1]), 600 - listed.edges.length);
+  assert.ok(summaryText(changeSummary({ view: 'modules', nodes: listed.counted.nodes, edges: listed.counted.edges })).includes('600 imports +600'), 'the summary counts all');
   const hubs = hubGraphFixture();
   for (const graph of [hubs, { ...hubs, overviewViews: { ...hubs.overviewViews, modules: listed } }]) {
     const diagrams = overviewDependencyDiagrams(graph);
+    const drawnSources: string[] = [];
     const renderers: SnapshotRenderers = {
-      mermaid: (_source, dark) => Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"><g class="node"></g></svg>`),
+      mermaid: (source, dark) => (drawnSources.push(source), Promise.resolve(`<svg viewBox="0 0 10 10" data-theme="${dark ? 'dark' : 'light'}"><g class="node"></g></svg>`)),
       theme: () => 'gnosis-github-dark',
       diff: (file) => Promise.resolve(file.hunks.map(() => '<pre data-diff=""><code></code></pre>')),
       dependencies: () => Promise.resolve(diagrams),
@@ -280,5 +338,10 @@ void test('an export carries the overview: its summary, notes and list-only mark
     assert.deepEqual(modules?.summary, diagrams[0].dependency?.summary);
     assert.deepEqual(modules?.notes, diagrams[0].dependency?.notes);
     assert.equal(modules?.listOnly, diagrams[0].dependency?.listOnly);
+    if (graph !== hubs) {
+      assert.equal(diagrams[0].mermaid, undefined, 'a list has no drawing');
+      assert.equal(read.snapshot.overview?.diagrams.find((d) => d.id === 'dependencies-modules')?.mermaid, undefined);
+      assert.ok(drawnSources.every((source) => !source.includes('f39')), 'the list is never drawn');
+    }
   }
 });

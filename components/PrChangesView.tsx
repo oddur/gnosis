@@ -1561,7 +1561,13 @@ export function PrChangesView({
   // The PR's dependency graph (components/DependencyGraphCard.tsx), for one PR's own diff: not a commit, a commit
   // range or a stack's combined diff, whose revisions the graph is not read at.
   const [graphOpen, setGraphOpen] = useState(false);
-  const graphSnapshot = !commit && !combined && snapshots.length === 1 && !snapshots[0].comparison && !snapshots[0].stackComparison ? snapshots[0] : undefined;
+  const ownGraph = !commit && !combined && snapshots.length === 1 && !snapshots[0].comparison && !snapshots[0].stackComparison ? snapshots[0] : undefined;
+  // The Explanation overview's "Full graph in Changes" from one PR of a stack: that member's graph, by PR.
+  const askedGraph =
+    !ownGraph && !commit && !combined && initialFile?.dependencies
+      ? snapshots.find((snapshot) => snapshot.url === initialFile.url && !snapshot.comparison && !snapshot.stackComparison)
+      : undefined;
+  const graphSnapshot = ownGraph ?? askedGraph;
   const graphRequest = useMemo<DependencyGraphRequest | undefined>(() => graphSnapshot && snapshotGraphRequest(graphSnapshot), [graphSnapshot]);
   // The Explanation overview's "Full graph in Changes" opens the Dependencies view once its PR's changes are here.
   const graphAsked = useRef<ChangesInitialFile>(undefined);
@@ -1669,7 +1675,7 @@ export function PrChangesView({
           tests={[...kinds.values()].filter((k) => k.test.value).length}
         />
         {!commit && <QuietChangesChip summary={quiet} files={visible.length} filter={noiseFilter} onChange={changeQuiet} />}
-        {graphRequest && (
+        {ownGraph && graphRequest && (
           // An icon, as Refresh comments is: the toolbar holds its width at 1280 px without wrapping.
           <Button
             variant="ghost"

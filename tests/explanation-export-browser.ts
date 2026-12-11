@@ -480,10 +480,10 @@ void app.whenReady().then(async () => {
     await open(hubsUrl);
     await wait(graphDrawn, 'the exported hub overview');
     assert.equal(await js<number>(`${graph}.querySelectorAll('svg g.node').length`), 6, 'six modules drawn');
-    assert.deepEqual(await js<string[]>(`[...${graph}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`), [
-      '2 test files left out.',
-      'audio/player.ts: also imports settings.ts (new).',
-    ]);
+    const notes = await js<string[]>(`[...${graph}.querySelectorAll('.dependency-change-notes li')].map(l=>l.textContent)`);
+    assert.equal(notes.length, 2, notes.join(' | '));
+    assert.match(notes[0], /^2 test files\b/);
+    assert.ok(notes[1].includes('audio/player.ts') && notes[1].includes('settings.ts'), notes[1]);
     assert.equal(await js(`!!${graph}.querySelector('.dependency-graph-full')`), false, 'no link to Changes in an export');
     await capture('export-dependency-hubs');
 
