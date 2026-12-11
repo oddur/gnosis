@@ -160,9 +160,16 @@ void app.whenReady().then(async () => {
     const note = await js<string>("document.querySelector('#usage-cache-note')?.textContent ?? ''");
     assert.match(note, /cache figures/);
     assert.ok(digits(note).includes(String(month.totals.cacheCalls)), 'names how many calls the share is over');
-    await js(`${panel}.querySelector('.usage-hint').focus()`);
+    // Pointing at the share opens its tooltip with the same note.
+    await js(`${panel}.querySelector('.usage-hint').scrollIntoView({block:'center'})`);
+    const hint = await js<{ x: number; y: number }>(
+      `(()=>{const r=${panel}.querySelector('.usage-hint').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`
+    );
+    win.focus();
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: hint.x - 20, y: hint.y });
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: hint.x, y: hint.y });
     await wait("[...document.querySelectorAll('[role=tooltip],[data-slot=tooltip-content]')].some(t=>/cache figures/.test(t.textContent))", 'the cache share tooltip');
-    await js('document.activeElement.blur()');
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
 
     // ── Daily bars: one per day, cached and uncached segments where reported, tallest where most input. ──
     assert.equal(await js(`${panel}.querySelectorAll('.usage-bar').length`), 30);
