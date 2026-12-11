@@ -25,8 +25,14 @@ export function shareCommentHint(isPrivate: boolean | null): ShareCommentHint {
   return { text: 'Gnosis couldn’t check whether this repository is private. If it is public, anyone can read the explanation.', confirm: true };
 }
 
-/** `owner/name` and the number of a GitHub PR URL, or null. */
+/**
+ * `owner/name` and the number of a GitHub PR URL, or null. A trailing path, query or fragment is allowed, as
+ * explanationRepos (components/ExplanationExportDialog.tsx) reads a PR URL.
+ */
 export function prOfUrl(url: string): { repo: string; number: number } | null {
-  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/.exec(url);
+  const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#]|$)/.exec(url);
   return match ? { repo: match[1], number: Number(match[2]) } : null;
 }
+
+/** GitHub's repository names ignore case: compare them this way. */
+export const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

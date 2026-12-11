@@ -2643,14 +2643,18 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
-    postComment: async (prUrl, body) => runFeedbackAction({ prUrl, action: 'comment', body }),
-    findComment: async (prUrl, needle) => {
-      const token = getResolvedToken();
-      if (!token) return undefined;
-      const { owner, repo, pullNumber } = parsePrUrl(prUrl);
-      const comments = await getGitHubClient(token).paginate(getGitHubClient(token).issues.listComments, { owner, repo, issue_number: pullNumber, per_page: 100 });
-      return comments.find((comment) => comment.body?.includes(needle))?.id;
-    },
+    postComment: async (prUrl, body) => withGitHubPriority('interactive', () => runFeedbackAction({ prUrl, action: 'comment', body })),
+    // Only the signed-in user's comments: someone else quoting the link is not this post.
+    findComment: async (prUrl, needle) =>
+      withGitHubPriority('interactive', async () => {
+        const token = getResolvedToken();
+        if (!token || !cachedLogin) throw new Error('Sign in to GitHub to check the PR’s comments.');
+        const login = cachedLogin.toLowerCase();
+        const client = getGitHubClient(token);
+        const { owner, repo, pullNumber } = parsePrUrl(prUrl);
+        const comments = await client.paginate(client.issues.listComments, { owner, repo, issue_number: pullNumber, per_page: 100 });
+        return comments.find((comment) => comment.user?.login.toLowerCase() === login && comment.body?.includes(needle))?.id;
+      }),
     copyText: (text) => clipboard.writeText(text),
     // Through the PR comment path's refresh, as other comment writes are.
     deleteComment: async ({ repo, pr, id }) => {
@@ -2661,14 +2665,16 @@ registerShareLinks(ipcMain, () => {
 });
 
 // Share link's "Post the link as a comment on the PR": the last choice per repository. Only the choice, never a link.
-ipcMain.handle('share-comment-choice', (_event, repo: unknown) => (typeof repo === 'string' ? loadPreferences().shareCommentRepos?.[repo] === true : false));
+// Keys are lower case: GitHub's repository names ignore case.
+ipcMain.handle('share-comment-choice', (_event, repo: unknown) => (typeof repo === 'string' ? loadPreferences().shareCommentRepos?.[repo.toLowerCase()] === true : false));
 ipcMain.handle('save-share-comment-choice', (_event, repo: unknown, on: unknown) => {
   if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
+  const key = repo.toLowerCase();
   const current = loadPreferences();
   // Most recent last: the repository's old entry goes before it is added again.
   const choices: Record<string, boolean> = Object.fromEntries([
-    ...Object.entries(current.shareCommentRepos ?? {}).filter(([name]) => name !== repo),
-    [repo, on === true],
+    ...Object.entries(current.shareCommentRepos ?? {}).filter(([name]) => name !== key),
+    [key, on === true],
   ]);
   // The 200 most recent repositories.
   const kept = Object.fromEntries(Object.entries(choices).slice(-200));

@@ -6,7 +6,7 @@ import { LoadingIndicator } from './LoadingState';
 import { CODE_OPTIONS, ChoiceSwitch, explanationRepos } from './ExplanationExportDialog';
 import { sharePrivacyWarnings, type ExplanationExportInfo, type ExplanationSnapshot, type SnapshotCode } from '../lib/explanation-snapshot';
 import type { ShareExpiryDays } from '../lib/share-client';
-import { prOfUrl, shareCommentHint } from '../lib/share-comment';
+import { prOfUrl, sameRepo, shareCommentHint } from '../lib/share-comment';
 import type { ReviewGuide } from '../lib/types';
 import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus } from '../src/share-service';
 
@@ -41,8 +41,11 @@ const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
 ];
 const expiryDays = (value: Expiry): ShareExpiryDays => (value === 'none' ? null : (Number(value) as ShareExpiryDays));
 
-/** A link that finished after its dialog was closed from outside: shown at the next opening for that explanation. */
-const finished = new Map<string, ShareLinkResult>();
+/**
+ * A link that finished after its dialog was closed from outside, and whether its comment was asked for: shown at the
+ * next opening for that explanation, which then posts the comment (or shows its failure, with Retry).
+ */
+const finished = new Map<string, { result: ShareLinkResult; postComment: boolean }>();
 
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '');
@@ -140,7 +143,8 @@ export function ShareLinkDialog({
     const done = finished.get(review.reviewId ?? '');
     if (done) {
       finished.delete(review.reviewId ?? '');
-      setCreated(done);
+      setCreated(done.result);
+      if (done.postComment) void post(done.result, at);
     }
     latest.current.status().then(
       (next) => at === session.current && setStatus(next),
@@ -230,7 +234,7 @@ export function ShareLinkDialog({
   const previewValid = !preview || (titleText.length > 0 && Array.from(titleText).length <= 200 && Array.from(previewSummary.trim()).length <= 300);
   // Create waits for the privacy check: its warning must be read first.
   // The comment option's warning, from the PR's repository's privacy; it shows once the check is done.
-  const commentHint = pr && info ? shareCommentHint(answers.get(pr.repo) ?? null) : undefined;
+  const commentHint = pr && info ? shareCommentHint(info.repos.find((answer) => sameRepo(answer.repo, pr.repo))?.private ?? null) : undefined;
   const commentReady =
     (!pr || !commentHint || commentHint.confirm || choiceLoaded) && (!postComment || (!!commentHint && (!commentHint.confirm || confirmPublic)));
   const ready = signedIn && !!snapshot && !!info && !creating && previewValid && commentReady;
@@ -277,7 +281,7 @@ export function ShareLinkDialog({
       const result = await latest.current.create(snapshot, options, repos);
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
       if (at === session.current) setCreated(result);
-      else finished.set(review.reviewId ?? '', result);
+      else finished.set(review.reviewId ?? '', { result, postComment: postComment && commentReady });
       // Only after gnosis.to confirmed the link, and only while this dialog still shows it.
       if (postComment && commentReady && at === session.current) void post(result, at);
     } catch (e) {

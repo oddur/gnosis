@@ -14,7 +14,7 @@ import {
 } from '../lib/share-client';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
-import { prOfUrl, shareCommentBody } from '../lib/share-comment';
+import { prOfUrl, sameRepo, shareCommentBody } from '../lib/share-comment';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -169,7 +169,7 @@ export function createShareService(deps: {
   version: string;
   /** Posts a top-level PR comment through the app's comment path; GitHub's id for it. */
   postComment?: (prUrl: string, body: string) => Promise<{ commentId?: number }>;
-  /** The id of a top-level comment on the PR whose text contains `needle`, if there is one. */
+  /** The id of the signed-in user's top-level comment on the PR whose text contains `needle`, if there is one. */
   findComment?: (prUrl: string, needle: string) => Promise<number | undefined>;
   /** Copies text to the system clipboard (main process), so no IPC answer carries a link's key. */
   copyText?: (text: string) => void;
@@ -508,18 +508,29 @@ export function createShareService(deps: {
       const link = (await links.load()).find((item) => item.id === id);
       if (!link) throw new Error('The link key is not on this device.');
       // Only on a PR of the explanation's own repositories.
-      if (!link.repos.includes(pr.repo)) throw new Error('This link is not of this PR’s repository.');
+      if (!link.repos.some((repo) => sameRepo(repo, pr.repo))) throw new Error('This link is not of this PR’s repository.');
       // Posted already: never twice.
-      if (link.comment && link.comment.repo === pr.repo && link.comment.pr === pr.number) return { commentId: link.comment.id };
+      if (link.comment && sameRepo(link.comment.repo, pr.repo) && link.comment.pr === pr.number) return { commentId: link.comment.id };
       if (!deps.postComment) throw new Error('GitHub is not available.');
       const keep = async (commentId: number) => {
-        // The comment is posted; if its id can't be kept, only the later "delete it too" offer is missing.
-        await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item))).catch(() => {});
+        // Said, not swallowed: without the id, Delete can't offer to delete the comment. Retry finds and keeps it.
+        try {
+          await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item)));
+        } catch (error) {
+          throw new Error(`The comment was posted, but Gnosis couldn’t keep its id: ${error instanceof Error ? error.message : String(error)}`);
+        }
         return { commentId };
       };
-      // A retry after a failure that may have posted anyway: a comment on the PR with this link is adopted.
-      if (options.retry && deps.findComment) {
-        const found = await deps.findComment(prUrl, `/e/${link.id}#`).catch(() => undefined);
+      // A retry after a failure that may have posted anyway: your comment on the PR with this link is adopted. If
+      // that can't be checked, the retry fails rather than risk a second comment.
+      if (options.retry) {
+        if (!deps.findComment) throw new Error('Gnosis can’t check the PR’s comments.');
+        let found: number | undefined;
+        try {
+          found = await deps.findComment(prUrl, `/e/${link.id}#`);
+        } catch (error) {
+          throw new Error(`Couldn’t check whether the comment was already posted: ${error instanceof Error ? error.message : String(error)}`);
+        }
         if (found) return keep(found);
       }
       const { commentId } = await deps.postComment(prUrl, shareCommentBody(shareLinkUrl(deps.linkOrigin, link.id, link.key)));
