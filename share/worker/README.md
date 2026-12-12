@@ -98,7 +98,7 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `WRITES_PER_HOUR` | var | Writes per account per hour. Default 60. |
 | `SWEEP_BATCH` | var | Links one cron run, or one `DELETE /api/me`, cleans up. Default 10. |
 | `SUBREQUEST_LIMIT` | var | D1 queries and R2 calls one invocation may make. Default 50, the free plan's limit. On the Workers paid plan, set it to `1000` and raise `SWEEP_BATCH` (for example to `100`). |
-| `APTABASE_APP_KEY` | var | The Aptabase app key for anonymous view counts (below), such as `A-EU-…`. Empty: no events are sent. |
+| `APTABASE_APP_KEY` | var | The "Gnosis Share" Aptabase app's key for anonymous view counts (below), such as `A-EU-…`. Separate from the desktop app's. Empty: no events are sent. |
 | `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
 | `GITHUB_CLIENT_SECRET` | secret | Exchanges GitHub's code in the browser sign-in, and revokes each sign-in's GitHub token: revocation needs it, in both flows. Without it, browser sign-in fails closed, only the device flow works, and its GitHub tokens are dropped without being revoked. |
 
@@ -250,8 +250,9 @@ Aptabase (`src/usage.ts`), after the response with `waitUntil`:
   not the reader. The reader's browser sends nothing to an analytics service, and the pages set no cookies.
 - A failure is logged by its name and message, and never changes the response.
 
-The events go to the desktop app's Aptabase app, where the event name keeps them apart (`systemProps.osName` is
-`gnosis.to`). Set `APTABASE_APP_KEY = ""` to turn them off.
+The events go to their own Aptabase app, "Gnosis Share", not the desktop app's: each view is its own Aptabase session,
+and in the desktop app's dashboard views would inflate its session and user counts. Put that app's key in
+`APTABASE_APP_KEY` in `wrangler.toml`. It is empty until then, and no events are sent while it is empty.
 
 ## Not done yet
 

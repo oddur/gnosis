@@ -32,8 +32,9 @@ WRITES_PER_HOUR = "60"
 SWEEP_BATCH = "10"
 SUBREQUEST_LIMIT = "50"
 # Anonymous view counts (src/usage.ts): one `share_view` event per counted view, sent from the Worker, never from the
-# reader's browser, with no link id or reader data. The desktop app's Aptabase app. Empty: no events.
-APTABASE_APP_KEY = "A-EU-7599830434"
+# reader's browser, with no link id or reader data. The key of the "Gnosis Share" Aptabase app, kept separate from the
+# desktop app's so that views don't inflate its sessions. Empty: no events.
+APTABASE_APP_KEY = ""
 # Secrets: set with `npx wrangler secret put <NAME>`, never in this file.
 #   SESSION_SECRET        at least 32 random bytes; signs session tokens. Changing it signs everyone out.
 #   GITHUB_CLIENT_SECRET  required for browser sign-in (src/web-signin.ts), which exchanges GitHub's code with it; it
