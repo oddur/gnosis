@@ -72,7 +72,7 @@ Each diagram has:
 - keyboard-reachable linked nodes, which scroll the section's code to the line or open it in Changes;
 - edge highlighting on hover.
 
-One click collapses every stack, and the choice is remembered for the whole app.
+Diagrams open by default. Hiding a stack folds only its place (the overview or one section) to a **Show N diagrams** button with the titles beside it. The fold lasts for the session, in memory, so a restart opens every diagram again. The exported reader shares the stack and does the same.
 
 Architecture flowcharts are laid out with ELK (`@mermaid-js/layout-elk`, `ELK_OPTIONS` in `lib/diagram-theme.ts`): each edge keeps its own route and its label sits on it, and the layout follows the source's order. Sequences use Mermaid's own layout. If ELK can't load or lay a diagram out, dagre draws it (`withLayoutFallback`). The reader loads ELK with Mermaid; the offscreen reviewer render injects the same layouts as one inlined script (`virtual:mermaid-elk-script`, vite.main.config.ts), so the reviewer sees what readers see.
 

@@ -596,6 +596,25 @@ void app.whenReady().then(async () => {
     // The illustration plays in its sandboxed frame.
     await wait("!!document.querySelector('[data-snapshot-section=\"3\"] iframe[sandbox=\"allow-scripts\"]')", 'the illustration has its frame');
 
+    // The diagram stack folds as the tab's does: one place at a time, to a "Show N diagrams" button, never kept.
+    const snapStack = (n: number) => `document.querySelector('[data-snapshot-section="${n}"] .explanation-diagrams')`;
+    const snapShow = `${snapStack(1)}?.querySelector('.explanation-diagrams-show')`;
+    assert.equal(await js("document.querySelectorAll('.explanation-diagrams[data-collapsed]').length"), 0, 'every stack opens');
+    await js(`${snapStack(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait(`${snapStack(1)}.hasAttribute('data-collapsed')&&!!${snapShow}`, 'section 1 folds');
+    assert.equal(await js(`${snapStack(2)}.hasAttribute('data-collapsed')`), false, "another section's diagrams stay open");
+    assert.match(await js<string>(`${snapShow}.textContent`), /^Show \d+ diagrams?$/);
+    assert.equal(await js(`${snapShow}.getAttribute('aria-expanded')`), 'false');
+    await js(`${snapShow}.click()`);
+    await wait(`!${snapStack(1)}.hasAttribute('data-collapsed')&&!!${snapStack(1)}.querySelector('.explanation-diagram-card')`, 'Show opens them');
+    await js(`${snapStack(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait(`${snapStack(1)}.hasAttribute('data-collapsed')`, 'section 1 folds again');
+    await js("localStorage.setItem('gnosis-explanation-diagrams-collapsed','1')");
+    // A fresh page on the same storage: every stack open again.
+    await win.loadURL('about:blank');
+    await open(fileUrl);
+    await wait(`!!${snapStack(1)}&&!document.querySelector('.explanation-diagrams[data-collapsed]')`, 'diagrams open on a fresh page');
+
     // A phone: prose first, the diagrams and code folded under each section.
     win.setSize(390, 844);
     await wait('innerWidth<=400', 'the window is phone-sized');
@@ -604,6 +623,8 @@ void app.whenReady().then(async () => {
     await capture('phone');
     await js("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold > summary').click()");
     await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')", 'the fold opens');
+    // Inside the phone's fold, the stack has no fold of its own.
+    assert.equal(await js("document.querySelectorAll('.snapshot-fold .explanation-diagrams-toggle, .snapshot-fold .explanation-diagrams-show').length"), 0, 'no fold inside a fold');
 
     // Without code: no diffs, the same sections.
     win.setSize(1440, 900);

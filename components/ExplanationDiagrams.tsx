@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
-import { ChevronDown, Maximize2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Maximize2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { DiagramViewport } from './DiagramViewport';
@@ -58,37 +58,37 @@ const DRAWING_LABEL: Record<DiagramKind, string> = {
   illustration: 'Drawing illustration…',
 };
 
-// ── Collapse, remembered app-wide ─────────────────────────────────────────────────────────────────────────────────
+// ── Fold, per place, for this session ────────────────────────────────────────────────────────────────────────────
 
-const COLLAPSED_KEY = 'gnosis-explanation-diagrams-collapsed';
-const collapseListeners = new Set<() => void>();
-const readCollapsed = () => {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(COLLAPSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-};
-function setCollapsed(next: boolean) {
-  try {
-    if (next) localStorage.setItem(COLLAPSED_KEY, '1');
-    else localStorage.removeItem(COLLAPSED_KEY);
-  } catch {
-    // Storage unavailable: the choice lasts for this session's stacks only.
-  }
-  for (const listener of collapseListeners) listener();
+// Diagrams open by default. Folding a stack folds only its place (the overview or one section), and only for this
+// session: the choice lives in memory, never in storage, so a restart opens every diagram again. Before this, one
+// fold for every stack was kept in storage, and a reader who folded once never saw a diagram again; that key goes.
+const LEGACY_COLLAPSED_KEY = 'gnosis-explanation-diagrams-collapsed';
+try {
+  if (typeof localStorage !== 'undefined') localStorage.removeItem(LEGACY_COLLAPSED_KEY);
+} catch {
+  // Storage unavailable: nothing was kept there either.
 }
-function subscribeCollapsed(listener: () => void) {
-  collapseListeners.add(listener);
-  const storage = (event: StorageEvent) => event.key === COLLAPSED_KEY && listener();
-  window.addEventListener('storage', storage);
-  return () => {
-    collapseListeners.delete(listener);
-    window.removeEventListener('storage', storage);
-  };
+const foldedPlaces = new Set<string>();
+const foldListeners = new Set<() => void>();
+function subscribeFolds(listener: () => void) {
+  foldListeners.add(listener);
+  return () => foldListeners.delete(listener);
 }
-/** Whether diagram stacks are collapsed: one choice for every stack, kept across sessions. */
-export const useDiagramsCollapsed = () => useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+function setPlaceFolded(key: string, folded: boolean) {
+  if (folded === foldedPlaces.has(key)) return;
+  if (folded) {
+    foldedPlaces.add(key);
+    // A long session keeps only the latest folds.
+    while (foldedPlaces.size > 200) foldedPlaces.delete(foldedPlaces.values().next().value as string);
+  } else foldedPlaces.delete(key);
+  for (const listener of foldListeners) listener();
+}
+/** Whether this place's diagrams are folded: open unless the reader folded them in this session. */
+function usePlaceFolded(key: string): [boolean, (folded: boolean) => void] {
+  const folded = useSyncExternalStore(subscribeFolds, () => foldedPlaces.has(key), () => false);
+  return [folded, useCallback((next: boolean) => setPlaceFolded(key, next), [key])];
+}
 
 // ── Theme ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -148,13 +148,32 @@ export interface DiagramStackProps {
    * the diagram pipeline. The stack shows for it alone.
    */
   dependencies?: ReactNode;
+  /**
+   * Which explanation this stack belongs to, for its fold: the same for a draft and the review it saves as (the PR and
+   * its head). Unset in an exported reader, which holds one explanation.
+   */
+  foldKey?: string;
+  /** False when an outer fold already wraps the stack (the exported reader on a phone): the stack has no fold of its own. */
+  foldable?: boolean;
 }
 
 type PlacedIntent = DiagramIntent & { placeId: string; key: string };
 
-export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies }: DiagramStackProps) {
-  const collapsed = useDiagramsCollapsed();
-  const headingId = useId();
+export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies, foldKey = '', foldable = true }: DiagramStackProps) {
+  // One place's fold, by explanation and place: the overview and each section fold on their own.
+  const [placeFolded, setCollapsed] = usePlaceFolded(`${foldKey}\u0000${places.map((place) => place.placeId).join(' ')}`);
+  // Folding or showing swaps one button for the other: focus follows to the one that is shown.
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  const toggle = (next: boolean) => {
+    refocus.current = true;
+    setCollapsed(next);
+  };
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    toggleRef.current?.focus();
+  }, [placeFolded]);
   const [drawing, setDrawing] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState('');
   // Draws that ended without a diagram: their slot goes at once, before the saved explanation reloads.
@@ -215,27 +234,49 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
   const offered = drawable.filter((intent) => !drawing.has(intent.key));
   const count = (schema ? 1 : 0) + (dependencies ? 1 : 0) + shown.length + pending.length + offered.length;
   if (!count && !notice) return null;
+  // A stack with only a notice has nothing to fold: it shows the notice alone.
+  const canFold = foldable && count > 0;
+  const collapsed = canFold && placeFolded;
+  // Folded, the button counts and names what is drawn; diagrams still to draw are counted after it.
+  const titles = [...(schema ? ['Schema'] : []), ...(dependencies ? ['Dependencies'] : []), ...shown.map((diagram) => diagram.title)];
+  const plural = (n: number) => `${n} ${n === 1 ? 'diagram' : 'diagrams'}`;
+  const extras = [...(pending.length ? [`${pending.length} drawing`] : []), ...(offered.length ? [`${offered.length} to draw`] : [])];
+  // "Show 1 diagram · 2 drawing · 1 to draw"; with nothing drawn yet, "Show 2 diagrams drawing" or "Show 2 diagrams to draw".
+  const lead = titles.length ? plural(titles.length) : pending.length ? `${plural(pending.length)} drawing` : `${plural(offered.length)} to draw`;
+  const showLabel = `Show ${[lead, ...(titles.length ? extras : extras.slice(1))].join(' · ')}`;
+  const label = count === 1 ? 'Diagram' : 'Diagrams';
   return (
     <section
       className="explanation-diagrams"
       data-variant={variant}
       data-collapsed={collapsed || undefined}
-      aria-labelledby={headingId}
+      aria-label={label}
       data-diagram-place={places.map((place) => place.placeId).join(' ')}
     >
-      <div className="explanation-diagrams-header">
-        <button
-          type="button"
-          className="explanation-diagrams-toggle"
-          aria-expanded={!collapsed}
-          onClick={() => setCollapsed(!collapsed)}
-          title={collapsed ? 'Show diagrams' : 'Hide diagrams in every section'}
-        >
-          <ChevronDown aria-hidden="true" size={14} className="explanation-diagrams-chevron" />
-          <span id={headingId}>{count === 1 ? 'Diagram' : 'Diagrams'}</span>
-          {collapsed && <span className="explanation-diagrams-count">{[...(schema ? ['Schema'] : []), ...(dependencies ? ['Dependencies'] : []), ...shown.map((d) => d.title)].join(' · ') || `${count}`}</span>}
-        </button>
-      </div>
+      {collapsed ? (
+        // Folded: a real button that says what it brings back, with the titles beside it.
+        <div className="explanation-diagrams-folded">
+          <Button ref={toggleRef} variant="secondary" className="explanation-diagrams-show" aria-expanded={false} onClick={() => toggle(false)}>
+            <ChevronRight aria-hidden="true" />
+            {showLabel}
+          </Button>
+          {titles.length > 0 && <span className="explanation-diagrams-titles" title={titles.join(' · ')}>{titles.join(' · ')}</span>}
+        </div>
+      ) : canFold ? (
+        <div className="explanation-diagrams-header">
+          <button
+            ref={toggleRef}
+            type="button"
+            className="explanation-diagrams-toggle"
+            aria-expanded
+            onClick={() => toggle(true)}
+            title={count === 1 ? 'Hide this diagram' : 'Hide these diagrams'}
+          >
+            <ChevronDown aria-hidden="true" size={14} className="explanation-diagrams-chevron" />
+            <span>{label}</span>
+          </button>
+        </div>
+      ) : null}
       {notice && (
         <p className="explanation-diagrams-notice" role="status">
           {notice}

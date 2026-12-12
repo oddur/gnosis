@@ -791,7 +791,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
             Show {snapshot.overview.diagrams.length} {snapshot.overview.diagrams.length === 1 ? 'diagram' : 'diagrams'}
           </summary>
           <div className="snapshot-aside">
-            <DiagramStack places={overviewPlaces} variant="overview" />
+            <DiagramStack places={overviewPlaces} variant="overview" foldable={false} />
           </div>
         </details>
       )}
@@ -1196,6 +1196,7 @@ function SnapshotSectionView({
         <DiagramStack
           places={[{ placeId: section.id, diagrams }]}
           variant="section"
+          foldable={desktop}
           canShowCode={canShow && ((link: DiagramLink) => covers(link))}
           onShowCode={canShow && showCode}
           schema={schema}
