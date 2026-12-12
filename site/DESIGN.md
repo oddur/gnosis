@@ -249,11 +249,11 @@ Feature titles use the `feature-title` role and become 23px on mobile. Feature d
 
 The shared frame has a maximum width of 1440px and horizontal padding of 56px. The stylesheet uses contextual spacing, not a universal spacing multiplier. Frontmatter records the recurring steps.
 
-The homepage sections, in order: the opening (product copy and the Brief), New in 0.43 (the release highlights), Try it before you sign in, Start with what needs you (Triage, then the Overview, notifications, the menu bar panel and the extension), Understand the change (four explanation features, the diagram capture and the interactive example), See it on real PRs (the showcase), Share what you learned, Review the code (the feature tour), Your code, your keys (privacy, on the technical surface), Also included (four daily features), and Install Gnosis.
+The homepage sections, in order: the opening (product copy and the Brief), Watch the 2-minute tour (the video), New in 0.43 (the release highlights), Try it before you sign in, Start with what needs you (Triage, then the Overview, notifications, the menu bar panel and the extension), Understand the change (four explanation features, the diagram capture and the interactive example), See it on real PRs (the showcase), Share what you learned, Review the code (the feature tour), Your code, your keys (privacy, on the technical surface), Also included (four daily features), and Install Gnosis.
 
 The product introduction uses columns of `minmax(0, 0.38fr) minmax(0, 0.62fr)` with a 56px gap and centered vertical alignment. Copy occupies the narrower column. The introduction has 48px top padding and 24px bottom padding. Its body text uses 17px, line height 1.6, and a maximum width of 40ch.
 
-The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code). A "New in 0.43" pill, a cobalt label inside a white rounded link, jumps to the highlights. It sits after the facts, never above the headline. Screenshot captions wrap within the image column.
+The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code). A "New in 0.43" pill, a cobalt label inside a white rounded link, jumps to the highlights. It sits after the facts, never above the headline. Screenshot captions wrap within the image column.
 
 Wide layouts pair explanatory text with evidence. Section introductions use columns of `1fr 0.8fr` with a 70px gap. Open PR content uses `1.12fr 1fr` with a 34px column gap.
 
@@ -359,6 +359,12 @@ The panel capture is a 360pt popover, not a window. It sits under a plain 30px m
 Try it before you sign in, Understand the change and Share what you learned use the same ruled definition lists as the daily features: a top rule, an 18px term and 15px muted text. Try uses three columns above a cropped capture of the start screen; explanations use four (two up to 1100px). Share pairs a two-column list with the cropped Share link dialog.
 
 Your code, your keys sits on the technical surface with a top rule. Four statements form a two-column list with 20px terms. Each claim matches the docs word for word in meaning, and links to the docs section that explains it.
+
+### Tour video
+
+`src/components/TourVideo.astro`, right after the opening, with a top rule. The captioned walkthrough (108 s, no sound track, sample data) is hosted on `media.gnosis.to`, not in the repository. The video sits in a dark frame with the screenshot border and 12px corners, beside a ruled, numbered list of its three chapters (Catch up, Understand, Unblock); up to 1100px the list moves below it, in three columns, then one on phones. Width and height attributes and a 16:9 aspect ratio reserve the space. Links under the video open the 1080p and 720p files.
+
+The video never starts by itself and uses `preload="none"`. Without JavaScript it plays the 720p file with the native controls. `src/scripts/tour-video.ts` picks the 1080p file when the player is wider than 1280 device pixels, and covers the poster with a cobalt Play button until the first play; the native controls then return. The video pauses when it leaves the viewport.
 
 ### New in this release
 
