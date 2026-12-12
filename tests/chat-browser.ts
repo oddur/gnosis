@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CLAUDE_MODELS, CODEX_MODELS } from '../lib/models';
+
+/** Every model the picker lists: the two providers' rosters. */
+const MODEL_COUNT = CLAUDE_MODELS.length + CODEX_MODELS.length;
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 900,
@@ -128,7 +132,7 @@ void app.whenReady().then(async () => {
     const modelTrigger = "document.querySelector('.model-selector-trigger')";
     assert.equal(await js(`${modelTrigger}.getAttribute('aria-label')`), 'Model: Opus 5.5, Claude');
     await pointerClick(modelTrigger);
-    await wait("document.querySelectorAll('[role=menuitemradio]').length===9");
+    await wait(`document.querySelectorAll('[role=menuitemradio]').length===${MODEL_COUNT}`);
     assert.equal(
       await js("document.querySelector('[role=menuitemradio][aria-checked=true]').textContent.trim()"),
       'Opus 5.5',
@@ -830,7 +834,7 @@ void app.whenReady().then(async () => {
         await wait(`${dockWidth}===${w === 1440 ? 528 : 448}`);
         await both(`chat-panel-resized-${w}`);
         await pointerClick("document.querySelector('.changes-chat .model-selector-trigger')");
-        await wait("document.querySelectorAll('[role=menuitemradio]').length===9");
+        await wait(`document.querySelectorAll('[role=menuitemradio]').length===${MODEL_COUNT}`);
         await both(`chat-model-selector-open-${w}`);
         await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
         await wait("!document.querySelector('[role=menuitemradio]')");
