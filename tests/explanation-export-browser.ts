@@ -348,7 +348,7 @@ void app.whenReady().then(async () => {
     ]);
     assert.match(await js<string>("document.querySelector('.snapshot-discuss').href"), /^https:\/\/github\.com\/klang\/engine\/pull\/120$/);
     assert.match(await js<string>("document.querySelector('.snapshot-footer a').textContent"), /Made with Gnosis/);
-    assert.equal(await js("!!document.querySelector('textarea, [contenteditable=true], input[type=checkbox]')"), false, 'nothing to edit');
+    assert.equal(await js("!!document.querySelector('textarea, [contenteditable=true], input[type=checkbox]:not([data-section-viewed], [data-file-viewed])')"), false, 'nothing to edit');
     // An explanation without a Brief: the Change overview, as before, and no Write Brief (the export has no AI).
     assert.equal(await js("!!document.querySelector('[data-explanation-brief], [data-brief-offer], [data-write-brief]')"), false, 'no Brief');
 
@@ -944,6 +944,92 @@ void app.whenReady().then(async () => {
     await win.loadURL(unsupportedUrl);
     await wait('document.documentElement.dataset.snapshotUnsupported!==undefined', "the browser can't decrypt");
     assert.equal(await js("!!document.querySelector('[data-unlock-input]')"), false);
+
+    // Viewed (lib/explanation-snapshot-viewed.ts), as the tab marks it: a section's Section viewed checkbox marks it
+    // (with files, every one of them), and a viewed section folds to its heading; a file's Viewed folds it to its header.
+    // Marks are kept in the page's storage under opaque ids, and come back when the file opens again.
+    const sectionAt = (n: number) => `document.querySelector('[data-snapshot-section="${n}"]')`;
+    const progress = "(()=>{const p=document.querySelector('[data-viewed-progress]');return p?[p.dataset.sectionsViewed,p.dataset.sections,p.dataset.filesViewed,p.dataset.files].join('/'):''})()";
+    const folded = (n: number) =>
+      `(${sectionAt(n)}.dataset.collapsed!==undefined&&${sectionAt(n)}.querySelector('.snapshot-section-body').hidden&&!${sectionAt(n)}.querySelector('.explanation-section-code:not([hidden])')&&${sectionAt(n)}.querySelector('[data-section-fold]')?.getAttribute('aria-expanded')==='false')`;
+    const openViewed = (n: number) =>
+      `(${sectionAt(n)}.dataset.viewed==='all'&&${sectionAt(n)}.dataset.collapsed===undefined&&!${sectionAt(n)}.querySelector('.snapshot-section-body').hidden&&${sectionAt(n)}.querySelector('[data-section-fold]')?.getAttribute('aria-expanded')==='true')`;
+    const viewedDump = `({progress:${progress},storage:document.documentElement.dataset.viewedStorage,sections:[...document.querySelectorAll('section[data-snapshot-section]')].map(s=>[s.dataset.snapshotSection,s.dataset.viewed,s.dataset.collapsed!==undefined]),files:[...document.querySelectorAll('[data-snapshot-file]')].map(f=>[f.dataset.snapshotFile,f.dataset.viewed,f.dataset.collapsed]),active:document.activeElement?.outerHTML.slice(0,120),hash:location.hash,section:document.documentElement.dataset.readerSection,stored:Object.keys(localStorage).length})`;
+    const viewedWait = (expression: string, label: string) => waitFor(win.webContents, expression, { label, dump: viewedDump });
+    const press = (keyCode: string, char?: string) => {
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+      if (char) win.webContents.sendInputEvent({ type: 'char', keyCode: char });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    };
+    const opened = "document.documentElement.dataset.snapshotReady!==undefined";
+    await openFresh(fileUrl);
+    await wait(opened, 'the plain file opens');
+    await js('localStorage.clear()');
+    await openFresh(fileUrl);
+    await viewedWait(`${opened}&&document.documentElement.dataset.viewedStorage==='local'&&${progress}.startsWith('0/3/0/')`, 'nothing is viewed, and the file has storage');
+    // Section 2 (no files): marked, it folds to its heading, and the progress counts it.
+    await js(`${sectionAt(2)}.querySelector('[data-section-viewed]').click()`);
+    await viewedWait(`${folded(2)}&&${progress}.startsWith('1/3/')&&!!document.querySelector('.snapshot-outline a[href="#s=2"][data-viewed]')`, 'a viewed section folds and counts');
+    assert.equal(await js(`${sectionAt(2)}.querySelector('h2').textContent`), 'Adapt batches without changing order', 'the heading stays');
+    const stored = await js<string>('JSON.stringify({...localStorage})');
+    for (const text of ['Adapt batches', 'command-queue', 'klang', 'slide-2'])
+      assert.equal(stored.includes(text), false, `"${text}" is not stored`);
+    // Opened again, the mark is back.
+    await openFresh(fileUrl);
+    await viewedWait(`${opened}&&${folded(2)}&&${sectionAt(2)}.querySelector('[data-section-viewed]').checked&&${progress}.startsWith('1/3/')`, 'the mark is restored');
+    // The keyboard: Enter on the heading opens the section and closes it again; Space on the checkbox unmarks it.
+    win.webContents.focus();
+    await js(`${sectionAt(2)}.querySelector('[data-section-fold]').focus()`);
+    press('Enter', '\r');
+    await viewedWait(`${openViewed(2)}&&document.activeElement===${sectionAt(2)}.querySelector('[data-section-fold]')`, 'Enter opens the viewed section, focus kept');
+    press('Enter', '\r');
+    await viewedWait(folded(2), 'Enter folds it again');
+    await js(`${sectionAt(2)}.querySelector('[data-section-viewed]').focus()`);
+    press('Space', ' ');
+    await viewedWait(`${sectionAt(2)}.dataset.viewed==='none'&&${sectionAt(2)}.dataset.collapsed===undefined&&!${sectionAt(2)}.querySelector('[data-section-fold]')&&${progress}.startsWith('0/3/')`, 'Space unmarks it, and it opens');
+    await viewedWait(`document.activeElement===${sectionAt(2)}.querySelector('[data-section-viewed]')`, 'the checkbox keeps focus');
+    // J goes on from section 2; to a viewed section, it opens it.
+    await js(`${sectionAt(3)}.querySelector('[data-section-viewed]').click()`);
+    await viewedWait(folded(3), 'section 3 is viewed and folded');
+    await js("location.hash='#s=2'");
+    await viewedWait("document.documentElement.dataset.readerSection==='2'", 'at section 2');
+    await key('j');
+    await viewedWait(`document.documentElement.dataset.readerSection==='3'&&${openViewed(3)}`, 'J opens a viewed section it goes to');
+    // `#s=` to a viewed section opens it.
+    await openFresh(`${fileUrl}#s=3`);
+    await viewedWait(`${opened}&&document.documentElement.dataset.readerSection==='3'&&${openViewed(3)}`, '#s=3 opens the viewed section');
+    // A file: its Viewed folds it to its header, which opens it again; the section with that one file is viewed too.
+    await openFresh(fileUrl);
+    await wait(opened, 'the file opens again');
+    await js(`${sectionAt(3)}.querySelector('[data-section-viewed]').click()`);
+    await viewedWait(`${progress}.startsWith('0/3/0/')`, 'section 3 unmarked by click');
+    await openFresh(`${parityUrl}#s=2`);
+    const workerBlock = `${sectionAt(2)}.querySelector('[data-snapshot-file="src/worker.ts"]')`;
+    await viewedWait(`${opened}&&!!${workerBlock}`, 'the parity file opens');
+    await js(`${workerBlock}.querySelector('[data-file-viewed]').click()`);
+    await viewedWait(
+      `${workerBlock}.dataset.collapsed!==undefined&&${workerBlock}.querySelector('.snapshot-diff').hidden&&${workerBlock}.querySelector('[data-file-fold]').getAttribute('aria-expanded')==='false'&&${sectionAt(2)}.dataset.viewed==='some'&&${sectionAt(2)}.querySelector('[data-section-viewed]').indeterminate&&${sectionAt(2)}.dataset.collapsed===undefined`,
+      'a viewed file folds to its header; its section is part viewed and stays open'
+    );
+    await js(`${workerBlock}.querySelector('[data-file-fold]').click()`);
+    await viewedWait(`!${workerBlock}.querySelector('.snapshot-diff').hidden&&${workerBlock}.querySelector('[data-file-fold]').getAttribute('aria-expanded')==='true'&&${workerBlock}.dataset.viewed!==undefined`, 'the header opens it again');
+    await js(`${workerBlock}.querySelector('[data-file-viewed]').click()`);
+    await viewedWait(`${workerBlock}.dataset.viewed===undefined&&${sectionAt(2)}.dataset.viewed==='none'`, 'unmarked');
+    // An encrypted file: marks made after unlock come back after the next unlock, under the same opaque ids.
+    await js('localStorage.clear()');
+    await openLocked(encryptedUrl);
+    await tryPassphrase(PASSPHRASE);
+    await viewedWait(`${opened}&&document.documentElement.dataset.snapshotLocked===undefined&&!!${sectionAt(2)}`, 'the encrypted file unlocks');
+    await js(`${sectionAt(2)}.querySelector('[data-section-viewed]').click()`);
+    await viewedWait(folded(2), 'marked in the encrypted file');
+    const encryptedStored = await js<string>('JSON.stringify({...localStorage})');
+    for (const text of ['Adapt batches', 'command-queue', 'klang', 'slide-2'])
+      assert.equal(encryptedStored.includes(text), false, `"${text}" is not stored for an encrypted file`);
+    await openLocked(encryptedUrl);
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 0, 'nothing shows before unlock');
+    await tryPassphrase(PASSPHRASE);
+    await viewedWait(`${opened}&&document.documentElement.dataset.snapshotLocked===undefined&&!!${sectionAt(2)}&&${folded(2)}&&${progress}.startsWith('1/3/')`, 'the mark is restored after unlock');
+    await js('localStorage.clear()');
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));

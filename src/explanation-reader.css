@@ -361,3 +361,18 @@
   background: var(--muted);
   border-radius: var(--radius-md);
 }
+
+/* Viewed (lib/explanation-snapshot-viewed.ts), as the tab marks it: the Section viewed row under each heading, and a
+   viewed section folded to its heading (globals.css .explanation-section-collapsed, .since-read-unfold). The body's
+   parts stay the prose column's own items. */
+.snapshot-section-body { display: contents; }
+.snapshot-section-body[hidden] { display: none; }
+.snapshot-section-viewed input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.explanation-section-collapsed .snapshot-prose > h2 { margin-bottom: 8px; color: var(--muted-foreground); }
+.snapshot-prose > h2 > .since-read-unfold { font-weight: inherit; }
+.snapshot-prose > h2 > .since-read-unfold svg { align-self: center; color: var(--muted-foreground); }
+/* The progress and Collapse viewed / Show all, among the header's actions. */
+.snapshot-header-actions .snapshot-viewed-progress { margin-left: 0; }
+@media (max-width: 640px) {
+  .snapshot-header-actions { flex-wrap: wrap; }
+}

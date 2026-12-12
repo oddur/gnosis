@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
 import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
@@ -12,6 +12,7 @@ import { ELSEWHERE, HeaderRow, HunkScopeLabel, TopLevelLabel, elsewhereBody, hid
 import { OutlineView } from './DiffOutlineView';
 import { SectionSymbolList } from './SectionSymbols';
 import { SearchableSelectBase } from './SearchableSelectBase';
+import { Button } from './ui/button';
 import { SchemaDiffCards } from './SchemaDiffCards';
 import { SchemaDiagramFrame } from './SchemaDiagramCard';
 import { SymbolNoteView } from './SymbolNoteView';
@@ -44,6 +45,15 @@ import { landOnSection, legacySectionId, MOVED_SECTION_NOTICE } from '../lib/sec
 import { atScrollEnd, isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, readingPosition, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
+import {
+  openViewedStore,
+  snapshotSectionViewed,
+  toggleSnapshotSection,
+  viewedIds,
+  type SnapshotSectionViewed,
+  type ViewedIds,
+  type ViewedStore,
+} from '../lib/explanation-snapshot-viewed';
 import {
   GITHUB_BLOB,
   NOTE_SLOT,
@@ -287,19 +297,68 @@ function exportedDependency({ variants, ...view }: SnapshotDependency): Dependen
 }
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
-/** An outline row's note, as the tab's says it without viewed files: its files, where its code is, or no code. */
-const outlineMeta = (section: SnapshotSection) =>
-  section.files.length
-    ? `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`
+/**
+ * An outline row's note, as the tab's says it (components/ExplanationReader.tsx): Viewed, how many of its files are,
+ * its files, where its code is, or no code.
+ */
+function outlineMeta(section: SnapshotSection, state: SnapshotSectionViewed, viewedFiles: number): ReactNode {
+  if (state === 'all')
+    return (
+      <>
+        <Check size={14} aria-hidden="true" /> Viewed
+      </>
+    );
+  const files = new Set(section.files.map((file) => file.path)).size;
+  if (files && viewedFiles > 0) return `${viewedFiles} of ${files} viewed`;
+  return files
+    ? `${files} ${files === 1 ? 'file' : 'files'}`
     : section.shownIn?.length
       ? `Code in ${section.shownIn.length === 1 ? 'section' : 'sections'} ${section.shownIn.join(', ')}`
       : 'No code';
+}
 /** A plain page outline, for a file the snapshot has no icon for. */
 const PLAIN_FILE: FileIcon = {
   name: 'file',
   light: '',
   dark: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#9aa4b2" stroke-width="1.2"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>')}`,
 };
+
+/**
+ * The reader's Viewed marks (lib/explanation-snapshot-viewed.ts): files by path, as the tab marks them, and sections
+ * without files by their own. Kept in the page's storage under opaque ids, or in memory where there is none.
+ */
+function useSnapshotViewed(snapshot: ExplanationSnapshot): { ids: ViewedIds; marks: ReadonlySet<string>; set: (next: Set<string>) => void } {
+  const ids = useMemo(() => viewedIds(snapshot), [snapshot]);
+  const store = useMemo<ViewedStore>(() => openViewedStore(ids, () => window.localStorage), [ids]);
+  const [state, setState] = useState(() => ({ store, marks: store.load() as ReadonlySet<string> }));
+  // A new snapshot reads its own marks.
+  const marks = state.store === store ? state.marks : store.load();
+  if (state.store !== store) setState({ store, marks });
+  useLayoutEffect(() => {
+    document.documentElement.dataset.viewedStorage = store.kind;
+  }, [store, marks]);
+  const set = useCallback(
+    (next: Set<string>) => {
+      store.save(next);
+      setState({ store, marks: next });
+    },
+    [store]
+  );
+  return { ids, marks, set };
+}
+
+/** After a section or file folds: when its top has gone above the view, it comes back to the view's top. */
+function bringBack(element: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    if (!element?.isConnected) return;
+    const scroller = element.closest<HTMLElement>('.snapshot-document');
+    const top = scroller && scroller.scrollHeight > scroller.clientHeight ? scroller.getBoundingClientRect().top : 0;
+    if (element.getBoundingClientRect().top < top) element.scrollIntoView({ block: 'start' });
+  });
+}
+
+/** A file block's place, for its fold: `section:block`. */
+const blockKey = (section: number, block: number) => `${section}:${block}`;
 
 export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSnapshot }) {
   const [theme, toggleTheme, followsSystem] = useTheme();
@@ -316,6 +375,84 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const first = snapshot.overview ? 0 : 1;
   const last = sections.length;
   const main = useRef<HTMLElement>(null);
+  // Viewed (lib/explanation-snapshot-viewed.ts): a viewed section shows its heading only, and a viewed file its header,
+  // until the reader opens it, goes to it, or Show all opens every one.
+  const viewed = useSnapshotViewed(snapshot);
+  const sectionPaths = useMemo(() => sections.map((section) => section.files.map((file) => file.path)), [sections]);
+  const sectionStates = useMemo(
+    () => sectionPaths.map((paths, i) => snapshotSectionViewed(viewed.ids, viewed.marks, i + 1, paths)),
+    [sectionPaths, viewed.ids, viewed.marks]
+  );
+  const pathViewed = useCallback((path: string) => viewed.marks.has(viewed.ids.files.get(path) ?? ''), [viewed.ids, viewed.marks]);
+  // Sections opened while viewed; a link's section opens from the start.
+  const [openSections, setOpenSections] = useState<ReadonlySet<number>>(() => {
+    const landing = fragmentSection(sections);
+    return new Set(landing ? [landing.index] : []);
+  });
+  // File blocks opened or closed by hand (`section:block`), over their Viewed fold; a link's line opens its file.
+  const [fileFolds, setFileFolds] = useState<ReadonlyMap<string, boolean>>(() => {
+    const landing = fragmentSection(sections);
+    const line = landing && !landing.moved ? fragmentLine(parseReaderFragment(window.location.hash)) : undefined;
+    const folds = new Map<string, boolean>();
+    if (landing && line)
+      sections[landing.index - 1]?.files.forEach((file, block) => file.path === line.filePath && folds.set(blockKey(landing.index, block), true));
+    return folds;
+  });
+  const sectionCollapsed = (index: number) => sectionStates[index - 1] === 'all' && !openSections.has(index);
+  const fileOpen = (index: number, block: number) => fileFolds.get(blockKey(index, block)) ?? !pathViewed(sections[index - 1]?.files[block]?.path ?? '');
+  /** Opens a section, and with a path, its blocks of that file: what a navigation to it shows. */
+  const reveal = useCallback(
+    (index: number, path?: string) => {
+      setOpenSections((open) => (open.has(index) ? open : new Set([...open, index])));
+      if (path === undefined) return;
+      const blocks = sections[index - 1]?.files.flatMap((file, block) => (file.path === path ? [blockKey(index, block)] : [])) ?? [];
+      setFileFolds((folds) => (blocks.every((key) => folds.get(key) === true) ? folds : new Map([...folds, ...blocks.map((key) => [key, true] as const)])));
+    },
+    [sections]
+  );
+  /** Marks changed: a section they leave fully viewed folds, and each changed file's blocks take their Viewed fold. */
+  const changeMarks = (next: Set<string>, paths: readonly string[]) => {
+    const after = sectionPaths.map((list, i) => snapshotSectionViewed(viewed.ids, next, i + 1, list));
+    const folded = after.flatMap((state, i) => (state === 'all' && sectionStates[i] !== 'all' ? [i + 1] : []));
+    if (folded.length) setOpenSections((open) => new Set([...open].filter((index) => !folded.includes(index))));
+    if (paths.length) {
+      const changed = new Set(paths);
+      setFileFolds((folds) => new Map([...folds].filter(([key]) => {
+        const [index, block] = key.split(':').map(Number);
+        return !changed.has(sections[index - 1]?.files[block]?.path ?? '');
+      })));
+    }
+    viewed.set(next);
+  };
+  const changeSection = (index: number, next: boolean) =>
+    changeMarks(toggleSnapshotSection(viewed.ids, viewed.marks, index, sectionPaths[index - 1] ?? [], next), sectionPaths[index - 1] ?? []);
+  const changeFile = (path: string, next: boolean) => {
+    const id = viewed.ids.files.get(path);
+    if (!id) return;
+    const marks = new Set(viewed.marks);
+    if (next) marks.add(id);
+    else marks.delete(id);
+    changeMarks(marks, [path]);
+  };
+  const foldFile = (index: number, block: number, open: boolean) => setFileFolds((folds) => new Map([...folds, [blockKey(index, block), open]]));
+  const foldSection = (index: number, open: boolean) =>
+    setOpenSections((sections) => (open ? new Set([...sections, index]) : new Set([...sections].filter((other) => other !== index))));
+  // The progress line and Collapse viewed / Show all, as the tab's toolbar counts files.
+  const allPaths = useMemo(() => [...new Set(sectionPaths.flat())], [sectionPaths]);
+  const viewedFiles = allPaths.filter(pathViewed).length;
+  const viewedSections = sectionStates.filter((state) => state === 'all').length;
+  const anyFolded =
+    sectionStates.some((state, i) => state === 'all' && !openSections.has(i + 1)) ||
+    sections.some((section, i) => !sectionCollapsed(i + 1) && section.files.some((file, block) => pathViewed(file.path) && !fileOpen(i + 1, block)));
+  const anyViewed = viewedSections > 0 || viewedFiles > 0;
+  const showAll = () => {
+    setOpenSections(new Set(sectionStates.flatMap((state, i) => (state === 'all' ? [i + 1] : []))));
+    setFileFolds(new Map(sections.flatMap((section, i) => section.files.flatMap((file, block) => (pathViewed(file.path) ? [[blockKey(i + 1, block), true] as const] : [])))));
+  };
+  const collapseViewed = () => {
+    setOpenSections(new Set());
+    setFileFolds(new Map());
+  };
   // The section the reader is at, as the tab keeps it (lib/reader-navigation.ts): navigations set it and step from it;
   // only the reader's own scrolling hands it back to the page's position.
   const [current, setCurrent] = useState(first);
@@ -337,6 +474,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       const index = Math.max(first, Math.min(last, requested));
       const target = sectionElement(index);
       if (!target) return;
+      // A viewed section opens when the reader goes to it.
+      if (index > 0) reveal(index);
       setNav(navJump(index));
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       target.scrollIntoView({ block: 'start', behavior: reduced || instant ? 'auto' : 'smooth' });
@@ -351,7 +490,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         refreshLinks();
       }
     },
-    [first, last, setNav, sections]
+    [first, last, setNav, sections, reveal]
   );
   // The section the page is at: the last whose top has passed the header; at the page's end, the last whose top shows
   // (lib/reader-navigation.ts `readingPosition`).
@@ -374,10 +513,12 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const showLine = useCallback((index: number, line: CodeLine, instant = false) => {
     const locate = codeLines.current.get(index)?.(line, instant);
     if (!locate) return undefined;
+    // The line's section and file open, viewed or not.
+    reveal(index, line.filePath);
     // A link to a line is a navigation to its section, as J and K are.
     setNav(navJump(index));
     return locate;
-  }, [setNav]);
+  }, [setNav, reveal]);
   // A symbol link: its line in this page when the page shows it (else its section), or its lines on GitHub.
   const jump = useCallback(
     (target: string) => {
@@ -494,7 +635,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     const key = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable=true], [role=dialog]')) return;
+      // A checkbox (Section viewed, a file's Viewed) keeps focus after a tick: J and K still step from it.
+      if (target?.closest('input:not([type=checkbox]), textarea, select, [contenteditable=""], [contenteditable=true], [role=dialog]')) return;
       const key = event.key.toLowerCase();
       if (key !== 'j' && key !== 'k') return;
       event.preventDefault();
@@ -626,9 +768,16 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const lookClosely = useMemo(() => snapshotLookClosely(sections), [sections]);
   const jumpToTag = (target: { section: number; at: string; run: number }) => {
     go(target.section, { focus: false });
-    const file = sectionElement(target.section)?.querySelectorAll<HTMLElement>('[data-snapshot-file]')[target.run];
-    const chip = (file ?? sectionElement(target.section))?.querySelector<HTMLElement>(`[data-hunk-tag-at="${CSS.escape(target.at)}"]`);
-    chip?.closest<HTMLElement>('.diff-gap')?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    const path = sections[target.section - 1]?.files[target.run]?.path;
+    reveal(target.section, path);
+    // A viewed section or file opens first: its hunk shows once it has.
+    const scroll = () => {
+      const file = sectionElement(target.section)?.querySelectorAll<HTMLElement>('[data-snapshot-file]')[target.run];
+      const chip = (file ?? sectionElement(target.section))?.querySelector<HTMLElement>(`[data-hunk-tag-at="${CSS.escape(target.at)}"]`);
+      chip?.closest<HTMLElement>('.diff-gap')?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    };
+    if (sectionCollapsed(target.section) || (path !== undefined && !fileOpen(target.section, target.run))) requestAnimationFrame(scroll);
+    else scroll();
   };
   const outlineNav = (
     <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
@@ -642,10 +791,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                 event.preventDefault();
                 go(index + 1);
               }}
+              data-viewed={sectionStates[index] === 'all' || undefined}
             >
               <span className="explanation-outline-index">{index + 1}</span>
               <span className="explanation-outline-title">{section.title}</span>
-              <span className="explanation-outline-meta">{outlineMeta(section)}</span>
+              <span className="explanation-outline-meta">{outlineMeta(section, sectionStates[index], [...new Set(sectionPaths[index])].filter(pathViewed).length)}</span>
             </a>
           </li>
         ))}
@@ -683,6 +833,36 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <h1 className="snapshot-title">{meta.title}</h1>
             </div>
             <div className="snapshot-header-actions">
+              {sections.length > 0 && (
+                // The tab's progress (components/ExplanationReader.tsx `explanation-file-progress`), with the sections'.
+                <span
+                  className="explanation-file-progress snapshot-viewed-progress"
+                  data-viewed-progress=""
+                  data-sections-viewed={viewedSections}
+                  data-sections={sections.length}
+                  data-files-viewed={viewedFiles}
+                  data-files={allPaths.length}
+                >
+                  {viewedSections} of {sections.length} sections viewed
+                  {allPaths.length > 0 && (
+                    <>
+                      <span aria-hidden="true"> · </span>
+                      {viewedFiles}/{allPaths.length} files viewed
+                    </>
+                  )}
+                </span>
+              )}
+              {anyViewed && (
+                <Button
+                  variant="link"
+                  size="xs"
+                  className="explanation-only-changes-all snapshot-viewed-fold"
+                  data-viewed-fold-all={anyFolded ? 'show' : 'collapse'}
+                  onClick={anyFolded ? showAll : collapseViewed}
+                >
+                  {anyFolded ? 'Show all' : 'Collapse viewed'}
+                </Button>
+              )}
               {hasNotes && (
                 // The tab's checkbox (src/pages/ReviewPage.tsx): every diff's symbol and line notes, shown or not.
                 <label className="inline-explanations-toggle snapshot-notes-toggle">
@@ -787,6 +967,15 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                   key={section.id}
                   section={section}
                   index={index + 1}
+                  viewedState={sectionStates[index]}
+                  collapsed={sectionCollapsed(index + 1)}
+                  onViewedChange={(next) => changeSection(index + 1, next)}
+                  onFold={(open) => foldSection(index + 1, open)}
+                  fileViewed={pathViewed}
+                  fileOpen={(block) => fileOpen(index + 1, block)}
+                  onFileViewed={changeFile}
+                  onFileFold={(block, open) => foldFile(index + 1, block, open)}
+                  reveal={reveal}
                   desktop={desktop}
                   layout={layout}
                   codeLines={codeLines.current}
@@ -836,7 +1025,29 @@ function SnapshotSectionView({
   openPoints,
   cantTell,
   lookClosely,
+  viewedState,
+  collapsed,
+  onViewedChange,
+  onFold,
+  fileViewed,
+  fileOpen,
+  onFileViewed,
+  onFileFold,
+  reveal,
 }: {
+  /** The section's Viewed state: its files' marks, or its own when it has none (lib/explanation-snapshot-viewed.ts). */
+  viewedState: SnapshotSectionViewed;
+  /** Viewed and not opened: the section shows its heading, which opens it, and its Section viewed checkbox. */
+  collapsed: boolean;
+  onViewedChange: (next: boolean) => void;
+  onFold: (open: boolean) => void;
+  fileViewed: (path: string) => boolean;
+  /** Whether a file block shows its code: unviewed, or opened by hand. */
+  fileOpen: (block: number) => boolean;
+  onFileViewed: (path: string, next: boolean) => void;
+  onFileFold: (block: number, open: boolean) => void;
+  /** Opens this section, and with a path, its blocks of that file (a link to a line in it). */
+  reveal: (index: number, path?: string) => void;
   lookClosely?: ReactNode;
   note?: string;
   openPoints?: string[];
@@ -857,6 +1068,7 @@ function SnapshotSectionView({
   const column = useCallback((element: HTMLDivElement | null) => (element ? layout.column(index, element) : undefined), [layout, index]);
   const [open, setOpen] = useState(false);
   const titleId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
   // A linked diagram node or walkthrough step lands on its line in this section's code.
   const findLine = useCallback(
     (link: CodeLine) => {
@@ -886,6 +1098,7 @@ function SnapshotSectionView({
   );
   const showCode = useCallback(
     (link: CodeLine) => {
+      reveal(index, link.filePath);
       setOpen(true);
       requestAnimationFrame(() => {
         const row = findLine(link);
@@ -894,7 +1107,7 @@ function SnapshotSectionView({
         markHere([row]);
       });
     },
-    [findLine]
+    [findLine, reveal, index]
   );
   // A symbol link's line: shown and marked when this section's code has it.
   const hasLine = useCallback(
@@ -956,7 +1169,20 @@ function SnapshotSectionView({
         />
       )}
       {section.files.map((file, i) => (
-        <SnapshotFileView key={`${file.path}:${i}`} file={file} styles={styles} codeTheme={codeTheme} goToLine={goToLine} />
+        <SnapshotFileView
+          key={`${file.path}:${i}`}
+          file={file}
+          styles={styles}
+          codeTheme={codeTheme}
+          goToLine={goToLine}
+          viewed={fileViewed(file.path)}
+          open={fileOpen(i)}
+          onViewed={(next, header) => {
+            onFileViewed(file.path, next);
+            if (next) bringBack(header);
+          }}
+          onFold={(next) => onFileFold(i, next)}
+        />
       ))}
       {!section.files.length && !!section.shownIn?.length && (
         <p className="slide-meta">
@@ -967,18 +1193,62 @@ function SnapshotSectionView({
   );
   const drawn = diagrams.length + (schema ? 1 : 0);
   const parts = [drawn && `${drawn} ${drawn === 1 ? 'diagram' : 'diagrams'}`, section.files.length && `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`].filter(Boolean);
+  const bodyId = `${titleId}-body`;
+  const codeId = `${titleId}-code`;
   return (
     <section
-      className="explanation-section snapshot-section"
+      ref={sectionRef}
+      className={`explanation-section snapshot-section${collapsed ? ' explanation-section-collapsed' : ''}`}
       data-snapshot-section={index}
-      data-has-code={hasAside || undefined}
+      data-has-code={(hasAside && !collapsed) || undefined}
+      data-viewed={viewedState}
+      data-collapsed={collapsed || undefined}
       aria-labelledby={titleId}
     >
       <div ref={column} className="explanation-column explanation-section-text snapshot-prose">
         <p className="snapshot-section-index">Section {index}</p>
         <h2 id={titleId} tabIndex={-1}>
-          {section.title}
+          {viewedState === 'all' ? (
+            // A viewed section's heading is its disclosure, as the tab's folded section's is (since-read-unfold).
+            <button
+              type="button"
+              className="since-read-unfold"
+              aria-expanded={!collapsed}
+              aria-controls={hasAside ? `${bodyId} ${codeId}` : bodyId}
+              title={collapsed ? 'Show this section' : 'Hide this section'}
+              data-section-fold=""
+              onClick={() => {
+                onFold(collapsed);
+                if (!collapsed) bringBack(sectionRef.current);
+              }}
+            >
+              {collapsed ? <ChevronRight size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+              {section.title}
+            </button>
+          ) : (
+            section.title
+          )}
         </h2>
+        {/* The tab's Section viewed checkbox (components/SlideView.tsx): every file of the section, or the section itself. */}
+        <div className="explanation-section-viewed snapshot-section-viewed" data-state={viewedState}>
+          <label title={section.files.length ? 'Marks every file in this section as viewed' : 'Marks this section as viewed'}>
+            <input
+              type="checkbox"
+              ref={(input) => {
+                if (input) input.indeterminate = viewedState === 'some';
+              }}
+              checked={viewedState === 'all'}
+              aria-checked={viewedState === 'some' ? 'mixed' : undefined}
+              data-section-viewed=""
+              onChange={(event) => {
+                onViewedChange(event.target.checked);
+                if (event.target.checked) bringBack(sectionRef.current);
+              }}
+            />
+            Section viewed
+          </label>
+        </div>
+        <div id={bodyId} className="snapshot-section-body" hidden={collapsed}>
         <TermSectionContext.Provider value={section.id}>
           <ExcerptContext.Provider value={renderExcerpt}>
             <Markdown className="slide-prose reading-prose">{termMarkdown(section.narrative, terms)}</Markdown>
@@ -1017,9 +1287,17 @@ function SnapshotSectionView({
         )}
         {/* Last in the column, as in the tab: the symbols the section's code changes, each opening the code at it. */}
         {symbols.length > 0 && <SectionSymbolList symbols={symbols} onGo={(symbol) => goToLine(symbol.filePath, symbol.goTo.side, symbol.goTo.line)} />}
+        </div>
       </div>
       {hasAside && (
-        <div ref={column} className="explanation-column explanation-section-code" role="region" aria-label={`Diagrams and code for ${section.title}`}>
+        <div
+          ref={column}
+          id={codeId}
+          className="explanation-column explanation-section-code"
+          role="region"
+          aria-label={`Diagrams and code for ${section.title}`}
+          hidden={collapsed}
+        >
           {desktop ? (
             <div ref={codeRef} className="snapshot-aside">
               {aside}
@@ -1049,12 +1327,24 @@ function SnapshotFileView({
   styles,
   codeTheme,
   goToLine,
+  viewed,
+  open,
+  onViewed,
+  onFold,
 }: {
   file: SnapshotFile;
   styles?: string[];
   codeTheme?: string;
   goToLine: (path: string, side: 'after' | 'before', line: number) => void;
+  /** Marked Viewed, as the tab's file header's checkbox marks it. */
+  viewed: boolean;
+  /** Shows its code: a viewed file folds to its header until it is opened. */
+  open: boolean;
+  onViewed: (next: boolean, header: HTMLElement | null) => void;
+  onFold: (open: boolean) => void;
 }) {
+  const headerRef = useRef<HTMLElement>(null);
+  const contentId = useId();
   const sheets = useStyleSheets(styles);
   const width = `${Math.max(3, String(Math.max(...file.hunks.map((h) => h.newStart + h.newLines), 1)).length)}ch`;
   const pins = usePinnedHeaders();
@@ -1074,9 +1364,50 @@ function SnapshotFileView({
   );
   const name = file.path.split('/').pop() ?? file.path;
   return (
-    <div ref={pins} className="review-file-group snapshot-file" data-snapshot-file={file.path} data-code-theme={codeTheme}>
-      <DiffFileHeader path={file.path} previousPath={file.previousPath} status={file.status} additions={file.additions} deletions={file.deletions} countsLabel="in this section" />
-      <div className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties}>
+    <div
+      ref={pins}
+      className="review-file-group snapshot-file"
+      data-snapshot-file={file.path}
+      data-code-theme={codeTheme}
+      data-viewed={viewed || undefined}
+      data-collapsed={!open || undefined}
+    >
+      {/* The tab's file header (components/ReviewFileHeader.tsx): the expand button before the path, Viewed after. */}
+      <DiffFileHeader
+        headerRef={headerRef}
+        path={file.path}
+        previousPath={file.previousPath}
+        status={file.status}
+        additions={file.additions}
+        deletions={file.deletions}
+        countsLabel="in this section"
+        lead={
+          <button
+            type="button"
+            className="review-file-expand"
+            aria-label={`${open ? 'Collapse' : 'Expand'} ${file.path}`}
+            aria-expanded={open}
+            aria-controls={contentId}
+            data-file-fold=""
+            onClick={() => onFold(!open)}
+          >
+            <span className={`icon-mask ${open ? 'icon-chevron-down' : 'icon-chevron-right'}`} aria-hidden="true" />
+          </button>
+        }
+        actions={
+          <label className="review-file-viewed" title="Track this file as viewed">
+            <input
+              type="checkbox"
+              checked={viewed}
+              aria-label={`Viewed ${file.path}`}
+              data-file-viewed=""
+              onChange={(event) => onViewed(event.target.checked, headerRef.current?.parentElement ?? null)}
+            />
+            Viewed
+          </label>
+        }
+      />
+      <div id={contentId} className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties} hidden={!open}>
         {/* The file's outline, between its header and its first hunk, as the tab's diff shows it: read-only here. */}
         {outline && <OutlineView symbols={outline} fileName={name} onGo={(symbol) => goToLine(file.path, symbol.first.side, symbol.first.line)} />}
         {file.hunks.map((hunk, i) => {
