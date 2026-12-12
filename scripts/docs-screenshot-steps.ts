@@ -96,6 +96,25 @@ async function unfocusSectionHeading(c: SceneContext) {
   await c.until(`document.activeElement === document.body`, 'no focused control');
 }
 
+/**
+ * The explanation's files, with the contents their hunks come from: src/command-queue.ts (section 1, tests/fixtures/
+ * workbench.tsx) and queue.ts (sections 2 and 3, tests/fixtures/explainer.ts). The fixture serves 90 "const valueN"
+ * lines for any other file, which match neither hunk, so their diffs would end in "Couldn't match this file to its diff".
+ */
+async function explanationFileContents(c: SceneContext) {
+  await c.js(`(()=>{
+    const files=[
+      [/(^|\\/)src\\/command-queue\\.ts$/,'export async function dispatch(command) {\\n  return worker.run(command);\\n}\\n','export async function dispatch(command) {\\n  const slot = await queue.acquire();\\n  try {\\n    return await worker.run(command);\\n  } finally {\\n    slot.release();\\n  }\\n}\\n'],
+      [/(^|\\/)queue\\.ts$/,'runAll();\\n','queue.shift();\\n'],
+    ];
+    const find=(request)=>files.find(([path])=>path.test(request.path));
+    const read=window.electronAPI.getPrChangeFile,readAfter=window.electronAPI.getPrChangeFileAfter;
+    window.electronAPI.getPrChangeFile=(request,...rest)=>{const file=find(request);return file?Promise.resolve({before:{kind:'text',content:file[1]},after:{kind:'text',content:file[2]}}):read(request,...rest);};
+    window.electronAPI.getPrChangeFileAfter=(request,...rest)=>{const file=find(request);return file?Promise.resolve({kind:'text',content:file[2]}):readAfter(request,...rest);};
+    return true;
+  })()`);
+}
+
 /** Sets a text field's value as a person typing would, so React sees the change. */
 async function fill(c: SceneContext, selector: string, text: string) {
   await c.until(`document.querySelector(${q(selector)})`, selector);
@@ -301,6 +320,8 @@ export const scenes: Record<string, Scene> = {
   },
 
   async explanationSection(c) {
+    await queue(c);
+    await explanationFileContents(c);
     await openExplanation(c, 1);
   },
 
@@ -348,16 +369,9 @@ export const scenes: Record<string, Scene> = {
       const {D2_EXAMPLES}=await import('/tests/fixtures/d2-examples.ts');
       const load=window.electronAPI.loadReview;
       window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);const diagram=structuredClone(D2_EXAMPLES[0].diagram);const h=review.slides[0].diffHunks[0];diagram.steps[0].evidence={filePath:h.filePath,startLine:parseInt(h.hunkHeader.split('+')[1])};return {...review,slides:[{...review.slides[0],title:'Architecture with annotations',d2Diagram:diagram,mermaidDiagram:null}]};};
-      // The section's hunk is src/command-queue.ts lines 1-8. The fixture's default contents (90 "const valueN" lines)
-      // do not match it, so the diff would end in "Couldn't match this file to its diff". Serve the file the hunk is from.
-      const before='export async function dispatch(command) {\\n  return worker.run(command);\\n}\\n';
-      const after='export async function dispatch(command) {\\n  const slot = await queue.acquire();\\n  try {\\n    return await worker.run(command);\\n  } finally {\\n    slot.release();\\n  }\\n}\\n';
-      const ours=(request)=>request.path.endsWith('src/command-queue.ts');
-      const read=window.electronAPI.getPrChangeFile,readAfter=window.electronAPI.getPrChangeFileAfter;
-      window.electronAPI.getPrChangeFile=(request,...rest)=>ours(request)?Promise.resolve({before:{kind:'text',content:before},after:{kind:'text',content:after}}):read(request,...rest);
-      window.electronAPI.getPrChangeFileAfter=(request,...rest)=>ours(request)?Promise.resolve({kind:'text',content:after}):readAfter(request,...rest);
       return true;
     })()`);
+    await explanationFileContents(c);
     await openExplanation(c, 1);
     await unfocusSectionHeading(c);
   },

@@ -236,7 +236,8 @@
       "fixture": "workbench.html?pr-summary",
       "suite": "tests/explanation-tab-browser.ts",
       "scene": "explanationSection",
-      "ready": "[data-explanation-section=\"1\"] .review-narrative"
+      "ready": "[data-explanation-section=\"1\"] .review-narrative",
+      "note": "src/command-queue.ts and queue.ts get the contents their hunks are from."
     },
     {
       "name": "explanation-options",
