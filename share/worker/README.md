@@ -23,6 +23,7 @@ lockfile, and the root `tsconfig.json` excludes this folder.
 | `src/page-html.ts` | The two pages' HTML and CSPs, as pure functions. The app's browser check serves the same pages. |
 | `src/client/content.ts` | The content page's script. `scripts/build-client.mjs` bundles it with `lib/share-crypto.ts`. |
 | `src/generated/` | Built by `scripts/build-client.mjs` (git-ignored): the content script, and the app's reader template from `vite.reader.config.ts`. |
+| `src/usage.ts` | The anonymous `share_view` event to Aptabase, sent after a counted view (see Usage statistics). |
 | `src/cleanup.ts` | The hourly cleanup: expired links and old rate-limit counters. |
 | `migrations/` | The D1 schema. |
 | `test/` | Handler tests under Node: D1 is `node:sqlite` running the real migration, R2 is a Map, GitHub is a fake fetch. |
@@ -97,6 +98,7 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `WRITES_PER_HOUR` | var | Writes per account per hour. Default 60. |
 | `SWEEP_BATCH` | var | Links one cron run, or one `DELETE /api/me`, cleans up. Default 10. |
 | `SUBREQUEST_LIMIT` | var | D1 queries and R2 calls one invocation may make. Default 50, the free plan's limit. On the Workers paid plan, set it to `1000` and raise `SWEEP_BATCH` (for example to `100`). |
+| `APTABASE_APP_KEY` | var | The "Gnosis Share" Aptabase app's key for anonymous view counts (below), such as `A-EU-…`. Separate from the desktop app's. Empty: no events are sent. |
 | `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
 | `GITHUB_CLIENT_SECRET` | secret | Exchanges GitHub's code in the browser sign-in, and revokes each sign-in's GitHub token: revocation needs it, in both flows. Without it, browser sign-in fails closed, only the device flow works, and its GitHub tokens are dropped without being revoked. |
 
@@ -232,6 +234,32 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
   `nosniff`, `CORP: same-origin`, and HSTS. There are no CORS headers unless the origin is in `ALLOWED_ORIGINS`. The
   content origin serves only the read calls and reports.
 - **Logs:** only an error's name and message. No request bodies, headers, tokens or keys.
+
+## Usage statistics
+
+Each counted view (an envelope fetch, `GET /api/links/:id/versions/:n`) adds one to the link's `view_count`, which
+only the owner's list shows. When `APTABASE_APP_KEY` is set, the Worker also sends an anonymous `share_view` event to
+Aptabase (`src/usage.ts`), after the response with `waitUntil`, at most once per link per hour:
+
+- `POST https://<region>.aptabase.com/api/v0/event` (the region from the key: `A-EU-…` is `eu`), with headers `App-Key`
+  and `Content-Type` only, and the body `{timestamp, sessionId, eventName: "share_view", systemProps, props}`.
+- `props` is `{version: "latest" | "pinned", first: boolean}`: whether the reader opened the newest version, and whether
+  this was the link's first view.
+- `sessionId` is a new random UUID per event, so no two views can be tied together.
+- At most one per link per hour: the view count's batch also inserts a `view-event:<hash>` row for the hour into
+  `rate_limits`, and only the view that inserts it sends. The hash is an HMAC of the link id under `SESSION_SECRET`, as
+  for client addresses, so the table never holds a link id. The hourly cleanup drops the row. With events off (an
+  empty key, or one of no known region), nothing is inserted.
+- `first` is best effort. The link's first view always makes the claim, but if that send fails, the first-view event
+  is lost: the claim is not released.
+- The event carries no information about the reader: no link id, IP address, user agent, referrer or header. Aptabase
+  may record the approximate region of the gnosis.to server (the Cloudflare location) that handled the view. The
+  reader's browser sends nothing to an analytics service, and the pages set no cookies.
+- A failure is logged by its name and message, and never changes the response.
+
+The events go to their own Aptabase app, "Gnosis Share", not the desktop app's: each view is its own Aptabase session,
+and in the desktop app's dashboard views would inflate its session and user counts.
+`APTABASE_APP_KEY` in `wrangler.toml` holds that app's key. Set it to `""` to send no events.
 
 ## Not done yet
 

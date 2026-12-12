@@ -331,6 +331,7 @@ export function ShareLinkDialog({
       const options: ShareLinkOptions = {
         expiresInDays: expiryDays(expiry),
         preview: preview ? { title: titleText, ...(previewSummary.trim() ? { summary: previewSummary.replace(/\s+/g, ' ').trim() } : {}) } : null,
+        comment: postComment && commentReady,
       };
       const result = await latest.current.create(snapshot, options, repos);
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.

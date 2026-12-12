@@ -66,6 +66,10 @@ export interface Env {
   SWEEP_BATCH?: string;
   /** Subrequests (D1 queries and R2 calls) one invocation may make. Default 50, the free plan's; 1000 on a paid plan. */
   SUBREQUEST_LIMIT?: string;
+  /**
+   * The Aptabase app key the anonymous `share_view` events go to (src/usage.ts), such as `A-EU-…`. Empty: no events.
+   */
+  APTABASE_APP_KEY?: string;
 }
 
 /** What a request handler needs besides the request: bindings, the clock and GitHub (both replaced in tests). */
@@ -73,6 +77,8 @@ export interface Context {
   env: Env;
   now: () => number;
   fetch: typeof fetch;
+  /** Keeps work going after the response (the request's `ctx.waitUntil`). Absent: the work runs unawaited. */
+  waitUntil?: (promise: Promise<unknown>) => void;
 }
 
 export const LIMITS = {

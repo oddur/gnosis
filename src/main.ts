@@ -323,6 +323,7 @@ import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadOb
 import { parseShareSignInLink, prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
+import { createUsageTracker } from './usage-events';
 import { allowsPlaintextStore } from './secure-json-store';
 import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
 import type {
@@ -384,6 +385,8 @@ const APTABASE_APP_KEY = 'A-EU-7599830434';
 // no events; each trackEvent call must remain gated by the analytics preference.
 // Do not read preferences here: DEFAULT_PREFERENCES is initialized below.
 void initAptabase(APTABASE_APP_KEY);
+/** Anonymous sharing and export events (src/usage-events.ts): each one asks the analytics preference when it fires. */
+const trackUsage = createUsageTracker(() => loadPreferences().analytics, trackEvent);
 
 // ── In-memory cache ─────────────────────────────────────────────
 
@@ -2614,6 +2617,7 @@ registerExplanationExport({
   windowOf: (sender) => BrowserWindow.fromWebContents(sender),
   readerDir: __dirname,
   version: app.getVersion(),
+  track: trackUsage,
   isPrivateRepo: async (repo) => {
     const token = getResolvedToken();
     if (!token) throw new Error('Not signed in to GitHub.');
@@ -2664,6 +2668,7 @@ const getShareService = (): ShareService => {
       const prUrl = `https://github.com/${repo}/pull/${pr}`;
       await gitHubWrite('pr-comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
+    track: trackUsage,
   }));
 };
 registerShareLinks(ipcMain, getShareService);

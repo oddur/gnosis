@@ -5,6 +5,7 @@ import { exportFileName, validateExplanationSnapshot, type ExplanationExportInfo
 import { explanationExportHtml } from '../lib/explanation-export-html';
 import { encryptWithPassphrase, normalizePassphrase } from '../lib/passphrase-crypto';
 import { MIN_PASSPHRASE_LENGTH } from '../lib/passphrase-strength';
+import type { TrackUsage } from './usage-events';
 
 /**
  * "Export as HTML" in the main process: the renderer builds the snapshot (lib/explanation-snapshot-build.ts) and sends
@@ -24,6 +25,8 @@ export interface ExplanationExportDeps {
   version: string;
   /** PBKDF2's work factor for an encrypted file. Tests only: the app leaves it out and gets the default. */
   kdfIterations?: number;
+  /** Anonymous usage events (src/usage-events.ts); the app's tracker sends them only while analytics is on. */
+  track?: TrackUsage;
 }
 
 const READER_TEMPLATE = 'explanation-reader.html';
@@ -64,7 +67,7 @@ export function readReader(dir: string): string {
   }
 }
 
-export function registerExplanationExport({ ipcMain, dialog, windowOf, readerDir, isPrivateRepo, version, kdfIterations }: ExplanationExportDeps) {
+export function registerExplanationExport({ ipcMain, dialog, windowOf, readerDir, isPrivateRepo, version, kdfIterations, track }: ExplanationExportDeps) {
   ipcMain.handle('explanation-export-info', async (_event, repos: unknown): Promise<ExplanationExportInfo> => {
     const template = readReader(readerDir);
     const names = Array.isArray(repos) ? [...new Set(repos.filter((r): r is string => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, MAX_REPOS) : [];
@@ -96,6 +99,7 @@ export function registerExplanationExport({ ipcMain, dialog, windowOf, readerDir
     const chosen = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
     if (chosen.canceled || !chosen.filePath) return null;
     fs.writeFileSync(chosen.filePath, html, 'utf8');
+    track?.({ name: 'export_html', props: { encrypted: passphrase !== undefined } });
     return chosen.filePath;
   });
 }

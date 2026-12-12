@@ -16,6 +16,7 @@ import type { ShareSignInError, ShareSignInReturn } from '../lib/deep-link';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
 import { prOfUrl, sameRepo, shareCommentBody } from '../lib/share-comment';
+import type { TrackUsage } from './usage-events';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -57,6 +58,11 @@ export interface ShareWebSignIn {
 }
 
 export interface ShareLinkOptions {
+  /**
+   * Whether the dialog will post the link as a PR comment. Only for the anonymous `share_link_created` event; the
+   * comment itself is posted separately (`postLinkComment`).
+   */
+  comment?: boolean;
   expiresInDays: ShareExpiryDays;
   preview: ShareLinkPreview | null;
 }
@@ -207,10 +213,13 @@ export function createShareService(deps: {
   copyText?: (text: string) => void;
   /** Deletes a PR comment through the app's GitHub client. */
   deleteComment?: (comment: ShareLinkComment) => Promise<void>;
+  /** Anonymous usage events (src/usage-events.ts); the app's tracker sends them only while analytics is on. */
+  track?: TrackUsage;
   now?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
   const now = deps.now ?? Date.now;
+  const track: TrackUsage = deps.track ?? (() => {});
   const wait = deps.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
   const sessions = createSecureJsonStore<ShareSession | null>(deps.sessionFile, deps.encryption, {
     empty: () => null,
@@ -401,6 +410,7 @@ export function createShareService(deps: {
               await forget().catch(() => {});
               throw new Error('The sign-in was cancelled.');
             }
+            track({ name: 'share_signin', props: { method: 'code' } });
             return signedIn(signed.account.login);
           }
           throw new ShareApiError('expired', 'The sign-in code expired. Start again.');
@@ -498,6 +508,7 @@ export function createShareService(deps: {
             await forget().catch(() => {});
             throw cancelledError();
           }
+          track({ name: 'share_signin', props: { method: 'browser' } });
           return signedIn(session.account.login);
         } catch (error) {
           if (signal.aborted) throw cancelledError();
@@ -565,6 +576,14 @@ export function createShareService(deps: {
         await deps.client.deleteLink(created.id, { deleteToken: created.deleteToken }).catch(() => {});
         throw error;
       }
+      track({
+        name: 'share_link_created',
+        props: {
+          expiry: options.expiresInDays ?? 'never',
+          preview: options.preview !== null,
+          commentRequested: typeof rawOptions === 'object' && rawOptions !== null && (rawOptions as { comment?: unknown }).comment === true,
+        },
+      });
       return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt, ...(notice ? { notice } : {}) };
     },
 
@@ -671,6 +690,8 @@ export function createShareService(deps: {
         } catch (error) {
           throw new Error(`The comment was posted, but Gnosis couldn’t keep its id: ${error instanceof Error ? error.message : String(error)}`);
         }
+        // Once per comment: a retry that adopts the comment counts it only if the first try didn't get this far.
+        track({ name: 'share_comment_posted' });
         return { commentId };
       };
       // A retry after a failure that may have posted anyway: your comment on the PR with this link is adopted. If
@@ -712,6 +733,8 @@ export function createShareService(deps: {
       const mine = local?.find((item) => item.id === id);
       const current: ShareSession | null = await stored().catch(() => null);
       const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
+      // False when gnosis.to no longer had the link: only a real delete counts for the usage event.
+      let removed = true;
       // With the delete token this device kept: it works signed out, for another account's link, and when the
       // session has lapsed. Only its "gone" lets a link be forgotten here.
       const withToken = async (token: string) => {
@@ -719,6 +742,7 @@ export function createShareService(deps: {
           await deps.client.deleteLink(id, { deleteToken: token });
         } catch (error) {
           if (!gone(error)) throw error;
+          removed = false;
         }
       };
       if (current) {
@@ -728,16 +752,25 @@ export function createShareService(deps: {
           const fallback = error instanceof ShareApiError && ['forbidden', 'not_found', 'unauthorized'].includes(error.code);
           if (mine && fallback) await withToken(mine.deleteToken);
           else if (!gone(error)) throw error;
+          else removed = false;
         }
       } else if (mine) await withToken(mine.deleteToken);
       else throw new ShareApiError('unauthorized', 'Sign in to gnosis.to to delete this link.');
       if (mine) await links.update((list) => list.filter((item) => item.id !== id));
-      if (!options.deleteComment || !mine?.comment) return {};
+      const deleted = (withComment: boolean) => {
+        if (removed) track({ name: 'share_link_deleted', props: { withComment } });
+      };
+      if (!options.deleteComment || !mine?.comment) {
+        deleted(false);
+        return {};
+      }
       try {
         if (!deps.deleteComment) throw new Error('GitHub is not available.');
         await deps.deleteComment(mine.comment);
+        deleted(true);
         return {};
       } catch (error) {
+        deleted(false);
         return { commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
       }
     },
