@@ -60,7 +60,7 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 - the PR's comments and reviews, and related issues and PRs
 - on a private repository: issues and files from other repositories of the same owner, and from repositories that the PR discussion names
 
-**Web search and context.** When <Setting name="Web search and context (Claude only)" section="Review" /> is on, Claude can search the web. Claude can also read GitHub with your GitHub token: files, code search, issues, PR comments and reviews, and commits. This includes every repository that your token can read.
+**Web search and context.** <Setting name="Web search and context (Claude only)" section="Review" /> applies only when <Setting name="Write sections in parallel" section="Review" /> is off. Parallel writing is on by default. When the setting applies, Claude can search the web. Claude can also read GitHub with your GitHub token: files, code search, issues, PR comments and reviews, and commits. This includes every repository that your token can read.
 
 Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
 
@@ -138,7 +138,7 @@ A term with a dotted underline has a short definition. To see it, point at the t
 
 When the text names a function, method or class that the PR changes, the name in code style is a link. Select it to go to that symbol. If a section shows the symbol, the explanation goes to that section. If not, Changes opens at the symbol.
 
-A name links only when exactly one changed symbol has that name. A common name, such as `get`, stays plain text when the PR changes more than one symbol with it. A name with its class or file, such as `Store.flush` or `store.ts:flush`, always links to its symbol.
+A name links only when exactly one changed symbol has that name. A common name, such as `get`, stays plain text when the PR changes more than one symbol with it. A name with its class or file, such as `Store.flush` or `store.ts:flush`, links to its symbol.
 
 In a section's code, press <Kbd keys="⌘ Click" /> on a name to go to the changed symbol that it names. See [Go to a changed symbol from the diff](/docs/reviewing-a-pr/#go-to-a-changed-symbol-from-the-diff).
 

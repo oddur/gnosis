@@ -4,7 +4,7 @@ description: Set up your queue, repositories, review, appearance, notifications,
 order: 13
 ---
 
-Settings controls how Gnosis fills your queue, writes explanations, looks, notifies you and updates itself. Gnosis saves each change at once.
+Settings controls how Gnosis fills your queue, writes explanations, looks, notifies you and updates itself. Gnosis saves a change to a global setting at once. A change to the settings of one repository needs **Save settings**.
 
 Press <Kbd keys="⌘ ," /> to open Settings. Settings has ten tabs: **Queue & briefings**, **Repositories**, **Review**, **Appearance**, **Notifications**, **Integrations**, **Shared links**, **Usage**, **Updates** and **Diagnostics**.
 
@@ -23,7 +23,7 @@ Press <Kbd keys="⌘ ," /> to open Settings. Settings has ten tabs: **Queue & br
 
 ## Repositories
 
-The Repositories tab lists the repositories that you watch. To watch one more, select **Add repository**. To give a repository its own settings, select it. A setting that you do not change uses the global default.
+The Repositories tab lists the repositories that you watch. To watch one more, select **Add repository**. To give a repository its own settings, select it, change the settings, and then select **Save settings**. A setting that you do not change uses the global default.
 
 - <Setting name="Explanations" section="Repositories" />: the default style, **Reduce noise** level, model, and **Split large changes by section**.
 - <Setting name="Ignore PRs inactive for" section="Repositories" />, automatic briefings and <Setting name="Daily automatic briefings" section="Repositories" />.
@@ -50,7 +50,7 @@ The Repositories tab lists the repositories that you watch. To watch one more, s
 - <Setting name="Research before writing" section="Review" /> is **Automatic** by default. Before it writes, Gnosis looks up what the diff cannot show, such as the callers of changed code and the old behavior. Each finding cites lines that Gnosis checks. Research can read more of your code and GitHub data than the PR. See [What Gnosis sends](/docs/explanations/#what-gnosis-sends). Set it to **Off** to write explanations without research. See the cost below.
 - <Setting name="Research clones" section="Review" /> shows the disk space of the repository copies that research reads, up to 5 GB. **Clear** deletes the copies and the saved research.
 - <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once. Research and **Split large changes by section** need this setting.
-- <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web while it writes. It also lets Claude read GitHub with your token: files, code search, issues, PR comments and reviews, and commits, in every repository that your token can read. The result is more thorough, but slower. See [What Gnosis sends](/docs/explanations/#what-gnosis-sends).
+- <Setting name="Web search and context (Claude only)" section="Review" /> applies only when **Write sections in parallel** is off, which is not the default. Then it lets Claude search the web while it writes. It also lets Claude read GitHub with your token: files, code search, issues, PR comments and reviews, and commits, in every repository that your token can read. The result is more thorough, but slower. See [What Gnosis sends](/docs/explanations/#what-gnosis-sends).
 - <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
 - <Setting name="Show changed symbols in the file tree" section="Review" /> <Beta /> is on by default. See [Find the changed functions and classes](/docs/reviewing-a-pr/#find-the-changed-functions-and-classes).
