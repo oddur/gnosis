@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit 1ceabb6 by scripts/capture-docs-screenshots.mjs, recipe \"explanation-diagram\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/d2-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-12-12T21:41:30.499Z",
-  "commit": "1ceabb61b72d97efddf56ead4ee5637264b60384",
+  "prompt": "Origin: actual Gnosis application captured from commit ee12320 by scripts/capture-docs-screenshots.mjs, recipe \"explanation-diagram\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/d2-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-12T23:32:49.104Z",
+  "commit": "ee123202ec623acd6f7895d300c9c350c0aa8449",
   "recipe": "explanation-diagram",
   "theme": "dark",
   "fixture": "tests/fixtures/workbench.html?pr-summary",
