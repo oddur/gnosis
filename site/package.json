@@ -5,7 +5,7 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "node scripts/check-docs.mjs && astro check && astro build && pagefind --site dist",
+    "build": "node scripts/check-docs.mjs && astro check && astro build && node scripts/check-dist.mjs && pagefind --site dist",
     "check:docs": "node scripts/check-docs.mjs",
     "preview": "astro preview",
     "test:browser": "node scripts/test-browser.mjs",

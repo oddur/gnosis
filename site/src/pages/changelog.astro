@@ -2,14 +2,25 @@
 import Base from '../layouts/Base.astro';
 import Icon from '../components/Icon.astro';
 import { getReleases, releasesUrl } from '../lib/releases';
-import { marked } from 'marked';
-const { releases, unavailable } = await getReleases();
+import { marked, type Tokens } from 'marked';
+const { releases: all, unavailable, more } = await getReleases();
+// A stable release includes its pre-releases, so the changelog hides the pre-releases older than the newest stable.
+const stable = all.find((release) => !release.prerelease);
+const releases = all.filter((release) => !release.prerelease || !stable || release.published_at > stable.published_at);
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
-// Release Markdown is authored by the repository's maintainers, like website source.
+// Release Markdown is authored by the repository's maintainers, like website source. The version title is an h2, so
+// the body's top headings become h3 and the rest follow below them.
 function renderBody(body: string) {
-  return marked.parse(body, { gfm: true, async: false });
+  const tokens = marked.lexer(body, { gfm: true });
+  const headings: Tokens.Heading[] = [];
+  marked.walkTokens(tokens, (token) => {
+    if (token.type === 'heading') headings.push(token as Tokens.Heading);
+  });
+  const shift = headings.length ? 3 - Math.min(...headings.map((heading) => heading.depth)) : 0;
+  for (const heading of headings) heading.depth = Math.min(6, Math.max(3, heading.depth + shift));
+  return marked.parser(tokens, { gfm: true, async: false });
 }
 ---
 
@@ -33,11 +44,22 @@ function renderBody(body: string) {
         </a>
       </section>
     )}
+    {releases.length > 1 && (
+      <nav class="release-index" aria-label="Versions">
+        <ul>
+          {releases.map((release) => (
+            <li>
+              <a href={`#${release.tag_name}`}>{release.tag_name}</a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    )}
     <ol class="release-list">
       {releases.map((release) => (
-        <li class="release">
+        <li class="release" id={release.tag_name}>
           <aside class="release-meta">
-            <a href={release.html_url} class="release-version">
+            <a href={`#${release.tag_name}`} class="release-version">
               {release.tag_name}
             </a>
             <time datetime={release.published_at}>{formatDate(release.published_at)}</time>
@@ -61,5 +83,10 @@ function renderBody(body: string) {
         </li>
       ))}
     </ol>
+    {more && (
+      <a class="text-link release-older" href={releasesUrl}>
+        Older releases on GitHub <Icon name="arrow" size={18} />
+      </a>
+    )}
   </main>
 </Base>

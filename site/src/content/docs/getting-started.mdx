@@ -8,14 +8,19 @@ Gnosis is a desktop app for GitHub code review. It collects the PRs that need yo
 
 ## Install Gnosis
 
-On macOS, install Gnosis with Homebrew:
+Get the installer for your system from the [latest release](https://github.com/oddur/gnosis/releases/latest).
 
-```sh
-brew tap oddur/gnosis
-brew install --cask gnosis
-```
+- **macOS** (Apple silicon): install Gnosis with Homebrew, or download `Gnosis.dmg`. Open the `.dmg` file and drag Gnosis to Applications.
 
-You can also download Gnosis from [GitHub Releases](https://github.com/oddur/gnosis/releases). Gnosis updates itself. To get pre-release builds, change the update channel in [Settings](/docs/settings/#updates).
+  ```sh
+  brew tap oddur/gnosis
+  brew install --cask gnosis
+  ```
+
+- **Windows** (x64): download the `Setup.exe` file and open it.
+- **Linux** (x64): download the `.deb` file (Debian and Ubuntu) or the `.rpm` file (Fedora). Install it with your package manager.
+
+On macOS and Windows, Gnosis updates itself. On Linux, it tells you when a new version is out. To get pre-release builds, change the update channel in [Settings](/docs/settings/#updates).
 
 ## Try Gnosis without setup
 
@@ -117,6 +122,16 @@ The setup guide is also in <Setting name="Set up an AI tool" section="Integratio
 
 The AI tool runs on your computer, but the model does not. The code and text that an AI feature reads go to Anthropic (Claude) or to OpenAI (Codex). For details, see [Explanations](/docs/explanations/#what-gnosis-sends) and [Chat](/docs/chat/#what-gnosis-sends).
 
+## Write your first explanation
+
+An explanation needs a GitHub sign-in and an AI tool. See [Sign in from a PR](#sign-in-from-a-pr) and [Set up an AI tool](#set-up-an-ai-tool).
+
+1. Open a PR from your queue, or paste a PR link on the start screen.
+2. Open the **Explanation** tab.
+3. Select **Generate explanation**.
+
+Gnosis shows the progress in the tab. You can read other PRs while you wait. For the options, see [Explanations](/docs/explanations/#generate-an-explanation).
+
 ## Take the guided tour
 
 After setup, Gnosis offers a short tour of the queue, a PR, its changes and its explanation. Select **Show walkthrough** to take it, or **Not now** to skip it. To take it later, select <Setting name="Show walkthrough" section="Integrations" />.
@@ -125,6 +140,7 @@ The tour does not write explanations and does not submit reviews.
 
 ## Next steps
 
+- [Explanations](/docs/explanations/): read, regenerate and share an explanation.
 - [Queue & Overview](/docs/queue-and-overview/): find the PRs that need you.
 - [Reviewing a PR](/docs/reviewing-a-pr/): read and review a PR.
 - [Keyboard shortcuts](/docs/keyboard-shortcuts/): learn the keys.

@@ -713,12 +713,33 @@ code {
   font-size: 20px;
   margin-bottom: 14px;
 }
+.release-index {
+  padding-bottom: 32px;
+}
+.release-index ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 14px;
+}
+.release-index a {
+  display: inline-block;
+  padding-block: 6px;
+  color: var(--blue);
+}
+.release-index a:hover {
+  text-decoration: underline;
+}
 .release-list {
   list-style: none;
   padding: 0;
   margin: 0;
 }
 .release {
+  scroll-margin-top: 24px;
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: 55px;
@@ -815,6 +836,9 @@ code {
 }
 .release article > .text-link {
   margin-top: 18px;
+}
+.release-older {
+  margin-top: 8px;
 }
 .release-unavailable {
   background: var(--surface);
