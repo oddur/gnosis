@@ -7,10 +7,12 @@
       "fixture": "workbench.html?ftue",
       "suite": "tests/onboarding-setup-browser.ts",
       "steps": [
+        "wait text:Set up review queue",
+        "click text:Set up review queue",
         "wait .setup-dialog"
       ],
       "ready": "js:!!document.querySelector('.setup-dialog .setup-body > fieldset:not([hidden])')",
-      "note": "First run: the wizard opens on its first step, the queue goals."
+      "note": "First run: Set up review queue opens the wizard on its first step, the queue goals."
     },
     {
       "name": "ai-tools",
