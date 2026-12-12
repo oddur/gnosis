@@ -7530,8 +7530,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-diagrams-toggle:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .explanation-diagrams-chevron { flex:none; }
 /* Folded: a normal secondary button, "Show 3 diagrams", with the titles beside it in muted text. */
-.explanation-diagrams-folded { display:flex;align-items:center;gap:12px;min-width:0; }
-.explanation-diagrams-show { flex:none; }
+.explanation-diagrams-folded { display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0; }
+.explanation-diagrams-show { min-width:0;max-width:100%; }
 .explanation-diagrams-titles { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-control); }
 .explanation-diagrams-notice { margin:0;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
 .explanation-diagrams-list { display:flex;flex-direction:column;gap:12px;min-width:0; }

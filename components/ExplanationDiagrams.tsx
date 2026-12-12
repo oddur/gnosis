@@ -77,8 +77,11 @@ function subscribeFolds(listener: () => void) {
 }
 function setPlaceFolded(key: string, folded: boolean) {
   if (folded === foldedPlaces.has(key)) return;
-  if (folded) foldedPlaces.add(key);
-  else foldedPlaces.delete(key);
+  if (folded) {
+    foldedPlaces.add(key);
+    // A long session keeps only the latest folds.
+    while (foldedPlaces.size > 200) foldedPlaces.delete(foldedPlaces.values().next().value as string);
+  } else foldedPlaces.delete(key);
   for (const listener of foldListeners) listener();
 }
 /** Whether this place's diagrams are folded: open unless the reader folded them in this session. */
@@ -159,7 +162,6 @@ type PlacedIntent = DiagramIntent & { placeId: string; key: string };
 export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies, foldKey = '', foldable = true }: DiagramStackProps) {
   // One place's fold, by explanation and place: the overview and each section fold on their own.
   const [placeFolded, setCollapsed] = usePlaceFolded(`${foldKey}\u0000${places.map((place) => place.placeId).join(' ')}`);
-  const collapsed = foldable && placeFolded;
   // Folding or showing swaps one button for the other: focus follows to the one that is shown.
   const toggleRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
@@ -171,7 +173,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
     if (!refocus.current) return;
     refocus.current = false;
     toggleRef.current?.focus();
-  }, [collapsed]);
+  }, [placeFolded]);
   const [drawing, setDrawing] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState('');
   // Draws that ended without a diagram: their slot goes at once, before the saved explanation reloads.
@@ -232,11 +234,16 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
   const offered = drawable.filter((intent) => !drawing.has(intent.key));
   const count = (schema ? 1 : 0) + (dependencies ? 1 : 0) + shown.length + pending.length + offered.length;
   if (!count && !notice) return null;
+  // A stack with only a notice has nothing to fold: it shows the notice alone.
+  const canFold = foldable && count > 0;
+  const collapsed = canFold && placeFolded;
   // Folded, the button counts and names what is drawn; diagrams still to draw are counted after it.
   const titles = [...(schema ? ['Schema'] : []), ...(dependencies ? ['Dependencies'] : []), ...shown.map((diagram) => diagram.title)];
-  const toDraw = pending.length + offered.length;
   const plural = (n: number) => `${n} ${n === 1 ? 'diagram' : 'diagrams'}`;
-  const showLabel = !titles.length ? `Show ${plural(toDraw)} to draw` : `Show ${plural(titles.length)}${toDraw ? ` · ${toDraw} to draw` : ''}`;
+  const extras = [...(pending.length ? [`${pending.length} drawing`] : []), ...(offered.length ? [`${offered.length} to draw`] : [])];
+  // "Show 1 diagram · 2 drawing · 1 to draw"; with nothing drawn yet, "Show 2 diagrams drawing" or "Show 2 diagrams to draw".
+  const lead = titles.length ? plural(titles.length) : pending.length ? `${plural(pending.length)} drawing` : `${plural(offered.length)} to draw`;
+  const showLabel = `Show ${[lead, ...(titles.length ? extras : extras.slice(1))].join(' · ')}`;
   const label = count === 1 ? 'Diagram' : 'Diagrams';
   return (
     <section
@@ -255,7 +262,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
           </Button>
           {titles.length > 0 && <span className="explanation-diagrams-titles" title={titles.join(' · ')}>{titles.join(' · ')}</span>}
         </div>
-      ) : foldable ? (
+      ) : canFold ? (
         <div className="explanation-diagrams-header">
           <button
             ref={toggleRef}
