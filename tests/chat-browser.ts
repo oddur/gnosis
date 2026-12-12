@@ -128,7 +128,7 @@ void app.whenReady().then(async () => {
     const modelTrigger = "document.querySelector('.model-selector-trigger')";
     assert.equal(await js(`${modelTrigger}.getAttribute('aria-label')`), 'Model: Opus 5.5, Claude');
     await pointerClick(modelTrigger);
-    await wait("document.querySelectorAll('[role=menuitemradio]').length===8");
+    await wait("document.querySelectorAll('[role=menuitemradio]').length===9");
     assert.equal(
       await js("document.querySelector('[role=menuitemradio][aria-checked=true]').textContent.trim()"),
       'Opus 5.5',
@@ -830,7 +830,7 @@ void app.whenReady().then(async () => {
         await wait(`${dockWidth}===${w === 1440 ? 528 : 448}`);
         await both(`chat-panel-resized-${w}`);
         await pointerClick("document.querySelector('.changes-chat .model-selector-trigger')");
-        await wait("document.querySelectorAll('[role=menuitemradio]').length===8");
+        await wait("document.querySelectorAll('[role=menuitemradio]').length===9");
         await both(`chat-model-selector-open-${w}`);
         await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
         await wait("!document.querySelector('[role=menuitemradio]')");
