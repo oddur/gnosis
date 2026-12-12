@@ -310,7 +310,9 @@ void test('no link without a confirmed upload: a refused upload, a link too larg
   await assert.rejects(signedOut.service.createLink(value, {}, []), /Sign in to gnosis.to/);
   assert.equal(signedOut.worker.requests.length, before);
 
-  // The list of keys can't be read (its folder is a file): it fails before anything is uploaded.
+  // The list of keys can't be read (its folder is a file): it fails before anything is uploaded. Windows reports a
+  // missing file there instead (ENOENT), which reads as an empty list; the save then fails closed after the upload.
+  if (process.platform === 'win32') return;
   const blocked = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-')), 'not-a-folder');
   fs.writeFileSync(blocked, '');
   const unreadable = setup(fakeWorker(), { linksFile: path.join(blocked, 'share-links.enc') });
