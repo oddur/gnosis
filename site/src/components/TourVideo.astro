@@ -1,6 +1,6 @@
 ---
 /**
- * "Watch the 2-minute tour": the captioned product video, right after the opening. The files are on media.gnosis.to
+ * "Watch the 2-minute tour": the captioned product video, after the opening. The files are on media.gnosis.to
  * (a public R2 bucket), not in the repository. The video has no sound track; its captions are part of the picture.
  *
  * Without JavaScript the browser plays the 720p file with its own controls. With JavaScript, scripts/tour-video.ts
@@ -45,6 +45,7 @@ const chapters = [
       <div class="tour-player" data-tour-video>
         <video
           controls
+          tabindex="-1"
           muted
           playsinline
           preload="none"
@@ -66,6 +67,9 @@ const chapters = [
           </span>
         </button>
       </div>
+      <p class="tour-error" data-tour-error hidden>
+        Couldn’t play the video. <a href={small} target="_blank" rel="noopener" set:text="Open it in a new tab" />
+      </p>
       <p class="tour-note">
         Open the video in a new tab:
         {files.map((file, index) => (

@@ -2474,3 +2474,12 @@ h2 .preview-tag {
   outline: 3px solid #3865df;
   outline-offset: -3px;
 }
+.tour-error {
+  margin-top: 13px;
+  font-size: 14px;
+  color: #852e36;
+}
+.tour-error a {
+  color: var(--blue);
+  text-decoration: underline;
+}
