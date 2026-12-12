@@ -292,6 +292,56 @@
       "note": "The fixture review gets the first D2 gallery example."
     },
     {
+      "name": "explanation-brief",
+      "page": "explanations",
+      "title": "The Brief: an explanation on one page, with what it can't tell you",
+      "fixture": "workbench.html?pr-summary&brief&cant-tell",
+      "suite": "tests/explanation-tab-browser.ts",
+      "viewport": {
+        "width": 1280,
+        "height": 860
+      },
+      "scene": "explanationBrief",
+      "ready": "[data-explanation-section=\"0\"] [data-explanation-brief]",
+      "note": "Section 0 of an explanation with a saved Brief. Also used on gnosis.to."
+    },
+    {
+      "name": "triage",
+      "page": "queue",
+      "title": "Triage: the PRs that need you, one card at a time",
+      "fixture": "workbench.html?overview&session",
+      "suite": "tests/triage-browser.ts",
+      "scene": "triage",
+      "ready": "[data-workspace-active=true] [data-guided-session] [data-triage-list] [data-triage-row]",
+      "note": "Triage · N on the Overview opens Triage. Also used on gnosis.to."
+    },
+    {
+      "name": "start-review",
+      "page": "getting-started",
+      "title": "Start a review: open a public PR, compare local changes, or look at the example review",
+      "fixture": "workbench.html?ftue",
+      "suite": "tests/onboarding-browser.ts",
+      "ready": "js:!!document.querySelector('.getting-started-actions') && !!document.querySelector('.example-review .example-file') && window.__docs.all('[data-line]').some(window.__docs.visible)",
+      "note": "First launch, signed out: the start screen with the example review."
+    },
+    {
+      "name": "share-link-dialog",
+      "page": "explanations",
+      "title": "The Share link dialog: code, expiry, and posting the link on the PR",
+      "fixture": "explanation-export.html?code=diffs&share&signed-in",
+      "suite": "tests/explanation-export-browser.ts",
+      "viewport": {
+        "width": 1120,
+        "height": 900
+      },
+      "steps": [
+        "wait js:document.documentElement.dataset.snapshotBuilt===''",
+        "wait js:document.querySelector('[data-share-create]')?.disabled===false"
+      ],
+      "ready": "[data-share-create]",
+      "note": "Signed in to a stand-in gnosis.to; nothing is sent. Also used on gnosis.to."
+    },
+    {
       "name": "diagram-explorer",
       "page": "explanations",
       "title": "Exploring a diagram: zoom and inspect its parts",

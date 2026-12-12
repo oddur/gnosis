@@ -292,6 +292,18 @@ export const scenes: Record<string, Scene> = {
     await openExplanation(c, 1);
   },
 
+  /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
+  async explanationBrief(c) {
+    await openExplanation(c, 0);
+  },
+
+  /** Triage from the Overview's "Triage · N" button, with its list beside the card (tests/triage-browser.ts). */
+  async triage(c) {
+    await c.until(`!!document.querySelector('[data-workspace-active=true] [data-triage-start]')`, 'the Overview Triage button', 60_000);
+    await c.js(`document.querySelector('[data-workspace-active=true] [data-triage-start]').click(); true`);
+    await c.until(`!!document.querySelector('[data-workspace-active=true] [data-guided-session] [data-triage-card] [data-session-step]')`, 'the Triage card');
+  },
+
   /** Focused sections: a slice with labelled gaps (tests/explanation-parity-browser.ts, section 4). */
   async focusedSection(c) {
     await openExplanation(c, 4);
