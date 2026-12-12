@@ -3,7 +3,7 @@ import { Budget, LIMITS, OPS, subrequestLimit, sweepBatch, writesPerHour, type C
 import { HttpError, apiHeaders, json, readJson, sha256Base64Url } from './http';
 import { LINK_ID, newLinkId, newSecret } from './ids';
 import { clientKey, rateLimit } from './limits';
-import { trackView } from './usage';
+import { trackView, usageEnabled, viewClaimKey } from './usage';
 
 /**
  * Links and their versions. D1 holds the records; R2 holds each version's envelope at `links/<id>/<n>`. The server
@@ -587,21 +587,25 @@ export async function getVersionBlob(ctx: Context, id: string, nText: string): P
   if (!version) throw new HttpError(404, 'not_found', 'No such version. It may have been replaced by newer ones.');
   const object = await ctx.env.BLOBS.get(blobKey(link.id, n));
   if (!object) throw new HttpError(404, 'not_found', 'No such version.');
-  // One batch (one subrequest): the owner's count, and a claim on this link's usage event for the hour. The claim is a
-  // rate-limit row the hourly cleanup drops; it returns a row only when this view made it, so a script that loops on
-  // this call sends at most one event per link per hour.
-  const [counted, claimed] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ? RETURNING view_count').bind(link.id),
-    ctx.env.DB.prepare(
-      'INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1) ON CONFLICT (key, window) DO NOTHING RETURNING count'
-    ).bind(`view-event:${link.id}`, Math.floor(ctx.now() / HOUR)),
-  ]);
-  // Anonymous usage statistics, from this server after the response: never anything about the reader or the link.
-  if (claimed.results.length)
-    trackView(ctx, {
-      version: n === version.latest ? 'latest' : 'pinned',
-      first: (counted.results[0] as { view_count?: number } | undefined)?.view_count === 1,
-    });
+  const count = ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ? RETURNING view_count').bind(link.id);
+  if (!usageEnabled(ctx.env)) await count.run();
+  else {
+    // One batch (one subrequest): the owner's count, and a claim on this link's usage event for the hour. The claim is
+    // a rate-limit row, keyed by a hash of the link id, that the hourly cleanup drops. It returns a row only when this
+    // view made it, so a script that loops on this call sends at most one event per link per hour.
+    const [counted, claimed] = await ctx.env.DB.batch([
+      count,
+      ctx.env.DB.prepare(
+        'INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1) ON CONFLICT (key, window) DO NOTHING RETURNING count'
+      ).bind(await viewClaimKey(ctx, link.id), Math.floor(ctx.now() / HOUR)),
+    ]);
+    // Anonymous usage statistics, from this server after the response: never anything about the reader or the link.
+    if (claimed.results.length)
+      trackView(ctx, {
+        version: n === version.latest ? 'latest' : 'pinned',
+        first: (counted.results[0] as { view_count?: number } | undefined)?.view_count === 1,
+      });
+  }
   return new Response(object.body, {
     headers: apiHeaders({ 'Content-Type': 'application/json', 'Content-Length': String(object.size) }),
   });

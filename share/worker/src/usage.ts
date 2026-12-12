@@ -1,4 +1,5 @@
-import type { Context } from './env';
+import type { Context, Env } from './env';
+import { base64Url } from './http';
 
 /**
  * Anonymous view counts for gnosis.to's usage statistics: one Aptabase event, `share_view`, each time the Worker serves
@@ -11,9 +12,10 @@ import type { Context } from './env';
  * `{timestamp, sessionId, eventName, systemProps, props}`. The key's middle part names the region (`A-EU-…`).
  *
  * At most one event per link per hour (getVersionBlob claims it in D1), so a script that loops on a link can't flood
- * the counts. `first` is still the link's first view: that view always makes the claim.
+ * the counts. `first` is best effort: the first view always makes the claim, but if that send fails, the link's
+ * first-view event is lost (the claim is not released).
  *
- * Off when `APTABASE_APP_KEY` is empty. Sent after the response (`waitUntil`); a failure is logged by its name and
+ * Off when `APTABASE_APP_KEY` is empty or names no known region: then nothing is claimed or sent. Sent after the response (`waitUntil`); a failure is logged by its name and
  * message only, and never changes the response.
  */
 
@@ -34,10 +36,36 @@ export function aptabaseEventUrl(appKey: string): string | null {
   return region && REGIONS[region] ? `${REGIONS[region]}/api/v0/event` : null;
 }
 
+/** The ingestion URL and key when usage events are on; null when the key is empty or names no known region. */
+function usageTarget(env: Env): { url: string; appKey: string } | null {
+  const appKey = env.APTABASE_APP_KEY?.trim();
+  const url = appKey ? aptabaseEventUrl(appKey) : null;
+  return url && appKey ? { url, appKey } : null;
+}
+
+/** Whether share_view events are on: decides whether a view claims its hour at all. */
+export const usageEnabled = (env: Env) => usageTarget(env) !== null;
+
+/**
+ * The rate_limits key that claims a link's event for the hour. The link id is keyed with the session secret, as
+ * clientKey does for addresses, so rate_limits never holds a raw link id.
+ */
+export async function viewClaimKey(ctx: Context, linkId: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(ctx.env.SESSION_SECRET),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`view-event:${linkId}`));
+  return `view-event:${base64Url(new Uint8Array(mac).slice(0, 16))}`;
+}
+
 export function trackView(ctx: Context, props: ViewProps): void {
-  const appKey = ctx.env.APTABASE_APP_KEY?.trim();
-  if (!appKey) return;
-  const url = aptabaseEventUrl(appKey);
+  const target = usageTarget(ctx.env);
+  if (!target) return;
+  const { url, appKey } = target;
   const body = {
     timestamp: new Date(ctx.now()).toISOString(),
     sessionId: crypto.randomUUID(),
@@ -46,7 +74,6 @@ export function trackView(ctx: Context, props: ViewProps): void {
     props: { version: props.version, first: props.first },
   };
   const sending = (async () => {
-    if (!url) throw new Error('APTABASE_APP_KEY names no known region.');
     const response = await ctx.fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'App-Key': appKey },

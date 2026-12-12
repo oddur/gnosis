@@ -107,14 +107,25 @@ void test('nothing about the reader or the link is sent', async () => {
   assert.deepEqual([...call.headers.keys()].sort(), ['app-key', 'content-type']);
 });
 
-void test('with no app key, nothing is sent', async () => {
-  for (const key of [undefined, '', '  ']) {
+void test('with no app key, or one of no known region, nothing is claimed or sent', async () => {
+  for (const key of [undefined, '', '  ', 'A-SH-123']) {
     const h = harness({ APTABASE_APP_KEY: key });
     const id = await link(h);
     assert.equal((await read(h, id, 1)).status, 200);
     await h.settle();
     assert.equal(h.aptabase.calls.length, 0);
+    assert.equal(h.db.row<{ n: number }>("SELECT COUNT(*) AS n FROM rate_limits WHERE key LIKE 'view-event:%'")?.n, 0);
+    assert.equal(h.db.row<{ view_count: number }>('SELECT view_count FROM links WHERE id = ?', id)?.view_count, 1);
   }
+});
+
+void test('the hour’s claim never stores the link id', async () => {
+  const h = harness({ APTABASE_APP_KEY: KEY });
+  const id = await link(h);
+  await read(h, id, 1);
+  const claims = h.db.db.prepare("SELECT key FROM rate_limits WHERE key LIKE 'view-event:%'").all() as { key: string }[];
+  assert.equal(claims.length, 1);
+  assert.ok(!claims[0].key.includes(id));
 });
 
 void test('an Aptabase failure never changes the response', async () => {

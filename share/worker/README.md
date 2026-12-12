@@ -246,9 +246,12 @@ Aptabase (`src/usage.ts`), after the response with `waitUntil`, at most once per
 - `props` is `{version: "latest" | "pinned", first: boolean}`: whether the reader opened the newest version, and whether
   this was the link's first view.
 - `sessionId` is a new random UUID per event, so no two views can be tied together.
-- At most one per link per hour: the view count's batch also inserts a `view-event:<id>` row for the hour into
-  `rate_limits`, and only the view that inserts it sends. The hourly cleanup drops the row. The link's first view
-  always sends, so `first` stays accurate.
+- At most one per link per hour: the view count's batch also inserts a `view-event:<hash>` row for the hour into
+  `rate_limits`, and only the view that inserts it sends. The hash is an HMAC of the link id under `SESSION_SECRET`, as
+  for client addresses, so the table never holds a link id. The hourly cleanup drops the row. With events off (an
+  empty key, or one of no known region), nothing is inserted.
+- `first` is best effort. The link's first view always makes the claim, but if that send fails, the first-view event
+  is lost: the claim is not released.
 - The event carries no information about the reader: no link id, IP address, user agent, referrer or header. Aptabase
   may record the approximate region of the gnosis.to server (the Cloudflare location) that handled the view. The
   reader's browser sends nothing to an analytics service, and the pages set no cookies.
