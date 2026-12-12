@@ -6,6 +6,7 @@ import {
   parseKey,
   parseStep,
   provenance,
+  sameProvenance,
   selectRecipes,
   validateRecipes,
 } from '../scripts/docs-screenshot-recipes.mjs';
@@ -142,4 +143,11 @@ void test('the provenance says what a scene substitutes, and nothing when it sub
   assert.match(swapped.prompt, /The scene substitutes the showcase Brief\. Synthetic fixture data/);
   assert.equal(swapped.substitutes, 'the showcase Brief');
   assert.throws(() => validateRecipes([{ ...recipe, substitutes: ' ' }]), /"substitutes" must be a non-empty string/);
+});
+
+void test('sameProvenance ignores when and from which commit, and sees a new substitutes', () => {
+  const recipe = { name: 'brief', fixture: 'workbench.html?brief' };
+  const at = (commit: string, createdAt: string, extra = {}) => provenance({ recipe: { ...recipe, ...extra }, theme: 'dark', commit, width: 960, createdAt });
+  assert.ok(sameProvenance(at('aaaaaaa111', '2026-12-12T00:00:00Z'), at('bbbbbbb222', '2026-12-13T00:00:00Z')));
+  assert.ok(!sameProvenance(at('aaaaaaa111', '2026-12-12T00:00:00Z'), at('bbbbbbb222', '2026-12-13T00:00:00Z', { substitutes: 'the showcase Brief' })));
 });

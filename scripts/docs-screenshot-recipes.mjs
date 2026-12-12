@@ -250,6 +250,22 @@ export function imagePaths(name, theme) {
 }
 
 /**
+ * Whether two provenance sidecars say the same thing about how the image was made, apart from when and from which
+ * commit. An unchanged image keeps its sidecar only when they do; otherwise a recipe change (such as "substitutes")
+ * would never reach the sidecar of an image whose pixels did not change.
+ * @param {Record<string, unknown>} a
+ * @param {Record<string, unknown>} b
+ */
+export function sameProvenance(a, b) {
+  const plain = (entry) => {
+    const { commit, createdAt: _createdAt, ...rest } = entry;
+    const prompt = typeof rest.prompt === 'string' && typeof commit === 'string' ? rest.prompt.replace(commit.slice(0, 7), '<commit>') : rest.prompt;
+    return JSON.stringify({ ...rest, prompt });
+  };
+  return plain(a) === plain(b);
+}
+
+/**
  * The provenance sidecar for one image. `prompt` and `createdAt` match site/public/screenshots/*.webp.json.
  * @param {{ recipe: Recipe, theme: 'light' | 'dark', commit: string, width: number, createdAt: string }} input
  */
