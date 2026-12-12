@@ -152,8 +152,9 @@ void app.whenReady().then(async () => {
     assert.equal(ending, `#pass=${encodeURIComponent(own)}`, 'the link ending');
     assert.equal(takePassFragment(`${ending}&s=3`).passphrase, own, 'the ending carries the passphrase back');
 
-    // Share link (components/ShareLinkDialog.tsx) on a fake gnosis.to: signed out, then GitHub's code with Copy and
-    // Open, then signed in, then a link with the chosen expiry and no preview text, then Copy.
+    // Share link (components/ShareLinkDialog.tsx) on a fake gnosis.to: signed out with why it asks GitHub; Sign in with
+    // GitHub waits for the browser, and Cancel, the timeout and Use a code instead end the wait; then GitHub's code with
+    // Copy and Open, then signed in, then a link with the chosen expiry and no preview text, then Copy.
     const shareUrl = `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=diffs&share`;
     const shareDump =
       "({state:document.querySelector('[data-share-state]')?.dataset.shareState,done:!!document.querySelector('[data-share-done]'),create:document.querySelector('[data-share-create]')?.disabled,error:document.querySelector('[data-share-error]')?.textContent,share:window.__share,copied:window.__copied})";
@@ -161,10 +162,28 @@ void app.whenReady().then(async () => {
     const stubClipboard = "window.__copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__copied.push(text)}}});void 0";
     await loadWorkbenchPage(fixture, shareUrl, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await dj(stubClipboard);
-    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&!!document.querySelector('[data-share-sign-in]')", 'Share link opens signed out');
+    const shareState = (state: string) => `document.querySelector('[data-share-state]')?.dataset.shareState===${JSON.stringify(state)}`;
+    await shareWait(`${shareState('signed-out')}&&!!document.querySelector('[data-share-sign-in]')`, 'Share link opens signed out');
     assert.equal(await dj("!!document.querySelector('[data-share-create]')"), false, 'no Create link while signed out');
+    assert.equal(await dj("!!document.querySelector('[data-share-why]')"), true, 'why gnosis.to asks GitHub, before signing in');
+    await dj("document.querySelector('[data-share-learn-more]').click()");
+    await shareWait("window.__share.opened.some(url=>url.startsWith('https://gnosis.to/docs/'))", 'Learn more opens the docs on sharing');
+    // Sign in with GitHub waits for the browser; Cancel ends that sign-in and goes back.
     await dj("document.querySelector('[data-share-sign-in]').click()");
-    await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='code'&&document.querySelector('[data-share-user-code]')?.textContent==='WXYZ-1234'", 'the sign-in code shows');
+    await shareWait(`${shareState('waiting')}&&!!document.querySelector('[data-share-cancel-sign-in]')&&window.__share.webStarts===1`, 'Sign in with GitHub waits for the browser');
+    assert.equal(await dj("!!document.querySelector('[data-share-create]')"), false, 'no Create link while waiting');
+    await dj("document.querySelector('[data-share-cancel-sign-in]').click()");
+    await shareWait(`${shareState('signed-out')}&&window.__share.cancelled.includes('web-1')&&!document.querySelector('[data-share-error]')`, 'Cancel ends the browser sign-in');
+    // The wait ends on its own after 10 minutes (the service's timer): signed out, with the reason.
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait(`${shareState('waiting')}&&window.__share.webStarts===2`, 'waiting again');
+    await dj('window.__shareTimeout()');
+    await shareWait(`${shareState('signed-out')}&&!!document.querySelector('[data-share-error]')`, 'a timed-out sign-in reads signed out, with the reason');
+    // The browser can't come back (no gnosis:// handler): Use a code instead ends the wait and shows GitHub's code.
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait(`${shareState('waiting')}&&window.__share.webStarts===3`, 'waiting for the third sign-in');
+    await dj("document.querySelector('[data-share-use-code]').click()");
+    await shareWait(`${shareState('code')}&&document.querySelector('[data-share-user-code]')?.textContent==='WXYZ-1234'&&window.__share.cancelled.includes('web-3')&&!document.querySelector('[data-share-error]')`, 'Use a code instead shows the sign-in code');
     await dj("document.querySelector('[data-share-copy-code]').click()");
     await shareWait("window.__copied.includes('WXYZ-1234')", 'Copy code copies the code');
     await dj("document.querySelector('[data-share-open-github]').click()");
@@ -181,6 +200,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await dj("window.__share.created[0].repos"), ['klang/engine']);
     const link = await dj<string>("document.querySelector('[data-share-url]').value");
     assert.match(link, /^https:\/\/gnosis\.to\/e\/\w{22}#key=/, 'the link shows');
+    assert.equal(await dj("!!document.querySelector('[data-share-encrypted]')"), true, 'the line on who can open the link');
     await dj("document.querySelector('[data-share-copy]').click()");
     await shareWait(`window.__copied.at(-1)===${JSON.stringify(link)}`, 'Copy copies the link');
     assert.deepEqual(await dj('window.__share.comments'), [], 'the comment option is off by default: no post');
@@ -213,6 +233,17 @@ void app.whenReady().then(async () => {
     await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
     await dj("document.querySelector('[data-share-sign-out]').click()");
     await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&window.__share.signOuts===1", 'Sign out signs out');
+    // The browser comes back to Gnosis: signed in, without a code.
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait(`${shareState('waiting')}&&window.__share.webStarts===1`, 'waiting for the browser');
+    await dj('window.__shareReturn()');
+    await shareWait(`${shareState('signed-in')}&&document.querySelector('[data-share-create]')?.disabled===false`, 'the browser sign-in signs in');
+    // Browser sign-in not available (no client secret on gnosis.to yet, or a development build): straight to the code.
+    await loadWorkbenchPage(fixture, `${shareUrl}&code-only`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await shareWait(`${shareState('signed-out')}&&!!document.querySelector('[data-share-sign-in]')`, 'signed out, code only');
+    await dj("document.querySelector('[data-share-sign-in]').click()");
+    await shareWait(`${shareState('code')}&&!!document.querySelector('[data-share-user-code]')`, 'Sign in with GitHub shows the code');
+    assert.equal(await dj('window.__share.webStarts'), 0, 'no browser sign-in was started');
     // "Post the link as a comment on the PR", on a private repository: its hint, then one post of the made link.
     const ready = (label: string) => shareWait("document.querySelector('[data-share-create]')?.disabled===false&&!!document.querySelector('[data-share-post-comment]')", label);
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });

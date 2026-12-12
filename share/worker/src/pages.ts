@@ -3,7 +3,14 @@ import { BASE_HEADERS, sha256Base64 } from './http';
 import { checkLinkId, isLive, loadLink } from './links';
 import { CONTENT_CLIENT } from './generated/content-client';
 import { READER_TEMPLATE } from './generated/reader';
-import { PRIVATE_TITLE, configOrigin, contentDocument, readerParts, shellDocument, type ReaderParts } from './page-html';
+import {
+  PRIVATE_TITLE,
+  configOrigin,
+  contentDocument,
+  readerParts,
+  shellDocument,
+  type ReaderParts,
+} from './page-html';
 
 /**
  * The two pages a reader sees, with their headers. Their HTML and policies are in src/page-html.ts.

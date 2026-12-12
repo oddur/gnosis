@@ -209,13 +209,16 @@ An encrypted file opens on a passphrase screen. The browser decrypts it on the r
 
 A link on gnosis.to opens the explanation in a browser, for example from a PR description. It shows the same reader as an exported file. The explanation is encrypted on your computer. The key is in the link after `#`, which browsers do not send to a server, so gnosis.to stores only data it can't read.
 
+- **Only the link can open it.** Anyone you send the link to can read the explanation. gnosis.to can't recover a lost link, because it never has the key.
+- **Why gnosis.to asks GitHub who you are.** gnosis.to signs you in through its own GitHub app, "Gnosis Share", which asks for no scopes: gnosis.to reads only your GitHub user ID and login, and gets no access to your repositories or code. gnosis.to reads your user ID, then revokes the GitHub token and does not keep it. gnosis.to uses your account to keep your links under it, so you can delete them later, and to limit abuse. Gnosis never sends your own GitHub token to gnosis.to.
+
 1. In the explanation's toolbar, select **Share**, or select **Share link…** in the **Explanation actions** menu (**⋯**). **Share** is available once the explanation is ready.
-2. The first time, select **Sign in with GitHub**. Copy the code, select **Open GitHub**, and enter the code there. Gnosis asks GitHub for no access, and does not send your GitHub token to gnosis.to.
+2. The first time, select **Sign in with GitHub**. Your browser opens GitHub; approve the "Gnosis Share" app there, and the browser sends you back to Gnosis. After the first approval, GitHub sends you back at once. The dialog waits up to 10 minutes; select **Cancel sign-in** to stop. On Linux, and before gnosis.to is set up for browser sign-in, **Sign in with GitHub** shows a code instead. If the browser can't open Gnosis, select **Use a code instead**: copy the code, select **Open GitHub**, and enter the code there.
 3. Choose **Code** and when the link **Expires**: no expiry, or after 7, 30 or 90 days.
 4. To let chat apps show a title when someone pastes the link, select **Show title in link previews**. It is off by default. gnosis.to stores this title and summary unencrypted. Without it, previews say "Gnosis explanation · private".
 5. Read the warning when the PR is in a private repository: anyone with the link can read the explanation.
 6. To post the link on the PR, select **Post the link as a comment on the PR**. It is off by default, and Gnosis remembers your last choice for each repository. Anyone who can read the PR can then read the explanation. For a public repository, the dialog says so and asks you to select **Post it anyway**.
-7. Select **Create link**, then **Copy**. Gnosis posts the comment only after the link is made. If the comment can't be posted, the link still shows, with **Retry**.
+7. Select **Create link**, then **Copy**. Send the link only to people who may read the explanation. Gnosis posts the comment only after the link is made. If the comment can't be posted, the link still shows, with **Retry**.
 
 A link holds up to 10 MB. Gnosis keeps each link's key on this computer, encrypted with your system's keychain.
 

@@ -320,7 +320,7 @@ import { isCatchUp, type NotificationKind, type ReplyFailureNotice } from '../li
 import { syncMode, watchInterval } from '../lib/notification-cadence';
 import { createChangeSignals, parseChangedPrs, CHANGED_PRS_QUERY, CHANGE_PAGE, type NotificationsResponse, type ChangeSource } from '../lib/github-change-signals';
 import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadObservation } from '../lib/pr-heads';
-import { prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
+import { parseShareSignInLink, prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
 import { allowsPlaintextStore } from './secure-json-store';
@@ -1159,7 +1159,7 @@ void app.whenReady().then(async () => {
   timed('startup window', createWindow);
   mark('window');
   // Links that arrived before the window (macOS cold launch, argv, another launch) go through the service now.
-  singleInstance.attach({ receive: (raw, source) => deepLinks.receive(raw, source), show: showOrCreateWindow });
+  singleInstance.attach({ receive: receiveOsLink, show: showOrCreateWindow });
 
   // Saved data and the GitHub cache load while the renderer boots. Handlers wait for what they read.
   try {
@@ -2625,7 +2625,7 @@ registerExplanationExport({
 // Share link (src/share-service.ts): gnosis.to sign-in and encrypted links. The Worker's origin is fixed; only a
 // development or test build may point it elsewhere. Made on first use, once userData and safeStorage are ready.
 let shareService: ShareService | undefined;
-registerShareLinks(ipcMain, () => {
+const getShareService = (): ShareService => {
   if (shareService) return shareService;
   const origin = !app.isPackaged && process.env.GNOSIS_SHARE_ORIGIN ? process.env.GNOSIS_SHARE_ORIGIN : SHARE_ORIGIN;
   return (shareService = createShareService({
@@ -2643,6 +2643,9 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
+    // Browser sign-in only where gnosis:// reliably comes back: packaged macOS and Windows builds. Development registers
+    // gnosis-dev://, and Linux depends on the desktop's handler, so those use the code.
+    openBrowser: app.isPackaged && (process.platform === 'darwin' || process.platform === 'win32') ? (url) => shell.openExternal(url) : undefined,
     postComment: async (prUrl, body) => withGitHubPriority('interactive', () => runFeedbackAction({ prUrl, action: 'comment', body })),
     // Only the signed-in user's comments: someone else quoting the link is not this post.
     findComment: async (prUrl, needle) =>
@@ -2662,7 +2665,20 @@ registerShareLinks(ipcMain, () => {
       await gitHubWrite('pr-comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
   }));
-});
+};
+registerShareLinks(ipcMain, getShareService);
+
+/**
+ * `gnosis://share-signin` from the OS: the browser sign-in coming back (src/share-service.ts). It goes to the share
+ * service, never to navigation, and only a pending sign-in with the same state uses it. Logged without the code.
+ */
+function receiveOsLink(raw: string, source: 'os') {
+  const link = parseShareSignInLink(raw, singleInstance.schemes);
+  if (!link) return void deepLinks.receive(raw, source);
+  const used = getShareService().receiveWebSignIn(link);
+  console.log(`[link] source=${source} route=share-signin result=${used ? 'accepted' : 'ignored'}`);
+  if (used) showOrCreateWindow();
+}
 
 // Share link's "Post the link as a comment on the PR": the last choice per repository. Only the choice, never a link.
 // Keys are lower case: GitHub's repository names ignore case.

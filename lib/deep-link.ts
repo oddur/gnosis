@@ -488,6 +488,38 @@ export function parseDeepLink(raw: string, schemes: readonly string[]): { target
   return 'error' in result ? failed(result.error) : { target: result.value };
 }
 
+// ── The gnosis.to sign-in's return (share/worker/src/web-signin.ts) ──
+
+/** Why a browser sign-in failed, as gnosis.to says it (share/worker/src/web-signin.ts `RETURN_ERRORS`). */
+export const SHARE_SIGNIN_ERRORS = ['denied', 'expired', 'rate_limited', 'misconfigured', 'github_error', 'failed'] as const;
+export type ShareSignInError = (typeof SHARE_SIGNIN_ERRORS)[number];
+/** The return of the browser sign-in: a one-time code for the pending sign-in whose `state` matches, or why it failed. */
+export type ShareSignInReturn = { state: string; code: string } | { state: string; error: ShareSignInError };
+const SHARE_SIGNIN_STATE = /^[A-Za-z0-9_-]{16,128}$/;
+const SHARE_SIGNIN_CODE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * Reads `gnosis://share-signin?code=…&state=…` (or `error=<code>&state=…`). It is not a navigation target: main hands
+ * it to the share service, which uses it only when `state` matches the sign-in it started. Anything else, including an
+ * extra path or a repeated parameter, is null and goes on to `parseDeepLink`, which refuses the unknown route.
+ */
+export function parseShareSignInLink(raw: unknown, schemes: readonly string[]): ShareSignInReturn | null {
+  if (typeof raw !== 'string' || raw.length > 1024 || !safe(raw)) return null;
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/share-signin\/?\?([^#]*)$/.exec(raw);
+  if (!match || !schemes.includes(match[1].toLowerCase())) return null;
+  const parameters = parseQuery(match[2]);
+  if ('error' in parameters) return null;
+  const values = parameters.value;
+  const state = values.get('state');
+  if (state === undefined || !SHARE_SIGNIN_STATE.test(state)) return null;
+  const code = values.get('code');
+  const error = values.get('error');
+  if (code !== undefined && error === undefined && SHARE_SIGNIN_CODE.test(code)) return { state, code };
+  const known = SHARE_SIGNIN_ERRORS.find((item) => item === error);
+  if (known && code === undefined) return { state, error: known };
+  return null;
+}
+
 // ── GitHub page URLs (table 3.4) ──
 
 function githubFragment(hash: string): Pick<Locators, 'file' | 'commentId'> {

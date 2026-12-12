@@ -28,6 +28,9 @@ import { fixtureBrief } from './explanation-brief';
  * `?fixture=brief` adds a Brief (lib/explanation-brief.ts): section 0 of the export is the Brief.
  * `?share` shows the Share link dialog (components/ShareLinkDialog.tsx) on a fake gnosis.to that records what it is
  * asked on `window.__share`: signed out until a check calls `window.__shareApprove()` (`&signed-in` starts signed in).
+ * Sign in with GitHub waits as the browser sign-in does: `window.__shareReturn()` is the browser coming back,
+ * `window.__shareTimeout()` its 10 minutes running out, and Cancel or Use a code instead end it as main does.
+ * `&code-only` answers that browser sign-in isn't available, so Sign in with GitHub goes straight to the code.
  * `&public` makes the repository public; `&comment-fail` makes posting the link as a PR comment fail until
  * `window.__commentFix()`. `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build
  * does. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
@@ -101,13 +104,33 @@ const share: {
   opened: string[];
   created: { options: unknown; repos: string[]; title: string }[];
   signOuts: number;
+  webStarts: number;
+  cancelled: string[];
   comments: { linkId: string; prUrl: string }[];
 } = {
   signedIn: params.has('signed-in'),
   opened: [],
   created: [],
   signOuts: 0,
+  webStarts: 0,
+  cancelled: [],
   comments: [],
+};
+/** The browser sign-in waiting, as main keeps it: ended by the return, the timeout or a cancel. */
+const webFlows = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+const fixtureWindow = window as unknown as { __shareReturn: () => void; __shareTimeout: () => void };
+fixtureWindow.__shareReturn = () => {
+  for (const [id, flow] of webFlows) {
+    webFlows.delete(id);
+    share.signedIn = true;
+    flow.resolve();
+  }
+};
+fixtureWindow.__shareTimeout = () => {
+  for (const [id, flow] of webFlows) {
+    webFlows.delete(id);
+    flow.reject(new Error('GitHub didn’t send you back to Gnosis within 10 minutes. Try again, or use a code instead.'));
+  }
 };
 (window as unknown as { __share: typeof share }).__share = share;
 let release: (() => void) | undefined;
@@ -129,6 +152,13 @@ function ShareFixture() {
         build,
         info: (repos) => Promise.resolve({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: !params.has('public') })) }),
         status: () => Promise.resolve({ signedIn: share.signedIn, login: share.signedIn ? 'octo' : null, ...(params.has('plaintext') ? { plaintext: true } : {}) }),
+        // `&code-only`: gnosis.to has no client secret yet, or a development build: Sign in with GitHub shows a code.
+        signInMethod: () => Promise.resolve(params.has('code-only') ? 'code' : 'web'),
+        beginWebSignIn: () => Promise.resolve({ id: `web-${++share.webStarts}`, expiresAt: Date.UTC(2026, 11, 7, 12, 10) }),
+        completeWebSignIn: (id) =>
+          new Promise((resolve, reject) => {
+            webFlows.set(id, { resolve: () => resolve({ signedIn: true, login: 'octo' }), reject });
+          }),
         beginSignIn: () => Promise.resolve({ id: 'flow-1', userCode: 'WXYZ-1234', verificationUri: GITHUB_DEVICE_PAGE, expiresAt: Date.UTC(2026, 11, 7, 12, 15) }),
         // Approved when the check says so.
         completeSignIn: () =>
@@ -138,7 +168,15 @@ function ShareFixture() {
               resolve({ signedIn: true, login: 'octo' });
             };
           }),
-        cancelSignIn: () => Promise.resolve(),
+        cancelSignIn: (id) => {
+          if (id) share.cancelled.push(id);
+          const flow = id ? webFlows.get(id) : undefined;
+          if (id && flow) {
+            webFlows.delete(id);
+            flow.reject(new Error('The sign-in was cancelled.'));
+          }
+          return Promise.resolve();
+        },
         signOut: () => {
           share.signOuts++;
           share.signedIn = false;
