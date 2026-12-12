@@ -196,7 +196,8 @@ void app.whenReady().then(async () => {
     await dj("document.querySelector('[data-share-expiry=\"30\"]').click()");
     await dj("document.querySelector('[data-share-create]').click()");
     await shareWait("!!document.querySelector('[data-share-done]')&&window.__share.created.length===1", 'the link is created');
-    assert.deepEqual(await dj("window.__share.created[0].options"), { expiresInDays: 30, preview: null }, 'expiry sent, no preview text');
+    // `comment` only feeds the anonymous share_link_created event: the comment option is off here.
+    assert.deepEqual(await dj("window.__share.created[0].options"), { expiresInDays: 30, preview: null, comment: false }, 'expiry sent, no preview text');
     assert.deepEqual(await dj("window.__share.created[0].repos"), ['klang/engine']);
     const link = await dj<string>("document.querySelector('[data-share-url]').value");
     assert.match(link, /^https:\/\/gnosis\.to\/e\/\w{22}#key=/, 'the link shows');
@@ -255,6 +256,7 @@ void app.whenReady().then(async () => {
     await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'", 'the comment is posted');
     const posted = await dj<{ linkId: string; prUrl: string }[]>('window.__share.comments');
     assert.equal(posted.length, 1, 'one post');
+    assert.equal(await dj('window.__share.created.at(-1).options.comment'), true, 'the create says a comment follows');
     assert.equal(posted[0].linkId, 'L000000000000000000001', 'of the link made');
     assert.match(posted[0].prUrl, /^https:\/\/github\.com\/klang\/engine\/pull\/\d+$/, 'on the explanation’s PR');
     // A failed post: the link stays with Copy, and Retry posts it.
