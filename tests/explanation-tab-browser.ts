@@ -846,7 +846,11 @@ void app.whenReady().then(async () => {
     await wait('innerWidth===640');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     await capture('narrow');
-    assert.equal(await js(`${share}.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&!${shareLabel}`), true, 'Share is icon-only in a narrow reader');
+    assert.equal(
+      await js(`${share}.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&${share}.querySelector('.explanation-share-label')?.checkVisibility()===false`),
+      true,
+      'Share is icon-only in a narrow reader: its label is there, hidden'
+    );
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setContentSize(1280, 800);
     win.webContents.setZoomFactor(2);

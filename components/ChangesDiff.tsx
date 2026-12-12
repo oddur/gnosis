@@ -34,7 +34,7 @@ import type { ScopeRail } from '../lib/show-scope';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import { DiffOutline, type OutlineProps } from './DiffOutline';
 import { beginJump, isNewestJump, jumpEnds, jumpsSettled, jumpTakesOff, peekReviewTarget, registerSymbolTarget, setReadingPlace } from '../lib/tree-symbol-sync';
-import { registerSettled } from '../lib/test-settled';
+import { noteLayout, registerSettled } from '../lib/test-settled';
 import { FAST_SCROLL_PX_PER_MS, createAutoViewer, diffRowPositions, type AutoViewSymbol } from '../lib/symbol-auto-view';
 import { PAGE_OVERLAP_LINES, registerPager } from '../lib/review-paging';
 import { isFileViewed, isSymbolViewed, wasSymbolUnticked } from '../lib/file-view-progress';
@@ -2178,17 +2178,23 @@ export function ChangesDiff<A>({
     // state is read from the headers' boxes, for the one case the thresholds cannot see: a header partly in view by
     // exactly as much before a jump as after it. One read of this diff's box, and of its headers' when it is in view.
     // Each bar whose pinned state its box says is not the one marked; undefined while this diff is out of view.
-    // A bar with an edge within a pixel of the line is a tie, and keeps its mark (lib/pinned-bars.ts).
+    // A bar with an edge within half a pixel of the line is a tie, and keeps its mark (lib/pinned-bars.ts). A change in
+    // how many bars tie goes to the timeout dumps' layout log (noteLayout, only under the test fixtures).
+    let ties = 0;
     const misread = () => {
       if (height === undefined) return;
       const view = scroller.getBoundingClientRect();
       const box = element.getBoundingClientRect();
       if (box.bottom <= view.top || box.top >= view.bottom) return;
       const line = view.top + height - air;
-      return [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
+      let tied = 0;
+      const wrong = [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
         const stuckNow = pinnedByBox(bar.getBoundingClientRect(), line, view.bottom);
+        if (stuckNow === undefined) tied++;
         return stuckNow !== undefined && stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
       });
+      if (tied !== ties) noteLayout({ kind: 'pinned-tie', where: 'hunk bars', scrollTop: scroller.scrollTop, detail: `${(ties = tied)} within half a pixel of the pinning line` });
+      return wrong;
     };
     const recheck = () => {
       if (height === undefined) return;
