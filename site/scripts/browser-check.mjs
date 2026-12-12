@@ -405,6 +405,7 @@ app
         else setTimeout(poll,50); // timing-ok: poll
       };poll()})`);
       assert.ok(found.count > 0, 'Docs search finds pages for "share": ' + JSON.stringify(found));
+      win.setContentSize(390, 844);
       // Progressive enhancement: the initial selected PR remains useful without scripts.
       await win.webContents.debugger.sendCommand('Emulation.setScriptExecutionDisabled', { value: true });
       await win.loadURL(process.env.GNOSIS_SITE_URL + '/');

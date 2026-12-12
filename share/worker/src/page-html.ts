@@ -6,8 +6,9 @@ import { escapeHtml } from './http';
  * (tests/explanation-export-browser.ts) serves exactly what the Worker serves. src/pages.ts adds the link lookups,
  * the built scripts and the headers.
  *
- *   https://gnosis.to/e/<id>#key=…              the shell: a frame and a few lines of script. It holds no content and
- *                                                no key; its only text is the opt-in preview, for link unfurlers.
+ *   https://gnosis.to/e/<id>#key=…              the shell: a frame, a footer line that links to gnosis.to, and a few
+ *                                                lines of script. It holds no content and no key; its only other text
+ *                                                is the opt-in preview, for link unfurlers.
  *   https://<content origin>/c/<id>             the reader, in a sandboxed frame on another origin (share.gnosis.to). It gets the
  *                                                fragment from the shell by postMessage, fetches the envelope from its
  *                                                own origin, decrypts it, and renders it with the exported file's reader.

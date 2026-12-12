@@ -15,10 +15,14 @@ const status = root?.querySelector<HTMLElement>('[role="status"]');
 if (root && input && list && status) {
   root.hidden = false;
   let pagefind: Promise<Pagefind | undefined> | undefined;
+  // A failed load is not kept, so the next query tries again.
   const load = () =>
     (pagefind ??= (
       (window as { loadPagefind?: () => Promise<Pagefind> }).loadPagefind?.() ?? Promise.reject(new Error('No loader'))
-    ).catch(() => undefined));
+    ).catch(() => {
+      pagefind = undefined;
+      return undefined;
+    }));
   input.addEventListener('focus', () => void load(), { once: true });
   let latest = 0;
   input.addEventListener('input', async () => {
@@ -32,7 +36,11 @@ if (root && input && list && status) {
     }
     const search = await load();
     if (!search) {
-      status.textContent = 'Search works on the built site (npm run build, then npm run preview).';
+      if (run !== latest) return;
+      // `astro dev` has no index. On the built site, a failed load is a network error.
+      status.textContent = import.meta.env.DEV
+        ? 'Search works on the built site (npm run build, then npm run preview).'
+        : 'Search couldn’t load. Try again.';
       return;
     }
     const found = await search.debouncedSearch(query, {}, 150);

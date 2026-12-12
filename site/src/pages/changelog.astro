@@ -1,17 +1,16 @@
 ---
 import Base from '../layouts/Base.astro';
 import Icon from '../components/Icon.astro';
-import { getReleases, releasesUrl } from '../lib/releases';
+import { changelogReleases, getReleases, releasesUrl } from '../lib/releases';
 import { marked, type Tokens } from 'marked';
 const { releases: all, unavailable, more } = await getReleases();
-// A stable release includes its pre-releases, so the changelog hides the pre-releases older than the newest stable.
-const stable = all.find((release) => !release.prerelease);
-const releases = all.filter((release) => !release.prerelease || !stable || release.published_at > stable.published_at);
+const releases = changelogReleases(all);
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 // Release Markdown is authored by the repository's maintainers, like website source. The version title is an h2, so
-// the body's top headings become h3 and the rest follow below them.
+// the body's top headings become h3 and the rest follow below them. This covers Markdown headings only: a raw HTML
+// heading such as <h2> in a release body stays as written (our release notes use Markdown).
 function renderBody(body: string) {
   const tokens = marked.lexer(body, { gfm: true });
   const headings: Tokens.Heading[] = [];
