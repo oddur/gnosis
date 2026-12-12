@@ -44,8 +44,31 @@ void app.whenReady().then(async () => {
       await wait('window.layoutProbe.delivered');
       await waitDiffLayout(win.webContents);
     } catch (error) {
-      throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}`);
+      throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}\n${await restDump()}`);
     }
+  };
+  /**
+   * For a timeout only: the toolbar's box and rows, the document's box and widths (a scrollbar shows when offsetWidth
+   * exceeds clientWidth), the unsettled keys, and each hunk bar near the view against the line the pinned-headers check
+   * reads (components/ChangesDiff.tsx), in a few back-to-back samples so a value that flips shows.
+   */
+  const restSample = `(()=>{const r=window.__gnosisSettled;const box=e=>{if(!e)return null;const b=e.getBoundingClientRect();return [b.top,b.height,b.width]};
+    const rows=e=>e?new Set([...e.children].filter(c=>c.getClientRects().length).map(c=>Math.round(c.getBoundingClientRect().top))).size:0;
+    const bar=document.querySelector('.explanation-reading-toolbar'),tools=document.querySelector('.review-toolbar'),d=document.querySelector('.explanation-document');
+    const view=d?.getBoundingClientRect();
+    const bars=!d?[]:[...d.querySelectorAll('[data-hunk-header]')].map(h=>{const b=h.getBoundingClientRect();if(b.bottom<view.top-40||b.top>view.bottom)return null;
+      const host=h.closest('[style*="--diff-file-header-height"]');const height=host?parseFloat(host.style.getPropertyValue('--diff-file-header-height')):NaN;
+      const air=host?parseFloat(getComputedStyle(host).getPropertyValue('--diff-hunk-air'))||0:NaN;const line=view.top+height-air;
+      return {top:b.top,bottom:b.bottom,stuck:h.hasAttribute('data-stuck'),line,boxSays:b.bottom>line&&b.top<view.bottom&&b.top<line}}).filter(Boolean);
+    return {t:Math.round(performance.now()),innerWidth,innerHeight,dpr:devicePixelRatio,
+      readingToolbar:box(bar),readingRows:rows(bar),toolbar:box(tools),toolbarRows:rows(tools),share:box(document.querySelector('.explanation-share')),
+      document:d&&{box:box(d),clientWidth:d.clientWidth,offsetWidth:d.offsetWidth,scrollWidth:d.scrollWidth,clientHeight:d.clientHeight,scrollTop:d.scrollTop,scrollHeight:d.scrollHeight},
+      unsettled:r?${JSON.stringify(['diff-heights', 'pinned-headers', 'explanation-navigation', 'explanation-scroll'])}.map(k=>[k,r.settled(k)]).filter(([,v])=>v!==true):'no registry',
+      bars}})()`;
+  const restDump = async () => {
+    const samples: unknown[] = [];
+    for (let i = 0; i < 5; i++) samples.push(await js(restSample).catch(String));
+    return `Rest dump: ${JSON.stringify(samples)}`;
   };
   const click = (label: string) =>
     js(

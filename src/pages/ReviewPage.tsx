@@ -1351,6 +1351,7 @@ function ReviewPageContent({
         <span className="explanation-share" title={canExport ? 'Share an encrypted link to this explanation' : 'Share is available once the explanation is ready'}>
           <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setShareOpen(true)}>
             <Share2 size={14} aria-hidden="true" />
+            <span className="explanation-share-label">Share</span>
           </Button>
         </span>
       )}
