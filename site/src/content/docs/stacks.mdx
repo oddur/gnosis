@@ -92,9 +92,11 @@ When you resolve a conflict in a PR that has PRs above it, the confirmation tell
 
 After the push, Gnosis can restack the PRs above: it moves each one onto its updated parent.
 
-1. Read each update that has a **Reviewed** checkbox, then select the checkbox.
-2. Continue. Or, to stop, choose **Leave the dependent PRs unchanged**.
+1. Select **Prepare restack**.
+2. If Gnosis finds a conflict that it cannot prove, it pauses the restack. Resolve the conflict, then select **Continue restack**.
+3. Read each update that has a **Reviewed** checkbox, then select the checkbox.
+4. Select **Push N PR updates**.
 
-Gnosis stops when it finds a conflict that it cannot prove.
+To leave the PRs above as they are, choose **Leave the dependent PRs unchanged**.
 
 **Caution:** A restack force-pushes the branch of each PR above. Gnosis never overwrites a commit that someone else pushed. It pushes all the branches together, or none of them. All the branches must be in one repository.

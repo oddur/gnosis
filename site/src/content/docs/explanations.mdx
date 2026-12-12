@@ -54,7 +54,15 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 - the repository's CLAUDE.md and .claude files
 - the [public API changes](/docs/code-intelligence/#see-public-api-changes) that Gnosis found
 
-When <Setting name="Research before writing" section="Review" /> is on, the model can also read other code of the repository at the PR's commit, its history, and related GitHub issues and PRs. When <Setting name="Web search and context (Claude only)" section="Review" /> is on, Claude can also search the web. Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
+**Research.** <Setting name="Research before writing" section="Review" /> is on by default (**Automatic**). With research, the model can also read:
+
+- other code of the repository at the PR's commit, and its history
+- the PR's comments and reviews, and related issues and PRs
+- on a private repository: issues and files from other repositories of the same owner, and from repositories that the PR discussion names
+
+**Web search and context.** When <Setting name="Web search and context (Claude only)" section="Review" /> is on, Claude can search the web. Claude can also read GitHub with your GitHub token: files, code search, issues, PR comments and reviews, and commits. This includes every repository that your token can read.
+
+Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
 
 ## Read an explanation
 
@@ -210,7 +218,7 @@ A link on gnosis.to lets a person read the explanation in a browser, without Gno
 
 ### Privacy of shared links
 
-- **Only the link opens the explanation.** Gnosis encrypts the explanation on your computer. The key is the part of the link after `#`, which browsers do not send to a server. gnosis.to stores only data that it cannot read, and it cannot recover a lost link.
+- **Only the link opens the explanation.** Gnosis encrypts the explanation on your computer. The key is the part of the link after `#`, which browsers do not send to a server. gnosis.to stores only data that it cannot read, and it cannot recover a lost link. The one exception is the preview title and summary, if you turn them on.
 - **Gnosis keeps each link's key on this computer**, protected by your system keychain. A link that you made on another computer shows "Link key not on this device".
 - **Why gnosis.to asks GitHub who you are.** gnosis.to keeps your links under your account, so that you can delete them later, and to limit abuse. The "Gnosis Share" app asks GitHub for no permissions. gnosis.to reads only your GitHub user ID and login. It gets no access to your repositories or code, and it does not keep the GitHub token. Gnosis never sends your own GitHub token to gnosis.to.
 
@@ -242,7 +250,7 @@ An exported file is one HTML file that opens in any browser, also offline. You c
 
 The default file name is `<repo>-pr<N>-explanation.html`. An encrypted file is `explanation-encrypted.html`, so that the name does not show the repository.
 
-The file has the change overview, the Brief, the sections with their "What to check" lists, the diagrams, the illustrations, and the diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. An export sends nothing to an AI model.
+The file has the change overview, the Brief, the sections with their "What to check" lists, the diagrams, and the illustrations. With **Diffs**, it also has each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. An export sends nothing to an AI model.
 
 **Good to know**
 

@@ -47,10 +47,10 @@ The Repositories tab lists the repositories that you watch. To watch one more, s
 - <Setting name="Explanation model" section="Review" /> is the default model and effort for explanations, chat and interactive diagrams.
 - **Review instructions** apply to every explanation. For example: "Focus on security."
 - <Setting name="Write a Brief" section="Review" /> is on by default. Gnosis writes a one-page Brief for each explanation with two or more sections. This is one more AI request for each explanation. See [Read the Brief](/docs/explanations/#read-the-brief).
-- <Setting name="Research before writing" section="Review" /> is **Automatic** by default. Before it writes, Gnosis looks up what the diff cannot show, such as the callers of changed code and the old behavior. Each finding cites lines that Gnosis checks. Set it to **Off** to write explanations without research. See the cost below.
+- <Setting name="Research before writing" section="Review" /> is **Automatic** by default. Before it writes, Gnosis looks up what the diff cannot show, such as the callers of changed code and the old behavior. Each finding cites lines that Gnosis checks. Research can read more of your code and GitHub data than the PR. See [What Gnosis sends](/docs/explanations/#what-gnosis-sends). Set it to **Off** to write explanations without research. See the cost below.
 - <Setting name="Research clones" section="Review" /> shows the disk space of the repository copies that research reads, up to 5 GB. **Clear** deletes the copies and the saved research.
 - <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once. Research and **Split large changes by section** need this setting.
-- <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. The result is more thorough, but slower.
+- <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web while it writes. It also lets Claude read GitHub with your token: files, code search, issues, PR comments and reviews, and commits, in every repository that your token can read. The result is more thorough, but slower. See [What Gnosis sends](/docs/explanations/#what-gnosis-sends).
 - <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
 - <Setting name="Show changed symbols in the file tree" section="Review" /> <Beta /> is on by default. See [Find the changed functions and classes](/docs/reviewing-a-pr/#find-the-changed-functions-and-classes).
@@ -59,9 +59,9 @@ The Repositories tab lists the repositories that you watch. To watch one more, s
 
 **Good to know: the cost of research**
 
-- Small changes, and changes to only docs, configuration or tests, get no research.
-- A medium PR gets one more AI request. A large PR gets up to one more AI request for each section.
-- When you regenerate an explanation at the same commit, Gnosis uses the earlier research again, with no AI request.
+- Very small changes, and changes to only docs, configuration or tests, get no research.
+- A small PR gets one more AI request. A larger PR gets up to one more AI request for each section.
+- When you regenerate an explanation at the same commit, Gnosis uses the earlier answers again. A new question still costs a request.
 - Local changes have no PR commits, so they get no research.
 
 <DocShot

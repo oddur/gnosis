@@ -77,7 +77,14 @@ By default, you also review files that have only Merged conflicts. To let Gnosis
 
 ## What Gnosis cannot resolve
 
-Gnosis cannot resolve binary files, renames, deletions, folder or file-mode conflicts, or more than 100 conflicted files. It marks them **Needs a local merge tool**, and it cannot push the update. Finish the merge on your computer with the commands that Gnosis gives you.
+Gnosis cannot resolve these conflicts:
+
+- binary files, renames, deletions, and folder or file-mode conflicts
+- files larger than 1 MB
+
+Gnosis marks them **Needs a local merge tool**, and it cannot push the update. Finish the merge on your computer with the commands that Gnosis gives you.
+
+If a PR has more than 100 conflicted files, Gnosis does not start the resolution at all. Resolve the whole merge on your computer.
 
 ## Settings
 
