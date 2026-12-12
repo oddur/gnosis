@@ -329,6 +329,8 @@ export const scenes: Record<string, Scene> = {
       return true;
     })()`);
     await openExplanation(c, 1);
+    // Going to a section focuses its heading; the capture shows the page without the focus ring.
+    await c.js(`document.activeElement?.blur(); true`);
   },
 
   /** The section chat beside an explanation: `c` opens it (tests/chat-browser.ts, integrated-topic capture). */
