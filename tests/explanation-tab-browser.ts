@@ -364,11 +364,9 @@ void app.whenReady().then(async () => {
       ),
       false
     );
-    // Share, in plain sight on the toolbar: an outline button named Share, which opens the Share link dialog. Its label
-    // shows in a wide reader and hides in a narrow one (checked at those widths below); the name stays Share.
+    // Share, in plain sight on the toolbar: an outline icon button named Share, which opens the Share link dialog.
     const share = "document.querySelector('.review-toolbar [data-share-open]')";
-    const shareLabel = `${share}?.querySelector('.explanation-share-label')?.checkVisibility()`;
-    assert.equal(await js(`${share}?.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&!${share}.disabled`), true, 'the Share button');
+    assert.equal(await js(`${share}?.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&!${share}.textContent.trim()&&!${share}.disabled`), true, 'the Share icon button');
     assert.equal(await js(`${share}.dataset.variant`), 'outline', 'outline, not a second filled action');
     await js(`${share}.click()`);
     await wait("document.querySelector('.share-link-dialog[data-share-state]')?.dataset.shareState==='signed-out'");
@@ -818,7 +816,6 @@ void app.whenReady().then(async () => {
     win.setContentSize(1920, 900);
     await wait('innerWidth===1920');
     await capture('wide-toolbar');
-    assert.equal(await js(`${share}.getAttribute('aria-label')==='Share'&&${shareLabel}&&${share}.textContent.trim()==='Share'`), true, 'Share shows its label at a wide viewport');
     assert.equal(
       await js(`(()=>{
       const toolbar=document.querySelector('.explanation-reading-toolbar');
@@ -846,11 +843,6 @@ void app.whenReady().then(async () => {
     await wait('innerWidth===640');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     await capture('narrow');
-    assert.equal(
-      await js(`${share}.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&${share}.querySelector('.explanation-share-label')?.checkVisibility()===false`),
-      true,
-      'Share is icon-only in a narrow reader: its label is there, hidden'
-    );
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setContentSize(1280, 800);
     win.webContents.setZoomFactor(2);

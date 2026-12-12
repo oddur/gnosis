@@ -1564,10 +1564,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .review-toolbar { display:flex; align-items:center; gap:10px; padding:7px 16px; border-bottom:1px solid var(--border); background:var(--card); min-height:40px; flex-wrap:wrap; }
 .review-toolbar button { display:flex; align-items:center; gap:6px; font-size:var(--type-control); padding:4px 7px; border-radius:4px; }
 .review-toolbar button:hover,.review-toolbar button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
-/* The explanation's Share button (src/pages/ReviewPage.tsx): an outline button, never folded into the menu. Its label
-   hides in a narrow reader, where the icon stays. */
+/* The explanation's Share button (src/pages/ReviewPage.tsx): an outline icon button, never folded into the menu. */
 .explanation-share { display:inline-flex; }
-@container explanation-reader (max-width:860px) { .explanation-share-label { display:none; } }
 .review-toolbar select { max-width:360px; min-width:100px; background:var(--background); border:1px solid var(--border); padding:4px 6px; border-radius:4px; font-size:var(--type-control); }
 .review-tool-slot { height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .review-tool-slot .chat-sheet { width:100%!important; flex:1; }
