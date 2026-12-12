@@ -8,8 +8,8 @@ import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitF
  * Explanation diagrams in the reader (components/ExplanationDiagrams.tsx, docs/diagrams.md), on the workbench fixture's
  * `?explanation-diagrams` review (tests/fixtures/explanation-diagrams.ts): the overview's diagrams under the summary,
  * a section's stack above its code with architecture first, the role marks, a placeholder for a diagram being drawn,
- * no slot for a failed one, Draw, the theme switch re-rendering Mermaid, click-to-code, hover, the text version, the
- * app-wide collapse, an older saved illustration in the new slot, and the Diagrams setting.
+ * no slot for a failed one, Draw, the theme switch re-rendering Mermaid, click-to-code, hover, the text version, each
+ * place's own fold (open by default, never kept across a restart), an older saved illustration in the new slot, and the Diagrams setting.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -23,7 +23,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({stacks:[...document.querySelectorAll('.explanation-diagrams')].map(s=>s.dataset.diagramPlace+':'+[...s.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+'/'+c.className).join(',')),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),settled:window.__gnosisSettled?.settled('explanation-diagrams'),dark:document.documentElement.classList.contains('dark'),collapsed:localStorage.getItem('gnosis-explanation-diagrams-collapsed')})";
+    "({stacks:[...document.querySelectorAll('.explanation-diagrams')].map(s=>s.dataset.diagramPlace+':'+[...s.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+'/'+c.className).join(',')),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),settled:window.__gnosisSettled?.settled('explanation-diagrams'),dark:document.documentElement.classList.contains('dark'),folded:[...document.querySelectorAll('.explanation-diagrams[data-collapsed]')].map(s=>s.dataset.diagramPlace),legacy:localStorage.getItem('gnosis-explanation-diagrams-collapsed'),active:document.activeElement?.outerHTML.slice(0,120)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   // A diagram's drawn nodes on a timeout: each node's id, data-node, classes and role, the linked count, and the drawing.
   const nodesDump = (card: string) =>
@@ -50,6 +50,8 @@ void app.whenReady().then(async () => {
 
     // The overview: both diagrams under the summary, architecture first, before the reading list in one column.
     await wait("document.querySelectorAll('[data-diagram-place=overview] .explanation-diagram-svg-host svg').length===2", 'overview diagrams render');
+    // A new explanation shows its diagrams open, every stack.
+    assert.deepEqual(await js("[...document.querySelectorAll('.explanation-diagrams[data-collapsed]')].length"), 0, 'no stack starts folded');
     assert.deepEqual(
       await js("[...document.querySelectorAll('[data-diagram-place=overview] .explanation-diagram-card')].map(c=>c.dataset.kind)"),
       ['architecture', 'sequence']
@@ -240,15 +242,39 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='light')");
 
-    // One click collapses every stack, and the choice is remembered.
-    await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').click()`);
-    await wait("[...document.querySelectorAll('.explanation-diagrams')].every(s=>s.hasAttribute('data-collapsed'))", 'all stacks collapse');
-    assert.equal(await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').getAttribute('aria-expanded')`), 'false');
-    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), '1');
+    // Hiding one place's diagrams folds only that place, to a "Show N diagrams" button with the titles beside it.
+    const stack = (n: number) => `${section(n)}.querySelector('.explanation-diagrams')`;
+    const show = `${stack(1)}?.querySelector('.explanation-diagrams-show')`;
+    await js(`${stack(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait(`${stack(1)}.hasAttribute('data-collapsed')&&document.activeElement===${show}`, 'section 1 folds, and focus moves to Show');
+    assert.equal(await js(`${stack(2)}.hasAttribute('data-collapsed')`), false, "another section's diagrams stay open");
+    assert.equal(await js("document.querySelector('[data-diagram-place=overview]').hasAttribute('data-collapsed')"), false, 'the overview stays open');
+    assert.equal(await js(`${stack(1)}.querySelectorAll('.explanation-diagram-card').length`), 0, 'the folded stack shows no diagrams');
+    assert.match(await js<string>(`${show}.textContent`), /^Show \d+ diagrams?$/, 'the button says how many');
+    assert.equal(await js(`${show}.getAttribute('aria-expanded')`), 'false');
+    assert.ok((await js<string>(`${stack(1)}.querySelector('.explanation-diagrams-titles').textContent`)).length > 0, 'the titles sit beside it');
+    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), null, 'the fold is not stored');
     await capture('collapsed');
-    await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').click()`);
-    await wait("![...document.querySelectorAll('.explanation-diagrams')].some(s=>s.hasAttribute('data-collapsed'))");
-    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), null);
+    // Show brings them back, with focus on the stack's Hide toggle.
+    await js(`${show}.click()`);
+    await wait(
+      `!${stack(1)}.hasAttribute('data-collapsed')&&${stack(1)}.querySelectorAll('.explanation-diagram-card').length>0&&document.activeElement===${stack(1)}.querySelector('.explanation-diagrams-toggle')`,
+      'Show opens the diagrams'
+    );
+    assert.equal(await js(`${stack(1)}.querySelector('.explanation-diagrams-toggle').getAttribute('aria-expanded')`), 'true');
+
+    // A restart (a fresh page on the same storage) opens every diagram: a fold from this session, or one an older
+    // version kept for every stack, is not carried over.
+    await js(`${stack(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait(`${stack(1)}.hasAttribute('data-collapsed')`, 'section 1 folds again');
+    await js("localStorage.setItem('gnosis-explanation-diagrams-collapsed','1')");
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?explanation-diagrams&theme=light`);
+    await openExplanation();
+    await wait(
+      `!!${stack(1)}&&!!document.querySelector('[data-diagram-place=overview]')&&!document.querySelector('.explanation-diagrams[data-collapsed]')&&${stack(1)}.querySelectorAll('.explanation-diagram-card').length>0`,
+      'diagrams open after a restart'
+    );
+    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), null, 'the old app-wide fold is dropped');
 
     // The Diagrams setting: Automatic by default, On request and Off as choices.
     await loadWorkbenchPage(win, (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-options.html'), {
