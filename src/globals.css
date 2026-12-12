@@ -6007,7 +6007,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outline-index { color:var(--muted-foreground);font-variant-numeric:tabular-nums;text-align:right; }
 .explanation-outline-title { line-height:1.45;overflow-wrap:anywhere; }
 .explanation-outline-meta { display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums; }
-.explanation-outline button[data-viewed] .explanation-outline-title { color:var(--muted-foreground); }
+.explanation-outline :is(button, a)[data-viewed] .explanation-outline-title { color:var(--muted-foreground); }
 /* "Since you read" (lib/since-read.ts): New and Rewritten say so in words beside a section's title, in its outline row
    and on a Brief idea. New is the accent badge, its tint bordered in its own hue; Rewritten is a neutral outline. Never
    the diff hues: a section is not added or removed code. */

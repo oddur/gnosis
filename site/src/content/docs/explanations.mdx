@@ -250,13 +250,15 @@ An exported file is one HTML file that opens in any browser, also offline. You c
 
 The default file name is `<repo>-pr<N>-explanation.html`. An encrypted file is `explanation-encrypted.html`, so that the name does not show the repository.
 
-The file has the change overview, the Brief, the sections with their "What to check" lists, the diagrams, and the illustrations. With **Diffs**, it also has each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. An export sends nothing to an AI model.
+The file has the change overview, the Brief, the sections with their "What to check" lists, the diagrams, and the illustrations. With **Diffs**, it also has each section's diffs. It does not have your chat, notes, draft comments, review decisions or the app's Viewed marks. An export sends nothing to an AI model.
 
 **Good to know**
 
 - If Gnosis cannot find out if the repository is private, the dialog says so. Treat the file as private code.
 - In the file, press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
 - The file is read-only. Select **Discuss on the PR →** to comment on GitHub.
+- To track what you read, select **Section viewed** under a section's title, or **Viewed** on a file. A viewed section shows only its title, and a viewed file only its header. Select the title or the arrow to open it again. **Show all** opens all of them, and **Collapse viewed** closes them again. A link to a viewed section opens it.
+- The browser keeps your Viewed marks on your computer, and opening the same file again shows them. The marks are never sent anywhere and contain no titles, file names or text. If the browser does not let the page keep data, for example in a private window, the marks stay until you close the page. A shared link works the same way.
 - The sun or moon button changes between light and dark. The file follows the system theme until you change it.
 - The file loads nothing from the network. Hidden characters in code and text show as markers, such as `[U+202E]`.
 

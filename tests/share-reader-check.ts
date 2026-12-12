@@ -12,7 +12,8 @@ import { PRIVATE_TITLE, contentDocument, readerParts, shellDocument } from '../s
  * on two stand-in origins: the shell frames the content page, which decrypts the snapshot and renders it with the
  * exported file's reader. Checks: the reader opens at the fragment's section, J writes the section back into the
  * shell's address bar with the key kept, a section link opened with a modifier opens the shell's page with the key, a
- * new fragment in the shell moves the reader, the key never reaches a server
+ * new fragment in the shell moves the reader, a section marked Viewed folds and opens again at `#s=`, the key never
+ * reaches a server
  * (no request's URL or headers hold it), and neither page's policy refuses anything.
  */
 const SHELL = 'https://gnosis.test';
@@ -118,6 +119,30 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
     await win.webContents.executeJavaScript(`location.hash=${JSON.stringify(`#key=${keyText}&s=1`)}`);
     await until(async () => (await inFrame("document.documentElement.dataset.readerSection==='1'")) === true, 'the reader to follow s=1');
     assert.equal(requests.length, loads, 'no new request for a section change');
+
+    // Viewed: a section's checkbox folds it to its heading. The marks stay in the frame: in its own origin's storage
+    // under opaque ids, or in memory where the browser gives it none. Either way no request carries them.
+    const section = (n: number) => `document.querySelector('[data-snapshot-section="${n}"]')`;
+    await until(async () => (await inFrame('document.documentElement.dataset.viewedStorage!==undefined')) === true, "the marks' ids to be ready");
+    await inFrame(`${section(2)}.querySelector('[data-section-viewed]').click()`);
+    await until(
+      async () => (await inFrame(`${section(2)}.dataset.collapsed!==undefined&&document.querySelector('[data-viewed-progress]').dataset.sectionsViewed==='1'`)) === true,
+      'a viewed section to fold in the shared reader'
+    );
+    const storage = await inFrame<string>('document.documentElement.dataset.viewedStorage');
+    assert.ok(storage === 'local' || storage === 'memory', `the marks' store: ${storage}`);
+    const stored = (await inFrame<string>('(()=>{try{return JSON.stringify({...localStorage})}catch{return ""}})()')) ?? '';
+    for (const text of [snapshot.sections[1].title, snapshot.meta.repo, ...snapshot.sections.flatMap((s) => s.files.map((file) => file.path))])
+      assert.equal(stored.includes(text), false, `"${text}" is not stored`);
+    // `#s=` to the viewed section opens it.
+    await win.webContents.executeJavaScript(`location.hash=${JSON.stringify(`#key=${keyText}&s=2`)}`);
+    await until(
+      async () => (await inFrame(`document.documentElement.dataset.readerSection==='2'&&${section(2)}.dataset.viewed==='all'&&${section(2)}.dataset.collapsed===undefined`)) === true,
+      'the shell’s #s=2 to open the viewed section'
+    );
+    await inFrame(`${section(2)}.querySelector('[data-section-viewed]').click()`);
+    await until(async () => (await inFrame(`${section(2)}.dataset.viewed==='none'`)) === true, 'the section to be unmarked');
+    assert.equal(requests.length, loads, 'no request for Viewed marks');
 
     // The key reached no server, and the pages asked only for themselves, the link's metadata and its one version.
     assert.deepEqual(requests.filter((line) => line.includes(keyText) || line.includes(encodeURIComponent(keyText))), [], 'the key is in no request');
