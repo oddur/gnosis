@@ -72,7 +72,9 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
 
     <section class="try-section frame" id="try" aria-labelledby="try-title">
       <div class="section-intro">
-        <h2 id="try-title">Try it before you sign in <PreviewTag /></h2>
+        <h2 id="try-title">
+          Try it before you sign in <PreviewTag />
+        </h2>
         <div>
           <p>
             The first time Gnosis opens, it shows <strong>Start a review</strong>. You do not need a GitHub sign-in or a
@@ -116,36 +118,44 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
         <h2 id="review-title">Understand the change</h2>
         <div>
           <p>
-            Ask for an explanation, and Claude Code or Codex writes a guided walkthrough of the PR. It puts the change in
-            a reading order, with the text beside the code that it explains.
+            Ask for an explanation, and Claude Code or Codex writes a guided walkthrough of the PR. It puts the change
+            in a reading order, with the text beside the code that it explains.
           </p>
           <p>Gnosis writes an explanation only when you ask for one. You review the code and decide what to submit.</p>
         </div>
       </div>
       <dl class="explain-features">
         <div>
-          <dt>The Brief <PreviewTag /></dt>
+          <dt>
+            The Brief <PreviewTag />
+          </dt>
           <dd>
             The explanation on one page, for a reader who does not want to read the code: what changed, why, and what it
             means for users and other teams.
           </dd>
         </div>
         <div>
-          <dt>Research across files <PreviewTag /></dt>
+          <dt>
+            Research across files <PreviewTag />
+          </dt>
           <dd>
             With research, the model also reads the callers, tests and config that the change affects. In our tests,
             correct answers about code in other files rose from 69% to 91%, with no misleading answers.
           </dd>
         </div>
         <div>
-          <dt>Can’t tell <PreviewTag /></dt>
+          <dt>
+            Can’t tell <PreviewTag />
+          </dt>
           <dd>
-            The explanation says what it could not find out, for example when research timed out, or when Gnosis
-            removed a claim that the code did not support.
+            The explanation says what it could not find out, for example when research timed out, or when Gnosis removed
+            a claim that the code did not support.
           </dd>
         </div>
         <div>
-          <dt>Tags on the code <PreviewTag /></dt>
+          <dt>
+            Tags on the code <PreviewTag />
+          </dt>
           <dd>
             The code that an explanation shows gets tags, such as Fix, Refactor or Tests. A <em>Look closely</em> line
             counts the Security, Data, API and Concurrency changes, and takes you to them.
@@ -176,7 +186,9 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
 
     <section class="share-section frame" id="share" aria-labelledby="share-title">
       <div class="section-intro">
-        <h2 id="share-title">Share what you learned <PreviewTag /></h2>
+        <h2 id="share-title">
+          Share what you learned <PreviewTag />
+        </h2>
         <div>
           <p>
             Send an explanation to a teammate as a link. They read it in a browser, without Gnosis. Or post the link on
@@ -258,33 +270,38 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
               <p>
                 Claude Code and Codex run on your computer with your login, and the models run at Anthropic or OpenAI.
                 Gnosis sends code to them for the AI features that you start, such as an explanation, a chat question or
-                help with a conflict. Automatic briefings are the one exception, and they are off until you turn them on.
+                help with a conflict. Automatic briefings are the one exception, and they are off until you turn them
+                on.
               </p>
               <p>
                 An explanation sends the PR’s description and diff, the changed files, the files that they import, and
                 the CLAUDE.md files. With research, the model can also read other code in the repository. Conflict help
                 never sends files that look like secrets.
               </p>
-              <a href={sendsDocs}>What Gnosis sends <Icon name="arrow" size={16} /></a>
+              <a href={sendsDocs}>
+                What Gnosis sends <Icon name="arrow" size={16} />
+              </a>
             </dd>
           </div>
           <div>
             <dt>Nothing goes to a Gnosis server, except share links</dt>
             <dd>
               <p>
-                A share link is the one thing that Gnosis uploads, and only when you make one. Gnosis encrypts it on your
-                computer first. The one exception is a preview title, if you turn it on: gnosis.to keeps that title and
-                summary unencrypted.
+                A share link is the one thing that Gnosis uploads, and only when you make one. Gnosis encrypts it on
+                your computer first. The one exception is a preview title, if you turn it on: gnosis.to keeps that title
+                and summary unencrypted.
               </p>
-              <a href="/docs/explanations/#privacy-of-shared-links">Privacy of shared links <Icon name="arrow" size={16} /></a>
+              <a href="/docs/explanations/#privacy-of-shared-links">
+                Privacy of shared links <Icon name="arrow" size={16} />
+              </a>
             </dd>
           </div>
           <div>
             <dt>gnosis.to learns only who you are on GitHub</dt>
             <dd>
               <p>
-                To make links, you sign in to gnosis.to with GitHub. It reads only your GitHub user ID and login. It gets
-                no access to your repositories or code, and it does not keep the GitHub token.
+                To make links, you sign in to gnosis.to with GitHub. It reads only your GitHub user ID and login. It
+                gets no access to your repositories or code, and it does not keep the GitHub token.
               </p>
             </dd>
           </div>
@@ -327,7 +344,9 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
           <dd>Find PRs, files and saved explanations on your computer, and go back to recent reviews.</dd>
         </div>
         <div>
-          <dt>Token usage report <PreviewTag /></dt>
+          <dt>
+            Token usage report <PreviewTag />
+          </dt>
           <dd>
             Settings › Usage shows the tokens that your AI calls used in the last 90 days, by day, model and feature.
           </dd>
@@ -352,18 +371,30 @@ const sendsDocs = '/docs/explanations/#what-gnosis-sends';
           <h3>All systems{stable ? ` · ${stable.tag_name}` : ''}</h3>
           <dl class="system-list">
             <div>
-              <dt>macOS <span>Apple silicon</span></dt>
-              <dd><a href={file('mac').href}>.dmg</a></dd>
+              <dt>
+                macOS <span>Apple silicon</span>
+              </dt>
+              <dd>
+                <a href={file('mac').href}>.dmg</a>
+              </dd>
             </div>
             <div>
-              <dt>Windows <span>x64</span></dt>
-              <dd><a href={file('windows').href}>Setup.exe</a></dd>
+              <dt>
+                Windows <span>x64</span>
+              </dt>
+              <dd>
+                <a href={file('windows').href}>Setup.exe</a>
+              </dd>
             </div>
             <div>
-              <dt>Linux <span>x64</span></dt>
+              <dt>
+                Linux <span>x64</span>
+              </dt>
               <dd>
                 <a href={file('linux').href}>.deb</a>
-                {file('linux').more.map((more) => <a href={more.href}>{more.label}</a>)}
+                {file('linux').more.map((more) => (
+                  <a href={more.href}>{more.label}</a>
+                ))}
               </dd>
             </div>
           </dl>

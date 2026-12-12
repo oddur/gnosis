@@ -22,7 +22,11 @@ const features: Feature[] = [
     title: 'Work through the changes with one key',
     description:
       'Expand a file to see each changed function, method or class. Press V to mark what you read as viewed and go to the next change. After the author pushes, only the code that changed comes back.',
-    details: ['Split or unified diffs', 'Moved functions found and counted once', 'Quiet changes: hide formatting-only lines'],
+    details: [
+      'Split or unified diffs',
+      'Moved functions found and counted once',
+      'Quiet changes: hide formatting-only lines',
+    ],
     image: 'review-with-v',
     alt: 'The Gnosis Changes tab. The file tree shows the changed symbols of store.ts, with Imports and flush marked as viewed and gone selected. Beside it, the diffs of store.ts and tasks.ts.',
     caption: 'Review with V: changed symbols in the file tree, two marked as viewed.',
@@ -55,7 +59,11 @@ const features: Feature[] = [
     title: 'Merged when proven, otherwise you decide',
     description:
       'Gnosis merges a conflict only when its checks prove the result. Every other conflict waits for you, with the PR’s change beside main’s. Nothing is pushed until you confirm. In our conflict lab, 43% of conflicts merge correctly, and none of 1,235 cases merges wrongly.',
-    details: ['Keep the PR’s change, main’s, or both', 'Ask a model, only when you click', 'A plan for a stack, PR by PR'],
+    details: [
+      'Keep the PR’s change, main’s, or both',
+      'Ask a model, only when you click',
+      'A plan for a stack, PR by PR',
+    ],
     image: 'conflicts',
     alt: 'The Conflicts tab of a PR in Gnosis. src/retry.ts has two conflicts marked Decide. Each shows the PR’s line beside main’s, with the buttons Keep PR change, Keep main’s change, Keep both and Edit.',
     caption: 'Two conflicts to decide: the PR’s change beside main’s.',
@@ -77,7 +85,11 @@ const features: Feature[] = [
     title: 'Run the PR in its own worktree',
     description:
       'Open a PR in a worktree of your local clone, then use the terminal in Gnosis to run it. When the terminal stops writing output, Changes reads the worktree again and keeps your place.',
-    details: ['Copy files such as .env into each worktree', 'A setup command, such as npm ci', 'Or open the worktree in your own terminal app'],
+    details: [
+      'Copy files such as .env into each worktree',
+      'A setup command, such as npm ci',
+      'Or open the worktree in your own terminal app',
+    ],
     keys: [
       { keys: '⌘ ⇧ W', action: 'Open the PR in a worktree, or go to its worktree' },
       { keys: '⌃ `', action: 'Show or hide the terminal. Hidden shells keep running.' },
@@ -99,58 +111,54 @@ const features: Feature[] = [
       </div>
     </div>
     <nav class="feature-tabs" aria-label="Explore features">
-      {
-        features.map((feature) => (
-          <a href={`#feature-${feature.id}`} id={`feature-tab-${feature.id}`} data-feature-tab={feature.id}>
-            {feature.label}
-          </a>
-        ))
-      }
+      {features.map((feature) => (
+        <a href={`#feature-${feature.id}`} id={`feature-tab-${feature.id}`} data-feature-tab={feature.id}>
+          {feature.label}
+        </a>
+      ))}
     </nav>
-    {
-      features.map((feature) => (
-        <section
-          class="feature-panel"
-          id={`feature-${feature.id}`}
-          data-feature-panel={feature.id}
-          aria-labelledby={`feature-title-${feature.id}`}
-        >
-          <div class="feature-description">
-            <div>
-              <h3 id={`feature-title-${feature.id}`}>
-                {feature.title} {feature.preview && <PreviewTag />}
-              </h3>
-              <p>{feature.description}</p>
-            </div>
-            <ul>
-              {feature.details.map((detail) => (
-                <li>{detail}</li>
-              ))}
-            </ul>
+    {features.map((feature) => (
+      <section
+        class="feature-panel"
+        id={`feature-${feature.id}`}
+        data-feature-panel={feature.id}
+        aria-labelledby={`feature-title-${feature.id}`}
+      >
+        <div class="feature-description">
+          <div>
+            <h3 id={`feature-title-${feature.id}`}>
+              {feature.title} {feature.preview && <PreviewTag />}
+            </h3>
+            <p>{feature.description}</p>
           </div>
-          {feature.image ? (
-            <ProductShot name={feature.image} alt={feature.alt!} caption={feature.caption!} />
-          ) : (
-            <figure class="product-shot">
-              <dl class="feature-keys">
-                {feature.keys?.map((key) => (
-                  <div>
-                    <dt>
-                      <kbd>{key.keys}</kbd>
-                    </dt>
-                    <dd>{key.action}</dd>
-                  </div>
-                ))}
-              </dl>
-              <figcaption>
-                Keys for the worktree and its terminal.
-                <span>⌘ is Ctrl on Windows and Linux</span>
-              </figcaption>
-            </figure>
-          )}
-        </section>
-      ))
-    }
+          <ul>
+            {feature.details.map((detail) => (
+              <li>{detail}</li>
+            ))}
+          </ul>
+        </div>
+        {feature.image ? (
+          <ProductShot name={feature.image} alt={feature.alt!} caption={feature.caption!} />
+        ) : (
+          <figure class="product-shot">
+            <dl class="feature-keys">
+              {feature.keys?.map((key) => (
+                <div>
+                  <dt>
+                    <kbd>{key.keys}</kbd>
+                  </dt>
+                  <dd>{key.action}</dd>
+                </div>
+              ))}
+            </dl>
+            <figcaption>
+              Keys for the worktree and its terminal.
+              <span>⌘ is Ctrl on Windows and Linux</span>
+            </figcaption>
+          </figure>
+        )}
+      </section>
+    ))}
   </div>
 </section>
 

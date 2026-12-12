@@ -18,30 +18,28 @@ import showcase from '../data/showcase.json';
     </div>
   </div>
   <ul class="showcase-list">
-    {
-      showcase.examples.map((example) => (
-        <li class="showcase-item">
-          <p class="showcase-repo">
-            <span>{example.repo}</span>
-            <span class="showcase-language">{example.language}</span>
-          </p>
-          <h3>
-            <a href={example.shareUrl} class="showcase-link">
-              {example.title}
-            </a>
-          </h3>
-          <p class="showcase-look">{example.lookFor}</p>
-          <p class="showcase-actions">
-            <span class="showcase-open" aria-hidden="true">
-              Read the explanation <Icon name="arrow" size={16} />
-            </span>
-            <a href={example.url} class="showcase-pr">
-              #{example.number} on GitHub
-            </a>
-          </p>
-        </li>
-      ))
-    }
+    {showcase.examples.map((example) => (
+      <li class="showcase-item">
+        <p class="showcase-repo">
+          <span>{example.repo}</span>
+          <span class="showcase-language">{example.language}</span>
+        </p>
+        <h3>
+          <a href={example.shareUrl} class="showcase-link">
+            {example.title}
+          </a>
+        </h3>
+        <p class="showcase-look">{example.lookFor}</p>
+        <p class="showcase-actions">
+          <span class="showcase-open" aria-hidden="true">
+            Read the explanation <Icon name="arrow" size={16} />
+          </span>
+          <a href={example.url} class="showcase-pr">
+            #{example.number} on GitHub
+          </a>
+        </p>
+      </li>
+    ))}
   </ul>
   <p class="showcase-note">
     These projects are not affiliated with Gnosis. Gnosis wrote each explanation from the public PR.

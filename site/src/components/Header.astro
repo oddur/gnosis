@@ -10,8 +10,12 @@ const onDocs = Astro.url.pathname.startsWith('/docs');
   </a>
   <nav aria-label="Main navigation">
     <a href="/#features">Features</a>
-    <a href="/#explanations" class="nav-secondary">Explanations</a>
-    <a href="/#privacy" class="nav-secondary">Privacy</a>
+    <a href="/#explanations" class="nav-secondary">
+      Explanations
+    </a>
+    <a href="/#privacy" class="nav-secondary">
+      Privacy
+    </a>
     <a href="/docs/" aria-current={onDocs ? 'page' : undefined}>
       Docs
     </a>
