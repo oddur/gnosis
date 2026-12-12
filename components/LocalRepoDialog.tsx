@@ -13,6 +13,9 @@ import {
 
 interface Props {
   supportsTools?: boolean;
+  onSetup?: () => void;
+  providerStatus?: 'checking' | 'ready' | 'missing' | 'failed';
+  onCheck?: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called with a synthetic `local:…#base..head` URL and the tool-mode flag
@@ -22,7 +25,6 @@ interface Props {
 }
 
 const LAST_REPO_PATH_KEY = 'gnosis-local-repo-last-path';
-const LAST_LOCAL_TOOLS_KEY = 'gnosis-local-repo-last-tools';
 
 function buildUrl(repoPath: string, baseRef: string, headRef: string): string {
   return `local:${repoPath}#${baseRef}..${headRef}`;
@@ -46,7 +48,7 @@ function saveLastRepoPath(p: string): void {
   }
 }
 
-export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSubmit }: Props) {
+export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSubmit, onSetup, providerStatus, onCheck }: Props) {
   const [repoPath, setRepoPath] = useState('');
   const [baseRef, setBaseRef] = useState('HEAD~1');
   const [headRef, setHeadRef] = useState('HEAD');
@@ -62,7 +64,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
   const [preview, setPreview] = useState<{ changedFileCount: number; mergeBase: string | null } | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
-  // Seed path + tool-mode preference from last-used values on open.
+  // Restore the path only. Permission to run project tools belongs to this review.
   useEffect(() => {
     session.current++;
     submitPending.current = false;
@@ -73,11 +75,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     setError(null);
     const last = loadLastRepoPath();
     if (last) setRepoPath(last);
-    try {
-      setLocalTools(localStorage.getItem(LAST_LOCAL_TOOLS_KEY) === '1');
-    } catch {
-      /* localStorage unavailable */
-    }
+    setLocalTools(false);
     return () => {
       session.current++;
     };
@@ -170,7 +168,10 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     setError(null);
     try {
       const dir = await window.electronAPI.pickRepoDir();
-      if (current === session.current && dir) setRepoPath(dir);
+      if (current === session.current && dir) {
+        setLocalTools(false);
+        setRepoPath(dir);
+      }
     } catch {
       if (current === session.current)
         setError({
@@ -216,11 +217,6 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
           return;
         }
         saveLastRepoPath(rp);
-        try {
-          localStorage.setItem(LAST_LOCAL_TOOLS_KEY, localTools ? '1' : '0');
-        } catch {
-          /* localStorage unavailable */
-        }
         onSubmit(buildUrl(rp, br, hr), { localTools: supportsTools && localTools });
         onOpenChange(false);
       } catch (cause) {
@@ -253,12 +249,19 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
         <DialogHeader>
           <DialogTitle>Review a local git diff</DialogTitle>
           <DialogDescription>
-            Point Gnosis at a local git repository and two commit refs. Any ref works — a SHA, branch, tag, or{' '}
-            <code>HEAD~n</code>.
+            Compare branches, tags or commits. For the latest commit, compare <code>HEAD~1</code> with <code>HEAD</code>.
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 pt-1">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {(providerStatus === 'missing' || providerStatus === 'failed') && (
+            <p className="text-sm" role="status">
+              {providerStatus === 'failed' ? 'Could not check the default AI tool.' :
+                'Your default AI tool is missing. Preview the file count now and choose a tool in the next step.'}
+              <Button type="button" size="sm" variant="link" onClick={onSetup}>AI setup</Button>
+              <Button type="button" size="sm" variant="link" onClick={onCheck}>Check again</Button>
+            </p>
+          )}
           <div className="flex flex-col gap-1">
             <label className="slide-meta text-foreground/70" htmlFor="local-repo-path">
               Repository
@@ -270,6 +273,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 placeholder="/absolute/path/to/repo"
                 value={repoPath}
                 onChange={(e) => {
+                  setLocalTools(false);
                   setRepoPath(e.target.value);
                   setError(null);
                 }}

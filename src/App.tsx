@@ -136,7 +136,7 @@ export function App() {
       });
   }, []);
   const scopeAccount = useCallback(
-    (key: string, resumeSetup = false) => {
+    (key: string, resume?: WorkspaceTarget) => {
       if (currentAccount.current === key) return;
       if (currentAccount.current) persist(currentAccount.current, latest.current);
       currentAccount.current = key;
@@ -150,12 +150,12 @@ export function App() {
       } catch {
         next = initialWorkspaceTabs(newTab());
       }
-      if (resumeSetup) {
-        const setup = newTab({ kind: 'home', onboarding: 'setup' }, next.tabs);
+      if (resume) {
+        const resumedTab = newTab(resume, next.tabs);
         next =
           next.tabs.length === 1 && !next.tabs[0].initial
-            ? initialWorkspaceTabs(setup)
-            : reduceWorkspaceTabs(next, { type: 'open', tab: setup });
+            ? initialWorkspaceTabs(resumedTab)
+            : reduceWorkspaceTabs(next, { type: 'open', tab: resumedTab });
       }
       latest.current = next;
       setState(next);

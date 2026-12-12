@@ -133,6 +133,7 @@ import {
 import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
+import { useProviderStatus } from '../../components/useProviderStatus';
 import { GettingStarted } from '../../components/GettingStarted';
 import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
@@ -164,7 +165,7 @@ import type { Preferences, PrStatus, ReviewGuide, ReviewHistoryEntry } from '../
 import { isMac, rendererPlatform } from '../../lib/platform';
 
 interface Props {
-  onAccount?: (account: string, resumeSetup?: boolean) => void;
+  onAccount?: (account: string, resume?: import('../../lib/workspace-tabs').WorkspaceTarget) => void;
   navigationRestoration?: { location: HomeLocation; nonce: number };
   /**
    * What this tab shows when nothing names a list. The window decides it from its other tabs, so a new or restored tab
@@ -573,6 +574,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, []);
   const connectionRequired = !!auth && !!prefs && prefs.firstRunSeen && !auth.authenticated && !prefs.guestMode && !onboarding.open;
   const [localOpen, setLocalOpen] = useState(false);
+  const { status: localProvider, retry: retryLocalProvider } = useProviderStatus(prefs?.provider, localOpen && !settings);
+  const urlInput = useRef<HTMLInputElement>(null);
+  const [urlError, setUrlError] = useState('');
   const [url, setUrl] = useState(prefillPrUrl ?? '');
   const [showUrl, setShowUrl] = useState(!!prefillPrUrl);
   // The page stays mounted behind saved reviews, so a later re-review must apply its URL here.
@@ -580,7 +584,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     if (appliedPrefill.current === prefillPrUrl) return;
     appliedPrefill.current = prefillPrUrl;
-    if (prefillPrUrl) { setUrl(prefillPrUrl); setShowUrl(true); }
+    if (prefillPrUrl) { setUrlError(''); setUrl(prefillPrUrl); setShowUrl(true); }
   }, [prefillPrUrl]);
   const [pendingStarts, setPendingStarts] = useState<Set<string>>(new Set());
   const startingReviews = useRef(new Set<string>());
@@ -692,6 +696,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     // A briefing that finishes or pauses, or a conflict that is resolved, moves its row out of the filter; its open panel stays.
     return item && matchesQueueFilters(item, { ...matchFilters, briefing: 'all', merge: 'all' }, clock, login) ? item : undefined;
   }, [itemsById, selected, matchFilters, login, clock]);
+  useEffect(() => {
+    setParentUrl('');
+    setChildUrl('');
+  }, [selectedItem?.subject.id]);
   const workspaceItems = useMemo(() => {
     const result = [...allItems];
     const ids = new Set(result.map(item => item.subject.id));
@@ -843,7 +851,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setSelected(item.subject.id);
     setOverviewTab('explanation');
   }, [explanationDestination]);
-  const statusSubject = summaryItem?.subject ?? selectedItem?.subject;
+  const statusSubject = auth?.authenticated ? summaryItem?.subject ?? selectedItem?.subject : undefined;
   // Switching to a PR tab reads it again, at most every 30 s. Returning to Gnosis is main's wake (30 s floor).
   useFocusRefresh(summaryItem?.subject.members.slice(0, 10).map(member => member.url));
   const briefingSelection = prefs ? briefingModel(prefs) : undefined;
@@ -900,6 +908,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setAuth(previous => previous?.authenticated === a.authenticated && previous.login === a.login ? previous : a);
       onAccount?.(a.authenticated ? a.login ?? 'local' : 'local');
       setPrefs(previous => previous && JSON.stringify(previous) === JSON.stringify(p) ? previous : p);
+      // A fresh workspace starts at the review entry points. Keep explicit destinations and restored tabs.
+      if (!resuming && !p.firstRunSeen && !a.authenticated && !navigationRestoration && !commandDestination) {
+        setTool(current => current === 'overview' ? null : current);
+      }
       if (p.codeFont) applyCodeFont(p.codeFont);
       applyTheme(p.theme);
       initialized.current = true;
@@ -1023,6 +1035,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       )
     );
     setStatusErrors({});
+    if (!statusSubject) {
+      setStatusRefreshing(false);
+      return;
+    }
     let force = lastStatusAttempt.current !== statusAttempt;
     let refreshingStatus = false;
     let refreshAgain = false;
@@ -1293,6 +1309,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       if (openedItem) setRequestedReviews((previous) => ({ ...previous, [requestKey]: result.reviewId }));
       if (!prefs.firstRunSeen || showGettingStarted) void dismissGettingStarted();
       setShowUrl(false);
+      setUrlError('');
       setUrl('');
       await refresh();
       return true;
@@ -1337,7 +1354,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (resumeSetup && onboarding.state.draft) {
       await window.electronAPI.saveOnboarding({ ...onboarding.state, paused: false, completed: false }, nextAuth.login);
     }
-    onAccount?.(nextAuth.authenticated ? nextAuth.login ?? 'local' : 'local', resumeSetup);
+    // Account changes remount the workspace. Carry only the public URL and tab across
+    // sign-in so metadata is reloaded under the new account, without copying cached data.
+    const resumeUrl = !auth?.authenticated && nextAuth.authenticated
+      ? summaryItem?.subject.members[0]?.url ?? (urlError && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+(?:[/?#].*)?$/.test(url.trim()) ? url.trim() : undefined)
+      : undefined;
+    onAccount?.(nextAuth.authenticated ? nextAuth.login ?? 'local' : 'local',
+      resumeSetup ? { kind: 'home', onboarding: 'setup' }
+        : resumeUrl ? { kind: 'home', url: resumeUrl, open: { tab: summaryItem ? overviewTab : 'summary', nonce: Date.now() } }
+          : undefined);
+    setUrlError('');
     if (nextAuth.authenticated) {
       const current = await window.electronAPI.loadPreferences();
       await savePrefs({ ...current, guestMode: false });
@@ -1636,7 +1662,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setShowGettingStarted(false);
     try {
       const current = await window.electronAPI.loadPreferences();
-      const next = { ...current, firstRunSeen: true };
+      const next = { ...current, firstRunSeen: true, guestMode: auth ? !auth.authenticated : current.guestMode };
       await window.electronAPI.savePreferences(next);
       setPrefs(next);
     } catch {
@@ -1648,8 +1674,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setOverviewTab('feedback'); setOpenedItem(item);
   };
   const activate = (item: QueueItem) => { if (filters.involvement === 'response') { const member = item.subject.members.find(member => matchingStackMembers(item, matchFilters, auth?.login).includes(member.url) && needsResponse(item.responses?.[member.url])); openResponse(member ? focusStackPr(item, member) : item); } else { setError(''); setFeedbackRequest(undefined); setOpenedItem(item); } };
+  const showPrField = () => {
+    setShowUrl(true);
+    urlInput.current?.focus();
+  };
   const openPrUrl = async () => {
-    setError('');
+    if (openingPr) return;
+    setUrlError('');
     setOpeningPr(true);
     try {
       const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/.exec(url.trim());
@@ -1690,7 +1721,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setShowUrl(false);
       setUrl('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      setUrlError(message.replace(/^Error invoking remote method 'get-pr-metadata': (?:Error: )?/, ''));
+      urlInput.current?.focus();
     } finally {
       setOpeningPr(false);
     }
@@ -2184,6 +2217,70 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     section === 'all' &&
     filterCount === 0 &&
     (showGettingStarted || (!prefs.firstRunSeen && history.length === 0));
+  const emptyStart = gettingStartedVisible && !queueFailed && !items.length;
+  const newWorkspace = emptyStart && !auth?.authenticated;
+  const localMode = prefs?.guestMode && !auth?.authenticated;
+  const inlineUrl = emptyStart && !localMode;
+  const importReview = async () => {
+    try {
+      const entry = await window.electronAPI.importReview();
+      if (entry) {
+        void open(entry);
+        void refresh();
+      }
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const prForm = (
+    <form
+      className="queue-url"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void openPrUrl();
+      }}
+    >
+      <label className="queue-url-field">
+        GitHub pull request URL
+        <input
+          ref={urlInput}
+          autoFocus={!inlineUrl || !!prefillPrUrl}
+          readOnly={openingPr}
+          spellCheck={false}
+          aria-invalid={!!urlError}
+          aria-describedby={urlError ? 'pr-url-error' : undefined}
+          value={url}
+          onChange={(e) => { setUrl(e.target.value); setUrlError(''); }}
+          placeholder="https://github.com/owner/repo/pull/123"
+          aria-label="Pull request URL"
+        />
+      </label>
+      <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
+        {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
+      </Button>
+      {!inlineUrl && (
+        <button
+          type="button"
+          className="workbench-icon"
+          aria-label="Close URL field"
+          disabled={openingPr}
+          onClick={() => { setShowUrl(false); setUrlError(''); }}
+        >
+          <X size={16} />
+        </button>
+      )}
+      {urlError && (
+        <div className="queue-url-error" id="pr-url-error" role="alert">
+          {urlError}
+          {!newWorkspace && /GitHub.*(?:access|sign.in)|token|Resource not accessible/i.test(urlError) && (
+            <button type="button" className="workbench-help-link" onClick={() => setAuthOpen(true)}>
+              Check GitHub access
+            </button>
+          )}
+        </div>
+      )}
+    </form>
+  );
   const githubConnection =
     !loading && section !== 'saved' && auth && !auth.authenticated ? (
       <section className="workbench-connect">
@@ -2428,15 +2525,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   data-sidebar-destination
                   aria-label="Import review"
                   title="Import review"
-                  onClick={() =>
-                    void window.electronAPI
-                      .importReview()
-                      .then((entry) => {
-                        if (entry) void open(entry);
-                        void refresh();
-                      })
-                      .catch((e: unknown) => setError(String(e)))
-                  }
+                  onClick={importReview}
                 >
                   <Upload size={16} />
                   <span className="sidebar-label">Import review</span>
@@ -2478,6 +2567,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onMute={members => void changeMutes({ muted: true, members })}
         onStarChange={(members, value) => void changeStars(members, value)}
         account={auth?.login ?? null}
+        signedOut={auth?.authenticated === false}
         statusRefreshing={statusRefreshing}
         revalidating={!!storeStatus.saved}
         tab={overviewTab === 'conflicts' && conflictsSubject !== summaryItem.subject.id ? 'summary' : overviewTab}
@@ -2617,7 +2707,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </Activity>
           )}
           {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen || triageOpen ? 'hidden' : 'visible'}><>
-          <div className="queue-toolbar">
+          {!newWorkspace && <div className="queue-toolbar">
             <div>
               <h1>
                 {section === 'saved'
@@ -2673,42 +2763,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               >
                 <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
-              <Button size="sm" onClick={() => setShowUrl((v) => !v)}>
+              {!emptyStart && <Button size="sm" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
                 Open PR by URL <ArrowRight size={14} />
-              </Button>
+              </Button>}
             </div>
-          </div>
-          {showUrl && (
-            <form
-              className="queue-url"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void openPrUrl();
-              }}
-            >
-              <label className="queue-url-field">
-                GitHub pull request URL
-                <input
-                  autoFocus
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="https://github.com/owner/repo/pull/123"
-                  aria-label="Pull request URL"
-                />
-              </label>
-              <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
-                {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
-              </Button>
-              <button
-                type="button"
-                className="workbench-icon"
-                aria-label="Close URL field"
-                onClick={() => setShowUrl(false)}
-              >
-                <X size={16} />
-              </button>
-            </form>
-          )}
+          </div>}
+          {showUrl && !emptyStart && prForm}
           {error && (
             <div className="workbench-notice error" role="alert">
               <AlertCircle size={16} />
@@ -2727,7 +2787,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </div>
           )}
-          <div className="queue-filters">
+          {!newWorkspace && <div className="queue-filters">
             <label className="queue-search">
               <Search size={15} />
               <input
@@ -2824,8 +2884,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             >
               {section === 'saved' ? `${saved.length} reviews` : `${items.length} of ${activeQueueView ? queueItems.length : sidebarCounts[section]} items`}
             </span>}
-          </div>
-          {section !== 'saved' && prefs && !loading && (
+          </div>}
+          {!newWorkspace && section !== 'saved' && prefs && !loading && (
             <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
               onChange={chooseBriefing} onSettings={openBriefingSettings} />
           )}
@@ -2887,19 +2947,24 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
               )}
               {!gettingStartedVisible && githubConnection}
-              {gettingStartedVisible && (
+              {gettingStartedVisible && !queueFailed && (
                 <GettingStarted
                   provider={prefs.provider}
                   focusOnMount={showGettingStarted}
                   settingsOpen={settings}
-                  githubConnection={githubConnection}
+                  localMode={localMode}
+                  prForm={inlineUrl || showUrl ? prForm : null}
+                  onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
+                  onSetup={onboarding.ready && !onboarding.state.paused ? onboarding.start : undefined}
                   githubLogin={auth?.authenticated ? auth.login : null}
-                  hasQueueItems={queue.items.length > 0}
+                  hasQueueItems={!emptyStart}
                   onSettings={() => openSettings('integrations')}
                   onRepositories={() => openSettings('repositories')}
-                  onOpenPr={() => setShowUrl(true)}
+                  onOpenPr={showPrField}
                   onLocal={() => setLocalOpen(true)}
-                  onDismiss={() => void dismissGettingStarted()}
+                  onDismiss={() => void dismissGettingStarted().then(() => {
+                    requestAnimationFrame(() => searchInput.current?.focus());
+                  })}
                 />
               )}
               {loading ? (
@@ -2916,9 +2981,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         ? 'Try another title or clear the search.'
                         : 'Guided reviews are saved on this computer so you can return to them.'}
                     </p>
-                    <Button variant="outline" size="sm" onClick={() => (query ? setQuery('') : setShowUrl(true))}>
+                    <Button variant="outline" size="sm" onClick={() => (query ? setQuery('') : showPrField())}>
                       {query ? 'Clear search' : 'Open a pull request'}
                     </Button>
+                    {!query && <Button size="sm" variant="ghost" onClick={importReview}>
+                      <Upload size={15} /> Import review
+                    </Button>}
                   </div>
                 )
               ) : items.length ? (
@@ -3209,7 +3277,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={grouping || !parentUrl || !childUrl}
+                    disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
                     onClick={() => void correct('link')}
                   >
                     Link parent
@@ -3328,6 +3396,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <LocalRepoDialog
         open={localOpen}
         onOpenChange={setLocalOpen}
+        providerStatus={localProvider}
+        onSetup={() => openSettings('integrations')}
+        onCheck={retryLocalProvider}
         onSubmit={(localUrl, localTools) => {
           setLocalOpen(false);
           void start(localUrl, undefined, localTools.localTools);

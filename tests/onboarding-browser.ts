@@ -25,14 +25,15 @@ void app.whenReady().then(async () => {
     if (!url) throw new Error('Missing fixture URL');
     await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
-    await wait("!!document.querySelector('.setup-dialog')");
-    await click('Finish later');
-    await wait("!document.querySelector('.setup-dialog')");
-    if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Continue with local reviews')");
-      await click('Continue with local reviews');
-      await wait("!document.querySelector('.github-auth-dialog')");
-    }
+    await wait("!!document.querySelector('.getting-started-guide')");
+    assert.equal(await js("!!document.querySelector('.setup-dialog, .github-auth-dialog')"), false);
+    await wait("!!document.querySelector('.example-review .inline-code-explanation')");
+    await js(`window.generationCalls=0; window.statusCalls=0; window.metadataReads=0;
+      const metadata=window.electronAPI.getPrMetadata;
+      window.electronAPI.getPrMetadata=url=>{window.metadataReads++;return metadata(url)};
+      const getStatus=window.electronAPI.getPrStatus;
+      window.electronAPI.getPrStatus=(...args)=>{window.statusCalls++;return getStatus(...args)};
+      void (window.electronAPI.startReview=()=>{window.generationCalls++;return Promise.reject(new Error('Generation must not run'))})`);
     win.webContents.setZoomFactor(1);
     await wait("document.querySelector('.getting-started')?.textContent.includes('needs setup')");
     assert.equal(await js("document.querySelectorAll('.queue-empty').length"), 0);
@@ -40,7 +41,12 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.workbench-connect').closest('.getting-started') !== null"), true);
     await capture('light');
     await js("document.documentElement.classList.add('dark')");
+    await click('Test');
+    await wait("document.querySelector('.example-file')?.textContent==='retries.test.ts' && document.querySelector('.example-review .inline-code-explanation')?.textContent.includes('assertion')");
     await capture('dark');
+    await click('Fix');
+    await wait("document.querySelector('.example-file')?.textContent==='retries.ts'");
+    assert.equal(await js('window.metadataReads + window.generationCalls'), 0);
     win.setSize(900, 700);
     await wait('innerWidth<=900 && innerHeight<=700');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
@@ -49,19 +55,31 @@ void app.whenReady().then(async () => {
       true
     );
     await capture('narrow');
-    // Opening a PR reaches useful content even when no AI tool is installed.
-    await js(
-      "window.generationCalls=0;void (window.electronAPI.startReview=()=>{window.generationCalls++;return Promise.reject(new Error('Generation must not run'));})"
+    const paste = (value: string) => js(
+      `(()=>{const i=document.querySelector('[aria-label="Pull request URL"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
-    await click('Open a pull request');
-    await wait('!!document.querySelector(\'[aria-label="Pull request URL"]\')');
-    await js(
-      `(()=>{const i=document.querySelector('[aria-label="Pull request URL"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'https://github.com/klang/engine/pull/120');i.dispatchEvent(new Event('input',{bubbles:true}));})()`
-    );
+    await paste('not a PR');
+    await click('Open this PR');
+    await wait("document.activeElement.getAttribute('aria-describedby')==='pr-url-error'");
+    assert.equal(await js('window.metadataReads'), 0);
+    await paste('https://github.com/klang/engine/pull/120/files#diff');
+    await wait("!document.querySelector('#pr-url-error')");
     await click('Open this PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     assert.equal(await js('window.generationCalls'), 0);
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)'), false);
+    await wait("!!document.querySelector('.pr-summary-page .pr-description')");
+    assert.equal(await js('window.statusCalls'), 0);
+    assert.equal(await js('window.metadataReads'), 1);
+    await capture('public');
+    await js("document.querySelector('.pr-overview-tabs [data-tour=changes]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))");
+    await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button')");
+    await js("document.querySelector('.pr-changes-tab[data-state=active] button').click()");
+    await wait("!!document.querySelector('.github-auth-dialog')");
+    await click('Close');
+    await wait("!document.querySelector('.github-auth-dialog')");
+    await click('Back to conversation');
+    await wait("!!document.querySelector('.pr-summary-content[data-state=active]')");
     await click('AI setup');
     await wait("!!document.querySelector('#ai-setup-title')");
     await js("document.querySelector('[data-slot=dialog-close]').click()");
@@ -95,7 +113,6 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('#ai-setup-title') && !!document.querySelector('.setup-dialog')");
     await click('Finish later');
     await wait("!document.querySelector('.setup-dialog')");
-    await js("document.querySelector('.getting-started-connection summary').click()");
     await click('Sign in to GitHub');
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
@@ -135,6 +152,22 @@ void app.whenReady().then(async () => {
       true
     );
     await capture('help-zoom');
+    win.webContents.setZoomFactor(1);
+    // A public PR stays open on the requested tab across the account switch.
+    await js("sessionStorage.clear()");
+    await loadWorkbenchPage(win, url + '?onboarding');
+    await wait("!!document.querySelector('.getting-started .queue-url input')");
+    await paste('https://github.com/klang/engine/pull/120');
+    await click('Open this PR');
+    await wait("!!document.querySelector('.pr-summary-page .pr-description')");
+    await js("document.querySelector('.pr-overview-tabs [data-tour=changes]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))");
+    await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button')");
+    await js("document.querySelector('.pr-changes-tab[data-state=active] button').click()");
+    await wait("!!document.querySelector('.github-auth-dialog')");
+    await click('Sign in through browser');
+    await wait("!document.querySelector('.github-auth-dialog') && !!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
+    await capture('resumed');
+
     console.log(
       'Onboarding checks passed: first value without AI, progressive setup, recovery, provider switch, replay/focus, dismissal, terminology and laptop/zoom layouts.'
     );

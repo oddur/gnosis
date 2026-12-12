@@ -2,6 +2,7 @@ import { hasVisibleNavigationOverlay, SCROLL_INTENT } from '../lib/workspace-nav
 import { registerSettled } from '../lib/test-settled';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
+import { PrDetails } from './PrDetails';
 import { PrFeedbackView } from './PrFeedbackView';
 import { ConversationSidebar } from './ConversationSidebar';
 import { PrReadiness } from './PrReadiness';
@@ -232,6 +233,7 @@ function PrSummaryContent({
   onMute,
   muteBusy,
   account,
+  signedOut,
   statusRefreshing,
   revalidating,
   tab,
@@ -273,6 +275,7 @@ function PrSummaryContent({
   starError: string;
   onStarChange: (members: QueueItem['subject']['members'], starred: boolean) => void;
   account: string | null;
+  signedOut: boolean;
   statusRefreshing: boolean;
   /** The PR comes from the queue saved at the end of the last session; main has not confirmed it yet. */
   revalidating?: boolean;
@@ -477,6 +480,7 @@ function PrSummaryContent({
   // Capture the revision the menu targeted, even if discovery advances while opening the dialog.
   const reviewMember = reviewRequest?.member.url === activeUrl ? reviewRequest.member : activeMember;
   const summaryReview = useChangesComments({
+    enabled: !signedOut,
     snapshot: { version: 1, url: reviewMember.url, metadata: reviewMember, comparisonBase: reviewMember.baseSha, files: [], fetchedAt: 0 },
     activeKey: `summary:${reviewMember.url}`,
     inline: [],
@@ -673,7 +677,7 @@ function PrSummaryContent({
   const requestReview = () => { setFeedbackPr(first.url); setFeedbackIntent('request'); setFeedbackJump(n => n + 1); onTabChange('summary'); };
   // One review action: reply when threads wait for you, ask for review on your own PR, otherwise review it. A merged
   // or closed PR keeps it while threads are unresolved.
-  const reviewAction = stacked || (!openPr && !unresolved) ? undefined
+  const reviewAction = signedOut || stacked || (!openPr && !unresolved) ? undefined
     : !openPr ? { label: 'Review PR', icon: <WorkbenchIcon name="review" />, run: () => openFeedback(first.url) }
     : needsResponse(item.responses?.[first.url]) ? { label: 'Reply to feedback', icon: <MessageSquareReply size={14} aria-hidden="true" />, run: () => openFeedback(first.url) }
     : own ? { label: 'Request review…', icon: <UserPlus size={14} aria-hidden="true" />, run: requestReview }
@@ -700,7 +704,7 @@ function PrSummaryContent({
   const [briefingOpen, setBriefingOpen] = useState(true);
   const [statusOpen, setStatusOpen] = useState(false);
   const draftsLabel = `Pending comments${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
-  const headerActions = !stacked && (
+  const headerActions = !signedOut && !stacked && (
     <HeaderPrActions key={first.url} member={first} signals={signals} statusSignals={statuses[first.url]?.signals} onChanged={onRetryStatus}
       refreshKey={actionsRefresh} collapse={collapse} onOverflow={setOverflow} onLifecycle={setLifecycleActions} onPendingState={setPendingState} notes={notes} shortcuts={shortcutsEnabled}
       settingsSlot={settingsSlot} onRevealSettings={() => setStatusOpen(true)}
@@ -747,6 +751,16 @@ function PrSummaryContent({
     setInitialFile(symbolLinkFile(target));
     onTabChange('changes');
   }, [onTabChange]);
+  const signInForCode = (
+    <div className="explanation-empty">
+      <h2>Sign in to inspect this PR</h2>
+      <p>Gnosis uses your GitHub account to load changed files, commits and checks. The public description is available without signing in.</p>
+      <div className="explanation-empty-actions">
+        <Button onClick={onGitHubAuth}>Sign in to GitHub</Button>
+        <Button variant="outline" onClick={() => onTabChange('summary')}>Back to conversation</Button>
+      </div>
+    </div>
+  );
   return (
     <SymbolLinkProvider scope={item.subject.id} open={openSymbol} changes={symbolChanges}>
     <MoveNavigation.Provider value={openMove}>
@@ -799,7 +813,7 @@ function PrSummaryContent({
         <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
           busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra} trailing={stacked ? undefined : lifecycleActions}
           conflictState={conflictStateFrom([...signals, ...item.subject.members.map((m) => statuses[m.url]?.signals)])}
-          onRefresh={() => { onRetryStatus(); setActionsRefresh((n) => n + 1); }}>{actions => <header className="pr-overview-heading">
+          onRefresh={signedOut ? undefined : () => { onRetryStatus(); setActionsRefresh((n) => n + 1); }}>{actions => <header className="pr-overview-heading">
           <div className="pr-heading-row">
             <div className="pr-title-with-star">
               <h1 ref={heading} tabIndex={-1} title={item.subject.title}>
@@ -830,10 +844,15 @@ function PrSummaryContent({
                 )}
               </span>
               {revalidating && <PrFreshness className="pr-freshness" refreshing />}
-              <PrStatusLine subject={item.subject} estimates={tab === 'summary' || tab === 'checks'} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
+              {signedOut ? tab === 'summary' && (
+                <span className="text-sm text-muted-foreground">
+                  <button className="workbench-help-link" onClick={onGitHubAuth}>Sign in to GitHub</button>
+                  {' '}to see the diff, checks and reviews.
+                </span>
+              ) : <PrStatusLine subject={item.subject} estimates={tab === 'summary' || tab === 'checks'} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
                 updating={item.subject.members.some(member => statuses[member.url]?.stale && !statusErrors[member.url])}
                 freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')}
-                open={statusOpen} onOpenChange={setStatusOpen} settings={stacked ? undefined : setSettingsSlot} />
+                open={statusOpen} onOpenChange={setStatusOpen} settings={stacked ? undefined : setSettingsSlot} />}
             </div>
           </div>
           {snoozeBack && <p className="queue-snooze-back pr-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(snoozeBack)}</p>}
@@ -871,7 +890,7 @@ function PrSummaryContent({
         </div>
         <div className="pr-header-notes" ref={setNotes} />
         {/* The header's Drafts and Review PR open here on every other section; Summary shows them in its body. */}
-        {!stacked && tab !== 'summary' && tab !== 'changes' && tab !== 'conflicts' && <div className="pr-header-review-panel">{summaryReview.panel}</div>}
+        {!signedOut && !stacked && tab !== 'summary' && tab !== 'changes' && tab !== 'conflicts' && <div className="pr-header-review-panel">{summaryReview.panel}</div>}
         {conflictsOpen && (
           <KeptTab value="conflicts" tab={tab} visited={visited} className="pr-changes-tab pr-conflicts-tab">
             <Suspense fallback={<LoadingState title="Opening Resolve conflicts…" />}>
@@ -884,7 +903,7 @@ function PrSummaryContent({
           <HunkTagsContext.Provider value={hunkTags}>
           <SymbolNotesContext.Provider value={symbolNotes}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
-          {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
+          {signedOut ? signInForCode : preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
             <KeptChangesView
               key={item.subject.id}
               subject={item.subject}
@@ -927,13 +946,13 @@ function PrSummaryContent({
           <AgentBriefView key={item.subject.id} subject={item.subject} parentStack={parentStack} onOpenScope={onScopeChange ? changeScope : undefined} onOpenComment={openBriefComment} onOpenChanges={() => onTabChange('changes')} />
         </KeptTab>
         <KeptTab value="checks" tab={tab} visited={visited} arrival={arrival('checks')} className="pr-changes-tab">
-          <PrChecksView active={tab === 'checks'} key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
+          {signedOut ? signInForCode : <PrChecksView active={tab === 'checks'} key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
             onSource={(url, path, line, headSha) => {
               setInitialFile({ url, path, line, headSha }); onTabChange('changes');
-            }} />
+            }} />}
         </KeptTab>
         <KeptTab value="commits" tab={tab} visited={visited} arrival={arrival('commits')} className="pr-changes-tab">
-          {preferences && (
+          {signedOut ? signInForCode : preferences && (
             <PrCommitsView
               key={item.subject.id}
               subject={item.subject}
@@ -982,7 +1001,9 @@ function PrSummaryContent({
           {/* The Conversation page (#418): the briefing and merge readiness, then the PR's timeline beside its details.
               Feedback lives here; links and saved tabs that name Feedback open this page at their thread. */}
           <div className="pr-summary-body">
-            <PrFeedbackView
+            {signedOut ? (
+              <PrDetails member={activeMember} showIdentity={false} showTitle={false} showReadiness={false} />
+            ) : <PrFeedbackView
               key={`${account}:${item.subject.id}:${feedbackPr ?? ''}:${feedbackRequest?.id ?? ''}:${feedbackJump}`}
               subject={item.subject}
               account={account}
@@ -1030,7 +1051,7 @@ function PrSummaryContent({
                   signal={[...signals, statuses[activeMember.url]?.signals].filter((value): value is QueueSignals => !!value && value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
                   onChecks={() => openChecks(activeMember.url)} />
               )}
-            />
+            />}
           </div>
         </KeptTab>
       </main>

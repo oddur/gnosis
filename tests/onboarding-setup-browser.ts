@@ -52,6 +52,8 @@ if(target===window&&key==='electronAPI'&&descriptor&&descriptor.value){const api
 if(k!=='loadOnboarding'||typeof v!=='function')return v;return(...args)=>{const p=v(...args);Promise.resolve(p).then(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{window.onboardingLoads++};c.port2.postMessage(0)},()=>{});return p}}})}}
 return define.call(this,target,key,descriptor)};})()`,
     });
+    await wait("[...document.querySelectorAll('.getting-started button')].some(b=>b.textContent.trim()==='Set up review queue')");
+    await click('Set up review queue');
     await wait("!!document.querySelector('.setup-dialog')");
     await capture('goals-light');
     await js("[...document.querySelectorAll('.setup-choice')].find(e=>e.textContent.includes('Track my own PRs')).querySelector('input').click()");

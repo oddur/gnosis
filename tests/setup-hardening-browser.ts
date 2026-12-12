@@ -166,7 +166,10 @@ void app.whenReady().then(async () => {
 
     await click('Review a local diff…');
     await wait("!!document.querySelector('#local-repo-path')");
+    await js("document.querySelector('#local-tools').click()");
+    assert.equal(await js("document.querySelector('#local-tools').checked"), true);
     await fill('#local-repo-path', '/projects/日本語 repo');
+    assert.equal(await js("document.querySelector('#local-tools').checked"), false, 'A different path requires a new opt-in');
     await wait('window.refs.length===1');
     await fill('#local-base-ref', 'my-base');
     await fill('#local-head-ref', 'my-head');

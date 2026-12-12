@@ -1,14 +1,21 @@
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { ArrowRight, Check, FolderGit2, X } from 'lucide-react';
+import { useProviderStatus } from './useProviderStatus';
 import { LoadingIndicator } from './LoadingState';
-import { useEffect, useState, useRef, type ReactNode } from 'react';
-import { ArrowRight, Check, X } from 'lucide-react';
 import { Button } from './ui/button';
 import type { Provider } from '../lib/types';
 
+// The diff highlighter belongs to the example, outside the startup bundle.
+const ExampleReview = lazy(() => import('./ExampleReview'));
+
 export function GettingStarted({
   provider,
+  localMode = false,
   focusOnMount = false,
   settingsOpen,
-  githubConnection,
+  prForm,
+  onSignIn,
+  onSetup,
   githubLogin,
   hasQueueItems,
   onRepositories,
@@ -18,9 +25,12 @@ export function GettingStarted({
   onDismiss,
 }: {
   provider: Provider;
+  localMode?: boolean;
   focusOnMount?: boolean;
   settingsOpen: boolean;
-  githubConnection?: ReactNode;
+  prForm?: ReactNode;
+  onSignIn?: () => void;
+  onSetup?: () => void;
   githubLogin?: string | null;
   hasQueueItems: boolean;
   onRepositories: () => void;
@@ -34,103 +44,110 @@ export function GettingStarted({
     if (focusOnMount) heading.current?.focus();
   }, [focusOnMount]);
   const toolName = provider === 'claude' ? 'Claude Code' : 'Codex';
-  const [check, setCheck] = useState<'checking' | 'found' | 'missing' | 'failed'>('checking');
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (settingsOpen) return;
-    let cancelled = false;
-    setCheck('checking');
-    void window.electronAPI.checkCliInstalled(provider).then(
-      (result) => {
-        if (!cancelled) setCheck(result.installed ? 'found' : 'missing');
-      },
-      () => {
-        if (!cancelled) setCheck('failed');
-      }
+  const { status: check, retry } = useProviderStatus(provider, !settingsOpen && !hasQueueItems);
+  const dismiss = (
+    <button className="workbench-icon" aria-label="Dismiss getting started" onClick={onDismiss}>
+      <X size={16} />
+    </button>
+  );
+  if (hasQueueItems) {
+    return (
+      <section className="getting-started" aria-labelledby="getting-started-title">
+        <div className="getting-started-heading">
+          <h2 ref={heading} tabIndex={-1} id="getting-started-title">
+            Choose a pull request below
+          </h2>
+          {dismiss}
+        </div>
+        <p>Open a PR to see the conversation, inspect changes or generate an explanation.</p>
+        {onSetup && <button className="workbench-help-link" onClick={onSetup}>Set up review queue</button>}
+      </section>
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [provider, settingsOpen, attempt]);
+  }
   return (
-    <section className="getting-started" aria-labelledby="getting-started-title">
-      <div className="getting-started-heading">
-        <h2 ref={heading} tabIndex={-1} id="getting-started-title">
-          Open your first PR
-        </h2>
-        <button className="workbench-icon" aria-label="Dismiss getting started" onClick={onDismiss}>
-          <X size={16} />
-        </button>
-      </div>
-      <p>
-        Read the description, inspect changes, and check the review status.
-      </p>
-      <div className="getting-started-actions">
-        <Button size="sm" onClick={onOpenPr}>
-          Open a pull request <ArrowRight size={14} />
-        </Button>
-        <Button size="sm" variant="outline" onClick={onLocal}>
-          Review local changes
-        </Button>
-      </div>
-      <p className="getting-started-note">
-        {hasQueueItems ? 'Or choose a PR from the queue below. ' : ''}
-        Opening a PR does not start AI generation.
-      </p>
-      <div className="getting-started-connections">
-        {githubConnection ? (
-          <details className="getting-started-connection">
-            <summary>
-              Connect GitHub <span>For private PRs and your review queue</span>
-            </summary>
-            {githubConnection}
-          </details>
-        ) : githubLogin ? (
-          <div className="getting-started-connected">
-            <span>
-              <Check size={14} aria-hidden="true" /> GitHub connected as {githubLogin}
-            </span>
-            <button onClick={onRepositories}>Choose repositories</button>
+    <section className="getting-started getting-started-empty" aria-labelledby="getting-started-title">
+      <div className="getting-started-layout">
+        <div>
+          <div className="getting-started-heading">
+            <h2 ref={heading} tabIndex={-1} id="getting-started-title">
+              {localMode ? 'Compare local changes' : 'Start a review'}
+            </h2>
+            <button className="getting-started-skip" aria-label="Dismiss getting started" onClick={onDismiss}>
+              Dismiss setup
+            </button>
           </div>
-        ) : null}
-        <details className="getting-started-setup">
-          <summary>
-            Add AI explanations{' '}
-            <span>
-              {toolName}
-              {check === 'found'
-                ? ' found'
-                : check === 'missing'
-                  ? ' needs setup'
-                  : check === 'checking'
-                    ? ' · checking…'
-                    : ' · check unavailable'}
-            </span>
-          </summary>
           <p>
-            Explanations use Claude Code or Codex on this computer. Sign in to that tool separately from GitHub.
+            {localMode
+              ? 'Choose a Git repository and compare two branches, tags or commits. A local review uses your AI tool.'
+              : onSignIn
+                ? 'Read a public PR’s description and branch details without signing in. Opening the overview won’t run AI.'
+                : 'Paste a PR link to see what changed, or choose repositories to fill your review queue.'}
           </p>
-          <p role="status">
-            {check === 'checking'
-              ? <LoadingIndicator announce={false}>Checking for {toolName}…</LoadingIndicator>
-              : check === 'found'
-                ? `${toolName} found. Make sure you are signed in to it in your terminal.`
-                : check === 'missing'
-                  ? `${toolName} was not found. Install and sign in to it before generating an explanation.`
-                  : `Could not check ${toolName}. Check its setup or try again.`}
-          </p>
-          <button onClick={onSettings}>AI setup</button>
-          {(check === 'missing' || check === 'failed') && (
-            <button onClick={() => setAttempt((n) => n + 1)}>Check again</button>
-          )}
-        </details>
+          <div className="getting-started-actions">
+            {!localMode && prForm}
+            <Button size="sm" variant={localMode ? 'default' : 'outline'} onClick={onLocal}>
+              <FolderGit2 size={16} /> Review local changes
+            </Button>
+            {!prForm && (
+              <Button size="sm" variant="outline" onClick={onOpenPr}>
+                Open a pull request <ArrowRight size={14} />
+              </Button>
+            )}
+            {localMode && prForm}
+          </div>
+          <div className="getting-started-connections">
+            {onSignIn ? (
+              <div className="workbench-connect">
+                <button className="workbench-help-link" onClick={onSignIn}>
+                  Sign in to GitHub
+                </button>
+                <span>For private PRs and your review queue</span>
+              </div>
+            ) : githubLogin ? (
+              <div className="getting-started-connected">
+                <span>
+                  <Check size={14} aria-hidden="true" /> GitHub connected as {githubLogin}
+                </span>
+                <button onClick={onRepositories}>Choose repositories</button>
+              </div>
+            ) : null}
+            {onSetup && (
+              <button className="workbench-help-link getting-started-guide" onClick={onSetup}>
+                Set up review queue
+              </button>
+            )}
+            <details className="getting-started-setup">
+              <summary>
+                Add AI explanations{' '}
+                <span>
+                  {toolName}
+                  {check === 'ready'
+                    ? ' found'
+                    : check === 'missing'
+                      ? ' needs setup'
+                      : check === 'checking'
+                        ? ' · checking…'
+                        : ' · check unavailable'}
+                </span>
+              </summary>
+              <p role="status">
+                {check === 'checking'
+                  ? `Checking for ${toolName}…`
+                  : check === 'ready'
+                    ? `${toolName} found. Make sure you are signed in to it in your terminal.`
+                    : check === 'missing'
+                      ? `${toolName} was not found. Install and sign in to it before generating an explanation.`
+                      : `Could not check ${toolName}. Check its setup or try again.`}
+              </p>
+              <button onClick={onSettings}>AI setup</button>
+              {(check === 'missing' || check === 'failed') && <button onClick={retry}>Check again</button>}
+            </details>
+          </div>
+        </div>
+        <Suspense fallback={<LoadingIndicator>Loading example…</LoadingIndicator>}>
+          <ExampleReview />
+        </Suspense>
       </div>
-      <p className="getting-started-note">
-        Explanations are saved locally. Feedback goes to GitHub only when you submit it.
-      </p>
-      <button className="getting-started-skip" onClick={onDismiss}>
-        Dismiss setup
-      </button>
     </section>
   );
 }

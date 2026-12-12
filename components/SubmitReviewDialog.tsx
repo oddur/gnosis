@@ -24,6 +24,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   comments: PendingReviewComment[];
   prUrl: string;
+  prTitle: string;
   headSha?: string;
   isOwnPr: boolean;
   onEditComment?: (id: string, body: string) => void | Promise<void>;
@@ -36,6 +37,7 @@ export function SubmitReviewDialog({
   onOpenChange,
   comments,
   prUrl,
+  prTitle,
   headSha,
   isOwnPr,
   onSubmit,
@@ -215,6 +217,7 @@ export function SubmitReviewDialog({
           <DialogTitle>{target ? `Review PR #${target[3]}` : 'Submit review'}</DialogTitle>
           <DialogDescription asChild>
             <div className="submission-destination">
+              <strong className="submission-title" title={prTitle}>{prTitle}</strong>
               <a
                 href={prUrl}
                 onClick={(event) => {

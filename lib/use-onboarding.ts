@@ -36,10 +36,9 @@ export function useOnboarding(
         setState(saved);
         setLoadedFor(login);
         const preferences = latest.current.prefs;
-        if (firstUse && preferences && !preferences.firstRunSeen && !saved.paused && !saved.completed) {
-          const next = { ...saved, draft: saved.draft ?? initialSetup(preferences, latest.current.views) };
-          current.current = next;
-          setState(next);
+        // A new installation starts in the workbench. Resume an interrupted wizard only
+        // when the user has already started it and hasn't chosen Finish later.
+        if (firstUse && preferences && !preferences.firstRunSeen && saved.draft && !saved.paused && !saved.completed) {
           setOpen(true);
         }
       })

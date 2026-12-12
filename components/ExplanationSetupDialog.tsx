@@ -1,3 +1,4 @@
+import { useProviderStatus } from './useProviderStatus';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
@@ -475,6 +476,10 @@ export function ExplanationSetupForm({
     if (!failures.length) onDone?.();
     else setError(failures.join('\n'));
   }
+  // Check the model selected in this form, which can differ from the workspace default.
+  const tool = options && requests.length === 1 ? explanationModel(options, requests[0]).provider : undefined;
+  const { status, retry: retryTool } = useProviderStatus(tool, !!tool);
+  const missingTool = tool && status === 'missing';
   const footer = (
     <div className="explanation-setup-footer">
       {/* Inline, the page already names the repository. */}
@@ -490,7 +495,13 @@ export function ExplanationSetupForm({
           Cancel
         </Button>
       )}
-      <Button disabled={busy || invalid} onClick={() => void generate()}>
+      {tool && (missingTool || status === 'failed') && (
+        <span role="status">
+          {missingTool ? `${PROVIDERS[tool].label} was not found. Install it or select another model.` : 'Could not check the AI tool.'}
+          {' '}<button type="button" className="workbench-help-link" onClick={retryTool}>Check again</button>
+        </span>
+      )}
+      <Button disabled={busy || invalid || !!missingTool} onClick={() => void generate()}>
         {setupSubmitLabel({ busy, completed, regenerate: regenerate || shapeChanged, local, count: requests.length })}
       </Button>
     </div>

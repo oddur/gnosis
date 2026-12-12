@@ -76,11 +76,18 @@ function setup(): ExplanationSetup {
   };
 }
 
-async function mount(focus: import('../components/ExplanationSetupDialog').ExplanationSetupFocus | undefined, started: GenerateReviewRequest[]) {
+async function mount(
+  focus: import('../components/ExplanationSetupDialog').ExplanationSetupFocus | undefined,
+  started: GenerateReviewRequest[],
+  installed: (provider: string, refresh: boolean) => boolean = () => true
+) {
   document.body.innerHTML = '';
   (window as unknown as { electronAPI: unknown }).electronAPI = {
     platform: 'darwin',
     loadPreferences: () => Promise.resolve({}),
+    checkCliInstalled: (provider: string, refresh: boolean) => Promise.resolve({
+      installed: installed(provider, refresh), resolvedPath: '/fixture/' + provider,
+    }),
     getExplanationSetup: () => Promise.resolve(setup()),
     onExplanationSetupUpdate: () => () => undefined,
   };
@@ -133,6 +140,23 @@ void test('opens on the explanation’s own settings, reads Regenerate, and says
   assert.ok(sent);
   assert.equal(sent.reduceNoise, 'off');
   assert.equal(sent.model, 'claude-sonnet-5-5');
+  await run(() => root.unmount());
+});
+
+void test('a missing AI tool blocks generation until an explicit recheck finds it', async () => {
+  const started: GenerateReviewRequest[] = [];
+  const checks: [string, boolean][] = [];
+  const root = await mount(undefined, started, (provider, refresh) => {
+    checks.push([provider, refresh]);
+    return refresh;
+  });
+  const retry = () => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Check again');
+  await settled(() => !!retry(), 'the missing-tool recovery action');
+  assert.equal(submit()?.disabled, true);
+  await run(() => retry()?.click());
+  await settled(() => !retry() && submit()?.disabled === false, 'the tool to be available');
+  assert.deepEqual(checks, [['claude', false], ['claude', true]]);
+  assert.equal(started.length, 0, 'Rechecking a tool does not start generation');
   await run(() => root.unmount());
 });
 

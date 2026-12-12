@@ -545,6 +545,7 @@ export function useChangesComments({
               onEditComment={edit}
               onRemoveComment={id => change(list => list.filter(d => d.id !== id))}
               prUrl={url}
+              prTitle={target.metadata.title}
               headSha={target.metadata.headSha}
               isOwnPr={snapshot?.metadata.author === account}
               onSubmit={async (event, body) => {

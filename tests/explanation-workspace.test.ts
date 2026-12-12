@@ -209,7 +209,7 @@ void test('review submission waits for draft removal and recovers after a failed
     const [comments, setComments] = useState([draft, { ...draft, id: 'retained', body: 'Keep this comment.' }]);
     return createElement(SubmitReviewDialog, {
       open: true, onOpenChange: () => {}, comments,
-      prUrl: 'https://github.com/o/r/pull/99', isOwnPr: false,
+      prUrl: 'https://github.com/o/r/pull/99', prTitle: 'Preserve pending reviews', isOwnPr: false,
       onEditComment: () => {},
       onRemoveComment: async (id: string) => {
         await new Promise<void>((resolve, reject) => {
@@ -235,6 +235,7 @@ void test('review submission waits for draft removal and recovers after a failed
   };
   try {
     await update(() => { root.render(createElement(Harness)); });
+    assert.equal(document.querySelector('.submission-title')?.textContent, 'Preserve pending reviews');
     assert.equal(button('Submit review').disabled, false);
     await update(() => { button('Remove draft').click(); });
     assert.equal(button('Submit review').disabled, true);

@@ -127,6 +127,7 @@ function Fixture() {
         onOpenChange={setDialog}
         comments={[]}
         prUrl={url}
+        prTitle="Inspect the review destination"
         headSha="head"
         isOwnPr={false}
         onSubmit={(event, body) =>
