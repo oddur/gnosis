@@ -45,6 +45,7 @@ window.electronAPI = {
   platform: 'darwin',
   // The app preload always has it: shared modules read the startup preferences (lib/startup-preferences.ts).
   loadPreferences: () => Promise.resolve({}),
+  checkCliInstalled: (provider) => Promise.resolve({ installed: true, resolvedPath: '/fixture/' + provider }),
   onExplanationSetupUpdate: (callback) => {
     updateListener = callback;
     return () => {
