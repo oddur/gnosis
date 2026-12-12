@@ -85,14 +85,14 @@ async function openExplanation(c: SceneContext, section?: number) {
 }
 
 /**
- * Going to an explanation section focuses the section picker, then the section or its heading. Waits for that focus,
- * then blurs it, so the capture shows no focus ring.
+ * Going to an explanation section focuses the section picker, then the section or its heading. Waits for the
+ * navigation to settle, then blurs the focused control, so the capture shows no focus ring.
  */
 async function unfocusSectionHeading(c: SceneContext) {
-  // The reader moves focus to the section or its heading (tabIndex -1) once the navigation lands.
-  const landed = `!!document.activeElement?.matches('.explanation-reader [tabindex="-1"]')`;
-  await c.until(landed, 'the section or its heading to have focus');
-  await c.js(`document.activeElement.blur(); true`);
+  // The reader settles 'explanation-navigation' once the navigation has landed and moved focus (lib/test-settled.ts).
+  // Going to the section that is already open moves no focus, so the wait is on the navigation, not on the focus.
+  await c.step('wait settled:explanation-navigation');
+  await c.js(`document.activeElement?.blur(); true`);
   await c.until(`document.activeElement === document.body`, 'no focused control');
 }
 
