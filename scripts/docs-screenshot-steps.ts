@@ -304,8 +304,19 @@ export const scenes: Record<string, Scene> = {
     await openExplanation(c, 1);
   },
 
-  /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
+  /**
+   * The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts).
+   * The saved Brief is the screenshot one (tests/fixtures/explanation-brief-showcase.ts), not the suites' fixtureBrief(),
+   * whose sentences repeat to reach a word count.
+   */
   async explanationBrief(c) {
+    await queue(c);
+    await c.js(`(async()=>{
+      const {showcaseBrief}=await import('/tests/fixtures/explanation-brief-showcase.ts');
+      const load=window.electronAPI.loadReview;
+      window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);return review?.brief?{...review,brief:showcaseBrief()}:review;};
+      return true;
+    })()`);
     await openExplanation(c, 0);
     await unfocusSectionHeading(c);
   },
@@ -337,6 +348,14 @@ export const scenes: Record<string, Scene> = {
       const {D2_EXAMPLES}=await import('/tests/fixtures/d2-examples.ts');
       const load=window.electronAPI.loadReview;
       window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);const diagram=structuredClone(D2_EXAMPLES[0].diagram);const h=review.slides[0].diffHunks[0];diagram.steps[0].evidence={filePath:h.filePath,startLine:parseInt(h.hunkHeader.split('+')[1])};return {...review,slides:[{...review.slides[0],title:'Architecture with annotations',d2Diagram:diagram,mermaidDiagram:null}]};};
+      // The section's hunk is src/command-queue.ts lines 1-8. The fixture's default contents (90 "const valueN" lines)
+      // do not match it, so the diff would end in "Couldn't match this file to its diff". Serve the file the hunk is from.
+      const before='export async function dispatch(command) {\\n  return worker.run(command);\\n}\\n';
+      const after='export async function dispatch(command) {\\n  const slot = await queue.acquire();\\n  try {\\n    return await worker.run(command);\\n  } finally {\\n    slot.release();\\n  }\\n}\\n';
+      const ours=(request)=>request.path.endsWith('src/command-queue.ts');
+      const read=window.electronAPI.getPrChangeFile,readAfter=window.electronAPI.getPrChangeFileAfter;
+      window.electronAPI.getPrChangeFile=(request,...rest)=>ours(request)?Promise.resolve({before:{kind:'text',content:before},after:{kind:'text',content:after}}):read(request,...rest);
+      window.electronAPI.getPrChangeFileAfter=(request,...rest)=>ours(request)?Promise.resolve({kind:'text',content:after}):readAfter(request,...rest);
       return true;
     })()`);
     await openExplanation(c, 1);

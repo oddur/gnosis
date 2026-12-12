@@ -289,7 +289,7 @@
       "suite": "tests/d2-browser.ts",
       "scene": "d2Explanation",
       "ready": ".review-narrative .d2-preview svg",
-      "note": "The fixture review gets the first D2 gallery example."
+      "note": "The fixture review gets the first D2 gallery example, and src/command-queue.ts gets the contents its hunk is from."
     },
     {
       "name": "explanation-brief",
@@ -303,7 +303,7 @@
       },
       "scene": "explanationBrief",
       "ready": "[data-explanation-section=\"0\"] [data-explanation-brief]",
-      "note": "Section 0 of an explanation with a saved Brief. Also used on gnosis.to."
+      "note": "Section 0 of an explanation with the screenshot Brief (tests/fixtures/explanation-brief-showcase.ts). Also used on gnosis.to and in the Open Graph card."
     },
     {
       "name": "triage",
