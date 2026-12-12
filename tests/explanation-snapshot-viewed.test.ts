@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  VIEWED_INDEX_KEY,
   VIEWED_KEY_PREFIX,
   openViewedStore,
   parseViewed,
@@ -55,7 +56,7 @@ void test('nothing readable is stored: no title, path, repo or text', () => {
   const store = openViewedStore(ids, () => storage);
   assert.equal(store.kind, 'local');
   store.save(toggleSnapshotSection(ids, new Set(), 1, ['src/command-queue.ts', 'src/worker.ts'], true).add(ids.sections[2]));
-  assert.equal(items.size, 1, 'one entry, and the probe is gone');
+  assert.deepEqual([...items.keys()].sort(), [ids.key, VIEWED_INDEX_KEY].sort(), 'the entry and the index, and the probe is gone');
   const written = [...items].flat().join('\n');
   const readable = [
     value.meta.repo,
@@ -116,4 +117,49 @@ void test('a section reads viewed from its files, or from its own mark without f
   marks = toggleSnapshotSection(ids, marks, 3, [], true);
   assert.equal(snapshotSectionViewed(ids, marks, 3, []), 'all');
   assert.deepEqual([...marks], [ids.sections[2]]);
+});
+
+void test('two tabs of one snapshot keep the changes of both', () => {
+  const ids = viewedIds(snapshot());
+  const { storage } = memoryStorage();
+  const [a, b] = [openViewedStore(ids, () => storage), openViewedStore(ids, () => storage)];
+  a.load();
+  b.load();
+  const [one, two, three] = ids.sections;
+  a.save(new Set([one, two]));
+  // B never saw A's marks: its own change goes over them, and A's stay.
+  assert.deepEqual([...b.save(new Set([three]))].sort(), [one, two, three].sort());
+  // A unmarks one of its own: B's mark stays, and A's removal holds.
+  assert.deepEqual([...a.save(new Set([two]))].sort(), [two, three].sort());
+  assert.deepEqual([...openViewedStore(ids, () => storage).load()].sort(), [two, three].sort());
+});
+
+void test('the least recently used snapshots lose their marks beyond the limit, and a full storage evicts and retries', () => {
+  const { items, storage } = memoryStorage();
+  const stores = [0, 1, 2, 3].map((n) => {
+    const ids = viewedIds(snapshot({ exportedAt: `2026-12-0${n + 1}T10:00:00.000Z` }));
+    return { ids, store: openViewedStore(ids, () => storage, 3) };
+  });
+  for (const { ids, store } of stores.slice(0, 3)) store.save(new Set([ids.sections[0]]));
+  // Opening the first again makes it the most recent: the second is now the oldest.
+  stores[0].store.load();
+  stores[3].store.save(new Set([stores[3].ids.sections[0]]));
+  assert.deepEqual(JSON.parse(items.get(VIEWED_INDEX_KEY) ?? '[]'), [stores[2].ids.key, stores[0].ids.key, stores[3].ids.key]);
+  assert.equal(items.has(stores[1].ids.key), false, 'the oldest is evicted');
+  // A quota error: older snapshots go, then the write succeeds.
+  let quota = 0;
+  const tight: ViewedStorage = {
+    ...storage,
+    setItem: (key, value) => {
+      if (key !== VIEWED_INDEX_KEY && !items.has(key) && quota-- > 0) throw new DOMException('full', 'QuotaExceededError');
+      storage.setItem(key, value);
+    },
+  };
+  const ids = viewedIds(snapshot({ exportedAt: '2026-12-09T10:00:00.000Z' }));
+  const store = openViewedStore(ids, () => tight);
+  quota = 1;
+  store.save(new Set([ids.sections[1]]));
+  assert.equal(store.kind, 'local', 'it stays in storage after the retry');
+  assert.equal(items.has(ids.key), true);
+  assert.equal(items.has(stores[2].ids.key), false, 'the oldest made room');
 });

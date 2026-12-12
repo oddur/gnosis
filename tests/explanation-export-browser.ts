@@ -1015,6 +1015,21 @@ void app.whenReady().then(async () => {
     await viewedWait(`!${workerBlock}.querySelector('.snapshot-diff').hidden&&${workerBlock}.querySelector('[data-file-fold]').getAttribute('aria-expanded')==='true'&&${workerBlock}.dataset.viewed!==undefined`, 'the header opens it again');
     await js(`${workerBlock}.querySelector('[data-file-viewed]').click()`);
     await viewedWait(`${workerBlock}.dataset.viewed===undefined&&${sectionAt(2)}.dataset.viewed==='none'`, 'unmarked');
+    // A one-file section: ticking its file folds the section. Read from inside its code, the heading comes back into
+    // view, and focus goes to its fold button.
+    await openFresh(fileUrl);
+    await wait(opened, 'the file opens for the one-file section');
+    const queueBlock = `${sectionAt(1)}.querySelector('[data-snapshot-file]')`;
+    await js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${queueBlock}.getBoundingClientRect().top-d.getBoundingClientRect().top+200})()`);
+    await viewedWait(`${sectionAt(1)}.getBoundingClientRect().top<document.querySelector('.snapshot-document').getBoundingClientRect().top`, 'read from inside section 1');
+    await js(`${queueBlock}.querySelector('[data-file-viewed]').click()`);
+    await viewedWait(
+      `${folded(1)}&&document.activeElement===${sectionAt(1)}.querySelector('[data-section-fold]')&&(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect();const h=${sectionAt(1)}.querySelector('h2').getBoundingClientRect();return h.top>=d.top-1&&h.bottom<=d.bottom})()`,
+      'the section folds with its heading in view and focus on its button'
+    );
+    await js(`${sectionAt(1)}.querySelector('[data-section-viewed]').click()`);
+    await viewedWait(`${sectionAt(1)}.dataset.viewed==='none'`, 'section 1 unmarked');
+
     // An encrypted file: marks made after unlock come back after the next unlock, under the same opaque ids.
     await js('localStorage.clear()');
     await openLocked(encryptedUrl);

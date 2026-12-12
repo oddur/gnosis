@@ -93,15 +93,36 @@ export interface ViewedStorage {
 /** Where a snapshot's marks are kept: `local` in the page's storage, or `memory` for the page's life only. */
 export interface ViewedStore {
   kind: 'local' | 'memory';
+  /** The stored key, for the window's `storage` event: another tab changed the marks. */
+  key: string;
   load(): Set<string>;
-  save(ids: ReadonlySet<string>): void;
+  /**
+   * Saves the marks, and gives back what is stored after it: this page's changes since it last loaded or saved, over
+   * what another tab of the same snapshot stored meanwhile, so neither overwrites the other's.
+   */
+  save(ids: ReadonlySet<string>): Set<string>;
+}
+
+/** The last-used list of the snapshots' keys, oldest first: one origin holds every file:// export's marks. */
+export const VIEWED_INDEX_KEY = `${VIEWED_KEY_PREFIX}index`;
+/** How many snapshots keep their marks: the least recently used beyond it lose theirs. */
+export const VIEWED_INDEX_LIMIT = 200;
+
+function readIndex(local: ViewedStorage): string[] {
+  try {
+    const value = JSON.parse(local.getItem(VIEWED_INDEX_KEY) ?? '[]') as unknown;
+    return Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string' && key.startsWith(VIEWED_KEY_PREFIX) && key !== VIEWED_INDEX_KEY) : [];
+  } catch {
+    return [];
+  }
 }
 
 /**
  * The marks' store for a snapshot. `storage` is a function, as reading `localStorage` itself throws where it is blocked
- * (a sandboxed frame without same-origin, some privacy settings). A store that fails to write once goes on in memory.
+ * (a sandboxed frame without same-origin, some privacy settings). A write that fails for room evicts the least recently
+ * used snapshots' marks and tries once more; a store that still can't write goes on in memory.
  */
-export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | undefined): ViewedStore {
+export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | undefined, limit = VIEWED_INDEX_LIMIT): ViewedStore {
   const known = new Set([...ids.sections, ...ids.files.values()]);
   let local: ViewedStorage | undefined;
   try {
@@ -112,25 +133,61 @@ export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | u
   } catch {
     local = undefined;
   }
+  const stored = () => {
+    try {
+      return parseViewed(local?.getItem(ids.key), known);
+    } catch {
+      return new Set<string>();
+    }
+  };
+  // What this page last read or wrote: its changes are measured from it.
+  let base = new Set<string>();
+  /** Writes the entry and moves its key to the index's end, evicting beyond the limit, or `evict` more for room. */
+  const write = (marks: ReadonlySet<string>, evict = 0) => {
+    if (!local) return;
+    const index = readIndex(local).filter((key) => key !== ids.key);
+    if (marks.size) index.push(ids.key);
+    const drop = Math.max(index.length - limit, Math.min(evict, index.length - (marks.size ? 1 : 0)));
+    for (const key of index.splice(0, Math.max(0, drop))) local.removeItem(key);
+    if (marks.size) local.setItem(ids.key, serializeViewed(marks));
+    else local.removeItem(ids.key);
+    local.setItem(VIEWED_INDEX_KEY, JSON.stringify(index));
+  };
   const store: ViewedStore = {
     kind: local ? 'local' : 'memory',
+    key: ids.key,
     load: () => {
+      base = stored();
+      // Opened again: the snapshot is the most recently used.
       try {
-        return parseViewed(local?.getItem(ids.key), known);
+        if (base.size) write(base);
       } catch {
-        return new Set();
+        // Kept as it was; the next save tries again.
       }
+      return new Set(base);
     },
     save: (marks) => {
-      if (!local) return;
-      try {
-        const kept = [...marks].filter((id) => known.has(id));
-        if (kept.length) local.setItem(ids.key, serializeViewed(kept));
-        else local.removeItem(ids.key);
-      } catch {
-        local = undefined;
-        store.kind = 'memory';
+      const kept = new Set([...marks].filter((id) => known.has(id)));
+      if (!local) {
+        base = kept;
+        return new Set(kept);
       }
+      const merged = stored();
+      for (const id of base) if (!kept.has(id)) merged.delete(id);
+      for (const id of kept) if (!base.has(id)) merged.add(id);
+      try {
+        write(merged);
+      } catch {
+        // Full: the oldest quarter of the other snapshots' marks go, then one more try.
+        try {
+          write(merged, Math.max(1, Math.ceil(readIndex(local).length / 4)));
+        } catch {
+          local = undefined;
+          store.kind = 'memory';
+        }
+      }
+      base = merged;
+      return new Set(merged);
     },
   };
   return store;

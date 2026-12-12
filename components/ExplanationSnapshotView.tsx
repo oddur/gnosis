@@ -337,13 +337,15 @@ function useSnapshotViewed(snapshot: ExplanationSnapshot): { ids: ViewedIds; mar
   useLayoutEffect(() => {
     document.documentElement.dataset.viewedStorage = store.kind;
   }, [store, marks]);
-  const set = useCallback(
-    (next: Set<string>) => {
-      store.save(next);
-      setState({ store, marks: next });
-    },
-    [store]
-  );
+  // Another tab of the same snapshot changed its marks: this one reads them.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === store.key || event.key === null) setState({ store, marks: store.load() });
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }, [store]);
+  const set = useCallback((next: Set<string>) => setState({ store, marks: store.save(next) }), [store]);
   return { ids, marks, set };
 }
 
@@ -451,7 +453,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   };
   const collapseViewed = () => {
     setOpenSections(new Set());
-    setFileFolds(new Map());
+    // Only viewed files fold again: an unviewed one the reader closed by hand stays as they left it.
+    setFileFolds((folds) => new Map([...folds].filter(([key]) => {
+      const [index, block] = key.split(':').map(Number);
+      return !pathViewed(sections[index - 1]?.files[block]?.path ?? '');
+    })));
   };
   // The section the reader is at, as the tab keeps it (lib/reader-navigation.ts): navigations set it and step from it;
   // only the reader's own scrolling hands it back to the page's position.
@@ -1179,7 +1185,13 @@ function SnapshotSectionView({
           open={fileOpen(i)}
           onViewed={(next, header) => {
             onFileViewed(file.path, next);
-            if (next) bringBack(header);
+            if (!next) return;
+            // The section's last unviewed file: the section folds, so it comes back into view with focus on its
+            // heading, as the Section viewed checkbox leaves it.
+            if (section.files.every((other) => other.path === file.path || fileViewed(other.path))) {
+              bringBack(sectionRef.current);
+              requestAnimationFrame(() => sectionRef.current?.querySelector<HTMLElement>('[data-section-fold]')?.focus({ preventScroll: true }));
+            } else bringBack(header);
           }}
           onFold={(next) => onFileFold(i, next)}
         />
@@ -1192,7 +1204,9 @@ function SnapshotSectionView({
     </>
   );
   const drawn = diagrams.length + (schema ? 1 : 0);
-  const parts = [drawn && `${drawn} ${drawn === 1 ? 'diagram' : 'diagrams'}`, section.files.length && `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`].filter(Boolean);
+  // Files by path, as the outline counts them: two blocks of one file are one file.
+  const uniqueFiles = new Set(section.files.map((file) => file.path)).size;
+  const parts = [drawn && `${drawn} ${drawn === 1 ? 'diagram' : 'diagrams'}`, uniqueFiles && `${uniqueFiles} ${uniqueFiles === 1 ? 'file' : 'files'}`].filter(Boolean);
   const bodyId = `${titleId}-body`;
   const codeId = `${titleId}-code`;
   return (
