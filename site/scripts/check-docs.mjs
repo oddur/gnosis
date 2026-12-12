@@ -456,9 +456,11 @@ function checkPages(docs, report) {
         `${doc.name}: group "${data.group}" is not one of ${DOCS_GROUPS.map((g) => `"${g}"`).join(', ')}.`
       );
     if (data.order) {
-      if (orders.has(data.order))
-        report.errors.push(`${doc.name}: order ${data.order} is also used by ${orders.get(data.order)}.`);
-      orders.set(data.order, doc.name);
+      // `order` sorts pages inside their group, so it must be unique within the group.
+      const key = `${data.group}:${data.order}`;
+      if (orders.has(key))
+        report.errors.push(`${doc.name}: order ${data.order} is also used by ${orders.get(key)} in "${data.group}".`);
+      orders.set(key, doc.name);
     }
   }
   report.stats.pages = docs.length;
