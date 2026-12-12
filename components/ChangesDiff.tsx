@@ -24,6 +24,7 @@ import { LoadingIndicator } from './LoadingState';
 import { ELSEWHERE, HeaderRow, HunkScopeLabel, TopLevelLabel, elsewhereBody, hiddenBody, hiddenLabel, type HeaderTag, type SinceLabel } from './DiffHunkHeader';
 import { hunkTagInfo, shownByTagFilter, viewHunkTag, type DiffHunkTags } from '../lib/hunk-tags';
 import { DIFF_HOST_STYLE as diffStyle } from '../lib/diff-host-style';
+import { pinnedByBox } from '../lib/pinned-bars';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
 import { diffRenderCacheKey } from '../lib/diff-render-key';
@@ -2177,10 +2178,7 @@ export function ChangesDiff<A>({
     // state is read from the headers' boxes, for the one case the thresholds cannot see: a header partly in view by
     // exactly as much before a jump as after it. One read of this diff's box, and of its headers' when it is in view.
     // Each bar whose pinned state its box says is not the one marked; undefined while this diff is out of view.
-    // A bar with an edge within a pixel of the line is a tie, and keeps its mark. With the scroller at a fractional top
-    // (under a toolbar of fractional height), the observer marked a bar pinned whose bottom sat 0.11px above the line
-    // by its fractional box; read strictly, it stayed "misread" with nothing left to mark it again, and
-    // 'pinned-headers' never settled (macOS resize suite, after #802).
+    // A bar with an edge within a pixel of the line is a tie, and keeps its mark (lib/pinned-bars.ts).
     const misread = () => {
       if (height === undefined) return;
       const view = scroller.getBoundingClientRect();
@@ -2188,10 +2186,8 @@ export function ChangesDiff<A>({
       if (box.bottom <= view.top || box.top >= view.bottom) return;
       const line = view.top + height - air;
       return [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
-        const r = bar.getBoundingClientRect();
-        if (Math.abs(r.bottom - line) < 1 || Math.abs(r.top - line) < 1) return [];
-        const stuckNow = r.bottom > line && r.top < view.bottom && r.top < line;
-        return stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
+        const stuckNow = pinnedByBox(bar.getBoundingClientRect(), line, view.bottom);
+        return stuckNow !== undefined && stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
       });
     };
     const recheck = () => {
