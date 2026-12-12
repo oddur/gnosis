@@ -17,6 +17,8 @@ import {
   sliceMoves,
   slicePr,
   sliceRequests,
+  declarationName,
+  topLevelName,
   triviaLines,
   type HunkSlice,
   type HunkSlices,
@@ -286,6 +288,76 @@ void describe('slicing other files', () => {
     // The class's own lines (its header and fields) are a part of it, not the first method's.
     assert.ok(labels.includes('class Store (part)'));
     assert.equal(labels.at(-1), 'function openStore(), function storeSize()');
+  });
+
+  void test('top-level declarations go by their names, never their values', async () => {
+    const rust = [
+      'use std::sync::Arc;',
+      '',
+      'const LIMIT_CODE: &str = "LIMIT_REACHED";',
+      'const RETRY_CODE: &str = "RETRY, LATER";',
+      '',
+      '/// Said when the queue is full.',
+      'pub const LIMIT_MESSAGE: &str = "The queue is full, so try again later";',
+      '',
+      'pub(crate) static mut COUNTER: u32 = 0;',
+      '',
+      'pub struct Queue {',
+      '    items: Vec<Arc<u32>>,',
+      '}',
+      '',
+    ].join('\n');
+    const script = ["import { join } from 'node:path';", '', "export const ROOT = join('a', 'b');", '', 'let { a, b } = pair();', ''].join('\n');
+    const files = requests([
+      { path: 'src/queue.rs', after: rust },
+      { path: 'src/root.ts', after: script },
+    ]);
+    const sliced = await slices(files);
+    const names = (file: string) => ofFile(sliced, file).slices.flatMap((slice) => slice.symbols.map((symbol) => symbol.label));
+    const queue = names('src/queue.rs');
+    // Two declarations in one run of lines: both go by name.
+    for (const name of ['const LIMIT_CODE, const RETRY_CODE', 'const LIMIT_MESSAGE', 'static mut COUNTER', 'struct Queue']) assert.ok(queue.includes(name), `${name} in ${queue.join(' | ')}`);
+    assert.ok(!queue.some((name) => /=|"/.test(name)), queue.join(' | '));
+    const root = names('src/root.ts');
+    assert.ok(root.includes('const ROOT'), root.join(' | '));
+    // A line that names nothing on its own keeps its text.
+    assert.ok(root.some((name) => name.startsWith('let { a, b }')), root.join(' | '));
+  });
+
+  void test('a declaration name is its keyword and identifier, in every language that has top-level code', () => {
+    assert.equal(declarationName('pub const MAX: usize = 4;', 'rust'), 'const MAX');
+    assert.equal(declarationName('static  mut COUNT: u32 = 0;', 'rust'), 'static mut COUNT');
+    assert.equal(declarationName('use std::sync::Arc;', 'rust'), undefined);
+    assert.equal(declarationName("export const LIMIT = 'a, b';", 'typescript'), 'const LIMIT');
+    assert.equal(declarationName('var $el = 1', 'javascript'), 'var $el');
+    assert.equal(declarationName('const Timeout = 5 * time.Second', 'go'), 'const Timeout');
+    assert.equal(declarationName('const (', 'go'), undefined);
+    assert.equal(declarationName('TIMEOUT: float = 2.5', 'python'), 'TIMEOUT');
+    assert.equal(declarationName('if a == b:', 'python'), undefined);
+    for (const keyword of ['else', 'try', 'finally', 'except']) assert.equal(declarationName(`${keyword}: x = 1`, 'python'), undefined, keyword);
+    // More than one name keeps the line's text; a comma inside a value is not another name.
+    assert.equal(declarationName('var a, b = 1', 'javascript'), undefined);
+    assert.equal(declarationName('let x = 1, y = 2;', 'typescript'), undefined);
+    // Go names every variable of a list, before its type.
+    assert.equal(declarationName('var a, b int', 'go'), 'var a, b');
+    assert.equal(declarationName('const TEXT = f("a, b", [c, d]);', 'typescript'), 'const TEXT');
+    assert.equal(declarationName('const MAX: usize = 4;', undefined), undefined);
+  });
+
+  void test('a run of top-level lines goes by its declarations only when every line is one that ends there', () => {
+    const consts = Array.from({ length: 40 }, (_, i) => `const C${i}: u8 = ${i};`);
+    const forty = topLevelName(consts, 'rust');
+    assert.match(forty, /^const C0, const C1, const C2 and 37 more$/);
+    assert.ok(forty.length <= 60);
+    // A comment's comma is not another name.
+    assert.equal(topLevelName(['const A = 1; // a, b'], 'typescript'), 'const A');
+    assert.equal(topLevelName(['X = 1  # a, b'], 'python'), 'X');
+    // Lines inside a string, code that declares nothing, and a declaration that goes on keep the first line's text.
+    assert.equal(topLevelName(['const page = `', 'let x = 1', '`;'], 'typescript'), 'const page = `');
+    assert.equal(topLevelName(['DOC = """', 'X = 1', '"""'], 'python'), 'DOC = """');
+    assert.equal(topLevelName(['TIMEOUT = 5', 'connect()'], 'python'), 'TIMEOUT = 5');
+    assert.equal(topLevelName(['const LONG: &str =', '    "value";'], 'rust'), 'const LONG: &str =');
+    assert.equal(topLevelName([`const A: &'static str = "a";`, `const B: &'static str = "b";`], 'rust'), 'const A, const B');
   });
 
   void test('a file with no grammar keeps its whole hunk', async () => {

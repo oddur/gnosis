@@ -52,6 +52,16 @@ export interface ShareLinkPreview {
   summary?: string;
 }
 
+export interface ShareRemoteLink {
+  id: string;
+  createdAt: number | null;
+  expiresAt: number | null;
+  expired: boolean;
+  previewTitle: string | null;
+  /** Total blob fetches: the owner-only view count. */
+  views: number | null;
+}
+
 export interface ShareCreated {
   id: string;
   deleteToken: string;
@@ -201,6 +211,26 @@ export function createShareClient(options: { origin?: string; fetch?: typeof fet
         throw new ShareApiError('bad_response', 'gnosis.to didn’t confirm the link. No link was made.');
       const expiresAt = typeof body.expiresAt === 'string' ? Date.parse(body.expiresAt) : null;
       return { id: body.id, deleteToken: body.deleteToken, expiresAt: expiresAt !== null && Number.isFinite(expiresAt) ? expiresAt : null };
+    },
+    /** The account's links, as gnosis.to knows them: no keys and no plaintext but the opted-in preview. */
+    async listLinks(accessToken: string): Promise<ShareRemoteLink[]> {
+      const { body } = await call('GET', '/api/me/links', { token: accessToken });
+      if (!isObject(body) || !Array.isArray(body.links)) throw new ShareApiError('bad_response', 'gnosis.to sent an answer Gnosis can’t read.');
+      const time = (value: unknown) => (typeof value === 'string' && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null);
+      return body.links.filter(isObject).flatMap((link) => {
+        if (typeof link.id !== 'string' || !ID.test(link.id)) return [];
+        const preview = isObject(link.preview) && typeof link.preview.title === 'string' ? link.preview.title : null;
+        return [
+          {
+            id: link.id,
+            createdAt: time(link.createdAt),
+            expiresAt: time(link.expiresAt),
+            expired: link.expired === true,
+            previewTitle: preview,
+            views: Number.isSafeInteger(link.views) && (link.views as number) >= 0 ? (link.views as number) : null,
+          },
+        ];
+      });
     },
     /** Deletes a link with the owner's session, or with its delete token (which works after sign-out). */
     async deleteLink(id: string, auth: { accessToken?: string; deleteToken?: string }): Promise<void> {

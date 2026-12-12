@@ -658,6 +658,8 @@ export interface Preferences {
   /** Settings › Integrations › Terminal: the worktree terminal's font. See lib/terminal-font.ts. */
   terminalFont?: import('./terminal-font').TerminalFontPreferences;
   showInlineExplanations?: boolean;
+  /** Share link: whether "Post the link as a comment on the PR" was last on, per repository (`owner/name`). */
+  shareCommentRepos?: Record<string, boolean>;
   /** Settings › Review › "Show changed symbols in the file tree" (Beta): on unless false. See lib/tree-symbols.ts. */
   treeSymbols?: boolean;
   /**

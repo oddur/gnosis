@@ -364,6 +364,14 @@ void app.whenReady().then(async () => {
       ),
       false
     );
+    // Share, in plain sight on the toolbar: an outline button with its label, which opens the Share link dialog.
+    const share = "document.querySelector('.review-toolbar [data-share-open]')";
+    assert.equal(await js(`${share}?.checkVisibility()&&${share}.textContent.trim()==='Share'&&!${share}.disabled`), true, 'the Share button');
+    assert.equal(await js(`${share}.dataset.variant`), 'outline', 'outline, not a second filled action');
+    await js(`${share}.click()`);
+    await wait("document.querySelector('.share-link-dialog[data-share-state]')?.dataset.shareState==='signed-out'");
+    await js("[...document.querySelectorAll('.share-link-dialog button')].find(b=>b.textContent.trim()==='Cancel').click()");
+    await wait("!document.querySelector('.share-link-dialog')");
     assert.equal(await js('document.querySelector(\'[aria-label="Previous section"]\').disabled'), true);
     // Next names its shortcut, as Previous does.
     assert.match(await js<string>("document.querySelector('.explanation-next-section').title"), /J\)$/);

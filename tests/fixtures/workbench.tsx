@@ -676,7 +676,8 @@ if (cantTellScenario !== null) {
   if (review.slides[1]) review.slides[1].groundingRemoved = 2;
 }
 // Code-class tags (lib/hunk-tags.ts), with `?hunk-tags`: the explanation tags some hunks it shows. With the parity
-// fixture, src/scope.ts's first hunk is Security and its second API (tests/pr-changes-browser.ts); else the first two
+// fixture, src/scope.ts's first hunk is Security, its second API and section 4's test slice Tests
+// (tests/pr-changes-browser.ts); else the first two
 // sections' first hunks are Concurrency (tests/explanation-tab-browser.ts), for the count line's two jumps.
 const hunkTagsScenario = new URLSearchParams(location.search).has('hunk-tags');
 if (hunkTagsScenario) {
@@ -688,6 +689,8 @@ if (hunkTagsScenario) {
   if (parityScenario) {
     tag(0, 0, 'security');
     tag(0, 1, 'api');
+    // Section 4's test slice, whose hunk header is also the gap over the changes the section leaves out.
+    tag(3, 2, 'tests');
   } else {
     tag(0, 0, 'concurrency');
     tag(1, 0, 'concurrency');
@@ -1980,6 +1983,8 @@ if (updateScenario) {
     },
   });
 }
+// Share link (components/ShareLinkDialog.tsx): signed out, so the dialog opens on its sign-in step.
+Object.assign(mocks, { shareStatus: () => Promise.resolve({ signedIn: false, login: null }) });
 // Settings › Diagnostics › Sync health and the open PR's refresh on focus. Tests seed `window.fixtureSyncHealth` and read
 // `window.fixtureFocusRefreshes` and `window.fixtureSyncHealthChecks`.
 {

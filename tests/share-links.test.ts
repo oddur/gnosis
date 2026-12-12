@@ -7,6 +7,7 @@ import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explana
 import { GITHUB_DEVICE_PAGE, createShareClient } from '../lib/share-client';
 import { decryptPayload, importShareKey, parseShareFragment } from '../lib/share-crypto';
 import { checkShareOptions, createShareService, type StoredShareLink } from '../src/share-service';
+import { prOfUrl, shareCommentBody, shareCommentHint } from '../lib/share-comment';
 import { exportFixtureReview } from './fixtures/explanation-export';
 
 /**
@@ -43,6 +44,8 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
   const deleteTokens = new Map<string, string>();
   let next = 0;
   let createStatus = 201;
+  // Refuses the owner's delete as gnosis.to would for another account's link, or one it can't find for this account.
+  let refuseOwner: 403 | 404 | undefined;
   // Holds the next create's answer until the test releases it.
   let gate: Promise<void> | undefined;
   const session = () => {
@@ -102,9 +105,31 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
       deleteTokens.set(id, deleteToken);
       return json({ id, version: 1, deleteToken, expiresAt: input.expiresInDays ? new Date(Date.UTC(2026, 11, 14)).toISOString() : null }, 201);
     }
+    if (route === 'GET /api/me/links') {
+      if (!authed) return error(401, 'unauthorized');
+      return json({
+        account: { id: 1001, login: 'octo' },
+        bytesUsed: 0,
+        bytesLimit: 1e9,
+        links: [...links].map(([id, link]) => ({
+          id,
+          createdAt: new Date(Date.UTC(2026, 11, 7, 12)).toISOString(),
+          updatedAt: new Date(Date.UTC(2026, 11, 7, 12)).toISOString(),
+          expiresAt: null,
+          expired: false,
+          preview: link.preview,
+          versions: 1,
+          latest: 1,
+          bytes: 100,
+          views: 3,
+        })),
+      });
+    }
     const remove = /^DELETE \/api\/links\/(\w+)$/.exec(route);
     if (remove) {
       const id = remove[1];
+      if (!links.has(id)) return error(404, 'not_found');
+      if (authed && refuseOwner) return error(refuseOwner, refuseOwner === 403 ? 'forbidden' : 'not_found');
       if (authed) deleted.push({ id, by: 'owner' });
       else if (headers['x-delete-token'] && headers['x-delete-token'] === deleteTokens.get(id)) deleted.push({ id, by: 'token' });
       else return error(401, 'unauthorized');
@@ -120,6 +145,9 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
     links,
     deleted,
     access,
+    refuseOwner: (status: 403 | 404 | undefined) => {
+      refuseOwner = status;
+    },
     hold: () => {
       let release = () => {};
       gate = new Promise<void>((resolve) => (release = resolve));
@@ -328,6 +356,57 @@ void test('an expired access token is refreshed once; a refused refresh signs ou
   assert.equal(revoked.worker.links.size, 0);
 });
 
+void test('Settings › Shared links: titles and keys from this device, views from gnosis.to, Copy link and Delete', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  const first = await context.service.createLink(value, {}, ['klang/engine']);
+  const second = await context.service.createLink(value, {}, []);
+  // A link of this account that another device made: gnosis.to lists it, with no title and no key here.
+  context.worker.links.set('X00000000000000000000A', { envelope: {}, preview: null, expiresInDays: null });
+
+  const list = await context.service.listLinks();
+  assert.equal(list.signedIn, true);
+  assert.equal(list.login, 'octo');
+  const byId = new Map(list.rows.map((row) => [row.id, row]));
+  assert.equal(byId.get(first.id)?.title, value.meta.title);
+  assert.deepEqual(byId.get(first.id)?.repos, ['klang/engine']);
+  assert.equal(byId.get(first.id)?.views, 3);
+  assert.equal(byId.get(first.id)?.hasKey, true);
+  assert.equal(byId.get('X00000000000000000000A')?.hasKey, false);
+  assert.equal(byId.get('X00000000000000000000A')?.title, 'Untitled link');
+  // The rows carry no key; Copy link asks for the URL, rebuilt from the key kept here.
+  assert.equal(JSON.stringify(list).includes(parseShareFragment(new URL(first.url).hash).get('key') ?? '?'), false);
+  assert.equal(await context.service.linkUrl(first.id), first.url);
+  await assert.rejects(context.service.linkUrl('X00000000000000000000A'), /not on this device/);
+
+  // Delete, signed in: gone from gnosis.to and from this device.
+  await context.service.deleteLink(first.id);
+  assert.equal(context.worker.links.has(first.id), false);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: first.id, by: 'owner' });
+  assert.equal((await context.service.listLinks()).rows.some((row) => row.id === first.id), false);
+
+  // Signed out: this device's links still list, without views, and Delete uses the link's delete token.
+  await context.service.signOut();
+  const offline = await context.service.listLinks();
+  assert.equal(offline.signedIn, false);
+  assert.deepEqual(offline.rows.map((row) => [row.id, row.views]), [[second.id, null]]);
+  await context.service.deleteLink(second.id);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: second.id, by: 'token' });
+  assert.deepEqual((await context.service.listLinks()).rows, []);
+});
+
+void test('a link gnosis.to no longer has is forgotten on Delete; one with no token here needs sign-in', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  context.worker.links.delete(made.id);
+  await context.service.deleteLink(made.id);
+  assert.deepEqual(await context.service.storedLinks(), []);
+  await context.service.signOut();
+  await assert.rejects(context.service.deleteLink('X00000000000000000000A'), /Sign in to gnosis.to/);
+});
+
 void test('sign out ends the session on gnosis.to and here; the links and their keys stay', async () => {
   const context = setup();
   await signIn(context);
@@ -449,5 +528,270 @@ void test('a sign-in that can’t be saved is not kept in memory: still signed o
     assert.deepEqual(await context.service.status(), { signedIn: false, login: null });
   } finally {
     fs.chmodSync(context.dir, 0o700);
+  }
+});
+
+void test('Delete can delete the PR comment that posted the link too; if only that fails, the link stays deleted', async () => {
+  const deletedComments: unknown[] = [];
+  let failComment = false;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const linksFile = path.join(dir, 'share-links.enc');
+  const worker = fakeWorker();
+  // A new service per step reads the list again, after the test wrote a comment into it.
+  const service = () =>
+    createShareService({
+      client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+      linkOrigin: ORIGIN,
+      encryption,
+      sessionFile: path.join(dir, 'share-session.enc'),
+      linksFile,
+      version: '9.9.9',
+      now: () => worker.clock.now,
+      wait: (ms) => {
+        worker.clock.now += ms;
+        return Promise.resolve();
+      },
+      deleteComment: (comment) => {
+        if (failComment) return Promise.reject(new Error('GitHub said no'));
+        deletedComments.push(comment);
+        return Promise.resolve();
+      },
+    });
+  const first = service();
+  await first.completeSignIn((await first.beginSignIn()).id);
+  const value = await snapshot();
+  // A link with the comment that posted it, as the PR comment option records it.
+  const withComment = async () => {
+    const made = await service().createLink(value, {}, ['klang/engine']);
+    const list = JSON.parse(encryption.decrypt(fs.readFileSync(linksFile))) as StoredShareLink[];
+    fs.writeFileSync(linksFile, encryption.encrypt(JSON.stringify(list.map((link) => (link.id === made.id ? { ...link, comment: { repo: 'klang/engine', pr: 120, id: 77 } } : link)))));
+    return made.id;
+  };
+
+  const kept = await withComment();
+  assert.equal((await service().listLinks()).rows.find((row) => row.id === kept)?.hasComment, true);
+  assert.deepEqual(await service().deleteLink(kept), {}, 'not asked: the comment stays');
+  assert.deepEqual(deletedComments, []);
+
+  const failing = await withComment();
+  failComment = true;
+  assert.match((await service().deleteLink(failing, { deleteComment: true })).commentError ?? '', /link was deleted, but the PR comment couldn’t be/);
+  assert.equal(worker.links.has(failing), false, 'the link is deleted all the same');
+  failComment = false;
+
+  const both = await withComment();
+  assert.deepEqual(await service().deleteLink(both, { deleteComment: true }), {});
+  assert.deepEqual(deletedComments, [{ repo: 'klang/engine', pr: 120, id: 77 }]);
+});
+
+void test('Copy link copies in the main process; the renderer never gets a key', async () => {
+  const copied: string[] = [];
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    copyText: (text) => copied.push(text),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, []);
+  await service.copyLink(made.id);
+  assert.deepEqual(copied, [made.url]);
+  await assert.rejects(service.copyLink('X00000000000000000000A'), /not on this device/);
+});
+
+void test('Delete falls back to the delete token when the session is refused, lapsed or doesn’t find the link', async () => {
+  const context = setup();
+  await signIn(context);
+  const value = await snapshot();
+  // The session lapsed and can't be refreshed: the delete token still deletes it.
+  const lapsed = await context.service.createLink(value, {}, []);
+  context.worker.revokeAll();
+  context.clock.now += 2 * 60 * 60 * 1000;
+  await context.service.deleteLink(lapsed.id);
+  assert.deepEqual(context.worker.deleted.at(-1), { id: lapsed.id, by: 'token' });
+  assert.deepEqual(await context.service.storedLinks(), []);
+});
+
+void test('a list of links the keychain can’t open: gnosis.to’s links still list and delete, and the list says why', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  // A fresh service, so nothing is cached, over a links file it can't read.
+  fs.writeFileSync(path.join(context.dir, 'share-links.enc'), 'not something the keychain wrote');
+  const fresh = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: context.worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(context.dir, 'share-session.enc'),
+    linksFile: path.join(context.dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => context.clock.now,
+  });
+  const list = await fresh.listLinks();
+  assert.match(list.localError ?? '', /Could not unlock/);
+  assert.deepEqual(list.rows.map((row) => [row.id, row.hasKey]), [[made.id, false]]);
+  assert.deepEqual(await fresh.deleteLink(made.id), {});
+  assert.equal(context.worker.links.has(made.id), false);
+  assert.equal(fs.readFileSync(path.join(context.dir, 'share-links.enc'), 'utf8'), 'not something the keychain wrote', 'the unreadable file is left alone');
+});
+
+void test('a link of this account that gnosis.to doesn’t list is marked, never forgotten; views must be a count', async () => {
+  const context = setup();
+  await signIn(context);
+  const made = await context.service.createLink(await snapshot(), {}, []);
+  assert.equal((await context.service.storedLinks())[0].owner, 1001);
+  context.worker.links.delete(made.id);
+  // Just made: it may not be listed yet, so it isn't flagged.
+  assert.equal((await context.service.listLinks()).rows[0].notFound, undefined);
+  context.clock.now += 11 * 60 * 1000;
+  const row = (await context.service.listLinks()).rows[0];
+  assert.deepEqual([row.id, row.notFound, row.hasKey], [made.id, true, true]);
+  assert.equal((await context.service.storedLinks()).length, 1, 'the key is kept');
+
+  // A listed link kept without an owner gets this account's.
+  const unowned = await context.service.createLink(await snapshot(), {}, []);
+  const file = path.join(context.dir, 'share-links.enc');
+  const list = JSON.parse(encryption.decrypt(fs.readFileSync(file))) as StoredShareLink[];
+  fs.writeFileSync(file, encryption.encrypt(JSON.stringify(list.map(({ owner: _owner, ...link }) => link))));
+  const fresh = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: context.worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(context.dir, 'share-session.enc'),
+    linksFile: file,
+    version: '9.9.9',
+    now: () => context.clock.now,
+  });
+  await fresh.listLinks();
+  const owners = new Map((await fresh.storedLinks()).map((link) => [link.id, link.owner]));
+  assert.equal(owners.get(unowned.id), 1001);
+  assert.equal(owners.get(made.id), undefined, 'not listed: no owner is guessed');
+
+  const client = createShareClient({
+    origin: ORIGIN,
+    fetch: () => Promise.resolve(Response.json({ links: [1, -1, 2.5, '3', null].map((views, i) => ({ id: `V${String(i).padStart(21, '0')}`, views })) })),
+  });
+  assert.deepEqual((await client.listLinks('t')).map((link) => link.views), [1, null, null, null, null]);
+});
+
+void test('Delete falls back to the delete token when gnosis.to refuses the owner (403) or doesn’t find the link (404)', async () => {
+  for (const status of [403, 404] as const) {
+    const context = setup();
+    await signIn(context);
+    const made = await context.service.createLink(await snapshot(), {}, []);
+    context.worker.refuseOwner(status);
+    await context.service.deleteLink(made.id);
+    assert.deepEqual(context.worker.deleted.at(-1), { id: made.id, by: 'token' }, String(status));
+    assert.equal(context.worker.links.has(made.id), false);
+    assert.deepEqual(await context.service.storedLinks(), []);
+  }
+});
+
+void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
+  const url = `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`;
+  const body = shareCommentBody(url);
+  assert.ok(body.includes(url), 'the full link, key included');
+  assert.match(body, /<sub>[^<]*Gnosis[^<]*<\/sub>/, 'one muted line naming Gnosis');
+  assert.equal(body.split('\n').filter(Boolean).length, 2);
+  assert.equal(/\p{Extended_Pictographic}/u.test(body), false, 'no emoji');
+  assert.equal(shareCommentHint(true).confirm, false, 'private: a hint');
+  assert.equal(shareCommentHint(false).confirm, true, 'public: a confirmation');
+  assert.match(shareCommentHint(false).text, /public/);
+  assert.equal(shareCommentHint(null).confirm, true, 'unknown: treated as public');
+  assert.deepEqual(prOfUrl('https://github.com/klang/engine/pull/120'), { repo: 'klang/engine', number: 120 });
+  assert.equal(prOfUrl('https://github.com/klang/engine/issues/120'), null);
+  assert.deepEqual(prOfUrl('https://github.com/klang/engine/pull/120/files?w=1#diff-1'), { repo: 'klang/engine', number: 120 });
+  assert.equal(prOfUrl('https://github.com/klang/engine/pull/120x'), null);
+});
+
+void test('posting a made link as a PR comment sends the full link and keeps the comment id with it', async () => {
+  let lookupFails = false;
+  const posts: { prUrl: string; body: string }[] = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const worker = fakeWorker();
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    postComment: (prUrl, body) => {
+      posts.push({ prUrl, body });
+      return Promise.resolve({ commentId: 77 });
+    },
+    // The PR already has a comment with the second link (a post whose answer was lost).
+    findComment: (_prUrl, needle) => (lookupFails ? Promise.reject(new Error('GitHub is down')) : Promise.resolve(needle.includes(lost.id) ? 88 : undefined)),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  const lost = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  // Only links this device made, so never before the upload was confirmed; only GitHub PRs.
+  await assert.rejects(service.postLinkComment('X00000000000000000000A', 'https://github.com/klang/engine/pull/120'), /not on this device/);
+  await assert.rejects(service.postLinkComment(made.id, 'https://example.com/pull/1'), /not of a GitHub PR/);
+  assert.equal(posts.length, 0);
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].body.includes(made.url), 'the full link');
+  assert.deepEqual((await service.storedLinks()).find((link) => link.id === made.id)?.comment, { repo: 'klang/engine', pr: 120, id: 77 });
+  assert.equal((await service.listLinks()).rows.find((row) => row.id === made.id)?.hasComment, true);
+  // Posted already: never twice.
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  // Another repository's PR is refused.
+  await assert.rejects(service.postLinkComment(made.id, 'https://github.com/other/repo/pull/1'), /not of this PR’s repository/);
+  // A retry adopts the comment that a lost answer had posted, rather than posting again.
+  assert.deepEqual(await service.postLinkComment(lost.id, 'https://github.com/klang/engine/pull/120', { retry: true }), { commentId: 88 });
+  assert.equal(posts.length, 1);
+  // Repository names compare without case.
+  const cased = await service.createLink(await snapshot(), {}, ['Klang/Engine']);
+  await service.postLinkComment(cased.id, 'https://github.com/klang/engine/pull/120');
+  assert.equal(posts.length, 2);
+  // A retry whose check fails posts nothing.
+  lookupFails = true;
+  const unsure = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  await assert.rejects(service.postLinkComment(unsure.id, 'https://github.com/klang/engine/pull/120', { retry: true }), /Couldn’t check whether the comment was already posted/);
+  assert.equal(posts.length, 2);
+});
+
+void test('a posted comment whose id can’t be kept says so, rather than failing quietly', { skip: process.platform === 'win32' }, async () => {
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    postComment: () => Promise.resolve({ commentId: 77 }),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  fs.chmodSync(dir, 0o500);
+  try {
+    await assert.rejects(service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), /comment was posted, but Gnosis couldn’t keep its id/);
+  } finally {
+    fs.chmodSync(dir, 0o700);
   }
 });

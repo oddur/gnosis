@@ -20,8 +20,9 @@ import { checkSharedReader } from './share-reader-check';
  * Encrypted (lib/passphrase-crypto.ts): the dialog's Encrypt choices, and a file that opens on a passphrase screen,
  * refuses a wrong passphrase, then shows the same reader as the plain file, `#s=` included. A link's `#pass=` opens it
  * without the screen and leaves the URL, and the dialog offers that link ending after an encrypted export. Share link's
- * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out. Last,
- * the same snapshot as a shared link, in the share Worker's pages (tests/share-reader-check.ts).
+ * dialog runs on a fake gnosis.to: sign-in with GitHub's code, then a link with Copy, preview text and Sign out;
+ * Settings › Shared links lists links with Copy link and Delete. Last, the same snapshot as a shared link, in the share
+ * Worker's pages (tests/share-reader-check.ts).
  */
 void app.whenReady().then(async () => {
   const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
@@ -202,6 +203,7 @@ void app.whenReady().then(async () => {
     assert.equal(await dj("!!document.querySelector('[data-share-encrypted]')"), true, 'the line on who can open the link');
     await dj("document.querySelector('[data-share-copy]').click()");
     await shareWait(`window.__copied.at(-1)===${JSON.stringify(link)}`, 'Copy copies the link');
+    assert.deepEqual(await dj('window.__share.comments'), [], 'the comment option is off by default: no post');
     // Signed in already: opted-in preview text starts as the explanation's title, and Sign out signs out.
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
@@ -242,6 +244,61 @@ void app.whenReady().then(async () => {
     await dj("document.querySelector('[data-share-sign-in]').click()");
     await shareWait(`${shareState('code')}&&!!document.querySelector('[data-share-user-code]')`, 'Sign in with GitHub shows the code');
     assert.equal(await dj('window.__share.webStarts'), 0, 'no browser sign-in was started');
+    // "Post the link as a comment on the PR", on a private repository: its hint, then one post of the made link.
+    const ready = (label: string) => shareWait("document.querySelector('[data-share-create]')?.disabled===false&&!!document.querySelector('[data-share-post-comment]')", label);
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows');
+    assert.equal(await dj("document.querySelector('[data-share-post-comment]').checked"), false, 'off by default');
+    assert.equal(await dj("!!document.querySelector('[data-share-comment-hint]')&&!document.querySelector('[data-share-comment-public]')"), true, 'the private hint');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'", 'the comment is posted');
+    const posted = await dj<{ linkId: string; prUrl: string }[]>('window.__share.comments');
+    assert.equal(posted.length, 1, 'one post');
+    assert.equal(posted[0].linkId, 'L000000000000000000001', 'of the link made');
+    assert.match(posted[0].prUrl, /^https:\/\/github\.com\/klang\/engine\/pull\/\d+$/, 'on the explanation’s PR');
+    // A failed post: the link stays with Copy, and Retry posts it.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&comment-fail`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows again');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='failed'&&!!document.querySelector('[data-share-comment-retry]')", 'a failed post offers Retry');
+    assert.equal(await dj("!!document.querySelector('[data-share-url]')?.value&&!!document.querySelector('[data-share-copy]')"), true, 'the link stays, with Copy');
+    await dj('window.__commentFix()');
+    await dj("document.querySelector('[data-share-comment-retry]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'&&window.__share.comments.length===1", 'Retry posts it');
+    // A public repository: the stronger warning, and Create waits for "Post it anyway".
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&public`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows on a public repository');
+    assert.equal(await dj("!!document.querySelector('[data-share-comment-public]')"), true, 'the public warning');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===true&&!!document.querySelector('[data-share-comment-confirm]')", 'Create waits for the confirmation');
+    await dj("document.querySelector('[data-share-comment-confirm]').click()");
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'confirmed, Create is ready');
+
+    // Settings › Shared links (components/SharedLinksSettings.tsx): each link with its title and views, Copy link for a
+    // link whose key is here, "Link key not on this device" for one whose key isn't, and Delete after a confirmation.
+    await loadWorkbenchPage(fixture, `${shareUrl.replace('&share', '')}&shared-links`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await dj(stubClipboard);
+    await shareWait("document.querySelector('[data-testid=shared-links]')?.dataset.state==='ready'&&document.querySelectorAll('[data-shared-link]').length===2", 'the shared links list');
+    const row = (id: string) => `document.querySelector('[data-shared-link=${id}]')`;
+    assert.equal(await dj(`${row('L000000000000000000001')}.textContent.includes('12 views')`), true, 'the view count');
+    assert.equal(await dj(`!!${row('L000000000000000000002')}.querySelector('[data-shared-link-no-key]')&&${row('L000000000000000000002')}.querySelector('[data-shared-link-copy]').disabled`), true, 'no key, no Copy link');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-copy]').click()`);
+    await shareWait("window.__copied.at(-1)?.startsWith('https://gnosis.to/e/L000000000000000000001#key=')", 'Copy link copies the full link');
+    await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-delete]').click()`);
+    await shareWait(`!!${row('L000000000000000000002')}?.querySelector('[data-shared-link-confirm-delete]')`, 'Delete asks first');
+    assert.equal(await dj(`!!${row('L000000000000000000002')}.querySelector('[data-shared-link-delete-comment]')`), false, 'no comment, no offer');
+    assert.deepEqual(await dj('window.__shareDeleted'), [], 'nothing deleted before the confirmation');
+    await dj(`${row('L000000000000000000002')}.querySelector('[data-shared-link-confirm-delete]').click()`);
+    await shareWait("document.querySelectorAll('[data-shared-link]').length===1&&window.__shareDeleted.length===1", 'Delete removes the link');
+    assert.deepEqual(await dj('window.__shareDeleted'), ['L000000000000000000002']);
+    // A link posted in a PR comment: Delete offers to delete the comment too, on by default.
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-delete]').click()`);
+    await shareWait(`${row('L000000000000000000001')}?.querySelector('[data-shared-link-delete-comment]')?.checked===true`, 'the comment offer, on');
+    await dj(`${row('L000000000000000000001')}.querySelector('[data-shared-link-confirm-delete]').click()`);
+    await shareWait('window.__shareDeleted.length===2', 'the commented link is deleted');
+    assert.deepEqual(await dj('window.__shareDeleteOptions'), [null, { deleteComment: true }], 'the comment goes too');
     fixture.destroy();
 
     // The exported file, in a session of its own that records every request the page makes.
@@ -602,6 +659,40 @@ void app.whenReady().then(async () => {
       await js(`[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-file="src/worker.ts"] [data-hidden-target]')].map(t=>t.textContent.replace(' ↗',''))`),
       ['fn start, fn pause: section 2', '1 line left out']
     );
+    // A gap over section 2's constants that also heads the struct below: the constants, by name, lead the bar in a
+    // segment of their own; the struct's chip, lines and counts follow it, never inside it.
+    const limitsBar = `[...document.querySelectorAll('[data-snapshot-section="3"] [data-snapshot-file="src/limits.rs"] .diff-gap[data-hunk-header]')].find(b=>b.querySelector('.diff-gap-lead'))`;
+    await wait(`!!${limitsBar}`, 'section 3 shows the gap over the constants');
+    const limits = await js<{ targets: string[]; chip?: string; at?: string; chipInLead: boolean; chipAfterLead: boolean; rangeInLead: boolean; range?: string; counts?: string; beside: boolean }>(
+      `(()=>{const b=${limitsBar};const lead=b.querySelector('.diff-gap-lead');const chip=b.querySelector('.hunk-tag');const range=b.querySelector('[data-hunk-range]');
+        return {targets:[...lead.querySelectorAll('[data-hidden-target]')].map(t=>t.textContent.replace(' ↗','')),chip:chip?.dataset.hunkTag,at:chip?.dataset.hunkTagAt,
+          chipInLead:lead.contains(chip),chipAfterLead:!!chip&&!!(lead.compareDocumentPosition(chip)&Node.DOCUMENT_POSITION_FOLLOWING),rangeInLead:lead.contains(range),
+          range:range?.querySelector('[aria-hidden]')?.textContent,counts:b.querySelector('.diff-gap-counts > [aria-hidden]')?.textContent,
+          beside:!!chip&&chip.getBoundingClientRect().left>=lead.getBoundingClientRect().right}})()`
+    );
+    assert.equal(limits.targets.length, 1, JSON.stringify(limits));
+    assert.match(limits.targets[0], /const LIMIT_CODE, const LIMIT_TEXT: section 2$/, 'the constants go by their names');
+    assert.ok(!/[="]/.test(limits.targets[0]), `no value in the names: ${limits.targets[0]}`);
+    assert.deepEqual(
+      [limits.chip, limits.at, limits.range, limits.counts],
+      ['security', 'a6', 'L6–8', '+3'],
+      "the bar's chip, lines and counts are the struct's"
+    );
+    assert.equal(limits.chipInLead || limits.rangeInLead, false, 'the hunk heads its own part of the bar');
+    assert.equal(limits.chipAfterLead && limits.beside, true, 'the chip follows the hidden constants');
+    // Pinned, the bar is where the reader is: what the gap leaves out goes, and its chip starts where the chip of the
+    // file's first bar, which has no lead, does. Room below, so the last file of the last section can scroll under.
+    const limitsFile = `document.querySelector('[data-snapshot-section="3"] [data-snapshot-file="src/limits.rs"]')`;
+    await js("document.querySelector('.snapshot-document').style.paddingBottom='2000px'");
+    await js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${limitsFile}.querySelectorAll('.diff-hunk')[1].getBoundingClientRect().top-d.getBoundingClientRect().top-10})()`);
+    await wait(`${limitsBar}?.hasAttribute('data-stuck')`, 'the bar over the constants pins');
+    const pinned = await js<{ width: number; opacity: string; chip: number; first: number }>(
+      `(()=>{const b=${limitsBar};const first=${limitsFile}.querySelector('.diff-gap[data-hunk-header] .hunk-tag');const lead=b.querySelector('.diff-gap-lead');
+        return {width:lead.getBoundingClientRect().width,opacity:getComputedStyle(lead).opacity,chip:Math.round(b.querySelector('.hunk-tag').getBoundingClientRect().left),first:Math.round(first.getBoundingClientRect().left)}})()`
+    );
+    assert.ok(pinned.width <= 1 && pinned.opacity === '0', `pinned, the lead folds away: ${JSON.stringify(pinned)}`);
+    assert.ok(Math.abs(pinned.chip - pinned.first) <= 1, `pinned, the chip lines up with a bar without a lead: ${JSON.stringify(pinned)}`);
+    await js("document.querySelector('.snapshot-document').style.paddingBottom=''");
 
     // The migration's schema view, first in the section's diagram stack, as the tab's: its table, the table it
     // references with the edge between them, and a row that opens its statement's line in the section's code.

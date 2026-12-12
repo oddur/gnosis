@@ -1564,6 +1564,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .review-toolbar { display:flex; align-items:center; gap:10px; padding:7px 16px; border-bottom:1px solid var(--border); background:var(--card); min-height:40px; flex-wrap:wrap; }
 .review-toolbar button { display:flex; align-items:center; gap:6px; font-size:var(--type-control); padding:4px 7px; border-radius:4px; }
 .review-toolbar button:hover,.review-toolbar button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
+/* The explanation's Share button (src/pages/ReviewPage.tsx): icon only below 900px, never folded into the menu. */
+.explanation-share { display:inline-flex; }
+@media(max-width:900px) { .explanation-share-label { display:none; } }
 .review-toolbar select { max-width:360px; min-width:100px; background:var(--background); border:1px solid var(--border); padding:4px 6px; border-radius:4px; font-size:var(--type-control); }
 .review-tool-slot { height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .review-tool-slot .chat-sheet { width:100%!important; flex:1; }
@@ -1877,6 +1880,14 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 /* "Show whole function" sits right after the breadcrumb it acts on. */
 .diff-gap-act { display:flex; flex:none; align-items:center; white-space:nowrap; }
 .diff-gap-controls:empty { display:none; }
+/* What a gap leaves out (#563), first in a bar that also heads a hunk: a segment of its own, closed by a 1px neutral
+   divider, so the hunk's tag, location and lines after it never read as its label. It gives way first, down to a
+   floor, then the crumbs fold; its names end in an ellipsis. */
+.diff-gap-lead { display:flex; flex:0 100 auto; align-items:center; gap:4px; min-width:min(12ch, 40%); overflow:hidden; padding-right:12px; border-inline-end:1px solid var(--diff-header-line); white-space:nowrap; }
+.diff-gap-lead > * { flex:0 1 auto; min-width:0; }
+.diff-gap-lead > button { display:inline-flex; align-items:center; overflow:hidden; }
+.diff-gap-lead > .diff-gap-dot, .diff-gap-lead .diff-gap-hidden-text + * { flex:none; }
+.diff-gap-lead :is(.diff-gap-count, .diff-gap-hidden-text) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .diff-gap-count { font-variant-numeric:tabular-nums; }
 .diff-gap-text { padding-inline:4px 6px; }
 .diff-gap-message { color:var(--diff-header-fg); white-space:normal; overflow-wrap:anywhere; }
@@ -2209,6 +2220,9 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    only when the bar is truly narrow. They keep their place in the tab order, and come back with focus. A bar showing a
    message keeps its room: the message may wrap, and pinning never changes the bar's height. */
 .diff-gap[data-stuck][data-live]:not([data-message]):is(:not(:focus-within), [data-live-focus]) :is(.diff-gap-act, .diff-gap-controls) { max-width:0; overflow:hidden; }
+/* Pinned, a bar is where the reader is, not a gap: what the gap leaves out folds away as the controls do, kept in the
+   tab order, and its margin takes back the bar's gap, so the crumbs start where they do on a bar without it. */
+.diff-gap[data-stuck]:is(:not(:focus-within), [data-live-focus]) .diff-gap-lead { min-width:0; max-width:0; margin-right:-12px; padding:0; border:0; overflow:hidden; opacity:0; pointer-events:none; }
 /* The hunk's own crumbs reveal; pinned, only the reader's crumbs act, and they only scroll. */
 .diff-gap[data-stuck]:not(:focus-within) .diff-gap-scope button.diff-gap-crumb { pointer-events:none; }
 .changes-diff :is(button, a, input, textarea, select, [tabindex]) { scroll-margin-top:var(--diff-sticky-offset); }
@@ -6271,6 +6285,18 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .share-link-result { display:flex;align-items:center;gap:8px; }
 .share-link-url { flex:1;min-width:0;padding:6px 10px;border:1px solid var(--input);border-radius:var(--radius-md);background:var(--background);color:var(--foreground);font-family:var(--font-mono);font-size:var(--type-control); }
 .share-link-url:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+/* Settings › Shared links (components/SharedLinksSettings.tsx): one row per link, its text beside its actions. */
+.shared-links { display:flex;flex-direction:column;gap:14px;min-width:0; }
+.shared-links-account { margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;font-size:var(--type-control);color:var(--muted-foreground); }
+.shared-links-account strong { color:var(--foreground);font-weight:600; }
+.shared-links-list { display:flex;flex-direction:column;margin:0;padding:0;list-style:none;border-top:1px solid var(--border); }
+.shared-links-row { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:10px 0;border-bottom:1px solid var(--border); }
+.shared-links-text { display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 16rem; }
+.shared-links-title { font-size:var(--type-control);font-weight:600;color:var(--foreground);overflow-wrap:anywhere; }
+.shared-links-details { font-size:var(--type-caption);color:var(--muted-foreground); }
+.shared-links-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
+.shared-links-also { display:inline-flex;align-items:center;gap:6px;cursor:pointer; }
+.shared-links-also input { accent-color:var(--primary); }
 
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }
