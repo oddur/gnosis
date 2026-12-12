@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { landingAnchorPosition, landingCorrection, READING_LINE, readingSectionPosition } from '../lib/explanation-reading';
+import {
+  landingAnchorPosition,
+  landingCorrection,
+  READING_LINE,
+  readingSectionPosition,
+} from '../lib/explanation-reading';
 
 /** A 586px-high document at `top` 100 that scrolls `scrollHeight`, with sections at these tops in the viewport. */
 const page = (scrollTop: number, scrollHeight: number, tops: number[]) => ({
@@ -54,12 +59,21 @@ void test('a landing hold makes up what scroll anchoring missed, as far as the r
   assert.equal(landingCorrection(0, 80, true), 0, 'no change above, nothing to make up');
 });
 
-test('a landing holds the section whose start it left a fraction of a pixel below the view top (#808)', () => {
+void test('a landing holds the section whose start it left a fraction of a pixel below the view top (#808)', () => {
   // From the macOS dump: the drag left topic 8 at +0.203px below a document whose top sat at a fractional offset.
   const tops = [-6994, -6483, -5990, -5329, -4036, -3105, -2174, -931, 0.203125, 59239, 178902];
-  assert.equal(landingAnchorPosition(tops.length, (i) => tops[i], 0), 8);
+  assert.equal(
+    landingAnchorPosition(tops.length, (i) => tops[i], 0),
+    8
+  );
   // A section more than a pixel below is not at the top yet: the one above it is.
-  assert.equal(landingAnchorPosition(tops.length, (i) => tops[i] + 2, 0), 7);
+  assert.equal(
+    landingAnchorPosition(tops.length, (i) => tops[i] + 2, 0),
+    7
+  );
   // Above the first section, the first is held.
-  assert.equal(landingAnchorPosition(tops.length, (i) => tops[i] + 7000, 0), 0);
+  assert.equal(
+    landingAnchorPosition(tops.length, (i) => tops[i] + 7000, 0),
+    0
+  );
 });

@@ -215,7 +215,12 @@ export function holdLandings(
     release('re-armed');
     const reason = busy() || (scroller.clientHeight ? '' : 'no height');
     if (reason) {
-      noteLayout({ kind: 'hold-skip', where: 'explanation', scrollTop: Math.round(scroller.scrollTop), detail: reason });
+      noteLayout({
+        kind: 'hold-skip',
+        where: 'explanation',
+        scrollTop: Math.round(scroller.scrollTop),
+        detail: reason,
+      });
       return;
     }
     const top = scroller.getBoundingClientRect().top;
