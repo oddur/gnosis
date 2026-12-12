@@ -183,6 +183,7 @@ void app.whenReady().then(async () => {
     assert.match(link, /^https:\/\/gnosis\.to\/e\/\w{22}#key=/, 'the link shows');
     await dj("document.querySelector('[data-share-copy]').click()");
     await shareWait(`window.__copied.at(-1)===${JSON.stringify(link)}`, 'Copy copies the link');
+    assert.deepEqual(await dj('window.__share.comments'), [], 'the comment option is off by default: no post');
     // Signed in already: opted-in preview text starts as the explanation's title, and Sign out signs out.
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
@@ -212,6 +213,37 @@ void app.whenReady().then(async () => {
     await shareWait("!!document.querySelector('[data-share-sign-out]')", 'Sign out shows');
     await dj("document.querySelector('[data-share-sign-out]').click()");
     await shareWait("document.querySelector('[data-share-state]')?.dataset.shareState==='signed-out'&&window.__share.signOuts===1", 'Sign out signs out');
+    // "Post the link as a comment on the PR", on a private repository: its hint, then one post of the made link.
+    const ready = (label: string) => shareWait("document.querySelector('[data-share-create]')?.disabled===false&&!!document.querySelector('[data-share-post-comment]')", label);
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows');
+    assert.equal(await dj("document.querySelector('[data-share-post-comment]').checked"), false, 'off by default');
+    assert.equal(await dj("!!document.querySelector('[data-share-comment-hint]')&&!document.querySelector('[data-share-comment-public]')"), true, 'the private hint');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'", 'the comment is posted');
+    const posted = await dj<{ linkId: string; prUrl: string }[]>('window.__share.comments');
+    assert.equal(posted.length, 1, 'one post');
+    assert.equal(posted[0].linkId, 'L000000000000000000001', 'of the link made');
+    assert.match(posted[0].prUrl, /^https:\/\/github\.com\/klang\/engine\/pull\/\d+$/, 'on the explanation’s PR');
+    // A failed post: the link stays with Copy, and Retry posts it.
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&comment-fail`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows again');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await dj("document.querySelector('[data-share-create]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='failed'&&!!document.querySelector('[data-share-comment-retry]')", 'a failed post offers Retry');
+    assert.equal(await dj("!!document.querySelector('[data-share-url]')?.value&&!!document.querySelector('[data-share-copy]')"), true, 'the link stays, with Copy');
+    await dj('window.__commentFix()');
+    await dj("document.querySelector('[data-share-comment-retry]').click()");
+    await shareWait("document.querySelector('[data-share-comment]')?.dataset.shareComment==='posted'&&window.__share.comments.length===1", 'Retry posts it');
+    // A public repository: the stronger warning, and Create waits for "Post it anyway".
+    await loadWorkbenchPage(fixture, `${shareUrl}&signed-in&public`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
+    await ready('the comment option shows on a public repository');
+    assert.equal(await dj("!!document.querySelector('[data-share-comment-public]')"), true, 'the public warning');
+    await dj("document.querySelector('[data-share-post-comment]').click()");
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===true&&!!document.querySelector('[data-share-comment-confirm]')", 'Create waits for the confirmation');
+    await dj("document.querySelector('[data-share-comment-confirm]').click()");
+    await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'confirmed, Create is ready');
 
     // Settings › Shared links (components/SharedLinksSettings.tsx): each link with its title and views, Copy link for a
     // link whose key is here, "Link key not on this device" for one whose key isn't, and Delete after a confirmation.

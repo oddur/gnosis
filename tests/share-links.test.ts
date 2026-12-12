@@ -7,6 +7,7 @@ import { buildExplanationSnapshot, type SnapshotRenderers } from '../lib/explana
 import { GITHUB_DEVICE_PAGE, createShareClient } from '../lib/share-client';
 import { decryptPayload, importShareKey, parseShareFragment } from '../lib/share-crypto';
 import { checkShareOptions, createShareService, type StoredShareLink } from '../src/share-service';
+import { prOfUrl, shareCommentBody, shareCommentHint } from '../lib/share-comment';
 import { exportFixtureReview } from './fixtures/explanation-export';
 
 /**
@@ -693,5 +694,104 @@ void test('Delete falls back to the delete token when gnosis.to refuses the owne
     assert.deepEqual(context.worker.deleted.at(-1), { id: made.id, by: 'token' }, String(status));
     assert.equal(context.worker.links.has(made.id), false);
     assert.deepEqual(await context.service.storedLinks(), []);
+  }
+});
+
+void test('the PR comment holds the full link and one muted line; the option warns by the repository’s privacy', () => {
+  const url = `https://gnosis.to/e/L000000000000000000001#key=${'k'.repeat(43)}`;
+  const body = shareCommentBody(url);
+  assert.ok(body.includes(url), 'the full link, key included');
+  assert.match(body, /<sub>[^<]*Gnosis[^<]*<\/sub>/, 'one muted line naming Gnosis');
+  assert.equal(body.split('\n').filter(Boolean).length, 2);
+  assert.equal(/\p{Extended_Pictographic}/u.test(body), false, 'no emoji');
+  assert.equal(shareCommentHint(true).confirm, false, 'private: a hint');
+  assert.equal(shareCommentHint(false).confirm, true, 'public: a confirmation');
+  assert.match(shareCommentHint(false).text, /public/);
+  assert.equal(shareCommentHint(null).confirm, true, 'unknown: treated as public');
+  assert.deepEqual(prOfUrl('https://github.com/klang/engine/pull/120'), { repo: 'klang/engine', number: 120 });
+  assert.equal(prOfUrl('https://github.com/klang/engine/issues/120'), null);
+  assert.deepEqual(prOfUrl('https://github.com/klang/engine/pull/120/files?w=1#diff-1'), { repo: 'klang/engine', number: 120 });
+  assert.equal(prOfUrl('https://github.com/klang/engine/pull/120x'), null);
+});
+
+void test('posting a made link as a PR comment sends the full link and keeps the comment id with it', async () => {
+  let lookupFails = false;
+  const posts: { prUrl: string; body: string }[] = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const worker = fakeWorker();
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    postComment: (prUrl, body) => {
+      posts.push({ prUrl, body });
+      return Promise.resolve({ commentId: 77 });
+    },
+    // The PR already has a comment with the second link (a post whose answer was lost).
+    findComment: (_prUrl, needle) => (lookupFails ? Promise.reject(new Error('GitHub is down')) : Promise.resolve(needle.includes(lost.id) ? 88 : undefined)),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  const lost = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  // Only links this device made, so never before the upload was confirmed; only GitHub PRs.
+  await assert.rejects(service.postLinkComment('X00000000000000000000A', 'https://github.com/klang/engine/pull/120'), /not on this device/);
+  await assert.rejects(service.postLinkComment(made.id, 'https://example.com/pull/1'), /not of a GitHub PR/);
+  assert.equal(posts.length, 0);
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0].body.includes(made.url), 'the full link');
+  assert.deepEqual((await service.storedLinks()).find((link) => link.id === made.id)?.comment, { repo: 'klang/engine', pr: 120, id: 77 });
+  assert.equal((await service.listLinks()).rows.find((row) => row.id === made.id)?.hasComment, true);
+  // Posted already: never twice.
+  assert.deepEqual(await service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), { commentId: 77 });
+  assert.equal(posts.length, 1);
+  // Another repository's PR is refused.
+  await assert.rejects(service.postLinkComment(made.id, 'https://github.com/other/repo/pull/1'), /not of this PR’s repository/);
+  // A retry adopts the comment that a lost answer had posted, rather than posting again.
+  assert.deepEqual(await service.postLinkComment(lost.id, 'https://github.com/klang/engine/pull/120', { retry: true }), { commentId: 88 });
+  assert.equal(posts.length, 1);
+  // Repository names compare without case.
+  const cased = await service.createLink(await snapshot(), {}, ['Klang/Engine']);
+  await service.postLinkComment(cased.id, 'https://github.com/klang/engine/pull/120');
+  assert.equal(posts.length, 2);
+  // A retry whose check fails posts nothing.
+  lookupFails = true;
+  const unsure = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  await assert.rejects(service.postLinkComment(unsure.id, 'https://github.com/klang/engine/pull/120', { retry: true }), /Couldn’t check whether the comment was already posted/);
+  assert.equal(posts.length, 2);
+});
+
+void test('a posted comment whose id can’t be kept says so, rather than failing quietly', { skip: process.platform === 'win32' }, async () => {
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    postComment: () => Promise.resolve({ commentId: 77 }),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const made = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  fs.chmodSync(dir, 0o500);
+  try {
+    await assert.rejects(service.postLinkComment(made.id, 'https://github.com/klang/engine/pull/120'), /comment was posted, but Gnosis couldn’t keep its id/);
+  } finally {
+    fs.chmodSync(dir, 0o700);
   }
 });

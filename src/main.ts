@@ -2326,7 +2326,9 @@ ipcMain.handle('save-preferences', async (_event, prefs: Preferences) => {
   await githubClients.setCacheSizeMB(prefs.githubCacheSizeMB);
   void maintainStorage();
   // A window's copy may predate a chat save in another window: the chat fields on disk win.
-  savePreferences(keepChatPreferences(prefs, loadPreferences()));
+  // Share link's comment choices are saved on their own (save-share-comment-choice): the ones on disk win too.
+  const onDisk = loadPreferences();
+  savePreferences({ ...keepChatPreferences(prefs, onDisk), shareCommentRepos: onDisk.shareCommentRepos });
   const saved = loadPreferences();
   notifications.settingsChanged();
   // Settings › Preloading applies at once: the budget share, queue preparation and the amount.
@@ -2641,6 +2643,18 @@ registerShareLinks(ipcMain, () => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
+    postComment: async (prUrl, body) => withGitHubPriority('interactive', () => runFeedbackAction({ prUrl, action: 'comment', body })),
+    // Only the signed-in user's comments: someone else quoting the link is not this post.
+    findComment: async (prUrl, needle) =>
+      withGitHubPriority('interactive', async () => {
+        const token = getResolvedToken();
+        if (!token || !cachedLogin) throw new Error('Sign in to GitHub to check the PR’s comments.');
+        const login = cachedLogin.toLowerCase();
+        const client = getGitHubClient(token);
+        const { owner, repo, pullNumber } = parsePrUrl(prUrl);
+        const comments = await client.paginate(client.issues.listComments, { owner, repo, issue_number: pullNumber, per_page: 100 });
+        return comments.find((comment) => comment.user?.login.toLowerCase() === login && comment.body?.includes(needle))?.id;
+      }),
     copyText: (text) => clipboard.writeText(text),
     // Through the PR comment path's refresh, as other comment writes are.
     deleteComment: async ({ repo, pr, id }) => {
@@ -2648,6 +2662,23 @@ registerShareLinks(ipcMain, () => {
       await gitHubWrite('pr-comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
   }));
+});
+
+// Share link's "Post the link as a comment on the PR": the last choice per repository. Only the choice, never a link.
+// Keys are lower case: GitHub's repository names ignore case.
+ipcMain.handle('share-comment-choice', (_event, repo: unknown) => (typeof repo === 'string' ? loadPreferences().shareCommentRepos?.[repo.toLowerCase()] === true : false));
+ipcMain.handle('save-share-comment-choice', (_event, repo: unknown, on: unknown) => {
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return;
+  const key = repo.toLowerCase();
+  const current = loadPreferences();
+  // Most recent last: the repository's old entry goes before it is added again.
+  const choices: Record<string, boolean> = Object.fromEntries([
+    ...Object.entries(current.shareCommentRepos ?? {}).filter(([name]) => name !== key),
+    [key, on === true],
+  ]);
+  // The 200 most recent repositories.
+  const kept = Object.fromEntries(Object.entries(choices).slice(-200));
+  savePreferencesFile({ ...current, shareCommentRepos: kept });
 });
 
 ipcMain.handle('import-review', async (event): Promise<ReviewHistoryEntry | null> => {
@@ -6248,10 +6279,11 @@ async function runFeedbackAction(req: import('../lib/review-threads').FeedbackAc
       ? typeof req.body === 'string' && req.body.trim() ? { action: 'pr-comment', body: req.body.trim() } : undefined
       : source && typeof req.body === 'string' ? { action: 'feedback-reply', body: feedbackReplyBody(source, req.body.trim()) } : undefined;
   const action = req.action === 'request-review' || req.action === 'nudge' ? 'request-review' : req.action === 'comment' ? 'pr-comment' : 'feedback-reply';
-  await gitHubWrite(action, [req.prUrl],
+  const result = await gitHubWrite(action, [req.prUrl],
     () => change ? optimistic.run(req.prUrl, change, () => reviewThreads.feedbackAction(discussionClient(), req)) : reviewThreads.feedbackAction(discussionClient(), req),
     () => (req.action === 'request-review' || req.action === 'nudge' ? { reviewer: req.reviewer } : {}));
   if (account && (req.action === 'reply' || req.action === 'comment')) workbench.noteOwnReview(account, req.prUrl, 1);
+  return result;
 }
 ipcMain.handle('get-review-threads', async (_event, prUrl: string, refresh: boolean, options?: { revalidate?: boolean }) => {
   // Refreshing a displayed saved copy runs ahead of background work but leaves the interactive slots free.

@@ -1983,6 +1983,8 @@ if (updateScenario) {
     },
   });
 }
+// Share link (components/ShareLinkDialog.tsx): signed out, so the dialog opens on its sign-in step.
+Object.assign(mocks, { shareStatus: () => Promise.resolve({ signedIn: false, login: null }) });
 // Settings › Diagnostics › Sync health and the open PR's refresh on focus. Tests seed `window.fixtureSyncHealth` and read
 // `window.fixtureFocusRefreshes` and `window.fixtureSyncHealthChecks`.
 {

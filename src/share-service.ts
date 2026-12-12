@@ -14,6 +14,7 @@ import {
 } from '../lib/share-client';
 import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
+import { prOfUrl, sameRepo, shareCommentBody } from '../lib/share-comment';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -166,6 +167,10 @@ export function createShareService(deps: {
   linksFile: string;
   /** This Gnosis's version, written into the snapshot here rather than trusted from the renderer. */
   version: string;
+  /** Posts a top-level PR comment through the app's comment path; GitHub's id for it. */
+  postComment?: (prUrl: string, body: string) => Promise<{ commentId?: number }>;
+  /** The id of the signed-in user's top-level comment on the PR whose text contains `needle`, if there is one. */
+  findComment?: (prUrl: string, needle: string) => Promise<number | undefined>;
   /** Copies text to the system clipboard (main process), so no IPC answer carries a link's key. */
   copyText?: (text: string) => void;
   /** Deletes a PR comment through the app's GitHub client. */
@@ -493,6 +498,46 @@ export function createShareService(deps: {
       deps.copyText(await this.linkUrl(id));
     },
 
+    /**
+     * Posts a made link as a comment on the PR, with the full link, and keeps the comment's id with the link so Delete
+     * can delete it too. Only for a link this device made, so never before gnosis.to confirmed the upload.
+     */
+    async postLinkComment(id: string, prUrl: string, options: { retry?: boolean } = {}): Promise<{ commentId: number }> {
+      const pr = prOfUrl(prUrl);
+      if (!pr) throw new Error('This explanation is not of a GitHub PR.');
+      const link = (await links.load()).find((item) => item.id === id);
+      if (!link) throw new Error('The link key is not on this device.');
+      // Only on a PR of the explanation's own repositories.
+      if (!link.repos.some((repo) => sameRepo(repo, pr.repo))) throw new Error('This link is not of this PR’s repository.');
+      // Posted already: never twice.
+      if (link.comment && sameRepo(link.comment.repo, pr.repo) && link.comment.pr === pr.number) return { commentId: link.comment.id };
+      if (!deps.postComment) throw new Error('GitHub is not available.');
+      const keep = async (commentId: number) => {
+        // Said, not swallowed: without the id, Delete can't offer to delete the comment. Retry finds and keeps it.
+        try {
+          await links.update((list) => list.map((item) => (item.id === id ? { ...item, comment: { repo: pr.repo, pr: pr.number, id: commentId } } : item)));
+        } catch (error) {
+          throw new Error(`The comment was posted, but Gnosis couldn’t keep its id: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return { commentId };
+      };
+      // A retry after a failure that may have posted anyway: your comment on the PR with this link is adopted. If
+      // that can't be checked, the retry fails rather than risk a second comment.
+      if (options.retry) {
+        if (!deps.findComment) throw new Error('Gnosis can’t check the PR’s comments.');
+        let found: number | undefined;
+        try {
+          found = await deps.findComment(prUrl, `/e/${link.id}#`);
+        } catch (error) {
+          throw new Error(`Couldn’t check whether the comment was already posted: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        if (found) return keep(found);
+      }
+      const { commentId } = await deps.postComment(prUrl, shareCommentBody(shareLinkUrl(deps.linkOrigin, link.id, link.key)));
+      if (!commentId) throw new Error('GitHub didn’t confirm the comment.');
+      return keep(commentId);
+    },
+
     /** A link's full URL, rebuilt from the key this device kept. */
     async linkUrl(id: string): Promise<string> {
       const link = (await links.load()).find((item) => item.id === id);
@@ -559,6 +604,9 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-reset-sign-in', () => service().resetSignIn());
   ipcMain.handle('share-links-list', () => service().listLinks());
   ipcMain.handle('share-link-copy', (_event, id: unknown) => service().copyLink(String(id)));
+  ipcMain.handle('share-link-comment', (_event, id: unknown, prUrl: unknown, options: unknown) =>
+    service().postLinkComment(String(id), String(prUrl), { retry: typeof options === 'object' && options !== null && (options as { retry?: unknown }).retry === true })
+  );
   ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
     service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
   );
