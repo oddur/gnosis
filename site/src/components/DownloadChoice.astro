@@ -1,0 +1,68 @@
+---
+/**
+ * The download button for the visitor's system: macOS, Windows or Linux, from the latest stable release.
+ *
+ * The inline script in layouts/Base.astro sets data-platform on <html> to mac, windows, linux or other. Each variant
+ * here has data-os, and global.css shows only the variant for that platform. Phones, other systems and visits without
+ * JavaScript see the "any" variant, which offers every system.
+ */
+import Icon from './Icon.astro';
+import { getDownloads } from '../lib/downloads';
+
+interface Props {
+  large?: boolean;
+  /** Show the "any" variant. The install section leaves it out, because it lists every file below the button. */
+  fallback?: boolean;
+}
+const { large = false, fallback = true } = Astro.props;
+const { stable, preview, downloads } = await getDownloads();
+const version = stable ? `${stable.tag_name} · ` : '';
+---
+
+<div class="download-choice">
+  {
+    downloads.map((download) => (
+      <div class="download-os" data-os={download.platform}>
+        <a class:list={['button button-primary', { 'button-large': large }]} href={download.href}>
+          <Icon name="download" />
+          {download.label}
+        </a>
+        <p class="download-meta">
+          {version}
+          {download.detail}
+          {download.more.map((file) => (
+            <>
+              <span aria-hidden="true"> · </span>
+              <a href={file.href}>{file.label}</a>
+            </>
+          ))}
+          {fallback && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <a href="/#download">Other systems</a>
+            </>
+          )}
+        </p>
+      </div>
+    ))
+  }
+  {
+    fallback && (
+      <div class="download-os" data-os="any">
+        <a class:list={['button button-primary', { 'button-large': large }]} href="/#download">
+          <Icon name="download" />
+          Download Gnosis
+        </a>
+        <p class="download-meta">{version}macOS, Windows and Linux</p>
+      </div>
+    )
+  }
+  {
+    preview && (
+      <p class="download-preview">
+        <span class="preview-tag">Preview</span>
+        <a href={preview.html_url}>Get the preview build</a> {preview.tag_name}
+      </p>
+    )
+  }
+</div>

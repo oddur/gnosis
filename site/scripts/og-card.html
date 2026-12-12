@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  The Open Graph card for gnosis.to (public/og-card.png, 1200×630). It uses the site font and a real capture of the
+  Brief (public/docs/screenshots/explanation-brief-light.webp). To make the PNG again, open this file in Chrome:
+
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
+    --force-device-scale-factor=1 --window-size=1200,630 --screenshot=public/og-card.png "file://$PWD/scripts/og-card.html"
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Onest;
+        src: url('../public/fonts/onest-latin.woff2') format('woff2');
+        font-weight: 100 900;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      html,
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      body {
+        position: relative;
+        background: #e8edf9;
+        color: #1e2537;
+        font-family: Onest, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      .copy {
+        position: absolute;
+        left: 64px;
+        top: 64px;
+        width: 470px;
+      }
+      .wordmark {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 40px;
+        font-weight: 700;
+        letter-spacing: -0.04em;
+      }
+      .wordmark i {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #213b8e;
+        align-self: flex-end;
+        margin-bottom: 16px;
+      }
+      h1 {
+        margin-top: 64px;
+        font-size: 50px;
+        line-height: 1.08;
+        letter-spacing: -0.035em;
+        font-weight: 600;
+      }
+      p {
+        margin-top: 28px;
+        font-size: 23px;
+        line-height: 1.45;
+        color: #52617e;
+      }
+      .shot {
+        position: absolute;
+        left: 590px;
+        top: 64px;
+        width: 760px;
+        height: 620px;
+        border: 1px solid #c3cde0;
+        border-radius: 14px;
+        overflow: hidden;
+        background: #fcfcfd;
+      }
+      .shot img {
+        position: absolute;
+        width: 1400px;
+        left: -58px;
+        top: -334px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="copy">
+      <div class="wordmark">Gnosis<i></i></div>
+      <h1>Open-source desktop app for GitHub code review</h1>
+      <p>Free, for macOS, Windows and Linux. Uses your own Claude Code or Codex.</p>
+    </div>
+    <div class="shot"><img src="../public/docs/screenshots/explanation-brief-light.webp" alt="" /></div>
+  </body>
+</html>
