@@ -5,9 +5,12 @@ import Footer from '../components/Footer.astro';
 interface Props {
   title: string;
   description?: string;
+  /** An MP4 for og:video, with its size. Link previews that play video show it beside og:image. */
+  video?: { url: string; width: number; height: number };
 }
 const {
   title,
+  video,
   description = 'Gnosis is a free, open-source desktop app for GitHub code review on macOS, Windows and Linux. It shows the PRs that need you, explains each change with your own Claude Code or Codex, and shares explanations as encrypted links.',
 } = Astro.props;
 const canonical = new URL(Astro.url.pathname, 'https://gnosis.to');
@@ -33,6 +36,15 @@ const ogImageAlt =
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content={ogImageAlt} />
+    {video && (
+      <>
+        <meta property="og:video" content={video.url} />
+        <meta property="og:video:secure_url" content={video.url} />
+        <meta property="og:video:type" content="video/mp4" />
+        <meta property="og:video:width" content={String(video.width)} />
+        <meta property="og:video:height" content={String(video.height)} />
+      </>
+    )}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://gnosis.to/og-card.png" />
     <meta name="twitter:image:alt" content={ogImageAlt} />

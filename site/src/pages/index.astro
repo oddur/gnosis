@@ -9,6 +9,7 @@ import PreviewTag from '../components/PreviewTag.astro';
 import Showcase from '../components/Showcase.astro';
 import Icon from '../components/Icon.astro';
 import Highlights from '../components/Highlights.astro';
+import TourVideo from '../components/TourVideo.astro';
 import showcase from '../data/showcase.json';
 import { brewCommand, getDownloads, highlightsVersion } from '../lib/downloads';
 const { stable, downloads, allDownloads } = await getDownloads();
@@ -18,7 +19,10 @@ const lead = showcase.examples[0];
 const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEweEeBLh6OuAk-hzQSp-GgGNf0Jf0Cc';
 ---
 
-<Base title="Gnosis: open-source desktop app for GitHub code review">
+<Base
+  title="Gnosis: open-source desktop app for GitHub code review"
+  video={{ url: 'https://media.gnosis.to/gnosis-tour-720.mp4', width: 1280, height: 720 }}
+>
   <main id="main">
     <section class="opening frame" aria-labelledby="headline">
       <div class="product-intro">
@@ -32,6 +36,9 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             <DownloadChoice />
             <a class="button button-secondary" href={lead.shareUrl}>
               See it on a real PR <Icon name="arrow" size={16} />
+            </a>
+            <a class="text-link" href="#tour">
+              <Icon name="play" size={16} /> Watch the tour
             </a>
           </div>
           <ul class="intro-facts" aria-label="About Gnosis">
@@ -73,6 +80,8 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
         <a href="https://github.com/oddur/gnosis/blob/main/LICENSE">MIT license</a>
       </nav>
     </section>
+
+    <TourVideo />
 
     <Highlights />
 
