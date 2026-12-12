@@ -1610,6 +1610,12 @@ h2 .preview-tag {
   vertical-align: 1px;
 }
 
+/* ---------------------------------------------------------- cognitive debt */
+.debt-section {
+  padding-block: 56px 20px;
+  border-top: 1px solid var(--line);
+}
+
 /* ---------------------------------------------------------------- try first */
 .try-section {
   padding-block: 56px;

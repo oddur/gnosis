@@ -366,9 +366,13 @@ Your code, your keys sits on the technical surface with a top rule. Four stateme
 
 The video never starts by itself and uses `preload="none"`, so nothing downloads before Play. Without JavaScript it plays the 720p file. The native controls stay on. `src/scripts/tour-video.ts` adds a large cobalt Play button over the poster, which hides when the video plays. On the first Play it picks the 1080p file when the player is wider than 1280 device pixels, and falls back to 720p if that file fails. Any other failure shows a line that opens the 720p file in a new tab. The video has `tabindex="-1"`, so focus moves to it after Play. It pauses when it leaves the viewport, except in Picture-in-Picture or full screen, and the script leaves alone a video that started before it ran.
 
+
+### Why (cognitive debt)
+
+A short section after the tour video and before the New in this release band, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
 ### New in this release
 
-The one cobalt band on the page, after the opening and the tour video: white text on `blue`, secondary text in a pale tint of the same hue (#d6e0fb), and white rules. A heading names the version, with a link to the release notes. Six highlights form a three-column list (two up to 1100px, one on phones); each has a benefit-first title, one line, and a link into the page or the docs. One highlight may carry a measured result in large type, with its source. `src/components/Highlights.astro` holds the items; `highlightsVersion` in `src/lib/downloads.ts` names the release.
+The one cobalt band on the page, after the opening, the tour video and the why section: white text on `blue`, secondary text in a pale tint of the same hue (#d6e0fb), and white rules. A heading names the version, with a link to the release notes. Six highlights form a three-column list (two up to 1100px, one on phones); each has a benefit-first title, one line, and a link into the page or the docs. One highlight may carry a measured result in large type, with its source. `src/components/Highlights.astro` holds the items; `highlightsVersion` in `src/lib/downloads.ts` names the release.
 
 ### Showcase
 
