@@ -145,13 +145,21 @@ export interface DiagramStackProps {
    * the diagram pipeline. The stack shows for it alone.
    */
   dependencies?: ReactNode;
+  /**
+   * Which explanation this stack belongs to, for its fold: the same for a draft and the review it saves as (the PR and
+   * its head). Unset in an exported reader, which holds one explanation.
+   */
+  foldKey?: string;
+  /** False when an outer fold already wraps the stack (the exported reader on a phone): the stack has no fold of its own. */
+  foldable?: boolean;
 }
 
 type PlacedIntent = DiagramIntent & { placeId: string; key: string };
 
-export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies }: DiagramStackProps) {
+export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema, dependencies, foldKey = '', foldable = true }: DiagramStackProps) {
   // One place's fold, by explanation and place: the overview and each section fold on their own.
-  const [collapsed, setCollapsed] = usePlaceFolded(`${reviewId ?? ''}\u0000${places.map((place) => place.placeId).join(' ')}`);
+  const [placeFolded, setCollapsed] = usePlaceFolded(`${foldKey}\u0000${places.map((place) => place.placeId).join(' ')}`);
+  const collapsed = foldable && placeFolded;
   // Folding or showing swaps one button for the other: focus follows to the one that is shown.
   const toggleRef = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
@@ -224,13 +232,11 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
   const offered = drawable.filter((intent) => !drawing.has(intent.key));
   const count = (schema ? 1 : 0) + (dependencies ? 1 : 0) + shown.length + pending.length + offered.length;
   if (!count && !notice) return null;
-  const titles = [
-    ...(schema ? ['Schema'] : []),
-    ...(dependencies ? ['Dependencies'] : []),
-    ...shown.map((diagram) => diagram.title),
-    ...pending.map((intent) => intent.title),
-    ...offered.map((intent) => intent.title),
-  ];
+  // Folded, the button counts and names what is drawn; diagrams still to draw are counted after it.
+  const titles = [...(schema ? ['Schema'] : []), ...(dependencies ? ['Dependencies'] : []), ...shown.map((diagram) => diagram.title)];
+  const toDraw = pending.length + offered.length;
+  const plural = (n: number) => `${n} ${n === 1 ? 'diagram' : 'diagrams'}`;
+  const showLabel = !titles.length ? `Show ${plural(toDraw)} to draw` : `Show ${plural(titles.length)}${toDraw ? ` · ${toDraw} to draw` : ''}`;
   const label = count === 1 ? 'Diagram' : 'Diagrams';
   return (
     <section
@@ -245,11 +251,11 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
         <div className="explanation-diagrams-folded">
           <Button ref={toggleRef} variant="secondary" className="explanation-diagrams-show" aria-expanded={false} onClick={() => toggle(false)}>
             <ChevronRight aria-hidden="true" />
-            Show {count} {count === 1 ? 'diagram' : 'diagrams'}
+            {showLabel}
           </Button>
           {titles.length > 0 && <span className="explanation-diagrams-titles" title={titles.join(' · ')}>{titles.join(' · ')}</span>}
         </div>
-      ) : (
+      ) : foldable ? (
         <div className="explanation-diagrams-header">
           <button
             ref={toggleRef}
@@ -263,7 +269,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
             <span>{label}</span>
           </button>
         </div>
-      )}
+      ) : null}
       {notice && (
         <p className="explanation-diagrams-notice" role="status">
           {notice}

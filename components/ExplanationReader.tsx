@@ -429,6 +429,7 @@ export function ExplanationReader({
         dependencies={dependencyCard || undefined}
         places={overviewPlaces}
         reviewId={review.draft ? undefined : review.reviewId}
+        foldKey={`${review.prUrl}\u0000${review.headSha ?? ''}`}
         variant="overview"
         onOpenInChanges={openOverviewLink}
       />

@@ -919,6 +919,7 @@ function SlideViewContent({
       dependencies={dependencyCard || undefined}
       places={diagramPlaces}
       reviewId={review?.draft ? undefined : review?.reviewId}
+      foldKey={`${review?.prUrl ?? ''}\u0000${review?.headSha ?? ''}`}
       variant="section"
       canShowCode={canShowDiagramCode}
       onShowCode={showDiagramCode}

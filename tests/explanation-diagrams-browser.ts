@@ -250,7 +250,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${stack(2)}.hasAttribute('data-collapsed')`), false, "another section's diagrams stay open");
     assert.equal(await js("document.querySelector('[data-diagram-place=overview]').hasAttribute('data-collapsed')"), false, 'the overview stays open');
     assert.equal(await js(`${stack(1)}.querySelectorAll('.explanation-diagram-card').length`), 0, 'the folded stack shows no diagrams');
-    assert.match(await js<string>(`${show}.textContent`), /^Show \d+ diagrams?$/, 'the button says how many');
+    assert.match(await js<string>(`${show}.textContent`), /^Show \d+ diagrams?( · \d+ to draw)?$/, 'the button counts the drawn diagrams');
     assert.equal(await js(`${show}.getAttribute('aria-expanded')`), 'false');
     assert.ok((await js<string>(`${stack(1)}.querySelector('.explanation-diagrams-titles').textContent`)).length > 0, 'the titles sit beside it');
     assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), null, 'the fold is not stored');

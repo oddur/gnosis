@@ -623,6 +623,8 @@ void app.whenReady().then(async () => {
     await capture('phone');
     await js("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold > summary').click()");
     await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')", 'the fold opens');
+    // Inside the phone's fold, the stack has no fold of its own.
+    assert.equal(await js("document.querySelectorAll('.snapshot-fold .explanation-diagrams-toggle, .snapshot-fold .explanation-diagrams-show').length"), 0, 'no fold inside a fold');
 
     // Without code: no diffs, the same sections.
     win.setSize(1440, 900);

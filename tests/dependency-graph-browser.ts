@@ -45,7 +45,7 @@ void app.whenReady().then(async () => {
   try {
     // ── Changes: the Dependencies view ──
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph&keep-progress&theme=light`);
-    await js("document.title='Gnosis — dependency graph checks'; localStorage.removeItem('gnosis-explanation-diagrams-collapsed')");
+    await js("document.title='Gnosis — dependency graph checks'");
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
     await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
@@ -157,7 +157,6 @@ void app.whenReady().then(async () => {
     // 40 modules with hubs and test files, three real import changes: the overview draws those three, small; tests and
     // hubs are notes. "Full graph in Changes" opens the full view, where Show tests takes the tests out.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph=hubs&theme=light`);
-    await js("localStorage.removeItem('gnosis-explanation-diagrams-collapsed')");
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
     await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
