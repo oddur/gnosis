@@ -6,8 +6,9 @@ import { escapeHtml } from './http';
  * (tests/explanation-export-browser.ts) serves exactly what the Worker serves. src/pages.ts adds the link lookups,
  * the built scripts and the headers.
  *
- *   https://gnosis.to/e/<id>#key=…              the shell: a frame and a few lines of script. It holds no content and
- *                                                no key; its only text is the opt-in preview, for link unfurlers.
+ *   https://gnosis.to/e/<id>#key=…              the shell: a frame, a footer line that links to gnosis.to, and a few
+ *                                                lines of script. It holds no content and no key; its only other text
+ *                                                is the opt-in preview, for link unfurlers.
  *   https://<content origin>/c/<id>             the reader, in a sandboxed frame on another origin (share.gnosis.to). It gets the
  *                                                fragment from the shell by postMessage, fetches the envelope from its
  *                                                own origin, decrypts it, and renders it with the exported file's reader.
@@ -25,8 +26,19 @@ export const READER_SANDBOX = 'allow-scripts allow-same-origin allow-popups allo
 /** `'sha256-…'` of a script or style's text. */
 export type SourceHash = (text: string) => Promise<string>;
 
+/**
+ * The frame fills the page above one quiet line that says what made the explanation and links to gnosis.to. The line
+ * is on the shell, outside the frame, so the reader and its key never see it.
+ */
 const SHELL_STYLE =
-  'html,body{margin:0;height:100%;background:#fff}@media (prefers-color-scheme:dark){html,body{background:#111}}iframe{display:block;border:0;width:100%;height:100%}';
+  'html,body{margin:0;height:100%;background:#fff}body{display:flex;flex-direction:column}' +
+  'iframe{display:block;border:0;width:100%;flex:1 1 auto;min-height:0}' +
+  '.made{flex:none;margin:0;padding:6px 16px;border-top:1px solid #e3e6ec;font:12px/1.5 system-ui,sans-serif;text-align:center}' +
+  '.made a{color:#5b6475;text-decoration:none}.made a:hover,.made a:focus-visible{text-decoration:underline}' +
+  '@media (prefers-color-scheme:dark){html,body{background:#111}.made{border-color:#2a2d33}.made a{color:#9aa1ad}}';
+
+/** The shell's footer line (SHELL_STYLE). */
+export const MADE_WITH = 'Explained with Gnosis, a free, open-source desktop app for code review · gnosis.to';
 
 /**
  * The shell's one script. It answers the frame's `gnosis-ready` with the fragment, sends it again when it changes, and
@@ -86,6 +98,7 @@ export async function shellDocument(
 </head>
 <body>
 <iframe id="reader" title="${escapeHtml(SITE_TITLE)}" src="${escapeHtml(`${contentOrigin}/c/${id}`)}" sandbox="${READER_SANDBOX}" referrerpolicy="no-referrer" allow="clipboard-write"></iframe>
+<footer class="made"><a href="https://gnosis.to">${escapeHtml(MADE_WITH)}</a></footer>
 <script>${script}</script>
 </body>
 </html>

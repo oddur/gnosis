@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { SVG_ILLUSTRATION_SCRIPT } from '../../../lib/svg-illustration-document';
 import { READER_TEMPLATE } from '../src/generated/reader';
-import { readerParts } from '../src/page-html';
+import { MADE_WITH, readerParts } from '../src/page-html';
 import { PRIVATE_TITLE, READER_SANDBOX } from '../src/pages';
 import { CONTENT, SHELL, envelope, harness, type Harness } from './fakes';
 
@@ -31,6 +31,9 @@ void test('the shell frames the content origin under a strict policy', async () 
   const csp = response.headers.get('Content-Security-Policy') ?? '';
   assert.ok(html.includes(`<iframe id="reader"`) && html.includes(`src="${CONTENT}/c/${id}"`));
   assert.ok(html.includes(`sandbox="${READER_SANDBOX}"`));
+  // A way back to gnosis.to, on the shell, after the frame: never inside the reader.
+  assert.ok(html.includes(`<a href="https://gnosis.to">${MADE_WITH}</a>`));
+  assert.ok(html.indexOf('</iframe>') < html.indexOf('https://gnosis.to"'));
   assert.ok(!READER_SANDBOX.includes('allow-top-navigation') && !READER_SANDBOX.includes('allow-forms'));
   const directives = new Map(csp.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1).join(' ')]));
   assert.equal(directives.get('default-src'), "'none'");

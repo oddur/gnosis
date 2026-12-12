@@ -185,6 +185,16 @@
 .docs-prose ol {
   padding-left: 1.4em;
 }
+/* Tailwind's preflight removes list markers. Procedures need their numbers back. Styled lists keep their own. */
+.docs-prose ul:not([class]) {
+  list-style: disc;
+}
+.docs-prose ol:not([class]) {
+  list-style: decimal;
+}
+.docs-prose li::marker {
+  color: var(--muted);
+}
 .docs-prose li + li {
   margin-top: 6px;
 }

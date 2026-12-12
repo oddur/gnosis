@@ -1,5 +1,6 @@
-// The tour video (components/TourVideo.astro). The native controls stay on. The script adds a large Play button over
-// the poster, chooses 1080p for wide players on the first Play, and pauses the video when it scrolls out of view.
+// The tour video (components/TourVideo.astro). The script adds a large Play button over the poster and hides the
+// native controls until the first Play, because they cover the captions in the picture. After that they stay on. It
+// also chooses 1080p for wide players on the first Play, and pauses the video when it scrolls out of view.
 // Nothing downloads until the visitor plays the video (preload="none").
 const player = document.querySelector<HTMLElement>('[data-tour-video]');
 const video = player?.querySelector('video');
@@ -29,7 +30,11 @@ if (video && source && play && video.paused && video.currentTime === 0) {
     } else showError();
   });
   video.addEventListener('playing', () => (started = true));
-  video.addEventListener('play', () => (play.hidden = true));
+  video.addEventListener('play', () => {
+    play.hidden = true;
+    video.controls = true;
+  });
+  video.controls = false;
   play.hidden = false;
   play.addEventListener('click', () => {
     if (large && video.clientWidth * window.devicePixelRatio > 1280) {

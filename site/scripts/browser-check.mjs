@@ -393,6 +393,19 @@ app
       win.setContentSize(390, 844);
       await noOverflow();
       await capture('changelog-mobile', false);
+      // Docs search: Pagefind loads and answers a query (it once threw a ReferenceError on __VITE_PRELOAD__).
+      win.setContentSize(1440, 1000);
+      await load('/docs/');
+      await js(
+        "(()=>{const i=document.querySelector('#docs-search-input');i.focus();i.value='share';i.dispatchEvent(new Event('input'))})()"
+      );
+      const found = await js(`new Promise((resolve)=>{const start=Date.now();const poll=()=>{
+        const count=document.querySelectorAll('#docs-search-results li').length;
+        if(count||Date.now()-start>10000)resolve({count,status:document.querySelector('#docs-search-status').textContent});
+        else setTimeout(poll,50); // timing-ok: poll
+      };poll()})`);
+      assert.ok(found.count > 0, 'Docs search finds pages for "share": ' + JSON.stringify(found));
+      win.setContentSize(390, 844);
       // Progressive enhancement: the initial selected PR remains useful without scripts.
       await win.webContents.debugger.sendCommand('Emulation.setScriptExecutionDisabled', { value: true });
       await win.loadURL(process.env.GNOSIS_SITE_URL + '/');
@@ -418,7 +431,7 @@ app
       );
       assert.deepEqual(errors, [], 'No browser errors');
       console.log(
-        'Site browser checks passed: all PRs, playback, replay/reset, keyboard, copy success/failure, reduced motion, no-JS, responsive layouts, changelog, WCAG A/AA. Captures: ' +
+        'Site browser checks passed: all PRs, playback, replay/reset, keyboard, copy success/failure, reduced motion, no-JS, responsive layouts, changelog, docs search, WCAG A/AA. Captures: ' +
           shots
       );
       app.exit(0);
