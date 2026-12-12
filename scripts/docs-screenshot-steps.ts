@@ -84,6 +84,18 @@ async function openExplanation(c: SceneContext, section?: number) {
   }
 }
 
+/**
+ * Going to an explanation section focuses the section picker, then the section or its heading. Waits for that focus,
+ * then blurs it, so the capture shows no focus ring.
+ */
+async function unfocusSectionHeading(c: SceneContext) {
+  // The reader moves focus to the section or its heading (tabIndex -1) once the navigation lands.
+  const landed = `!!document.activeElement?.matches('.explanation-reader [tabindex="-1"]')`;
+  await c.until(landed, 'the section or its heading to have focus');
+  await c.js(`document.activeElement.blur(); true`);
+  await c.until(`document.activeElement === document.body`, 'no focused control');
+}
+
 /** Sets a text field's value as a person typing would, so React sees the change. */
 async function fill(c: SceneContext, selector: string, text: string) {
   await c.until(`document.querySelector(${q(selector)})`, selector);
@@ -295,9 +307,7 @@ export const scenes: Record<string, Scene> = {
   /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
   async explanationBrief(c) {
     await openExplanation(c, 0);
-    // Going to a section focuses the picker, then the section's heading; the capture shows neither focus ring.
-    await c.js(`new Promise((done) => { document.activeElement?.blur(); requestAnimationFrame(() => requestAnimationFrame(() => { document.activeElement?.blur(); done(true); })); })`);
-    await c.until(`document.activeElement === document.body`, 'no focused control');
+    await unfocusSectionHeading(c);
   },
 
   /** Triage from the Overview's "Triage · N" button, with its list beside the card (tests/triage-browser.ts). */
@@ -330,8 +340,7 @@ export const scenes: Record<string, Scene> = {
       return true;
     })()`);
     await openExplanation(c, 1);
-    // Going to a section focuses its heading; the capture shows the page without the focus ring.
-    await c.js(`document.activeElement?.blur(); true`);
+    await unfocusSectionHeading(c);
   },
 
   /** The section chat beside an explanation: `c` opens it (tests/chat-browser.ts, integrated-topic capture). */
