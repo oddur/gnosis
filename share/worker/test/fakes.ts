@@ -253,12 +253,30 @@ export class FakeGitHub {
 export const SHELL = 'https://gnosis.test';
 export const CONTENT = 'https://content.gnosis-test.example';
 
+/** Aptabase's ingestion API: records each event the Worker sends, and fails on request. No network. */
+export class FakeAptabase {
+  readonly calls: { url: string; method: string; headers: Headers; body: string }[] = [];
+  /** `reject`: the fetch fails (network); `status`: Aptabase answers 500. */
+  fail: 'reject' | 'status' | null = null;
+  handles(url: string) {
+    return /^https:\/\/(eu|us)\.aptabase\.com\//.test(url);
+  }
+  fetch(url: string, init?: RequestInit): Promise<Response> {
+    this.calls.push({ url, method: init?.method ?? 'GET', headers: new Headers(init?.headers), body: typeof init?.body === 'string' ? init.body : '' });
+    if (this.fail === 'reject') return Promise.reject(new TypeError('fetch failed'));
+    return Promise.resolve(new Response('{}', { status: this.fail === 'status' ? 500 : 200 }));
+  }
+}
+
 export interface Harness {
   ctx: Context;
   db: FakeD1;
   r2: FakeR2;
   github: FakeGitHub;
+  aptabase: FakeAptabase;
   clock: { now: number };
+  /** Waits for the work handed to `waitUntil` so far. */
+  settle(): Promise<void>;
   call(method: string, path: string, options?: CallOptions): Promise<Response>;
   signIn(user?: { id: number; login: string }): Promise<Session>;
 }
@@ -282,6 +300,8 @@ export function harness(env: Partial<Env> = {}): Harness {
   const github = new FakeGitHub();
   const clock = { now: Date.UTC(2026, 11, 7, 12) };
   const r2 = new FakeR2(() => clock.now);
+  const aptabase = new FakeAptabase();
+  const pending: Promise<unknown>[] = [];
   const ctx: Context = {
     env: {
       DB: db,
@@ -295,7 +315,14 @@ export function harness(env: Partial<Env> = {}): Harness {
       ...env,
     },
     now: () => clock.now,
-    fetch: github.fetch,
+    fetch: (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return aptabase.handles(url) ? aptabase.fetch(url, init) : github.fetch(input, init);
+    },
+    waitUntil: (promise) => void pending.push(promise),
+  };
+  const settle = async () => {
+    while (pending.length) await Promise.allSettled(pending.splice(0));
   };
   const call = (method: string, path: string, options: CallOptions = {}) => {
     const headers = new Headers(options.headers);
@@ -317,7 +344,7 @@ export function harness(env: Partial<Env> = {}): Harness {
     if (response.status !== 200) throw new Error(`sign-in failed: ${response.status}`);
     return (await response.json()) as Session;
   };
-  return { ctx, db, r2, github, clock, call, signIn };
+  return { ctx, db, r2, github, aptabase, clock, settle, call, signIn };
 }
 
 /** An envelope of the right shape with a ciphertext of `ctLength` base64url characters. The server never decrypts. */

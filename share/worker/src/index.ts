@@ -8,11 +8,16 @@ interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-const context = (env: Env): Context => ({ env, now: () => Date.now(), fetch: (input, init) => fetch(input, init) });
+const context = (env: Env, executionContext?: ExecutionContext): Context => ({
+  env,
+  now: () => Date.now(),
+  fetch: (input, init) => fetch(input, init),
+  ...(executionContext ? { waitUntil: (promise: Promise<unknown>) => executionContext.waitUntil(promise) } : {}),
+});
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return handle(context(env), request);
+  fetch(request: Request, env: Env, executionContext: ExecutionContext): Promise<Response> {
+    return handle(context(env, executionContext), request);
   },
   scheduled(_controller: unknown, env: Env, executionContext: ExecutionContext): void {
     executionContext.waitUntil(cleanup(context(env)));

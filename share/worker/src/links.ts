@@ -3,6 +3,7 @@ import { Budget, LIMITS, OPS, subrequestLimit, sweepBatch, writesPerHour, type C
 import { HttpError, apiHeaders, json, readJson, sha256Base64Url } from './http';
 import { LINK_ID, newLinkId, newSecret } from './ids';
 import { clientKey, rateLimit } from './limits';
+import { trackView } from './usage';
 
 /**
  * Links and their versions. D1 holds the records; R2 holds each version's envelope at `links/<id>/<n>`. The server
@@ -577,13 +578,19 @@ export async function getVersionBlob(ctx: Context, id: string, nText: string): P
   if (!/^[1-9]\d{0,8}$/.test(nText)) throw new HttpError(404, 'not_found', 'No such version.');
   const link = await liveLink(ctx, id);
   const n = Number(nText);
-  const version = await ctx.env.DB.prepare('SELECT n FROM versions WHERE link_id = ? AND n = ?')
-    .bind(link.id, n)
-    .first();
+  const version = await ctx.env.DB.prepare(
+    'SELECT n, (SELECT MAX(n) FROM versions WHERE link_id = ?) AS latest FROM versions WHERE link_id = ? AND n = ?'
+  )
+    .bind(link.id, link.id, n)
+    .first<{ n: number; latest: number }>();
   if (!version) throw new HttpError(404, 'not_found', 'No such version. It may have been replaced by newer ones.');
   const object = await ctx.env.BLOBS.get(blobKey(link.id, n));
   if (!object) throw new HttpError(404, 'not_found', 'No such version.');
-  await ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ?').bind(link.id).run();
+  const counted = await ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ? RETURNING view_count')
+    .bind(link.id)
+    .first<{ view_count: number }>();
+  // Anonymous usage statistics, from this server after the response: never anything about the reader or the link.
+  trackView(ctx, { version: n === version.latest ? 'latest' : 'pinned', first: counted?.view_count === 1 });
   return new Response(object.body, {
     headers: apiHeaders({ 'Content-Type': 'application/json', 'Content-Length': String(object.size) }),
   });
