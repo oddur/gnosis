@@ -1565,8 +1565,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .review-toolbar button { display:flex; align-items:center; gap:6px; font-size:var(--type-control); padding:4px 7px; border-radius:4px; }
 .review-toolbar button:hover,.review-toolbar button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
 /* The explanation's Share button (src/pages/ReviewPage.tsx): an icon with its name in the tooltip and aria-label, never
-   folded into the menu. A visible label widened the toolbar enough that, at some widths on macOS, it wrapped and unwrapped
-   as the document's scrollbar came and went, so the layout never came to rest (main's resize suite after #802). */
+   folded into the menu. With a visible label, main's macOS resize suite never saw the layout come to rest (after #802);
+   icon-only, it does. *
 .explanation-share { display:inline-flex; }
 .explanation-share-label { display:none; }
 .review-toolbar select { max-width:360px; min-width:100px; background:var(--background); border:1px solid var(--border); padding:4px 6px; border-radius:4px; font-size:var(--type-control); }
