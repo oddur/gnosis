@@ -398,9 +398,9 @@ No website input fields or dialogs exist in this system. The sidecar demonstrate
 
 ### Docs
 
-The user docs live at `/docs`, one MDX page per area in `src/content/docs` (frontmatter `title`, `description`, `order`, optional `prerelease`). `src/layouts/Docs.astro` uses three columns: a sticky 232px sidebar with search and the ordered page list, the article (70ch), and a sticky 208px "On this page" list from the h2 and h3 headings. Previous and Next cards close each page. The current page has a cobalt left rule, the selected fill and weight 600.
+The user docs live at `/docs`, one MDX page per area in `src/content/docs` (frontmatter `title`, `description`, `group`, `order`, optional `prerelease`). `group` is one of the groups in `src/lib/docs-groups.mjs` (Get started, Review, Merge, Set up), and `order` sorts pages inside it. `src/layouts/Docs.astro` uses three columns: a sticky 232px sidebar with search and the page list in its groups, each under a small muted label (12px, weight 550), the article (70ch), and a sticky 208px "On this page" list from the h2 and h3 headings. Previous and Next cards close each page. The current page has a cobalt left rule, the selected fill and weight 600.
 
-Up to 1100px the right column goes; a collapsible "On this page" box sits above the article. Up to 760px the page list folds into a "Docs menu" disclosure under the search box, which works without JavaScript.
+Up to 1100px the right column goes; a collapsible "On this page" box sits above the article. Up to 760px the page list folds into a "Docs menu" disclosure under the search box, which works without JavaScript. The docs index lists the pages under the same groups, each under a muted 13px heading.
 
 Search uses Pagefind: `npm run build` indexes the `data-pagefind-body` article after `astro build`, with no external service. Without JavaScript the search box stays hidden.
 

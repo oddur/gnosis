@@ -1,11 +1,12 @@
 ---
 /**
- * A docs page: the page list and search on the left, the article, and "On this page" on the right. Narrow windows
- * fold the page list into a Docs menu above the article and drop the right column for an inline contents list.
+ * A docs page: the grouped page list and search on the left, the article, and "On this page" on the right. Narrow
+ * windows fold the page list into a Docs menu above the article and drop the right column for an inline contents list.
+ * Previous and Next follow the sidebar order, across groups.
  */
 import '../styles/docs.css';
 import Base from './Base.astro';
-import DocsNav, { type DocsLink } from '../components/docs/DocsNav.astro';
+import DocsNav, { type DocsGroup } from '../components/docs/DocsNav.astro';
 import DocsSearch from '../components/docs/DocsSearch.astro';
 
 interface Heading {
@@ -16,12 +17,13 @@ interface Heading {
 interface Props {
   title: string;
   description: string;
-  pages: DocsLink[];
+  groups: DocsGroup[];
   current?: string;
   prerelease?: boolean;
   headings?: Heading[];
 }
-const { title, description, pages, current, prerelease, headings = [] } = Astro.props;
+const { title, description, groups, current, prerelease, headings = [] } = Astro.props;
+const pages = groups.flatMap((group) => group.pages);
 const toc = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
 const index = pages.findIndex((page) => page.id === current);
 const previous = index > 0 ? pages[index - 1] : undefined;
@@ -37,7 +39,7 @@ const currentTitle = index >= 0 ? pages[index].title : 'Overview';
         <a class="docs-home" href="/docs/" aria-current={current ? undefined : 'page'}>
           Docs
         </a>
-        <DocsNav pages={pages} current={current} />
+        <DocsNav groups={groups} current={current} idPrefix="docs-sidebar" />
       </nav>
       <details class="docs-menu">
         <summary>
@@ -48,7 +50,7 @@ const currentTitle = index >= 0 ? pages[index].title : 'Overview';
           <a class="docs-home" href="/docs/" aria-current={current ? undefined : 'page'}>
             Docs
           </a>
-          <DocsNav pages={pages} current={current} />
+          <DocsNav groups={groups} current={current} idPrefix="docs-menu" />
         </nav>
       </details>
     </aside>
