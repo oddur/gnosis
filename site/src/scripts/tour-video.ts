@@ -1,58 +1,55 @@
-// The tour video (components/TourVideo.astro). Picks the 1080p file when the player is wider than the 720p file on
-// screen, and adds a large Play button over the poster. Nothing plays until the visitor asks: the button, the native
-// controls, or the keyboard.
+// The tour video (components/TourVideo.astro). The native controls stay on. The script adds a large Play button over
+// the poster, chooses 1080p for wide players on the first Play, and pauses the video when it scrolls out of view.
+// Nothing downloads until the visitor plays the video (preload="none").
 const player = document.querySelector<HTMLElement>('[data-tour-video]');
 const video = player?.querySelector('video');
+const source = video?.querySelector('source');
 const play = player?.querySelector<HTMLButtonElement>('.tour-play');
 const failed = document.querySelector<HTMLElement>('[data-tour-error]');
+
 // If the visitor already started the video with the native controls before this script ran, leave it alone.
-if (player && video && play && video.paused && video.currentTime === 0) {
-  const source = video.querySelector('source');
+if (video && source && play && video.paused && video.currentTime === 0) {
+  const small = source.src;
   const large = video.dataset.srcLarge;
-  // The Play button stands in for the native controls until the first play.
-  const start = () => {
-    play.hidden = true;
-    video.controls = true;
-    if (failed) failed.hidden = true;
-  };
-  const showPlay = () => {
-    video.controls = false;
-    play.hidden = false;
-  };
-  // A rejected play(), or a file that fails to load: bring the Play button back, with a link to the file.
-  const fail = () => {
-    const hadFocus = document.activeElement === video;
-    video.pause();
-    showPlay();
+  let started = false;
+  const showError = () => {
     if (failed) failed.hidden = false;
-    if (hadFocus) play.focus();
   };
-  showPlay();
+  const start = () => {
+    video.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) showError();
+    });
+  };
+  // The 1080p file failed before playback started: fall back to 720p once.
+  source.addEventListener('error', () => {
+    if (!started && source.src !== small) {
+      source.src = small;
+      video.load();
+      start();
+    } else showError();
+  });
+  video.addEventListener('playing', () => (started = true));
+  video.addEventListener('play', () => (play.hidden = true));
+  play.hidden = false;
   play.addEventListener('click', () => {
-    // Choose the file on the first play: load() makes Chrome fetch even with preload="none".
-    if (source && large && source.src !== large && video.clientWidth * window.devicePixelRatio > 1280) {
+    if (large && video.clientWidth * window.devicePixelRatio > 1280) {
       source.src = large;
       video.load();
-      failed?.querySelector('a')?.setAttribute('href', large);
     }
-    start();
     video.focus();
-    video.play().catch(fail);
+    start();
   });
-  // With <source> children, play() can stay pending when the file fails, so listen for the source's error too.
-  source?.addEventListener('error', fail);
-  video.addEventListener('error', fail);
-  video.addEventListener('play', start);
 }
+
 if (video) {
-  // Pause the video when it scrolls out of view, so it does not play on unseen. Picture-in-Picture and full screen
-  // keep playing.
+  // Picture-in-Picture and full screen keep playing when the page scrolls.
   const presented = () => {
-    const webkitMode = (video as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode;
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const mode = (video as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode;
     return (
       document.pictureInPictureElement === video ||
-      document.fullscreenElement !== null ||
-      (webkitMode !== undefined && webkitMode !== 'inline')
+      Boolean((document.fullscreenElement ?? doc.webkitFullscreenElement)?.contains(video)) ||
+      (mode !== undefined && mode !== 'inline')
     );
   };
   new IntersectionObserver(([entry]) => {
