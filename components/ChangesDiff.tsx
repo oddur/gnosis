@@ -2108,6 +2108,10 @@ export function ChangesDiff<A>({
     let retries = 0;
     const probe = () => {
       frame = 0;
+      // A bar marked pinned whose box says it is not: the observer's thresholds can miss a move under a pixel, and
+      // scroll anchoring moves bars with no scrollend for `recheck`. Seen on macOS with the scroller at a fractional top:
+      // a bar 0.11px above the line stayed marked, and 'pinned-headers' never settled. The scroll schedules this probe.
+      if (unpin()) settled();
       let missed = false;
       for (const bar of pinned)
         if (!bar.isConnected) pinned.delete(bar);
@@ -2178,24 +2182,33 @@ export function ChangesDiff<A>({
     // state is read from the headers' boxes, for the one case the thresholds cannot see: a header partly in view by
     // exactly as much before a jump as after it. One read of this diff's box, and of its headers' when it is in view.
     // Each bar whose pinned state its box says is not the one marked; undefined while this diff is out of view.
-    // A bar with an edge within half a pixel of the line is a tie, and keeps its mark (lib/pinned-bars.ts). A change in
-    // how many bars tie goes to the timeout dumps' layout log (noteLayout, only under the test fixtures).
-    let ties = 0;
     const misread = () => {
       if (height === undefined) return;
       const view = scroller.getBoundingClientRect();
       const box = element.getBoundingClientRect();
       if (box.bottom <= view.top || box.top >= view.bottom) return;
       const line = view.top + height - air;
-      let tied = 0;
-      const wrong = [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
+      return [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
         const stuckNow = pinnedByBox(bar.getBoundingClientRect(), line, view.bottom);
-        if (stuckNow === undefined) tied++;
-        return stuckNow !== undefined && stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
+        return stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
       });
-      if (tied !== ties) noteLayout({ kind: 'pinned-tie', where: 'hunk bars', scrollTop: scroller.scrollTop, detail: `${(ties = tied)} within half a pixel of the pinning line` });
-      return wrong;
     };
+    // Unmarks the pinned bars whose boxes say they are not pinned: one read of the view and of each pinned bar. True
+    // when it unmarked any.
+    const unpin = () => {
+      if (height === undefined || !pinned.size) return false;
+      const view = scroller.getBoundingClientRect();
+      const line = view.top + height - air;
+      let changed = false;
+      for (const bar of pinned)
+        if (bar.isConnected && !pinnedByBox(bar.getBoundingClientRect(), line, view.bottom)) {
+          mark(bar, false);
+          changed = true;
+        }
+      return changed;
+    };
+    // For the timeout dumps: the last misread the 'pinned-headers' check reported, noted once (noteLayout).
+    let notedMisread = '';
     const recheck = () => {
       if (height === undefined) return;
       pinnedReadAt.current = scroller.scrollTop;
@@ -2220,8 +2233,16 @@ export function ChangesDiff<A>({
       // event (clamping as content shrinks, scroll anchoring): settled when the marks are what the boxes say now, as
       // `recheck` would leave them. The check only reads: it never marks a bar itself.
       const readAt = pinnedReadAt.current;
-      if ((readAt === undefined || Math.abs(scroller.scrollTop - readAt) >= 1) && misread()?.length)
+      const wrong = readAt === undefined || Math.abs(scroller.scrollTop - readAt) >= 1 ? misread() : undefined;
+      if (wrong?.length) {
+        const line = scroller.getBoundingClientRect().top + height - air;
+        const detail = JSON.stringify(wrong.map(({ bar, stuckNow }) => {
+          const r = bar.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, line, marked: bar.hasAttribute('data-stuck'), boxSays: stuckNow };
+        }));
+        if (detail !== notedMisread) noteLayout({ kind: 'pinned-misread', where: 'hunk bars', scrollTop: scroller.scrollTop, detail: (notedMisread = detail) });
         return 'a bar is not marked as its box says yet';
+      }
       if (frame) return 'the pinned breadcrumb has not named the reader’s place yet';
       // A header pinned and the view moved since its breadcrumb named the place: the scroll's event is on its way.
       if ([...pinned].some((bar) => bar.isConnected) && (namedAt === undefined || Math.abs(scroller.scrollTop - namedAt) >= 1))

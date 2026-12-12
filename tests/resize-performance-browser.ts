@@ -1,5 +1,6 @@
 import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
+import { pinnedByBox } from '../lib/pinned-bars';
 import { app, BrowserWindow } from 'electron';
 
 /** Window resize on a large, code-heavy Explanation: each step must lay out only what is on screen, while find,
@@ -50,8 +51,8 @@ void app.whenReady().then(async () => {
   /**
    * For a timeout only: the toolbar's box and rows, the document's box and widths (a scrollbar shows when offsetWidth
    * exceeds clientWidth), the unsettled keys, and each hunk bar near the view against the line the pinned-headers check
-   * reads (components/ChangesDiff.tsx), with its half-pixel tie (lib/pinned-bars.ts), in a few back-to-back samples so
-   * a value that flips shows.
+   * reads (components/ChangesDiff.tsx), by the same pinnedByBox (lib/pinned-bars.ts), in a few back-to-back samples so
+   * a value that flips shows. Each sample gives up after 2s, so the dump never hides the error it explains.
    */
   const restSample = `(()=>{const r=window.__gnosisSettled;const box=e=>{if(!e)return null;const b=e.getBoundingClientRect();return [b.top,b.height,b.width]};
     const rows=e=>e?new Set([...e.children].filter(c=>c.getClientRects().length).map(c=>Math.round(c.getBoundingClientRect().top))).size:0;
@@ -60,15 +61,20 @@ void app.whenReady().then(async () => {
     const bars=!d?[]:[...d.querySelectorAll('[data-hunk-header]')].map(h=>{const b=h.getBoundingClientRect();if(b.bottom<view.top-40||b.top>view.bottom)return null;
       const host=h.closest('[style*="--diff-file-header-height"]');const height=host?parseFloat(host.style.getPropertyValue('--diff-file-header-height')):NaN;
       const air=host?parseFloat(getComputedStyle(host).getPropertyValue('--diff-hunk-air'))||0:NaN;const line=view.top+height-air;
-      return {top:b.top,bottom:b.bottom,stuck:h.hasAttribute('data-stuck'),line,boxSays:b.bottom>line&&b.top<view.bottom&&b.top<line,tie:Math.abs(b.bottom-line)<0.5||Math.abs(b.top-line)<0.5}}).filter(Boolean);
+      return {top:b.top,bottom:b.bottom,stuck:h.hasAttribute('data-stuck'),line,boxSays:(${pinnedByBox.toString()})(b,line,view.bottom)}}).filter(Boolean);
     return {t:Math.round(performance.now()),innerWidth,innerHeight,dpr:devicePixelRatio,
       readingToolbar:box(bar),readingRows:rows(bar),toolbar:box(tools),toolbarRows:rows(tools),share:box(document.querySelector('.explanation-share')),
       document:d&&{box:box(d),clientWidth:d.clientWidth,offsetWidth:d.offsetWidth,scrollWidth:d.scrollWidth,clientHeight:d.clientHeight,scrollTop:d.scrollTop,scrollHeight:d.scrollHeight},
       unsettled:r?${JSON.stringify(['diff-heights', 'pinned-headers', 'explanation-navigation', 'explanation-scroll'])}.map(k=>[k,r.settled(k)]).filter(([,v])=>v!==true):'no registry',
-      bars,ties:bars.filter(b=>b.tie).length}})()`;
+      bars}})()`;
   const restDump = async () => {
     const samples: unknown[] = [];
-    for (let i = 0; i < 5; i++) samples.push(await js(restSample).catch(String));
+    for (let i = 0; i < 5; i++) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<string>((resolve) => (timer = setTimeout(() => resolve('no answer in 2s'), 2000)));
+      samples.push(await Promise.race([js(restSample).catch(String), late]));
+      clearTimeout(timer);
+    }
     return `Rest dump: ${JSON.stringify(samples)}`;
   };
   const click = (label: string) =>
