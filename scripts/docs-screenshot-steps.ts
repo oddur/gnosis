@@ -4,6 +4,11 @@
 // the context only, and waits on conditions, never on time (AGENTS.md). The setups follow the browser suites named
 // beside each scene, which check the same screens.
 //
+// Some scenes substitute fixture data that the suites keep as it is, and their recipes say so in "substitutes", which
+// goes into each image's provenance: explanationBrief substitutes the showcase Brief
+// (tests/fixtures/explanation-brief-showcase.ts) for the suites' fixtureBrief(), whose sentences repeat to reach a word
+// count; explanationSection and d2Explanation serve the contents the explanation's hunks come from.
+//
 // This module must stay free of Electron imports: tests/docs-screenshots.test.ts loads it to check recipe names.
 
 export interface SceneContext {
@@ -97,14 +102,16 @@ async function unfocusSectionHeading(c: SceneContext) {
 }
 
 /**
- * The explanation's files, with the contents their hunks come from: src/command-queue.ts (section 1, tests/fixtures/
- * workbench.tsx) and queue.ts (sections 2 and 3, tests/fixtures/explainer.ts). The fixture serves 90 "const valueN"
- * lines for any other file, which match neither hunk, so their diffs would end in "Couldn't match this file to its diff".
+ * The explanation's files, with the contents their hunks come from: src/command-queue.ts (section 1,
+ * tests/fixtures/command-queue-hunk.ts) and queue.ts (sections 2 and 3, tests/fixtures/explainer.ts). The fixture
+ * serves 90 "const valueN" lines for any other file, which match neither hunk, so their diffs would end in "Couldn't
+ * match this file to its diff".
  */
 async function explanationFileContents(c: SceneContext) {
-  await c.js(`(()=>{
+  await c.js(`(async()=>{
+    const {COMMAND_QUEUE_BEFORE,COMMAND_QUEUE_AFTER}=await import('/tests/fixtures/command-queue-hunk.ts');
     const files=[
-      [/(^|\\/)src\\/command-queue\\.ts$/,'export async function dispatch(command) {\\n  return worker.run(command);\\n}\\n','export async function dispatch(command) {\\n  const slot = await queue.acquire();\\n  try {\\n    return await worker.run(command);\\n  } finally {\\n    slot.release();\\n  }\\n}\\n'],
+      [/(^|\\/)src\\/command-queue\\.ts$/,COMMAND_QUEUE_BEFORE,COMMAND_QUEUE_AFTER],
       [/(^|\\/)queue\\.ts$/,'runAll();\\n','queue.shift();\\n'],
     ];
     const find=(request)=>files.find(([path])=>path.test(request.path));
@@ -323,11 +330,12 @@ export const scenes: Record<string, Scene> = {
     await queue(c);
     await explanationFileContents(c);
     await openExplanation(c, 1);
+    await unfocusSectionHeading(c);
   },
 
   /**
    * The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts).
-   * The saved Brief is the screenshot one (tests/fixtures/explanation-brief-showcase.ts), not the suites' fixtureBrief(),
+   * It substitutes the showcase Brief (tests/fixtures/explanation-brief-showcase.ts) for the suites' fixtureBrief(),
    * whose sentences repeat to reach a word count.
    */
   async explanationBrief(c) {

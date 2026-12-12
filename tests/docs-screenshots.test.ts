@@ -5,6 +5,7 @@ import {
   fixtureUrl,
   parseKey,
   parseStep,
+  provenance,
   selectRecipes,
   validateRecipes,
 } from '../scripts/docs-screenshot-recipes.mjs';
@@ -129,4 +130,16 @@ void test('the fixture URL carries the theme and keeps bare flags bare', () => {
     fixtureUrl('http://127.0.0.1:5000/tests/fixtures', 'menubar.html?state=sample', 'light'),
     'http://127.0.0.1:5000/tests/fixtures/menubar.html?state=sample&theme=light'
   );
+});
+
+void test('the provenance says what a scene substitutes, and nothing when it substitutes nothing', () => {
+  const recipe = { name: 'brief', fixture: 'workbench.html?brief', suite: 'tests/explanation-tab-browser.ts' };
+  const input = { theme: 'light' as const, commit: 'abcdef0123', width: 1600, createdAt: '2026-12-13T00:00:00Z' };
+  const plain = provenance({ recipe, ...input });
+  assert.doesNotMatch(plain.prompt, /substitutes/);
+  assert.equal('substitutes' in plain, false);
+  const swapped = provenance({ recipe: { ...recipe, substitutes: 'the showcase Brief' }, ...input });
+  assert.match(swapped.prompt, /The scene substitutes the showcase Brief\. Synthetic fixture data/);
+  assert.equal(swapped.substitutes, 'the showcase Brief');
+  assert.throws(() => validateRecipes([{ ...recipe, substitutes: ' ' }]), /"substitutes" must be a non-empty string/);
 });

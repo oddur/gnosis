@@ -18,6 +18,8 @@
 //   scene        the name of a step function in scripts/docs-screenshot-steps.ts, run after `steps`.
 //   ready        the condition the scene has rendered, checked last: a `wait` step without the "wait " prefix.
 //   note         what the scene shows and how it is reached, for people.
+//   substitutes  the fixture data the scene replaces for the screenshot, in place of what the suite shows; it goes into
+//                the provenance ("The scene substitutes <substitutes>.").
 //   placeholder  true: no capture; the docs keep a placeholder image.
 
 import { URL } from 'node:url';
@@ -43,7 +45,7 @@ const MODIFIERS = new Map([
   ['alt', 'Alt'],
   ['option', 'Alt'],
 ]);
-const RECIPE_KEYS = new Set(['name', 'page', 'title', 'fixture', 'suite', 'viewport', 'steps', 'scene', 'ready', 'note', 'placeholder']);
+const RECIPE_KEYS = new Set(['name', 'page', 'title', 'fixture', 'suite', 'viewport', 'steps', 'scene', 'ready', 'note', 'substitutes', 'placeholder']);
 
 /**
  * @typedef {{ kind: 'selector', selector: string } | { kind: 'text', text: string }} Target
@@ -55,7 +57,8 @@ const RECIPE_KEYS = new Set(['name', 'page', 'title', 'fixture', 'suite', 'viewp
  *   | { type: 'type', text: string, raw: string }} Step
  * @typedef {{ width: number, height: number }} Viewport
  * @typedef {{ name: string, page?: string, title?: string, fixture?: string, suite?: string, viewport?: Viewport,
- *   steps?: string[], scene?: string, ready?: string, note?: string, placeholder?: boolean }} Recipe
+ *   steps?: string[], scene?: string, ready?: string, note?: string, substitutes?: string,
+ *   placeholder?: boolean }} Recipe
  */
 
 /**
@@ -170,7 +173,7 @@ export function validateRecipes(data, options = {}) {
     if (typeof entry.name !== 'string' || !NAME.test(entry.name)) fail('needs a kebab-case "name"');
     else if (names.has(entry.name)) fail('the name is used twice');
     else names.add(entry.name);
-    for (const key of ['page', 'title', 'suite', 'note', 'scene', 'ready'])
+    for (const key of ['page', 'title', 'suite', 'note', 'substitutes', 'scene', 'ready'])
       if (entry[key] !== undefined && (typeof entry[key] !== 'string' || !entry[key].trim())) fail(`"${key}" must be a non-empty string`);
     if (entry.placeholder !== undefined && typeof entry.placeholder !== 'boolean') fail('"placeholder" must be true or false');
     if (entry.viewport !== undefined) {
@@ -258,12 +261,14 @@ export function provenance({ recipe, theme, commit, width, createdAt }) {
       `Origin: actual Gnosis application captured from commit ${commit.slice(0, 7)} by scripts/capture-docs-screenshots.mjs, ` +
       `recipe "${recipe.name}" in the ${theme} theme, from ${fixture}${recipe.suite ? ` (as ${recipe.suite} drives it)` : ''} ` +
       `at ${viewport.width}×${viewport.height} CSS pixels and device scale factor ${DEVICE_SCALE_FACTOR}. ` +
+      (recipe.substitutes ? `The scene substitutes ${recipe.substitutes}. ` : '') +
       `Synthetic fixture data, actual Gnosis UI. Resized to ${width}px wide with sharp, WebP quality ${WEBP_QUALITY}. No generated imagery.`,
     createdAt,
     commit,
     recipe: recipe.name,
     theme,
     fixture,
+    ...(recipe.substitutes ? { substitutes: recipe.substitutes } : {}),
     viewport,
     deviceScaleFactor: DEVICE_SCALE_FACTOR,
     width,

@@ -237,7 +237,8 @@
       "suite": "tests/explanation-tab-browser.ts",
       "scene": "explanationSection",
       "ready": "[data-explanation-section=\"1\"] .review-narrative",
-      "note": "src/command-queue.ts and queue.ts get the contents their hunks are from."
+      "note": "Section 1 of the stack's explanation.",
+      "substitutes": "the contents that src/command-queue.ts and queue.ts come from, so their diffs match (tests/fixtures/command-queue-hunk.ts)"
     },
     {
       "name": "explanation-options",
@@ -290,7 +291,8 @@
       "suite": "tests/d2-browser.ts",
       "scene": "d2Explanation",
       "ready": ".review-narrative .d2-preview svg",
-      "note": "The fixture review gets the first D2 gallery example, and src/command-queue.ts gets the contents its hunk is from."
+      "note": "The fixture review gets the first D2 gallery example.",
+      "substitutes": "the first D2 gallery example for the section's diagram, and the contents that src/command-queue.ts comes from, so its diff matches (tests/fixtures/command-queue-hunk.ts)"
     },
     {
       "name": "explanation-brief",
@@ -304,7 +306,8 @@
       },
       "scene": "explanationBrief",
       "ready": "[data-explanation-section=\"0\"] [data-explanation-brief]",
-      "note": "Section 0 of an explanation with the screenshot Brief (tests/fixtures/explanation-brief-showcase.ts). Also used on gnosis.to and in the Open Graph card."
+      "note": "Section 0 of an explanation. The scene substitutes the showcase Brief for the suites' fixtureBrief(). Also used on gnosis.to and in the Open Graph card.",
+      "substitutes": "the showcase Brief (tests/fixtures/explanation-brief-showcase.ts) for the saved Brief of tests/fixtures/explanation-brief.ts"
     },
     {
       "name": "triage",
