@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install Gnosis, connect GitHub, set up an AI tool, and take the guided tour.
+description: Install Gnosis, try it on a PR or local changes, set up your review queue and an AI tool, and take the guided tour.
 order: 1
 ---
 
@@ -17,35 +17,80 @@ brew install --cask gnosis
 
 You can also download Gnosis from [GitHub Releases](https://github.com/oddur/gnosis/releases). Gnosis updates itself. To get pre-release builds, change the update channel in [Settings](/docs/settings/#updates).
 
-## Set up Gnosis
+## Try Gnosis without setup
 
-The first time Gnosis opens, the **Set up Gnosis** wizard starts. Each step asks one question. You can go back to an earlier step at any time.
+The first time Gnosis opens, it shows **Start a review**. You do not have to sign in or set up a queue first. You can try Gnosis in three ways:
+
+- Open a public PR.
+- Compare two revisions in a local Git repository.
+- Look at the **Example review** beside the start options. It shows a small fix and its test, with notes on the changed lines. Select **Fix** or **Test** to change the example.
+
+Gnosis does not run an AI tool when you open a public PR or look at the example.
+
+### Open a public PR
+
+1. Paste the PR link in **GitHub pull request URL**.
+2. Select **Open this PR**.
+
+Gnosis shows the PR description and branch details without a GitHub sign-in. If Gnosis cannot open the link, the error shows below the field.
+
+### Compare local revisions
+
+1. Select **Review local changes**. The **Review a local git diff** dialog opens.
+2. In **Repository**, enter the path of a Git repository, or select **Browse**.
+3. In **Base** and **Head**, enter a branch, a tag or a commit. For the latest commit, compare `HEAD~1` with `HEAD`.
+4. Look at the number of changed files. If the number is too large, change **Base**.
+5. Select **Begin review**.
+
+A local review uses your AI tool. See [Set up an AI tool](#set-up-an-ai-tool).
+
+**Good to know**
+
+- **Run project tools during review (Claude only)** is off by default. Turn it on only for repositories that you trust. Claude can then run the tests and the tools of the project.
+- To remove the start options, select **Dismiss setup**. If you are not signed in, Gnosis then changes to local reviews only. The start options change to **Compare local changes**, without the PR link field.
+
+## Sign in from a PR
+
+Without a GitHub sign-in, a public PR shows only its description and branch details. The **Changes**, **Commits** and **Checks** tabs ask you to sign in. An explanation of a PR also needs a GitHub sign-in, but the **Explanation** tab does not ask for it first.
+
+1. On the PR, select **Sign in to GitHub**.
+2. Sign in in your browser, or get a code and enter it on GitHub. You can also use a personal access token.
+
+After you sign in, Gnosis opens the same PR again on the tab that you selected. It loads the PR with your GitHub account. You can then see the changes, commits, checks and reviews. You also need a sign-in for private PRs and for your review queue. To sign in before you open a PR, select **Sign in to GitHub** on the start screen.
+
+## Set up your review queue
+
+Guided setup makes the queue of PRs that need you. It starts only when you ask for it. Each step asks one question. You can go back to an earlier step at any time.
 
 <DocShot
   name="setup-wizard"
   alt="The Set up Gnosis wizard on its first step. It lists three goals with checkboxes: Review PRs assigned to me, Follow repository work, and Track my own PRs."
-  caption="The first step of the wizard asks what your queue must show."
+  caption="The first step of the setup asks what your queue must show."
 />
 
-1. Select one or more goals. Each goal makes a saved view in your queue:
+1. On the start screen, select **Set up review queue**. The **Set up Gnosis** dialog opens.
+2. Select one or more goals. Each goal makes a saved view in your queue:
    - **Review PRs assigned to me** makes **Needs my review**.
    - **Follow repository work** makes **Repository activity**.
    - **Track my own PRs** makes **My PRs**.
-2. Connect GitHub. Sign in in your browser, or get a code and enter it on GitHub. You can also use a personal access token. The dialog lists the permissions that the token needs.
-3. Select the repositories to watch. Your own PRs and your review requests show without a repository.
-4. Set the queue filters, for example labels, authors or target branches.
-5. Answer the notification and menu bar questions, or skip them. See [Notifications & menu bar](/docs/notifications-and-menu-bar/).
-6. Choose the model for explanations and for briefings. A briefing is a short AI summary of a PR.
-7. On the **Review setup** step, name your views and choose the view that opens first.
-8. Select **Apply setup**.
+3. Connect GitHub, or confirm the connected account if you are already signed in. To connect, sign in in your browser, or get a code and enter it on GitHub. You can also use a personal access token. The dialog lists the permissions that the token needs.
+4. Select the repositories to watch. Your own PRs and your review requests show without a repository.
+5. Set the queue filters, for example labels, authors or target branches.
+6. Answer the notification and menu bar questions, or skip them. See [Notifications & menu bar](/docs/notifications-and-menu-bar/).
+7. Choose the model for explanations and for briefings. A briefing is a short AI summary of a PR.
+8. On the **Review setup** step, name your views and choose the view that opens first.
+9. Select **Apply setup**.
 
-To stop and continue later, select **Finish later**. To run the wizard again, select **Run setup again** in Help, in Settings, or in the command palette (<Kbd keys="⌘ K" />).
+To stop and continue later, select **Finish later**. Gnosis keeps your answers. To continue, select **Resume setup** in the queue.
+
+To start the setup again, select **Run setup again** in Help, in Settings, or in the command palette (<Kbd keys="⌘ K" />).
 
 **Good to know**
 
+- If you close Gnosis during setup without **Finish later**, the setup opens again at the next start only on a first run. That is, you have no saved reviews, and you did not dismiss the start options or open a PR. In other cases, select **Resume setup** or **Run setup again**.
 - By default, the queue shows PRs that changed in the last 30 days, and hides Dependabot PRs.
 - Automatic briefings stay off until you turn them on, and they have a daily limit. Gnosis writes a full explanation only when you ask for one.
-- To review only local Git changes, select **Use local reviews without GitHub** on the first step. The wizard then skips the GitHub, repository, filter, notification and menu bar steps.
+- To review only local Git changes, select **Use local reviews without GitHub** on the first step. The setup then skips the GitHub, repository, filter, notification and menu bar steps.
 
 ## Set up an AI tool
 
