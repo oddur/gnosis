@@ -256,7 +256,7 @@ Aptabase (`src/usage.ts`), after the response with `waitUntil`, at most once per
 
 The events go to their own Aptabase app, "Gnosis Share", not the desktop app's: each view is its own Aptabase session,
 and in the desktop app's dashboard views would inflate its session and user counts. Put that app's key in
-`APTABASE_APP_KEY` in `wrangler.toml`. It is empty until then, and no events are sent while it is empty.
+`APTABASE_APP_KEY` in `wrangler.toml` holds that app's key. Set it to `""` to send no events.
 
 ## Not done yet
 
