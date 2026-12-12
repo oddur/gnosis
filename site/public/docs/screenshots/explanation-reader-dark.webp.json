@@ -1,10 +1,11 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit ddf5ffa by scripts/capture-docs-screenshots.mjs, recipe \"explanation-reader\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/explanation-tab-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-11-26T02:57:43.552Z",
-  "commit": "ddf5ffa3778de2b02c0c2a41b4cc3d7082ec8e25",
+  "prompt": "Origin: actual Gnosis application captured from commit c2ed0d0 by scripts/capture-docs-screenshots.mjs, recipe \"explanation-reader\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/explanation-tab-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. The scene substitutes the contents that src/command-queue.ts and queue.ts come from, so their diffs match (tests/fixtures/command-queue-hunk.ts). Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-12T23:57:57.653Z",
+  "commit": "c2ed0d09e6f787feb1a4685afa397ab39b34528a",
   "recipe": "explanation-reader",
   "theme": "dark",
   "fixture": "tests/fixtures/workbench.html?pr-summary",
+  "substitutes": "the contents that src/command-queue.ts and queue.ts come from, so their diffs match (tests/fixtures/command-queue-hunk.ts)",
   "viewport": {
     "width": 1600,
     "height": 960
