@@ -1,41 +1,68 @@
 ---
+/**
+ * A real capture of the app, with a caption and an Enlarge link to the full image.
+ *
+ * By default `name` is a docs capture (scripts/docs-screenshots.json): the light theme files
+ * public/docs/screenshots/<name>-light.webp (1600w) and <name>-light-small.webp (960w). `legacy` uses the older
+ * homepage captures in public/screenshots/<name>.webp and <name>-small.webp. The image size comes from the file.
+ *
+ * `crop` shows one part of the capture, as fractions of its width and height. The Enlarge link still opens the whole
+ * capture.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import Icon from './Icon.astro';
+import { webpSize } from '../lib/webp-size';
+
 interface Props {
   name: string;
   alt: string;
   caption: string;
-  width?: number;
-  height?: number;
+  legacy?: boolean;
+  crop?: { x: number; y: number; width: number; height: number };
   loading?: 'eager' | 'lazy';
   fetchpriority?: 'high' | 'low' | 'auto';
   sizes?: string;
+  class?: string;
 }
 const {
   name,
   alt,
   caption,
-  width = 1600,
-  height = 960,
+  legacy = false,
+  crop,
   loading = 'lazy',
   fetchpriority = 'auto',
-  sizes = '(max-width: 700px) calc(100vw - 36px), (max-width: 1440px) calc(100vw - 112px), 1328px',
+  sizes = '(max-width: 760px) calc(100vw - 40px), (max-width: 1440px) calc(100vw - 112px), 1328px',
+  class: className,
 } = Astro.props;
+const folder = legacy ? 'screenshots' : 'docs/screenshots';
+const stem = legacy ? name : `${name}-light`;
+const full = `/${folder}/${stem}.webp`;
+const small = `/${folder}/${stem}-small.webp`;
+const file = join(process.cwd(), 'public', folder, `${stem}.webp`);
+if (!existsSync(file)) throw new Error(`ProductShot "${name}": public/${folder}/${stem}.webp does not exist.`);
+const size = webpSize(readFileSync(file));
+if (!size) throw new Error(`ProductShot "${name}": public/${folder}/${stem}.webp is not a WebP image.`);
+const style = crop
+  ? [
+      `--crop-ratio:${((size.width * crop.width) / (size.height * crop.height)).toFixed(4)}`,
+      `--crop-width:${(100 / crop.width).toFixed(3)}%`,
+      `--crop-left:${((-100 * crop.x) / crop.width).toFixed(3)}%`,
+      `--crop-top:${((-100 * crop.y) / crop.height).toFixed(3)}%`,
+    ].join(';')
+  : undefined;
 ---
 
-<figure class="product-shot">
-  <a
-    href={`/screenshots/${name}.webp`}
-    target="_blank"
-    rel="noopener"
-    aria-label={`Enlarge screenshot: ${caption} (opens a new tab)`}
-  >
+<figure class:list={['product-shot', className, { 'is-cropped': crop }]} style={style}>
+  <a href={full} target="_blank" rel="noopener" aria-label={`Enlarge screenshot: ${caption} (opens a new tab)`}>
     <img
-      src={`/screenshots/${name}.webp`}
-      srcset={`/screenshots/${name}-small.webp 960w, /screenshots/${name}.webp 1600w`}
+      src={full}
+      srcset={`${small} 960w, ${full} ${size.width}w`}
       sizes={sizes}
       alt={alt}
-      width={width}
-      height={height}
+      width={size.width}
+      height={size.height}
       loading={loading}
       fetchpriority={fetchpriority}
       decoding="async"

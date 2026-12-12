@@ -295,6 +295,8 @@ export const scenes: Record<string, Scene> = {
   /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
   async explanationBrief(c) {
     await openExplanation(c, 0);
+    // Going to a section focuses its heading; the capture shows the page without the focus ring.
+    await c.js(`document.activeElement?.blur(); true`);
   },
 
   /** Triage from the Overview's "Triage · N" button, with its list beside the card (tests/triage-browser.ts). */

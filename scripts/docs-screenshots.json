@@ -336,7 +336,8 @@
       },
       "steps": [
         "wait js:document.documentElement.dataset.snapshotBuilt===''",
-        "wait js:document.querySelector('[data-share-create]')?.disabled===false"
+        "wait js:document.querySelector('[data-share-create]')?.disabled===false",
+        "js document.activeElement?.blur()"
       ],
       "ready": "[data-share-create]",
       "note": "Signed in to a stand-in gnosis.to; nothing is sent. Also used on gnosis.to."
