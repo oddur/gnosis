@@ -111,7 +111,7 @@ void app.whenReady().then(async () => {
    */
   const watchLanding = `(()=>{window.landingWatch?.stop();const c=document.querySelector('.explanation-document');const log=window.__gnosisSettled?.log??[];
     const seen=new WeakSet(log);const events=[];const t0=performance.now();const sections=[...c.querySelectorAll(':scope > [data-explanation-section]')];
-    const t8=()=>Math.round((sections[7].getBoundingClientRect().top-c.getBoundingClientRect().top)*10)/10;
+    const s8=c.querySelector('[data-explanation-section="8"]');const t8=()=>Math.round((s8.getBoundingClientRect().top-c.getBoundingClientRect().top)*10)/10;
     const info=s=>{const r=s.getBoundingClientRect();return [s.dataset.explanationSection,Math.round(r.height*10)/10,Math.round(r.top-c.getBoundingClientRect().top),s.querySelectorAll('diffs-container').length,s.hasAttribute('data-near'),s.hasAttribute('data-sizing')]};
     const push=(kind,extra)=>{for(const n of log)if(!seen.has(n)){seen.add(n);if(n.kind!=='scroll'&&events.length<300)events.push({t:Math.round(n.at-t0),note:n.kind,scrollTop:n.scrollTop,detail:n.detail})}
       if(events.length<300)events.push({t:Math.round(performance.now()-t0),kind,scrollTop:Math.round(c.scrollTop*10)/10,topic8:t8(),height:c.clientHeight,scrollHeight:c.scrollHeight,...extra})};

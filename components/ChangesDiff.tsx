@@ -2176,11 +2176,14 @@ export function ChangesDiff<A>({
       pinnedReadAt.current = undefined;
       stuck.current = new IntersectionObserver(
         (entries) => {
-          for (const entry of entries) {
-            const top = entry.rootBounds?.top ?? 0;
-            mark(entry.target, entry.isIntersecting && entry.intersectionRatio < 1 && entry.boundingClientRect.top < top);
-          }
+          // Pinned by the box rule against the exact line: the observer's own line is whole pixels, and with the
+          // scroller at a fractional top it took a bar 0.11px above the line for pinned (#808).
+          const view = scroller.getBoundingClientRect();
+          const line = view.top + next - air;
+          for (const entry of entries) mark(entry.target, pinnedByBox(entry.boundingClientRect, line, view.bottom));
           settled();
+          // Marks are not a read of every bar's box: the quiet read checks them all once the view is still.
+          pinnedReadAt.current = undefined;
           readWhenQuiet();
         },
         // A threshold every 5%: a header is partly in view both while it enters at the bottom and while it is pinned,
