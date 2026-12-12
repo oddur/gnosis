@@ -1,0 +1,66 @@
+---
+title: Chat
+description: Ask questions about a PR, an explanation section, or a file.
+order: 8
+---
+
+Chat lets you ask Claude Code or Codex about the PR that you read. The chat opens in a panel beside the code. Answers can cite lines of the PR, and you can open those lines from the answer.
+
+You need Claude Code or Codex on your computer. See [Set up an AI tool](/docs/getting-started/#set-up-an-ai-tool).
+
+## Ask about a section or a file
+
+1. Open an explanation section, or a file in Changes, Commits or the Conversation tab.
+2. Press <Kbd keys="c" />. If the chat is open already, <Kbd keys="c" /> puts the cursor in it.
+3. Type your question.
+4. Press <Kbd keys="Enter" /> to send it. For a new line, press Shift+Enter.
+
+<DocShot
+  name="chat-panel"
+  alt="A chat panel beside an explanation section. The question is at the top, and the answer below it cites lines in the diff."
+  caption="Chat beside an explanation section."
+/>
+
+Each section and each file has its own conversation. Gnosis can also suggest questions. Select one to ask it.
+
+<DocShot
+  name="chat-file"
+  alt="The file chat beside src/worker.ts in Changes. Suggested questions about the file are under the question field."
+  caption="Asking about a file in Changes."
+/>
+
+## Ask about selected code
+
+1. Select lines in the diff or in an answer.
+2. Select **Ask about this**. The selected code shows above the question field.
+3. Type your question and send it.
+
+To remove the selected code before you send, select the remove button on it.
+
+## Read the answer
+
+- Select a citation to open those lines. A citation of a file that is not in the PR shows as plain text.
+- A name in code style is a link when it names a symbol that the PR changes. Select it to open that symbol in Changes. See [Symbol links](/docs/explanations/#symbol-links).
+- To stop an answer, select **Stop answer**.
+- You can write your next question while the answer comes. Send it when the answer is complete.
+- To make the panel wider or narrower, drag its edge. Press <Kbd keys="Esc" /> to close it.
+
+To share what you learned on GitHub, write a comment. See [Comments & reviews](/docs/comments-and-reviews/).
+
+## Choose the model and the context size
+
+The chat panel has a model menu and a **Context** menu. Gnosis remembers your choices.
+
+- **Model**: the Claude or Codex model for the next question. The section chat and the file chat each keep their own model.
+- **Context**: how much of the PR each question carries: 32k, 64k (the default) or 128k tokens. A larger size sends more of your code. One size applies to all chats.
+
+## What Gnosis sends
+
+Claude Code and Codex run on your computer, but the models run at Anthropic or OpenAI. Each question sends:
+
+- your question and the selected code
+- the PR's title and description
+- the diff of the file or section, and related files
+- more of the PR's diff, up to the context size
+
+Explanations send code too. See [Explanations](/docs/explanations/#what-gnosis-sends).

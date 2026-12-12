@@ -1,0 +1,85 @@
+---
+title: Merging & PR actions
+description: Merge, update, turn on auto-merge, and change a PR's state from the PR header.
+order: 6
+---
+
+The PR header has the actions that change a PR on GitHub: merge, auto-merge, update the branch, draft state, close, reopen and delete the branch.
+
+The header also says if the PR can merge, for example **Approved, ready to merge**. Select this status to see what blocks the merge, and the **Draft**, **Auto-merge** and **Update** controls.
+
+<DocShot
+  name="pr-header-actions"
+  alt="The PR header with its actions: Pending comments, the Review PR button and the Merge split button, beside the merge status."
+  caption="The PR header actions."
+/>
+
+## Merge a PR
+
+1. Select **Merge** in the PR header, or press <Kbd keys="⌘ ⇧ M" />.
+2. To use a different merge method, open the arrow beside **Merge**. Choose **Squash and merge**, **Create a merge commit** or **Rebase and merge**. Gnosis shows only the methods that the repository allows.
+3. Read the confirmation. Gnosis checks your permissions and the PR's latest commits on GitHub first.
+4. Select the merge button in the confirmation. From the keyboard, press Tab to go to the button, then press Enter.
+
+<DocShot
+  name="merge-confirm"
+  alt="The merge confirmation dialog. It names the PR and the merge method, and has the merge button."
+  caption="The merge confirmation."
+/>
+
+Gnosis never merges until you select the button in the confirmation. If the PR changed on GitHub after the confirmation opened, select **Refresh confirmation** and read it again.
+
+**Good to know**
+
+- In a repository with a merge queue, the button is **Add to merge queue**.
+- When the PR has merge conflicts, **Resolve conflicts…** replaces **Merge**, and <Kbd keys="⌘ ⇧ M" /> opens it. See [Resolving conflicts](/docs/resolving-conflicts/).
+
+## Update the branch
+
+When the base branch has new commits, you can bring them into the PR's branch.
+
+1. Press <Kbd keys="⌘ ⇧ U" />, or select the merge status in the header and open the **Update** menu.
+2. Choose **Update with merge commit…** or **Update with rebase…**.
+3. Read the confirmation, then confirm.
+
+A merge commit adds the base branch's changes to the PR. A rebase puts the PR's commits on top of the base branch, and it rewrites the PR's history.
+
+<DocShot
+  name="update-menu"
+  alt="The Update menu open under the Update button, with two items: Update with merge commit and Update with rebase."
+  caption="The Update menu: merge or rebase."
+/>
+
+## Turn on auto-merge, or change the draft state
+
+Select the merge status in the header. The popover has two switches:
+
+- **Auto-merge**: turn it on to let GitHub merge the PR when all its requirements pass. To change the merge method, first turn auto-merge off.
+- **Draft**: turn it off to mark the PR ready for review. Turn it on to convert the PR to a draft.
+
+In a narrow window, the ⋯ menu also has **Mark ready for review**, **Convert to draft**, **Turn on auto-merge** and **Turn off auto-merge**.
+
+A switch acts at once. A message then shows the result, with **Undo**. Undo works only while GitHub still shows your change. If GitHub refuses the change, Gnosis tells you and shows the PR as GitHub has it.
+
+## Close or reopen a PR
+
+To close a PR without a merge, do one of these:
+
+- Select **Close PR…** in the PR header's ⋯ menu.
+- Type "Close PR" in the command palette (<Kbd keys="⌘ K" />).
+- Select **Close PR** in the **To decide** section of the [Overview](/docs/queue-and-overview/#start-the-day-in-the-overview).
+
+You can add a comment in the confirmation. A message then shows the result, with **Undo**.
+
+To reopen a closed PR, select **Reopen PR** in the ⋯ menu or the command palette.
+
+These actions show only when you can close or reopen the PR. To close a PR of a stack, open that PR first.
+
+## After the merge
+
+- **Delete branch…** deletes the PR's branch, while the branch still exists. Gnosis asks you to confirm first.
+- **Revert…** opens the PR on GitHub. There, **Revert** makes a new PR that undoes the merge.
+
+## Review the PR
+
+To approve, comment or request changes, select **Review PR**, or press <Kbd keys="⌘ ⇧ V" />. See [Submit a review](/docs/comments-and-reviews/#submit-a-review).

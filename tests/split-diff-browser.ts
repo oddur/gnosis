@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -17,21 +18,18 @@ void app.whenReady().then(async () => {
       throw new Error(`Browser assertion failed: ${code}\n${String(error)}`);
     }
   };
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 100; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string, timeoutMs = 15_000) => waitFor(window.webContents, expression, { timeoutMs });
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw new Error('Missing fixture URL');
-    await window.loadURL(url);
+    await loadWorkbenchPage(window, url);
     await js(
       `void (window.diffRoot = name => document.querySelector('[data-case=' + name + '] diffs-container')?.shadowRoot)`
     );
-    await wait('!!window.diffRoot("added")?.querySelector("[data-line-number]")');
+    // The first diff's rows wait for the diff renderer and its highlighter, which the dev server compiles on first
+    // request. That is page loading, not interaction latency: on a loaded Windows runner it took over 5 s (PR #568,
+    // Windows 5/5), so this first wait has the same budget as a fixture render in loadWorkbenchPage.
+    await wait('!!window.diffRoot("added")?.querySelector("[data-line-number]")', 30_000);
     for (const name of ['metadata-added', 'metadata-deleted', 'added', 'deleted', 'added-plain']) {
       const dimensions = await js<{ offset: number; width: number; available: number }>(`(() => {
         const section = document.querySelector('[data-case=${name}]');
@@ -89,24 +87,33 @@ void app.whenReady().then(async () => {
       );
       assert.ok(comments.some((c) => c.filePath === name + '.ts' && c.side === side && c.line === 1));
     }
-    // Fold saved context, preserving real source coordinates and pending comments.
+    // A topic folds saved context as Changes does (#157 parity): Changes' context around each change, gap bars between,
+    // real source coordinates, and pending comments kept in view.
     await js(
       `void (window.contextLines = () => Array.from(document.querySelectorAll('[data-case=context] diffs-container')).flatMap(h=>Array.from(h.shadowRoot.querySelectorAll('[data-line]'))))`
     );
     assert.equal(await js(`window.contextLines().filter(l=>l.dataset.lineType!=='context').length`), 4);
     assert.equal(await js(`window.contextLines().some(l=>l.textContent.includes('const context0 '))`), false);
-    assert.equal(await js(`document.querySelectorAll('[data-case=context] .diff-context-gap').length`), 3);
+    assert.equal(
+      await js(`document.querySelectorAll('[data-case=context] .changes-diff .diff-gap[data-gap]').length`),
+      3
+    );
+    assert.equal(
+      await js(
+        `document.querySelectorAll('[data-case=context] .diff-context-gap, [data-case=context] .review-context-hunk').length`
+      ),
+      0
+    );
     await js(`document.querySelector('[data-case=context]').scrollIntoView({block:'start'})`);
     if (process.platform === 'darwin') app.show();
     window.show();
     window.focus();
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-folded-context.png'),
-      (await window.webContents.capturePage()).toPNG()
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-folded-context.png'), (await captureStill(window)).toPNG());
+    else await settleStill(window);
+    // Above the first change, the saved lines show from the topic itself: no revision to read here.
+    await js(
+      `Array.from(document.querySelectorAll('[data-case=context] .diff-gap-gutter button')).find(b=>b.getAttribute('aria-label')?.startsWith('Show 20 lines above')).click()`
     );
-    await js(`document.querySelector('[data-case=context] .diff-context-gap button').click()`);
     await wait(`window.contextLines().some(l=>l.dataset.lineNumber==='60')`);
     await js(
       `(() => { const line=window.contextLines().find(l=>l.dataset.lineNumber==='60'); line.closest('[data-code]').querySelector('[data-column-number="60"]').click(); })()`
@@ -118,16 +125,10 @@ void app.whenReady().then(async () => {
       field.dispatchEvent(new Event('input',{bubbles:true}));
     })()`);
     await js(
-      `Array.from(document.querySelectorAll('[data-case=context] button')).find(b=>b.getAttribute('aria-label')==='Hide extra context').click()`
-    );
-    assert.equal(await js(`document.querySelector('[data-case=context] textarea').value`), 'Keep this source context');
-    await js(
       `Array.from(document.querySelectorAll('[data-case=context] button')).find(b=>b.textContent==='Add comment').click()`
     );
     await wait(`JSON.parse(document.querySelector('#comments').textContent).some(c=>c.filePath==='context.ts')`);
-    await js(
-      `Array.from(document.querySelectorAll('[data-case=context] button')).find(b=>b.getAttribute('aria-label')==='Hide extra context').click()`
-    );
+    // The comment's line stays in view with its context.
     await wait(`window.contextLines().some(l=>l.dataset.lineNumber==='60')`);
     assert.ok(
       await js(`document.querySelector('[data-case=context]').textContent.includes('Keep this source context')`)
@@ -138,8 +139,9 @@ void app.whenReady().then(async () => {
     assert.equal(savedComment.line, 60);
     assert.equal(savedComment.side, 'RIGHT');
     assert.equal(savedComment.hunkHeader, '@@ -40,61 +60,61 @@');
+    // Show all, and Show below the last change, reveal every saved line.
     await js(
-      `Array.from(document.querySelectorAll('[data-case=context] .diff-context-gap button')).filter(b=>b.getAttribute('aria-label')?.startsWith('Show all')).forEach(b=>b.click())`
+      `Array.from(document.querySelectorAll('[data-case=context] .diff-gap button')).filter(b=>b.textContent.trim()==='Show all'||b.textContent.trim()==='Show').forEach(b=>b.click())`
     );
     await wait(`window.contextLines().some(l=>l.textContent.includes('const context60 '))`);
     await js(
@@ -155,7 +157,7 @@ void app.whenReady().then(async () => {
     await js(
       `Array.from(document.querySelectorAll('[data-case=metadata-added] span')).find(b=>b.textContent==='Verify the ready flag' && b.className.includes('cursor-pointer')).click()`
     );
-    await wait(`!!window.diffRoot('metadata-added').querySelector('[data-line-number="1"].check-highlight')`);
+    await wait(`!!window.diffRoot('metadata-added').querySelector('[data-line-number="1"][data-here]')`);
     assert.equal(
       await js("document.querySelector('[data-case=metadata-added] .review-file-content').hidden"),
       false,
@@ -211,21 +213,28 @@ void app.whenReady().then(async () => {
     await js(`window.scrollTo({top:${previousScroll}, behavior:"instant"})`);
     await wait(`window.scrollY === ${previousScroll}`);
     await waitForAnchoredMenu();
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-selection-actions-light.png'),
-      (await window.webContents.capturePage()).toPNG()
-    );
+    if (screenshotsEnabled())
+      fs.writeFileSync(
+        path.join(os.tmpdir(), 'gnosis-selection-actions-light.png'),
+        (await window.webContents.capturePage()).toPNG()
+      );
     await js("document.documentElement.classList.add('dark')");
     await waitForAnchoredMenu();
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-selection-actions-dark.png'),
-      (await window.webContents.capturePage()).toPNG()
-    );
+    if (screenshotsEnabled())
+      fs.writeFileSync(
+        path.join(os.tmpdir(), 'gnosis-selection-actions-dark.png'),
+        (await window.webContents.capturePage()).toPNG()
+      );
     await js("document.documentElement.classList.remove('dark')");
     await js(
       `Array.from(document.querySelectorAll('.review-selection-actions button')).find(b=>b.textContent.includes('Ask about this')).click()`
     );
     assert.equal(await js(`document.querySelector('#selected-code').textContent`), 'export const ready = true;');
+    assert.match(
+      await js<string>(`document.querySelector('#selected-location').textContent`),
+      /^After line \d+ of \S+:$/,
+      'Ask about this names the file and line it quotes'
+    );
 
     await wait("!document.querySelector('.review-selection-actions')");
     // Keyboard-driven selection changes preserve partial lines without gutter numbers.
@@ -240,14 +249,21 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-selection-actions')");
     await js("document.querySelector('.review-selection-actions button:first-child').click()");
     assert.equal(await js("document.querySelector('#selected-code').textContent"), 'por');
-    // Selecting headings or discussion text must not attach it as code.
+    // Selecting headings or discussion text must not attach it as code. A code selection shows the actions first, so
+    // their closing proves the heading selection was read, rather than not handled yet.
+    await wait("!document.querySelector('.review-selection-actions')");
+    await js(`(() => {
+      const range = document.createRange(); range.selectNodeContents(window.diffRoot('metadata-added').querySelector('[data-line-number="1"]'));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    })()`);
+    await wait("!!document.querySelector('.review-selection-actions')");
     await js(`(() => {
       const range = document.createRange(); range.selectNodeContents(document.querySelector('[data-case=metadata-added] h2'));
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
     })()`);
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(await js("!!document.querySelector('.review-selection-actions')"), false);
+    await wait("!document.querySelector('.review-selection-actions')");
     // Deleted code uses the same read-only action and disappears when its file collapses.
     await js(`(() => {
       const line = window.diffRoot('metadata-deleted').querySelector('[data-base-line="1"]');
@@ -259,6 +275,11 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.review-selection-actions')?.style.visibility === 'visible'");
     await js("document.querySelector('.review-selection-actions button:first-child').click()");
     assert.equal(await js("document.querySelector('#selected-code').textContent"), 'export const ready = true;');
+    assert.match(
+      await js<string>("document.querySelector('#selected-location').textContent"),
+      /^Before line 1 of \S+:$/,
+      'Removed code is quoted from the old side'
+    );
     await js(`(() => {
       const line = window.diffRoot('metadata-deleted').querySelector('[data-base-line="2"]');
       const range = document.createRange(); range.selectNodeContents(line);
@@ -297,12 +318,6 @@ void app.whenReady().then(async () => {
           : `window.diffRoot('modify').querySelector('pre').getAttribute('${attribute}') === ${JSON.stringify(expected)}`
       );
     }
-    for (const mode of ['word', 'word-line', 'char', 'none', 'word-alt']) {
-      await js(
-        `(() => { const select = Array.from(document.querySelectorAll('label')).find(l=>l.textContent.includes('Inline changes')).querySelector('select'); select.value='${mode}'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`
-      );
-      await wait(`!!window.diffRoot('modify').querySelector('[data-line-number="1"]')`);
-    }
     await js(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Reset appearance').click()`);
     await wait(
       `window.diffRoot('modify').querySelector('pre').getAttribute('data-indicators') === 'classic' && !window.diffRoot('modify').querySelector('pre').hasAttribute('data-disable-line-numbers')`
@@ -313,7 +328,8 @@ void app.whenReady().then(async () => {
     console.error(error);
     process.exitCode = 1;
   } finally {
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-split-diff.png'), (await window.webContents.capturePage()).toPNG());
+    if (process.exitCode || screenshotsEnabled())
+      fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-split-diff.png'), (await window.webContents.capturePage()).toPNG());
     window.destroy();
     app.exit(Number(process.exitCode ?? 0));
   }

@@ -1,8 +1,11 @@
+import { LoadingIndicator } from './LoadingState';
 import { DiffStats } from './DiffStats';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Markdown } from '@/components/Markdown';
+import { explanationMarkdown } from '@/lib/finding-chips';
+import { FindingScope } from '@/components/FindingChip';
 import { CopyAllChecksButton } from '@/components/CopyAllChecksButton';
 import { riskConfig, safeConfigLookup } from '@/lib/constants';
 import type { PrStatus, ProjectClaudeContext, ReviewGuide } from '@/lib/types';
@@ -100,7 +103,7 @@ interface Props {
 // text — color as punctuation, not category shorthand.
 function StatusLine({ status }: { status: PrStatus | null }) {
   if (!status) {
-    return <div className="slide-meta animate-pulse opacity-60 max-w-6xl mx-auto w-full mb-6">loading PR status…</div>;
+    return <div className="slide-meta max-w-6xl mx-auto w-full mb-6"><LoadingIndicator>Loading PR status…</LoadingIndicator></div>;
   }
 
   const {
@@ -228,7 +231,9 @@ export function OverviewSlide({ review, prStatus, onNavigate }: Props) {
       <div className="max-w-3xl mx-auto w-full flex flex-col gap-8">
         {/* Summary — no label, the prose stands on its own. */}
         <section className="animate-fade-in-up">
-          <Markdown className="slide-prose">{review.summary}</Markdown>
+          <FindingScope review={review}>
+            <Markdown className="slide-prose">{explanationMarkdown(review.summary, review)}</Markdown>
+          </FindingScope>
           {(review.neighborFileCount ?? 0) > 0 && (
             <p className="slide-meta mt-3">
               {review.neighborFileCount} additional {review.neighborFileCount === 1 ? 'file' : 'files'} included for
@@ -248,7 +253,7 @@ export function OverviewSlide({ review, prStatus, onNavigate }: Props) {
         {review.prDescription && (
           <CollapsibleSection title="PR description" delay="120ms">
             <div className="mt-3 ml-4 max-h-64 overflow-y-auto border-l border-border pl-4">
-              <Markdown className="text-sm text-muted-foreground leading-relaxed">{review.prDescription}</Markdown>
+              <Markdown className="reading-prose">{review.prDescription}</Markdown>
             </div>
           </CollapsibleSection>
         )}

@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,40 +12,47 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (label: string) => {
-    await js(
-      `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+    // The button can appear a moment after the action that shows it.
+    await wait(
+      `[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`
     );
-    await new Promise((r) => setTimeout(r, 80));
+    await js(
+      `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+    );
   };
-  const reveal = async (label: string) => {
-    if (!(await js(`!!document.querySelector('[aria-label=${JSON.stringify(label)}]')`)))
-      await click('Show full review hierarchy');
-  };
+  /** Where the trail stands, for a failure: its crumbs, whether it is collapsed, and whether its menu is open. */
+  const trail = `({crumbs:[...document.querySelectorAll('.review-breadcrumbs .breadcrumb-measure li')].map(l=>l.textContent),shown:document.querySelector('.review-breadcrumbs [data-slot=breadcrumb-list]')?.textContent,menu:document.querySelector('[aria-label="Show full review hierarchy"]')?.getAttribute('aria-expanded')??'no menu',settled:window.__gnosisSettled?.settled('review-breadcrumbs'),focus:document.activeElement?.outerHTML.slice(0,160)})`;
+  // The control can render a moment after the previous choice. Opens the hierarchy only while it is closed, so a
+  // control that is still on its way does not make the next poll close it again. The trail decides whether it
+  // collapses a frame after its crumbs change, so the control is looked for once that decision matches them: before
+  // it, a crumb on the full trail can move into the closed menu just after the poll found it.
+  const reveal = (label: string) =>
+    waitFor(
+      win.webContents,
+      `window.__gnosisSettled.settled('review-breadcrumbs')===true&&(!!document.querySelector('[aria-label=${JSON.stringify(label)}]')||(()=>{const t=document.querySelector('[aria-label="Show full review hierarchy"]');if(t&&t.getAttribute('aria-expanded')!=='true'){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})())`,
+      { label: `the ${label} control on the trail`, dump: trail }
+    );
   const choose = async (label: string, value: string) => {
     await reveal(label);
-    await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`);
-    await new Promise((r) => setTimeout(r, 100));
+    await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`).catch(
+      async (error: unknown) => {
+        throw Error(`Choosing ${value} in ${label}: ${String(error)}\n${JSON.stringify(await js(trail))}`);
+      }
+    );
   };
   const shots = path.resolve('.impeccable/review/breadcrumbs');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
-    await win.loadURL(`${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await waitForWorkbenchQueue(win.webContents);
     await js("(async()=>{await (await import('/lib/inspection-cache.ts')).inspectionData.flush()})()");
     await js(
       `window.starts=0;window.electronAPI.startReview=async()=>{window.starts++;throw Error('Unexpected generation')};void 0;`
@@ -52,7 +60,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait('!!document.querySelector(\'[aria-label="Review location"]\')');
     const rootLabel = () => js<string>("document.querySelector('[data-slot=breadcrumb-list] button').textContent");
     assert.equal(await rootLabel(), 'Review queue');
@@ -92,6 +100,9 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await choose('Review tab', 'commits');
     await wait("document.querySelectorAll('.commit-row').length===3");
+    // The trail gains the commit's file once its comparison has loaded, after the Commit crumb, and that can collapse
+    // it: the Commit choice waits for the file so its control does not move into the menu while it is used.
+    await wait("!!document.querySelector('.pr-commits .commit-stream-row[data-active=true] .changes-file-header h2')");
     await choose('Commit', 'a'.repeat(40));
     await wait("document.querySelector('.commit-row[aria-pressed=true]')?.textContent.includes('aaaaaaa')");
     await capture('commits-1280');
@@ -108,11 +119,11 @@ void app.whenReady().then(async () => {
     await wait(
       "!!document.querySelector('.changes-file-header') && !!document.querySelector('.pr-summary-page.is-stack')"
     );
-    await choose('PR in stack', 'https://github.com/klang/engine/pull/121');
+    await choose('Source PR in stack changes', 'https://github.com/klang/engine/pull/121');
     await wait("document.querySelector('[aria-label=\"File in comparison\"]')?.value.includes('#121/')");
     await capture('stack-changes-1280');
     win.setSize(640, 800);
-    await wait('!!document.querySelector(\'[aria-label="Show full review hierarchy"]\')');
+    await wait('innerWidth<=640 && !!document.querySelector(\'[aria-label="Show full review hierarchy"]\')');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(
       await js("document.querySelector('.pr-summary-toolbar-inner').getBoundingClientRect().height"),
@@ -133,16 +144,17 @@ void app.whenReady().then(async () => {
     );
     await wait("!document.querySelector('.breadcrumb-overflow-menu')");
     win.setSize(1280, 800);
+    await wait('innerWidth>640');
     await click('Explanation');
-    await wait('!!document.querySelector(\'[aria-label="Review topic"]\')');
-    await choose('Review topic', '2');
-    await wait("document.querySelector('[aria-label=\"Review topic\"]').value==='2'");
-    assert.equal(await js('!!document.querySelector(\'.review-toolbar [aria-label="Review topic"]\')'), false);
+    await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
+    await choose('Explanation section', '2');
+    await wait("document.querySelector('[aria-label=\"Explanation section\"]').value==='2'");
+    assert.equal(await js('!!document.querySelector(\'.review-toolbar [aria-label="Explanation section"]\')'), false);
     await capture('stack-explanation-1280');
     await click('Changes');
     await wait('!!document.querySelector(\'[aria-label="File in comparison"]\')');
     assert.equal(
-      await js('!!document.querySelector(\'[aria-label="Review topic"]\')'),
+      await js('!!document.querySelector(\'.review-breadcrumbs [aria-label="Explanation section"]\')'),
       false,
       'Hidden explanation must not own Changes trail'
     );
@@ -156,8 +168,8 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelectorAll('.queue-item').length===1");
     await js("document.querySelector('.queue-row-main').click()");
-    await click('Author description');
-    assert.equal(await rootLabel(), 'Stacks');
+    await click('Open stack');
+    await waitForValue(win.webContents, "document.querySelector('[data-slot=breadcrumb-list] button')?.textContent", 'Stacks');
     await click('Stacks');
     await wait("!!document.querySelector('.queue-row-main')");
     assert.equal(
@@ -169,7 +181,7 @@ void app.whenReady().then(async () => {
     );
     await wait("!!document.querySelector('.saved-row')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
-    await wait('!!document.querySelector(\'[aria-label="Review topic"]\')');
+    await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
     assert.equal(await rootLabel(), 'Saved reviews');
     await click('Saved reviews');
     await wait("!!document.querySelector('.saved-row')");
@@ -183,7 +195,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.saved-row').length===2");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
     await wait(
-      "!!document.querySelector('[aria-label=\"Review topic\"]') && !document.querySelector('.pr-overview-tabs')"
+      "!!document.querySelector('[aria-label=\"Explanation section\"]') && !document.querySelector('.pr-overview-tabs')"
     );
     assert.equal(await rootLabel(), 'Saved reviews');
     assert.match(await js<string>("document.querySelector('[data-slot=breadcrumb-list]').textContent"), /worker/);

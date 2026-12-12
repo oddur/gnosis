@@ -5,9 +5,11 @@ interface Props {
   filePath: string;
   gitFileUrlBase?: string | null;
   className?: string;
+  /** Visible text when the list around it already names part of the path; the link and title keep the full path. */
+  label?: string;
 }
 
-export function FilePathLink({ filePath, gitFileUrlBase, className, compact = false }: Props) {
+export function FilePathLink({ filePath, gitFileUrlBase, className, compact = false, label }: Props) {
   const displayPath = filePath.replace(/^PR-[^/]+\//, '');
   const slash = displayPath.lastIndexOf('/');
   const content =
@@ -17,7 +19,7 @@ export function FilePathLink({ filePath, gitFileUrlBase, className, compact = fa
         <span className="truncate text-muted-foreground">{displayPath.slice(0, slash)}</span>
       </>
     ) : (
-      <span className="truncate">{displayPath}</span>
+      <span className="truncate">{label ?? displayPath}</span>
     );
   const layout = compact
     ? 'flex items-center gap-2 min-w-0'

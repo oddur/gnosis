@@ -1,0 +1,60 @@
+diff --git a/src/Inventory.Api/Auth/RolePolicy.cs b/src/Inventory.Api/Auth/RolePolicy.cs
+index eb028b9a..98357849 100644
+--- a/src/Inventory.Api/Auth/RolePolicy.cs
++++ b/src/Inventory.Api/Auth/RolePolicy.cs
+@@ -1,4 +1,6 @@
++using System;
+ using System.Collections.Generic;
++using System.Linq;
+ 
+ namespace Inventory.Api.Auth;
+ 
+@@ -14,17 +16,14 @@ public static class RolePolicy
+ 
+     /// <summary>
+     /// True when the user may perform the action. <paramref name="userRoles"/> is the comma-separated
+-    /// "roles" claim from the session, as issued by the sign-in service.
++    /// "roles" claim from the session, as issued by the sign-in service. Each role must match a role
++    /// name exactly: a role that only contains an allowed name, or is contained in one, does not count.
+     /// </summary>
+     public static bool IsAllowed(string userRoles, string action)
+     {
+         if (string.IsNullOrEmpty(userRoles) || !AllowedRoles.TryGetValue(action, out var roles))
+             return false;
+-        foreach (var role in roles)
+-        {
+-            if (userRoles.Contains(role))
+-                return true;
+-        }
+-        return false;
++        var granted = userRoles.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
++        return granted.Any(role => roles.Contains(role, StringComparer.Ordinal));
+     }
+ }
+diff --git a/tests/Inventory.Api.Tests/Auth/RolePolicyTests.cs b/tests/Inventory.Api.Tests/Auth/RolePolicyTests.cs
+index 33fe12ae..0383d502 100644
+--- a/tests/Inventory.Api.Tests/Auth/RolePolicyTests.cs
++++ b/tests/Inventory.Api.Tests/Auth/RolePolicyTests.cs
+@@ -22,4 +22,22 @@ public class RolePolicyTests
+     {
+         Assert.False(RolePolicy.IsAllowed("owner", "warehouse.rename"));
+     }
++
++    [Theory]
++    [InlineData("co-owner", "warehouse.delete")]
++    [InlineData("former-owner", "warehouse.delete")]
++    [InlineData("stock-admin-trainee", "stock.adjust")]
++    [InlineData("stock-viewer,owners", "warehouse.delete")]
++    public void ARoleThatOnlyContainsAnAllowedNameIsRefused(string roles, string action)
++    {
++        Assert.False(RolePolicy.IsAllowed(roles, action));
++    }
++
++    [Theory]
++    [InlineData("stock-viewer, owner")]
++    [InlineData("owner,stock-viewer")]
++    public void ExactRoleInAListIsAllowed(string roles)
++    {
++        Assert.True(RolePolicy.IsAllowed(roles, "warehouse.delete"));
++    }
+ }

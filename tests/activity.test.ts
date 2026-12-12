@@ -104,3 +104,57 @@ void test('retrying an exploration retains the replacement task with the same id
   assert.equal(service.list()[0].status, 'running');
   await assert.rejects(service.act(task.id, 'dismiss'), /no longer available/);
 });
+
+void test('rate-limit waits retain progress and cancellation, then resume without reviving completed tasks', async () => {
+  const service = createActivityService();
+  let cancelled = false;
+  service.start(task, { cancel: () => { cancelled = true; } });
+  service.update(task.id, 'Loading files', { completed: 12, total: 30 });
+  service.wait(task.id, 'Waiting for GitHub');
+  assert.equal(service.list()[0].status, 'paused');
+  assert.deepEqual(service.list()[0].progress, { completed: 12, total: 30 });
+  await service.act(task.id, 'cancel');
+  assert.equal(cancelled, true);
+  service.resume(task.id);
+  service.update(task.id, 'Loading files', { completed: 13, total: 30 });
+  assert.equal(service.list()[0].status, 'running');
+  service.finish(task.id, 'completed', 'Ready');
+  service.wait(task.id, 'Late wait');
+  service.resume(task.id);
+  assert.equal(service.list()[0].status, 'completed');
+});
+
+void test('conflict outcomes stay inline only for their visible workspace and notify after leaving', () => {
+  const service = createActivityService();
+  const completions = createActivityCompletionTracker();
+  const active = { url: 'https://github.com/oddur/gnosis/pull/206', id: 'session-206' };
+  completions([]);
+  for (const [id, target, status] of [
+    ['open', active.url, 'completed'],
+    ['resolve', active.id, 'completed'],
+    ['error', active.id, 'failed'],
+    ['other-pr', 'session-207', 'completed'],
+  ] as const) {
+    service.start({ id, kind: 'pr-action', title: 'Conflicts', detail: '', conflictTarget: target }, {});
+    service.finish(id, status, 'Ready');
+  }
+  assert.deepEqual(completions(service.list(), active).map(t => t.id), ['other-pr']);
+  assert.deepEqual(completions(service.list()), [], 'Closing does not replay already-seen inline outcomes');
+  service.start({ id: 'background', kind: 'pr-action', title: 'Conflicts', detail: '', conflictTarget: active.id }, {});
+  service.finish('background', 'completed', 'Ready');
+  assert.deepEqual(completions(service.list()).map(t => t.id), ['background']);
+  service.start({ id: 'merge', kind: 'pr-action', title: 'Merge', detail: '' }, {});
+  service.finish('merge', 'completed', 'Merged');
+  assert.deepEqual(completions(service.list(), active).map(t => t.id), ['merge'], 'Other PR actions still notify');
+});
+
+void test('a finished explanation keeps its token usage line; a retry starts without it', () => {
+  const service = createActivityService();
+  service.start({ id: 'review:1', kind: 'review', title: 'PR', detail: 'Preparing review' }, { retry: () => Promise.resolve() });
+  service.finish('review:1', 'completed', 'Explanation ready');
+  service.usage('review:1', 'Input 412k tokens · 61% from cache');
+  service.usage('review:missing', 'Input 1k tokens');
+  assert.deepEqual(service.list().map((task) => [task.id, task.usage]), [['review:1', 'Input 412k tokens · 61% from cache']]);
+  service.start({ id: 'review:1', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  assert.equal(service.list()[0].usage, undefined);
+});

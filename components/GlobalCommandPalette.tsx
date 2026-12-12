@@ -1,41 +1,64 @@
-import { formatCount } from '../lib/utils';
+import { LoadingIndicator } from './LoadingState';
+import { SourceBadges } from './EntityBadge';
+import { GitHubAuthor } from './GitHubAuthor';
+import { subjectIcons, workbenchIcons, workspaceSections } from '../lib/interface-icons';
+import { FileTypeIcon } from './FileTypeIcon';
 import { commandRecents as recentIds, rememberCommandDestination as remember } from '../lib/command-recents';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useIntent } from '../lib/use-predictions';
+import { destinationIntent } from '../lib/navigation-graph';
+import { destinationKey } from '../lib/navigation-predictor';
 import {
   ArrowRight,
   ChevronRight,
   Command as CommandIcon,
   FileCode2,
-  GitBranch,
   GitPullRequest,
   Loader2,
   Search,
-  Settings2,
-  Sparkles,
-  MessageSquare,
   ExternalLink,
-  Clock,
 } from 'lucide-react';
 import { Command, CommandInput, CommandList, CommandGroup, CommandItem } from './ui/command';
+import { toast } from './ui/toast';
+import { commandRunner, createAfterClose, focusUnclaimed } from '../lib/after-close';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import type { AppCommand } from '../lib/command-center';
 import type { SearchDestination, SearchDocument, SearchHit } from '../lib/command-search';
 import type { LocalSearchResponse } from '../src/command-search-service';
 import type { PrSearchResult } from '../lib/types';
+import { PrStateIcon } from './PrStateIcon';
 
 const icons = {
-  pr: GitPullRequest,
-  stack: GitBranch,
-  briefing: Sparkles,
-  topic: Sparkles,
+  pr: subjectIcons.pr,
+  stack: subjectIcons.stack,
+  briefing: workbenchIcons.briefing,
+  topic: workspaceSections.explanation.icon,
   file: FileCode2,
-  insight: Sparkles,
-  comment: MessageSquare,
-  explainer: Sparkles,
-  view: Settings2,
-  repository: GitBranch,
-};
+  insight: workbenchIcons.insight,
+  comment: workbenchIcons.chat,
+  explainer: workbenchIcons.diagram,
+  view: workbenchIcons.savedView,
+  repository: subjectIcons.repository,
+} satisfies Record<SearchDocument['kind'], typeof GitPullRequest>;
+/** Each kind in words, as the rest of the app writes it: "PR", never the CSS-capitalised "Pr" (#690). */
+const KIND_LABEL = {
+  pr: 'PR',
+  stack: 'Stack',
+  briefing: 'Briefing',
+  topic: 'Topic',
+  file: 'File',
+  insight: 'Insight',
+  comment: 'Comment',
+  explainer: 'Interactive diagram',
+  view: 'Saved view',
+  repository: 'Repository',
+} satisfies Record<SearchDocument['kind'], string>;
+const HistoryIcon = workbenchIcons.history;
+function CommandActionIcon({ command, size = 16 }: { command: AppCommand; size?: number }) {
+  const Icon = command.icon ?? CommandIcon;
+  return <Icon size={size} aria-hidden="true" />;
+}
 function Highlight({ text, query }: { text: string; query: string }) {
   const tokens = query
     .trim()
@@ -71,6 +94,30 @@ export function GlobalCommandPalette({
     [remotePending, setRemotePending] = useState(false);
   const selectionTouched = useRef(false);
   const actionPending = useRef(false);
+  /** A command that runs after the palette closes (`AppCommand.afterClose`); a failure shows as a toast. */
+  const afterClose = useMemo(
+    () => createAfterClose((message) => toast.add({ title: 'Command failed', description: message, type: 'error' })),
+    []
+  );
+  /** The open dialog element: the after-close command belongs to it, so a late close of an earlier one never runs it. */
+  const content = useRef<HTMLDivElement>(null);
+  const runCommand = commandRunner({
+    busy: () => actionPending.current,
+    run: (perform) => void run(perform),
+    afterClose: {
+      set: (perform) => {
+        if (content.current) afterClose.set(content.current, perform);
+        // No dialog element to wait for: run it once the close has rendered, rather than lose it.
+        else setTimeout(() => void afterClose.now(perform), 0);
+      },
+    },
+    close: onClose,
+  });
+  // Opening again drops a command that has not run yet: it never runs on a later close or behind this opening.
+  useEffect(() => {
+    if (open) afterClose.opened();
+    else afterClose.closed();
+  }, [open, afterClose]);
   const remoteInFlight = useRef(false);
   const sequence = useRef(0),
     remoteSequence = useRef(0),
@@ -81,7 +128,9 @@ export function GlobalCommandPalette({
     term = commandOnly ? query.trimStart().slice(1).trim() : query.trim();
   useEffect(() => {
     if (open) {
-      opener.current = document.activeElement as HTMLElement;
+      // A quick reopen finds focus on the page or in the closing palette: keep the opener from before.
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && !active.closest('.global-command-dialog')) opener.current = active;
       requestAnimationFrame(() => input.current?.focus());
       selectionTouched.current = false;
       setQuery('');
@@ -175,6 +224,13 @@ export function GlobalCommandPalette({
     (r) => includeBots || !result?.ignoreBots || !r.author.toLowerCase().startsWith('dependabot')
   );
   const selectedRemote = remoteRows?.find((r) => `remote:${r.url}` === value);
+  // The highlighted PR, stack or review is a likely next destination once the selection rests for 150 ms.
+  const intent = useIntent('palette');
+  const selectedIntent = open && selected ? destinationIntent(selected.document.destination) : null;
+  const selectedIntentKey = selectedIntent ? destinationKey(selectedIntent.destination) : '';
+  useEffect(() => {
+    intent.enter(selectedIntent);
+  }, [selectedIntentKey]);
   useEffect(() => {
     const ids = [
       ...visible.map((h) => h.document.id),
@@ -223,7 +279,7 @@ export function GlobalCommandPalette({
     selected
       ? void run(() => navigate(selected.document.destination), selected.document)
       : selectedCommand
-        ? void run(selectedCommand.perform)
+        ? runCommand(selectedCommand)
         : selectedRemote
           ? void run(() => navigate({ kind: 'home', url: selectedRemote.url }))
           : undefined;
@@ -235,6 +291,7 @@ export function GlobalCommandPalette({
       }}
     >
       <DialogContent
+        ref={content}
         className="global-command-dialog command-palette"
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
@@ -243,12 +300,17 @@ export function GlobalCommandPalette({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          // Radix calls this in a timer after the dialog unmounts: by then the reader may have opened something else
+          // (a people picker focuses its search field). Focus goes back only while nothing holds it.
           if (
+            focusUnclaimed(document) &&
             !document.querySelector('[role=dialog][data-state=open]') &&
             opener.current?.isConnected &&
             !opener.current.closest('[hidden]')
           )
             opener.current.focus();
+          // The element that closed: its own command runs, never one chosen in a later opening.
+          void afterClose.run(event.currentTarget);
         }}
       >
         <DialogTitle className="sr-only">Search and navigate Gnosis</DialogTitle>
@@ -293,7 +355,7 @@ export function GlobalCommandPalette({
           <div className="global-command-scope">
             <span className="sr-only" role="status">
               {commandOnly
-                ? formatCount(filteredCommands.length, 'command')
+                ? `${filteredCommands.length} commands`
                 : pending
                   ? 'Searching local content'
                   : term
@@ -344,14 +406,18 @@ export function GlobalCommandPalette({
                             disabled={busy}
                             onSelect={() => void run(() => navigate(doc.destination), doc)}
                           >
-                            <Icon size={17} />
+                            {doc.kind === 'file' && doc.destination.kind === 'review' && doc.destination.filePath
+                              ? <FileTypeIcon filePath={doc.destination.filePath} />
+                              : doc.kind === 'pr'
+                                ? <PrStateIcon pr={{ state: doc.state, url: doc.sourceUrl }} size={16} decorative />
+                                : <Icon size={16} aria-hidden="true" />}
                             <span className="global-command-result-copy">
                               <strong>
                                 <Highlight text={doc.title} query={term} />
                               </strong>
                               <span>
                                 {doc.kind !== 'pr' && doc.kind !== 'stack' ? `${doc.groupTitle} · ` : ''}
-                                {doc.source}
+                                <SourceBadges source={doc.source} title={doc.kind === 'pr' ? doc.title : undefined} />
                               </span>
                               {term && snippet && (
                                 <small>
@@ -359,7 +425,7 @@ export function GlobalCommandPalette({
                                 </small>
                               )}
                             </span>
-                            <span className="global-command-kind">{doc.kind === 'pr' ? doc.state : doc.kind}</span>
+                            <span className="global-command-kind">{doc.kind === 'pr' ? doc.state : KIND_LABEL[doc.kind]}</span>
                           </CommandItem>
                         );
                       })}
@@ -389,8 +455,7 @@ export function GlobalCommandPalette({
               )}
               {pending && !commandOnly && (
                 <CommandItem disabled value="loading" className="global-command-empty">
-                  <Loader2 size={18} className="animate-spin" />
-                  <p>Searching this computer…</p>
+                  <LoadingIndicator>Searching this computer…</LoadingIndicator>
                 </CommandItem>
               )}
               {!pending && !groups.length && !filteredCommands.length && !remote?.length && (
@@ -411,9 +476,9 @@ export function GlobalCommandPalette({
                       key={command.id}
                       value={command.id}
                       disabled={busy}
-                      onSelect={() => void run(command.perform)}
+                      onSelect={() => runCommand(command)}
                     >
-                      <CommandIcon size={16} />
+                      <CommandActionIcon command={command} />
                       <span className="global-command-result-copy">
                         <strong>{command.label}</strong>
                       </span>
@@ -431,11 +496,11 @@ export function GlobalCommandPalette({
                       disabled={busy}
                       onSelect={() => void run(() => navigate({ kind: 'home', url: row.url }))}
                     >
-                      <GitPullRequest size={16} />
+                      <PrStateIcon pr={{ state: row.state, merged: row.merged, isDraft: row.isDraft, url: row.url, updatedAt: row.updatedAt }} size={16} />
                       <span className="global-command-result-copy">
                         <strong>{row.title}</strong>
                         <span>
-                          {row.repoOwner}/{row.repoName} #{row.number} · {row.author}
+                          <SourceBadges source={`${row.repoOwner}/${row.repoName} #${row.number}`} title={row.title} /> <GitHubAuthor login={row.author} />
                         </span>
                       </span>
                     </CommandItem>
@@ -454,11 +519,11 @@ export function GlobalCommandPalette({
               {selected ? (
                 <>
                   <div className="global-command-preview-meta">
-                    <span>{selected.document.kind}</span>
+                    <span>{KIND_LABEL[selected.document.kind]}</span>
                     <span>{selected.document.state}</span>
                   </div>
                   <h2>{selected.document.title}</h2>
-                  <p className="global-command-source">{selected.document.source}</p>
+                  <p className="global-command-source"><SourceBadges source={selected.document.source} title={selected.document.kind === 'pr' ? selected.document.title : undefined} /></p>
                   <div className="global-command-match" tabIndex={0}>
                     {selected.codeSnippet ? (
                       <>
@@ -504,7 +569,7 @@ export function GlobalCommandPalette({
                 </>
               ) : selectedCommand ? (
                 <>
-                  <CommandIcon size={22} />
+                  <CommandActionIcon command={selectedCommand} size={22} />
                   <h2>{selectedCommand.label}</h2>
                   <p className="global-command-match" tabIndex={0}>
                     {selectedCommand.group ?? 'Navigate Gnosis'}
@@ -517,18 +582,18 @@ export function GlobalCommandPalette({
                 </>
               ) : selectedRemote ? (
                 <>
-                  <GitPullRequest size={22} />
+                  <PrStateIcon pr={{ state: selectedRemote.state, merged: selectedRemote.merged, isDraft: selectedRemote.isDraft, url: selectedRemote.url, updatedAt: selectedRemote.updatedAt }} size={22} />
                   <h2>{selectedRemote.title}</h2>
                   <p>
-                    {selectedRemote.repoOwner}/{selectedRemote.repoName} #{selectedRemote.number}
+                    <SourceBadges source={`${selectedRemote.repoOwner}/${selectedRemote.repoName} #${selectedRemote.number}`} title={selectedRemote.title} />
                   </p>
                   <Button size="sm" disabled={busy} onClick={openSelected}>
-                    Open PR overview
+                    Open PR
                   </Button>
                 </>
               ) : (
                 <>
-                  <Clock size={24} />
+                  <HistoryIcon size={24} aria-hidden="true" />
                   <h2>Your next destination</h2>
                   <p className="global-command-match" tabIndex={0}>
                     Find a change, understand a match, or pick up where you left off.

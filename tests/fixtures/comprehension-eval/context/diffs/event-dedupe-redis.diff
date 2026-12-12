@@ -1,0 +1,30 @@
+diff --git a/events/ingest.py b/events/ingest.py
+index edec317..bc9b305 100644
+--- a/events/ingest.py
++++ b/events/ingest.py
+@@ -1,16 +1,22 @@
+ """Accepts events from the webhook endpoint and queues them."""
+ 
+-from events.dedupe import seen_recently
+ from events.queue import enqueue
+ 
++# How long an event id stays claimed. Senders retry within a minute.
++DEDUPE_SECONDS = 60
++
+ 
+ class Ingestor:
+     def __init__(self, redis):
+         self.redis = redis
+ 
+     def accept(self, event):
+-        """Queues an event unless it is a duplicate. Returns whether it was queued."""
+-        if seen_recently(event):
++        """Queues an event unless it is a duplicate. Returns whether it was queued.
++
++        The claim is in Redis, so a retry that lands on another worker is caught too.
++        """
++        claimed = self.redis.set(f"evt:{event.id}", 1, nx=True, ex=DEDUPE_SECONDS)
++        if not claimed:
+             return False
+         enqueue(event)
+         return True

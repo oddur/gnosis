@@ -1,0 +1,87 @@
+---
+title: Tabs & navigation
+description: Open several PRs and views in tabs, go back and forward, and open Gnosis from links.
+order: 3
+---
+
+Each Gnosis window has tabs. A tab can show the Overview, the queue, a saved view, a PR, a stack, a saved review or Activity. Each tab keeps its own history and its own reading position. Use tabs to keep a PR open while you look at another PR, then come back to the same line.
+
+## Open a PR in a new tab
+
+<DocShot
+  name="workspace-tabs"
+  alt="The Gnosis title bar with four workspace tabs: the review queue and three PRs. Each PR tab shows its number and its title."
+  caption="Several PRs open in workspace tabs."
+/>
+
+In the queue, do one of these:
+
+- ⌘-click the PR's title to open it in a background tab.
+- ⌘-⇧-click the title to open it in a new tab and go to that tab.
+- Middle-click the title to open it in a background tab.
+- Select **Open in new tab** in the PR's menu.
+
+A ⌘-click on the rest of a queue row adds the row to the selection. It does not open a tab.
+
+## Open and close tabs
+
+- Press <Kbd keys="⌘ T" />, or select the plus button, to open a new tab. A new tab shows the Overview, or the queue if you chose the queue last.
+- Press <Kbd keys="⌘ W" /> to close the active tab. When you close the last tab, Gnosis opens a new one.
+- Press <Kbd keys="⌘ ⇧ T" /> to reopen the last tab that you closed. Gnosis remembers up to 20 closed tabs.
+
+## Switch tabs
+
+- Press <Kbd keys="⌃ Tab" /> for the next tab, and <Kbd keys="⌃ ⇧ Tab" /> for the previous tab.
+- Press <Kbd keys="⌘ 1–9" /> to go to a tab by its position. ⌘9 always goes to the last tab.
+- Select **Open tabs** to see a list of all tabs, also the tabs that do not fit in the strip.
+
+<DocShot
+  name="workspace-tabs-menu"
+  alt="The Open tabs menu. It lists every open tab with its title, and a second line with the repository, the PR number and the section."
+  caption="The Open tabs menu lists every tab."
+/>
+
+### Arrange tabs
+
+Drag a tab to move it. To open a tab's menu, right-click it, or press <Kbd keys="⇧ F10" /> on a focused tab. The menu has **Close tab**, **Close other tabs**, **Move tab left**, **Move tab right** and **Reopen closed tab**.
+
+Queue and saved-view tabs show how many PRs they list. A bold title tells you that at least one of those PRs is unread.
+
+**Good to know:** Gnosis opens your tabs again after a restart. It does not keep the back and forward history, the closed tabs, or reply and comment text that you did not send. Local notes and draft comments stay.
+
+## Go back and forward
+
+Each tab has its own history. Press <Kbd keys="⌘ [" /> to go back and <Kbd keys="⌘ ]" /> to go forward. On Windows and Linux, press Alt+← and Alt+→.
+
+The **Recently viewed** menu in the title bar lists the PRs and lists that you opened last.
+
+The command palette (<Kbd keys="⌘ K" />) also has **New tab**, **Reopen closed tab**, and a command for each open tab. See [Queue & Overview](/docs/queue-and-overview/#find-anything-with-the-command-palette).
+
+## Open Gnosis from a link
+
+A `gnosis://` link opens a PR in Gnosis from a terminal, an editor or a script. A link only opens a place in Gnosis. It never writes to GitHub, starts a model, or runs Git.
+
+| Link | Opens |
+| --- | --- |
+| `gnosis://pr/owner/repo/123` | The PR's Conversation tab |
+| `gnosis://pr/owner/repo/123/changes` | The PR on a tab: `summary`, `changes`, `commits`, `checks`, `feedback`, `explanation` or `notes` |
+| `gnosis://open?url=…` | The PR of a GitHub page, on the matching tab. Encode the GitHub URL. |
+
+To make these links from GitHub pages, install the [browser extension](/docs/browser-extension/).
+
+### Copy a link
+
+- In a PR's menu, select **Copy Gnosis link**.
+- With more than one PR selected, select **Copy Gnosis links**. You get one link on each line.
+- In the command palette, run **Copy Gnosis link to this view**.
+
+### Limits of links
+
+In this version, only links to PRs open:
+
+- A link to a stack opens its PR, with a note.
+- A link to a file, a line, a comment, a commit or a slide opens only the tab, with a note.
+- `feedback` opens the Conversation tab.
+- Only links to github.com open. When you are signed out, Gnosis asks you to connect GitHub first.
+- A link to a muted PR does not open. Restore the PR from **Muted PRs** first.
+- Links to the queue, Settings, a saved review, Activity, conflicts or a commit page show "This link is not supported yet". Links that you copy to these places work only inside Gnosis.

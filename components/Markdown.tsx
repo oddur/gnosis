@@ -1,16 +1,28 @@
+import { markdownHeadings } from './MarkdownHeadings';
+import { LoadingIndicator } from './LoadingState';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
-import { Children, isValidElement, useState, type ComponentProps } from 'react';
+import { Children, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from 'react';
+import type { PluggableList } from 'unified';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
-import { githubMarkdownUrl, type GitHubMarkdownSource } from '../lib/github-markdown';
+import { githubMarkdownUrl, sameMarkdownProps, type GitHubMarkdownSource } from '../lib/github-markdown';
 import { isGitHubImageUrl } from '../lib/github-image';
 import { cn } from '@/lib/utils';
 import { nameMarkdownTasks } from '../lib/markdown-tasks';
 import { scopeMarkdownHeadings } from '../lib/markdown-headings';
 import { MermaidDiagram } from './MermaidDiagram';
 import { D2Diagram } from './D2Diagram';
+import { countRender } from '../lib/render-count';
+import { ExcerptContext } from './excerpt-context';
+import { InLinkText, SymbolCode, SymbolKindTitles, inlineCodeText, spokenSymbolName, symbolLinkKind } from './SymbolLink';
+import { TermReference } from './ExplanationTerm';
+import { TERM_HREF_PREFIX } from '../lib/explanation-terms';
+import { CHECK_HREF_PREFIX } from '../lib/narrative-review';
+import { NarrativeCheckMark } from './NarrativeCheckMark';
+import { FindingChip } from './FindingChip';
+import { FINDING_HREF_PREFIX } from '../lib/finding-chips';
 
 interface Props {
   children: string;
@@ -19,7 +31,7 @@ interface Props {
   headingLevel?: number;
 }
 
-function MarkdownImage({
+export function MarkdownImage({
   src,
   alt,
   title,
@@ -50,9 +62,7 @@ function MarkdownImage({
     );
   if (loading)
     return (
-      <span className="markdown-image-fallback" role="status">
-        Loading {alt || 'image'}…
-      </span>
+      <LoadingIndicator className="markdown-image-fallback">Loading {alt || 'image'}…</LoadingIndicator>
     );
   return (
     <img
@@ -69,24 +79,59 @@ function MarkdownImage({
   );
 }
 
-// Relative heading sizes keep generated Markdown subordinate to the page/topic title.
+/**
+ * A fenced block. In an Explanation section's narrative an ```excerpt fence shows the section's own lines
+ * (ExplanationExcerpt, through ExcerptContext); everywhere else it is plain code, as any other fence.
+ */
+function MarkdownCodeBlock({ children }: ComponentProps<'pre'>) {
+  const renderExcerpt = useContext(ExcerptContext);
+  const code = Children.toArray(children)[0];
+  if (
+    renderExcerpt &&
+    isValidElement<ComponentProps<'code'>>(code) &&
+    code.props.className?.split(/\s+/).includes('language-excerpt') &&
+    typeof code.props.children === 'string'
+  )
+    return renderExcerpt(code.props.children);
+  return (
+    <pre className="markdown-code-block" tabIndex={0} aria-label="Code block">
+      {children}
+    </pre>
+  );
+}
+
+/**
+ * A link in review text. On a page whose symbol links carry their kind (the exported reader, `SymbolKindTitles`), a
+ * link titled with one shows its kind's glyph in its code and names the kind in its tooltip.
+ */
+function MarkdownLink({ href, title, children }: { href?: string; title?: string; children: ReactNode }) {
+  const symbolTarget = useContext(SymbolKindTitles);
+  const kind = href && symbolTarget?.(href) ? symbolLinkKind(title) : undefined;
+  return (
+    <a
+      href={href}
+      target={href?.startsWith('#') ? undefined : '_blank'}
+      rel="noopener noreferrer"
+      // Other titles stay off, as before: only the kind's words, which the glyph shows, need saying.
+      title={kind ? spokenSymbolName(linkText(children), kind) : undefined}
+      className="text-foreground underline decoration-dotted decoration-[var(--ring)] underline-offset-[3px] hover:decoration-solid transition-[text-decoration-style]"
+    >
+      <InLinkText kind={kind}>{children}</InLinkText>
+    </a>
+  );
+}
+
+/** A link's text, from the code span its Markdown wrote: `[`Store`](…)` → `Store`. */
+function linkText(children: ReactNode): string {
+  return Children.toArray(children)
+    .map((child) => (typeof child === 'string' ? child : isValidElement<{ children?: ReactNode }>(child) ? linkText(child.props.children) : ''))
+    .join('');
+}
+
+// Shared reading roles keep heading hierarchy consistent across Markdown surfaces.
 // Code uses the selected monospace family; prose follows its reading container.
 const components: Components = {
-  h1: ({ children }) => (
-    <h1 className="font-sans text-[1.2em] font-semibold leading-snug mt-5 mb-2 text-foreground tracking-tight text-balance">
-      {children}
-    </h1>
-  ),
-  h2: ({ children }) => (
-    <h2 className="font-sans text-[1.1em] font-semibold leading-snug mt-4 mb-1.5 text-foreground tracking-tight text-balance">
-      {children}
-    </h2>
-  ),
-  h3: ({ children }) => (
-    <h3 className="font-sans text-[1em] font-semibold leading-normal mt-3 mb-1 text-foreground text-balance">
-      {children}
-    </h3>
-  ),
+  ...markdownHeadings,
   p: ({ children }) => <p className="mb-3 last:mb-0">{children}</p>,
   ul: ({ children, className }) => (
     <ul className={cn('list-disc pl-5 mb-3 last:mb-0 space-y-1.5 marker:text-muted-foreground', className)}>
@@ -100,34 +145,34 @@ const components: Components = {
   blockquote: ({ children }) => (
     <blockquote className="border-l border-border pl-4 text-foreground my-3 last:mb-0">{children}</blockquote>
   ),
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target={href?.startsWith('#') ? undefined : '_blank'}
-      rel="noopener noreferrer"
-      className="text-foreground underline decoration-dotted decoration-[var(--ring)] underline-offset-[3px] hover:decoration-solid transition-[text-decoration-style]"
-    >
-      {children}
-    </a>
-  ),
+  // A term an explanation defines (lib/explanation-terms.ts): its definition opens in place. Plain text without one.
+  a: ({ href, title, children }) =>
+    href?.startsWith(TERM_HREF_PREFIX) ? (
+      <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
+    ) : href?.startsWith(FINDING_HREF_PREFIX) ? (
+      // A research finding the text cites (lib/finding-chips.ts): a chip that opens the cited lines.
+      <FindingChip id={href.slice(FINDING_HREF_PREFIX.length)}>{children}</FindingChip>
+    ) : href?.startsWith(CHECK_HREF_PREFIX) ? (
+      // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
+      <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />
+    ) : (
+      <MarkdownLink href={href} title={title}>
+        {children}
+      </MarkdownLink>
+    ),
+  // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
   code: ({ className, children }) => (
-    <code
+    <SymbolCode
+      text={inlineCodeText(children, className)}
       className={cn(
         'font-mono text-[0.9em] font-medium bg-muted/50 border border-border/60 rounded-[3px] px-[0.35em] py-[0.05em] text-foreground',
         className
       )}
     >
       {children}
-    </code>
+    </SymbolCode>
   ),
-  pre: ({ children }) => (
-    <pre className="markdown-code-block" tabIndex={0} aria-label="Code block">
-      {children}
-    </pre>
-  ),
-  h4: ({ children }) => <h4 className="markdown-subheading">{children}</h4>,
-  h5: ({ children }) => <h5 className="markdown-subheading">{children}</h5>,
-  h6: ({ children }) => <h6 className="markdown-subheading">{children}</h6>,
+  pre: MarkdownCodeBlock,
   table: ({ children }) => (
     <div className="overflow-x-auto my-3 last:mb-0" role="region" aria-label="Scrollable table" tabIndex={0}>
       <table className="min-w-full text-sm border-collapse">{children}</table>
@@ -141,7 +186,7 @@ const components: Components = {
   img: ({ src, ...props }) => <MarkdownImage key={src} src={src} {...props} />,
 };
 
-function GitHubCodeBlock({ children }: ComponentProps<'pre'>) {
+export function GitHubCodeBlock({ children, ...props }: ComponentProps<'pre'>) {
   const code = Children.toArray(children)[0];
   if (
     isValidElement<ComponentProps<'code'>>(code) &&
@@ -159,7 +204,7 @@ function GitHubCodeBlock({ children }: ComponentProps<'pre'>) {
     return <MermaidDiagram chart={code.props.children.trimEnd()} />;
   }
   return (
-    <pre tabIndex={0} aria-label="Code block">
+    <pre {...props} tabIndex={0} aria-label="Code block">
       {children}
     </pre>
   );
@@ -170,10 +215,11 @@ const githubComponents: Components = {
   ...components,
   img: ({ src, ...props }) => <MarkdownImage key={src} src={src} {...props} authenticate />,
   pre: GitHubCodeBlock,
-  code: ({ children, className }) => <code className={className}>{children}</code>,
-  h4: ({ children }) => <h4 className="pr-author-heading">{children}</h4>,
-  h5: ({ children }) => <h5 className="pr-author-heading">{children}</h5>,
-  h6: ({ children }) => <h6 className="pr-author-heading">{children}</h6>,
+  code: ({ children, className }) => (
+    <SymbolCode text={inlineCodeText(children, className)} className={className}>
+      {children}
+    </SymbolCode>
+  ),
   table: ({ children }) => (
     <div className="pr-table-scroll" role="region" aria-label="Scrollable PR table" tabIndex={0}>
       <table>{children}</table>
@@ -181,33 +227,47 @@ const githubComponents: Components = {
   ),
 };
 
-export function Markdown({ children, className, githubSource, headingLevel }: Props) {
+// Plugin lists are module constants, so react-markdown sees the same configuration on every render.
+const REMARK: PluggableList = [remarkGfm];
+const PLAIN: PluggableList = [nameMarkdownTasks];
+const GITHUB: PluggableList = [rehypeRaw, rehypeSanitize, nameMarkdownTasks];
+const githubWithHeadings = new Map<number, PluggableList>();
+function githubPlugins(headingLevel?: number): PluggableList {
+  if (!headingLevel) return GITHUB;
+  let plugins = githubWithHeadings.get(headingLevel);
+  if (!plugins) {
+    plugins = [...GITHUB, [scopeMarkdownHeadings, { startLevel: headingLevel }]];
+    githubWithHeadings.set(headingLevel, plugins);
+  }
+  return plugins;
+}
+
+/**
+ * react-markdown parses its text on every render, so Markdown renders only when a prop changes. A
+ * GitHub source compares by its fields, because callers often build a new one on each render.
+ */
+export const Markdown = memo(function Markdown({ children, className, githubSource, headingLevel }: Props) {
+  countRender('Markdown');
+  const repo = githubSource?.repo,
+    ref = githubSource?.ref,
+    path = githubSource?.path;
+  const urlTransform = useMemo(
+    () =>
+      repo === undefined || ref === undefined
+        ? undefined
+        : (url: string, key: string) => githubMarkdownUrl(url, key === 'src', { repo, ref, path }),
+    [repo, ref, path]
+  );
   return (
     <div className={cn('markdown-body select-text', className)}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={
-          githubSource
-            ? [
-                rehypeRaw,
-                rehypeSanitize,
-                nameMarkdownTasks,
-                ...(headingLevel
-                  ? [
-                      [scopeMarkdownHeadings, { startLevel: headingLevel }] as [
-                        typeof scopeMarkdownHeadings,
-                        { startLevel: number },
-                      ],
-                    ]
-                  : []),
-              ]
-            : [nameMarkdownTasks]
-        }
-        urlTransform={githubSource ? (url, key) => githubMarkdownUrl(url, key === 'src', githubSource) : undefined}
+        remarkPlugins={REMARK}
+        rehypePlugins={githubSource ? githubPlugins(headingLevel) : PLAIN}
+        urlTransform={urlTransform}
         components={githubSource ? githubComponents : components}
       >
         {children}
       </ReactMarkdown>
     </div>
   );
-}
+}, sameMarkdownProps);

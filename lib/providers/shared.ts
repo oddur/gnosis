@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'child_process';
 import { spawn } from 'cross-spawn';
+import { childProcesses } from '../child-processes';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -86,17 +87,23 @@ export function detectBinaryPath(name: string, extraCandidates: string[] = []): 
 
 /**
  * Resolve the absolute path to a CLI binary. Checks user overrides first,
- * then cache, then falls back to auto-detection.
+ * then cache, then falls back to auto-detection. Explicit setup checks can
+ * refresh the cache after a tool is installed or moved, keeping custom paths.
  */
-export function resolveBinaryPath(name: string, extraCandidates: string[] = []): string {
+export function resolveBinaryPath(name: string, extraCandidates: string[] = [], refresh = false): string {
   const override = overrides.get(name);
   if (override) return override;
 
   const cached = cache.get(name);
-  if (cached) return cached;
+  if (cached && !refresh) return cached;
 
   const detected = detectBinaryPath(name, extraCandidates);
   return cacheAndReturn(name, detected);
+}
+
+export function checkCliInstalled(name: string, extraCandidates: string[] = [], refresh = false) {
+  const resolvedPath = resolveBinaryPath(name, extraCandidates, refresh);
+  return { installed: path.isAbsolute(resolvedPath) && fs.existsSync(resolvedPath), resolvedPath };
 }
 
 // ── Shared CLI spawn helpers ────────────────────────────────────
@@ -137,29 +144,52 @@ function withBinDir(binPath: string, env: NodeJS.ProcessEnv | undefined): NodeJS
   return { ...env, PATH: `${binDir}${path.delimiter}${existing}` };
 }
 
+/**
+ * Stops a CLI run. npm installs CLIs as .cmd shims on Windows: the whole tree stops, including the Codex process
+ * behind the shim.
+ */
+function stopCli(proc: { pid?: number; kill(): boolean }) {
+  if (process.platform === 'win32' && proc.pid) {
+    execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, (err) => {
+      if (err) proc.kill();
+    });
+  } else {
+    proc.kill();
+  }
+}
+
+/** Quick runs have no caller signal; quitting cancels them through `cancelCliRuns`. */
+const quickRuns = new Set<() => void>();
+/** Cancels every quick CLI run (streaming runs are cancelled through their callers' signals). */
+export function cancelCliRuns(): void {
+  for (const cancel of [...quickRuns]) cancel();
+}
+
+let refusal: string | undefined;
+/** While Gnosis quits, a new CLI run is refused with `message`. `undefined` allows them again (you kept it open). */
+export function refuseCliRuns(message: string | undefined): void {
+  refusal = message;
+}
+
 export function spawnCliStreaming(opts: StreamingCliOptions): Promise<void> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) {
       reject(new Error('GNOSIS_CANCELLED'));
       return;
     }
+    if (refusal) {
+      reject(new Error(refusal));
+      return;
+    }
     const proc = spawn(opts.binPath, opts.args, {
       env: withBinDir(opts.binPath, opts.env),
       cwd: opts.cwd,
     });
+    // Quitting stops it (lib/child-processes.ts). On Windows it may be a .cmd shim, so the tree is stopped.
+    childProcesses.trackChild(proc, { tree: true });
     const tag = `[${opts.cliName}]`;
 
-    const onAbort = () => {
-      // npm installs CLIs as .cmd shims on Windows. Stop the whole tree,
-      // including the Codex process behind the shim.
-      if (process.platform === 'win32' && proc.pid) {
-        execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }, (err) => {
-          if (err) proc.kill();
-        });
-      } else {
-        proc.kill();
-      }
-    };
+    const onAbort = () => stopCli(proc);
     opts.signal?.addEventListener('abort', onAbort, { once: true });
 
     proc.on('error', (err: NodeJS.ErrnoException) => {
@@ -230,7 +260,8 @@ export interface QuickCliOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
   installHint: string;
-  handleExitError?: (stderr: string) => Error | undefined;
+  /** The error for a non-zero exit, from its stderr and stdout (a JSON result carries its own error). */
+  handleExitError?: (stderr: string, stdout: string) => Error | undefined;
 }
 
 /**
@@ -239,12 +270,24 @@ export interface QuickCliOptions {
  */
 export function spawnCliQuick(opts: QuickCliOptions): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (refusal) {
+      reject(new Error(refusal));
+      return;
+    }
     const proc = spawn(opts.binPath, opts.args, {
       env: withBinDir(opts.binPath, opts.env),
       cwd: opts.cwd,
     });
+    childProcesses.trackChild(proc, { tree: true });
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      stopCli(proc);
+    };
+    quickRuns.add(cancel);
 
     proc.on('error', (err: NodeJS.ErrnoException) => {
+      quickRuns.delete(cancel);
       if (err.code === 'ENOENT') {
         reject(new Error(`${opts.cliName} CLI not found at "${opts.binPath}". ${opts.installHint}`));
       } else {
@@ -269,10 +312,15 @@ export function spawnCliQuick(opts: QuickCliOptions): Promise<string> {
     proc.stdin.end();
 
     proc.on('close', (code: number | null) => {
+      quickRuns.delete(cancel);
+      if (cancelled) {
+        reject(new Error('GNOSIS_CANCELLED'));
+        return;
+      }
       if (code === 0) {
         resolve(stdout.trim());
       } else {
-        const custom = opts.handleExitError?.(stderr);
+        const custom = opts.handleExitError?.(stderr, stdout);
         reject(custom ?? new Error(`${opts.cliName} CLI exited with code ${String(code)}: ${stderr.slice(0, 300)}`));
       }
     });

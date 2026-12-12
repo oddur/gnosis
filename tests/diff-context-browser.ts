@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -9,22 +10,23 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
-  const js = <T = unknown>(s: string) => win.webContents.executeJavaScript(s) as Promise<T>;
-  const wait = async (s: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(s)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + s);
+  const js = async <T = unknown>(s: string): Promise<T> => {
+    try { return await win.webContents.executeJavaScript(s) as T; }
+    catch (error) { throw new Error(`${s}: ${String(error)}`); }
   };
+  const wait = (s: string) => waitFor(win.webContents, s);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    // The button can appear a moment after the click that shows it.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 50));
   };
+  const contextField = 'document.querySelector(\'[aria-label="Show surrounding lines"]\')';
   const setContext = async (n: number) => {
     await click('Diff appearance');
+    await wait(`!!${contextField}`);
     await js(
       `(()=>{const e=document.querySelector('[aria-label="Show surrounding lines"]');e.value='${n}';e.dispatchEvent(new Event('change',{bubbles:true}));})()`
     );
@@ -34,49 +36,53 @@ void app.whenReady().then(async () => {
     );
   };
   try {
-    await win.loadURL(`${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await waitForWorkbenchQueue(win.webContents);
     await js(
-      `window.deepAll=(s,r=document)=>[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))];window.contextCount=()=>window.deepAll('[data-line-type=context][data-column-number]',document.querySelector('[data-file*="src/worker.ts"] .changes-code')).length;void 0;`
+      `window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];window.contextCount=()=>window.deepAll('[data-line-type=context][data-column-number]',document.querySelector('[data-file*="src/worker.ts"] .changes-code')).length;void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='worker.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
     await wait('window.contextCount()===6');
     await setContext(1);
     await wait('window.contextCount()===2');
+    // Changes shows at most the 3 lines of context GitHub's patch carries, and reads no file for more: gaps reveal
+    // more lines on request (#299). The Explanation still uses the full setting.
+    await js('window.fileReads=[];{const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=(r,...rest)=>{if(!rest[0])window.fileReads.push(r.path);return read(r,...rest)}};void 0');
     await setContext(10);
-    await wait('window.contextCount()===20');
+    await wait('window.contextCount()===6');
     await setContext(5);
-    await wait('window.contextCount()===10');
-    await click('Summary');
+    await wait('window.contextCount()===6');
+    await click('Conversation');
     await click('Changes');
-    await wait('window.contextCount()===10');
+    await wait('window.contextCount()===6');
+    assert.deepEqual(await js('window.fileReads.filter(p=>p.endsWith("worker.ts"))'), [], 'More context reads neither side');
     await click('Commits');
     await wait("!!document.querySelector('.changes-file-header')");
     await click('Diff appearance');
-    assert.equal(await js('document.querySelector(\'[aria-label="Show surrounding lines"]\').value'), '5');
+    await waitForValue(win.webContents, `${contextField}?.value`, '5');
     await js(
       `document.querySelector('[role=dialog]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
     );
     await click('Review queue');
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await click('Open AI explanation');
-    await wait("!!document.querySelector('.workbench-overview')");
-    await click('Continue review');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await click('Diff appearance');
-    assert.equal(await js('document.querySelector(\'[aria-label="Show surrounding lines"]\').value'), '5');
+    await waitForValue(win.webContents, `${contextField}?.value`, '5');
     const dir = path.resolve('.impeccable/review/diff-context');
     fs.mkdirSync(dir, { recursive: true });
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, 'appearance.png'), (await win.webContents.capturePage()).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(dir, 'appearance.png'), (await captureStill(win)).toPNG());
+    else await settleStill(win);
     await click('Reset appearance');
     await wait("document.querySelector('[aria-label=\"Show surrounding lines\"]').value==='3'");
     console.log(

@@ -1,10 +1,13 @@
-import { createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
+import { createSharedGitHubRead } from '../lib/github-scheduler';
+import { createByteCache } from '../lib/byte-cache';
+import { compactInventory, INVENTORY_MEMORY_BYTES } from '../lib/inspection-limits';
 import { createHash } from 'node:crypto';
 import type { Octokit } from '@octokit/rest';
 import { changesRevision, type InspectionLoadOptions } from '../lib/pr-changes';
-import { getPrMetadata, parsePrUrl } from '../lib/github';
+import { getPrMetadata, getPrMetadataForClone, knownMetadataForClone, parsePrUrl, wholeDiffFiles } from '../lib/github';
 import { githubCacheFor } from '../lib/github-client';
 import { isCacheRecord } from '../lib/github-cache';
+import { localClones, EMPTY_TREE } from '../lib/local-clone';
 import { createSnapshotFileLoader } from './snapshot-file-loader';
 import {
   selectedCommits,
@@ -14,6 +17,7 @@ import {
   type CommitSelection,
 } from '../lib/pr-commits';
 import type { PrChanges, PrChangeFile, PrFileRequest } from '../lib/pr-changes';
+import type { ChangedFile, PrMetadata } from '../lib/types';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function target(url: string) {
   if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url)) throw new Error('Choose a GitHub PR.');
@@ -118,18 +122,18 @@ function fileValue(file: ApiFile): PrChangeFile {
     additions: file.additions,
     deletions: file.deletions,
     patch: file.patch,
+    ...(file.sha && file.status !== 'removed' ? { blobSha: file.sha } : {}),
     changeId: hash(file),
   };
 }
-const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
-export function createPrCommitsService() {
-  const memory = new WeakMap<Octokit, Map<string, unknown>>(),
-    pending = new WeakMap<Octokit, Map<string, GitHubWork<unknown>>>();
-  const loadFile = createSnapshotFileLoader();
+export function createPrCommitsService(clones = localClones) {
+  const memory = new WeakMap<Octokit, ReturnType<typeof createByteCache<string, unknown>>>(),
+    pending = new WeakMap<Octokit, Map<string, ReturnType<typeof createSharedGitHubRead<unknown>>>>();
+  const loadFile = createSnapshotFileLoader(undefined, clones);
   function map(client: Octokit) {
     let m = memory.get(client);
     if (!m) {
-      m = new Map();
+      m = createByteCache<string, unknown>(INVENTORY_MEMORY_BYTES, 150);
       memory.set(client, m);
     }
     return m;
@@ -138,7 +142,7 @@ export function createPrCommitsService() {
     const value = map(client).get(key) ?? githubCacheFor(client)?.get(key, valid)?.value;
     return valid(value) ? value : undefined;
   }
-  function save(client: Octokit, key: string, value: unknown, version: number | undefined) {
+  function remember(client: Octokit, key: string, value: unknown) {
     const m = map(client);
     m.set(key, value);
     while (m.size > 150) {
@@ -146,68 +150,118 @@ export function createPrCommitsService() {
       if (first === undefined) break;
       m.delete(first);
     }
+  }
+  function save(client: Octokit, key: string, value: unknown, version: number | undefined) {
+    remember(client, key, value);
     const cache = githubCacheFor(client);
     if (cache?.version() === version) cache?.set(key, value);
   }
-  function share<T>(client: Octokit, key: string, run: () => Promise<T>): Promise<T> {
+  function share<T>(client: Octokit, key: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     let m = pending.get(client);
     if (!m) {
       m = new Map();
       pending.set(client, m);
     }
     const previous = m.get(key);
-    if (previous) return joinGitHubWork(previous) as Promise<T>;
-    const job = createGitHubWork(() => run().finally(() => m.delete(key)));
+    if (previous && !previous.signal.aborted) return previous.read(signal) as Promise<T>;
+    const job = createSharedGitHubRead(() => run().finally(() => { if (m.get(key) === job) m.delete(key); }));
     m.set(key, job);
-    return job.promise;
+    return job.read(signal);
   }
   const listKey = (url: string, base: string, head: string) => `pr-commits:v1:${url}:${base}:${head}`;
   const latestKey = (url: string) => `pr-commits:v1:${url}:latest`;
-  async function list(client: Octokit, url: string, refresh = false, options: InspectionLoadOptions = {}): Promise<PrCommits> {
+  const unique = (commits: PrCommit[]) => new Set(commits.map((c) => c.sha)).size === commits.length;
+  /** GitHub's PR-commits endpoint is capped at 250. Comparison pagination covers larger PRs. */
+  async function fetchCommits(
+    client: Octokit,
+    t: ReturnType<typeof target>,
+    revision: { baseSha: string; headSha: string },
+    large: boolean
+  ): Promise<PrCommit[]> {
+    if (!large)
+      return (
+        await client.paginate(client.pulls.listCommits, {
+          ...t,
+          per_page: 100,
+          headers: { 'cache-control': 'no-cache' },
+        })
+      ).map(normalize);
+    const commits: PrCommit[] = [];
+    for (let page = 1; ; page++) {
+      const { data, headers } = await client.repos.compareCommits({
+        owner: t.owner,
+        repo: t.repo,
+        base: revision.baseSha,
+        head: revision.headSha,
+        per_page: 100,
+        page,
+      });
+      commits.push(...data.commits.map(normalize));
+      if (!headers.link?.includes('rel="next"')) return commits;
+    }
+  }
+  async function list(client: Octokit, url: string, refresh = false, options: InspectionLoadOptions = {}, signal?: AbortSignal): Promise<PrCommits> {
     const t = target(url);
     return share(client, `list:${url}:${refresh}:${options.revision ? changesRevision(options.revision) : ''}`, async () => {
       const version = githubCacheFor(client)?.version();
-      const saved = read(client, latestKey(url), isList);
+      const exact = options.revision && await githubCacheFor(client)?.getPrepared(listKey(url, options.revision.baseSha, options.revision.headSha), isList);
+      const saved = exact ?? read(client, latestKey(url), isList);
       if (saved && !refresh && (!options.revision || changesRevision(saved.metadata) === changesRevision(options.revision))) {
-        map(client).set(listKey(url, saved.metadata.baseSha, saved.metadata.headSha), saved);
+        remember(client, listKey(url, saved.metadata.baseSha, saved.metadata.headSha), saved);
         return saved;
       }
-      const metadata = await getPrMetadata(client, t.owner, t.repo, t.pull_number, true);
+      const member = knownMetadataForClone(options.revision, `${t.owner}/${t.repo}`, refresh, clones);
+      const memberCommits = member && await clones.read(`${t.owner}/${t.repo}`, (clone) => clone.commits(member.baseSha, member.headSha));
+      if (member && memberCommits?.length === member.commitCount) {
+        const value: PrCommits = { version: 1, url, metadata: member, commits: memberCommits, fetchedAt: Date.now() };
+        save(client, listKey(url, member.baseSha, member.headSha), value, version);
+        save(client, latestKey(url), value, version);
+        return value;
+      }
+      let metadata: PrMetadata | undefined;
+      let speculated: PrCommit[] | undefined;
+      const revision = options.revision;
+      if (revision && !exact && isSha(revision.baseSha) && isSha(revision.headSha) && !clones.has(`${t.owner}/${t.repo}`)) {
+        // List first for the known revision, then confirm it with one fresh metadata read.
+        const known = (revision as Partial<PrMetadata>).commitCount;
+        const listed = await fetchCommits(client, t, revision, typeof known === 'number' && known > 250).then(
+          (commits) => ({ commits }),
+          (error: unknown) => ({ error })
+        );
+        metadata = await getPrMetadata(client, t.owner, t.repo, t.pull_number, true);
+        // A moved revision or an incomplete list continues below from the fresh metadata.
+        if (changesRevision(metadata) === changesRevision(revision)) {
+          if ('error' in listed) throw listed.error;
+          if (unique(listed.commits) && listed.commits.length === metadata.commitCount) speculated = listed.commits;
+        }
+      }
+      metadata ??= await getPrMetadataForClone(client, t.owner, t.repo, t.pull_number, revision, clones);
       const key = listKey(url, metadata.baseSha, metadata.headSha);
-      const known = read(client, key, isList);
+      const known = read(client, key, isList) ?? await githubCacheFor(client)?.getPrepared(key, isList);
       if (known) {
-        map(client).set(key, known);
+        remember(client, key, known);
         const current = { ...known, metadata };
         save(client, latestKey(url), current, version);
         return current;
       }
-      let commits: PrCommit[] = [];
-      // GitHub's PR-commits endpoint is capped at 250. Comparison pagination covers larger PRs.
-      if (metadata.commitCount > 250) {
-        let page = 1;
-        for (;;) {
-          const { data, headers } = await client.repos.compareCommits({
-            owner: t.owner,
-            repo: t.repo,
-            base: metadata.baseSha,
-            head: metadata.headSha,
-            per_page: 100,
-            page,
-          });
-          commits.push(...data.commits.map(normalize));
-          if (!headers.link?.includes('rel="next"')) break;
-          page++;
-        }
-      } else {
-        commits = (
-          await client.paginate(client.pulls.listCommits, {
-            ...t,
-            per_page: 100,
-            headers: { 'cache-control': 'no-cache' },
-          })
-        ).map(normalize);
+      if (speculated) {
+        const value: PrCommits = { version: 1, url, metadata, commits: speculated, fetchedAt: Date.now() };
+        save(client, key, value, version);
+        save(client, latestKey(url), value, version);
+        return value;
       }
-      if (new Set(commits.map((c) => c.sha)).size !== commits.length || commits.length !== metadata.commitCount)
+      const current = metadata;
+      const local = await clones.read(`${t.owner}/${t.repo}`, (clone) => clone.commits(current.baseSha, current.headSha));
+      // A different count means the clone and GitHub disagree about the PR's base. GitHub decides.
+      if (local && local.length === metadata.commitCount) {
+        const value: PrCommits = { version: 1, url, metadata, commits: local, fetchedAt: Date.now() };
+        save(client, key, value, version);
+        save(client, latestKey(url), value, version);
+        return value;
+      }
+      const commits = await fetchCommits(client, t, metadata, metadata.commitCount > 250);
+      if (!unique(commits) || commits.length !== metadata.commitCount)
         throw new Error(
           'GitHub returned an incomplete commit list. Update commits to retry, or open the PR on GitHub.'
         );
@@ -222,7 +276,7 @@ export function createPrCommitsService() {
       save(client, key, value, version);
       save(client, latestKey(url), value, version);
       return value;
-    });
+    }, signal);
   }
   async function comparison(
     client: Octokit,
@@ -238,19 +292,34 @@ export function createPrCommitsService() {
       ...(selection.parentSha ? [selection.parentSha] : []),
     ])
       if (!/^[a-f0-9]{40}$/i.test(sha)) throw new Error('Choose full commit references from the PR commit list.');
-    const key = `commit-comparison:v1:${hash(commitSelectionKey(selection))}`;
+    const key = `commit-comparison:v2:${hash(commitSelectionKey(selection))}`;
     return share(client, key, async () => {
-      const cached = read(client, key, isComparison);
-      if (cached) return cached;
+      const cached = read(client, key, isComparison) ?? await githubCacheFor(client)?.getPrepared(key, isComparison);
+      if (cached) { remember(client, key, cached); return cached; }
       const version = githubCacheFor(client)?.version();
-      const catalog = read(client, listKey(selection.url, selection.prBaseSha, selection.prHeadSha), isList);
+      const catalogKey = listKey(selection.url, selection.prBaseSha, selection.prHeadSha);
+      const catalog = read(client, catalogKey, isList) ?? await githubCacheFor(client)?.getPrepared(catalogKey, isList);
       if (!catalog) throw new Error('Reload the PR commit list before opening this comparison.');
       const chosen = selectedCommits(catalog, selection),
         first = chosen[0],
         last = chosen[chosen.length - 1];
       const parent = selection.parentSha ?? first.parents.at(0) ?? EMPTY_TREE;
-      let files: ApiFile[] = [];
-      if (chosen.length === 1 && (!selection.parentSha || selection.parentSha === first.parents[0])) {
+      const repoName = `${t.owner}/${t.repo}`;
+      const single = chosen.length === 1 && (!selection.parentSha || selection.parentSha === first.parents[0]);
+      const local = await clones.read(repoName, async (clone) => {
+        if (!single && parent === EMPTY_TREE) return undefined;
+        if (!single && await clone.mergeBase(parent, last.sha) !== parent) return 'diverged' as const;
+        return clone.between(parent, last.sha);
+      });
+      if (local === 'diverged')
+        throw new Error(
+          'These commits are on different ancestry paths. Select a range on one path, or inspect them individually.'
+        );
+      let files: ApiFile[] = local ?? [];
+      let filesTruncated = false;
+      if (local) {
+        // Complete by construction: no API page or file caps apply.
+      } else if (single) {
         let page = 1;
         for (;;) {
           beforeRequest?.();
@@ -263,13 +332,10 @@ export function createPrCommitsService() {
           });
           if (data.sha !== last.sha) throw new Error('GitHub returned a different commit. Reload the commit list.');
           files.push(...(data.files ?? []));
-          if (!headers.link?.includes('rel="next"')) break;
+          if (!headers.link?.includes('rel="next"') || files.length >= 3000) break;
           page++;
         }
-        if (files.length >= 3000)
-          throw new Error(
-            'This commit reaches GitHub’s 3,000-file limit. Open it on GitHub to inspect the complete change.'
-          );
+        filesTruncated = files.length >= 3000;
       } else {
         if (parent === EMPTY_TREE)
           throw new Error(
@@ -288,12 +354,22 @@ export function createPrCommitsService() {
             'These commits are on different ancestry paths. Select a range on one path, or inspect them individually.'
           );
         files = data.files ?? [];
-        if (files.length >= 300)
-          throw new Error(
-            'This comparison reaches GitHub’s 300-file limit. Inspect smaller ranges or open the comparison on GitHub.'
-          );
+        filesTruncated = files.length >= 300;
       }
-      const snapshot: PrChanges = {
+      if (filesTruncated && parent !== EMPTY_TREE) {
+        // A commit lists at most 3,000 files and a comparison 300. The whole diff of the same pinned SHAs has every
+        // file; `parent...last` is exact, because the parent is an ancestor of the last commit.
+        beforeRequest?.();
+        const whole = await wholeDiffFiles(client, t.owner, t.repo, parent, last.sha, files);
+        if (whole) {
+          // Listed files keep GitHub's own entries, so their identities match an uncapped list's.
+          files = whole.files.map((f) =>
+            whole.added.has(f) ? { ...(f as ChangedFile), status: f.status === 'deleted' ? 'removed' : f.status, sha: f.sha ?? null } : (f as ApiFile)
+          );
+          filesTruncated = false;
+        }
+      }
+      const snapshot = compactInventory({
         version: 1,
         url: selection.url,
         comparison: selection,
@@ -301,16 +377,17 @@ export function createPrCommitsService() {
         fetchedAt: Date.now(),
         metadata: { ...catalog.metadata, baseSha: parent, headSha: last.sha, headRepo: catalog.metadata.baseRepo },
         files: files.map(fileValue),
-      };
+        ...(filesTruncated ? { filesTruncated: true } : {}),
+      });
       save(client, key, snapshot, version);
       return snapshot;
     });
   }
-  function find(client: Octokit, request: PrFileRequest) {
+  async function find(client: Octokit, request: PrFileRequest) {
     if (!request.comparison || request.comparison.url !== request.url)
       throw new Error('Select a commit comparison first.');
-    const key = `commit-comparison:v1:${hash(commitSelectionKey(request.comparison))}`;
-    const snapshot = read(client, key, isComparison),
+    const key = `commit-comparison:v2:${hash(commitSelectionKey(request.comparison))}`;
+    const snapshot = read(client, key, isComparison) ?? await githubCacheFor(client)?.getPrepared(key, isComparison),
       file = snapshot?.files.find((f) => f.path === request.path);
     if (
       !snapshot ||
@@ -322,6 +399,8 @@ export function createPrCommitsService() {
     return { snapshot, file };
   }
   return {
+    restore: (client: Octokit, url: string, revision: { baseSha: string; headSha: string }) =>
+      githubCacheFor(client)?.getPrepared(listKey(url, revision.baseSha, revision.headSha), isList),
     cached(client: Octokit, url: string, revision: { baseSha: string; headSha: string }) {
       return read(client, listKey(url, revision.baseSha, revision.headSha), isList) ?? read(client, latestKey(url), isList);
     },
@@ -329,7 +408,7 @@ export function createPrCommitsService() {
     comparison,
     find,
     async content(client: Octokit, request: PrFileRequest, beforeRequest?: () => void) {
-      const { snapshot, file } = find(client, request);
+      const { snapshot, file } = await find(client, request);
       return loadFile(client, request, snapshot, file, beforeRequest);
     },
   };

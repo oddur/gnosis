@@ -1,0 +1,98 @@
+[
+  {
+    "id": "mysql-orders",
+    "file": "mysql-orders.sql",
+    "dialect": "mysql",
+    "expected": {
+      "dialect": "mysql",
+      "operations": [
+        { "op": "add-column", "lines": { "start": 2, "end": 2 }, "table": "orders", "definition": { "name": "shipped_at", "type": "DATETIME" } },
+        { "op": "alter-column", "lines": { "start": 3, "end": 3 }, "table": "orders", "column": "note", "newType": "VARCHAR(100)", "notNull": true },
+        { "op": "rename-column", "lines": { "start": 4, "end": 4 }, "table": "orders", "column": "cust_id", "to": "customer_id" },
+        { "op": "drop-column", "lines": { "start": 5, "end": 5 }, "table": "orders", "column": "legacy_flag" },
+        { "op": "create-index", "lines": { "start": 6, "end": 6 }, "index": { "name": "orders_shipped_idx", "table": "orders", "columns": ["shipped_at"] } }
+      ],
+      "nonSchema": [{ "kind": "update", "label": "orders", "target": "orders", "lines": { "start": 7, "end": 7 } }],
+      "engineNotes": []
+    }
+  },
+  {
+    "id": "sqlite-rebuild",
+    "file": "sqlite-notes.sql",
+    "dialect": "sqlite",
+    "expected": {
+      "dialect": "sqlite",
+      "operations": [
+        {
+          "op": "create-table",
+          "lines": { "start": 3, "end": 7 },
+          "table": "notes_new",
+          "columns": [
+            { "name": "id", "type": "INTEGER", "primaryKey": true },
+            { "name": "body", "type": "TEXT", "notNull": true },
+            { "name": "pinned", "type": "INTEGER", "notNull": true, "default": "0" }
+          ]
+        },
+        { "op": "drop-table", "lines": { "start": 9, "end": 9 }, "table": "notes" },
+        { "op": "rename-table", "lines": { "start": 10, "end": 10 }, "table": "notes_new", "to": "notes" },
+        { "op": "create-index", "lines": { "start": 11, "end": 11 }, "index": { "name": "notes_pinned_idx", "table": "notes", "columns": ["pinned"] } }
+      ],
+      "nonSchema": [{ "kind": "insert", "label": "notes_new", "target": "notes_new", "lines": { "start": 8, "end": 8 } }],
+      "engineNotes": []
+    }
+  },
+  {
+    "id": "sqlserver-conditional",
+    "file": "sqlserver-invoice.sql",
+    "dialect": "sqlserver",
+    "expected": {
+      "dialect": "sqlserver",
+      "operations": [
+        { "op": "add-column", "lines": { "start": 2, "end": 2 }, "table": "dbo.invoice", "definition": { "name": "due_at", "type": "DATETIME2" } },
+        { "op": "alter-column", "lines": { "start": 4, "end": 4 }, "table": "dbo.invoice", "column": "number", "newType": "NVARCHAR(20)", "notNull": true },
+        { "op": "uncertain", "lines": { "start": 6, "end": 7 }, "tables": ["dbo.invoice"], "reason": "conditional ADD COLUMN" },
+        { "op": "create-index", "lines": { "start": 9, "end": 9 }, "index": { "name": "invoice_number_ux", "table": "dbo.invoice", "columns": ["number"], "unique": true } }
+      ],
+      "nonSchema": [],
+      "engineNotes": []
+    }
+  },
+  {
+    "id": "postgres-procedure",
+    "file": "postgres-procedures.sql",
+    "dialect": "postgres",
+    "expected": {
+      "dialect": "postgres",
+      "operations": [
+        { "op": "add-column", "lines": { "start": 2, "end": 2 }, "table": "ledger.entry", "definition": { "name": "batch_id", "type": "bigint" } },
+        { "op": "uncertain", "lines": { "start": 8, "end": 8 }, "tables": [], "reason": "procedure builds DDL at run time" },
+        { "op": "create-index", "lines": { "start": 9, "end": 9 }, "index": { "name": "entry_batch_idx", "table": "ledger.entry", "columns": ["batch_id"] } }
+      ],
+      "nonSchema": [{ "kind": "procedure", "label": "ledger.add_partition(p_day date)", "lines": { "start": 3, "end": 7 } }],
+      "engineNotes": []
+    }
+  },
+  {
+    "id": "mysql-prepared",
+    "file": "mysql-prepared.sql",
+    "dialect": "mysql",
+    "expected": {
+      "dialect": "mysql",
+      "operations": [
+        {
+          "op": "create-table",
+          "lines": { "start": 2, "end": 6 },
+          "table": "audit_log",
+          "columns": [
+            { "name": "id", "type": "BIGINT UNSIGNED", "notNull": true },
+            { "name": "actor", "type": "VARCHAR(64)", "notNull": true }
+          ],
+          "constraints": [{ "kind": "primary", "columns": ["id"] }]
+        },
+        { "op": "uncertain", "lines": { "start": 7, "end": 9 }, "tables": [], "reason": "statement built at run time" }
+      ],
+      "nonSchema": [],
+      "engineNotes": []
+    }
+  }
+]

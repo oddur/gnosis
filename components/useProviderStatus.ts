@@ -11,7 +11,7 @@ export function useProviderStatus(provider: Provider | undefined, active: boolea
     setStatus('checking');
     if (!active || !provider) return;
     let cancelled = false;
-    void window.electronAPI.checkCliInstalled(provider).then(
+    void window.electronAPI.checkCliInstalled(provider, attempt > 0).then(
       (result) => {
         if (!cancelled) setStatus(result.installed ? 'ready' : 'missing');
       },

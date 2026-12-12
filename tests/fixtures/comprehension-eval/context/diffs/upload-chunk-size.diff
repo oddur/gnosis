@@ -1,0 +1,14 @@
+diff --git a/src/uploads/chunker.ts b/src/uploads/chunker.ts
+index 878c136..35ec2cb 100644
+--- a/src/uploads/chunker.ts
++++ b/src/uploads/chunker.ts
+@@ -1,7 +1,7 @@
+ /** Splits a file into the chunks the uploader sends, one request each. */
+ 
+-// 4 MiB: big enough that a photo is one or two requests.
+-export const CHUNK_BYTES = 4 * 1024 * 1024;
++// 16 MiB: large videos spend most of their time on per-request overhead, and this is a quarter of the requests.
++export const CHUNK_BYTES = 16 * 1024 * 1024;
+ 
+ export interface Chunk {
+   index: number;

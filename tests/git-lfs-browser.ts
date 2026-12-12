@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,32 +16,27 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw new Error(code + ': ' + String(error));
     }) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (text: string) => {
+    const find = `[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && b.textContent.trim()===${JSON.stringify(text)})`;
+    // The button can appear a moment after the step that shows it; each step after a click waits on its own result.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   };
   const shots = path.resolve('.impeccable/review/git-lfs');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     assert.ok(url);
-    await win.loadURL(url + '?pr-summary');
+    await loadWorkbenchPage(win, url + '?pr-summary');
     win.webContents.setZoomFactor(1);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await waitForWorkbenchQueue(win.webContents);
     await js(`(async()=>{
       const cache=await import('/lib/inspection-cache.ts'); await cache.inspectionData.flush();
       window.lfsCalls=[];window.lfsFailures=0;
@@ -64,7 +60,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("document.querySelector('.changes-code') && document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.lfsCalls.length'), 0);
@@ -102,11 +98,17 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.body.textContent.includes('GitHub line comments refer to the pointer file')"));
     assert.ok(await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Comment').disabled"));
     await capture('text-dark');
-    await click('Summary');
+    await click('Conversation');
+    await wait("![...document.querySelectorAll('.changes-code')].some(e=>e.checkVisibility())");
     await click('Changes');
+    // The file shows its downloaded contents again before the count is read: reopening must not download again.
+    await wait(
+      "window.deepAll('[data-line]').some(e=>e.checkVisibility()&&e.textContent.includes('downloaded LFS contents'))"
+    );
     assert.equal(await js('window.lfsCalls.length'), 3);
+
     // Explanation uses the same explicit interaction, preserving errors for retry.
-    await win.loadURL(url + '?images');
+    await loadWorkbenchPage(win, url + '?images');
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js(`(()=>{
       const original=window.electronAPI.loadReviewImages;
@@ -124,7 +126,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await click('Open AI explanation');
-    await click('Continue review');
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.imageDownloads'), 0);
     await js("document.querySelector('.review-image-diff').scrollIntoView({block:'start'})");
@@ -133,14 +135,11 @@ void app.whenReady().then(async () => {
     await wait("document.body.textContent.includes('Download interrupted')");
     await js("document.documentElement.classList.add('dark')");
     win.setContentSize(640, 800);
-    await wait(
-      "[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width && b.textContent.trim()==='Code')"
-    );
-    await click('Code');
+    await wait('innerWidth===640');
     await js("document.querySelector('.review-image-diff').scrollIntoView({block:'start'})");
     await capture('explanation-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    // The responsive pane remount can re-read the pointer and clear the transient error.
+    // The same in-document preview keeps its download state across responsive changes.
     await click(
       (await js<boolean>(
         "[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width && b.textContent.trim()==='Retry download')"
@@ -151,7 +150,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.review-image-diff:first-of-type .review-image-stage img').length>=2");
     assert.equal(await js('window.imageDownloads'), 2);
     win.setContentSize(1280, 800);
-    await win.loadURL(url + '?images&lfs-text');
+    await loadWorkbenchPage(win, url + '?images&lfs-text');
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js(`(async()=>{
       const review=await window.electronAPI.loadReview('workbench-review');
@@ -173,7 +172,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await click('Open AI explanation');
-    await click('Continue review');
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.textDownloads'), 0);
     await click('Download');

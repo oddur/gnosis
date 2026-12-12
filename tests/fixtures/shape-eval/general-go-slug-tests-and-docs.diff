@@ -1,0 +1,64 @@
+diff --git a/internal/text/slug_test.go b/internal/text/slug_test.go
+index aeb5b7a..9787790 100644
+--- a/internal/text/slug_test.go
++++ b/internal/text/slug_test.go
+@@ -1,9 +1,44 @@
+ package text
+ 
+ import "testing"
+ 
+-func TestSlug(t *testing.T) {
+-	if got := Slug("Hello World"); got != "hello-world" {
+-		t.Fatalf("Slug = %q", got)
+-	}
++func TestSlug(t *testing.T) {
++	cases := []struct {
++		name, in, want string
++	}{
++		{"spaces", "Hello World", "hello-world"},
++		{"punctuation", "Q3: plans & goals!", "q3-plans-goals"},
++		{"repeated separators", "a -- b __ c", "a-b-c"},
++		{"leading and trailing", "  --draft--  ", "draft"},
++		{"accents folded", "Crème brûlée", "creme-brulee"},
++		{"non-latin kept", "東京 guide", "東京-guide"},
++		{"empty", "", ""},
++		{"only symbols", "!!!", ""},
++	}
++	for _, c := range cases {
++		t.Run(c.name, func(t *testing.T) {
++			if got := Slug(c.in); got != c.want {
++				t.Errorf("Slug(%q) = %q, want %q", c.in, got, c.want)
++			}
++		})
++	}
++}
++
++func TestSlugIsIdempotent(t *testing.T) {
++	for _, in := range []string{"Hello World", "a -- b", "Crème brûlée"} {
++		once := Slug(in)
++		if twice := Slug(once); twice != once {
++			t.Errorf("Slug(Slug(%q)) = %q, want %q", in, twice, once)
++		}
++	}
++}
++
++func FuzzSlug(f *testing.F) {
++	f.Add("Hello World")
++	f.Fuzz(func(t *testing.T, in string) {
++		out := Slug(in)
++		if len(out) > 0 && (out[0] == '-' || out[len(out)-1] == '-') {
++			t.Fatalf("Slug(%q) = %q has an edge dash", in, out)
++		}
++	})
+ }
+diff --git a/internal/text/doc.go b/internal/text/doc.go
+index a720b4a..eb446d0 100644
+--- a/internal/text/doc.go
++++ b/internal/text/doc.go
+@@ -1,2 +1,6 @@
+ // Package text has string helpers.
++//
++// Slug turns a title into a URL path segment: lower case, accents folded to their base letter,
++// runs of anything that is not a letter or digit replaced by one dash, and no dash at either end.
++// Letters outside Latin are kept as they are. Slug(Slug(s)) == Slug(s).
+ package text

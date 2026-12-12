@@ -16,13 +16,17 @@ export function requestGitHubCacheClear(directory: string) {
   fs.mkdirSync(directory, { recursive: true });
   fs.writeFileSync(path.join(directory, marker), '1', { mode: 0o600 });
 }
-export async function applyPendingGitHubCacheClear(directory: string, clearBrowserCache: () => Promise<void>) {
+/** Startup opens the window first unless a clear is pending, because deletion must precede every request. */
+export function hasPendingGitHubCacheClear(directory: string) {
+  return fs.existsSync(path.join(directory, marker));
+}
+export async function applyPendingGitHubCacheClear(directory: string, clearBrowserCache: () => Promise<void>, clearStoredQueue?: () => Promise<void>) {
   const request = path.join(directory, marker);
   if (!fs.existsSync(request)) return false;
   const state = savedWorkbench(directory);
   if (state) {
     const retained = Object.fromEntries(
-      ['account', 'credentialKey', 'overrides', 'briefs', 'day', 'used', 'filters']
+      ['account', 'credentialKey', 'overrides', 'briefs', 'day', 'used', 'filters', 'stackNames']
         .filter((key) => key in state)
         .map((key) => [key, state[key]])
     );
@@ -30,8 +34,16 @@ export async function applyPendingGitHubCacheClear(directory: string, clearBrows
     fs.writeFileSync(file + '.tmp', JSON.stringify({ ...retained, subjects: [] }), { mode: 0o600 });
     fs.renameSync(file + '.tmp', file);
   }
-  for (const name of ['github-cache.json', 'github-cache.json.tmp', 'workbench.json.tmp'])
+  for (const name of [
+    'github-cache.json',
+    'github-cache.json.tmp',
+    'github-cache.sqlite',
+    'github-cache.sqlite-wal',
+    'github-cache.sqlite-shm',
+    'workbench.json.tmp',
+  ])
     fs.rmSync(path.join(directory, name), { force: true });
+  await clearStoredQueue?.();
   await clearBrowserCache();
   // Keep the request after a failure so the next launch can retry safely.
   fs.rmSync(request);

@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,21 +13,14 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const dir = path.resolve('.impeccable/review/context-menus');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
     win.show();
     win.focus();
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const rightClick = (selector: string) =>
     js(
@@ -37,8 +31,8 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('[role=menu]')");
   };
   try {
-    await win.loadURL(`${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await waitForWorkbenchQueue(win.webContents);
     await js(
       'window.__refreshed=[];const original=window.electronAPI.getPrStatus;window.electronAPI.getPrStatus=async(url,force)=>{if(force)window.__refreshed.push(url);return original(url,force)};void 0'
     );
@@ -46,10 +40,14 @@ void app.whenReady().then(async () => {
       const originalStart=window.electronAPI.startReview;
       window.electronAPI.startReview=async request=>{window.__generationRequests.push(request);return originalStart(request)};
       window.electronAPI.workbenchBriefing=async id=>{window.__briefingRequests.push(id);return window.electronAPI.workbenchQueue()};void 0`);
-    const selection = await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent");
+    await js("document.querySelector('.queue-row-main').click()");
+    await wait("!!document.querySelector('.briefing-panel h2')");
+    const preview = await js("document.querySelector('.briefing-panel h2').textContent");
+    const selection = 'Add trace context to scheduled jobs';
     await rightClick('.queue-row:has([aria-label="Actions for PR #152"])');
     await wait("!!document.querySelector('[role=menuitem]')");
     assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selection);
+    assert.equal(await js("document.querySelector('.briefing-panel h2')?.textContent"), preview);
     await capture('queue-light');
     await js(
       "[...document.querySelectorAll('[role=menuitem]')].find(e=>e.textContent==='Refresh GitHub status').click()"
@@ -58,6 +56,9 @@ void app.whenReady().then(async () => {
     assert.ok((await js<string[]>('window.__refreshed'))[0].endsWith('/152'));
     assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selection);
     await menuAction(js, 'Actions for PR #152', 'Generate explanation');
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
+    await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===1');
     assert.equal(await js('window.__generationRequests[0].prUrl.endsWith("/152")'), true);
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>window.__generationRequests[0].model===p.model&&window.__generationRequests[0].provider===p.provider)'), true);
@@ -65,10 +66,16 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.electronAPI.workbenchQueue().then(q=>window.__briefingRequests[0]===q.items.find(i=>i.subject.members.some(m=>m.number===152)).subject.id)'), true);
     assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selection);
     await menuAction(js, 'Stack actions', 'Generate explanation');
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
+    await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===2');
     assert.equal(await js('window.electronAPI.workbenchQueue().then(q=>window.__generationRequests[1].subjectId===q.items.find(i=>i.subject.kind==="stack").subject.id)'), true);
     await js("document.querySelector('.queue-disclosure').click()");
     await menuAction(js, 'Actions for PR #121', 'Generate explanation');
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
+    await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===3');
     assert.equal(await js('window.__generationRequests[2].prUrl.endsWith("/121")&&window.__generationRequests[2].standalone===true&&!window.__generationRequests[2].subjectId'), true);
     await menuAction(js, 'Actions for PR #121', 'Generate stack briefing');
@@ -96,6 +103,7 @@ void app.whenReady().then(async () => {
     await capture('queue-dark');
     await escape();
     win.setSize(640, 800);
+    await wait('innerWidth <= 640');
     await rightClick('.queue-row:has([aria-label="Actions for PR #152"])');
     await wait("!!document.querySelector('[role=menuitem]')");
     assert.equal(
@@ -112,12 +120,13 @@ void app.whenReady().then(async () => {
     await capture('queue-narrow-light');
     await escape();
     win.setSize(1280, 800);
+    await wait('innerWidth > 640');
     // Failed asynchronous actions are visible and do not remove the target entry.
     await js("window.electronAPI.getPrStatus=async()=>{throw Error('Try again after GitHub backoff')};void 0");
     await menuAction(js, 'Actions for PR #152', 'Refresh GitHub status');
     await wait("document.body.textContent.includes('Could not refresh github status')");
     assert.equal(await js("document.querySelectorAll('.queue-item').length"), 7);
-    await win.loadURL(`${process.env.GNOSIS_WORKBENCH_URL}?views`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?views`);
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Save view…').click()");
     await wait("!!document.querySelector('.view-name-form input')");
@@ -129,6 +138,8 @@ void app.whenReady().then(async () => {
       await wait("!document.querySelector('.view-name-form')");
     };
     await nameView('My work');
+    // Narrow layouts expose saved views through the rail picker.
+    await js("document.querySelector('.sidebar-views-trigger')?.click()");
     await wait("!!document.querySelector('.saved-view-row')");
     assert.equal(await js("(()=>{const e=document.querySelector('.saved-views-nav');return e.scrollWidth<=e.clientWidth})()"), true);
     await rightClick('.saved-view-row');
@@ -151,7 +162,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.saved-view-name').textContent==='Focus copy'");
     await menuAction(js, 'Manage Focus copy', 'Delete view');
     await wait("document.querySelectorAll('.saved-view-row').length===1");
-    await js("[...document.querySelectorAll('button')].find(b=>b.title==='Saved reviews').click()");
+    await js("[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Saved reviews').click()");
     await wait("!!document.querySelector('.saved-row')");
     await rightClick('.saved-row');
     await wait("!!document.querySelector('[role=menu]')");

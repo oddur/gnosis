@@ -1,6 +1,21 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactElement } from 'react';
 import { Popover } from 'radix-ui';
 import { CircleHelp, X } from 'lucide-react';
+import { isMac } from '../lib/platform';
+
+/**
+ * The buckets every surface names (DESIGN.md, One vocabulary): the Overview, Triage, the queue's views and Group by
+ * Action, and the menu bar. Each bucket's row action is its verb: Review (Re-review), Reply, Fix, Merge, Decide.
+ */
+const buckets = [
+  ['Next up', 'A short list of what to do first, taken from the buckets below.'],
+  ['To review', 'PRs you were asked to review. Row action: Review, or Re-review when the PR changed since your review.'],
+  ['To reply', 'Your PRs with requested changes or comments waiting on your answer. Row action: Reply.'],
+  ['To fix', 'Your PRs with failing checks, merge conflicts, or a base to move onto. Row action: Fix.'],
+  ['Ready to merge', 'Approved PRs that GitHub lets you merge now. Row action: Merge.'],
+  ['Waiting on others', 'Your PRs that wait on a reviewer or on checks. Row action: Remind.'],
+  ['To decide', 'PRs that are failing, never approved, or idle for over a week. Decide whether to keep, snooze or close each one.'],
+] as const;
 
 const terms = [
   [
@@ -16,16 +31,24 @@ const terms = [
     'A named set of queue filters, such as your review requests or one author’s recent PRs. Save a view from the filter bar and switch in the sidebar. Views are stored on this computer and share cached GitHub data. Switching views does not refresh GitHub. “Filters changed” means your current filters differ from the saved version; choose Save changes or Restore saved filters.',
   ],
   [
-    'PR overview',
-    'The author’s description, labels, checks, and review status. You can read it before generating anything with AI. A stack overview lets you switch between its PRs.',
+    'Briefing',
+    'Short and automatic: a few lines of AI output on what a PR or stack changes and where to look. Briefings run in the background within a daily limit.',
   ],
   [
-    'AI briefing',
-    'A short AI summary of a PR or stack: what changes, which systems it affects, and where to focus. Automatic briefings use your selected AI tool, within a daily limit.',
+    'Explanation',
+    'Detailed and on demand: an AI walkthrough in sections, each beside its code. You generate one from the Explanation tab. Starting one does not submit a review to GitHub.',
   ],
   [
-    'AI explanation',
-    'An AI walkthrough organized into topics, with explanations beside the relevant code changes. Starting one does not submit a review to GitHub.',
+    'Conversation',
+    'A PR’s first tab: its briefing, the author’s description, the comments and reviews in order, and the PR’s details.',
+  ],
+  [
+    'Changed since explanation',
+    'A queue view: PRs whose code or stack changed after their explanation was generated.',
+  ],
+  [
+    'Quiet changes',
+    'Changes that keep the code’s meaning: whitespace, formatting, comments and imports. Changes can hide them; Quiet changes in its toolbar says how many lines are hidden.',
   ],
   [
     'Explanation ready',
@@ -37,14 +60,13 @@ const terms = [
   ],
   [
     'Inline explanation',
-    'AI-generated context on a blue background beside the code. It explains non-obvious behavior; it is not a GitHub comment. Hide or show these with Inline explanations.',
+    'A short AI note on a blue background above a changed function, method or class: what it does and what changed. It is not a GitHub comment. Hide or show these with Inline explanations.',
   ],
   ['Topic reviewed', 'Your reading progress in Gnosis. It does not approve the PR or send feedback to GitHub.'],
   [
     'Daily briefing limit',
     'The number of automatic briefing attempts allowed each day, including retries. AI explanations do not use this allowance.',
   ],
-  ['Other changes', 'PRs and stacks that are not in Review requested or Changed since AI explanation.'],
   ['Topic', 'One part of an AI explanation. Topics follow the explanation of the change, rather than the file order.'],
   [
     'Interactive explanation',
@@ -56,7 +78,7 @@ const terms = [
   ],
   [
     'Saved review',
-    'A generated walkthrough stored on this computer. Reopen it to continue; check whether it includes the latest changes.',
+    'An explanation stored on this computer. Reopen it to continue; check whether it includes the latest changes.',
   ],
   [
     'Source PR',
@@ -76,20 +98,41 @@ const terms = [
   ],
 ] as const;
 
-export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => void }) {
+export function WorkbenchHelp({
+  onGettingStarted,
+  onWalkthrough,
+  onDesktopSetup,
+  open,
+  onOpenChange,
+  anchor,
+}: {
+  onGettingStarted?: () => void;
+  onWalkthrough?: () => void;
+  onDesktopSetup?: () => void;
+  /** Controlled use: a menu opens help, which then attaches to `anchor` instead of its own trigger. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  anchor?: ReactElement;
+}) {
   const titleId = useId();
   const replaying = useRef(false);
   return (
     <Popover.Root
-      onOpenChange={(open) => {
-        if (open) replaying.current = false;
+      open={open}
+      onOpenChange={(next) => {
+        if (next) replaying.current = false;
+        onOpenChange?.(next);
       }}
     >
-      <Popover.Trigger asChild>
-        <button className="workbench-help-trigger" title="Help and terminology" aria-label="Help and terminology">
-          <CircleHelp size={16} /> <span>Help</span>
-        </button>
-      </Popover.Trigger>
+      {anchor ? (
+        <Popover.Anchor asChild>{anchor}</Popover.Anchor>
+      ) : (
+        <Popover.Trigger asChild>
+          <button className="workbench-help-trigger" title="Help and terminology" aria-label="Help and terminology">
+            <CircleHelp size={16} /> <span>Help</span>
+          </button>
+        </Popover.Trigger>
+      )}
       <Popover.Portal>
         <Popover.Content
           className="workbench-help"
@@ -111,20 +154,25 @@ export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => v
               <X size={16} />
             </Popover.Close>
           </div>
-          <p>Choose a change, understand its intent, then inspect the code.</p>
           <ol className="workbench-help-steps">
             <li>
-              Open a PR overview to read the author’s description and GitHub status. No AI setup is needed for this
-              step. PRs that build on each other appear as a stack.
+              Open a PR to read its description, inspect changes, and check GitHub status. AI setup is optional.
             </li>
             <li>
-              Generate an AI explanation for a walkthrough beside the code. Ask questions or explore a concept as
-              needed.
+              Generate an explanation, then scroll through each section beside its code. Use Next section to skip ahead and Ask a question for help.
             </li>
             <li>
-              Mark files Viewed and topics reviewed to keep your place. Submit feedback to GitHub when you are ready.
+              Mark files Viewed to track progress. Use Review PR to send comments, approve, or request changes.
             </li>
           </ol>
+          {onWalkthrough && <Popover.Close asChild><button className="workbench-help-link" onClick={onWalkthrough}>Show walkthrough</button></Popover.Close>}
+          {onDesktopSetup && (
+            <Popover.Close asChild>
+              <button className="workbench-help-link" onClick={onDesktopSetup}>
+                {isMac() ? 'Set up notifications and menu bar…' : 'Set up notifications…'}
+              </button>
+            </Popover.Close>
+          )}
           {onGettingStarted && (
             <Popover.Close asChild>
               <button
@@ -134,25 +182,70 @@ export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => v
                   onGettingStarted();
                 }}
               >
-                Show getting started
+                Run setup again
               </button>
             </Popover.Close>
           )}
           <details className="workbench-help-shortcuts">
+            <summary>Code and explanations</summary>
+            <p>
+              <strong>Inline explanations</strong> are short notes on a blue background above changed symbols. GitHub comments show their author and replies.
+            </p>
+            <p>
+              <strong>Diff appearance</strong> controls Unified or Split view and surrounding lines. Expand hidden lines in the diff for more context.
+            </p>
+            <p>
+              <strong>Images</strong> show Before and After revisions. Expand a preview to inspect it; SVG source and comments are below it.
+            </p>
+            <p>
+              <strong>Activity</strong> tracks generation. Results are saved when complete.
+            </p>
+          </details>
+          <details className="workbench-help-shortcuts">
+            <summary>Keep reviews open in tabs</summary>
+            <p>
+              <kbd>{isMac() ? '⌘' : 'Ctrl'}-click</kbd> a PR title to open it in the
+              background. Add Shift to switch to it immediately.
+            </p>
+            <p>
+              Each tab keeps its reading position and Back/Forward history. Comments and Viewed progress are shared.
+            </p>
+            <p>
+              <kbd>{isMac() ? '⌘T' : 'Ctrl+T'}</kbd> opens a tab;{' '}
+              <kbd>{isMac() ? '⌘W' : 'Ctrl+W'}</kbd> closes it.{' '}
+              <kbd>{isMac() ? '⌘⇧T' : 'Ctrl+Shift+T'}</kbd> reopens the last closed
+              tab.
+            </p>
+            <p>
+              <kbd>Ctrl+Tab</kbd> switches tabs. Use{' '}
+              <kbd>{isMac() ? '⌘1–9' : 'Ctrl+1–9'}</kbd> to jump to a tab. Right-click
+              a tab to move it or close other tabs. You can also drag tabs to reorder them.
+            </p>
+          </details>
+          <h3>What needs you</h3>
+          <dl className="workbench-buckets" data-help-buckets>
+            {buckets.map(([term, definition]) => (
+              <div key={term}>
+                <dt>{term}</dt>
+                <dd>{definition}</dd>
+              </div>
+            ))}
+          </dl>
+          <h3>Terms you’ll see</h3>
+          <div className="workbench-glossary">
+            {terms.map(([term, definition]) => (
+              <details key={term}>
+                <summary>{term}</summary>
+                <p>{definition}</p>
+              </details>
+            ))}
+          </div>
+          <details className="workbench-help-shortcuts">
             <summary>Queue filters and keyboard shortcuts</summary>
             <p>
-              Press <kbd>/</kbd> to search. Use <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> to move
-              through results. <kbd>Enter</kbd> opens the overview or a current explanation. Double-click a queue
-              item to read the author’s description.
-            </p>
-            <p>
-              In Explanation, <kbd>j</kbd>/<kbd>k</kbd> move between topics. Use <kbd>Shift+J</kbd>/<kbd>Shift+K</kbd>
-              {' '}to change PRs, <kbd>?</kbd> for more shortcuts and <kbd>Esc</kbd> to return to the queue.
-            </p>
-            <p>
-              <strong>Review requests</strong> shows PRs you were asked to review. If PR content or stack membership
-              changed since a saved AI explanation, they appear under <strong>Updated PRs</strong> instead.
-              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each section.
+              <strong>To review</strong> shows PRs you were asked to review. If PR content or stack membership
+              changed since its explanation, they appear under <strong>Changed since explanation</strong> instead.
+              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each view.
             </p>
             <p>
               All PR filters must match the same open PR. A matching PR keeps its whole stack visible, including merged
@@ -168,35 +261,26 @@ export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => v
               For example, PR #42 adds an API and PR #43 uses it. #43 builds on #42; reviewing #42 helps the stack move
               forward. Expand the stack to see its PRs in dependency order, with the base PR first.
             </p>
+            <p>
+              In the queue: <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change; <kbd>Enter</kbd>{' '}
+              opens the PR or its ready explanation; <kbd>/</kbd> searches. Double-click a change to read its author
+              description. In a PR, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and <kbd>Esc</kbd>
+              returns to it. Generate an explanation for a walkthrough alongside the code.
+            </p>
+            <p>
+              On the Overview and in Triage, <kbd>R</kbd> reminds a reviewer, <kbd>C</kbd> closes a PR after you
+              confirm, and <kbd>Z</kbd> snoozes. <kbd>A</kbd> runs the row’s action on the Overview and approves in
+              Triage; it never closes or reminds.
+            </p>
+            <p>
+              <kbd>{isMac() ? '⌘\\' : 'Ctrl+\\'}</kbd> shows or hides the queue sidebar.
+              In a review, press <kbd>?</kbd> for its keyboard shortcuts.
+            </p>
+            <p>
+              In any diff, <kbd>d</kbd> switches between split and unified layouts. <kbd>u</kbd> and <kbd>s</kbd> choose
+              one.
+            </p>
           </details>
-          <details className="workbench-help-shortcuts">
-            <summary>Get more from a review</summary>
-            <p>
-              <strong>Follow the evidence.</strong> Read the file summary, inspect its diff, then use blue inline
-              explanations for extra context. GitHub discussions show their author and replies separately.
-            </p>
-            <p>
-              <strong>Reveal what you need.</strong> Diffs start with a few surrounding lines. Reveal more context, or
-              open Diff appearance to choose Unified or Split and adjust how code changes are shown.
-            </p>
-            <p>
-              <strong>Compare images.</strong> Before and After show the saved image revisions, including SVG. Expand an
-              image for a closer look; SVG source and comments are below the preview.
-            </p>
-            <p>
-              <strong>Keep moving.</strong> Ask a question or create an interactive explanation for a tricky concept.
-              Generation continues in Activity; the result is saved so you can return to it.
-            </p>
-          </details>
-          <h3>Terms you’ll see</h3>
-          <div className="workbench-glossary">
-            {terms.map(([term, definition]) => (
-              <details key={term}>
-                <summary>{term}</summary>
-                <p>{definition}</p>
-              </details>
-            ))}
-          </div>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

@@ -402,7 +402,7 @@ export class LocalGitDiffSource implements DiffSource {
   }
 }
 
-function makeFsClaudeIO(repoPath: string): ClaudeContextIO {
+export function makeFsClaudeIO(repoPath: string): ClaudeContextIO {
   return {
     readFile: async (p) => {
       try {
@@ -424,7 +424,7 @@ function makeFsClaudeIO(repoPath: string): ClaudeContextIO {
   };
 }
 
-function extractRelativeImports(content: string, filePath: string): string[] {
+export function extractRelativeImports(content: string, filePath: string): string[] {
   const dir = filePath.split('/').slice(0, -1).join('/');
   const imports: string[] = [];
   const re = /import\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]/g;

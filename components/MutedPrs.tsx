@@ -1,7 +1,9 @@
+import { PrBadge, RepositoryBadge } from './EntityBadge';
+import { SubjectIcon } from './SubjectIcon';
+import { GitHubAuthor } from './GitHubAuthor';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Search, VolumeX } from 'lucide-react';
-import type { MutedPr } from '../lib/muted-prs';
-import type { ReviewMember } from '../lib/workbench';
+import type { MutedPr, MutedPrSummary } from '../lib/muted-prs';
 import { Button } from './ui/button';
 
 export function MutedPrs({
@@ -10,19 +12,19 @@ export function MutedPrs({
   error,
   onUnmute,
 }: {
-  entries: MutedPr[];
+  entries: readonly MutedPr[];
   busy: boolean;
   error: string;
-  onUnmute: (members: ReviewMember[]) => void;
+  onUnmute: (members: MutedPrSummary[]) => void;
 }) {
   const [query, setQuery] = useState('');
   const section = useRef<HTMLElement>(null);
   const previousCount = useRef(entries.length);
   useLayoutEffect(() => {
     if (entries.length < previousCount.current) {
-      const next = section.current?.querySelector<HTMLElement>('.muted-pr-list button, h1');
+      const next = section.current?.querySelector<HTMLElement>('.muted-pr-list .muted-pr-restore, h1');
       // Prefer another restore action; when the list is empty, focus its heading.
-      (section.current?.querySelector<HTMLButtonElement>('.muted-pr-list button') ?? next)?.focus();
+      (section.current?.querySelector<HTMLButtonElement>('.muted-pr-list .muted-pr-restore') ?? next)?.focus();
     }
     previousCount.current = entries.length;
   }, [entries.length]);
@@ -62,9 +64,9 @@ export function MutedPrs({
           {matches.map(({ member: m }) => (
             <li key={m.url}>
               <div>
-                <strong>{m.title}</strong>
+                <strong><SubjectIcon kind="pr" pr={m} decorative />{m.title}</strong>
                 <p>
-                  {m.repo} #{m.number} · {m.author} ·{' '}
+                  <RepositoryBadge repo={m.repo} /> <PrBadge url={m.url} number={m.number} title={m.title} /> <GitHubAuthor login={m.author} /> ·{' '}
                   {m.merged ? 'Merged' : m.state === 'closed' ? 'Closed' : m.isDraft ? 'Draft' : 'Open'}
                 </p>
               </div>
@@ -72,7 +74,7 @@ export function MutedPrs({
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                aria-label={`Unmute PR #${m.number}`}
+                className="muted-pr-restore" aria-label={`Unmute PR #${m.number}`}
                 onClick={() => onUnmute([m])}
               >
                 Unmute

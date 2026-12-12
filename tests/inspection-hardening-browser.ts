@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -10,13 +11,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -28,20 +23,19 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/inspection-hardening');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const origin = process.env.GNOSIS_WORKBENCH_URL;
     assert.ok(origin);
-    await win.loadURL(new URL('/tests/fixtures/inspection-hardening.html', origin).href);
+    await loadWorkbenchPage(win, new URL('/tests/fixtures/inspection-hardening.html', origin).href);
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
     await wait("!!document.querySelector('#changes-question')");
     await fill('#changes-question', 'Why does cancellation keep this slot? 日本語 🧪');
-    await click('Close file conversation');
+    await click('Close chat');
     await click('Toggle file chat');
     await wait("document.querySelector('#changes-question')?.value.includes('cancellation')");
     await click('Switch file');
@@ -52,9 +46,11 @@ void app.whenReady().then(async () => {
     await js("window.electronAPI.askPrFile=()=>Promise.reject(Error('Provider unavailable. Try again.'));void 0");
     await js("document.querySelector('.changes-chat form').requestSubmit()");
     await wait("document.querySelector('.changes-chat [role=alert]')?.textContent.includes('Provider unavailable')");
-    await click('Close file conversation');
+    await click('Close chat');
     await click('Toggle file chat');
-    assert.match(await js<string>("document.querySelector('#changes-question').value"), /cancellation/);
+    assert.equal(await js<string>("document.querySelector('#changes-question').value"), '', 'Failed question remains in the transcript, not duplicated in the composer');
+    assert.match(await js<string>("document.querySelector('.changes-chat .chat-transcript').textContent"), /cancellation/);
+    await wait("[...document.querySelectorAll('.changes-chat button')].some(b=>b.textContent.includes('Retry answer'))");
     // Composition confirmation must not save a partially composed GitHub comment.
     await fill('.changes-comment-composer textarea', '日本語のレビュー');
     await js(
@@ -154,6 +150,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('signature-error-dark');
     win.setSize(800, 740);
+    await wait('innerWidth <= 800');
     await capture('signature-error-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await js('window.signatureFail=false');
@@ -182,12 +179,12 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-slot=dialog-close]').click()");
     // Full app: commit refresh must preserve navigation that happens while it is pending.
     win.setSize(1280, 850);
-    await win.loadURL(origin + '?pr-summary');
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await loadWorkbenchPage(win, origin + '?pr-summary');
+    await waitForWorkbenchQueue(win.webContents);
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Commits');
     await wait(
       "document.querySelectorAll('.commit-row').length===3 && !!document.querySelector('.commit-detail-title')"

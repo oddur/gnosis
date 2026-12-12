@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Popover } from 'radix-ui';
 import { EntryActions } from './EntryActions';
-import { Bookmark, GripVertical, X } from 'lucide-react';
+import { GripVertical, Plus, X } from 'lucide-react';
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { SidebarDestination } from './QueueSidebar';
+import { WorkbenchIcon } from './WorkbenchIcon';
 import { viewIsModified, type QueueViewAction, type QueueViewsSnapshot, type SavedQueueView } from '../lib/saved-views';
 import type { QueueFilters } from '../lib/queue-filters';
 
@@ -60,12 +63,18 @@ export function SavedViewsNav({
   active,
   busy,
   onAction,
+  onIntent,
+  heading = true,
 }: {
+  heading?: boolean;
+  /** The pointer rests on a view (`view:<id>`) or leaves it (null). Callers debounce. */
+  onIntent?: (id: string | null) => void;
   state: QueueViewsSnapshot;
   active: boolean;
   busy: boolean;
   onAction: Action;
 }) {
+  const tabs = useWorkspaceNavigation();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const act = (action: QueueViewAction) => {
@@ -73,8 +82,10 @@ export function SavedViewsNav({
   };
   return (
     <section className="saved-views-nav" aria-label="Saved views">
-      <p className="workbench-nav-heading">Saved views</p>
-      {!state.views.length && <p className="saved-views-empty">Choose “Save view…” to reuse your filters.</p>}
+      {heading && <p className="workbench-nav-heading">Saved views</p>}
+      {!state.views.length && (
+        <p className="saved-views-empty">Choose “Save view…” to reuse your filters and sort order.</p>
+      )}
       {state.views.map((view, index) => (
         <Popover.Root
           key={view.id}
@@ -88,6 +99,12 @@ export function SavedViewsNav({
             buttonClassName="saved-view-menu-trigger"
             restoreFocus={renaming !== view.id}
             groups={[
+              ...(tabs ? [[{
+                label: 'Open in new tab',
+                icon: <Plus size={15} />,
+                dismissBeforeRun: true,
+                run: () => tabs.open({ kind: 'home', viewId: view.id }, false, view.name),
+              }]] : []),
               [
                 { label: 'Rename', disabled: busy, run: () => setRenaming(view.id) },
                 { label: 'Duplicate', disabled: busy, run: () => onAction({ type: 'duplicate', id: view.id }) },
@@ -139,17 +156,22 @@ export function SavedViewsNav({
                 >
                   <GripVertical size={12} />
                 </button>
-                <button
-                  className={`saved-view-link${active && state.activeId === view.id ? ' active' : ''}`}
-                  aria-current={active && state.activeId === view.id ? 'page' : undefined}
-                  title={`${view.name} — ${state.counts[view.id] ?? 0} PRs and stacks matching the saved filters, using cached GitHub data`}
-                  disabled={busy}
-                  onClick={() => act({ type: 'activate', id: view.id })}
-                >
-                  <Bookmark size={15} />
-                  <span className="saved-view-name">{view.name}</span>
-                  <span className="saved-view-count">{state.counts[view.id] ?? 0}</span>
-                </button>
+                <SidebarDestination destination={{kind:'home',viewId:view.id}}>
+                  <button
+                    aria-label={view.name}
+                    className={`saved-view-link${active && state.activeId === view.id ? ' active' : ''}`}
+                    aria-current={active && state.activeId === view.id ? 'page' : undefined}
+                    title={`${state.counts[view.id] ?? 0} PRs and stacks match these filters`}
+                    disabled={busy}
+                    onPointerEnter={() => onIntent?.(`view:${view.id}`)}
+                    onPointerLeave={() => onIntent?.(null)}
+                    onClick={() => act({ type: 'activate', id: view.id })}
+                  >
+                    <WorkbenchIcon name="savedView" />
+                    <span className="saved-view-name">{view.name}</span>
+                    <span className="saved-view-count">{state.counts[view.id] ?? 0}</span>
+                  </button>
+                </SidebarDestination>
                 <Popover.Anchor asChild>
                   <span className="saved-view-actions">{actions}</span>
                 </Popover.Anchor>
@@ -220,9 +242,9 @@ export function SaveViewControls({
           <span
             className="view-modified"
             role="status"
-            title="These filters differ from the saved view. Save changes to update it, or restore its saved filters."
+            title="The filters or sort order differ from the saved view. Save changes to update it, or restore the saved view."
           >
-            Filters changed
+            {JSON.stringify(view.filters.sort) !== JSON.stringify(filters.sort) ? 'View changed' : 'Filters changed'}
           </span>
           <button
             disabled={busy}

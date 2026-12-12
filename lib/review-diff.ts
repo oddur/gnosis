@@ -1,19 +1,6 @@
 import { contentHasDiffMarkers, parseDiffLines } from './diff-lines';
 import type { DiffHunk, FileMetadata } from './types';
-
-// Keep both diff renderers aligned with the backgrounds tested by diffSurfaces.
-export const diffSurfaceCSS = `
-:host {
-  --diffs-bg-context-override: var(--diffs-bg);
-  --diffs-bg-context-gutter-override: var(--diffs-bg);
-  --diffs-fg-number-override: var(--diffs-fg);
-  --diffs-bg-addition-number-override: var(--diffs-bg-addition-override);
-  --diffs-bg-deletion-number-override: var(--diffs-bg-deletion-override);
-  --diffs-bg-addition-override: color-mix(in srgb, var(--diffs-bg) 90%, #5ecc71);
-  --diffs-bg-deletion-override: color-mix(in srgb, var(--diffs-bg) 90%, #ff6762);
-  --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--diffs-bg) 80%, #5ecc71);
-  --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--diffs-bg) 80%, #ff6762);
-}`;
+import { noiseFilterOn } from './semantic-noise';
 
 export interface DiffAppearance {
   contextLines?: number;
@@ -22,6 +9,24 @@ export interface DiffAppearance {
   backgrounds: boolean;
   wrap: boolean;
   lineNumbers: boolean;
+  /**
+   * Collapse changes that only reformat code, or only change comments, to a bar that shows them (#396,
+   * lib/semantic-noise.ts). Undefined is the default: formatting hidden, comments shown.
+   */
+  hideWhitespace?: boolean;
+  /** Hides formatting too: equivalent tokens a formatter writes (quotes, trailing commas, optional parentheses…). */
+  hideFormatting?: boolean;
+  hideComments?: boolean;
+  /**
+   * Hides hunks that only add names from modules the file already imports, by Reduce noise's rule
+   * (lib/explanation-noise.ts). Off by default: it is the one kind that is not about layout or prose.
+   */
+  hideImports?: boolean;
+  /**
+   * Marks the lines changed since the reader viewed the file in an earlier revision (lib/since-viewed.ts). Undefined
+   * is on.
+   */
+  sinceViewed?: boolean;
 }
 export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   contextLines: 3,
@@ -30,7 +35,29 @@ export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   backgrounds: true,
   wrap: false,
   lineNumbers: true,
+  hideWhitespace: true,
+  hideFormatting: true,
+  hideComments: false,
+  hideImports: false,
+  sinceViewed: true,
 };
+
+/**
+ * What a diff hides as noise (lib/semantic-noise.ts). Whitespace is hidden by default: the tokens and tree are the same.
+ * Formatting is hidden by default too: its equivalences are exact per grammar, and formatter and mutation runs over
+ * real code found no change of meaning among them (scripts/noise-audit.ts). Comments are shown by default: they are
+ * prose a reviewer may need to check. Saved preferences from before formatting had its own toggle meant formatting
+ * by "whitespace", so formatting follows that toggle until it is set.
+ */
+export function noiseFilterOf(appearance?: QuietToggles) {
+  const whitespace = appearance?.hideWhitespace ?? true;
+  return {
+    whitespace,
+    formatting: appearance?.hideFormatting ?? whitespace,
+    comments: appearance?.hideComments ?? false,
+    imports: appearance?.hideImports ?? false,
+  };
+}
 
 export function diffContextLines(appearance?: DiffAppearance): number {
   const count = appearance?.contextLines;
@@ -80,58 +107,37 @@ export function prepareReviewHunk(hunk: DiffHunk, status?: FileMetadata['status'
   return { patch, lines, singleSide: added || deleted };
 }
 
-export interface ContextRange {
-  start: number;
-  end: number;
-  hidden: boolean;
+/**
+ * A topic's file status: the known one, else, when every saved hunk adds (or deletes) the whole file, an added (or
+ * deleted) file, shown as Changes shows one: unified, and whole.
+ */
+export function reviewFileStatus(knownStatus: FileMetadata['status'] | undefined, hunks: readonly DiffHunk[]): FileMetadata['status'] | undefined {
+  if (knownStatus || !hunks.length) return knownStatus;
+  const prepared = hunks.map((hunk) => prepareReviewHunk(hunk));
+  if (!prepared.every((p) => p?.singleSide)) return undefined;
+  return prepared.every((p) => p?.lines.every((line) => line.type === 'add')) ? 'added' : 'deleted';
 }
 
-/** Fold only unchanged source that is actually saved, never changes or unknown
- * gaps between hunks. Comments/checks pin their source lines into view. */
-export function reviewContextRanges(
-  lines: ReturnType<typeof parseDiffLines>,
-  pinned: ReadonlySet<number> = new Set(),
-  revealed: ReadonlySet<number> = new Set(),
-  context = 3
-): ContextRange[] {
-  if (!lines.some((line) => line.type !== 'context')) return [{ start: 0, end: lines.length, hidden: false }];
-  const visible = new Set(revealed);
-  lines.forEach((line, index) => {
-    if (line.type !== 'context' || pinned.has(index)) {
-      for (let i = Math.max(0, index - context); i <= Math.min(lines.length - 1, index + context); i++) visible.add(i);
+/** Height of one Pierre code row, from --leading-code (1.25rem). */
+export const CODE_LINE_HEIGHT = 20;
+/** A hunk longer than this renders as several diffs, so off-screen slices can skip style and layout (lib/diff-gaps.ts). */
+export const HUNK_SLICE_LIMIT = 300;
+export const HUNK_SLICE_SIZE = 200;
+
+export type QuietToggles = Pick<DiffAppearance, 'hideWhitespace' | 'hideFormatting' | 'hideComments' | 'hideImports'>;
+/**
+ * The quiet changes toggles after `w` (lib/quiet-changes.ts): all off when any is on; else the reader's last choice,
+ * or the defaults.
+ */
+export function toggledQuietChanges(appearance: DiffAppearance, last?: QuietToggles): QuietToggles {
+  const filter = noiseFilterOf(appearance);
+  if (noiseFilterOn(filter)) return { hideWhitespace: false, hideFormatting: false, hideComments: false, hideImports: false };
+  return (
+    last ?? {
+      hideWhitespace: DEFAULT_DIFF_APPEARANCE.hideWhitespace,
+      hideFormatting: DEFAULT_DIFF_APPEARANCE.hideFormatting,
+      hideComments: DEFAULT_DIFF_APPEARANCE.hideComments,
+      hideImports: DEFAULT_DIFF_APPEARANCE.hideImports,
     }
-  });
-  const ranges: ContextRange[] = [];
-  lines.forEach((_, index) => {
-    const hidden = !visible.has(index);
-    const last = ranges.length > 0 ? ranges[ranges.length - 1] : undefined;
-    if (last && last.hidden === hidden) last.end = index + 1;
-    else ranges.push({ start: index, end: index + 1, hidden });
-  });
-  return ranges;
-}
-
-/** Slice a saved hunk without renumbering its source. Normalization guarantees
- * all hidden rows are context, so each emitted section starts at a real line. */
-export function sliceReviewHunk(
-  hunk: DiffHunk,
-  lines: ReturnType<typeof parseDiffLines>,
-  start: number,
-  end: number
-): DiffHunk {
-  const selected = lines.slice(start, end);
-  const header = hunk.hunkHeader.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
-  if (!header || !selected.length) return hunk;
-  const oldCount = selected.filter((line) => line.type !== 'add').length;
-  const newCount = selected.filter((line) => line.type !== 'remove').length;
-  const before = lines.slice(0, start);
-  const oldStart = Number(header[1]) + before.filter((line) => line.type !== 'add').length;
-  const newStart = Number(header[3]) + before.filter((line) => line.type !== 'remove').length;
-  return {
-    ...hunk,
-    hunkHeader: `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`,
-    content: selected
-      .map((line) => (line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ') + line.text)
-      .join('\n'),
-  };
+  );
 }

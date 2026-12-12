@@ -1,50 +1,27 @@
-import {
-  Check,
-  CircleDot,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-  MessageSquare,
-  Minus,
-  X,
-} from 'lucide-react';
+import { RepositoryBadge, PrBadge } from './EntityBadge';
+import { checkSummaryIcons } from '../lib/interface-icons';
+import { checkSummaryState } from '../lib/check-summary';
+import { MessageSquare } from 'lucide-react';
 import { GitHubAuthor } from './GitHubAuthor';
-import type { ReviewMember, ReviewSubject } from '../lib/workbench';
+import type { ReviewSubject } from '../lib/workbench';
 import { useQueueSignals } from '../lib/use-queue-signals';
-import { QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
-import { formatCount, timeAgo } from '../lib/utils';
-import { subjectReadiness } from '../lib/merge-readiness';
+import { prCommentTotal, QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
+import { timeAgo } from '../lib/utils';
+import { readinessLabel, subjectReadiness } from '../lib/merge-readiness';
+import { subjectReviewStatuses } from '../lib/pr-review-status';
+import { queueStatusLead, queueStatusRest, reviewStatusLabel } from '../lib/queue-status';
 import { ReadinessBadge } from './MergeReadiness';
-import { SubjectReviewStatus } from './PrReviewStatus';
+import { ReviewGroupBadge, reviewStaleLabel } from './PrReviewStatus';
 
-export function PrStateIcon({ member }: { member: ReviewMember }) {
-  const state = member.merged ? 'merged' : member.state === 'closed' ? 'closed' : member.isDraft ? 'draft' : 'open';
-  const Icon =
-    state === 'merged'
-      ? GitMerge
-      : state === 'closed'
-        ? GitPullRequestClosed
-        : state === 'draft'
-          ? GitPullRequestDraft
-          : GitPullRequest;
-  return (
-    <span
-      className={`queue-pr-icon is-${state}`}
-      role="img"
-      aria-label={`${state} pull request`}
-      title={`${state[0].toUpperCase()}${state.slice(1)} pull request`}
-    >
-      <Icon size={17} aria-hidden="true" />
-    </span>
-  );
-}
-export function QueueMetadata({ subject, account }: { subject: ReviewSubject; account: string | null }) {
+/**
+ * A row's signals, derived once (#690): its checks cell, its status lead and the rest. The queue row and the briefing
+ * drawer read this one summary, so a row that says "3 failed" never sits beside a drawer that says "CI success".
+ */
+export function useSubjectSignals(subject: ReviewSubject, account: string | null) {
   const { ref, values, loaded } = useQueueSignals(
     account,
     subject.members.map((m) => ({ url: m.url, headSha: m.headSha }))
   );
-  const member = subject.members[0];
   const stack = subject.kind === 'stack';
   const complete = values.length === subject.members.length;
   const total = values.reduce((n, value) => n + value.checks.total, 0);
@@ -54,72 +31,121 @@ export function QueueMetadata({ subject, account }: { subject: ReviewSubject; ac
   const lastChecked = complete
     ? timeAgo(new Date(Math.min(...values.map((value) => value.checkedAt))).toISOString())
     : null;
-  const state = !complete
-    ? 'unknown'
-    : values.some((v) => v.checks.state === 'failure')
-      ? 'failure'
-      : values.some((v) => v.checks.state === 'pending')
-        ? 'pending'
-        : total
-          ? 'success'
-          : 'neutral';
-  const CheckIcon = state === 'failure' ? X : state === 'pending' ? CircleDot : state === 'success' ? Check : Minus;
+  const state = checkSummaryState(values, complete);
+  const failed = values.reduce((n, value) => n + (value.checks.failed ?? 0), 0);
+  // The words in the row's fixed-width checks cell (src/globals.css): short, so sync changing them never changes the
+  // cell's width. The tooltip and accessible name say it in full.
   const checkLabel = !complete
+    ? loaded
+      ? 'Unavailable'
+      : 'Not loaded'
+    : !total
+      ? 'No checks'
+      : state === 'failure' ? (failed ? `${failed} failed` : 'Failing') : `${passed + skipped}/${total}`;
+  const checkDescription = !complete
+    ? loaded
+      ? 'Checks unavailable'
+      : 'Checks not loaded'
+    : `${passed} of ${total} checks passed${skipped ? `, ${skipped} skipped or neutral` : ''}${state === 'failure' ? ', some checks failed' : state === 'pending' ? ', checks pending' : ''}${stack ? ' across this stack' : ''}. Last checked ${lastChecked}.`;
+  /** The checks in words, for a line of text rather than the row's narrow cell. */
+  const checkWords = !complete
     ? loaded
       ? 'Checks unavailable'
       : 'Checks not loaded'
     : !total
       ? 'No checks'
-      : `${passed}/${total}${skipped ? ` · ${skipped} skipped` : ''}`;
-  const checkDescription = !complete
-    ? checkLabel
-    : `${passed} of ${total} checks passed${skipped ? `, ${skipped} skipped or neutral` : ''}${state === 'failure' ? ', some checks failed' : state === 'pending' ? ', checks pending' : ''}${stack ? ' across this stack' : ''}. Last checked ${lastChecked}.`;
+      : state === 'failure'
+        ? `${failed || 'Some'} ${failed === 1 ? 'check' : 'checks'} failed`
+        : state === 'pending'
+          ? `${passed + skipped} of ${total} checks done`
+          : `${passed + skipped} of ${total} checks passed`;
+  // One status leads (lib/queue-status.ts); the rest are read out after it and end its tooltip.
+  const groups = subjectReviewStatuses(subject, values, !loaded && !!account);
+  const readiness = subjectReadiness(subject, values);
+  const lead = queueStatusLead(groups, readiness);
+  const stacked = stack && subject.members.length > 1;
+  const rest = queueStatusRest(groups, readiness, lead, stacked, reviewStaleLabel(subject));
+  const leadLabel =
+    lead?.kind === 'review'
+      ? reviewStatusLabel(groups[lead.index].status, stacked ? groups[lead.index].members.length : undefined, reviewStaleLabel(subject))
+      : lead?.kind === 'readiness'
+        ? readinessLabel(readiness)
+        : undefined;
+  return { ref, values, loaded, complete, stale, state, checkLabel, checkDescription, checkWords, groups, readiness, lead, leadLabel, rest, stacked };
+}
+
+/** A PR's checks and status in one line of words, as its queue row has them: the briefing drawer's member line. */
+export function SubjectSignalWords({ subject, account }: { subject: ReviewSubject; account: string | null }) {
+  const { ref, checkWords, leadLabel } = useSubjectSignals(subject, account);
+  return <span ref={ref}>{[checkWords, leadLabel].filter(Boolean).join(' · ')}</span>;
+}
+
+export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewSubject; account: string | null; onChecks?: () => void }) {
+  const { ref, values, state, stale, checkLabel, checkDescription, groups, readiness, lead, rest, stacked } = useSubjectSignals(subject, account);
+  const member = subject.members[0];
+  const stack = subject.kind === 'stack';
+  const CheckIcon = checkSummaryIcons[state];
+  const CheckControl = onChecks ? 'button' : 'span';
   const counts = subject.members.map(
-    (m) => values.find((v) => v.url === m.url && v.headSha === m.headSha)?.comments ?? m.commentCount
+    (m) => prCommentTotal(m, values.find((v) => v.url === m.url && v.headSha === m.headSha))
   );
   const comments = counts.every((n) => n !== undefined) ? counts.reduce<number>((n, count) => n + count, 0) : undefined;
   const timestamp = stack
     ? subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt)
     : member.createdAt;
+  const note = rest.length ? `Also: ${rest.join(', ')}.` : undefined;
+  const own = !!account && subject.members.some((m) => m.author.toLowerCase() === account.toLowerCase());
   return (
     <div ref={ref} className="queue-metadata">
       <div className="queue-metadata-line">
+        {/* Plain facts in one quiet run of text. Only the time truncates (#549), then the repository name in the
+            middle: the PR badge and the author stay whole, so nothing focusable is hidden. */}
         <div className="queue-meta">
-          <span className="queue-repository">{member.repo}</span>
-          <span className="queue-pr-origin">
-            {stack ? `${subject.members.length} PRs in stack · updated ` : `#${member.number} opened `}
+          <RepositoryBadge repo={member.repo} />
+          <span className="queue-meta-separator" aria-hidden="true" />
+          {!stack && <><PrBadge url={member.url} number={member.number} title={member.title} />{' '}</>}
+          <span className="queue-pr-when">
+            {stack ? `${subject.members.length} PRs in stack · updated ` : 'opened '}
             <time dateTime={timestamp} title={new Date(timestamp).toLocaleString()}>
               {timeAgo(timestamp)}
             </time>
-            {!stack && (
-              <>
-                {' '}
-                by <GitHubAuthor login={member.author} />
-              </>
-            )}
           </span>
-          <span
+          {!stack && (
+            <>{' '}<span className="queue-pr-author">
+              by <GitHubAuthor login={member.author} />
+            </span></>
+          )}
+        </div>
+        <span className="queue-meta-spacer" aria-hidden="true" />
+        {/* Signals line up down the list: status, checks, comments. Red is for what blocks you or others now (#690):
+            on a row with none of your PRs, a failing check or a blocked merge is the author's to fix, in neutral ink. */}
+        <div className="queue-signals" data-severity={own ? 'own' : 'others'}>
+          {/* With no lead (only defaults), the cell takes no room: its words are for assistive technology only. */}
+          <span className={`queue-status-line${lead ? '' : ' is-quiet'}`} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
+            {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} labelInTitle />}
+            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} labelInTitle />}
+            {rest.length > 0 && <span className="sr-only">{lead ? note : `${rest.join(', ')}.`}</span>}
+          </span>
+          <CheckControl onClick={onChecks}
             className={`queue-checks is-${state}${stale ? ' is-stale' : ''}`}
             title={checkDescription}
             aria-label={checkDescription}
           >
             <CheckIcon size={14} aria-hidden="true" />
-            {checkLabel}
+            <span className="queue-checks-label">{checkLabel}</span>
+          </CheckControl>
+          <span className="queue-comments-cell">
+            {comments !== undefined && comments > 0 && (
+              <span
+                className="queue-comments"
+                title={`${comments} comment${comments === 1 ? '' : 's'}, including inline review comments${stack ? ' across this stack' : ''}`}
+                aria-label={`${comments} comments, including inline review comments`}
+              >
+                <MessageSquare size={14} aria-hidden="true" />
+                {comments > 99 ? '99+' : comments}
+              </span>
+            )}
           </span>
-        </div>
-        {comments !== undefined && comments > 0 && (
-          <span
-            className="queue-comments"
-            title={`${comments} conversation comment${comments === 1 ? '' : 's'}${stack ? ' across this stack' : ''}`}
-            aria-label={formatCount(comments, 'conversation comment')}
-          >
-            <MessageSquare size={15} aria-hidden="true" />
-            {comments}
-          </span>
-        )}
-        <div className="queue-status-line">
-          <SubjectReviewStatus subject={subject} signals={values} checking={!loaded && !!account} />
-          <ReadinessBadge readiness={subjectReadiness(subject, values)} reviewStatusShown />
         </div>
       </div>
     </div>

@@ -1,91 +1,30 @@
+import { CommentMarkdown } from './CommentMarkdown';
+import { draftSuggestionTarget, type SuggestionSource } from '../lib/suggestions';
+import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { useSessionDraft } from '../lib/session-drafts';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { useDraftedSuggestion } from './DraftedSuggestion';
 import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type { DiffLineInfo } from '@/lib/diff-lines';
 import type { PendingReviewComment, DiffSide } from '@/lib/types';
 
 export interface CommentCallbacks {
   onAddComment: (params: {
     filePath: string;
     line: number;
+    /** The first line of a range on `side`, ending at `line`. */
+    startLine?: number;
     side: DiffSide;
     body: string;
     hunkHeader: string;
     codeSnippet: string;
     slideIndex: number;
-  }) => void;
-  onRemoveComment: (id: string) => void;
-  onEditComment: (id: string, body: string) => void;
+  }) => void | Promise<void>;
+  onRemoveComment: (id: string) => void | Promise<void>;
+  onEditComment: (id: string, body: string) => void | Promise<void>;
 }
 
-/**
- * Parse the Shiki-rendered HTML to extract individual line elements.
- * Shiki wraps each line in <span class="line">...</span> inside <code> inside <pre>.
- */
-export function parseShikiLines(renderedHtml: string): string[] | null {
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(renderedHtml, 'text/html');
-    const lines = doc.querySelectorAll('span.line');
-    if (lines.length === 0) return null;
-    return Array.from(lines).map((el) => el.innerHTML);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Extract the Shiki theme styles from the rendered <pre> element so we can
- * re-apply them when rendering individual lines outside the original tree.
- */
-/**
- * Data attributes used by review-check anchoring ("What to check" click
- * jumps to a diff line). Emitted on every visible diff-line wrapper across
- * all three renderers so click resolution works regardless of layout.
- *
- * Contract:
- * - `data-file-path`: exact filePath string (matches what the AI emits).
- * - `data-line-number`: NEW-FILE line number when the line exists in the
- *   new file (adds and context). This is the primary attribute the click
- *   handler looks for — the AI is instructed to emit new-file line numbers.
- * - `data-base-line`: OLD-FILE line number when the line exists in the old
- *   file (removes and context). Fallback attribute for when the AI
- *   accidentally anchors to a removed line.
- *
- * `side` is the side this wrapper is RENDERED ON (LEFT/RIGHT in split
- * layout, always RIGHT for unified). For split-layout cells, a context
- * line's two halves each emit only the side-appropriate attribute, so the
- * click targets the right visual cell.
- */
-export interface LineAnchorAttrs {
-  'data-file-path': string;
-  'data-line-number'?: number;
-  'data-base-line'?: number;
-}
-
-export function lineAnchorAttrs(
-  filePath: string,
-  info: DiffLineInfo,
-  // undefined = unified row; defined = split-layout cell on that side
-  side?: DiffSide
-): LineAnchorAttrs {
-  const attrs: LineAnchorAttrs = { 'data-file-path': filePath };
-  if (side === undefined) {
-    // Unified — a single row represents the line from whichever file(s)
-    // it exists in, so expose both line numbers when available.
-    if (info.headLineNumber != null) attrs['data-line-number'] = info.headLineNumber;
-    if (info.baseLineNumber != null) attrs['data-base-line'] = info.baseLineNumber;
-  } else if (side === 'RIGHT') {
-    // Right-side (new-file) cell in split — only the head line applies.
-    if (info.headLineNumber != null) attrs['data-line-number'] = info.headLineNumber;
-  } else {
-    // Left-side (old-file) cell in split — only the base line applies.
-    if (info.baseLineNumber != null) attrs['data-base-line'] = info.baseLineNumber;
-  }
-  return attrs;
-}
-
+/** The class and inline style of a topic's saved Shiki `<pre>`: its class names the code theme it was written in. */
 export function extractShikiStyles(renderedHtml: string): { preStyle: Record<string, string>; preClass: string } {
   try {
     const parser = new DOMParser();
@@ -113,52 +52,85 @@ export function InlineCommentForm({
   onCancel,
   initialBody,
   draftKey,
+  suggestionSource,
+  label,
 }: {
-  onSubmit: (body: string) => void;
+  /** Which lines the comment is on, when it is on more than one: its last line alone holds it. */
+  label?: string;
+  onSubmit: (body: string) => void | Promise<void>;
   onCancel: () => void;
   initialBody?: string;
   draftKey?: string;
+  /** The line the comment is on, for the toolbar's Suggested change and the preview's diff (#405). */
+  suggestionSource?: SuggestionSource;
 }) {
   const [body, setBody] = useSessionDraft(`inline:${draftKey ?? initialBody ?? 'new'}`, initialBody ?? '');
   const [error, setError] = useState('');
-  function save() {
-    if (!body.trim()) return;
-    try { onSubmit(body.trim()); setBody(''); setError(''); }
+  const [saving,setSaving] = useState(false);
+  const pendingSave = useRef(false);
+  async function save() {
+    if (pendingSave.current || !body.trim()) return;
+    pendingSave.current = true;
+    setSaving(true);
+    try { await onSubmit(body.trim()); drafted.discard(); setBody(''); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save your comment. Your text is still here.'); }
+    finally {pendingSave.current = false;setSaving(false);}
   }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // A chat-drafted suggestion for this line (#405): it goes into the text once it arrives, the caret inside it.
+  const caret = useRef<{ at: number; text: string } | undefined>(undefined);
+  const drafted = useDraftedSuggestion(draftKey, suggestionSource?.lines, body, (text, at) => {
+    caret.current = { at, text };
+    setBody(text);
+  });
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!caret.current || !textarea || textarea.value !== caret.current.text) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(caret.current.at, caret.current.at);
+    caret.current = undefined;
+  });
+  const cancel = () => {
+    drafted.discard();
+    onCancel();
+  };
 
   useEffect(() => {
     textareaRef.current?.focus();
   }, []);
 
   function handleKeyDown(e: React.KeyboardEvent) {
+    if (pendingSave.current || e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      save();
+      void save();
     }
     if (e.key === 'Escape') {
       e.preventDefault();
-      onCancel();
+      cancel();
     }
   }
 
   return (
-    <div className="mx-2 my-1.5 border rounded-md bg-card text-foreground p-2">
-      <textarea
-        ref={textareaRef}
+    <div className="mx-2 my-1.5 border rounded-md bg-muted/30 p-2">
+      {label && <p className="mb-1 text-xs text-muted-foreground">{label}</p>}
+      <MarkdownCommentEditor
+        textareaRef={textareaRef}
+        disabled={saving}
         value={body}
-        onChange={(e) => setBody(e.target.value)}
+        onValueChange={setBody}
         onKeyDown={handleKeyDown}
+        suggestionSource={suggestionSource}
         placeholder="Leave a comment... (Cmd+Enter to add, Esc to cancel)"
-        className="w-full min-h-[60px] bg-transparent text-sm font-mono resize-y border rounded p-2 focus:outline-none focus:ring-1 focus:ring-ring"
+        aria-label="Comment"
       />
+      {draftKey && drafted.status}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-1.5 mt-1.5">
-        <Button variant="ghost" size="sm" onClick={onCancel}>
+        <Button variant="ghost" size="sm" disabled={saving} onClick={cancel}>
           Cancel
         </Button>
-        <Button size="sm" onClick={save} disabled={!body.trim()}>
+        <Button size="sm" onClick={() => void save()} disabled={saving || !body.trim()}>
           Add comment
         </Button>
       </div>
@@ -172,18 +144,19 @@ export function CommentBubble({
   onEdit,
 }: {
   comment: PendingReviewComment;
-  onRemove: (id: string) => void;
-  onEdit: (id: string, body: string) => void;
+  onRemove: (id: string) => void | Promise<void>;
+  onEdit: (id: string, body: string) => void | Promise<void>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [error,setError] = useState('');
 
   if (editing) {
     return (
       <InlineCommentForm
         draftKey={comment.id}
         initialBody={comment.body}
-        onSubmit={(body) => {
-          onEdit(comment.id, body);
+        onSubmit={async (body) => {
+          await onEdit(comment.id, body);
           setEditing(false);
         }}
         onCancel={() => setEditing(false)}
@@ -193,10 +166,15 @@ export function CommentBubble({
 
   return (
     <div className="pending-comment-block mx-2 my-1 border rounded-md p-2 flex gap-2 group">
-      <pre className="pending-comment-block-text flex-1 text-xs font-mono whitespace-pre-wrap break-words">
-        {comment.body}
-      </pre>
-      <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
+      {error && <p role="alert">{error}</p>}
+      <div className="pending-comment-block-text flex-1 min-w-0">
+        {!!comment.startLine && (
+          <p className="mb-1 text-xs text-muted-foreground">
+            {comment.side === 'LEFT' ? 'Old' : 'New'} lines {comment.startLine}–{comment.line}
+          </p>
+        )}
+        <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown></div>
+      <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
         <button
           onClick={() => setEditing(true)}
           className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground"
@@ -206,7 +184,7 @@ export function CommentBubble({
           <Pencil className="h-3 w-3" />
         </button>
         <button
-          onClick={() => onRemove(comment.id)}
+          onClick={() => { void Promise.resolve().then(()=>onRemove(comment.id)).catch(()=>setError('Could not remove this draft. Try again.')); }}
           className="p-0.5 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive"
           title="Delete"
           aria-label="Delete comment"

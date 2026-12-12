@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { useSlideChat } from '../lib/use-slide-chat';
 import { createCodexEventHandler } from '../lib/providers/codex';
 import type { ReviewGuide, SendSlideChatRequest } from '../lib/types';
+import { toolCallStep, type ChatTraceStep } from '../lib/chat-trace';
 
 const review: ReviewGuide = {
   prTitle: 'Fix addition',
@@ -46,18 +47,28 @@ for (const provider of ['codex', 'claude'] as const) {
     Object.defineProperty(globalThis, 'window', { value: dom.window, configurable: true });
     Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
     let onProgress: ((chunk: string) => void) | undefined;
+    let onTrace: ((event: { requestId?: string; steps: ChatTraceStep[] }) => void) | undefined;
     let finish: ((answer: string) => void) | undefined;
     let fail: ((error: Error) => void) | undefined;
     const requests: SendSlideChatRequest[] = [];
+    const cancelled: string[] = [];
     const electronAPI = {
+      cancelChat: (id: string) => {
+        cancelled.push(id);
+        return Promise.resolve();
+      },
       onChatProgress: (callback: (chunk: string) => void) => {
         onProgress = callback;
       },
       offChatProgress: () => {
         onProgress = undefined;
       },
-      onChatToolUse: () => {},
-      offChatToolUse: () => {},
+      onChatTrace: (callback: (event: { requestId?: string; steps: ChatTraceStep[] }) => void) => {
+        onTrace = callback;
+        return () => {
+          onTrace = undefined;
+        };
+      },
       sendSlideChat: (request: SendSlideChatRequest) => {
         requests.push(request);
         return new Promise<string>((resolve, reject) => {
@@ -86,7 +97,7 @@ for (const provider of ['codex', 'claude'] as const) {
     let chat: ReturnType<typeof useSlideChat> | undefined;
     let activeReview = { ...review, reviewId: `test-${provider}` };
     function Probe() {
-      chat = useSlideChat(activeReview, provider, provider === 'codex' ? 'gpt-6.1-sol' : 'claude-opus-5-5');
+      chat = useSlideChat(activeReview, provider, provider === 'codex' ? 'gpt-6.2-sol' : 'claude-opus-5-5');
       return createElement(
         'div',
         {},
@@ -127,6 +138,30 @@ for (const provider of ['codex', 'claude'] as const) {
       }
     });
     assert.equal(container.querySelector('h2')?.textContent, 'Explanation', 'Markdown is intact while streaming');
+    // The topic context is known when the question is sent; reported tool calls arrive live.
+    assert.deepEqual(
+      getChat()
+        .getMessages(1)[1]
+        .trace?.steps.map((step) => step.kind),
+      []
+    );
+    await update(() => {
+      onTrace?.({
+        requestId: 'another-request',
+        steps: [toolCallStep({ id: 'x', name: 'Bash', input: { command: 'ls' } })],
+      });
+      onTrace?.({
+        requestId: requests[0].requestId,
+        steps: [toolCallStep({ id: 'r', name: 'Read', input: { file_path: 'math.ts', offset: 1, limit: 3 } })],
+      });
+    });
+    assert.deepEqual(
+      getChat()
+        .getMessages(1)[1]
+        .trace?.steps.map((step) => [step.source, step.label]),
+      [['agent', 'math.ts']],
+      'Only this request’s tool calls join the trace'
+    );
     assert.equal(
       getChat().getMessages(1)[1].content,
       provider === 'codex' ? `Preparing the answer\n\n${answer}` : answer
@@ -213,5 +248,48 @@ for (const provider of ['codex', 'claude'] as const) {
     });
     assert.equal(getChat().isStreaming, false, 'An invalid topic cannot lock all chat sessions');
     assert.equal(requests.length, 4);
+    await update(() => {
+      pending = getChat().send(1, 'Stop this answer', 'await worker.run();');
+    });
+    await update(() => {
+      onProgress?.('Partial stopped answer');
+    });
+    await update(() => {
+      root.render(null);
+    });
+    await update(() => {
+      root.render(createElement(Probe));
+    });
+    await update(() => {
+      onProgress?.(' after navigating back');
+      getChat().stop(1);
+    });
+    assert.equal(
+      getChat().getMessages(1).at(-2)?.content,
+      'Stop this answer',
+      'The question stays separate from its attachment'
+    );
+    assert.equal(getChat().getMessages(1).at(-2)?.selection, 'await worker.run();');
+    assert.match(requests[4].question, /await worker.run/);
+    assert.equal(cancelled[0], requests[4].requestId, 'A remounted chat can stop its original request');
+    await act(async () => {
+      onProgress?.(' ignored after stop');
+      assert.ok(finish);
+      finish('Late result');
+      await pending;
+    });
+    assert.equal(getChat().getMessages(1).at(-1)?.content, 'Partial stopped answer after navigating back');
+    assert.equal(getChat().getMessages(1).at(-1)?.stopped, true);
+    assert.equal(getChat().isStreaming, false);
+    await update(() => {
+      pending = getChat().retry(1, getChat().getMessages(1).at(-1)?.id ?? '');
+    });
+    assert.match(requests[5].question, /await worker.run/);
+    assert.equal(requests[5].history.length, 6, 'Stopped question and answer stay out of retry history');
+    await act(async () => {
+      assert.ok(finish);
+      finish('Retry completed');
+      await pending;
+    });
   });
 }

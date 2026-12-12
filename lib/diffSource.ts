@@ -20,13 +20,17 @@ export interface DiffSource {
    *  expose the repo path; GitHub sources return undefined. Used to run the
    *  CLI with cwd set to the repo when tool-mode is enabled. */
   readonly cwd?: string;
+  /** Local work: untracked files that look like secrets, with the reason. An explanation leaves them out by default. */
+  readonly privacy?: ReadonlyMap<string, string>;
+  /** Local work: files that could not be pinned when listed. Always left out (their reason is in `privacy`). */
+  readonly unreadable?: ReadonlySet<string>;
 
   getMetadata(): Promise<PrMetadata>;
   assertCurrent?(): Promise<void>;
   getDiff(changedFiles?: ChangedFile[]): Promise<string>;
   getChangedFiles(): Promise<ChangedFile[]>;
-  getFileContent(path: string, ref: 'base' | 'head'): Promise<string | null>;
-  getFileMetadata(changedFiles: ChangedFile[]): Promise<FileMetadata[]>;
+  getFileContent(path: string, ref: 'base' | 'head', signal?: AbortSignal): Promise<string | null>;
+  getFileMetadata(changedFiles: ChangedFile[], signal?: AbortSignal): Promise<FileMetadata[]>;
   getNeighborFiles(
     paths: string[],
     contents: Record<string, string>,
@@ -47,12 +51,12 @@ export interface DiffSource {
  */
 export async function createDiffSource(
   url: string,
-  opts: { token?: string | null } = {},
+  opts: { token?: string | null; metadata?: PrMetadata } = {},
 ): Promise<DiffSource> {
   if (isLocalUrl(url)) {
     const { LocalGitDiffSource } = await import('./localGit');
     return new LocalGitDiffSource(url);
   }
   const { GitHubDiffSource } = await import('./github');
-  return new GitHubDiffSource(url, opts.token ?? null);
+  return new GitHubDiffSource(url, opts.token ?? null, undefined, opts.metadata);
 }

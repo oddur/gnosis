@@ -48,6 +48,8 @@ let prefs: Preferences = {
 const url = 'https://github.com/example/repository/pull/1';
 const request = { url, path: 'src/queue.ts', baseSha: 'base', headSha: 'head' };
 const api: Partial<typeof window.electronAPI> = {
+  // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+  platform: 'darwin',
   loadPreferences: () => Promise.resolve(structuredClone(prefs)),
   savePreferences: (value) => {
     prefs = structuredClone(value);
@@ -124,9 +126,8 @@ function Fixture() {
         open={dialog}
         onOpenChange={setDialog}
         comments={[]}
-        account="reviewer"
-        prTitle="Test review"
         prUrl={url}
+        prTitle="Inspect the review destination"
         headSha="head"
         isOwnPr={false}
         onSubmit={(event, body) =>

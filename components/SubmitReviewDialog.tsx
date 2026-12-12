@@ -1,4 +1,7 @@
-import { useReviewMessage } from '../lib/changes-review-drafts';
+import { CommentMarkdown } from './CommentMarkdown';
+import { MarkdownCommentEditor } from './MarkdownCommentEditor';
+import { CommitBadge } from './EntityBadge';
+import { useSessionDraft } from '../lib/session-drafts';
 import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { ChangesDraftComment } from './ChangesDraftComment';
 import { AlertTriangle, Check, ExternalLink, ChevronRight } from 'lucide-react';
@@ -12,6 +15,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { PendingReviewComment, ReviewEvent } from '@/lib/types';
+import { writeErrorDetail } from '@/lib/write-failures';
+import { failureTitle } from '@/lib/optimistic-patches';
+import { draftSuggestionTarget } from '@/lib/suggestions';
 
 interface Props {
   open: boolean;
@@ -19,11 +25,10 @@ interface Props {
   comments: PendingReviewComment[];
   prUrl: string;
   prTitle: string;
-  account: string;
   headSha?: string;
   isOwnPr: boolean;
-  onEditComment?: (id: string, body: string) => void;
-  onRemoveComment?: (id: string) => void;
+  onEditComment?: (id: string, body: string) => void | Promise<void>;
+  onRemoveComment?: (id: string) => void | Promise<void>;
   onSubmit: (event: ReviewEvent, body: string) => Promise<{ reviewUrl: string; droppedCommentCount: number }>;
 }
 
@@ -33,7 +38,6 @@ export function SubmitReviewDialog({
   comments,
   prUrl,
   prTitle,
-  account,
   headSha,
   isOwnPr,
   onSubmit,
@@ -42,7 +46,7 @@ export function SubmitReviewDialog({
 }: Props) {
   const target = prUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
   const destination = target ? `${target[1]}/${target[2]} #${target[3]}` : prUrl;
-  const { body, setBody } = useReviewMessage(account, prUrl, headSha ?? '');
+  const [body, setBody] = useSessionDraft(`submission:${prUrl}:${headSha ?? ''}`, '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successUrl, setSuccessUrl] = useState<string | null>(null);
@@ -55,24 +59,26 @@ export function SubmitReviewDialog({
   const signatureEpoch = useRef(0);
   const signaturePending = useRef(false);
   const pending = useRef(false);
+  /** The decision last submitted, for Retry after a failure. */
+  const lastEvent = useRef<ReviewEvent | undefined>(undefined);
   const decisionId = useId();
   const [decision, setDecision] = useState<ReviewEvent>('COMMENT');
-  const [editingIds, setEditingIds] = useState<Set<string>>(() => new Set());
-  const onEditingChange = useCallback((id: string, editing: boolean) => {
-    setEditingIds((previous) => {
-      if (previous.has(id) === editing) return previous;
+  const [busyDraftIds, setBusyDraftIds] = useState<Set<string>>(() => new Set());
+  const onDraftBusyChange = useCallback((id: string, busy: boolean) => {
+    setBusyDraftIds((previous) => {
+      if (previous.has(id) === busy) return previous;
       const next = new Set(previous);
-      if (editing) next.add(id);
+      if (busy) next.add(id);
       else next.delete(id);
       return next;
     });
   }, []);
-  const editing = comments.some((comment) => editingIds.has(comment.id));
+  const draftsBusy = comments.some((comment) => busyDraftIds.has(comment.id));
   const needsMessage = decision !== 'APPROVE' && !comments.length;
   const canSubmit =
     !submitting &&
     signatureState === 'ready' &&
-    !editing &&
+    !draftsBusy &&
     !(isOwnPr && decision !== 'COMMENT') &&
     (!needsMessage || !!body.trim());
   const decisions: { value: ReviewEvent; label: string; description: string }[] = [
@@ -130,7 +136,7 @@ export function SubmitReviewDialog({
   }
 
   async function handleSubmit(event: ReviewEvent) {
-    if (pending.current || signaturePending.current || signatureState !== 'ready' || successUrl || editing) return;
+    if (pending.current || signaturePending.current || signatureState !== 'ready' || successUrl || draftsBusy) return;
     if (event !== 'COMMENT' && isOwnPr) return;
     if (event !== 'APPROVE' && !comments.length && !body.trim()) return;
     pending.current = true;
@@ -138,12 +144,12 @@ export function SubmitReviewDialog({
     setError(null);
     try {
       setSubmittedCount(comments.length);
+      lastEvent.current = event;
       const result = await onSubmit(event, body);
-      setBody('');
       setSuccessUrl(result.reviewUrl);
       setDroppedCount(result.droppedCommentCount);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't submit the review.");
+      setError(writeErrorDetail(err));
     } finally {
       pending.current = false;
       setSubmitting(false);
@@ -157,6 +163,7 @@ export function SubmitReviewDialog({
     if (pending.current) return;
     if (successUrl) {
       setSuccessUrl(null);
+      setBody('');
     }
     onOpenChange(false);
   }
@@ -223,7 +230,7 @@ export function SubmitReviewDialog({
               </a>
               {headSha && (
                 <span title={`Reviewing revision ${headSha}`}>
-                  Revision <code>{headSha.slice(0, 7)}</code>
+                  Revision <CommitBadge sha={headSha} repo={target ? `${target[1]}/${target[2]}` : undefined} />
                 </span>
               )}
             </div>
@@ -270,7 +277,7 @@ export function SubmitReviewDialog({
             <label htmlFor="review-summary">
               Review message <span>{needsMessage ? 'Required' : 'Optional'}</span>
             </label>
-            <textarea
+            <MarkdownCommentEditor
               id="review-summary"
               value={body}
               disabled={submitting}
@@ -278,7 +285,7 @@ export function SubmitReviewDialog({
               maxLength={65536}
               aria-required={needsMessage}
               aria-describedby={needsMessage || comments.length ? 'review-message-hint' : undefined}
-              onChange={(event) => setBody(event.target.value)}
+              onValueChange={setBody}
               placeholder={
                 decision === 'REQUEST_CHANGES'
                   ? 'Describe the changes you need…'
@@ -328,10 +335,11 @@ export function SubmitReviewDialog({
                           onEdit={onEditComment}
                           onRemove={onRemoveComment}
                           disabled={submitting}
-                          onEditingChange={onEditingChange}
+                          onBusyChange={onDraftBusyChange}
+                          suggestionTarget={draftSuggestionTarget(comment)}
                         />
                       ) : (
-                        <p className="review-submit-comment-text">{comment.body}</p>
+                        <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown>
                       )}
                     </div>
                   ))}
@@ -360,14 +368,24 @@ export function SubmitReviewDialog({
             </div>
           )}
           {error && (
-            <p className="review-submit-error" role="alert">
-              {error}
-            </p>
+            // The review was rolled back everywhere it showed. The text and comments stay here for Retry.
+            <div className="review-submit-error write-failure" role="alert">
+              <p>
+                <strong>{failureTitle('submit-review')}</strong> <span className="write-failure-detail">{error}</span>
+              </p>
+              {lastEvent.current && (
+                <div className="write-failure-actions">
+                  <button type="button" disabled={!canSubmit} onClick={() => lastEvent.current && void handleSubmit(lastEvent.current)}>
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
         <DialogFooter className="review-submit-footer">
           <span className="review-submit-hint" role="status">
-            {submitting ? 'Posting to GitHub…' : editing ? 'Save or cancel your comment edit before submitting.' : ''}
+            {submitting ? 'Posting to GitHub…' : draftsBusy ? 'Finish editing or removing draft comments before submitting.' : ''}
           </span>
           <div>
             <Button variant="outline" size="sm" onClick={handleClose} disabled={submitting}>

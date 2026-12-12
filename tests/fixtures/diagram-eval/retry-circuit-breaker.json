@@ -1,0 +1,33 @@
+{
+  "id": "retry-circuit-breaker",
+  "change": "A retry with backoff and a circuit breaker",
+  "title": "Retry forecast requests with backoff behind a circuit breaker",
+  "description": "The forecast upstream has short outages. ForecastClient now retries server errors with exponential backoff and jitter, and a circuit breaker stops calling the upstream for 30 seconds after five failures in a row.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Only one client changes; the interesting part is the call flow, which the topic covers.",
+      "diagrams": "none",
+      "alsoAcceptable": ["architecture"]
+    },
+    {
+      "place": "topic",
+      "hint": "retries and the breaker around each request",
+      "files": ["src/feeds/forecast-client.ts", "src/http/retry.ts", "src/http/circuit-breaker.ts"],
+      "why": "Retries wrap the breaker, which wraps the request: the nesting and the failure paths are the point.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "acceptableKinds": ["illustration"],
+          "mustInclude": ["ForecastClient", "withRetry", "CircuitBreaker", "upstream"],
+          "mustShow": [
+            "a retryable failure waits backoffDelay and tries again (a loop)",
+            "an open breaker throws BreakerOpenError without calling the upstream (an alt)",
+            "a 404 is not retried"
+          ],
+          "why": "A loop with an alt block shows the retry and fail-fast paths; an illustration of breaker state over time is also fair."
+        }
+      ]
+    }
+  ]
+}

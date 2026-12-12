@@ -2,39 +2,641 @@ name: Checks
 
 on:
   pull_request:
+    # labeled and unlabeled: adding or removing `full-ci` or `native-ci` starts a run with the new set (see `changes`).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch:
+  # Nightly, on main: fills in a full run (every suite on every platform) only when main's head lacks one. Pull requests
+  # run only the OS-sensitive browser suites on macOS and Windows, and a docs-only push skips the heavy jobs, so main's
+  # head can be left without a full run. It is not an every-night re-run: it skips when a push or nightly run on the
+  # head passed the full matrix or is still running (see `changes`). 06:17 UTC: the quietest hour in the run history
+  # (2026-12-01 to 12-03).
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
 
+# A newer push to a PR supersedes the PR's older run. Every push to main finishes its run: the heavy suites run only
+# there, so each merged commit needs its own result (and a release needs the tagged commit's). A push to main, a manual
+# run, the nightly run, and a run for a label other than `full-ci` or `native-ci` (which runs nothing, see `changes`)
+# get a group of their own: they don't cancel another run, and nothing cancels them.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
+    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+    ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+    github.event.label.name != 'full-ci' && github.event.label.name != 'native-ci'))
+    && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
+    # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main, a
+    # manual run and the nightly run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS
+    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request (full-ci) the
+    # macOS and Windows browser jobs run only the OS-sensitive suites (see `native-browser-macos`), and Check skips macOS
+    # (see `check`). The `native-ci` label adds only the
+    # macOS and Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running
+    # all jobs after a label change is also enough. If they can't be read, everything runs.
+    # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
+    # build. dorny/paths-filter lists the files: from the API for a pull request, and against the commit before for a
+    # push to main. Documentation alone runs nothing, and the website alone runs only its build. `app` is every path
+    # except the ones known not to affect the app, so a new kind of file runs it. Every part runs for a change to
+    # dependencies, the TypeScript config or this workflow, for the `native-ci` label, for a manual or nightly run, and
+    # when the files can't be listed.
+    name: Which checks run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      app: ${{ steps.decide.outputs.app }}
+      site: ${{ steps.decide.outputs.site }}
+      extension: ${{ steps.decide.outputs.extension }}
+      worker: ${{ steps.decide.outputs.worker }}
+      heavy: ${{ steps.decide.outputs.heavy }}
+      native: ${{ steps.decide.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: filter
+        # A manual or nightly run has no change to list. A failure or a skip here runs every part (see `decide`).
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
+        continue-on-error: true
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          # A file counts for a filter when it matches one of its patterns and none of its `!` patterns.
+          predicate-quantifier: some-with-excludes
+          filters: |
+            shared:
+              - 'package.json'
+              - 'package-lock.json'
+              - 'tsconfig.json'
+              - '.github/workflows/checks.yml'
+            app:
+              - '**'
+              - '!docs/**'
+              - '!site/**'
+              - '!.github/ISSUE_TEMPLATE/**'
+              - '!**/*.md'
+              - '!**/{LICENSE,LICENCE,COPYING,NOTICE}{,.*,-*}'
+            # Markdown under the code and test folders can be test data (tests/fixtures/conflicts): it is the app's.
+            app_markdown:
+              - '{tests,src,lib,components,scripts,resources,extensions}/**/*.md'
+            site:
+              - 'site/**'
+            # The extension's unit tests run in `npm test`, so a change to it runs the app's checks too.
+            extension:
+              - 'extensions/**'
+            # The share-link Worker (share/worker) and the app's files its content page inlines: the reader and its
+            # stylesheet, the content client's crypto, and the illustration script. A push to main that changes the app
+            # runs it always, so a reader change this list misses is caught there.
+            worker:
+              - 'share/**'
+              - 'vite.reader.config.ts'
+              - 'src/explanation-reader.*'
+              - 'src/{globals,tokens}.css'
+              - 'components/{ExplanationSnapshotView,ExplanationUnlock}.tsx'
+              - 'lib/{share-crypto,explanation-export-html,svg-illustration-document,explainer-motion,passphrase-crypto,explanation-snapshot}*.ts'
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          STATE: ${{ github.event.pull_request.state }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          LISTED: ${{ steps.filter.outcome }}
+          SHARED: ${{ steps.filter.outputs.shared }}
+          APP: ${{ steps.filter.outputs.app }}
+          APP_MARKDOWN: ${{ steps.filter.outputs.app_markdown }}
+          SITE: ${{ steps.filter.outputs.site }}
+          EXTENSION: ${{ steps.filter.outputs.extension }}
+          WORKER: ${{ steps.filter.outputs.worker }}
+        run: |
+          # Actions runs this with bash -e. A grep that matches nothing must not end the step, so -e is off;
+          # every failure path below decides on its own, and fails closed to running everything.
+          set +e -uo pipefail
+          # heavy: the full set. native: the macOS and Windows browser suites (heavy, or the native-ci label).
+          heavy=true
+          native_label=false
+          # A label change runs only for full-ci or native-ci on an open PR. Any other runs nothing: every job skips.
+          if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
+            { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
+            echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
+            printf 'app=false\nsite=false\nextension=false\nworker=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The nightly run fills in only when main's head has no push or nightly run that passed the full matrix or is
+          # still running (scripts/full-checks-run.mjs). If that can't be read, it runs.
+          if [ "$EVENT" = schedule ] && [ "$(node scripts/full-checks-run.mjs nightly "$REPO" "$SHA" "$RUN_ID")" = skip ]; then
+            echo "main's head ($SHA) already has a full run: the nightly run runs nothing."
+            printf 'app=false\nsite=false\nextension=false\nworker=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            if ! labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
+              echo "Could not read the PR's labels: everything runs."
+              printf 'app=true\nsite=true\nextension=true\nworker=true\nheavy=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if printf '%s\n' "$labels" | grep -qx full-ci; then
+              echo "The PR has the full-ci label: the full set runs, as on main."
+            else
+              heavy=false
+              echo "A pull request: the light set runs. Add the full-ci label for the full set, as on main."
+            fi
+            if printf '%s\n' "$labels" | grep -qx native-ci; then
+              native_label=true
+              echo "The PR has the native-ci label: every part, and the macOS and Windows browser suites, run."
+            fi
+          else
+            echo "A $EVENT run: the full set runs."
+          fi
+          native=$heavy
+          [ "$native_label" = true ] && native=true
+          echo "heavy=$heavy" | tee -a "$GITHUB_OUTPUT"
+          every_part() {
+            echo "$1"
+            printf 'app=true\nsite=true\nextension=true\nworker=true\nnative=%s\n' "$native" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          }
+          [ "$EVENT" = workflow_dispatch ] && every_part "A manual run: every part runs."
+          [ "$EVENT" = schedule ] && every_part "The nightly run: every part runs."
+          [ "$LISTED" = success ] || every_part "Could not list the changed files: every part runs."
+          [ "$SHARED" = true ] && every_part "Dependencies, the TypeScript config or this workflow changed: every part runs."
+          [ "$native_label" = true ] && every_part "The native-ci label: every part runs."
+          app=false
+          if [ "$APP" = true ] || [ "$APP_MARKDOWN" = true ] || [ "$EXTENSION" = true ]; then app=true; fi
+          if [ "$app" != true ]; then
+            echo "No app change: the app's checks, and the macOS and Windows browser suites, are skipped."
+            native=false
+          fi
+          # The Worker's tests on every push to main that changes the app: its page inlines the reader, which imports more
+          # than its filter lists. A docs-only push still skips it.
+          worker=${WORKER:-true}
+          [ "$EVENT" = push ] && [ "$app" = true ] && worker=true
+          printf 'app=%s\nsite=%s\nextension=%s\nworker=%s\nnative=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" "$worker" "$native" |
+            tee -a "$GITHUB_OUTPUT"
+
   check:
+    # Preserve the existing required-check names.
     name: Check (${{ matrix.os }})
+    needs: changes
+    # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has at most one macOS entry.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: the full set runs.
+        # macOS only on main: a pull request, also with full-ci, runs Check on Linux and Windows only. macOS runners
+        # are scarce (the account runs at most 5 macOS jobs at once; PR runs waited up to 10 minutes for one, and some
+        # were cancelled after 15 minutes without one), and Check's unit tests rarely differ on macOS. On a PR, macOS
+        # runs only what is likely to differ there: the OS-sensitive browser suites (`native-browser-macos`) and Package,
+        # which also runs the macOS Electron smoke on a PR.
+        # A push to main, the nightly run and a manual run still run Check on macOS. The job name `Check (macos-latest)`
+        # is not a required check (`main` has none), and a PR never showed it without full-ci.
+        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
       - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm test
+      # Lint results don't depend on the OS: Linux only.
+      - name: Lint (oxlint)
+        if: runner.os == 'Linux'
+        run: npm run lint
+      - run: npm run prepare:mergiraf
+      - name: Type check (TypeScript 7)
+        run: npm run typecheck
+      # Windows runs the unit tests in the two `Unit tests (windows-latest n/2)` jobs instead.
+      - name: Unit tests
+        if: runner.os != 'Windows'
+        run: npm test
+      - name: Startup bundle
+        if: runner.os == 'Linux'
+        run: npm run check:startup-bundle
       - name: Configure Electron sandbox
         if: runner.os == 'Linux'
         run: |
           sudo chown root:root node_modules/electron/dist/chrome-sandbox
           sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-      - run: xvfb-run -a npm run test:explainer
+      - name: Electron integration smoke (Linux)
         if: runner.os == 'Linux'
-      - run: npm run test:explainer
+        run: xvfb-run -a npm run test:electron-smoke
+      - name: Electron integration smoke (macOS / Windows)
         if: runner.os != 'Linux'
-      - run: xvfb-run -a npm run test:workbench
+        run: npm run test:electron-smoke
+      - name: Browser suite shards cover every suite
         if: runner.os == 'Linux'
-      - run: npm run test:workbench
-        if: runner.os != 'Linux'
+        run: |
+          node scripts/run-browser-suites.mjs --verify 8
+          node scripts/run-browser-suites.mjs --verify 4 --weights scripts/browser-suite-durations-macos.json
+          node scripts/run-browser-suites.mjs --verify 2 --os-sensitive --weights scripts/browser-suite-durations-macos.json
+          node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
+          node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
+      # Only when the native browser jobs don't run in this run. On a PR they run the OS-sensitive suites, which include
+      # every smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that. As the gates
+      # stand, this step never runs: a PR runs Check on macOS never and on Windows only with full-ci, which also runs the
+      # native browser jobs (`native` follows `heavy`). It is kept for a change to those gates.
+      - name: Browser smoke (PR, macOS / Windows)
+        if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
+        run: npm run test:browser-smoke
+
+  browser:
+    # The full Linux browser suite, split into shards balanced by measured suite durations
+    # (scripts/browser-suite-durations.json). A failed shard reruns on its own. In the full set only (`heavy`), and always
+    # every suite: also on a pull request, where macOS and Windows run only the OS-sensitive ones. The shard count must
+    # match LINUX_SHARDS in scripts/run-browser-suites.mjs.
+    name: Browser (shard ${{ matrix.shard }}/8)
+    needs: changes
+    # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Configure Electron sandbox
+        run: |
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Browser suites
+        # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts.
+        env:
+          GNOSIS_PERF_BUDGET_SCALE: '2'
+        run: xvfb-run -a node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/8 --durations browser-suite-durations-${{ matrix.shard }}.json
+      - name: Upload suite durations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-durations-${{ matrix.shard }}
+          path: browser-suite-durations-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  unit-windows:
+    # npm test on Windows, in two halves. Spawning git is slow there: the conflict-resolution tests alone ran for 16
+    # minutes when Check ran npm test. scripts/run-unit-tests.mjs gives each half half of the other files, and half of
+    # the tests of each file that uses tests/support/test-part.ts. In the full set only (`heavy`).
+    name: Unit tests (windows-latest ${{ matrix.shard }}/2)
+    needs: changes
+    # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Unit tests
+        run: node scripts/run-unit-tests.mjs --shard ${{ matrix.shard }}/2
+
+  # The browser suites on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs, the
+  # nightly run and pull requests with the full-ci label), and for a pull request with the native-ci label (see
+  # `changes`). A pull request runs only the OS-sensitive suites here (`suites: os-sensitive`,
+  # scripts/browser-suite-platforms.mjs); every other run runs every suite. The shards are balanced by each platform's
+  # measured durations (scripts/browser-suite-durations-<platform>.json); their counts must match NATIVE_SHARDS (every
+  # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. macOS and Windows are two jobs with the
+  # same steps (keep them in step), so the macOS job can have its own max-parallel: it limits a whole matrix, not one OS.
+  native-browser-macos:
+    # At most 2 macOS shards run at once, so a run queues its own macOS shards instead of taking every macOS runner (the
+    # account runs at most 5 at once) and starving other runs. With Check (main only) and Package, a push to main runs at
+    # most 4 macOS jobs at once, and a full-ci PR at most 3.
+    name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
+    needs: changes
+    # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.native != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        # Pull requests: the OS-sensitive suites in 2 shards (NATIVE_PR_SHARDS). Every other run: every suite in 4
+        # shards (NATIVE_SHARDS).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Browser suites
+        # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts. Hosted macOS runners
+        # vary much more from run to run, so they get more room; the Linux shards (full set) report the closest numbers.
+        env:
+          GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
+        run: >-
+          node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/${{ matrix.shards }}
+          ${{ matrix.suites == 'os-sensitive' && '--os-sensitive' || '' }}
+          --weights scripts/browser-suite-durations-${{ matrix.platform }}.json
+          --durations browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+      - name: Upload suite durations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}
+          path: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+
+  native-browser-windows:
+    # Same steps as native-browser-macos. No max-parallel: Windows runners are not scarce.
+    name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
+    needs: changes
+    # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.native != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pull requests: the OS-sensitive suites in 3 shards (NATIVE_PR_SHARDS). Every other run: every suite in 5
+        # shards (NATIVE_SHARDS).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      - run: npm run prepare:mergiraf
+      - name: Browser suites
+        # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts. Hosted macOS runners
+        # vary much more from run to run, so they get more room; the Linux shards (full set) report the closest numbers.
+        env:
+          GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
+        run: >-
+          node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/${{ matrix.shards }}
+          ${{ matrix.suites == 'os-sensitive' && '--os-sensitive' || '' }}
+          --weights scripts/browser-suite-durations-${{ matrix.platform }}.json
+          --durations browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+      - name: Upload suite durations
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}
+          path: browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  extension:
+    # Builds the "Open in Gnosis" browser extension (extensions/browser) and uploads the unsigned packages.
+    # Its unit and DOM tests run in Check with `npm test`. No publishing and no store credentials here.
+    name: Browser extension
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.extension != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:extension
+      # web-ext is not a dev dependency (it brings a large, older dependency tree); run it on demand.
+      - name: Lint the Firefox package
+        run: npx --yes web-ext@8 lint --source-dir dist-extension/firefox --warnings-as-errors
+      - name: Upload Chrome and Edge package
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-in-gnosis-chrome-${{ github.sha }}
+          path: dist-extension/open-in-gnosis-chrome-*.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Firefox package
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-in-gnosis-firefox-${{ github.sha }}
+          path: dist-extension/open-in-gnosis-firefox-*.xpi
+          if-no-files-found: error
+          retention-days: 14
+
+  worker:
+    # The share-link Worker's tests (share/worker, see its README): the API against an in-process D1 (node:sqlite),
+    # R2 and GitHub, and its pages with the app's reader built in. No network and no Cloudflare account. The reader
+    # builds with the app's packages, so both installs run. It runs when share/ or the reader's files change (see
+    # `changes`), and on every push to main that changes the app.
+    name: Share Worker
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.worker != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            share/worker/package-lock.json
+      - run: npm ci
+      - run: npm ci
+        working-directory: share/worker
+      # One build (the content script and the reader), then the typecheck and the tests on it.
+      - run: npm run build
+        working-directory: share/worker
+      - run: npx tsc --noEmit
+        working-directory: share/worker
+      - run: npx tsx --test test/*.test.ts
+        working-directory: share/worker
+
+  site:
+    # The website build, as site.yml runs it on main, for a pull request that changes site/ (see `changes`). It runs
+    # the docs check first (site/scripts/check-docs.mjs), so docs that no longer match the app fail here, not at deploy.
+    name: Website
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.site != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+        env:
+          # src/pages/changelog.astro reads the releases; without a token the call is capped at 60 an hour.
+          GITHUB_TOKEN: ${{ github.token }}
+
+  package:
+    # In the full set only (`heavy`): a pull request runs only the fast checks.
+    name: Package (${{ matrix.os }})
+    needs: changes
+    # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # No max-parallel: it limits the whole matrix, not one OS. This matrix has one macOS entry, so a limit of 2 would
+      # not lower macOS use and would only make Windows wait.
+      matrix:
+        # Match release packaging: the RPM maker needs the older rpmbuild layout.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    env:
+      # PR builds must not use signing, notarization, publishing, or OAuth secrets.
+      APPLE_TEAM_ID: ''
+      APPLE_ID: ''
+      APPLE_ID_PASSWORD: ''
+      GH_CLIENT_SECRET: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Cache Electron
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot
+      # Mergiraf's host (codeberg.org) is not reliable enough to download from on every job.
+      # prepare:mergiraf skips the download when this folder already holds the manifest's version.
+      - name: Cache Mergiraf
+        uses: actions/cache@v4
+        with:
+          path: resources/mergiraf/runtime
+          key: mergiraf-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('resources/mergiraf/manifest.json') }}
+      - run: npm ci
+      # npm drops appdmg (optional, darwin-only, native deps) without failing when its build fails; catch it here.
+      - name: Check the dmg toolchain
+        if: runner.os == 'macOS'
+        run: bash scripts/verify-dmg-toolchain.sh
+      - name: Build unsigned app and installers
+        env:
+          # Vite bundling exceeds the default 2 GB heap on macOS arm64.
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run make
+      - name: Upload unsigned preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: gnosis-unsigned-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: out/make/**
+          if-no-files-found: error
+          retention-days: 7
+      # A pull request runs no Check on macOS (see `check`), so the macOS Electron smoke runs here instead, after the
+      # build is uploaded. On main, Check (macos-latest) runs it.
+      - name: Electron integration smoke (macOS, PR)
+        if: runner.os == 'macOS' && github.event_name == 'pull_request'
+        run: npm run test:electron-smoke

@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,33 +13,26 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (text: string) =>
     js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.click()})()`
+      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.scrollIntoView({block:'nearest'});b.click()})()`
     );
+  // sendInputEvent does not wait for the page. Once the page has seen the keyUp (counted by a window capture listener
+  // installed after load), the keyDown before it has been handled, so a check that the key did nothing can follow.
   const key = async (value: string) => {
+    const seen = await js<number>('window.__keyUps');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: value });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: value });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await wait(`window.__keyUps>${seen}`);
   };
   const fill = (value: string) =>
     js(
       `(()=>{const e=document.querySelector('.command-palette input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`
     );
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), `gnosis-polish-${name}.png`),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(os.tmpdir(), `gnosis-polish-${name}.png`), (await captureStill(win)).toPNG());
   };
   const openPalette = async () => {
     await js(
@@ -49,15 +43,16 @@ void app.whenReady().then(async () => {
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw Error('Missing fixture URL');
-    await win.loadURL(url);
+    await loadWorkbenchPage(win, url);
     win.webContents.setZoomFactor(1);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await waitForWorkbenchQueue(win.webContents);
+    await js("window.__keyUps=0;window.addEventListener('keyup',()=>window.__keyUps++,true);void 0");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await click('Open AI explanation');
-    await wait("!!document.querySelector('.workbench-overview')");
-    await click('Continue review');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("!!document.querySelector('.review-narrative')");
     assert.ok(await js(`Array.from(document.querySelectorAll('.file-path-link')).every(el=>el.getBoundingClientRect().height>=24)`), 'File links have a 24px pointer target');
     const topic = await js("document.querySelector('.review-narrative h1,.review-narrative h2')?.textContent");
@@ -67,20 +62,28 @@ void app.whenReady().then(async () => {
     await capture('commands-dark');
     const first = await js("document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')");
     await key('Down');
-    assert.notEqual(await js("document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')"), first);
+    await wait(`document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')!==${JSON.stringify(first)}`);
     await js(
       "document.querySelector('.command-palette input[role=combobox]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}))"
     );
     assert.ok(await js("!!document.querySelector('.command-palette')"), 'IME Enter must not execute a command');
-    for (let i = 0; i < 4; i++) {
-      await key('Tab');
-      assert.ok(await js("!!document.activeElement.closest('[role=dialog]')"), 'Tab stays inside the palette');
+    if (await js("!!document.querySelector('[role=tooltip]')")) {
+      await key('Escape');
+      await wait("!document.querySelector('[role=tooltip]')");
     }
     await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
+    // Radix moves focus back in a timer task after the dialog leaves the DOM; until then focus is on <body>. A check
+    // in between failed on the macOS runner, so wait for the opener, up to the usual 7.5 s.
+    const opener = "document.activeElement===document.querySelector('.review-toolbar button')";
+    let restored = false;
+    for (let i = 0; i < 150 && !restored; i++) {
+      restored = await js<boolean>(opener);
+      if (!restored) await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
+    }
     assert.ok(
-      await js("document.activeElement===document.querySelector('.review-toolbar button')"),
-      'Closing restores the opener'
+      restored,
+      `Closing restores the opener: ${await js<string>("JSON.stringify({active:document.activeElement?.outerHTML.slice(0,200),hasFocus:document.hasFocus()})")}`
     );
     await openPalette();
     await fill('zzzzzzzzzzzzzzzz');
@@ -97,6 +100,10 @@ void app.whenReady().then(async () => {
       topic,
       'Dialog keys cannot mark a topic reviewed or advance'
     );
+    if (await js("!!document.querySelector('[role=tooltip]')")) {
+      await key('Escape');
+      await wait("!document.querySelector('[role=tooltip]')");
+    }
     await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true}))");
@@ -106,12 +113,17 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.review-narrative h1,.review-narrative h2')?.textContent"), topic);
     win.setSize(900, 680);
     win.webContents.setZoomFactor(2);
+    await wait('innerWidth<=450 && innerHeight<=340');
     await capture('shortcuts-zoom');
     assert.ok(
       await js(
         `(()=>{const d=document.querySelector('[role=dialog]'),r=d.getBoundingClientRect();return r.bottom<=innerHeight&&d.scrollWidth<=d.clientWidth+1})()`
       )
     );
+    if (await js("!!document.querySelector('[role=tooltip]')")) {
+      await key('Escape');
+      await wait("!document.querySelector('[role=tooltip]')");
+    }
     await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
     await openPalette();
@@ -121,8 +133,13 @@ void app.whenReady().then(async () => {
         `(()=>{const d=document.querySelector('[role=dialog]'),r=d.getBoundingClientRect();return r.bottom<=innerHeight&&d.scrollWidth<=d.clientWidth+1})()`
       )
     );
+    if (await js("!!document.querySelector('[role=tooltip]')")) {
+      await key('Escape');
+      await wait("!document.querySelector('[role=tooltip]')");
+    }
     await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
+    await wait("document.querySelector('.review-code').getBoundingClientRect().width>0");
     await click('Diff appearance');
     await wait("!!document.querySelector('[role=dialog]')");
     await capture('appearance-zoom');

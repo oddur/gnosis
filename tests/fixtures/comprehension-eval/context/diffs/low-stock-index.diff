@@ -1,0 +1,30 @@
+diff --git a/inventory/stock.py b/inventory/stock.py
+index a1cf632..7fccd90 100644
+--- a/inventory/stock.py
++++ b/inventory/stock.py
+@@ -13,11 +13,21 @@ class Item:
+ class StockBook:
+     def __init__(self, items):
+         self._items = {item.sku: item for item in items}
++        self._low = {}
++        for item in self._items.values():
++            self._update_low(item)
+ 
+     def set_quantity(self, sku, quantity):
+-        self._items[sku].quantity = quantity
++        item = self._items[sku]
++        item.quantity = quantity
++        self._update_low(item)
++
++    def _update_low(self, item):
++        if item.quantity <= item.threshold:
++            self._low[item.sku] = item
++        else:
++            self._low.pop(item.sku, None)
+ 
+     def list_low_stock(self):
+-        """Items at or below their threshold, lowest quantity first."""
+-        low = [item for item in self._items.values() if item.quantity <= item.threshold]
+-        return sorted(low, key=lambda item: item.quantity)
++        """Items at or below their threshold, from the index that set_quantity keeps."""
++        return (item for item in self._low.values())

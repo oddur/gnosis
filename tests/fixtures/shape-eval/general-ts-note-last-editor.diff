@@ -1,0 +1,79 @@
+diff --git a/server/notes/queries.ts b/server/notes/queries.ts
+index 5cb7558..ae10aed 100644
+--- a/server/notes/queries.ts
++++ b/server/notes/queries.ts
+@@ -18,2 +18,11 @@ export async function getNote(db: Db, id: string): Promise<NoteRow | undefined> {
+-  return db.selectFrom('notes').selectAll().where('id', '=', id).executeTakeFirst();
++  return db
++    .selectFrom('notes')
++    .leftJoin('note_revisions as last', (join) =>
++      join.onRef('last.note_id', '=', 'notes.id').onRef('last.revision', '=', 'notes.revision')
++    )
++    .leftJoin('users as editor', 'editor.id', 'last.author_id')
++    .selectAll('notes')
++    .select(['editor.display_name as last_editor_name', 'last.created_at as last_edited_at'])
++    .where('notes.id', '=', id)
++    .executeTakeFirst();
+ }
+diff --git a/server/notes/types.ts b/server/notes/types.ts
+index 568b5df..80174fa 100644
+--- a/server/notes/types.ts
++++ b/server/notes/types.ts
+@@ -9,3 +9,5 @@ export interface NoteRow {
+   revision: number;
+   updated_at: Date;
++  last_editor_name: string | null;
++  last_edited_at: Date | null;
+ }
+diff --git a/server/notes/routes.ts b/server/notes/routes.ts
+index 803994c..8d37abc 100644
+--- a/server/notes/routes.ts
++++ b/server/notes/routes.ts
+@@ -27,5 +27,6 @@ router.get('/notes/:id', async (req, res) => {
+     title: note.title,
+     body: note.body,
+     revision: note.revision,
++    lastEdit: note.last_edited_at ? { by: note.last_editor_name ?? 'Deleted user', at: note.last_edited_at.toISOString() } : null,
+   });
+ });
+diff --git a/web/src/notes/NoteHeader.tsx b/web/src/notes/NoteHeader.tsx
+index 7230c42..5e70c25 100644
+--- a/web/src/notes/NoteHeader.tsx
++++ b/web/src/notes/NoteHeader.tsx
+@@ -1,9 +1,15 @@
++import { RelativeTime } from '../ui/RelativeTime';
+ import type { Note } from '../api/types';
+ 
+ export function NoteHeader({ note }: { note: Note }) {
+   return (
+     <header className="note-header">
+       <h1>{note.title}</h1>
++      {note.lastEdit && (
++        <p className="note-header__meta">
++          Edited by {note.lastEdit.by} <RelativeTime iso={note.lastEdit.at} />
++        </p>
++      )}
+     </header>
+   );
+ }
+diff --git a/web/src/api/types.ts b/web/src/api/types.ts
+index b641456..1b5a82f 100644
+--- a/web/src/api/types.ts
++++ b/web/src/api/types.ts
+@@ -4,3 +4,4 @@ export interface Note {
+   body: string;
+   revision: number;
++  lastEdit: { by: string; at: string } | null;
+ }
+diff --git a/web/src/notes/NoteHeader.test.tsx b/web/src/notes/NoteHeader.test.tsx
+index 250b5f5..6c793f9 100644
+--- a/web/src/notes/NoteHeader.test.tsx
++++ b/web/src/notes/NoteHeader.test.tsx
+@@ -12,2 +12,7 @@ it('shows the title', () => {
+   expect(screen.getByRole('heading', { name: 'Groceries' })).toBeInTheDocument();
+ });
++
++it('shows who edited the note last', () => {
++  render(<NoteHeader note={{ ...note, lastEdit: { by: 'Robin', at: '2025-04-01T10:00:00Z' } }} />);
++  expect(screen.getByText(/Edited by Robin/)).toBeInTheDocument();
++});

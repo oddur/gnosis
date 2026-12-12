@@ -1,4 +1,11 @@
 import { build } from 'esbuild';
+import {
+  electronTestShim,
+  exitWhenHeld,
+  removeDetached,
+  suiteExitCode,
+  suiteResultVariable,
+} from './electron-test-build.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +13,9 @@ import path from 'node:path';
 import process from 'node:process';
 import electron from 'electron';
 import { setTimeout, clearTimeout } from 'node:timers';
+import { requireBrowserTestEnvironment } from './browser-test-host.mjs';
+
+requireBrowserTestEnvironment();
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-browser-test-'));
 try {
@@ -29,8 +39,9 @@ try {
     platform: 'node',
     format: 'cjs',
     external: ['electron'],
+    plugins: [electronTestShim],
   });
-  const env = { ...process.env };
+  const env = { ...process.env, [suiteResultVariable]: path.join(dir, 'result') };
   delete env.ELECTRON_RUN_AS_NODE;
   const code = await new Promise((resolve, reject) => {
     const child = spawn(electron, [outfile], { env, stdio: 'inherit' });
@@ -47,7 +58,9 @@ try {
       resolve(code);
     });
   });
-  if (code !== 0) process.exitCode = 1;
+  if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
 } finally {
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Neither the cleanup nor a handle left open may hold the runner after the suite ended (#447).
+  removeDetached(dir);
+  exitWhenHeld();
 }

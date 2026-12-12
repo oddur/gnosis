@@ -1,10 +1,12 @@
-import { memo, useEffect, useState, useRef, type ReactNode } from 'react';
-import { ArrowRight, Check, FileCode2, FolderGit2, X } from 'lucide-react';
-import { DEFAULT_DIFF_APPEARANCE } from '../lib/review-diff';
+import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { ArrowRight, Check, FolderGit2, X } from 'lucide-react';
 import { useProviderStatus } from './useProviderStatus';
-import { ReviewDiff } from './ReviewDiff';
+import { LoadingIndicator } from './LoadingState';
 import { Button } from './ui/button';
 import type { Provider } from '../lib/types';
+
+// The diff highlighter belongs to the example, outside the startup bundle.
+const ExampleReview = lazy(() => import('./ExampleReview'));
 
 export function GettingStarted({
   provider,
@@ -13,6 +15,7 @@ export function GettingStarted({
   settingsOpen,
   prForm,
   onSignIn,
+  onSetup,
   githubLogin,
   hasQueueItems,
   onRepositories,
@@ -27,6 +30,7 @@ export function GettingStarted({
   settingsOpen: boolean;
   prForm?: ReactNode;
   onSignIn?: () => void;
+  onSetup?: () => void;
   githubLogin?: string | null;
   hasQueueItems: boolean;
   onRepositories: () => void;
@@ -55,7 +59,8 @@ export function GettingStarted({
           </h2>
           {dismiss}
         </div>
-        <p>Select a row for a briefing. Open the PR to read the diff or generate a guided explanation.</p>
+        <p>Open a PR to see the conversation, inspect changes or generate an explanation.</p>
+        {onSetup && <button className="workbench-help-link" onClick={onSetup}>Set up review queue</button>}
       </section>
     );
   }
@@ -67,8 +72,8 @@ export function GettingStarted({
             <h2 ref={heading} tabIndex={-1} id="getting-started-title">
               {localMode ? 'Compare local changes' : 'Start a review'}
             </h2>
-            <button className="getting-started-skip" aria-label="Skip getting started" onClick={onDismiss}>
-              Skip
+            <button className="getting-started-skip" aria-label="Dismiss getting started" onClick={onDismiss}>
+              Dismiss setup
             </button>
           </div>
           <p>
@@ -106,6 +111,11 @@ export function GettingStarted({
                 <button onClick={onRepositories}>Choose repositories</button>
               </div>
             ) : null}
+            {onSetup && (
+              <button className="workbench-help-link getting-started-guide" onClick={onSetup}>
+                Set up review queue
+              </button>
+            )}
             <details className="getting-started-setup">
               <summary>
                 Add AI explanations{' '}
@@ -134,61 +144,10 @@ export function GettingStarted({
             </details>
           </div>
         </div>
-        <ExampleReview />
+        <Suspense fallback={<LoadingIndicator>Loading example…</LoadingIndicator>}>
+          <ExampleReview />
+        </Suspense>
       </div>
     </section>
   );
 }
-
-const examples = [
-  {
-    label: 'Fix',
-    filePath: 'retries.ts',
-    hunkHeader: '@@ -1,3 +1,3 @@',
-    content: ' function retries(limit?: number) {\n-  return limit || 3;\n+  return limit ?? 3;\n }',
-    code: '  return limit ?? 3;',
-    text: 'The old `||` treated `0` as missing. With `??`, zero disables retries and an omitted limit still defaults to three.',
-  },
-  {
-    label: 'Test',
-    filePath: 'retries.test.ts',
-    hunkHeader: '@@ -1,3 +1,4 @@',
-    content: " test('retry limits', () => {\n+  expect(retries(0)).toBe(0);\n   expect(retries()).toBe(3);\n });",
-    code: '  expect(retries(0)).toBe(0);',
-    text: 'This assertion fails with the old fallback. The next one checks that callers who omit the limit still get three retries.',
-  },
-];
-
-const ExampleReview = memo(function ExampleReview() {
-  const [index, setIndex] = useState(0);
-  const { filePath, hunkHeader, content, code, text } = examples[index];
-  return (
-    <section className="example-review" aria-label="Example review">
-      <div className="getting-started-heading">
-        <h3>Example review</h3>
-        <div role="group" aria-label="Example change">
-          {examples.map(({ label }, i) => (
-            <button key={label} aria-pressed={i === index} onClick={() => setIndex(i)}>
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p>A caller sets the retry limit to zero. Why does the client still send three more requests?</p>
-      <div aria-live="polite">
-        <div className="example-file">
-          <FileCode2 size={15} aria-hidden="true" />
-          {filePath}
-        </div>
-        <ReviewDiff
-          filePath={filePath}
-          hunks={[{ filePath, hunkHeader, content, language: 'typescript', renderedHtml: '' }]}
-          diffLayout="unified"
-          appearance={{ ...DEFAULT_DIFF_APPEARANCE, wrap: true }}
-          slideIndex={index}
-          inlineExplanations={[{ filePath, line: 2, side: 'RIGHT', code, text }]}
-        />
-      </div>
-    </section>
-  );
-});

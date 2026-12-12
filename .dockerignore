@@ -1,0 +1,9 @@
+.git
+.claude
+.impeccable
+node_modules
+out
+.vite
+resources/mergiraf/runtime
+resources/.mergiraf-runtime.tmp-*
+site

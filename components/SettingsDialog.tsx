@@ -1,17 +1,62 @@
+import { LoadingState } from './LoadingState';
+import { applyCodeFont } from '../lib/code-font';
+import { RepositoryMark } from './RepositoryAppearance';
+import { RepositorySettingsList } from './RepositorySettingsList';
+import { RepositorySettingsEditor } from './RepositorySettingsEditor';
+import { preferencesUpdated } from '../lib/use-repository-settings';
+import { normalizeRepositorySettings, repositoryKey, normalizeBriefingLimit, type RepositorySettingsMap, type BriefingBudget } from '../lib/repository-settings';
+import { ModelEffortSelect, EffortSelect } from './ModelEffortSelect';
+import { normalizeEffort, type Effort } from '../lib/effort';
+import { DIFF_HIGHLIGHTER, DEFAULT_DIFF_HIGHLIGHTER } from '../lib/diff-highlighter';
+import { resolveDiffHighlighter, type DiffHighlighter } from '../lib/diff-highlighter-preference';
+import { HarnessEnvironmentSettings } from './HarnessEnvironmentSettings';
+import { GITHUB_CACHE_SIZES_MB, DEFAULT_GITHUB_CACHE_MB, normalizeGitHubCacheMB } from '../lib/github-cache-settings';
 import { SearchableSelect } from './SearchableSelect';
+import { DEFAULT_MENUBAR_SETTINGS, menubarSettings, type MenubarSettings } from '../lib/menubar-settings';
+import { DEFAULT_CODE_INTELLIGENCE, codeIntelligenceSettings, type CodeIntelligenceSettings as CodeIntelligenceSettingsValue } from '../lib/code-intelligence';
+import { CodeIntelligenceSettings } from './CodeIntelligenceSettings';
 import { Button } from './ui/button';
+import { Toggle, SettingRow } from './SettingsControls';
+import { ResearchSettings } from './ResearchSettings';
+import { researchMode, type ResearchMode } from '../lib/research-pipeline';
+import { DiagnosticsSettings } from './DiagnosticsSettings';
+import { UsageHistorySettings } from './UsageHistorySettings';
+import { UsageReportSettings } from './UsageReportSettings';
+import { SharedLinksSettings } from './SharedLinksSettings';
+import { UpdateSettings } from './UpdateSettings';
+import { NotificationSettings } from './NotificationSettings';
+import { useSystemSettingsPanes } from './DesktopSetup';
+import { menubarHelp } from '../lib/desktop-setup';
+import { normalizeNotificationPreferences, type SavedNotificationPreferences } from '../lib/notification-settings';
 import { PrInactivitySetting } from './PrInactivitySetting';
 import { normalizePrInactivityDays, DEFAULT_PR_INACTIVITY_DAYS } from '../lib/pr-inactivity';
+import {
+  PRELOAD_AMOUNTS,
+  PRELOAD_BUDGET_PERCENTS,
+  DEFAULT_PRELOAD_BUDGET_PERCENT,
+  normalizePreloadBudgetPercent,
+  preloadSettings,
+  type PreloadAmount,
+} from '../lib/preload-settings';
+import type { PredictedUsage } from '../lib/github-budget';
+import { EditorSettings } from './EditorSettings';
+import { TerminalSettings } from './TerminalSettings';
+import { terminalAppPreference, terminalRefreshesChanges, type TerminalAppKind } from '../lib/terminal-apps';
+import { terminalFontSettings, type TerminalFontSettings } from '../lib/terminal-font';
+import { currentTerminalFont, setTerminalFont } from '../lib/terminal-font-store';
+import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
 import { useState, useEffect, useRef } from 'react';
+import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
 import { Tabs } from 'radix-ui';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { CODE_THEMES, CODE_FONTS } from '@/lib/constants';
 import type { CodeTheme, CodeFont } from '@/lib/constants';
 import { applyTheme, type ThemeChoice } from '@/lib/theme';
-import { PROVIDERS, PROVIDER_IDS, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
+import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
 import type { ModelId, Preferences, Provider, RepoSearchResult } from '@/lib/types';
+import { isMac } from '../lib/platform';
 
-export type SettingsSection = 'queue' | 'review' | 'appearance' | 'integrations';
+export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'sharing' | 'usage' | 'updates' | 'diagnostics';
 
 interface Props {
   initialSection?: SettingsSection;
@@ -20,63 +65,9 @@ interface Props {
   onThemeChange?: (theme: string) => void;
   // Reopens the optional setup panel in the review queue.
   onReplayOnboarding?: () => void;
-}
-
-// Default faces ship locally. Fetch optional code families only when selected.
-const optionalFontStyles: Record<string, string[]> = {
-  'fira-code': ['https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&display=swap'],
-  hack: ['https://cdn.jsdelivr.net/npm/hack-font@3/build/web/hack.css'],
-  'monaspace-neon': [
-    'https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon@5/400.css',
-    'https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon@5/700.css',
-  ],
-  iosevka: [
-    'https://cdn.jsdelivr.net/npm/@fontsource/iosevka@5/400.css',
-    'https://cdn.jsdelivr.net/npm/@fontsource/iosevka@5/700.css',
-  ],
-};
-
-export function applyCodeFont(fontId: string) {
-  const font = CODE_FONTS.find((f) => f.id === fontId);
-  if (font) {
-    for (const [index, href] of (optionalFontStyles[font.id] ?? []).entries()) {
-      const id = `code-font-${font.id}-${index}`;
-      if (document.getElementById(id)) continue;
-      const link = document.createElement('link');
-      link.id = id;
-      link.rel = 'stylesheet';
-      link.href = href;
-      document.head.append(link);
-    }
-    document.documentElement.style.setProperty(
-      '--font-mono',
-      `${font.family}, 'JetBrains Mono', ui-monospace, monospace`
-    );
-  }
-}
-
-// Quiet toggle switch — drops the bg-primary fill (now ink) and the
-// shadow-sm thumb in favor of a warm-amber active state and a flat
-// thumb. Used across all the on/off settings.
-function Toggle({ checked, onChange, ariaLabel }: { checked: boolean; onChange: () => void; ariaLabel?: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      onClick={onChange}
-      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border transition-colors ${
-        checked ? 'bg-[var(--ring)] border-[var(--ring)]' : 'bg-transparent border-border'
-      }`}
-    >
-      <span
-        className={`pointer-events-none block h-3.5 w-3.5 rounded-full transition-transform translate-y-px ${
-          checked ? 'bg-background translate-x-[1.125rem]' : 'bg-muted-foreground translate-x-[2px]'
-        }`}
-      />
-    </button>
-  );
+  onShowWalkthrough?: () => void;
+  /** Opens the notifications and menu bar setup steps on their own. */
+  onDesktopSetup?: () => void;
 }
 
 // Quiet text-only chip — same vocabulary as DiffLayoutToggle. Active
@@ -109,24 +100,49 @@ function Chip({
   );
 }
 
-// Single setting row — label + description on the left, control on the right.
-function SettingRow({
-  label,
-  description,
-  children,
-}: {
-  label: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
+const AMOUNT_LABELS: Record<PreloadAmount, { label: string; description: string }> = {
+  light: { label: 'Light', description: 'An opened PR loads its file list, the first file and its checks.' },
+  normal: { label: 'Normal', description: 'Also three files, the workflow graph and failing check details.' },
+  eager: { label: 'Eager', description: 'Also six files, failing job logs and graphs of failing stack PRs.' },
+};
+/** "This hour: 12 of 300 requests · 4 of 300 GraphQL points". */
+function formatPreloadSpend(usage: { core: PredictedUsage; graphql: PredictedUsage }) {
+  const n = (value: number) => value.toLocaleString('en-US');
+  return `This hour: ${n(usage.core.spent)} of ${n(usage.core.limit)} requests · ${n(usage.graphql.spent)} of ${n(usage.graphql.limit)} GraphQL points`;
+}
+
+function formatBytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
+  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
+
+/** "Can't see the icon?": macOS 26 can hide it per app; earlier versions hide icons that do not fit. */
+function MenubarMissingHelp() {
+  const panes = useSystemSettingsPanes();
+  const [error, setError] = useState('');
   return (
-    <div className="settings-row flex items-center justify-between gap-4 py-1">
-      <div className="flex flex-col gap-0.5 min-w-0">
-        <span className="text-sm font-medium text-foreground">{label}</span>
-        {description && <span className="settings-description">{description}</span>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
+    <details className="settings-menubar-missing">
+      <summary>Can’t see the icon?</summary>
+      <p className="settings-description">{menubarHelp(panes.menubar)}</p>
+      {panes.menubar && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setError('');
+            void window.electronAPI
+              .openSystemSettings('menubar')
+              .then((opened) => { if (!opened) setError('Could not open Menu Bar settings. Open System Settings › Menu Bar instead.'); })
+              .catch(() => setError('Could not open Menu Bar settings. Open System Settings › Menu Bar instead.'));
+          }}
+        >
+          Open menu bar settings
+        </Button>
+      )}
+      {error && <p className="settings-description" role="alert">{error}</p>}
+    </details>
   );
 }
 
@@ -135,10 +151,14 @@ export function SettingsDialog({
   onOpenChange,
   onThemeChange,
   onReplayOnboarding,
+  onShowWalkthrough,
+  onDesktopSetup,
   initialSection = 'queue',
 }: Props) {
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheError, setCacheError] = useState('');
+  const [cacheSizeMB, setCacheSizeMB] = useState(DEFAULT_GITHUB_CACHE_MB);
+  const [storageSizes, setStorageSizes] = useState<{ savedWorkBytes: number; githubCacheBytes: number }>();
   const [setupError, setSetupError] = useState('');
   const [logsError, setLogsError] = useState('');
   async function clearGitHubCache() {
@@ -151,20 +171,53 @@ export function SettingsDialog({
       setClearingCache(false);
     }
   }
+  const [addingRepository, setAddingRepository] = useState(false);
+  const [narrowSettings, setNarrowSettings] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)');
+    const update = () => setNarrowSettings(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [section, setSection] = useState<SettingsSection>(initialSection);
   useEffect(() => {
-    if (open) setSection(initialSection);
+    if (open) { setSection(initialSection); setAddingRepository(false); }
   }, [open, initialSection]);
+  // File sizes only: main stats the database files, without a worker request.
+  useEffect(() => {
+    if (!open || section !== 'integrations') return;
+    let live = true;
+    void Promise.resolve()
+      .then(() => window.electronAPI.storageSizes())
+      .then((sizes) => { if (live) setStorageSizes(sizes); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [open, section]);
   const [appTheme, setAppTheme] = useState<ThemeChoice>('system');
+  const [diffHighlighter, setDiffHighlighter] = useState<DiffHighlighter>(DIFF_HIGHLIGHTER);
   const [codeTheme, setCodeTheme] = useState<CodeTheme>('aurora-x');
   const [codeFont, setCodeFont] = useState<CodeFont>('jetbrains-mono');
   const [enableTools, setEnableTools] = useState(false);
   const [instructions, setInstructions] = useState('');
-  const [thinking, setThinking] = useState(false);
+  const [provider, setProvider] = useState<Provider>('claude');
+  const [model, setModel] = useState<ModelId>(DEFAULT_CLAUDE_MODEL);
+  const [effort, setEffort] = useState<Effort>('high');
   const [smartImports, setSmartImports] = useState(true);
+  const [treeSymbols, setTreeSymbols] = useState(true);
+  const [autoViewSymbols, setAutoViewSymbols] = useState(false);
+  const [peekOnHover, setPeekOnHover] = useState(true);
   const [prInactivityDays, setPrInactivityDays] = useState(DEFAULT_PR_INACTIVITY_DAYS);
   const [ignoreDependabotPrs, setIgnoreDependabotPrs] = useState(true);
   const [autoBriefings, setAutoBriefings] = useState(false);
+  const [repositorySettings, setRepositorySettings] = useState<RepositorySettingsMap>({});
+  const [repositoryDailyLimit, setRepositoryDailyLimit] = useState(10);
+  const [pendingRepository, setPendingRepository] = useState('');
+  useEffect(() => {
+    if (pendingRepository) document.querySelector<HTMLElement>('.repository-editor input')?.focus();
+  }, [pendingRepository]);
+  // The briefing budget comes with the shared queue snapshot, which the store already reads on every change. Reading a
+  // snapshot of its own here deserialized the whole queue again on every background sync while Settings was open (#345).
+  const budget: BriefingBudget | undefined = useWorkbenchQueue(open).briefingBudget;
   const [watchedRepos, setWatchedRepos] = useState<string[]>([]);
   const [watchedRepoInput, setWatchedRepoInput] = useState('');
   const [repoSuggestions, setRepoSuggestions] = useState<RepoSearchResult[]>([]);
@@ -173,15 +226,46 @@ export function SettingsDialog({
   const replayingOnboarding = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [notifications, setNotifications] = useState(true);
+  const [notificationPrefs, setNotificationPrefs] = useState<SavedNotificationPreferences>(() => normalizeNotificationPreferences({}));
   const [trayEnabled, setTrayEnabled] = useState(true);
+  const [menubar, setMenubar] = useState<MenubarSettings>(DEFAULT_MENUBAR_SETTINGS);
+  const [codeIntelligence, setCodeIntelligence] = useState<CodeIntelligenceSettingsValue>(DEFAULT_CODE_INTELLIGENCE);
+  const [editor, setEditor] = useState<EditorPreference>(DEFAULT_EDITOR);
+  const [terminalApp, setTerminalApp] = useState<TerminalAppKind>();
+  const [terminalRefresh, setTerminalRefresh] = useState(true);
+  const [terminalFont, setTerminalFontField] = useState<TerminalFontSettings>(() => terminalFontSettings(undefined));
+  // A zoom, here or in another window, changes the terminal font size: the fields follow the window's live font (lib/
+  // terminal-font-store.ts, which keeps a zoom not yet saved), so a later edit keeps it.
+  useEffect(() => {
+    const changed = () => setTerminalFontField(currentTerminalFont());
+    window.addEventListener('gnosis-preferences-changed', changed);
+    return () => window.removeEventListener('gnosis-preferences-changed', changed);
+  }, []);
+  const [predictNavigation, setPredictNavigation] = useState(true);
+  const [preloadAmount, setPreloadAmount] = useState<PreloadAmount>('normal');
+  const [prepareQueue, setPrepareQueue] = useState(true);
+  const [preloadBudgetPercent, setPreloadBudgetPercent] = useState(DEFAULT_PRELOAD_BUDGET_PERCENT);
+  const [preloadUsage, setPreloadUsage] = useState<{ core: PredictedUsage; graphql: PredictedUsage }>();
+  // Preloading spend this hour: main's counters, read once and then pushed with each prediction-state change.
+  useEffect(() => {
+    if (!open || section !== 'integrations') return;
+    let live = true;
+    const apply = (state: { usage?: { core: PredictedUsage; graphql: PredictedUsage } } | undefined) => {
+      if (live && state?.usage) setPreloadUsage(state.usage);
+    };
+    void Promise.resolve().then(() => window.electronAPI.predictionState?.()).then(apply, () => {});
+    const unsubscribe = window.electronAPI.onPredictionState?.(apply);
+    return () => { live = false; unsubscribe?.(); };
+  }, [open, section]);
   const [briefingDailyLimit, setBriefingDailyLimit] = useState(10);
   const [parallelReview, setParallelReview] = useState(false);
-  const [educationMode, setEducationMode] = useState(true);
+  const [research, setResearch] = useState<ResearchMode>(researchMode(undefined));
+  const [writeBrief, setWriteBrief] = useState(true);
   const [claudeContext, setClaudeContext] = useState(true);
   const [analytics, setAnalytics] = useState(true);
   const [proactiveReviewOverrides, setProactiveReviewOverrides] = useState(false);
   const [proactiveModel, setProactiveModel] = useState<ModelId>(DEFAULT_FAST_CLAUDE_MODEL);
-  const [proactiveThinking, setProactiveThinking] = useState(false);
+  const [proactiveEffort, setProactiveEffort] = useState<Effort>('low');
   const [proactiveProvider, setProactiveProvider] = useState<Provider>('claude');
   const [codexPath, setCodexPath] = useState('');
   const [codexDetected, setCodexDetected] = useState('');
@@ -216,33 +300,63 @@ export function SettingsDialog({
         lastSaved.current = prefs;
         setLoadState('ready');
         setAppTheme(prefs.theme);
+        setDiffHighlighter(resolveDiffHighlighter(prefs.diffHighlighter, DEFAULT_DIFF_HIGHLIGHTER));
         if (prefs.codeTheme) setCodeTheme(prefs.codeTheme as CodeTheme);
         if (prefs.codeFont) setCodeFont(prefs.codeFont as CodeFont);
         setEnableTools(prefs.enableTools);
         setInstructions(prefs.instructions);
-        setThinking(prefs.thinking);
+        setProvider(prefs.provider);
+        setModel(prefs.model);
+        setEffort(normalizeEffort(prefs.provider, prefs.model, prefs.effort, prefs.thinking));
         setSmartImports(prefs.smartImports);
+        setTreeSymbols(prefs.treeSymbols !== false);
+        setAutoViewSymbols(prefs.autoViewSymbols === true);
+        setPeekOnHover(prefs.peekOnHover !== false);
         setAutoBriefings(prefs.autoBriefings !== false);
         setIgnoreDependabotPrs(prefs.ignoreDependabotPrs !== false);
         setPrInactivityDays(normalizePrInactivityDays(prefs.prInactivityDays));
+        setCacheSizeMB(normalizeGitHubCacheMB(prefs.githubCacheSizeMB));
         setWatchedRepos(prefs.watchedRepos);
+        setRepositorySettings(normalizeRepositorySettings(prefs.repositorySettings));
+        setRepositoryDailyLimit(normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit));
         setNotifications(prefs.notifications);
+        setNotificationPrefs(normalizeNotificationPreferences(prefs));
         setTrayEnabled(prefs.trayEnabled);
+        setMenubar(menubarSettings(prefs));
+        setCodeIntelligence(codeIntelligenceSettings(prefs));
+        setEditor(editorPreference(prefs));
+        setTerminalApp(terminalAppPreference(prefs));
+        setTerminalRefresh(terminalRefreshesChanges(prefs));
+        setTerminalFontField(currentTerminalFont());
+        const preloads = preloadSettings(prefs);
+        setPredictNavigation(preloads.predictNavigation);
+        setPreloadAmount(preloads.amount);
+        setPrepareQueue(preloads.prepareQueue);
+        setPreloadBudgetPercent(preloads.budgetPercent);
         setBriefingDailyLimit(prefs.briefingDailyLimit ?? 10);
         setParallelReview(prefs.parallelReview);
-        setEducationMode(prefs.educationMode);
+        setResearch(researchMode(prefs.researchBeforeWriting));
+        setWriteBrief(prefs.writeBrief !== false);
         setClaudeContext(prefs.claudeContext);
         setAnalytics(prefs.analytics);
         setProactiveReviewOverrides(prefs.proactiveReviewOverrides);
         setProactiveProvider(prefs.proactiveProvider);
         setProactiveModel(prefs.proactiveModel);
         setCodexPath(prefs.codexPath);
-        setProactiveThinking(prefs.proactiveThinking);
+        setProactiveEffort(
+          normalizeEffort(
+            prefs.proactiveReviewOverrides ? prefs.proactiveProvider : prefs.provider,
+            prefs.proactiveReviewOverrides ? prefs.proactiveModel : prefs.model,
+            prefs.proactiveEffort,
+            prefs.proactiveReviewOverrides ? prefs.proactiveThinking : false
+          )
+        );
         setClaudePath(prefs.claudePath || '');
       })
       .catch(() => {
         if (active) setLoadState('error');
       });
+    void workbenchStore.refresh().catch(() => {});
     // Detection is optional: an unavailable tool must not prevent editing settings.
     void window.electronAPI
       .detectBinaryPath('claude')
@@ -283,6 +397,8 @@ export function SettingsDialog({
           const next = { ...current, ...patch };
           await window.electronAPI.savePreferences(next);
           lastSaved.current = next;
+          preferencesUpdated(next);
+          void workbenchStore.refresh().catch(() => {});
         } catch {
           // Keep newer edits when a failed write and another edit share a field.
           pendingChanges.current = { ...patch, ...pendingChanges.current };
@@ -320,7 +436,8 @@ export function SettingsDialog({
     const saved = lastSaved.current;
     if (saved) {
       applyTheme(saved.theme);
-      applyCodeFont(saved.codeFont as CodeFont);
+      applyCodeFont(saved.codeFont);
+      setTerminalFont(terminalFontSettings(saved));
       onThemeChange?.(saved.codeTheme);
     }
     onOpenChange(false);
@@ -354,11 +471,9 @@ export function SettingsDialog({
       return;
     }
     if (watchedRepos.some((repo) => repo.toLowerCase() === name.toLowerCase())) return;
-    const next = [...watchedRepos, name];
-    setWatchedRepos(next);
+    setPendingRepository(name);
     searchRepositories('');
-    saveField({ watchedRepos: next });
-    document.getElementById('watched-repos')?.focus();
+
   }
 
   function handleSelectTheme(theme: CodeTheme) {
@@ -373,10 +488,12 @@ export function SettingsDialog({
     applyCodeFont(font);
   }
 
+  const repositoryDefaults = { prInactivityDays, ignoreDependabotPrs, autoBriefings, briefingDailyLimit, repositoryBriefingDailyLimit: repositoryDailyLimit, repositorySettings, watchedRepos, notificationSettings: notificationPrefs, provider, model, effort };
+  const unwatchedSettings = Object.keys(repositorySettings).filter(repo => !watchedRepos.some(watched => repositoryKey(watched) === repo));
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        className="settings-dialog bg-card sm:max-w-2xl"
+        className="settings-dialog bg-card"
         showCloseButton={!saving && !saveError}
         onEscapeKeyDown={(event) => {
           if (event.target instanceof Element && event.target.closest('[data-slot="combobox-content"]')) {
@@ -401,7 +518,7 @@ export function SettingsDialog({
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription aria-live="polite">
-            {saving ? 'Saving changes…' : saveError ? 'You have unsaved changes.' : 'Changes save automatically.'}
+            {saving ? 'Saving changes…' : saveError ? 'You have unsaved changes.' : 'Global settings save automatically. Repository edits have a Save button.'}
           </DialogDescription>
         </DialogHeader>
         {saveError && (
@@ -417,7 +534,7 @@ export function SettingsDialog({
             </div>
           </div>
         )}
-        {loadState === 'loading' && <p role="status">Loading settings…</p>}
+        {loadState === 'loading' && <LoadingState title="Loading settings…" />}
         {loadState === 'error' && (
           <div className="settings-load-error" role="alert">
             <p>Could not load your settings. Retry before making changes.</p>
@@ -427,54 +544,41 @@ export function SettingsDialog({
         {loadState === 'ready' && (
           <Tabs.Root
             className="settings-tabs"
+            orientation={narrowSettings ? 'horizontal' : 'vertical'}
             value={section}
             onValueChange={(value) => setSection(value as SettingsSection)}
           >
             <Tabs.List className="settings-sections" aria-label="Settings sections">
               <Tabs.Trigger value="queue">Queue &amp; briefings</Tabs.Trigger>
+              <Tabs.Trigger value="repositories">Repositories</Tabs.Trigger>
               <Tabs.Trigger value="review">Review</Tabs.Trigger>
               <Tabs.Trigger value="appearance">Appearance</Tabs.Trigger>
+              <Tabs.Trigger value="notifications">Notifications</Tabs.Trigger>
               <Tabs.Trigger value="integrations">Integrations</Tabs.Trigger>
+              <Tabs.Trigger value="sharing">Shared links</Tabs.Trigger>
+              <Tabs.Trigger value="usage">Usage</Tabs.Trigger>
+              <Tabs.Trigger value="updates">Updates</Tabs.Trigger>
+              <Tabs.Trigger value="diagnostics">Diagnostics</Tabs.Trigger>
             </Tabs.List>
-            <Tabs.Content value="queue" className="settings-panel">
-              <SettingRow label="Ignore PRs inactive for…"
-                description="Uses the last GitHub update. Keep starred PRs and any stack with a recent or starred PR. Applies to all saved views.">
-                <PrInactivitySetting days={prInactivityDays} onChange={days => {
-                  setPrInactivityDays(days); saveField({ prInactivityDays: days });
-                }} />
-              </SettingRow>
-              <SettingRow
-                label="Ignore Dependabot PRs"
-                description="Hide Dependabot PRs from the queue and automatic briefings. Keep them visible when a PR by a person builds on them."
-              >
-                <Toggle
-                  checked={ignoreDependabotPrs}
-                  ariaLabel="Ignore Dependabot PRs"
-                  onChange={() => {
-                    const next = !ignoreDependabotPrs;
-                    setIgnoreDependabotPrs(next);
-                    saveField({ ignoreDependabotPrs: next });
-                  }}
-                />
-              </SettingRow>
-              <SettingRow
-                label="Automatic briefings"
-                description="Generate short AI summaries in the background. Queue filters control which PRs and stacks are included; the daily attempt limit still applies."
-              >
-                <Toggle
-                  checked={autoBriefings}
-                  ariaLabel="Automatic briefings"
-                  onChange={() => {
-                    const next = !autoBriefings;
-                    setAutoBriefings(next);
-                    saveField({ autoBriefings: next });
-                  }}
-                />
-              </SettingRow>
-
-              <div className="flex flex-col gap-2 ml-0.5">
+            <Tabs.Content forceMount value="repositories" className="settings-panel settings-repositories">
+              <div className="repository-panel-heading">
+                <div><h2>Repositories</h2><p className="settings-description">Add repositories to your queue and set their defaults.</p></div>
+                <Button type="button" variant="outline" size="sm" onClick={() => { setAddingRepository(v => !v); requestAnimationFrame(() => document.getElementById('watched-repos')?.focus()); }}>Add repository</Button>
+              </div>
+              {pendingRepository ? <div className="repository-settings-focus repository-new-editor">
+                {pendingRepository && <RepositorySettingsEditor key={pendingRepository} repo={pendingRepository}
+                  value={repositorySettings[repositoryKey(pendingRepository)] ?? {}} defaults={repositoryDefaults} budget={budget}
+                  onCancel={() => setPendingRepository('')} action="Watch repository" onApply={value => {
+                    const next = [...watchedRepos, pendingRepository];
+                    const settings = normalizeRepositorySettings({ ...repositorySettings, [repositoryKey(pendingRepository)]: value });
+                    setWatchedRepos(next); setRepositorySettings(settings); setPendingRepository('');
+                    saveField({ watchedRepos: next, repositorySettings: settings });
+                    requestAnimationFrame(() => document.getElementById('watched-repos')?.focus());
+                  }} />}
+              </div> : <>
+              {addingRepository && <div className="repository-add">
                 <label htmlFor="watched-repos" className="text-sm font-medium text-foreground">
-                  Repositories in your queue
+                  Add a repository
                 </label>
                 <p className="settings-description">
                   Add open PRs from these repositories. This does not change your GitHub Watch subscriptions.
@@ -517,7 +621,7 @@ export function SettingsDialog({
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => addWatchedRepo(repo.fullName)}
                           >
-                            <span className="max-w-full break-words font-mono text-xs text-foreground">{repo.fullName}</span>
+                            <span className="max-w-full break-words font-mono text-xs text-foreground"><RepositoryMark repo={repo.fullName} settings={repositorySettings[repositoryKey(repo.fullName)]} /></span>
                             {repo.description && (
                               <span className="max-w-full text-xs text-muted-foreground truncate">{repo.description}</span>
                             )}
@@ -527,58 +631,97 @@ export function SettingsDialog({
                     </ul>
                   )}
                 </div>
-                {watchedRepos.length > 0 && (
-                  <ul className="flex flex-col gap-1 mt-1">
-                    {watchedRepos.map((repo) => (
-                      <li key={repo} className="flex items-center justify-between gap-2 text-sm text-foreground">
-                        <span className="min-w-0 break-words font-mono text-xs">{repo}</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const next = watchedRepos.filter((r) => r !== repo);
-                            setWatchedRepos(next);
-                            saveField({ watchedRepos: next });
-                          }}
-                          aria-label={`Remove ${repo} from your queue`}
-                          className="shrink-0 text-xs text-muted-foreground hover:text-destructive transition-colors"
-                        >
-                          Remove
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <div className="flex items-center justify-between gap-4 mt-2">
-                  <div className="flex flex-col gap-0.5">
-                    <label htmlFor="settings-briefing-limit" className="text-sm font-medium text-foreground">
-                      Daily briefing limit
-                    </label>
-                    <p className="settings-description">
-                      Maximum automatic briefing attempts per day, including retries. AI explanations do not count
-                      toward this limit.
-                    </p>
-                  </div>
-                  <input
-                    id="settings-briefing-limit"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={briefingDailyLimit}
-                    onChange={(e) => {
-                      const next = Math.max(0, Math.min(100, Math.trunc(Number(e.target.value))));
-                      setBriefingDailyLimit(next);
-                      saveField({ briefingDailyLimit: next });
-                    }}
-                    className="w-20 bg-background border border-border rounded-md px-2 py-1 text-sm text-foreground"
-                  />
+              </div>}
+                <RepositorySettingsList focused repositories={watchedRepos} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
+                  onChange={settings => { setRepositorySettings(settings); saveField({ repositorySettings: settings }); }}
+                  onRemove={repo => { const next = watchedRepos.filter(r => r !== repo); setWatchedRepos(next); saveField({ watchedRepos: next }); }} />
+                {unwatchedSettings.length > 0 && <details className="repository-retained"><summary>Settings for unwatched repositories ({unwatchedSettings.length})</summary>
+                  <p className="settings-description">These settings still apply to personal PRs and review requests. Unwatching keeps your configuration.</p>
+                  <RepositorySettingsList focused repositories={unwatchedSettings} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
+                    onChange={settings => { setRepositorySettings(settings); saveField({ repositorySettings: settings }); }} />
+                </details>}
+              </>}
+            </Tabs.Content>
+            <Tabs.Content value="queue" className="settings-panel">
+              <section className="settings-group" aria-labelledby="queue-defaults-title">
+                <div>
+                  <h2 id="queue-defaults-title">Queue defaults</h2>
+                  <p className="settings-description">Override these settings per repository in Repositories.</p>
                 </div>
+                <SettingRow label="Ignore PRs inactive for…"
+                  description="Starred PRs and PRs needed for stack context stay visible.">
+                  <PrInactivitySetting days={prInactivityDays} onChange={days => {
+                    setPrInactivityDays(days); saveField({ prInactivityDays: days });
+                  }} />
+                </SettingRow>
+                <SettingRow
+                  label="Ignore Dependabot PRs"
+                  description="Hide them from the queue and automatic briefings, unless a human-authored PR depends on them."
+                >
+                  <Toggle
+                    checked={ignoreDependabotPrs}
+                    ariaLabel="Ignore Dependabot PRs"
+                    onChange={() => {
+                      const next = !ignoreDependabotPrs;
+                      setIgnoreDependabotPrs(next);
+                      saveField({ ignoreDependabotPrs: next });
+                    }}
+                  />
+                </SettingRow>
+              </section>
+              <section className="settings-group" aria-labelledby="briefing-defaults-title">
+                <div>
+                  <h2 id="briefing-defaults-title">Briefing defaults</h2>
+                  <p className="settings-description">Short AI summaries. Repository overrides and queue filters apply.</p>
+                </div>
+                <SettingRow label="Automatic briefings">
+                  <Toggle
+                    checked={autoBriefings}
+                    ariaLabel="Automatic briefings"
+                    onChange={() => {
+                      const next = !autoBriefings;
+                      setAutoBriefings(next);
+                      saveField({ autoBriefings: next });
+                    }}
+                  />
+                </SettingRow>
 
-                <div className="mt-2 pt-3 border-t border-border flex items-center justify-between gap-4">
+                <div className="flex flex-col gap-2 ml-0.5">
+                  <div className="flex items-center justify-between gap-4 mt-2"><div><label htmlFor="settings-repository-briefing-limit" className="text-sm font-medium">Per repository, per day</label></div>
+                    <input id="settings-repository-briefing-limit" type="number" min={0} max={100} value={repositoryDailyLimit} className="w-20 shrink-0" onChange={e => { const value = Number(e.target.value); if (Number.isInteger(value) && value >= 0 && value <= 100) { setRepositoryDailyLimit(value); saveField({ repositoryBriefingDailyLimit: value }); } }} />
+                  </div>
+                  <div className="flex items-center justify-between gap-4 mt-2">
+                    <div className="flex flex-col gap-0.5">
+                      <label htmlFor="settings-briefing-limit" className="text-sm font-medium text-foreground">
+                        Overall daily limit
+                      </label>
+                      <p className="settings-description">
+                        Automatic attempts across all repositories, including retries. Manual briefings and explanations do not count. Resets at midnight.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-briefing-limit"
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={briefingDailyLimit}
+                      onChange={(e) => {
+                        const next = Math.max(0, Math.min(100, Math.trunc(Number(e.target.value))));
+                        setBriefingDailyLimit(next);
+                        saveField({ briefingDailyLimit: next });
+                      }}
+                      className="w-20 bg-background border border-border rounded-md px-2 py-1 text-sm text-foreground"
+                    />
+                  </div>
+                </div>
+              </section>
+              <section className="settings-group" aria-labelledby="briefing-model-title">
+                <h2 id="briefing-model-title">Briefing model</h2>
+                <div className="flex items-center justify-between gap-4">
                   <div className="flex flex-col gap-0.5 min-w-0">
                     <span className="text-sm font-medium text-foreground">Use a different model for briefings</span>
                     <span className="slide-meta">
-                      Choose a separate AI model for automatic briefings. Selecting a model in the queue makes reviews
-                      and briefings use that model again.
+                      When off, briefings use the explanation model.
                     </span>
                   </div>
                   <div className="shrink-0">
@@ -594,48 +737,41 @@ export function SettingsDialog({
                   </div>
                 </div>
 
-                {proactiveReviewOverrides && (
-                  <div className="flex flex-col gap-3 mt-1">
-                    {PROVIDER_IDS.map((id) => (
-                      <div key={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 slide-meta">
-                        <span className="text-muted-foreground">{PROVIDERS[id].label}</span>
-                        {PROVIDERS[id].models.map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            aria-pressed={proactiveProvider === id && proactiveModel === m.id}
-                            onClick={() => {
-                              setProactiveProvider(id);
-                              setProactiveModel(m.id);
-                              saveField({ proactiveProvider: id, proactiveModel: m.id });
-                            }}
-                            className={`pb-0.5 border-b transition-colors ${proactiveModel === m.id ? 'text-foreground border-[var(--ring)]' : 'border-transparent hover:text-foreground'}`}
-                          >
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-sm font-medium text-foreground">Deeper reasoning</span>
-                        <span className="slide-meta">Off is usually faster and cheaper for background runs.</span>
-                      </div>
-                      <div className="shrink-0">
-                        <Toggle
-                          checked={proactiveThinking}
-                          ariaLabel="Proactive deeper reasoning"
-                          onChange={() => {
-                            const next = !proactiveThinking;
-                            setProactiveThinking(next);
-                            saveField({ proactiveThinking: next });
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+                <div className="flex flex-col gap-2 mt-1">
+                  {proactiveReviewOverrides ? (
+                    <ModelEffortSelect
+                      label="Briefing model"
+                      provider={proactiveProvider}
+                      model={proactiveModel}
+                      effort={proactiveEffort}
+                      onChange={(selection) => {
+                        setProactiveProvider(selection.provider);
+                        setProactiveModel(selection.model);
+                        setProactiveEffort(selection.effort);
+                        saveField({
+                          proactiveProvider: selection.provider,
+                          proactiveModel: selection.model,
+                          proactiveEffort: selection.effort,
+                        });
+                      }}
+                    />
+                  ) : (
+                    <EffortSelect
+                      label="Briefing effort"
+                      provider={provider}
+                      model={model}
+                      effort={proactiveEffort}
+                      onChange={(value) => {
+                        setProactiveEffort(value);
+                        saveField({ proactiveEffort: value });
+                      }}
+                    />
+                  )}
+                  <p className="settings-description">
+                    Higher effort can take longer. Briefing effort is set separately from explanation effort.
+                  </p>
+                </div>
+              </section>
             </Tabs.Content>
             <Tabs.Content value="review" className="settings-panel">
               <SettingRow
@@ -654,12 +790,12 @@ export function SettingsDialog({
               </SettingRow>
 
               <SettingRow
-                label="Parallel review"
-                description="Generate several review topics at once. This can speed up large reviews and uses concurrent AI requests."
+                label="Write sections in parallel"
+                description="Write several explanation sections at once. This can speed up large explanations and uses concurrent AI requests."
               >
                 <Toggle
                   checked={parallelReview}
-                  ariaLabel="Parallel review"
+                  ariaLabel="Write sections in parallel"
                   onChange={() => {
                     const next = !parallelReview;
                     setParallelReview(next);
@@ -668,17 +804,26 @@ export function SettingsDialog({
                 />
               </SettingRow>
 
+              <ResearchSettings
+                mode={research}
+                parallel={parallelReview}
+                onChange={(next) => {
+                  setResearch(next);
+                  saveField({ researchBeforeWriting: next });
+                }}
+              />
+
               <SettingRow
-                label="Explain background concepts"
-                description="Include short notes about concepts used by the code, alongside the relevant review topic."
+                label="Write a Brief"
+                description="Write a one-page Brief of each explanation with two or more sections, for readers who don’t read the code. It shows at the top of the explanation, in place of the change overview. This uses one more AI request per explanation."
               >
                 <Toggle
-                  checked={educationMode}
-                  ariaLabel="Explain background concepts"
+                  checked={writeBrief}
+                  ariaLabel="Write a Brief"
                   onChange={() => {
-                    const next = !educationMode;
-                    setEducationMode(next);
-                    saveField({ educationMode: next });
+                    const next = !writeBrief;
+                    setWriteBrief(next);
+                    saveField({ writeBrief: next });
                   }}
                 />
               </SettingRow>
@@ -698,13 +843,77 @@ export function SettingsDialog({
                 />
               </SettingRow>
 
-              <SettingRow label="Deeper review reasoning" description="Give detailed reviews more reasoning time.">
+              <div className="flex flex-col gap-2 py-1">
+                <span className="text-sm font-medium text-foreground">Explanation model and effort</span>
+                <p className="settings-description">
+                  Used for explanations, chat, and interactive diagrams. Higher effort allows more reasoning time and
+                  can take longer.
+                </p>
+                <ModelEffortSelect
+                  label="Explanation model"
+                  provider={provider}
+                  model={model}
+                  effort={effort}
+                  onChange={(selection) => {
+                    setProvider(selection.provider);
+                    setModel(selection.model);
+                    setEffort(selection.effort);
+                    saveField(selection);
+                  }}
+                />
+              </div>
+              <SettingRow
+                label="Show changed symbols in the file tree"
+                description="List the functions and classes each file’s changes touch under it in the Changes file tree, with Viewed ticks shared with the file’s outline."
+                beta
+              >
                 <Toggle
-                  checked={thinking}
-                  ariaLabel="Deeper review reasoning"
+                  checked={treeSymbols}
+                  ariaLabel="Show changed symbols in the file tree"
                   onChange={() => {
-                    setThinking(!thinking);
-                    saveField({ thinking: !thinking });
+                    const next = !treeSymbols;
+                    setTreeSymbols(next);
+                    saveField({ treeSymbols: next });
+                  }}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Mark a symbol viewed after you scroll through it"
+                description={
+                  treeSymbols
+                    ? 'Tick a changed function or class Viewed once all of its changed lines have been on screen and you have stayed on it for a moment. As with your own ticks, the last one marks the file viewed, and a symbol you untick stays unticked.'
+                    : 'Turn on “Show changed symbols in the file tree” to use this.'
+                }
+                beta
+              >
+                <Toggle
+                  checked={treeSymbols && autoViewSymbols}
+                  disabled={!treeSymbols}
+                  ariaLabel="Mark a symbol viewed after you scroll through it"
+                  onChange={() => {
+                    const next = !autoViewSymbols;
+                    setAutoViewSymbols(next);
+                    saveField({ autoViewSymbols: next });
+                  }}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Peek at a symbol when you rest the pointer on it"
+                description={
+                  treeSymbols
+                    ? 'Show a symbol’s diff in a small panel beside the file tree when the pointer rests on its row. Space opens the same peek from the keyboard either way.'
+                    : 'Turn on “Show changed symbols in the file tree” to use this.'
+                }
+                beta
+              >
+                <Toggle
+                  checked={treeSymbols && peekOnHover}
+                  disabled={!treeSymbols}
+                  ariaLabel="Peek at a symbol when you rest the pointer on it"
+                  onChange={() => {
+                    const next = !peekOnHover;
+                    setPeekOnHover(next);
+                    saveField({ peekOnHover: next });
                   }}
                 />
               </SettingRow>
@@ -763,10 +972,199 @@ export function SettingsDialog({
                 />
                 <span className="text-xs text-muted-foreground">Code colors are independent of the app theme.</span>
               </div>
+              <div className="settings-field">
+                <label htmlFor="settings-diff-highlighter">Syntax highlighting</label>
+                <SearchableSelect id="settings-diff-highlighter" label="Syntax highlighting" value={diffHighlighter}
+                  describedBy="settings-diff-highlighter-description settings-diff-highlighter-restart"
+                  options={[
+                    { value: 'shiki-js', label: 'Shiki — broader language support' },
+                    { value: 'highlights', label: 'Highlights — faster rendering' },
+                  ]}
+                  onValueChange={value => {
+                    const next = resolveDiffHighlighter(value);
+                    setDiffHighlighter(next);
+                    saveField({ diffHighlighter: next });
+                  }}
+                />
+                <span id="settings-diff-highlighter-description" className="text-xs text-muted-foreground">
+                  Highlights speeds up large diffs. Unsupported languages appear as plain text. Code themes work with both.
+                </span>
+                <span id="settings-diff-highlighter-restart" className="text-xs text-muted-foreground" role="status">
+                  {!saving && !saveError && diffHighlighter !== DIFF_HIGHLIGHTER
+                    ? 'Saved. Quit and reopen Gnosis to apply.'
+                    : 'Changes take effect after you quit and reopen Gnosis.'}
+                </span>
+              </div>
+              <CodeIntelligenceSettings
+                value={codeIntelligence}
+                onChange={(next) => {
+                  setCodeIntelligence(next);
+                  saveField({ codeIntelligence: next });
+                }}
+              />
+            </Tabs.Content>
+            <Tabs.Content value="notifications" className="settings-panel">
+              <NotificationSettings
+                desktop={notifications}
+                value={notificationPrefs}
+                onDesktopChange={(next) => { setNotifications(next); saveField({ notifications: next }); }}
+                onChange={(next) => { setNotificationPrefs(next); saveField({ notificationSettings: next }); }}
+                repositorySettings={repositorySettings}
+                watchedRepos={watchedRepos}
+                onRepositorySettingsChange={(settings) => { setRepositorySettings(settings); saveField({ repositorySettings: settings }); }}
+                Row={SettingRow}
+                Toggle={Toggle}
+                onDesktopSetup={onDesktopSetup}
+              />
+              {isMac() && (
+                <section className="flex flex-col items-start gap-3" aria-labelledby="menubar-settings-title">
+                  <h3 id="menubar-settings-title" className="text-sm font-medium">Menu bar</h3>
+                  <p className="settings-description">
+                    {trayEnabled ? 'What the Gnosis icon in the menu bar does.' : 'The menu bar icon is off. Turn it on in Integrations.'}
+                  </p>
+                  <div className="settings-field">
+                    <label htmlFor="menubar-click">Clicking the icon shows</label>
+                    <SearchableSelect id="menubar-click" label="Clicking the icon shows" value={menubar.click}
+                      options={[{ value: 'panel', label: 'Summary panel' }, { value: 'menu', label: 'Classic menu' }]}
+                      onValueChange={value => {
+                        const next = { ...menubar, click: menubarSettings({ menubarSettings: { click: value } }).click };
+                        setMenubar(next);
+                        saveField({ menubarSettings: next });
+                      }}
+                    />
+                  </div>
+                  <div className="settings-field">
+                    <label htmlFor="menubar-badge">Number on the icon</label>
+                    <SearchableSelect id="menubar-badge" label="Number on the icon" value={menubar.badge} describedBy="menubar-badge-description"
+                      options={[
+                        { value: 'new', label: 'New since you last looked' },
+                        { value: 'all', label: 'Everything that needs you' },
+                        { value: 'dot', label: 'A dot only' },
+                        { value: 'none', label: 'Nothing' },
+                      ]}
+                      onValueChange={value => {
+                        const next = { ...menubar, badge: menubarSettings({ menubarSettings: { badge: value } }).badge };
+                        setMenubar(next);
+                        saveField({ menubarSettings: next });
+                      }}
+                    />
+                    <p id="menubar-badge-description" className="settings-description">Also shown on the Dock icon.</p>
+                  </div>
+                  {trayEnabled && <MenubarMissingHelp />}
+                </section>
+              )}
             </Tabs.Content>
             <Tabs.Content value="integrations" className="settings-panel">
+              <EditorSettings
+                value={editor}
+                onChange={(next, save = true) => {
+                  setEditor(next);
+                  if (save) saveField({ editor: next });
+                  else pendingChanges.current = { ...pendingChanges.current, editor: next };
+                }}
+              />
+              <TerminalSettings
+                app={terminalApp}
+                refresh={terminalRefresh}
+                onApp={(next) => {
+                  setTerminalApp(next);
+                  saveField({ terminalApp: next });
+                }}
+                onRefresh={(next) => {
+                  setTerminalRefresh(next);
+                  saveField({ terminalRefresh: next });
+                }}
+                font={terminalFont}
+                onFont={(patch) => {
+                  // Only the field changed, over the live font: a zoom still being saved keeps its size.
+                  const next = { ...currentTerminalFont(), ...patch };
+                  setTerminalFontField(next);
+                  setTerminalFont(next);
+                  saveField({ terminalFont: next });
+                }}
+              />
+              <section className="flex flex-col items-start gap-3" aria-labelledby="preloading-title">
+                <h3 id="preloading-title" className="text-sm font-medium">Preloading</h3>
+                <div className="w-full">
+                  <SettingRow
+                    label="Preload likely next pages"
+                    description="Prepares the tabs of an opened PR and anything you point at."
+                  >
+                    <Toggle
+                      checked={predictNavigation}
+                      ariaLabel="Preload likely next pages"
+                      onChange={() => {
+                        const next = !predictNavigation;
+                        setPredictNavigation(next);
+                        saveField({ predictNavigation: next });
+                      }}
+                    />
+                  </SettingRow>
+                </div>
+                <div className="settings-field">
+                  <span id="preload-amount-label">Amount</span>
+                  <div role="group" aria-labelledby="preload-amount-label" aria-describedby="preload-amount-description"
+                    className="flex flex-wrap gap-x-4 gap-y-2">
+                    {PRELOAD_AMOUNTS.map((amount) => (
+                      <Chip key={amount} active={preloadAmount === amount} onClick={() => {
+                        setPreloadAmount(amount);
+                        saveField({ preloadAmount: amount });
+                      }}>
+                        {AMOUNT_LABELS[amount].label}
+                      </Chip>
+                    ))}
+                  </div>
+                  <p id="preload-amount-description" className="settings-description">{AMOUNT_LABELS[preloadAmount].description}</p>
+                </div>
+                <div className="w-full">
+                  <SettingRow
+                    label="Prepare the top of the queue"
+                    description="Loads status, checks and files for PRs near the top of the queue."
+                  >
+                    <Toggle
+                      checked={prepareQueue}
+                      ariaLabel="Prepare the top of the queue"
+                      onChange={() => {
+                        const next = !prepareQueue;
+                        setPrepareQueue(next);
+                        saveField({ prepareQueue: next });
+                      }}
+                    />
+                  </SettingRow>
+                </div>
+                <div className="settings-field">
+                  <label htmlFor="preload-budget">Hourly GitHub budget</label>
+                  <SearchableSelect id="preload-budget" label="Hourly GitHub budget" value={String(preloadBudgetPercent)}
+                    describedBy="preload-budget-description preload-budget-spend"
+                    options={PRELOAD_BUDGET_PERCENTS.map(percent => ({ value: String(percent), label: `${percent}% of the hourly limit${percent === DEFAULT_PRELOAD_BUDGET_PERCENT ? ' (default)' : ''}` }))}
+                    onValueChange={value => {
+                      const percent = normalizePreloadBudgetPercent(Number(value));
+                      setPreloadBudgetPercent(percent);
+                      saveField({ preloadBudgetPercent: percent });
+                    }}
+                  />
+                  <p id="preload-budget-description" className="settings-description">The share of each hourly limit preloading may use. It also stops early when your limit runs low.</p>
+                  <p id="preload-budget-spend" className="settings-description" data-testid="preload-spend">
+                    {preloadUsage ? formatPreloadSpend(preloadUsage) : ''}
+                  </p>
+                </div>
+              </section>
               <section className="flex flex-col items-start gap-3" aria-labelledby="github-cache-title">
                 <h3 id="github-cache-title" className="text-sm font-medium">GitHub cache</h3>
+                <div className="settings-field">
+                  <label htmlFor="github-cache-size">Disk cache size</label>
+                  <SearchableSelect id="github-cache-size" label="Disk cache size" value={String(cacheSizeMB)}
+                    options={GITHUB_CACHE_SIZES_MB.map(size => ({ value: String(size), label: `${size >= 1024 ? `${size / 1024} GB` : `${size} MB`}${size === DEFAULT_GITHUB_CACHE_MB ? ' (default)' : ''}` }))}
+                    onValueChange={value => { const size = normalizeGitHubCacheMB(Number(value)); setCacheSizeMB(size); saveField({ githubCacheSizeMB: size }); }}
+                  />
+                  <p className="settings-description">Keep more changes, commits, and images ready to open. Older downloads are removed when the cache is full. Takes effect immediately; saved reviews and drafts are kept.</p>
+                  {storageSizes && (
+                    <p className="settings-description" data-testid="storage-sizes">
+                      On disk: GitHub cache {formatBytes(storageSizes.githubCacheBytes)} · Saved work and search{' '}
+                      {formatBytes(storageSizes.savedWorkBytes)}
+                    </p>
+                  )}
+                </div>
                 <p className="settings-description">
                   Remove downloaded PR details, changes, commits, comments, statuses, and images. Gnosis restarts
                   and fetches them again as needed. Saved reviews, briefings, bookmarks, settings, and sign-in stay.
@@ -776,6 +1174,7 @@ export function SettingsDialog({
                   {clearingCache ? 'Restarting…' : 'Clear cache & restart'}
                 </Button>
                 {cacheError && <p role="alert" className="text-sm text-[var(--color-danger)]">{cacheError}</p>}
+                <UsageHistorySettings />
               </section>
               <section className="ai-setup-guide" aria-labelledby="ai-setup-title">
                 <h3 id="ai-setup-title">Set up an AI tool</h3>
@@ -811,19 +1210,7 @@ export function SettingsDialog({
                   fails.
                 </p>
               </section>
-              <SettingRow label="Desktop notifications" description="Notify when a review completes">
-                <Toggle
-                  checked={notifications}
-                  ariaLabel="Desktop notifications"
-                  onChange={() => {
-                    const next = !notifications;
-                    setNotifications(next);
-                    saveField({ notifications: next });
-                  }}
-                />
-              </SettingRow>
-
-              <SettingRow label="Menu bar icon" description="Show review status and quick actions in the menu bar">
+              <SettingRow label="Menu bar icon" description="Show what needs you in the menu bar">
                 <Toggle
                   checked={trayEnabled}
                   ariaLabel="Menu bar icon"
@@ -890,6 +1277,9 @@ export function SettingsDialog({
                 </p>
               </div>
 
+              <HarnessEnvironmentSettings />
+
+              {onShowWalkthrough && <Button variant="outline" size="sm" onClick={onShowWalkthrough}>Show walkthrough</Button>}
               {onReplayOnboarding && (
                 <button
                   type="button"
@@ -901,7 +1291,7 @@ export function SettingsDialog({
                   }}
                   className="slide-meta hover:text-foreground transition-colors"
                 >
-                  Show getting started →
+                  Run setup again →
                 </button>
               )}
               <button
@@ -916,6 +1306,20 @@ export function SettingsDialog({
                 Open logs directory →
               </button>
               {logsError && <p role="alert" className="text-sm text-destructive">{logsError}</p>}
+            </Tabs.Content>
+            {/* Not force-mounted: the list is read from gnosis.to each time the tab opens. */}
+            <Tabs.Content value="sharing" className="settings-panel">
+              <SharedLinksSettings />
+            </Tabs.Content>
+            {/* Not force-mounted: the report is read each time the tab opens, and again as new usage lands. */}
+            <Tabs.Content value="usage" className="settings-panel">
+              <UsageReportSettings onOpenExplanation={() => handleOpenChange(false)} />
+            </Tabs.Content>
+            <Tabs.Content value="updates" className="settings-panel">
+              <UpdateSettings />
+            </Tabs.Content>
+            <Tabs.Content value="diagnostics" className="settings-panel">
+              <DiagnosticsSettings />
             </Tabs.Content>
           </Tabs.Root>
         )}

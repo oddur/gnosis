@@ -6,9 +6,13 @@ export const ContextMenu = Primitive.Root;
 export const ContextMenuTrigger = Primitive.Trigger;
 export const ContextMenuItem = Primitive.Item;
 export const ContextMenuSeparator = Primitive.Separator;
-export function ContextMenuContent({ children, ...props }: ComponentProps<typeof Primitive.Popup>) {
+export function ContextMenuContent({
+  children,
+  container,
+  ...props
+}: ComponentProps<typeof Primitive.Popup> & { container?: HTMLElement }) {
   return (
-    <Primitive.Portal>
+    <Primitive.Portal container={container}>
       <Primitive.Positioner className="entry-menu-positioner" sideOffset={4} collisionPadding={12}>
         <Primitive.Popup className="entry-menu" {...props}>
           {children}

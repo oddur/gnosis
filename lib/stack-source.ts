@@ -1,7 +1,9 @@
+import type { Octokit } from '@octokit/rest';
 import type { DiffSource } from './diffSource';
 import { GitHubDiffSource } from './github';
+import { mapBounded } from './bounded';
 import { memberPrefix, type ReviewSubject } from './workbench';
-import type { ChangedFile, FileMetadata, Provider } from './types';
+import type { ChangedFile, FileMetadata, PrMetadata, Provider } from './types';
 
 // Namespaced paths keep repeated files in different PRs distinct throughout planning,
 // hunk assignment, code links, and comments. The UI resolves them back to source paths.
@@ -11,10 +13,15 @@ export class StackDiffSource implements DiffSource {
   private sources: Map<string, GitHubDiffSource>;
   constructor(
     readonly subject: ReviewSubject,
-    token: string | null
+    token: string | null,
+    client?: Octokit,
+    /** Fresh metadata the caller just read for members, such as their access checks. */
+    verified?: ReadonlyMap<string, PrMetadata>
   ) {
     this.key = subject.members[0].url;
-    this.sources = new Map(subject.members.map((m) => [memberPrefix(m), new GitHubDiffSource(m.url, token)]));
+    this.sources = new Map(
+      subject.members.map((m) => [memberPrefix(m), new GitHubDiffSource(m.url, token, client, verified?.get(m.url))])
+    );
   }
   async getMetadata() {
     const results = await Promise.all([...this.sources.values()].map((s) => s.getMetadata()));
@@ -53,11 +60,11 @@ export class StackDiffSource implements DiffSource {
     const entry = [...this.sources].find(([prefix]) => file.startsWith(prefix));
     return entry ? { source: entry[1], path: file.slice(entry[0].length) } : undefined;
   }
-  getFileContent(file: string, ref: 'base' | 'head') {
+  getFileContent(file: string, ref: 'base' | 'head', signal?: AbortSignal) {
     const target = this.resolve(file);
-    return target ? target.source.getFileContent(target.path, ref) : Promise.resolve(null);
+    return target ? target.source.getFileContent(target.path, ref, signal) : Promise.resolve(null);
   }
-  async getFileMetadata(files: ChangedFile[]): Promise<FileMetadata[]> {
+  async getFileMetadata(files: ChangedFile[], signal?: AbortSignal): Promise<FileMetadata[]> {
     return (
       await Promise.all(
         [...this.sources].map(async ([prefix, s]) =>
@@ -69,7 +76,8 @@ export class StackDiffSource implements DiffSource {
                   ...f,
                   filename: f.filename.slice(prefix.length),
                   previous_filename: f.previous_filename?.slice(prefix.length),
-                }))
+                })),
+              signal
             )
           ).map((f) => ({
             ...f,
@@ -81,21 +89,28 @@ export class StackDiffSource implements DiffSource {
     ).flat();
   }
   async getNeighborFiles(paths: string[], contents: Record<string, string>, ref: 'base' | 'head', provider?: Provider) {
+    // Members are independent: their reads run 3 at a time, and one at a time when each may call the smart-imports
+    // model. The result keeps the members' order.
+    const members = await mapBounded(
+      [...this.sources],
+      provider ? 1 : 3,
+      async ([prefix, s]) => {
+        const local = Object.fromEntries(
+          Object.entries(contents)
+            .filter(([p]) => p.startsWith(prefix))
+            .map(([p, c]) => [p.slice(prefix.length), c])
+        );
+        const files = await s.getNeighborFiles(
+          paths.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)),
+          local,
+          ref,
+          provider
+        );
+        return Object.entries(files).map(([p, c]) => [prefix + p, c] as const);
+      }
+    );
     const out: Record<string, string> = {};
-    for (const [prefix, s] of this.sources) {
-      const local = Object.fromEntries(
-        Object.entries(contents)
-          .filter(([p]) => p.startsWith(prefix))
-          .map(([p, c]) => [p.slice(prefix.length), c])
-      );
-      const files = await s.getNeighborFiles(
-        paths.filter((p) => p.startsWith(prefix)).map((p) => p.slice(prefix.length)),
-        local,
-        ref,
-        provider
-      );
-      for (const [p, c] of Object.entries(files)) out[prefix + p] = c;
-    }
+    for (const files of members) for (const [p, c] of files) out[p] = c;
     return out;
   }
   getProjectClaudeContext(opts?: { unfiltered?: boolean }) {

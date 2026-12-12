@@ -1,5 +1,9 @@
+import { QUIET_CHANGES_KEY } from '../lib/quiet-changes';
 import { useRef } from 'react';
+import { DIFF_LAYOUT_KEYS } from '../lib/diff-layout';
+import { conflictShortcuts, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { isMac } from '../lib/platform';
 
 interface Props {
   open: boolean;
@@ -16,32 +20,46 @@ interface ShortcutGroup {
   shortcuts: Shortcut[];
 }
 
-const groups: ShortcutGroup[] = [
+/** Built on use, so the platform's modifier is read when the overlay shows, not at import. */
+const shortcutGroups = (): ShortcutGroup[] => [
   {
     heading: 'Reading',
     shortcuts: [
-      { keys: '←  →', label: 'Previous / next topic' },
-      { keys: 'j  k', label: 'Next / previous topic (vim)' },
-      { keys: 'g g', label: 'Jump to overview' },
-      { keys: 'G', label: 'Jump to last topic' },
-      { keys: '1 – 9', label: 'Jump to topic by number' },
+      { keys: '←  →', label: 'Previous / next section' },
+      { keys: 'j  k', label: 'Next / previous section (vim)' },
+      { keys: 'g g', label: 'Jump to change overview' },
+      { keys: 'G', label: 'Jump to last section' },
+      { keys: '1 – 9', label: 'Jump to section by number' },
     ],
   },
   {
     heading: 'Reviewing',
     shortcuts: [
-      { keys: 'r', label: 'Mark topic reviewed and advance' },
-      { keys: 'n', label: 'Jump to next unreviewed' },
-      { keys: 'c', label: 'Open chat for current topic' },
-      { keys: 'f', label: 'Toggle focus / split view' },
-      { keys: 'u', label: 'Switch to unified diff' },
-      { keys: 's', label: 'Switch to split diff' },
+      { keys: 'c', label: 'Open or focus chat for current section or file' },
+      { keys: 'v', label: 'Mark the section viewed and go to the next one; in a file block, mark the file and go to the next unread one' },
+      { keys: '⇧ V', label: 'Undo the last v and go back to its section' },
+      { keys: DIFF_LAYOUT_KEYS.toggle, label: 'Switch between split and unified diff' },
+      { keys: DIFF_LAYOUT_KEYS.unified, label: 'Switch to unified diff' },
+      { keys: DIFF_LAYOUT_KEYS.split, label: 'Switch to split diff' },
+      { keys: QUIET_CHANGES_KEY, label: 'Show or hide quiet changes (whitespace, formatting, comments)' },
+      { keys: isMac() ? '⌘ ⇧ G' : 'Ctrl Shift G', label: 'Regenerate the explanation with different settings' },
     ],
   },
   {
+    // The PR header's actions (#542). Each opens its confirmation or menu; nothing merges or updates without a click or Enter.
+    heading: 'PR actions',
+    shortcuts: [
+      { keys: isMac() ? '⌘ ⇧ M' : 'Ctrl Shift M', label: 'Open the merge confirmation' },
+      { keys: isMac() ? '⌘ ⇧ U' : 'Ctrl Shift U', label: 'Open the Update menu' },
+      { keys: isMac() ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
+    ],
+  },
+  { heading: 'Resolving conflicts', shortcuts: conflictShortcuts() },
+  {
     heading: 'Review controls',
     shortcuts: [
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
+      { keys: isMac() ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
+      { keys: isMac() ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
       { keys: '?', label: 'Show this cheatsheet' },
       { keys: 'Esc', label: 'Dismiss dialog or overlay' },
     ],
@@ -71,11 +89,11 @@ export function ShortcutOverlay({ open, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>
-            Use these while reviewing. Shortcuts pause when you type or open a dialog.
+            Use these while reviewing. Reading and reviewing shortcuts pause when you type or open a dialog.
           </DialogDescription>
         </DialogHeader>
         <div className="shortcut-groups">
-          {groups.map((group) => (
+          {shortcutGroups().map((group) => (
             <section key={group.heading}>
               <h3>{group.heading}</h3>
               <dl>
@@ -83,7 +101,16 @@ export function ShortcutOverlay({ open, onClose }: Props) {
                   <div key={shortcut.keys + shortcut.label}>
                     <dt>{shortcut.label}</dt>
                     <dd>
-                      <kbd className="kbd">{shortcut.keys}</kbd>
+                      {!hasGlyph(shortcut.keys) ? (
+                        <kbd className="kbd">{shortcut.keys}</kbd>
+                      ) : (
+                        <>
+                          <kbd className="kbd" aria-hidden="true">
+                            {shortcut.keys}
+                          </kbd>
+                          <span className="sr-only">{spokenKeys(shortcut.keys)}</span>
+                        </>
+                      )}
                     </dd>
                   </div>
                 ))}

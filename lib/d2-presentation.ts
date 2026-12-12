@@ -1,6 +1,7 @@
 import type { D2DiagramSpec } from './types';
 import type { D2Frame } from './d2';
 import { diagramFrameCaption } from './diagram-spec';
+import { changedLabelRanges, markChangedLabel, type LabelRange } from './d2-label-changes';
 
 export interface DiagramEntity {
   id: string;
@@ -17,7 +18,54 @@ export interface DiagramView {
   change?: string;
   evidence?: { filePath: string; startLine: number };
   focus: string[];
-  differences: { label: string; before: string; after: string }[];
+  differences: {
+    label: string;
+    before: string;
+    after: string;
+    kind: 'added' | 'changed' | 'removed';
+    ranges: LabelRange[];
+  }[];
+}
+
+/** D2 wraps its drawing in an inner SVG with its own origin. Align both SVG
+ * viewports; changing only the outer viewBox still moves the drawing inside it.
+ */
+export function alignD2FrameBounds(frames: D2Frame[]) {
+  const groups = new Map<string, D2Frame[]>();
+  for (const frame of frames) {
+    if (!frame.layoutId) continue;
+    const group = groups.get(frame.layoutId) ?? [];
+    group.push(frame);
+    groups.set(frame.layoutId, group);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    const drawings = group.flatMap((frame) => {
+      const root = new DOMParser().parseFromString(frame.svg, 'image/svg+xml').documentElement;
+      const inner = root.querySelector(':scope > svg');
+      const bounds = inner
+        ?.getAttribute('viewBox')
+        ?.trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      if (!inner || !bounds || bounds.length !== 4 || !bounds.every(Number.isFinite)) return [];
+      return [{ frame, root, inner, bounds }];
+    });
+    if (drawings.length !== group.length) continue;
+    const x = Math.min(...drawings.map((d) => d.bounds[0]));
+    const y = Math.min(...drawings.map((d) => d.bounds[1]));
+    const width = Math.max(...drawings.map((d) => d.bounds[0] + d.bounds[2])) - x;
+    const height = Math.max(...drawings.map((d) => d.bounds[1] + d.bounds[3])) - y;
+    for (const { frame, root, inner } of drawings) {
+      root.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      inner.setAttribute('viewBox', `${x} ${y} ${width} ${height}`);
+      inner.setAttribute('width', String(width));
+      inner.setAttribute('height', String(height));
+      const background = inner.querySelector(':scope > rect');
+      for (const [key, value] of Object.entries({ x, y, width, height })) background?.setAttribute(key, String(value));
+      frame.svg = new XMLSerializer().serializeToString(root);
+    }
+  }
 }
 
 /** Presentation metadata never causes an additional layout or compiler request. */
@@ -46,18 +94,26 @@ export function diagramViews(spec: D2DiagramSpec, frames: D2Frame[]): DiagramVie
             label: entity.id,
             before: before?.label || 'Not present',
             after: entity.label || entity.id,
+            kind: before ? 'changed' : 'added',
+            ranges: changedLabelRanges(before?.label ?? '', entity.label),
           });
         }
         old.delete(entity.id);
       }
       for (const entity of old.values())
-        differences.push({ label: entity.id, before: entity.label || entity.id, after: 'Removed' });
+        differences.push({
+          label: entity.id,
+          before: entity.label || entity.id,
+          after: 'Removed',
+          kind: 'removed',
+          ranges: [],
+        });
     }
     return {
       key: `${frame.id}:${index}`,
       frame,
       title: caption?.title || (i === 0 ? 'Overview' : frame.name.replace(/_/g, ' ')),
-      description: caption?.description || spec.caption || '',
+      description: caption ? caption.description : i === 0 ? spec.caption || '' : '',
       change: caption?.change,
       evidence: caption?.evidence,
       focus: caption?.focus ?? frame.entities.filter((entity) => entity.emphasized).map((entity) => entity.id),
@@ -89,8 +145,14 @@ export function tagDiagramEntities(root: Element, entities: DiagramEntity[]) {
 }
 
 /** Spotlight the existing SVG without changing positions, bounds, or zoom. */
-export function focusDiagram(svg: string, entities: DiagramEntity[], requested: string[]) {
-  const active = new Set(requested.filter((id) => entities.some((entity) => entity.id === id)));
+export function focusDiagram(
+  svg: string,
+  entities: DiagramEntity[],
+  requested: string[],
+  differences: DiagramView['differences'] = []
+) {
+  const changes = new Map(differences.filter((d) => d.kind !== 'removed').map((d) => [d.label, d]));
+  const active = new Set([...requested, ...changes.keys()].filter((id) => entities.some((entity) => entity.id === id)));
   if (!active.size) return svg;
   for (const entity of entities) {
     if (active.has(entity.id)) {
@@ -103,6 +165,11 @@ export function focusDiagram(svg: string, entities: DiagramEntity[], requested: 
     const id = group.getAttribute('data-d2-entity') ?? '';
     const parent = [...active].some((child) => child.startsWith(`${id}.`));
     group.setAttribute('data-d2-focus', active.has(id) ? 'active' : parent ? 'boundary' : 'context');
+    const difference = changes.get(id);
+    if (difference) {
+      group.setAttribute('data-d2-change', difference.kind);
+      markChangedLabel(group, difference.after, difference.ranges);
+    }
   }
   return new XMLSerializer().serializeToString(doc.documentElement);
 }

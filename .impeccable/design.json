@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-22T20:26:16.440Z",
+  "generatedAt": "2026-10-27T12:25:35.216Z",
   "title": "Design System: Gnosis",
   "extensions": {
     "colorMeta": {
@@ -218,61 +218,61 @@
         "role": "semantic",
         "displayName": "Success",
         "tonalRamp": [
-          "oklch(0.15 0.11000 145.00)",
-          "oklch(0.26 0.11000 145.00)",
-          "oklch(0.38 0.11000 145.00)",
-          "oklch(0.49 0.11000 145.00)",
-          "oklch(0.61 0.11000 145.00)",
-          "oklch(0.72 0.11000 145.00)",
-          "oklch(0.84 0.11000 145.00)",
-          "oklch(0.95 0.11000 145.00)"
+          "oklch(0.15 0.04807 150.02)",
+          "oklch(0.26 0.08333 150.02)",
+          "oklch(0.38 0.11217 150.02)",
+          "oklch(0.49 0.11217 150.02)",
+          "oklch(0.61 0.11217 150.02)",
+          "oklch(0.72 0.11217 150.02)",
+          "oklch(0.84 0.07179 150.02)",
+          "oklch(0.95 0.02243 150.02)"
         ]
       },
       "danger": {
         "role": "semantic",
         "displayName": "Danger",
         "tonalRamp": [
-          "oklch(0.15 0.18000 22.00)",
-          "oklch(0.26 0.18000 22.00)",
-          "oklch(0.38 0.18000 22.00)",
-          "oklch(0.49 0.18000 22.00)",
-          "oklch(0.61 0.18000 22.00)",
-          "oklch(0.72 0.18000 22.00)",
-          "oklch(0.84 0.18000 22.00)",
-          "oklch(0.95 0.18000 22.00)"
+          "oklch(0.15 0.07676 20.27)",
+          "oklch(0.26 0.13306 20.27)",
+          "oklch(0.38 0.17911 20.27)",
+          "oklch(0.49 0.17911 20.27)",
+          "oklch(0.61 0.17911 20.27)",
+          "oklch(0.72 0.17911 20.27)",
+          "oklch(0.84 0.11463 20.27)",
+          "oklch(0.95 0.03582 20.27)"
         ]
       },
       "warning": {
         "role": "semantic",
         "displayName": "Warning",
         "tonalRamp": [
-          "oklch(0.15 0.14000 55.00)",
-          "oklch(0.26 0.14000 55.00)",
-          "oklch(0.38 0.14000 55.00)",
-          "oklch(0.49 0.14000 55.00)",
-          "oklch(0.61 0.14000 55.00)",
-          "oklch(0.72 0.14000 55.00)",
-          "oklch(0.84 0.14000 55.00)",
-          "oklch(0.95 0.14000 55.00)"
+          "oklch(0.15 0.04503 75.60)",
+          "oklch(0.26 0.07805 75.60)",
+          "oklch(0.38 0.10506 75.60)",
+          "oklch(0.49 0.10506 75.60)",
+          "oklch(0.61 0.10506 75.60)",
+          "oklch(0.72 0.10506 75.60)",
+          "oklch(0.84 0.06724 75.60)",
+          "oklch(0.95 0.02101 75.60)"
         ]
       },
       "info": {
         "role": "semantic",
         "displayName": "Info",
         "tonalRamp": [
-          "oklch(0.15 0.10000 300.00)",
-          "oklch(0.26 0.10000 300.00)",
-          "oklch(0.38 0.10000 300.00)",
-          "oklch(0.49 0.10000 300.00)",
-          "oklch(0.61 0.10000 300.00)",
-          "oklch(0.72 0.10000 300.00)",
-          "oklch(0.84 0.10000 300.00)",
-          "oklch(0.95 0.10000 300.00)"
+          "oklch(0.15 0.06646 298.76)",
+          "oklch(0.26 0.11519 298.76)",
+          "oklch(0.38 0.15507 298.76)",
+          "oklch(0.49 0.15507 298.76)",
+          "oklch(0.61 0.15507 298.76)",
+          "oklch(0.72 0.15507 298.76)",
+          "oklch(0.84 0.09924 298.76)",
+          "oklch(0.95 0.03101 298.76)"
         ]
       },
       "dark-primary": {
         "role": "primary",
-        "displayName": "Workbench blue — Dark",
+        "displayName": "Workbench blue \u2014 Dark",
         "tonalRamp": [
           "oklch(0.15 0.09508 267.78)",
           "oklch(0.26 0.09508 267.78)",
@@ -484,71 +484,71 @@
         "role": "semantic",
         "displayName": "Dark Success",
         "tonalRamp": [
-          "oklch(0.15 0.10000 145.00)",
-          "oklch(0.26 0.10000 145.00)",
-          "oklch(0.38 0.10000 145.00)",
-          "oklch(0.49 0.10000 145.00)",
-          "oklch(0.61 0.10000 145.00)",
-          "oklch(0.72 0.10000 145.00)",
-          "oklch(0.84 0.10000 145.00)",
-          "oklch(0.95 0.10000 145.00)"
+          "oklch(0.15 0.04575 151.93)",
+          "oklch(0.26 0.07931 151.93)",
+          "oklch(0.38 0.10676 151.93)",
+          "oklch(0.49 0.10676 151.93)",
+          "oklch(0.61 0.10676 151.93)",
+          "oklch(0.72 0.10676 151.93)",
+          "oklch(0.84 0.06833 151.93)",
+          "oklch(0.95 0.02135 151.93)"
         ]
       },
       "dark-danger": {
         "role": "semantic",
         "displayName": "Dark Danger",
         "tonalRamp": [
-          "oklch(0.15 0.16000 22.00)",
-          "oklch(0.26 0.16000 22.00)",
-          "oklch(0.38 0.16000 22.00)",
-          "oklch(0.49 0.16000 22.00)",
-          "oklch(0.61 0.16000 22.00)",
-          "oklch(0.72 0.16000 22.00)",
-          "oklch(0.84 0.16000 22.00)",
-          "oklch(0.95 0.16000 22.00)"
+          "oklch(0.15 0.05138 13.70)",
+          "oklch(0.26 0.08905 13.70)",
+          "oklch(0.38 0.11988 13.70)",
+          "oklch(0.49 0.11988 13.70)",
+          "oklch(0.61 0.11988 13.70)",
+          "oklch(0.72 0.11988 13.70)",
+          "oklch(0.84 0.07672 13.70)",
+          "oklch(0.95 0.02398 13.70)"
         ]
       },
       "dark-warning": {
         "role": "semantic",
         "displayName": "Dark Warning",
         "tonalRamp": [
-          "oklch(0.15 0.12000 55.00)",
-          "oklch(0.26 0.12000 55.00)",
-          "oklch(0.38 0.12000 55.00)",
-          "oklch(0.49 0.12000 55.00)",
-          "oklch(0.61 0.12000 55.00)",
-          "oklch(0.72 0.12000 55.00)",
-          "oklch(0.84 0.12000 55.00)",
-          "oklch(0.95 0.12000 55.00)"
+          "oklch(0.15 0.05015 87.43)",
+          "oklch(0.26 0.08692 87.43)",
+          "oklch(0.38 0.11701 87.43)",
+          "oklch(0.49 0.11701 87.43)",
+          "oklch(0.61 0.11701 87.43)",
+          "oklch(0.72 0.11701 87.43)",
+          "oklch(0.84 0.07489 87.43)",
+          "oklch(0.95 0.02340 87.43)"
         ]
       },
       "dark-info": {
         "role": "semantic",
         "displayName": "Dark Info",
         "tonalRamp": [
-          "oklch(0.15 0.10000 300.00)",
-          "oklch(0.26 0.10000 300.00)",
-          "oklch(0.38 0.10000 300.00)",
-          "oklch(0.49 0.10000 300.00)",
-          "oklch(0.61 0.10000 300.00)",
-          "oklch(0.72 0.10000 300.00)",
-          "oklch(0.84 0.10000 300.00)",
-          "oklch(0.95 0.10000 300.00)"
+          "oklch(0.15 0.04441 300.64)",
+          "oklch(0.26 0.07699 300.64)",
+          "oklch(0.38 0.10363 300.64)",
+          "oklch(0.49 0.10363 300.64)",
+          "oklch(0.61 0.10363 300.64)",
+          "oklch(0.72 0.10363 300.64)",
+          "oklch(0.84 0.06633 300.64)",
+          "oklch(0.95 0.02073 300.64)"
         ]
       }
     },
     "typographyMeta": {
       "headline": {
         "displayName": "headline",
-        "purpose": "Overview title."
+        "purpose": "30px overview and explanation-slide titles."
       },
       "title": {
         "displayName": "title",
-        "purpose": "Review title."
+        "purpose": "24px page titles; compact inspection headers retain their dense role."
       },
       "title-compact": {
         "displayName": "title-compact",
-        "purpose": "Briefing, dialog, chat, and explainer headings; 18px with multiline leading."
+        "purpose": "20px briefing, dialog, chat, and explainer headings with multiline leading."
       },
       "body": {
         "displayName": "body",
@@ -556,7 +556,11 @@
       },
       "prose": {
         "displayName": "prose",
-        "purpose": "16px review narratives, PR descriptions, overview summaries, and chat; 68ch measure with shared dark-mode tuning."
+        "purpose": "16px review narratives, PR descriptions, and overview summaries; 68ch measure with shared dark-mode tuning."
+      },
+      "chat": {
+        "displayName": "chat",
+        "purpose": "14px chat questions and answers in the side panel (--type-chat), 1.6 leading (1.65 dark); quiet 16/15/14px headings at weight 650; code on the shared 13px tier."
       },
       "label-row": {
         "displayName": "label-row",
@@ -569,6 +573,18 @@
       "mono": {
         "displayName": "mono",
         "purpose": "Selected code family; diffs and Markdown blocks share 13px/20px rem tokens."
+      },
+      "entity-label": {
+        "displayName": "Entity label",
+        "purpose": "Copyable GitHub users, repositories, and PR numbers."
+      },
+      "entity-code": {
+        "displayName": "Entity code",
+        "purpose": "Copyable branch names and commit SHAs."
+      },
+      "reading-heading": {
+        "displayName": "Reading headings",
+        "purpose": "At 16px prose, H1\u2013H6 use 28/24/21/19/17/16px, weight 650, 1.3 leading. Preserve source visual levels when semantic headings are scoped."
       }
     },
     "shadows": [
@@ -600,6 +616,16 @@
         "purpose": "Progress when completion is unknown; disabled under reduced motion."
       },
       {
+        "name": "task-row-running",
+        "value": "rotate 1.4s linear infinite",
+        "purpose": "The Task Rows running mark; rests as a half-filled circle under reduced motion."
+      },
+      {
+        "name": "activity-capsule",
+        "value": "160ms ease-out",
+        "purpose": "The title bar Activity capsule and its panel appearing; disabled under reduced motion."
+      },
+      {
         "name": "dialog",
         "value": "200ms",
         "purpose": "Existing dialog entry and exit duration."
@@ -611,8 +637,9 @@
         "value": "1100px"
       },
       {
-        "name": "review-pane-tabs",
-        "value": "1000px"
+        "name": "explanation-reader-stacked",
+        "value": "850px",
+        "purpose": "Reader container width, including beside chat; stack section prose then code and disable column stickiness."
       },
       {
         "name": "queue-icon-rail",
@@ -704,6 +731,14 @@
       "description": "The library card primitive; queue rows remain flat and compact.",
       "html": "<section class=\"ds-card\"><div class=\"ds-card-header\"><h3 class=\"ds-card-title\">Review settings</h3><p class=\"ds-card-description\">Choose how code appears.</p></div></section>",
       "css": ".ds-card { display:flex; flex-direction:column; gap:24px; padding:24px 0; border:1px solid var(--border, #e1e5ec); border-radius:calc(var(--radius, .4rem) + 4px); background:var(--card, #fff); color:var(--foreground, #242a35); font-family:var(--font-sans, 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif); box-shadow:0 1px 3px 0 rgb(0 0 0 / .1), 0 1px 2px -1px rgb(0 0 0 / .1); } .ds-card-header { display:grid; gap:8px; padding:0 24px; } .ds-card-title { margin:0; font-size:15px; font-weight:600; line-height:1.375; } .ds-card-description { margin:0; color:var(--muted-foreground, #626b7b); font-size:14px; line-height:1.5; }"
+    },
+    {
+      "name": "Copyable entity badge",
+      "kind": "chip",
+      "refersTo": "entity-badge-code",
+      "description": "Branch metadata copies the exact branch name. The app supplies clipboard actions, context menus, delayed tooltips, and transient result icons. This preview shows hover and keyboard focus.",
+      "html": "<button type=\"button\" class=\"ds-entity-badge\" aria-label=\"Copy branch name: feature/review-navigation\"><span class=\"ds-entity-icon\" aria-hidden=\"true\"><span class=\"ds-entity-identity\"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M6 3v12\"/><circle cx=\"18\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M18 9a9 9 0 0 1-9 9\"/></svg></span><span class=\"ds-entity-copy\" aria-hidden=\"true\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/></svg></span></span><span class=\"ds-entity-value\" aria-hidden=\"true\"><span class=\"ds-entity-start\">feature/revie</span><span class=\"ds-entity-tail\"><span>w-navigation</span></span></span></button>",
+      "css": ".ds-entity-badge { display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:min(100%, 32ch); min-height:24px; padding:2px 5px; border:1px solid transparent; border-radius:var(--radius-sm, calc(.4rem - 4px)); background:var(--accent, #eaf0ff); color:var(--accent-foreground, #24469c); font-family:var(--font-mono, 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace); font-size:var(--type-caption, .75rem); font-weight:500; line-height:1.4; vertical-align:middle; text-align:left; cursor:copy; } .ds-entity-badge:hover { border-color:var(--input, #d5dbe5); background:var(--accent, #eaf0ff); color:var(--accent-foreground, #24469c); } .ds-entity-badge:focus-visible { outline:2px solid var(--ring, #345fc1); outline-offset:2px; } .ds-entity-icon { display:inline-grid; flex-shrink:0; } .ds-entity-identity,.ds-entity-copy { display:inline-flex; align-items:center; justify-content:center; grid-area:1 / 1; } .ds-entity-copy { opacity:0; } .ds-entity-badge:hover .ds-entity-copy,.ds-entity-badge:focus-visible .ds-entity-copy,.ds-entity-badge[data-copy-state=copied] .ds-entity-copy,.ds-entity-badge[data-copy-state=failed] .ds-entity-copy { opacity:1; } .ds-entity-badge[data-copy-state=failed] { color:var(--destructive, oklch(0.55 0.16 25)); } .ds-entity-value { display:inline-flex; min-width:0; overflow:hidden; white-space:nowrap; } .ds-entity-start { min-width:0; overflow:hidden; text-overflow:ellipsis; } .ds-entity-tail { display:flex; justify-content:flex-end; flex-shrink:0; max-width:45%; overflow:hidden; } .ds-entity-tail > span { flex-shrink:0; } .ds-entity-badge:hover .ds-entity-identity,.ds-entity-badge:focus-visible .ds-entity-identity,.ds-entity-badge[data-copy-state=copied] .ds-entity-identity,.ds-entity-badge[data-copy-state=failed] .ds-entity-identity { opacity:0; }"
     }
   ],
   "narrative": {
@@ -723,13 +758,18 @@
       },
       {
         "name": "The Reading Rule",
-        "body": "Keep explanations readable within their pane. Use restrained headings and bounded prose widths.",
+        "body": "Make titles, sections, subsections, and body text distinguishable before the user reads the words. Keep explanations within a 68ch column and preserve reflow at 200% zoom.",
         "section": "typography"
       },
       {
         "name": "The Surface Rule",
         "body": "Use borders and tonal layers for the main workspace. Reserve existing shadows for the primitives that already use them.",
         "section": "elevation"
+      },
+      {
+        "name": "The Entity Copy Rule",
+        "body": "Use badges for app-owned identifiers. Preserve navigation on titles, rows, and breadcrumbs, and preserve authored prose, generated prose, and code.",
+        "section": "components"
       }
     ],
     "dos": [

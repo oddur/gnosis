@@ -1,7 +1,9 @@
 import { SearchableSelect } from './SearchableSelect';
+import { SubjectIcon } from './SubjectIcon';
+import { conflictStateFrom } from '../lib/merge-conflicts';
 import { PrEntryActions, type PrGenerationActionsFor } from './PrEntryActions';
-import { PrDetails } from './PrDetails';
-import { memberReadiness } from './PrReadiness';
+import { PrDetails, type PrOverviewContent } from './PrDetails';
+import { memberReadiness } from '../lib/merge-readiness';
 import type { ReviewSubject } from '../lib/workbench';
 import type { PrStatus } from '../lib/types';
 import type { QueueSignals } from '../lib/queue-signals';
@@ -16,7 +18,6 @@ export function PrSubjectDetails({
   statuses = {},
   statusErrors = {},
   onRetryStatus,
-  showReadiness = true,
   compactIdentity = false,
   statusChecking = false,
   signals = [],
@@ -28,17 +29,18 @@ export function PrSubjectDetails({
   generationActions,
   onReview,
   reviewDisabled,
+  overview,
 }: {
   subject: ReviewSubject;
   generationActions?: PrGenerationActionsFor;
   onReview?: (member: ReviewSubject['members'][number]) => void;
   reviewDisabled?: boolean;
+  overview?: PrOverviewContent;
   activeUrl: string;
   onSelect: (url: string) => void;
   statuses?: Partial<Record<string, PrStatus>>;
   statusErrors?: Record<string, string>;
   onRetryStatus?: () => void;
-  showReadiness?: boolean;
   compactIdentity?: boolean;
   statusChecking?: boolean;
   signals?: QueueSignals[];
@@ -76,7 +78,7 @@ export function PrSubjectDetails({
                     <span className="pr-stack-number">{i + 1}</span>
                     <span>
                       <strong>
-                        #{m.number} {m.title}
+                        <SubjectIcon kind="pr" pr={m} />#{m.number} {m.title}
                       </strong>
                       <small>{relationship(m.url)}</small>
                       {onRetryStatus && <MemberReviewStatus member={m} signals={signals.find(s => s.url === m.url && s.headSha === m.headSha) ?? statuses[m.url]?.signals} checking={statusChecking && !statusErrors[m.url]} />}
@@ -93,7 +95,7 @@ export function PrSubjectDetails({
           {!compactIdentity && <div className="pr-stack-select">
             <label htmlFor="pr-stack-member">PR in stack</label>
             <SearchableSelect id="pr-stack-member" label="PR in stack" value={member.url} onValueChange={onSelect}
-              options={subject.members.map((m, i) => ({ value: m.url,
+              options={subject.members.map((m, i) => ({ value: m.url, kind: 'pr' as const, pr: m,
                 label: `${i + 1} of ${subject.members.length} · #${m.number} · ${memberReadiness(
                   m, statuses[m.url], statusErrors[m.url], signals.find(s => s.url === m.url)
                 )} — ${m.title}` }))}
@@ -117,12 +119,13 @@ export function PrSubjectDetails({
           <MemberReviewStatus member={member} signals={signals.find(s => s.url === member.url && s.headSha === member.headSha) ?? statuses[member.url]?.signals} checking={statusChecking && !statusErrors[member.url]} />
         </div>}
         <PrDetails
-          showReadiness={showReadiness}
+          overview={overview}
           key={member.url}
           member={member}
           starControl={
             stacked && starredUrls && onStarChange ? (
-              <PrEntryActions {...generationActions?.([member])} onReview={onReview} reviewDisabled={reviewDisabled} members={[member]} starredUrls={starredUrls} busy={starBusy || muteBusy} onStarChange={onStarChange} onMute={onMute} />
+              <PrEntryActions {...generationActions?.([member])} onReview={onReview} reviewDisabled={reviewDisabled} members={[member]} starredUrls={starredUrls} busy={starBusy || muteBusy} onStarChange={onStarChange} onMute={onMute}
+                conflictState={conflictStateFrom([...signals, statuses[member.url]?.signals])} />
             ) : undefined
           }
           showTitle={stacked}

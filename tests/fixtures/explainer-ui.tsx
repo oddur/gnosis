@@ -6,6 +6,8 @@ import type { GenerateExplainerRequest } from '../../lib/types';
 
 Object.defineProperty(window, 'electronAPI', {
   value: {
+    // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+    platform: 'darwin',
     generateExplainer: async (req: GenerateExplainerRequest) => {
       if (req.refinement === 'background') {
         await new Promise((resolve) => setTimeout(resolve, 300));

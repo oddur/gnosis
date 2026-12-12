@@ -1,0 +1,35 @@
+diff --git a/internal/notify/sender.go b/internal/notify/sender.go
+index 417a8ed..bba0f2f 100644
+--- a/internal/notify/sender.go
++++ b/internal/notify/sender.go
+@@ -5,6 +5,7 @@ import (
+ 	"context"
+ 	"fmt"
+ 	"net/http"
++	"time"
+ 
+ 	"example.com/hooks/internal/retry"
+ )
+@@ -35,7 +36,21 @@ func (s *Sender) post(ctx context.Context, body []byte) error {
+ 	return nil
+ }
+ 
++const (
++	maxAttempts = 3
++	retryDelay  = 2 * time.Second
++)
++
+ // Deliver sends one notification, retrying failed attempts.
+ func (s *Sender) Deliver(ctx context.Context, body []byte) error {
+-	return retry.Do(ctx, func() error { return s.post(ctx, body) })
++	var err error
++	for attempt := 1; attempt <= maxAttempts; attempt++ {
++		if err = s.post(ctx, body); err == nil {
++			return nil
++		}
++		if attempt < maxAttempts {
++			time.Sleep(retryDelay)
++		}
++	}
++	return fmt.Errorf("after %d attempts: %w", maxAttempts, err)
+ }

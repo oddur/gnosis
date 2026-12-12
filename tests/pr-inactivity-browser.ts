@@ -1,8 +1,10 @@
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { chooseWorkspaceMenuItem } from './workspace-menu';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -11,21 +13,18 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(win.webContents, code, expected, message);
   const click = async (label: string) => {
     if (/^(Unstar|Star) PR #/.test(label)) {
       return menuAction(js, `Actions for PR #${label.split('#')[1]}`, label);
     }
+    const find = `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}||b.getAttribute('title')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}||b.getAttribute('title')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 60));
   };
   const dir = path.resolve('.impeccable/review/pr-inactivity');
   fs.mkdirSync(dir, { recursive: true });
@@ -33,9 +32,8 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const setDays = async (value: string) => {
     await js(
@@ -49,7 +47,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.settings-tabs')");
   };
   try {
-    await win.loadURL(`${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&inactivity`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&inactivity`);
     await wait("document.querySelectorAll('.queue-item').length===6");
     assert.equal(
       await js('!!document.querySelector(\'[aria-label="Actions for PR #150"]\')'),
@@ -57,7 +55,7 @@ void app.whenReady().then(async () => {
       'Inactive standalone PR starts hidden'
     );
     await js("document.querySelector('.queue-disclosure').click()");
-    assert.equal(await js("document.querySelectorAll('.queue-member').length"), 3, 'Recent stack retains old members');
+    await expectValue("document.querySelectorAll('.queue-member').length", 3, 'Recent stack retains old members');
     await click('Filters');
     await wait("!!document.querySelector('.queue-inactivity-link')");
     assert.match(
@@ -76,9 +74,9 @@ void app.whenReady().then(async () => {
     await setDays('120');
     await wait('window.electronAPI.loadPreferences().then(p=>p.prInactivityDays===120)');
     await closeSettings();
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await waitForWorkbenchQueue(win.webContents);
     await click('Star PR #150');
-    await click('Settings');
+    await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("!!document.querySelector('.pr-inactivity-setting')");
     await setDays('30');
     await wait('window.electronAPI.loadPreferences().then(p=>p.prInactivityDays===30)');
@@ -86,17 +84,17 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===7");
     await click('Unstar PR #150');
     await wait("document.querySelectorAll('.queue-item').length===6");
-    await click('Settings');
+    await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("!!document.querySelector('.pr-inactivity-setting')");
     await js("document.querySelector('.pr-inactivity-setting input[type=checkbox]').click()");
     await wait('window.electronAPI.loadPreferences().then(p=>p.prInactivityDays===0)');
-    assert.equal(await js('document.querySelector(\'[aria-label="PR inactivity limit in days"]\').disabled'), true);
+    await expectValue('document.querySelector(\'[aria-label="PR inactivity limit in days"]\').disabled', true);
     await capture('never');
     await closeSettings();
     await wait("document.querySelectorAll('.queue-item').length===7");
-    win.reload();
-    await wait("document.querySelectorAll('.queue-item').length===7");
-    await click('Settings');
+    // The old document can still answer right after reload(); reloadWorkbenchPage tells the two apart.
+    await reloadWorkbenchPage(win, "document.querySelectorAll('.queue-item').length===7");
+    await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("!!document.querySelector('.pr-inactivity-setting')");
     assert.equal(await js("document.querySelector('.pr-inactivity-setting input[type=checkbox]').checked"), true);
     await js("document.querySelector('.pr-inactivity-setting input[type=checkbox]').click()");
@@ -104,7 +102,9 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
     win.setSize(640, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('narrow');
+
     assert.ok(await js('document.documentElement.scrollWidth <= window.innerWidth'));
     console.log('PR inactivity browser checks passed');
   } catch (error) {

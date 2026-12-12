@@ -4,7 +4,11 @@ import { useId } from 'react';
 import { Popover } from 'radix-ui';
 import { SlidersHorizontal } from 'lucide-react';
 import { Button } from './ui/button';
-import { DEFAULT_DIFF_APPEARANCE, diffContextLines, type DiffAppearance } from '@/lib/review-diff';
+import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, type DiffAppearance } from '@/lib/review-diff';
+import { DIFF_LAYOUT_KEYS } from '@/lib/diff-layout';
+import { SINCE_VIEWED_KEYS } from '@/lib/since-viewed-nav';
+import { anchorReader } from '@/lib/quiet-changes';
+import { QuietChangesOptions } from './QuietChanges';
 
 const inlineDescriptions: Record<DiffAppearance['inline'], string> = {
   'word-alt': 'Highlights whole words using enhanced matching.',
@@ -27,6 +31,9 @@ export function DiffAppearanceMenu({
 }) {
   const descriptionId = useId();
   const contextDescriptionId = useId();
+  const layoutDescriptionId = useId();
+  const sinceDescriptionId = useId();
+  const noise = noiseFilterOf(value);
   const change = (next: DiffAppearance) => {
     publishDiffAppearance(next);
     onChange(next);
@@ -37,10 +44,11 @@ export function DiffAppearanceMenu({
         <Button
           size="sm"
           variant="ghost"
+          title="Diff appearance"
           className="data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
         >
           <SlidersHorizontal className="size-3.5" />
-          Diff appearance
+          <span className="toolbar-label">Diff appearance</span>
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -53,18 +61,26 @@ export function DiffAppearanceMenu({
           <h3 className="font-semibold text-sm mb-1">Diff appearance</h3>
           <p className="text-xs text-muted-foreground mb-4">Applies to all diffs. Saved automatically.</p>
           <div className="space-y-3 text-sm">
-            <label className="flex items-center justify-between gap-3">
-              Layout
-              <select
-                aria-label="Diff layout"
-                className="rounded border bg-background px-2 py-1"
-                value={layout}
-                onChange={(e) => onLayoutChange(e.target.value as Preferences['diffLayout'])}
-              >
-                <option value="unified">Unified</option>
-                <option value="split">Split</option>
-              </select>
-            </label>
+            <div>
+              <label className="flex items-center justify-between gap-3">
+                Layout
+                <select
+                  aria-label="Diff layout"
+                  aria-describedby={layoutDescriptionId}
+                  className="rounded border bg-background px-2 py-1"
+                  value={layout}
+                  onChange={(e) => onLayoutChange(e.target.value as Preferences['diffLayout'])}
+                >
+                  <option value="unified">Unified</option>
+                  <option value="split">Split</option>
+                </select>
+              </label>
+              <p id={layoutDescriptionId} className="diff-layout-hint text-xs text-muted-foreground leading-relaxed mt-1">
+                Press <kbd className="kbd">{DIFF_LAYOUT_KEYS.toggle}</kbd> to switch, or{' '}
+                <kbd className="kbd">{DIFF_LAYOUT_KEYS.unified}</kbd> and <kbd className="kbd">{DIFF_LAYOUT_KEYS.split}</kbd>{' '}
+                to choose.
+              </p>
+            </div>
             <div>
               <label className="flex items-center justify-between gap-3">
                 Show surrounding lines
@@ -83,7 +99,8 @@ export function DiffAppearanceMenu({
                 </select>
               </label>
               <p id={contextDescriptionId} className="text-xs text-muted-foreground leading-relaxed mt-1">
-                Lines before and after each change, where available. You can reveal more in the diff.
+                Lines before and after each change, where available. Changes shows up to the 3 that GitHub sends;
+                reveal more from any gap in the diff.
               </p>
             </div>
             <label className="flex items-center justify-between gap-3">
@@ -133,6 +150,31 @@ export function DiffAppearanceMenu({
                 />
               </label>
             ))}
+            <div>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                Since you viewed
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--ring)]"
+                  aria-describedby={sinceDescriptionId}
+                  checked={value.sinceViewed !== false}
+                  onChange={(e) => change({ ...value, sinceViewed: e.target.checked })}
+                />
+              </label>
+              <p id={sinceDescriptionId} className="text-xs text-muted-foreground leading-relaxed mt-1">
+                When a file changed after you marked it viewed, marks the lines that changed since. Press{' '}
+                <kbd className="kbd">{SINCE_VIEWED_KEYS.next}</kbd> to go to the next.
+              </p>
+            </div>
+            <div className="pt-3 border-t">
+              <QuietChangesOptions
+                filter={noise}
+                onChange={(next) => {
+                  anchorReader();
+                  change({ ...value, ...next });
+                }}
+              />
+            </div>
           </div>
           <Button variant="ghost" size="sm" className="mt-4" onClick={() => change({ ...DEFAULT_DIFF_APPEARANCE })}>
             Reset appearance

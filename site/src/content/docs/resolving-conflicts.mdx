@@ -1,0 +1,95 @@
+---
+title: Resolving conflicts
+description: Resolve merge conflicts with proposals that you check before Gnosis pushes.
+order: 9
+---
+
+When a PR has merge conflicts with its base branch, Gnosis helps you resolve them. The result is a merge commit on the PR's branch that brings in the base branch. Gnosis does not merge the PR.
+
+Two rules keep this safe:
+
+- **Gnosis never merges a conflict that it cannot prove.** An unproven proposal waits for your choice. Until you choose, the file keeps the conflict markers.
+- **Nothing is pushed until you confirm.** Only **Push merge commit**, in the **Review and push…** confirmation, pushes.
+
+You must be able to push to the PR's branch.
+
+## Open the conflicts
+
+Select **Resolve conflicts…** in the PR header, in the PR's menu, or in the stack overview.
+
+<DocShot
+  name="conflicts"
+  alt="The Conflicts view. A conflict shows the PR's version and main's version side by side. Under them are the buttons Keep PR change, Keep main's change, Keep both and Edit."
+  caption="Resolving a merge conflict: keep the PR's change, main's, or both."
+/>
+
+Gnosis puts each conflict in one of three groups:
+
+- **Merged**: the checks prove the proposal, and Gnosis used it. Select **Decide myself** to undo this.
+- **Check**: the checks do not prove the proposal. You must choose.
+- **Decide**: there is no proposal. You must choose.
+
+A proposal from a model is always **Check**, never Merged.
+
+## Resolve each conflict
+
+For each conflict, choose one:
+
+- **Keep PR change** (<Kbd keys="1" />), **Keep main's change** (<Kbd keys="2" />) or **Keep both** (<Kbd keys="3" />). The second button names your base branch.
+- **Use the proposal** (<Kbd keys="a" />). Gnosis then goes to the next conflict that needs you.
+- **Edit**, to write the result yourself. **Edit whole file** also lets you change lines outside the conflicts.
+
+| Keys | Action |
+| --- | --- |
+| <Kbd keys="u" /> | Undo |
+| <Kbd keys="j" /> <Kbd keys="k" /> | Go to the next or previous conflict |
+| <Kbd keys="n" /> <Kbd keys="p" /> | Go to the next or previous file |
+| <Kbd keys="v" /> | Compare the result with the PR, the base branch, or both |
+
+A band and a thin line at the left mark lines that neither side wrote. Read these lines carefully.
+
+### Ask a model
+
+Nothing goes to a model until you ask. Select **Ask Claude…** (the button names your model), then choose one:
+
+- **Ask Claude about 2 conflicts** asks about each open conflict. Gnosis sends each conflict, the code around it, the file path, the branch names and the PR title.
+- **Ask Claude about** *file* asks about the whole file. Gnosis sends all versions of the file (the common ancestor, the PR's, the base branch's and your draft), the PR's address, and your instructions.
+
+Gnosis does not send files or text that look like secrets.
+
+### Mark the file reviewed
+
+When no conflict is left in a file, select **Mark reviewed**, or press <Kbd keys="m" />. Gnosis saves your work as you go.
+
+By default, you also review files that have only Merged conflicts. To let Gnosis mark those files for you, clear **Review Merged-only files myself**. Press <Kbd keys="g" /> to turn it on again.
+
+## Review and push
+
+1. When every file is reviewed, select **Review and push…**, or press <Kbd keys="⌘ ↵" />. This opens the confirmation. It does not push.
+2. Read the update. It has three groups: **You decided**, **Merged for you** and **Arriving from main**.
+3. Write a commit message.
+4. Select **Push merge commit**. From the keyboard, focus the button and press <Kbd keys="⌘ ↵" />. Enter alone never pushes.
+
+**Good to know**
+
+- If someone pushed to the PR's branch after you started, Gnosis does not push. Select **Load latest changes**. The resolutions that still apply stay.
+- If new commits on the base branch cause new conflicts, Gnosis pushes nothing and shows them to you.
+
+## What Gnosis cannot resolve
+
+Gnosis cannot resolve these conflicts:
+
+- binary files, renames, deletions, and folder or file-mode conflicts
+- files larger than 1 MB
+- conflicts whose files add up to more than about 12 MB
+
+Gnosis marks them **Needs a local merge tool**, and it cannot push the update. Finish the merge on your computer with the commands that Gnosis gives you.
+
+If a PR has more than 100 conflicted files, Gnosis does not start the resolution at all. Resolve the whole merge on your computer.
+
+## Settings
+
+- **Type check**: in <Setting name="Local clone" section="Repositories" />, turn on **Type-check conflict resolutions**. Gnosis then type-checks the result with TypeScript in your local clone. A new type error moves the Merged conflicts to Check. The clone needs TypeScript in its `node_modules` and a `tsconfig.json` at its root. The type check never runs for PRs from forks.
+- **Undo an update**: in <Setting name="Undo conflict updates" section="Repositories" />, turn on **Allow undoing a conflict update with a force push**. It is off by default. **Undo this update** then resets the branch to its earlier commit, unless someone pushed after you.
+
+For all the keys, see [Keyboard shortcuts](/docs/keyboard-shortcuts/#resolving-conflicts). For conflicts in a stack, see [Stacks](/docs/stacks/#resolve-conflicts-in-a-stack).

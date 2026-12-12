@@ -1,0 +1,85 @@
+{
+  "id": "ledger-csv-export",
+  "change": "bugfix",
+  "diffPath": "diffs/ledger-csv-export.diff",
+  "title": "Quote CSV fields that hold commas or quotes in the ledger export",
+  "description": "exportLedgerCsv joined the fields with commas as they were, so a memo such as \"Acme, Inc\" split into two columns. Each field now goes through escapeCsvField, which quotes it as RFC 4180 says.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "It adds escapeCsvField and runs every field of exportLedgerCsv through it: a field holding a comma, a double quote or a line break is wrapped in double quotes, with each double quote inside it doubled.",
+      "keyFacts": [["escapeCsvField"], ["double quotes", "quoted", "quotes"]]
+    },
+    {
+      "id": "where-escape",
+      "kind": "where",
+      "question": "Which function decides whether a field is quoted?",
+      "expected": "escapeCsvField, in src/reports/csv-export.ts: it quotes a field that matches /[\",\\r\\n]/.",
+      "keyFacts": ["escapeCsvField"]
+    },
+    {
+      "id": "comma-before-after",
+      "kind": "before-after",
+      "question": "What did a memo of Acme, Inc produce in a row before this change, and what does it produce now?",
+      "expected": "Before: Acme, Inc as it is, so the row had five fields and the memo split across two columns. Now: \"Acme, Inc\" in double quotes, one field.",
+      "keyFacts": [
+        ["five fields", "two columns", "split"],
+        ["double quotes", "quoted", "in quotes"]
+      ]
+    },
+    {
+      "id": "inner-quote",
+      "kind": "edge",
+      "question": "What happens to a memo that holds a double quote?",
+      "expected": "The field is wrapped in double quotes and each double quote inside it is doubled (\"\").",
+      "keyFacts": [["doubled", "doubles", "doubling"]]
+    },
+    {
+      "id": "old-join",
+      "kind": "old-behaviour",
+      "question": "What did exportLedgerCsv do with each field before this change?",
+      "expected": "It joined the fields with commas as they were, with no quoting or escaping.",
+      "keyFacts": [["as they were", "as it is", "no quoting", "unquoted", "without quoting", "no escaping"]]
+    },
+    {
+      "id": "live-download",
+      "kind": "what",
+      "needsContext": true,
+      "question": "With the feature flags as they are, which function builds the file a user gets from the Reports page's Download button?",
+      "expected": "exportLedgerXlsx (a spreadsheet): renderLedgerDownload calls exportLedgerCsv only when legacyCsvExport is on, and config/flags.ts sets it to false.",
+      "keyFacts": ["exportLedgerXlsx"],
+      "wrongFacts": ["^\\W*exportLedgerCsv\\b"]
+    },
+    {
+      "id": "reach",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which users does this fix reach in production today?",
+      "expected": "None: the only production caller, renderLedgerDownload, calls exportLedgerCsv only when the legacyCsvExport flag is on, and it is false with nothing turning it on. Users get the spreadsheet; only the tests call the CSV export.",
+      "acceptable": ["Only users with legacyCsvExport on, and that flag is off everywhere."],
+      "keyFacts": [["legacyCsvExport", "renderLedgerDownload"]]
+    },
+    {
+      "id": "test-breaks",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which existing test does this change break, and why?",
+      "expected": "tests/csv-export.test.ts: it expects the memo Acme, Inc written as it is (2024-03-01,Sales,Acme, Inc,12.00), and the memo is now quoted.",
+      "keyFacts": ["csv-export.test.ts"]
+    }
+  ],
+  "research": {
+    "files": {
+      "src/reports/csv-export.ts": "import type { LedgerRow } from './ledger';\n\n/** The ledger as CSV text: a header line, then one line per row. */\nexport function exportLedgerCsv(rows: readonly LedgerRow[]): string {\n  const header = ['date', 'account', 'memo', 'amount'].join(',');\n  const lines = rows.map((row) => [row.date, row.account, row.memo, row.amount.toFixed(2)].join(','));\n  return [header, ...lines].join('\\n');\n}\n"
+    },
+    "context": {
+      "src/reports/ledger.ts": "export interface LedgerRow {\n  date: string;\n  account: string;\n  memo: string;\n  amount: number;\n}\n",
+      "src/reports/download.ts": "import { flags } from '../../config/flags';\nimport { exportLedgerCsv } from './csv-export';\nimport { exportLedgerXlsx } from './xlsx-export';\nimport type { LedgerRow } from './ledger';\n\n/** The ledger download behind the Reports page's Download button. */\nexport function renderLedgerDownload(rows: readonly LedgerRow[]): { filename: string; body: string | Uint8Array } {\n  // The CSV download is the old path, kept only while legacyCsvExport is on. Everyone else gets the spreadsheet.\n  if (flags.legacyCsvExport) return { filename: 'ledger.csv', body: exportLedgerCsv(rows) };\n  return { filename: 'ledger.xlsx', body: exportLedgerXlsx(rows) };\n}\n",
+      "src/reports/xlsx-export.ts": "import type { LedgerRow } from './ledger';\nimport { writeWorkbook } from '../vendor/workbook';\n\n/** The ledger as a spreadsheet: one sheet, one row per ledger row. Cells are typed, so no field needs escaping. */\nexport function exportLedgerXlsx(rows: readonly LedgerRow[]): Uint8Array {\n  return writeWorkbook('Ledger', [\n    ['date', 'account', 'memo', 'amount'],\n    ...rows.map((row) => [row.date, row.account, row.memo, row.amount]),\n  ]);\n}\n",
+      "config/flags.ts": "/** Feature flags, the same in every environment. */\nexport const flags = {\n  /** Off since the spreadsheet download shipped. Nothing turns it on. */\n  legacyCsvExport: false,\n  inlineReceipts: true,\n};\n",
+      "tests/csv-export.test.ts": "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { exportLedgerCsv } from '../src/reports/csv-export';\n\ntest('a memo with a comma is written as it is', () => {\n  const csv = exportLedgerCsv([{ date: '2024-03-01', account: 'Sales', memo: 'Acme, Inc', amount: 12 }]);\n  assert.equal(csv.split('\\n')[1], '2024-03-01,Sales,Acme, Inc,12.00');\n});\n"
+    }
+  }
+}

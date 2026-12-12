@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { LoadingIndicator } from './LoadingState';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, Pause, Play } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -8,6 +9,7 @@ import type { D2DiagramSpec } from '../lib/types';
 import { normalizeD2Diagram } from '../lib/diagram-spec';
 import { namespaceSVG } from '../lib/svg-ids';
 import { diagramViews, focusDiagram } from '../lib/d2-presentation';
+import { DiagramSourceContext } from '../lib/diagram-sources';
 
 /** Rich diagrams in the explanation pane, with optional guided board playback. */
 export function D2Diagram({
@@ -17,6 +19,8 @@ export function D2Diagram({
   onExpandedChange,
   canShowCode,
   onShowCode,
+  unavailable = 'Diagram unavailable. You can still read the explanation and code.',
+  showSourceOnError = false,
 }: {
   diagram: D2DiagramSpec;
   title?: string;
@@ -24,7 +28,15 @@ export function D2Diagram({
   onExpandedChange?: (open: boolean) => void;
   canShowCode?: (source: { filePath: string; startLine: number }) => boolean;
   onShowCode?: (source: { filePath: string; startLine: number }) => void;
+  /** What the diagram says when it cannot render; chat has no explanation to fall back on. */
+  unavailable?: string;
+  /** Open the source when the diagram cannot render, so the reader sees it as code at once. */
+  showSourceOnError?: boolean;
 }) {
+  // An exported reader draws from its snapshot (lib/diagram-sources.ts); the app renders with D2 here.
+  const provided = useContext(DiagramSourceContext).d2;
+  const draw = provided ?? renderD2;
+  const cached = provided ? () => undefined : cachedD2;
   const safe = useMemo(() => normalizeD2Diagram(diagram), [diagram]);
   const source = safe?.source ?? '';
   const instanceId = useId().replace(/[^a-zA-Z0-9]/g, '');
@@ -32,7 +44,7 @@ export function D2Diagram({
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const key = JSON.stringify([source, dark]);
   const [result, setResult] = useState<{ key: string; rendered?: D2Render; error?: string } | undefined>(() => {
-    const rendered = cachedD2(source, dark);
+    const rendered = cached(source, dark);
     return rendered ? { key, rendered } : undefined;
   });
   const [step, setStep] = useState(0);
@@ -50,7 +62,10 @@ export function D2Diagram({
   const open = expanded ?? localOpen;
   const setOpen = onExpandedChange ?? setLocalOpen;
   const svg = useMemo(
-    () => (view ? namespaceSVG(focusDiagram(view.frame.svg, view.frame.entities, view.focus), instanceId) : ''),
+    () =>
+      view
+        ? namespaceSVG(focusDiagram(view.frame.svg, view.frame.entities, view.focus, view.differences), instanceId)
+        : '',
     [view, instanceId]
   );
   useEffect(() => {
@@ -67,9 +82,9 @@ export function D2Diagram({
       setResult({ key, error: 'The saved diagram is incomplete. Regenerate this explanation to replace it.' });
       return;
     }
-    const rendered = cachedD2(source, dark);
+    const rendered = cached(source, dark);
     setResult(rendered ? { key, rendered } : undefined);
-    void renderD2(source, dark).then(
+    void draw(source, dark).then(
       (rendered) => {
         if (!cancelled) setResult({ key, rendered });
       },
@@ -162,13 +177,10 @@ export function D2Diagram({
   const explanation = view && (
     <div className="d2-caption" aria-live={playing ? 'off' : 'polite'}>
       <strong>{view.title}</strong>
-      {view.change && (
-        <p className="d2-change">
-          <b>{safe?.kind === 'comparison' ? 'What changes: ' : 'Here: '}</b>
-          {view.change}
-        </p>
+      {view.change && view.change !== view.title && view.change !== view.description && (
+        <p className="d2-change">{view.change}</p>
       )}
-      {view.description && <p>{view.description}</p>}
+      {view.description && view.description !== view.title && <p>{view.description}</p>}
       {view.evidence && onShowCode && canShowCode?.(view.evidence) && (
         <Button
           variant="link"
@@ -186,10 +198,8 @@ export function D2Diagram({
         </Button>
       )}
       {view.differences.length > 0 && (
-        <details className="d2-differences" open={view.differences.length <= 3}>
-          <summary>
-            What changed in the drawing{view.differences.length > 3 ? ` (${view.differences.length})` : ''}
-          </summary>
+        <details key={view.key} className="d2-differences">
+          <summary>Changes in this step ({view.differences.length})</summary>
           <dl>
             {view.differences.map((difference) => (
               <div key={difference.label}>
@@ -220,7 +230,13 @@ export function D2Diagram({
             aria-expanded={open}
             onClick={() => setOpen(true)}
           >
-            <div key={frame.id} className="mermaid-preview-canvas d2-frame" dangerouslySetInnerHTML={{ __html: svg }} />
+            <div
+              key={frame.layoutId ?? frame.id}
+              className="mermaid-preview-canvas d2-frame"
+              // The theme this diagram was compiled for: the browser checks wait for it after a theme change.
+              data-d2-theme={dark ? 'dark' : 'light'}
+              dangerouslySetInnerHTML={{ __html: svg }}
+            />
             <span className="mermaid-expand">
               <Maximize2 size={14} /> Expand diagram
             </span>
@@ -232,17 +248,17 @@ export function D2Diagram({
         <div className="d2-render-state" role="status">
           {current?.error ? (
             <>
-              <span>Diagram unavailable. You can still read the explanation and code.</span>
+              <span>{unavailable}</span>
               <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>
                 Retry diagram
               </Button>
             </>
           ) : (
-            'Laying out diagram…'
+            <LoadingIndicator announce={false}>Laying out diagram…</LoadingIndicator>
           )}
         </div>
       )}
-      <details className="mermaid-source d2-source">
+      <details className="mermaid-source d2-source" open={showSourceOnError && !!current?.error ? true : undefined}>
         <summary>D2 source{current?.error ? ' · render error' : ''}</summary>
         {current?.error && <p role="alert">{current.error}</p>}
         <pre>
@@ -271,7 +287,7 @@ export function D2Diagram({
             <div className="d2-render-state" role="status">
               {current?.error
                 ? 'Diagram unavailable. Close this viewer to retry or inspect the source.'
-                : 'Laying out diagram…'}
+                : <LoadingIndicator announce={false}>Laying out diagram…</LoadingIndicator>}
             </div>
           )}
           {open && frame && (
@@ -279,7 +295,7 @@ export function D2Diagram({
               <div className="d2-expanded-body">
                 <DiagramViewport
                   svg={svg}
-                  frameKey={frame.id}
+                  frameKey={frame.layoutId ?? frame.id}
                   onEntitySelect={(id) => {
                     const match = views.findIndex(
                       (item) =>

@@ -1,0 +1,75 @@
+{
+  "id": "token-refresh",
+  "change": "multi-file",
+  "diffPath": "../diagram-eval/token-refresh.diff",
+  "title": "Refresh expired access tokens with single-use refresh tokens",
+  "description": "Expired access tokens logged users out. Login now also returns a refresh token. On a 401 the API client refreshes once through POST /auth/token/refresh and repeats the request. The server rotates refresh tokens, so each one works once, and concurrent 401s on the client share one refresh.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "Login now also returns a refresh token. When a request gets a 401, the API client refreshes the tokens once through POST /auth/token/refresh and repeats the request with the new access token. The server rotates refresh tokens so each works once, and concurrent 401s on the client share one refresh.",
+      "keyFacts": [["refresh token", "refresh tokens", "/auth/token/refresh"], "401"]
+    },
+    {
+      "id": "shared-refresh",
+      "kind": "risk",
+      "question": "Why must concurrent 401s share one refresh, and what would happen if they did not?",
+      "expected": "The server rotates refresh tokens, so each works only once. A second refresh with the same token would be rejected with a 401 (\"refresh token expired or already used\"), and that request would fail.",
+      "keyFacts": [
+        ["single-use", "single use", "only once", "rotate", "rotates", "rotation", "rotated", "already used"]
+      ]
+    },
+    {
+      "id": "where-shared",
+      "kind": "where",
+      "question": "Which method makes concurrent requests share one refresh, and how?",
+      "expected": "TokenStore.refresh in client/token-store.ts: the first caller stores the refresh promise in inFlight (??=), later callers get the same promise, and finally clears inFlight.",
+      "keyFacts": [["TokenStore.refresh", "TokenStore", "inFlight"]]
+    },
+    {
+      "id": "expired-token",
+      "kind": "before-after",
+      "question": "What happens when the access token expires during a session, before and after the change?",
+      "expected": "Before: the request failed with ApiError(401) and the user was logged out. After: ApiClient.get refreshes the tokens once and repeats the request with the new access token.",
+      "keyFacts": [
+        ["ApiError", "401", "logged out"],
+        [
+          "repeats the request",
+          "repeat the request",
+          "retries the request",
+          "retry the request",
+          "resends",
+          "sends it again"
+        ]
+      ]
+    },
+    {
+      "id": "second-401",
+      "kind": "edge",
+      "question": "What happens if the repeated request gets a 401 as well?",
+      "expected": "ApiClient.get throws ApiError(401): it refreshes at most once per request and does not retry again.",
+      "keyFacts": [["ApiError", "no second refresh", "only once", "does not retry"]]
+    },
+    {
+      "id": "expired-refresh",
+      "kind": "edge",
+      "question": "What does the server do with an expired refresh token?",
+      "expected": "RefreshTokens.rotate deletes it and returns undefined, so /auth/token/refresh answers 401 \"refresh token expired or already used\".",
+      "keyFacts": [["401", "undefined", "rejects", "rejected", "refuses"]]
+    },
+    {
+      "id": "old-client",
+      "kind": "old-behaviour",
+      "question": "How did ApiClient get the access token it sent, before this change?",
+      "expected": "It took one accessToken string in its constructor and sent it as the Bearer header on every request; it could not refresh it.",
+      "keyFacts": [["constructor", "one access token", "single access token", "accessToken string", "fixed token"]]
+    }
+  ],
+  "research": {
+    "context": {
+      "server/sessions.ts": "/** Logins and short-lived access tokens. An access token expires after 15 minutes. */\nexport interface Sessions {\n  login(username: string, password: string): Promise<{ userId: string; accessToken: string } | undefined>;\n  issueAccessToken(userId: string): Promise<string>;\n}\n"
+    }
+  }
+}

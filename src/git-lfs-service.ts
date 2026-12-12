@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { childProcesses } from '../lib/child-processes';
 import type { Octokit } from '@octokit/rest';
 import { createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
 import type { LfsPointer } from '../lib/git-lfs';
@@ -186,6 +187,7 @@ export function createLfsService(fetchObject: typeof fetch = fetch) {
                   )
                 : resolve(stdout)
           );
+          childProcesses.trackChild(child);
           child.stdin?.on('error', () => {});
           child.stdin?.end(
             `version https://git-lfs.github.com/spec/v1\noid sha256:${pointer.oid}\nsize ${pointer.size}\n`

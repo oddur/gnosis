@@ -1,22 +1,25 @@
+import { normalizeEffort } from '../effort';
+import { harnessEnvironment } from './environment';
 import os from 'os';
 import { CLAUDE_MODELS } from '../models';
 import type { LLMProvider } from '../provider';
+import { claudeJsonResult, createClaudeEventHandler, readClaudeJsonResult } from './claude-events';
+import { beginModelCall } from '../model-usage-scope';
+import type { ModelUsage } from '../model-usage';
+
+export { createClaudeEventHandler };
 import { resolveBinaryPath, spawnCliStreaming, spawnCliQuick } from './shared';
 
 const INSTALL_HINT = 'Install it from claude.ai/code and authenticate with `claude auth`.';
 
+/**
+ * No tools and no MCP servers. `--tools ''` alone still loads every MCP server from the user's
+ * Claude Code settings and plugins and sends their tool schemas with each call (~144k input tokens).
+ */
+const NO_TOOLS_ARGS = ['--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
+
 function resolveClaudePath(): string {
   return resolveBinaryPath('claude', [`${os.homedir()}/.volta/bin/claude`]);
-}
-
-function makeClaudeEnv(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  delete env.CLAUDECODE;
-  // Current Claude models always use adaptive reasoning. Control effort with
-  // --effort, without an inherited environment override or fixed token budget.
-  delete env.CLAUDE_CODE_EFFORT_LEVEL;
-  delete env.MAX_THINKING_TOKENS;
-  return env;
 }
 
 export const claudeProvider: LLMProvider = {
@@ -28,71 +31,50 @@ export const claudeProvider: LLMProvider = {
     systemPrompt,
     model,
     thinking,
+    effort,
     onChunk,
     onToolUse,
+    onToolCall,
+    onToolResult,
     mcpConfigPath,
     allowedTools,
     cwd,
     nonStrictMcp,
     signal,
     isolated,
+    images,
+    jsonSchema,
+    researchTools,
+    usageKind,
+    onUsage,
   }) {
     const claudePath = resolveClaudePath();
-    let fullText = '';
-
-    let streamError = '';
-
-    function processLine(line: string): void {
-      const trimmed = line.trim();
-      if (!trimmed) return;
-      try {
-        const outer = JSON.parse(trimmed) as Record<string, unknown>;
-        if (outer.type === 'result') {
-          if (outer.is_error === true && typeof outer.result === 'string') {
-            streamError = outer.result;
-          } else if (typeof outer.result === 'string') {
-            fullText = outer.result;
-          }
-          return;
-        }
-        if (outer.type !== 'stream_event') return;
-        const inner = outer.event as Record<string, unknown> | undefined;
-        if (!inner) return;
-        if (inner.type === 'content_block_start') {
-          const block = inner.content_block as Record<string, unknown> | undefined;
-          if (block?.type === 'tool_use' && typeof block.name === 'string') {
-            onToolUse?.(block.name);
-          }
-          return;
-        }
-        if (inner.type !== 'content_block_delta') return;
-        const delta = inner.delta as Record<string, unknown> | undefined;
-        if (!delta) return;
-        if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string') {
-          onChunk?.(delta.thinking, true);
-        } else if (delta.type === 'text_delta' && typeof delta.text === 'string') {
-          fullText += delta.text;
-          onChunk?.(delta.text, false);
-        }
-      } catch {
-        // not a JSON event
-      }
-    }
+    const events = createClaudeEventHandler({ onChunk, onToolUse, onToolCall, onToolResult });
+    const processLine = (line: string) => events.processLine(line);
 
     const toolArgs: string[] = [];
-    if (isolated) {
-      toolArgs.push('--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '');
+    if (researchTools) {
+      // Only the research server's tools: its own MCP config, no built-in tools (src/research-service.ts).
+      toolArgs.push(...researchTools.args);
+      if (isolated) toolArgs.push('--setting-sources', '');
+    } else if (isolated) {
+      toolArgs.push(...NO_TOOLS_ARGS, '--setting-sources', '');
     } else if (mcpConfigPath) {
       toolArgs.push('--mcp-config', mcpConfigPath);
       if (!nonStrictMcp) toolArgs.push('--strict-mcp-config');
     }
-    if (!isolated && allowedTools && allowedTools.length > 0) {
+    if (researchTools) {
+      // Set above.
+    } else if (!isolated && allowedTools && allowedTools.length > 0) {
       toolArgs.push('--allowedTools', allowedTools.join(','));
     } else if (!isolated && !mcpConfigPath && !nonStrictMcp) {
-      // No explicit tool set AND no project-local MCP discovery → lock tools off.
-      toolArgs.push('--tools', '');
+      // No explicit tool set AND no project-local MCP discovery → lock tools and user MCP servers off.
+      toolArgs.push(...NO_TOOLS_ARGS);
     }
 
+    const env = { ...(await harnessEnvironment('claude')), ...researchTools?.env };
+    const effortArg = normalizeEffort('claude', model, effort, thinking);
+    const report = beginModelCall({ usageKind, onUsage, provider: 'claude', model, effort: effortArg, signal });
     await spawnCliStreaming({
       binPath: claudePath,
       cliName: 'Claude',
@@ -104,21 +86,42 @@ export const claudeProvider: LLMProvider = {
         '--system-prompt',
         systemPrompt,
         ...toolArgs,
+        ...(images?.length ? ['--input-format', 'stream-json'] : []),
         '--output-format',
         'stream-json',
         '--verbose',
         '--include-partial-messages',
         '--no-session-persistence',
+        ...(jsonSchema ? ['--json-schema', JSON.stringify(jsonSchema)] : []),
         '--effort',
-        thinking ? 'high' : 'low',
+        effortArg,
       ],
-      stdinContent: content,
+      stdinContent: images?.length
+        ? JSON.stringify({
+            type: 'user',
+            message: {
+              role: 'user',
+              content: [
+                { type: 'text', text: content },
+                ...images.map((image) => ({
+                  type: 'image',
+                  source: {
+                    type: 'base64',
+                    media_type: image.mediaType,
+                    data: image.base64,
+                  },
+                })),
+              ],
+            },
+          }) + '\n'
+        : content,
       processLine,
-      env: makeClaudeEnv(),
+      env,
       installHint: INSTALL_HINT,
       signal,
       handleExitError: (stderr: string) => {
         const stderrTrimmed = stderr.trim();
+        const streamError = events.getError();
         if (streamError && stderrTrimmed && !stderrTrimmed.includes(streamError)) {
           return new Error(`${streamError} — ${stderrTrimmed.slice(0, 200)}`);
         }
@@ -126,34 +129,64 @@ export const claudeProvider: LLMProvider = {
         if (stderrTrimmed) return new Error(stderrTrimmed.slice(0, 300));
         return undefined;
       },
-    });
+      // A failed or cancelled call used tokens too: whatever its stream reported is counted.
+    }).then(
+      () => report(events.getUsage()),
+      (error: unknown) => {
+        report(events.getUsage(), error ?? new Error('The call failed.'));
+        throw error;
+      }
+    );
 
-    return fullText.trim();
+    // A structured answer is returned as its JSON text, so callers parse one shape either way.
+    const structured = jsonSchema ? events.getStructured() : undefined;
+    return structured !== undefined ? JSON.stringify(structured) : events.getText().trim();
   },
 
-  quick({ content, systemPrompt, model, cwd }) {
+  async quick({ content, systemPrompt, model, cwd, usageKind, onUsage }) {
     const claudePath = resolveClaudePath();
-    return spawnCliQuick({
-      binPath: claudePath,
-      cliName: 'Claude',
-      cwd,
-      args: [
-        '-p',
-        '--model',
-        model,
-        '--system-prompt',
-        systemPrompt,
-        '--tools',
-        '',
-        '--output-format',
-        'text',
-        '--no-session-persistence',
-        '--effort',
-        'low',
-      ],
-      stdinContent: content,
-      env: makeClaudeEnv(),
-      installHint: INSTALL_HINT,
-    });
+    const env = await harnessEnvironment('claude');
+    const report = beginModelCall({ usageKind, onUsage, provider: 'claude', model, effort: 'low' });
+    let usage: ModelUsage | undefined;
+    let failure: unknown;
+    try {
+      // JSON rather than text: the same answer, with the call's usage beside it.
+      const stdout = await spawnCliQuick({
+        binPath: claudePath,
+        cliName: 'Claude',
+        cwd,
+        args: [
+          '-p',
+          '--model',
+          model,
+          '--system-prompt',
+          systemPrompt,
+          ...NO_TOOLS_ARGS,
+          '--output-format',
+          'json',
+          '--no-session-persistence',
+          '--effort',
+          'low',
+        ],
+        stdinContent: content,
+        env,
+        installHint: INSTALL_HINT,
+        // A failed call's JSON result says why, on stdout.
+        handleExitError: (stderr, stdout) => {
+          const result = claudeJsonResult(stdout);
+          usage = result?.usage;
+          if (result?.error) return new Error(result.error);
+          return stderr.trim() ? new Error(stderr.trim().slice(0, 300)) : undefined;
+        },
+      });
+      usage = claudeJsonResult(stdout)?.usage;
+      return readClaudeJsonResult(stdout).text;
+    } catch (error) {
+      failure = error ?? new Error('The call failed.');
+      throw error;
+    } finally {
+      // Failed calls used tokens too: whatever the result reported is counted.
+      report(usage, failure);
+    }
   },
 };

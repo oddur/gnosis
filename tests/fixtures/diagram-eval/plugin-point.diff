@@ -1,0 +1,174 @@
+diff --git a/src/export/csv-exporter.ts b/src/export/csv-exporter.ts
+new file mode 100644
+--- /dev/null
++++ b/src/export/csv-exporter.ts
+@@ -0,0 +1,17 @@
++import type { Exporter } from './registry';
++
++const escape = (cell: string) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
++
++export const csvExporter: Exporter = {
++  format: 'csv',
++  extension: 'csv',
++  label: 'Comma-separated values',
++  export(results) {
++    const header = ['respondent', ...results.questions.map((question) => question.label)];
++    const rows = results.responses.map((response) => [
++      response.respondentId,
++      ...results.questions.map((question) => String(response.answers[question.id] ?? '')),
++    ]);
++    return [header, ...rows].map((row) => row.map(escape).join(',')).join('\n');
++  },
++};
+diff --git a/src/export/export-command.ts b/src/export/export-command.ts
+--- a/src/export/export-command.ts
++++ b/src/export/export-command.ts
+@@ -1,15 +1,13 @@
+ import type { SurveyResults } from '../surveys/results';
++import type { ExporterRegistry } from './registry';
+ 
+-export type ExportFormat = 'csv';
+-
+-export function exportResults(results: SurveyResults, format: ExportFormat): { fileName: string; content: string } {
+-  if (format !== 'csv') throw new Error(`Unknown export format: ${format}`);
+-  const header = ['respondent', ...results.questions.map((question) => question.label)];
+-  const rows = results.responses.map((response) => [
+-    response.respondentId,
+-    ...results.questions.map((question) => String(response.answers[question.id] ?? '')),
+-  ]);
+-  const escape = (cell: string) => (/[",\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell);
+-  const content = [header, ...rows].map((row) => row.map(escape).join(',')).join('\n');
+-  return { fileName: `${results.surveyId}.csv`, content };
++/** Exports with whichever exporter registered the format; formats are no longer hard-coded here. */
++export function exportResults(
++  registry: ExporterRegistry,
++  results: SurveyResults,
++  format: string
++): { fileName: string; content: string } {
++  const exporter = registry.get(format);
++  if (!exporter) throw new Error(`Unknown export format: ${format}. Known: ${registry.formats().join(', ')}`);
++  return { fileName: `${results.surveyId}.${exporter.extension}`, content: exporter.export(results) };
+ }
+diff --git a/src/export/json-exporter.ts b/src/export/json-exporter.ts
+new file mode 100644
+--- /dev/null
++++ b/src/export/json-exporter.ts
+@@ -0,0 +1,14 @@
++import type { Exporter } from './registry';
++
++export const jsonExporter: Exporter = {
++  format: 'json',
++  extension: 'json',
++  label: 'JSON',
++  export(results) {
++    const responses = results.responses.map((response) => ({
++      respondent: response.respondentId,
++      answers: Object.fromEntries(results.questions.map((question) => [question.label, response.answers[question.id] ?? null])),
++    }));
++    return JSON.stringify({ survey: results.surveyId, responses }, null, 2);
++  },
++};
+diff --git a/src/export/registry.ts b/src/export/registry.ts
+new file mode 100644
+--- /dev/null
++++ b/src/export/registry.ts
+@@ -0,0 +1,30 @@
++import type { SurveyResults } from '../surveys/results';
++
++/** A file format that survey results can be exported to. Extensions add their own by registering one. */
++export interface Exporter {
++  /** The name users pick, e.g. "csv". Unique in a registry. */
++  format: string;
++  extension: string;
++  label: string;
++  export(results: SurveyResults): string;
++}
++
++export class ExporterRegistry {
++  private readonly exporters = new Map<string, Exporter>();
++
++  register(exporter: Exporter): () => void {
++    if (this.exporters.has(exporter.format)) throw new Error(`An exporter for ${exporter.format} is already registered`);
++    this.exporters.set(exporter.format, exporter);
++    return () => {
++      if (this.exporters.get(exporter.format) === exporter) this.exporters.delete(exporter.format);
++    };
++  }
++
++  get(format: string): Exporter | undefined {
++    return this.exporters.get(format);
++  }
++
++  formats(): string[] {
++    return [...this.exporters.keys()].sort();
++  }
++}
+diff --git a/src/extensions/host.ts b/src/extensions/host.ts
+--- a/src/extensions/host.ts
++++ b/src/extensions/host.ts
+@@ -1,8 +1,13 @@
+ import type { CommandBus } from '../commands/bus';
++import { csvExporter } from '../export/csv-exporter';
++import { jsonExporter } from '../export/json-exporter';
++import type { ExporterRegistry } from '../export/registry';
+ 
+ /** What an extension may use when it activates. */
+ export interface ExtensionContext {
+   commands: CommandBus;
++  /** Register an export format; the returned function removes it again. */
++  exporters: Pick<ExporterRegistry, 'register'>;
+ }
+ 
+ export interface Extension {
+@@ -10,6 +15,12 @@
+   activate(context: ExtensionContext): void;
+ }
+ 
++/** The built-in formats register like any extension's would. */
++export function registerBuiltInExporters(registry: ExporterRegistry): void {
++  registry.register(csvExporter);
++  registry.register(jsonExporter);
++}
++
+ export function activateExtensions(extensions: Extension[], context: ExtensionContext): void {
+   for (const extension of extensions) extension.activate(context);
+ }
+diff --git a/test/export-registry.test.ts b/test/export-registry.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/export-registry.test.ts
+@@ -0,0 +1,34 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { exportResults } from '../src/export/export-command';
++import { ExporterRegistry } from '../src/export/registry';
++import { registerBuiltInExporters } from '../src/extensions/host';
++import type { SurveyResults } from '../src/surveys/results';
++
++const results: SurveyResults = {
++  surveyId: 'lunch-poll',
++  questions: [{ id: 'q1', label: 'Favourite soup' }],
++  responses: [{ respondentId: 'p1', answers: { q1: 'Lentil, spicy' } }],
++};
++
++test('the built-in exporters produce csv and json', () => {
++  const registry = new ExporterRegistry();
++  registerBuiltInExporters(registry);
++  assert.deepEqual(registry.formats(), ['csv', 'json']);
++  assert.equal(exportResults(registry, results, 'csv').content, 'respondent,Favourite soup\np1,"Lentil, spicy"');
++  assert.equal(exportResults(registry, results, 'json').fileName, 'lunch-poll.json');
++});
++
++test('an extension can add a format and remove it again', () => {
++  const registry = new ExporterRegistry();
++  const remove = registry.register({ format: 'tsv', extension: 'tsv', label: 'Tab-separated', export: () => 'x' });
++  assert.equal(exportResults(registry, results, 'tsv').content, 'x');
++  remove();
++  assert.throws(() => exportResults(registry, results, 'tsv'), /Unknown export format/);
++});
++
++test('a format cannot be registered twice', () => {
++  const registry = new ExporterRegistry();
++  registerBuiltInExporters(registry);
++  assert.throws(() => registerBuiltInExporters(registry), /already registered/);
++});

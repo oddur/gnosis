@@ -1,3 +1,6 @@
+import { WorkspaceIcon } from './WorkspaceIcon';
+import { FileTypeIcon } from './FileTypeIcon';
+import { SubjectIcon } from './SubjectIcon';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Popover } from 'radix-ui';
@@ -12,6 +15,7 @@ import {
 } from './ui/breadcrumb';
 import { SearchableSelect } from './SearchableSelect';
 import { useReviewTrail, type ReviewCrumb } from '../lib/review-breadcrumbs';
+import { registerSettled } from '../lib/test-settled';
 
 function Segment({ crumb, current = false }: { crumb: ReviewCrumb; current?: boolean }) {
   const picker = !!crumb.select && !!crumb.options?.length;
@@ -19,11 +23,11 @@ function Segment({ crumb, current = false }: { crumb: ReviewCrumb; current?: boo
     <>
       {crumb.navigate ? (
         <BreadcrumbLink render={<button type="button" onClick={crumb.navigate} title={crumb.title ?? crumb.label} />}>
-          {crumb.label}
+          {crumb.workspaceTab ? <WorkspaceIcon tab={crumb.workspaceTab} /> : crumb.filePath ? <FileTypeIcon filePath={crumb.filePath} /> : crumb.kind ? <SubjectIcon kind={crumb.kind} pr={crumb.pr} /> : null}{crumb.label}
         </BreadcrumbLink>
       ) : !picker ? (
         <BreadcrumbPage title={crumb.title ?? crumb.label} aria-current={current ? 'page' : undefined}>
-          {crumb.label}
+          {crumb.workspaceTab ? <WorkspaceIcon tab={crumb.workspaceTab} /> : crumb.filePath ? <FileTypeIcon filePath={crumb.filePath} /> : crumb.kind ? <SubjectIcon kind={crumb.kind} pr={crumb.pr} /> : null}{crumb.label}
         </BreadcrumbPage>
       ) : null}
       {picker && (
@@ -32,7 +36,7 @@ function Segment({ crumb, current = false }: { crumb: ReviewCrumb; current?: boo
           value={crumb.value ?? ''}
           options={
             crumb.value && !crumb.options?.some((option) => option.value === crumb.value)
-              ? [{ value: crumb.value, label: crumb.title ?? crumb.label }, ...(crumb.options ?? [])]
+              ? [{ value: crumb.value, label: crumb.title ?? crumb.label, kind: crumb.kind, pr: crumb.pr, filePath: crumb.filePath, workspaceTab: crumb.workspaceTab }, ...(crumb.options ?? [])]
               : (crumb.options ?? [])
           }
           onValueChange={(value) => crumb.select?.(value)}
@@ -54,25 +58,65 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
   const measure = useRef<HTMLOListElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const signature = JSON.stringify(crumbs.map((c) => [c.id, c.label]));
+  const count = useRef(crumbs.length);
+  const shown = useRef(collapsed);
+  useLayoutEffect(() => {
+    count.current = crumbs.length;
+    shown.current = collapsed;
+  });
+  // For the browser checks: the trail's collapse matches the crumbs it shows now. The decision waits for a frame after
+  // the crumbs change, so for that frame a crumb can be on the trail that then moves into the hierarchy menu.
+  useLayoutEffect(
+    () =>
+      registerSettled('review-breadcrumbs', () => {
+        const root = container.current,
+          natural = measure.current;
+        if (!root?.isConnected || !natural || !root.checkVisibility()) return true;
+        const available = root.clientWidth,
+          needed = natural.scrollWidth;
+        // Within a pixel, rounding decides either way.
+        if (Math.abs(needed - available) <= 1) return true;
+        const overflows = count.current > 2 && needed > available;
+        return overflows === shown.current
+          ? true
+          : `the trail is ${shown.current ? 'collapsed' : 'in full'}, but its ${count.current} crumbs need ${needed}px of ${available}px`;
+      }),
+    []
+  );
   useLayoutEffect(() => {
     const root = container.current,
       natural = measure.current;
     if (!root || !natural) return;
-    const check = () => setCollapsed(crumbs.length > 2 && natural.scrollWidth > root.clientWidth);
-    const observer = new ResizeObserver(check);
+    // Widths are read once, so the first paint is right. Later widths come from the observer entries (the measuring
+    // list is max-content wide) and the decision waits for the next frame, so neither a window resize nor a change of
+    // crumbs reads layout here. Reading it as the PR tab changed forced a layout of the whole page in the click (#352).
+    let available = root.clientWidth;
+    let needed = natural.scrollWidth;
+    let frame = 0;
+    const check = () => setCollapsed(count.current > 2 && needed > available);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === root) available = Math.round(entry.contentBoxSize[0].inlineSize);
+        else needed = Math.round(entry.borderBoxSize[0].inlineSize);
+      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(check);
+    });
     observer.observe(root);
     observer.observe(natural);
     check();
-    return () => observer.disconnect();
-  }, [signature]);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, []);
   const visible = collapsed ? [crumbs[0], crumbs[crumbs.length - 1]] : crumbs;
   return (
     <Breadcrumb ref={container} aria-label="Review location" className="review-breadcrumbs">
       <ol ref={measure} className="breadcrumb-measure" aria-hidden="true" inert>
         {crumbs.map((crumb) => (
           <li key={crumb.id}>
-            <span>{crumb.label}</span>
+            {crumb.workspaceTab ? <WorkspaceIcon tab={crumb.workspaceTab} /> : crumb.filePath ? <FileTypeIcon filePath={crumb.filePath} /> : crumb.kind ? <SubjectIcon kind={crumb.kind} pr={crumb.pr} /> : null}<span>{crumb.label}</span>
             {crumb.select && <ChevronDown size={14} />}
             <ChevronRight size={14} />
           </li>

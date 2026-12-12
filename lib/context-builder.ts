@@ -1,6 +1,20 @@
+import { buildPlannerEvidence } from './review-planning';
 import type { PrMetadata, ChangedFile, ProjectClaudeContext, TopicPlan } from './types';
 import type { IndexedHunk } from './diff-parse';
 import { normalizeDiagramBrief } from './diagram-spec';
+import { publicApiPromptSection, type PublicApiFile } from './public-api';
+import type { ExplanationOutline } from './explanation-outlines';
+import {
+  affectedSymbolsSection,
+  changedDefinitions,
+  fileDefinitionsContext,
+  withCitations,
+  type AffectedSymbol,
+} from './explanation-context';
+
+/** What a file's source block holds when it shows whole definitions (#399). */
+const DEFINITIONS_HEADING =
+  'The whole definitions around this section\'s changed lines (original line numbers; other lines of the file are not shown, and are unchanged or in the diff hunks):';
 
 const CHARS_PER_TOKEN = 4;
 const MAX_TOKENS = 150_000;
@@ -11,6 +25,67 @@ function truncateFileContent(content: string, maxLines: number): string {
   const lines = content.split('\n');
   if (lines.length <= maxLines) return content;
   return lines.slice(0, maxLines).join('\n') + `\n... [truncated after ${maxLines} lines]`;
+}
+
+/** Preserve nearby source with original line numbers instead of always showing the file's first 200 lines. */
+/** Files up to this size go to a writer whole; larger ones as excerpts, or the whole definitions around a change (#399). */
+const WHOLE_FILE_CHARS = 16_000;
+
+function nearbyFileContent(content: string, hunks: IndexedHunk[], side: 'base' | 'head') {
+  if (content.length <= WHOLE_FILE_CHARS) return content;
+  const lines = content.split('\n');
+  const selected = new Set<number>();
+  for (const hunk of hunks) {
+    const match = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(hunk.expandedHunkHeader);
+    if (!match) continue;
+    const start = Number(match[side === 'base' ? 1 : 3]);
+    const countText: string | undefined = match[side === 'base' ? 2 : 4];
+    const count = Number(countText || 1);
+    for (const anchor of [start, start + count])
+      for (
+        let i = Math.max(0, anchor - 16);
+        i < Math.min(lines.length, anchor + 15) && selected.size < MAX_FILE_LINES;
+        i++
+      )
+        selected.add(i);
+  }
+  let excerpt = 'Source excerpts near changed ranges (original line numbers; omitted regions are not empty):\n';
+  for (const index of [...selected].sort((a, b) => a - b)) {
+    const line = `${index + 1}: ${lines[index]}\n`;
+    if (excerpt.length + line.length > 16_000) {
+      excerpt += '[Further surrounding source omitted; see diff hunks.]';
+      break;
+    }
+    excerpt += line;
+  }
+  return excerpt;
+}
+
+/**
+ * Focused sections (#562): only the lines around the section's own code, whatever the file's size, so the writer
+ * never reads other sections' code as plain source. Bounded like nearbyFileContent.
+ */
+function windowedFileContent(content: string, ranges: readonly { start: number; end: number; pad?: number }[], pad = 8) {
+  const lines = content.split('\n');
+  const selected = new Set<number>();
+  for (const range of ranges)
+    for (
+      let i = Math.max(0, range.start - 1 - (range.pad ?? pad));
+      i < Math.min(lines.length, range.end + (range.pad ?? pad)) && selected.size < MAX_FILE_LINES;
+      i++
+    )
+      selected.add(i);
+  let excerpt =
+    "Source near this section's code only (original line numbers; omitted lines are shown in other sections, left out, or unchanged):\n";
+  for (const index of [...selected].sort((a, b) => a - b)) {
+    const line = `${index + 1}: ${lines[index]}\n`;
+    if (excerpt.length + line.length > 16_000) {
+      excerpt += '[Further surrounding source omitted; see diff hunks.]';
+      break;
+    }
+    excerpt += line;
+  }
+  return excerpt;
 }
 
 // Render the Claude-conventions block for the prompt. Returns empty
@@ -42,6 +117,23 @@ function renderClaudeContextSection(ctx: ProjectClaudeContext | null | undefined
   return '<project_claude_context>\n' + parts.join('\n\n') + '\n</project_claude_context>';
 }
 
+/**
+ * Author-written text (the PR description, and commit messages when a caller passes them) as `<author_claims>`. It
+ * states intent and reports results; the prose directive (lib/review-overview.ts AUTHOR_CLAIMS_DIRECTIVE) has writers
+ * attribute what it reports instead of stating it as verified. A closing tag inside the text is defused so the text
+ * cannot end the block early. Empty when there is no author text.
+ */
+export function authorClaimsSection(description: string | undefined, commitMessages: readonly string[] = []): string {
+  const defuse = (text: string) => text.replace(/<\/?author_claims/gi, (tag) => tag.replace('<', '&lt;'));
+  const parts: string[] = [];
+  if (description?.trim()) parts.push(`<pr_description>\n${defuse(description.trim())}\n</pr_description>`);
+  const messages = commitMessages.map((message) => message.trim()).filter(Boolean);
+  if (messages.length)
+    parts.push(`<commit_messages>\n${messages.map((message) => `- ${defuse(message)}`).join('\n')}\n</commit_messages>`);
+  if (!parts.length) return '';
+  return `<author_claims>\nWritten by the PR author. It states intent and reports results such as incidents, benchmarks, test runs and performance numbers. It is not verified: attribute those claims to the author.\n${parts.join('\n')}\n</author_claims>`;
+}
+
 export function buildContextPackage(
   prData: PrMetadata,
   expandedDiff: string,
@@ -51,18 +143,21 @@ export function buildContextPackage(
   neighborFiles: Record<string, string>,
   hunkIndex: string,
   excludedFilesSummary?: string,
-  claudeContext?: ProjectClaudeContext | null
+  claudeContext?: ProjectClaudeContext | null,
+  /** Public API changes (#397, lib/public-api.ts): evidence for the API shape and for what callers must change. */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
+  const claims = authorClaimsSection(prData.description);
+  const api = publicApiPromptSection(publicApi);
   const metaSection = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
-Description: ${prData.description || '(no description)'}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
-</pr_metadata>`;
+</pr_metadata>${claims ? `\n\n${claims}` : ''}${api ? `\n\n${api}` : ''}`;
 
   let claudeContextSection = renderClaudeContextSection(claudeContext);
 
@@ -226,32 +321,70 @@ ${expandedDiff}
 }
 
 /**
- * Build a lightweight context string for the planner phase — only PR metadata and hunk index.
+ * Build planner context from metadata, a complete hunk index, and bounded source evidence.
  */
 export function buildPlannerContext(
   prData: PrMetadata,
   changedFiles: ChangedFile[],
   hunkIndex: string,
   excludedFilesSummary?: string,
-  claudeContext?: ProjectClaudeContext | null
+  claudeContext?: ProjectClaudeContext | null,
+  planningHunks?: IndexedHunk[],
+  /** Reduce noise: hunks the rules left out, so the planner knows the index is not incomplete. */
+  leftOut: readonly { filePath: string; startLine: number; endLine: number; side: 'after' | 'before'; reason: string }[] = [],
+  /**
+   * Public API changes (#397, lib/public-api.ts): facts for the API shape's entry test, and for the reading order, as
+   * changes to what other code calls deserve the reviewer's attention early.
+   */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
+  const claims = authorClaimsSection(prData.description);
   let ctx = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
-Description: ${prData.description || '(no description)'}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
 </pr_metadata>`;
+  if (claims) ctx += '\n\n' + claims;
 
   const claudeSection = renderClaudeContextSection(claudeContext);
   if (claudeSection) ctx += '\n\n' + claudeSection;
   if (excludedFilesSummary) ctx += '\n\n' + excludedFilesSummary;
+  const api = publicApiPromptSection(publicApi);
+  if (api) ctx += '\n\n' + api;
   ctx += '\n\n' + hunkIndex;
+  if (leftOut.length)
+    ctx +=
+      `\n\n<left_out_hunks count="${leftOut.length}">\nLeft out as noise, not shown: these hunks are not in the hunk index and need no topic. The index is complete without them.\n` +
+      leftOut
+        .map((h) => `- ${h.filePath}:${h.startLine}${h.endLine > h.startLine ? `-${h.endLine}` : ''}${h.side === 'before' ? ' (old lines)' : ''} (${h.reason})`)
+        .join('\n') +
+      '\n</left_out_hunks>';
+  if (planningHunks) ctx += '\n\n' + buildPlannerEvidence(planningHunks);
 
   return ctx;
+}
+
+/**
+ * The hunk IDs a writer's `<diff_hunks>` show, as buildTopicContext writes them: the topic's hunks less those an earlier
+ * section shows; with Focused sections, the units focusedTopicDiff writes (`focused.owned`, each whose hunk is known).
+ * The writer's code-class tags may name only these (lib/hunk-tags.ts).
+ */
+export function writerShownHunkIds(
+  topicHunkIds: readonly string[],
+  hunkMap: ReadonlyMap<string, unknown>,
+  shownElsewhere: ReadonlyMap<string, number>,
+  focused?: { owned: readonly string[]; unitHunk: (id: string) => string | undefined }
+): string[] {
+  if (focused)
+    return focused.owned.filter((id) => {
+      const hunk = focused.unitHunk(id);
+      return hunk !== undefined && hunkMap.has(hunk);
+    });
+  return [...new Set(topicHunkIds)].filter((id) => hunkMap.has(id) && !shownElsewhere.has(id));
 }
 
 /**
@@ -268,9 +401,39 @@ export function buildTopicContext(
   prDescription: string,
   storyArc: string,
   allTopics: TopicPlan[],
-  claudeContext?: ProjectClaudeContext | null
+  claudeContext?: ProjectClaudeContext | null,
+  /** Reduce noise: hunks left out of the explanation in this topic's files, shown as context only. */
+  leftOutHunks: IndexedHunk[] = [],
+  /** Hunks this topic lists that an earlier section shows (#560): hunk ID to that section's number. Read-only context. */
+  shownElsewhere: ReadonlyMap<string, number> = new Map(),
+  /** Focused sections (#562): the section's code blocks (focusedTopicDiff), in place of the hunk blocks. */
+  focusedDiff?: string,
+  /** Focused sections: per file, the lines file contents may show (focusFileWindows); a file without any is omitted. */
+  fileWindows?: ReadonlyMap<
+    string,
+    { base: readonly { start: number; end: number; pad?: number }[]; head: readonly { start: number; end: number; pad?: number }[] }
+  >,
+  /** Public API changes (#397, lib/public-api.ts): the ones in this topic's files are listed for its writer. */
+  publicApi: readonly PublicApiFile[] = [],
+  /**
+   * Each changed file's definitions on both sides (#399, lib/explanation-outlines.ts): the whole definitions around the
+   * section's changed lines replace the source windows, and the writer gets the exact symbols it changes.
+   */
+  outlines?: ReadonlyMap<string, ExplanationOutline>,
+  /** Every symbol the PR changes, with the name that links to it alone (`prAffectedSymbols`). */
+  symbols: readonly AffectedSymbol[] = [],
+  /**
+   * The diagrams drawn beside this section (lib/explanation-diagrams.ts): the writer is told their titles and
+   * takeaways. Unset: a plan saved before diagram intents, with its older diagram brief.
+   */
+  sectionDiagrams?: readonly { kind: string; title: string; takeaway: string }[],
+  /**
+   * The schema diff of the section's migrations (lib/schema-diff.ts `schemaReportText`): derived by code from the SQL,
+   * so the grounding check accepts its names.
+   */
+  schemaDiff?: string
 ): string {
-  const relevantHunks = topic.hunkIds.map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
+  const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
   // Collect affected file paths
   const affectedFiles = new Set(relevantHunks.map((h) => h.filePath));
@@ -299,35 +462,108 @@ export function buildTopicContext(
       ];
     });
   const claudeSection = renderClaudeContextSection(claudeContext);
+  const authorClaims = authorClaimsSection(prDescription);
+  const diagramsBlock = sectionDiagrams
+    ? `<section_diagrams>${
+        sectionDiagrams.length
+          ? `\n${sectionDiagrams.map((d) => `- ${d.kind} diagram *${d.title}*: ${d.takeaway}`).join('\n')}\n`
+          : 'None. Do not mention diagrams.'
+      }</section_diagrams>\n`
+    : `<diagram_brief>${brief ? (typeof brief === 'string' ? brief : JSON.stringify(brief)) : 'No diagram planned. Omit it unless the source reveals a useful visual explanation.'}</diagram_brief>
+${diagramPlan.length ? `\n<diagram_coverage_plan>Planned coverage in other topics, not completed explanations. Avoid re-teaching these questions. Verify all claims against your source; do not claim the reader has already seen a generated diagram.\n${JSON.stringify(diagramPlan)}\n</diagram_coverage_plan>\n` : ''}`;
   let ctx = `<story_arc>${storyArc}</story_arc>
 
 <narrative_brief>${topic.narrativeBrief}</narrative_brief>
-<diagram_brief>${brief ? (typeof brief === 'string' ? brief : JSON.stringify(brief)) : 'No diagram planned. Omit it unless the source reveals a useful visual explanation.'}</diagram_brief>
-${diagramPlan.length ? `\n<diagram_coverage_plan>Planned coverage in other topics, not completed explanations. Avoid re-teaching these questions. Verify all claims against your source; do not claim the reader has already seen a generated diagram.\n${JSON.stringify(diagramPlan)}\n</diagram_coverage_plan>\n` : ''}
+${diagramsBlock}
 
 ${claudeSection ? claudeSection + '\n\n' : ''}${depBriefs ? `<prior_topics>\nThis slide builds on:\n${depBriefs}\n</prior_topics>\n\n` : ''}<topic>
 Title: ${topic.title}
 Type: ${topic.slideType}
 Importance: ${topic.importance}
 PR: ${prTitle}
-PR Description: ${prDescription || '(none)'}
 </topic>
-
-<diff_hunks>
+${authorClaims ? `\n${authorClaims}\n` : ''}
 `;
-  for (const hunk of relevantHunks) {
-    ctx += `--- ${hunk.filePath} (${hunk.fileStatus}) [${hunk.id}]\n`;
-    ctx += `${hunk.expandedHunkHeader}\n`;
-    ctx += `${hunk.expandedContent}\n\n`;
+  const api = publicApiPromptSection(publicApi.filter((file) => affectedFiles.has(file.path)));
+  if (api) ctx += `${api}\n\n`;
+  if (schemaDiff)
+    ctx += `<schema_diff>\nWhat the section's migrations do to the schema, read from the SQL by code. Refer to it for tables, columns and risks; do not restate it as a list.\n${schemaDiff}\n</schema_diff>\n\n`;
+  const elsewhere = focusedDiff === undefined ? relevantHunks.filter((h) => shownElsewhere.has(h.id)) : [];
+  if (focusedDiff !== undefined) ctx += focusedDiff;
+  else {
+    ctx += '<diff_hunks>\n';
+    for (const hunk of relevantHunks) {
+      if (shownElsewhere.has(hunk.id)) continue;
+      ctx += `--- ${hunk.filePath} (${hunk.fileStatus}) [${hunk.id}]\n`;
+      ctx += `${hunk.expandedHunkHeader}\n`;
+      ctx += `${hunk.expandedContent}\n\n`;
+    }
+    ctx += '</diff_hunks>';
   }
-  ctx += '</diff_hunks>';
+  if (elsewhere.length) {
+    ctx += `\n\n<shown_in_other_sections>
+Your section displays only the code in <diff_hunks>. These hunks are displayed in an earlier section, which explains them. Use them only as read-only context: do not explain them, and do not anchor notes or checks to them. Refer to them by section number when needed.
+When the narrative brief asks for code listed here, refer to it by its section number; do not explain or quote it.
+`;
+    for (const hunk of elsewhere)
+      ctx += `--- ${hunk.filePath} [${hunk.id}] (shown in section ${shownElsewhere.get(hunk.id)})\n${hunk.hunkHeader}\n${hunk.content}\n\n`;
+    ctx += '</shown_in_other_sections>';
+  }
+  if (leftOutHunks.length) {
+    ctx += `\n\n<left_out_hunks>
+Left out of the explanation as noise. Use them only as context, for example an import that explains a call. Do not explain or cite them, and do not anchor notes or checks to them.
+`;
+    for (const hunk of leftOutHunks) ctx += `--- ${hunk.filePath} [${hunk.id}]\n${hunk.hunkHeader}\n${hunk.content}\n\n`;
+    ctx += '</left_out_hunks>';
+  }
+
+  // Whole definitions (#399): for a file too large to send whole (WHOLE_FILE_CHARS), the definitions around the section's
+  // changed lines replace the fixed windows of source. A smaller file is still sent whole: its imports, constants and
+  // helpers stay in view. Focused sections keep their own windows; a file without an outline keeps its excerpts.
+  const shownHunks = relevantHunks.filter((hunk) => !shownElsewhere.has(hunk.id));
+  const wholeDefinitions = new Map<string, { before?: string; after?: string }>();
+  const sectionSymbols: AffectedSymbol[] = [];
+  if (outlines && !fileWindows)
+    for (const filePath of affectedFiles) {
+      const outline = outlines.get(filePath);
+      const hunks = shownHunks.filter((hunk) => hunk.filePath === filePath);
+      if (!outline || !hunks.length) continue;
+      // The writer reads each hunk with its wider context: definitions it shows whole are not repeated.
+      const context = fileDefinitionsContext(
+        outline,
+        hunks,
+        hunks.map((hunk) => ({ filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+      );
+      if (context?.before !== undefined || context?.after !== undefined) wholeDefinitions.set(filePath, context);
+      for (const symbol of changedDefinitions(outline, hunks)) {
+        const cited = symbols.find((one) => one.path === symbol.path && one.side === symbol.side && one.start === symbol.start && one.end === symbol.end);
+        // A symbol missing from the PR's list is cited by the same rule against the whole list, so its name still links.
+        sectionSymbols.push(cited ?? withCitations([...symbols, symbol]).at(-1) ?? withCitations([symbol])[0]);
+      }
+    }
+  const affected = affectedSymbolsSection(sectionSymbols);
+  if (affected) ctx += `\n\n${affected}`;
 
   // Scoped file contents — only for affected files
   let hasBeforeContent = false;
   let beforeSection = '\n\n<file_contents_before>\n';
   for (const filePath of affectedFiles) {
-    if (fileContents[filePath]) {
-      beforeSection += `  <file path="${filePath}">\n${truncateFileContent(fileContents[filePath], MAX_FILE_LINES)}\n  </file>\n`;
+    const windows = fileWindows?.get(filePath)?.base;
+    if (fileWindows && !windows?.length) continue;
+    const definitions = wholeDefinitions.get(filePath)?.before;
+    if (definitions !== undefined && !windows && ((fileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      beforeSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
+      hasBeforeContent = true;
+    } else if (fileContents[filePath]) {
+      beforeSection += `  <file path="${filePath}">\n${
+        windows
+          ? windowedFileContent(fileContents[filePath], windows)
+          : nearbyFileContent(
+              fileContents[filePath],
+              relevantHunks.filter((h) => h.filePath === filePath),
+              'base'
+            )
+      }\n  </file>\n`;
       hasBeforeContent = true;
     }
   }
@@ -337,8 +573,22 @@ PR Description: ${prDescription || '(none)'}
   let hasAfterContent = false;
   let afterSection = '\n\n<file_contents_after>\n';
   for (const filePath of affectedFiles) {
-    if (headFileContents[filePath]) {
-      afterSection += `  <file path="${filePath}">\n${truncateFileContent(headFileContents[filePath], MAX_FILE_LINES)}\n  </file>\n`;
+    const windows = fileWindows?.get(filePath)?.head;
+    if (fileWindows && !windows?.length) continue;
+    const definitions = wholeDefinitions.get(filePath)?.after;
+    if (definitions !== undefined && !windows && ((headFileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      afterSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
+      hasAfterContent = true;
+    } else if (headFileContents[filePath]) {
+      afterSection += `  <file path="${filePath}">\n${
+        windows
+          ? windowedFileContent(headFileContents[filePath], windows)
+          : nearbyFileContent(
+              headFileContents[filePath],
+              relevantHunks.filter((h) => h.filePath === filePath),
+              'head'
+            )
+      }\n  </file>\n`;
       hasAfterContent = true;
     }
   }

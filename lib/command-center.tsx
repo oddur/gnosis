@@ -1,14 +1,22 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SearchDestination } from './command-search';
+import type { LucideIcon } from 'lucide-react';
 import { GlobalCommandPalette } from '../components/GlobalCommandPalette';
+import { typedInTerminal } from './terminal-keys';
 
 export interface AppCommand {
   id: string;
+  icon?: LucideIcon;
   label: string;
   keywords?: string;
   group?: string;
   hint?: string;
   perform: () => void | Promise<void>;
+  /**
+   * Runs once the palette has closed and handed focus back, for commands that open something that takes focus, such
+   * as a picker beside the page.
+   */
+  afterClose?: boolean;
 }
 interface Center {
   open: () => void;
@@ -60,7 +68,8 @@ export function CommandCenter({
         event.repeat ||
         event.altKey ||
         !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== 'k'
+        event.key.toLowerCase() !== 'k' ||
+        typedInTerminal(event)
       )
         return;
       event.preventDefault();

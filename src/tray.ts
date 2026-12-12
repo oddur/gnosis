@@ -2,6 +2,7 @@ import { mergeReadiness } from '../lib/merge-readiness';
 import { Tray, Menu, nativeImage, app } from 'electron';
 import path from 'path';
 import type { PrStatus, ReviewHistoryEntry } from '../lib/types';
+import { createTrayMenuSignature } from './tray-signature';
 
 let tray: Tray | null = null;
 
@@ -34,6 +35,7 @@ function buildReviewSubmenu(
   onOpenUrl: (url: string) => void,
 ): Electron.MenuItemConstructorOptions[] {
   const items: Electron.MenuItemConstructorOptions[] = [];
+  const openUrl = (url: string) => () => onOpenUrl(url);
 
   // Actions first
   items.push({ label: 'Open Review', click: onNavigate });
@@ -86,7 +88,7 @@ function buildReviewSubmenu(
         label: `${ciIcon} ${ciLabel} (${failedChecks.length} failed)`,
         submenu: failedChecks.slice(0, 10).map((c) => ({
           label: `  ✗ ${c.name}`,
-          click: c.url ? () => onOpenUrl(c.url!) : undefined,
+          click: c.url ? openUrl(c.url) : undefined,
           enabled: !!c.url,
         })),
       });
@@ -102,7 +104,7 @@ function buildReviewSubmenu(
                 const icon = CI_ICON[c.conclusion ?? c.status] ?? '–';
                 return {
                   label: `${icon} ${c.name}`,
-                  click: c.url ? () => onOpenUrl(c.url!) : undefined,
+                  click: c.url ? openUrl(c.url) : undefined,
                   enabled: !!c.url,
                 };
               })
@@ -133,7 +135,7 @@ function buildReviewSubmenu(
       prStatus.signals
     );
     items.push({ label: readiness.label + (readiness.stale ? ' (out of date)' : ''), enabled: false });
-  } else {
+  } else if (statusFetcher) {
     items.push({ label: 'Loading status…', enabled: false });
   }
 
@@ -152,7 +154,7 @@ function buildReviewSubmenu(
   return items;
 }
 
-function getTrayIcon(): Electron.NativeImage {
+function getTrayIcon(name: 'trayTemplate' | 'trayDotTemplate' = 'trayTemplate'): Electron.NativeImage {
   let iconDir: string;
   if (app.isPackaged) {
     iconDir = path.join(process.resourcesPath, 'tray');
@@ -161,7 +163,8 @@ function getTrayIcon(): Electron.NativeImage {
   }
 
   if (process.platform === 'darwin') {
-    const templatePath = path.join(iconDir, 'trayTemplate.png');
+    // A template image: macOS draws it in the menu bar's colour and inverts it while highlighted. No fixed colour.
+    const templatePath = path.join(iconDir, `${name}.png`);
     const icon = nativeImage.createFromPath(templatePath);
     if (!icon.isEmpty()) {
       icon.setTemplateImage(true);
@@ -186,6 +189,8 @@ export function createTray(): void {
     if (process.platform === 'darwin') {
       tray.setIgnoreDoubleClickEvents(true);
     }
+    applyBadge();
+    if (panel) bindPanel();
   } catch (error) {
     console.error('[tray] Failed to create tray:', error);
   }
@@ -203,18 +208,92 @@ const PR_STATUS_TTL_MS = 5 * 60_000;
 const prStatusCache = new Map<string, { status: PrStatus; fetchedAt: number }>();
 const pendingFetches = new Set<string>();
 let statusFetcher: ((prUrl: string) => Promise<PrStatus | null>) | null = null;
-let lastReviews: ReviewHistoryEntry[] = [];
+let lastReviews: readonly ReviewHistoryEntry[] = [];
 let lastCallbacks: TrayCallbacks | null = null;
+const menuSignature = createTrayMenuSignature();
 
 export function setStatusFetcher(fetcher: (prUrl: string) => Promise<PrStatus | null>): void {
   statusFetcher = fetcher;
 }
 
+/**
+ * macOS with the summary panel (#308): a left click toggles the panel with the bounds of the clicked item, and a
+ * right click or Control-click pops a short menu. No context menu is set, because a set menu also opens on a left
+ * click. The recent-reviews menu and its status fetches are not built.
+ */
+export interface TrayPanelHandlers {
+  toggle: (bounds: Electron.Rectangle) => void;
+  /** The pointer entered the item: create the panel window before the click arrives. */
+  hover: () => void;
+  hide: () => void;
+  /** Open Gnosis, Settings…, Quit Gnosis. */
+  shortMenu: () => Electron.MenuItemConstructorOptions[];
+}
+let panel: TrayPanelHandlers | null = null;
+
+function bindPanel() {
+  if (!tray || !panel) return;
+  const handlers = panel;
+  tray.setContextMenu(null);
+  tray.removeAllListeners('click');
+  tray.removeAllListeners('right-click');
+  tray.removeAllListeners('mouse-enter');
+  const popUp = () => {
+    handlers.hide();
+    tray?.popUpContextMenu(Menu.buildFromTemplate(handlers.shortMenu()));
+  };
+  tray.on('click', (event, bounds) => {
+    if (event.ctrlKey) popUp();
+    else handlers.toggle(bounds);
+  });
+  tray.on('right-click', popUp);
+  tray.on('mouse-enter', () => handlers.hover());
+}
+
+/** Turns the panel mode on (macOS) or off, back to the classic menu. */
+export function setTrayPanel(handlers: TrayPanelHandlers | null): void {
+  if (process.platform !== 'darwin') handlers = null;
+  if (panel === handlers) return;
+  const wasPanel = !!panel;
+  panel = handlers;
+  menuSignature.reset();
+  if (!tray) return;
+  if (panel) bindPanel();
+  else if (wasPanel) {
+    tray.removeAllListeners('mouse-enter');
+    if (lastCallbacks) updateTrayMenu(lastReviews, lastCallbacks);
+  }
+}
+
+/** The number or dot beside the icon and the tooltip, from `menubarBadge` and `menubarTooltip`. */
+let badge = { title: '', dot: false, tooltip: 'Gnosis' };
+let badgeShown: typeof badge | undefined;
+const icons: Partial<Record<'plain' | 'dot', Electron.NativeImage>> = {};
+function applyBadge() {
+  if (!tray) return;
+  if (badgeShown?.title !== badge.title && process.platform === 'darwin')
+    // The system font and colour, digits of equal width. No title for zero.
+    tray.setTitle(badge.title, { fontType: 'monospacedDigit' });
+  if (badgeShown?.dot !== badge.dot && process.platform === 'darwin') {
+    const key = badge.dot ? 'dot' : 'plain';
+    icons[key] ??= getTrayIcon(badge.dot ? 'trayDotTemplate' : 'trayTemplate');
+    tray.setImage(icons[key]);
+  }
+  if (badgeShown?.tooltip !== badge.tooltip) tray.setToolTip(badge.tooltip);
+  badgeShown = { ...badge };
+}
+export function setTrayBadge(next: { title: string; dot: boolean; tooltip: string }): void {
+  badge = { ...next };
+  applyBadge();
+}
+
 export function updateTrayMenu(
-  reviews: ReviewHistoryEntry[],
+  reviews: readonly ReviewHistoryEntry[],
   callbacks: TrayCallbacks,
 ): void {
-  if (!tray) return;
+  lastReviews = reviews;
+  lastCallbacks = callbacks;
+  if (!tray || panel) return;
   const { onShowWindow, onNavigateToReview, onOpenExternal, onQuit } = callbacks;
 
   const template: Electron.MenuItemConstructorOptions[] = [];
@@ -277,22 +356,23 @@ export function updateTrayMenu(
   template.push({ type: 'separator' });
   template.push({ label: 'Quit Gnosis', click: onQuit });
 
-  const contextMenu = Menu.buildFromTemplate(template);
-  tray.setContextMenu(contextMenu);
+  // An unchanged menu keeps the one already shown; its handlers open the same reviews.
+  const targets = [...generating.slice(0, 4), ...recent].map((review) => [review.id, review.prUrl] as const);
+  if (menuSignature.changed(template, targets)) {
+    const contextMenu = Menu.buildFromTemplate(template);
+    tray.setContextMenu(contextMenu);
 
-  tray.removeAllListeners('click');
-  tray.removeAllListeners('right-click');
+    tray.removeAllListeners('click');
+    tray.removeAllListeners('right-click');
 
-  if (process.platform === 'darwin') {
-    tray.on('click', () => tray?.popUpContextMenu());
-    tray.on('right-click', () => tray?.popUpContextMenu());
-  } else {
-    tray.on('click', onShowWindow);
+    if (process.platform === 'darwin') {
+      tray.on('click', () => tray?.popUpContextMenu());
+      tray.on('right-click', () => tray?.popUpContextMenu());
+    } else {
+      tray.on('click', onShowWindow);
+    }
   }
 
-  // Stash for rebuild after status fetch
-  lastReviews = reviews;
-  lastCallbacks = callbacks;
 
   // Fetch live PR status in background for open PRs
   if (statusFetcher) {
@@ -328,9 +408,15 @@ export function updateTrayMenu(
   }
 }
 
+export const hasTray = () => !!tray;
+/** Where the status item is on screen, for opening the panel under it from setup. */
+export const trayBounds = (): Electron.Rectangle | undefined => tray?.getBounds();
+
 export function destroyTray(): void {
   if (tray) {
     tray.destroy();
     tray = null;
+    menuSignature.reset();
+    badgeShown = undefined;
   }
 }

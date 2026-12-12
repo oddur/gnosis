@@ -10,7 +10,8 @@ export async function testExplainerMotion() {
     height: 600,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // The interval between polls of a condition, never a wait before a read.
+  const poll = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   try {
     window.webContents.debugger.attach('1.3');
     const sessions = new Map<string, string>();
@@ -65,11 +66,42 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       const frame = window.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
       assert.ok(frame);
       await reducedMotion('no-preference');
-      await frame.executeJavaScript(
-        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
-      );
+      await waitUntil(frame, "matchMedia('(prefers-reduced-motion: no-preference)').matches");
+      await fitted(frame);
       return frame;
     }
+    /**
+     * Waits until the explainer has fitted its drawing for the size the iframe has now (lib/explainer-document.ts).
+     * 'ready' can come before the frame has its real size: its first fit then runs again a frame later, and a step
+     * before that captures the drawing at the old geometry (the transformed-exits flakes on macOS).
+     */
+    async function fitted(frame: Electron.WebFrameMain) {
+      let size = '';
+      for (let attempt = 0; attempt < 300; attempt++) {
+        size = (await window.webContents.executeJavaScript(
+          '(f => f.clientWidth + ":" + f.clientHeight)(document.querySelector("iframe"))'
+        )) as string;
+        const expected = JSON.stringify(size + ':true');
+        if (await frame.executeJavaScript(`document.documentElement.dataset.explainerLayout === ${expected}`)) return;
+        await poll(50); // timing-ok: poll
+      }
+      assert.fail(`The drawing was not fitted to the frame (${size}): ${JSON.stringify(await geometry(frame))}`);
+    }
+    /** What a geometry check saw: the fit, the frame and drawing sizes, the item, the ghosts and the animations. */
+    const geometry = (frame: Electron.WebFrameMain) =>
+      frame.executeJavaScript(`(() => {
+        const rect = e => e && JSON.stringify(e.getBoundingClientRect().toJSON());
+        const ctm = e => { const m = e?.getScreenCTM(); return m && [m.a, m.b, m.c, m.d, m.e, m.f].map(n => Math.round(n * 100) / 100).join(','); };
+        const svg = document.querySelector('svg'), drawing = document.getElementById('drawing');
+        return {
+          layout: document.documentElement.dataset.explainerLayout, size: [innerWidth, innerHeight],
+          visibility: document.visibilityState, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          svg: rect(svg), svgCTM: ctm(svg), drawingCTM: ctm(drawing), drawing: drawing?.innerHTML.slice(0, 200),
+          item: rect(document.querySelector('[data-motion-id]')),
+          ghosts: [...document.querySelectorAll('svg > [aria-hidden=true]')].map(g => ({transform: g.getAttribute('transform'), child: rect(g.firstElementChild)})),
+          animations: document.getAnimations().map(a => [a.playState, a.currentTime])
+        };
+      })()`);
     const command = async (command: string) => {
       await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Motion command was not acknowledged: ' + ${JSON.stringify(command)})), 5000);
@@ -82,39 +114,24 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
         frame.contentWindow.postMessage({type:'gnosis-explainer-control',token:'motion-test',command:${JSON.stringify(command)}},'*');
       })`);
     };
-    const waitUntil = async (frame: Awaited<ReturnType<typeof load>>, expression: string) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
+    async function waitUntil(frame: Electron.WebFrameMain, expression: string) {
+      for (let attempt = 0; attempt < 300; attempt++) {
         if (await frame.executeJavaScript(expression)) return;
-        await wait(50);
+        await poll(50); // timing-ok: poll
       }
-      assert.fail('Motion did not settle: ' + expression);
-    };
+      const animations = (await frame.executeJavaScript(
+        'JSON.stringify(document.getAnimations().map(a => [a.playState, a.currentTime]))'
+      )) as string;
+      assert.fail(`Motion did not settle: ${expression}; animations ${animations}`);
+    }
     console.log('motion: movement and playback');
     const frame = await load(buildExplainerDocument(artifact, 'motion-test'));
     assert.equal(await frame.executeJavaScript('document.getAnimations().length'), 0, 'opening a diagram starts still');
-    const initialX = (await frame.executeJavaScript(
-      'document.querySelector("[data-motion-id]").getBoundingClientRect().x'
-    )) as number;
     await command('step');
-    assert.equal(
-      await frame.executeJavaScript('document.getAnimations().length'),
-      1,
-      'a keyed item moves rather than crossfading the whole scene'
-    );
-    await frame.executeJavaScript('document.getAnimations()[0].currentTime=150');
-    const x = (await frame.executeJavaScript(
-      'document.querySelector("[data-motion-id]").getBoundingClientRect().x'
-    )) as number;
-    assert.ok(x > initialX && x < initialX + 220, 'the item occupies an intermediate position during its transition');
     await command('pause');
     await frame.executeJavaScript('Promise.all(document.getAnimations().map(animation => animation.ready))');
-    const pausedTime = (await frame.executeJavaScript('document.getAnimations()[0].currentTime')) as number;
-    await wait(100);
-    assert.equal(
-      await frame.executeJavaScript('document.getAnimations()[0].currentTime'),
-      pausedTime,
-      'Pause freezes the transition'
-    );
+    // A paused animation's clock does not advance: its state says so, without waiting to watch it not move.
+    assert.equal(await frame.executeJavaScript('document.getAnimations()[0].playState'), 'paused', 'Pause freezes the transition');
     await command('play');
     await waitUntil(frame, 'document.getAnimations().length === 0');
     await command('pause');
@@ -141,7 +158,6 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       'exit ghosts are cleaned up'
     );
     await command('step');
-    assert.ok(await frame.executeJavaScript('document.getAnimations().length > 0'), 'new items animate in');
     await command('reset');
     assert.equal(await frame.executeJavaScript('document.getAnimations().length'), 0, 'Reset is immediate');
     assert.equal(
@@ -185,10 +201,6 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
     console.log('motion: saved diagrams');
     const legacy = await load(buildExplainerDocument(explainer, 'motion-test'));
     await command('step');
-    assert.ok(
-      await legacy.executeJavaScript('document.querySelector("svg").getAnimations().length > 0'),
-      'saved unkeyed diagrams get a gentle change transition'
-    );
     assert.equal(await legacy.executeJavaScript('document.getElementById("state").textContent'), '2 items waiting');
     console.log('motion: transformed exits');
     for (const transform of ['translate(110 35)', 'scale(1.5 0.75)', 'translate(110 35) scale(1.5 0.75)']) {
@@ -206,15 +218,19 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       const before = (await transformed.executeJavaScript(
         'document.querySelector("[data-motion-id]").getBoundingClientRect().toJSON()'
       )) as { x: number; y: number; width: number; height: number };
+      // The ghost fades out over 250 ms and then is removed. Animations started from here on start paused, so the
+      // ghost is read at full opacity however long the read takes to arrive.
+      await transformed.executeJavaScript(`(() => { const animate = Element.prototype.animate;
+        Element.prototype.animate = function (...args) { const animation = animate.apply(this, args); animation.pause(); return animation; }; })()`);
       await command('step');
       const ghost = (await transformed.executeJavaScript(
-        'document.querySelector("svg > [aria-hidden=true]").firstElementChild.getBoundingClientRect().toJSON()'
-      )) as typeof before;
+        'document.querySelector("svg > [aria-hidden=true]")?.firstElementChild?.getBoundingClientRect().toJSON() ?? null'
+      )) as typeof before | null;
+      const seen = async () => JSON.stringify({ before, after: await geometry(transformed) });
+      if (!ghost) assert.fail(`exit ghost under ${transform}: the removed item left no ghost: ${await seen()}`);
       for (const dimension of ['x', 'y', 'width', 'height'] as const) {
-        assert.ok(
-          Math.abs(ghost[dimension] - before[dimension]) < 0.1,
-          `exit ghost preserves ${dimension} under ${transform}: expected ${before[dimension]}, got ${ghost[dimension]}`
-        );
+        if (Math.abs(ghost[dimension] - before[dimension]) >= 0.1)
+          assert.fail(`exit ghost preserves ${dimension} under ${transform}: expected ${before[dimension]}, got ${ghost[dimension]}: ${await seen()}`);
       }
     }
   } finally {

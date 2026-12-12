@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,18 +15,28 @@ void app.whenReady().then(async () => {
   });
   window.webContents.on('console-message', (_e, _l, m) => console.log('renderer:', m));
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression);
   const click = async (label: string) => {
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 40));
+  };
+  /** Leaves for Summary and comes back, once Summary has shown: a round trip, not two clicks in one render. */
+  const summaryAndBack = async () => {
+    await click('Conversation');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent.trim().startsWith('Conversation')");
+    await click('Commits');
+  };
+  /** Clicks the first "Viewed & next" in the stream and waits until its file is viewed or gone. False when none is left. */
+  const viewedAndNext = async () => {
+    const clicked = await js<boolean>(
+      "(()=>{const b=[...document.querySelectorAll('.commit-stream-row button')].find(b=>b.textContent.trim()==='Viewed & next');if(!b)return false;window.__viewedRow=b.closest('.commit-stream-row');b.click();return true})()"
+    );
+    if (clicked)
+      await wait(
+        "!window.__viewedRow?.isConnected||!!window.__viewedRow.querySelector('.changes-file-actions input[type=checkbox]')?.checked"
+      );
+    return clicked;
   };
   const input = async (selector: string, value: string) =>
     js(
@@ -38,29 +49,29 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 700));
+    await waitForStill(window.webContents);
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(
       path.join(os.tmpdir(), 'gnosis-commits-' + name + '.json'),
       await js<string>(
         `JSON.stringify({scroll:[...document.querySelectorAll('.changes-code-scroll')].map(e=>({top:e.scrollTop,height:e.clientHeight,scrollHeight:e.scrollHeight,rect:e.getBoundingClientRect().toJSON(),overflow:getComputedStyle(e).overflow})),rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>({file:e.dataset.file,rect:e.getBoundingClientRect().toJSON(),header:e.querySelector('header')?.getBoundingClientRect().toJSON(),content:e.querySelector('.changes-code')?.getBoundingClientRect().toJSON()}))},null,2)`
       )
     );
-    fs.writeFileSync(path.join(shots, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(window)).toPNG());
   };
   try {
-    await window.loadURL(`${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
+    await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
     await js("document.title='Gnosis — automated commit-view checks'");
     window.webContents.setZoomFactor(1);
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await waitForWorkbenchQueue(window.webContents);
     await js("(async()=>{await (await import('/lib/inspection-cache.ts')).inspectionData.flush()})()");
     await js(
-      `window.commitReads=[];window.compareReads=[];window.fileReads=[];window.chatReads=[];window.threadReads=0;const list=window.electronAPI.getPrCommits,compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile,thread=window.electronAPI.getReviewThreads;window.electronAPI.getPrCommits=async(...args)=>{window.commitReads.push(args);return list(...args)};window.electronAPI.getCommitComparison=async s=>{window.compareReads.push(s);if(window.failComparison)throw Error('Comparison unavailable. Retry.');await new Promise(r=>setTimeout(r,40));return compare(s)};window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);return file(r)};window.electronAPI.askPrFile=async r=>{window.chatReads.push(r);return 'This exact comparison preserves the retry boundary.'};window.electronAPI.getReviewThreads=async(...args)=>{window.threadReads++;return thread(...args)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.openFile=name=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name).click();void 0;`
+      `window.commitReads=[];window.compareReads=[];window.fileReads=[];window.chatReads=[];window.threadReads=0;const list=window.electronAPI.getPrCommits,compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile,thread=window.electronAPI.getReviewThreads;window.electronAPI.getPrCommits=async(...args)=>{window.commitReads.push(args);return list(...args)};window.electronAPI.getCommitComparison=async s=>{window.compareReads.push(s);if(window.failComparison)throw Error('Comparison unavailable. Retry.');await new Promise(r=>setTimeout(r,40));/* timing-ok: latency */return compare(s)};window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);return file(r)};window.electronAPI.askPrFile=async r=>{window.chatReads.push(r);return 'This exact comparison preserves the retry boundary.'};window.electronAPI.getReviewThreads=async(...args)=>{window.threadReads++;return thread(...args)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.openFile=name=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name).click();void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.commitReads.length'), 0);
     const initialThreads = await js<number>('window.threadReads');
@@ -99,6 +110,51 @@ void app.whenReady().then(async () => {
       null
     );
     assert.match(await js<string>("document.querySelector('.commit-row').textContent"), /Merge worker/);
+    // Opening a commit does not mark it viewed; all its files must be viewed.
+    assert.equal(await js("document.querySelectorAll('.commit-row.is-unviewed .pr-unread-dot').length"), 3);
+    await js("document.querySelector('.changes-tree-controls input').click()");
+    for (let i = 0; i < 5; i++) assert.ok(await viewedAndNext(), `"Viewed & next" ${i + 1} of 5`);
+    await wait("!document.querySelector('.commit-row[aria-pressed=true] .pr-unread-dot')");
+    await click('Show all files');
+    await wait("document.querySelectorAll('.commit-row.is-unviewed').length===2").catch(() => {});
+    assert.equal(await js("document.querySelectorAll('.commit-row.is-unviewed').length"), 2);
+    await capture('viewed-light');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('viewed-dark');
+    window.setSize(900, 740);
+    await wait('innerWidth<=900');
+    await capture('viewed-narrow');
+    window.setSize(1280, 800);
+    await js("document.documentElement.classList.remove('dark')");
+    await summaryAndBack();
+    // The panel shows in the render after the click (PrSummary's deferred tab); hidden rows exist before that.
+    await wait("!!document.querySelector('.commit-row[aria-pressed=true]')?.checkVisibility() && !document.querySelector('.commit-row[aria-pressed=true] .pr-unread-dot')");
+    // The completion marker uses the existing durable Viewed store.
+    assert.equal(await js("Object.keys(JSON.parse(localStorage.getItem('gnosis-file-progress:v1')).marks).some(k=>k.startsWith('commit-viewed:'))"), true);
+    await js("document.querySelector('.changes-file-actions input[type=checkbox]').click()");
+    await wait("!!document.querySelector('.commit-row[aria-pressed=true] .pr-unread-dot')");
+    await js("document.querySelectorAll('.changes-file-actions input[type=checkbox]').forEach(e=>{if(e.checked)e.click()})");
+    // A scrolling commit history must keep its position when the comparison changes.
+    await js("(()=>{const style=document.createElement('style');style.id='commit-scroll-test';style.textContent='.commit-list{max-height:100px;flex:none}';document.head.appendChild(style);const list=document.querySelector('.commit-list');list.scrollTop=60;list.dispatchEvent(new Event('scroll',{bubbles:true}));window.commitListBefore=list;window.commitScrollBefore=list.scrollTop;const next=document.querySelectorAll('.commit-row')[1];next.focus({preventScroll:true});next.click()})()");
+    await wait("document.querySelector('.commit-detail-title')?.textContent.includes('Keep retry boundaries')");
+    assert.equal(await js("document.querySelector('.commit-message-body')?.textContent"), 'Retain pending work after transient failures.');
+    assert.ok(await js(`(()=>{const message=document.querySelector('.commit-message-body');const viewport=document.querySelector('.commit-diff-stream');return !message.closest('details') && message.getBoundingClientRect().top>=viewport.getBoundingClientRect().top && message.getBoundingClientRect().bottom<=viewport.getBoundingClientRect().bottom})()`), 'The full message is visible above the diff without opening metadata');
+    await capture('message-light');
+    await js("document.documentElement.classList.add('dark')");
+    await capture('message-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    assert.ok(await js<number>('window.commitScrollBefore') > 0, 'The regression starts with a scrolled history');
+    assert.equal(await js("document.querySelector('.commit-list').scrollTop"), await js('window.commitScrollBefore'), 'Selecting a commit must not jump the history back to the top');
+    assert.equal(await js("document.activeElement===document.querySelector('.commit-row[aria-pressed=true]')"), true, 'Keyboard focus stays on the chosen commit');
+    await summaryAndBack();
+    await wait("document.querySelector('.commit-detail-title')?.textContent.includes('Keep retry boundaries')");
+    await waitSettled(window.webContents, 'diff-stream');
+    await wait("Math.abs(document.querySelector('.commit-diff-stream').scrollTop)<5").catch(() => {});
+    assert.ok(await js("Math.abs(document.querySelector('.commit-diff-stream').scrollTop)<5"), 'Returning to a message restores the top, not the first file');
+
+    await js("document.querySelectorAll('.commit-row')[0].click()");
+    await wait("document.querySelector('.commit-detail-title')?.textContent.includes('Merge worker')");
+    await js("document.querySelector('#commit-scroll-test').remove();document.querySelector('.commit-list').scrollTop=0");
     // Ranges retain chronological order while the list always shows newest first.
     await js(
       "document.querySelector('.commit-range-controls input[type=checkbox]').click();document.querySelectorAll('.commit-row')[2].click()"
@@ -111,6 +167,7 @@ void app.whenReady().then(async () => {
       "document.querySelector('.commit-detail-title')?.textContent.includes('3 commits') && !!document.querySelector('.changes-file-header')"
     );
     assert.equal(await js('window.compareReads.at(-1).firstSha'), 'a'.repeat(40));
+    assert.equal(await js("document.querySelectorAll('.commit-messages article').length"), 3, 'Ranges expose every selected commit message');
     await js(
       "document.querySelector('.commit-range-controls input[type=checkbox]').click();document.querySelectorAll('.commit-row')[0].click()"
     );
@@ -135,23 +192,25 @@ void app.whenReady().then(async () => {
       'One scroll surface contains multiple file diffs'
     );
     await js(
-      "[...document.querySelectorAll('.commit-stream-row[data-active=true] button')].find(b=>b.textContent.trim()==='Ask about this').click()"
+      "[...document.querySelectorAll('.commit-stream-row[data-active=true] button')].find(b=>b.getAttribute('aria-label')==='Ask about this').click()"
     );
+    // The composer loads with the chat (components/chat-lazy.tsx).
+    await wait("!!document.querySelector('.changes-chat textarea')");
     await input('.changes-chat textarea', 'What is preserved here?');
     await js("document.querySelector('.changes-chat form').requestSubmit()");
-    await wait("document.querySelector('.changes-chat-messages')?.textContent.includes('exact comparison')");
+    await wait("document.querySelector('.changes-chat .chat-conversation')?.textContent.includes('exact comparison')");
     assert.equal(await js('window.chatReads[0].baseSha'), 'f'.repeat(40));
     assert.equal(await js('window.chatReads[0].comparison.parentSha'), 'f'.repeat(40));
     assert.equal(await js('window.chatReads[0].path'), 'src/worker.ts');
     await capture('chat');
-    await click('Close file conversation');
+    await click('Close chat');
     await js(
       "(document.querySelector('.commit-stream-row[data-active=true] .changes-file-actions input[type=checkbox]') ?? document.querySelector('.changes-file-actions input[type=checkbox]')).click()"
     );
+    await wait("/1 \\/ 5/.test(document.querySelector('.changes-progress')?.textContent)").catch(() => {});
     assert.match(await js<string>("document.querySelector('.changes-progress').textContent"), /1 \/ 5/);
     // Persistent selection, file, and Viewed state when returning from Summary.
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait(
       "(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
     );
@@ -165,7 +224,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.commit-stream-row[data-active=true] button')].find(b=>b.textContent.trim()==='Comment in Changes').click()"
     );
     await wait(
-      "document.querySelector('[role=tab][data-state=active]')?.textContent==='Changes' && (document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
+      "document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent==='Changes' && (document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
     );
     assert.equal(
       await js(
@@ -179,8 +238,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.commit-detail') && !!document.querySelector('.changes-file-header')");
     // New pushes are announced without replacing an open historical diff.
     await js("window.electronAPI.checkPrChanges=async()=>({headSha:'moved',baseSha:'base-0'});void 0;");
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait("document.querySelector('.pr-commits .changes-notice')?.textContent.includes('New commits')");
     assert.equal(await js('document.querySelector(\'[aria-label="Compare with parent"]\').value'), 'f'.repeat(40));
     await click('Update commits');
@@ -195,16 +253,16 @@ void app.whenReady().then(async () => {
       const height = width === 1616 ? 1200 : 800;
       window.setContentSize(width, height);
       await wait(`innerWidth === ${width} && innerHeight === ${height}`);
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      if (width === 640) await js("document.querySelector('.changes-toolbar button').click()");
+      await waitSettled(window.webContents, 'diff-stream');
+      if (width === 640) await js("document.querySelector('.pr-changes-tab[data-state=active] .changes-toolbar button').click()");
       if (width === 1024)
         assert.ok(
-          (await js<number>("document.querySelector('.changes-code-scroll').getBoundingClientRect().height")) >= 230,
+          (await js<number>("document.querySelector('.pr-changes-tab[data-state=active] .changes-code-scroll').getBoundingClientRect().height")) >= 230,
           'Laptop diff keeps a useful code viewport'
         );
       assert.equal(await js('document.documentElement.scrollWidth>window.innerWidth'), false, 'No viewport overflow');
       await capture(width === 1280 ? 'desktop' : width === 640 ? 'mobile' : `user-${width}`);
-      if (width === 640) await js("document.querySelector('.changes-toolbar button').click()");
+      if (width === 640) await js("document.querySelector('.pr-changes-tab[data-state=active] .changes-toolbar button').click()");
     }
     window.setContentSize(1280, 800);
     await js("document.documentElement.classList.add('dark')");
@@ -212,19 +270,32 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     // Stack grouping omits inherited identical SHAs but keeps sibling/unique work.
     await click('Review queue');
+    await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded')&&b.checkVisibility())");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Author description');
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack'&&b.checkVisibility())");
+    await click('Open stack');
+    await wait("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].some(t=>t.textContent.trim()==='Commits'&&t.checkVisibility())");
     await click('Commits');
     await wait(
       "document.querySelectorAll('.commit-list section').length===3 && !!document.querySelector('.changes-file-header')"
     );
     assert.equal(await js('document.querySelectorAll(".commit-row").length'), 7);
     await capture('stack');
-    // Recover a failed comparison without downloading unrelated commits.
+    // Exercise a cold comparison: normal queue preloading now prepares every commit.
+    // Keep the displayed snapshot, but clear the fixture's renderer cache before injecting failure.
     const previousTitle = await js("document.querySelector('.commit-detail-title').textContent");
-    await js("window.failComparison=true;document.querySelectorAll('.commit-row')[4].click()");
+    await js(`(async()=>{
+      const {inspectionData}=await import('/lib/inspection-cache.ts');
+      const queue=await window.electronAPI.workbenchQueue();
+      inspectionData.setTargets(null,[]);
+      inspectionData.stop();
+      // Keep tab inventories warm so the rest of this test still exercises saved navigation.
+      await Promise.all(queue.items.flatMap(item=>item.subject.members).map(member=>inspectionData.readCommits(member)));
+      window.failComparison=true;
+      document.querySelectorAll('.commit-row')[4].click();
+    })()`);
     await wait("document.querySelector('[role=alert]')?.textContent.includes('Comparison unavailable')");
     assert.equal(
       await js("document.querySelector('.changes-tree-pane').textContent.includes('No changed files')"),
@@ -244,7 +315,7 @@ void app.whenReady().then(async () => {
     );
     await js("document.querySelector('.commit-detail summary').click()");
     await wait(
-      "document.querySelector('.commit-detail details').open && document.querySelector('.commit-messages').textContent.includes('Committed by')"
+      "document.querySelector('.commit-detail details').open && document.querySelector('.commit-metadata').textContent.includes('Committed by')"
     );
     await capture('details');
     // Scrolling changes the current file, and headers remain sticky within their own diff.
@@ -253,21 +324,24 @@ void app.whenReady().then(async () => {
     await js(
       "const el=document.querySelector('.commit-diff-stream');el.dispatchEvent(new WheelEvent('wheel',{deltaY:150,bubbles:true}));el.scrollTop+=150"
     );
-    await new Promise((r) => setTimeout(r, 200));
+    await waitSettled(window.webContents, 'diff-stream');
+    const stuck =
+      "Math.abs(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)<3";
+    await wait(stuck).catch(() => {});
     assert.ok(
-      await js<boolean>(
-        "Math.abs(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)<3"
-      ),
+      await js<boolean>(stuck),
       'File header sticks while scrolling its code'
     );
     await capture('stream-scrolled');
-    const savedScroll = await js<number>("document.querySelector('.commit-diff-stream').scrollTop");
-    await click('Summary');
-    await click('Commits');
+    const readingOffset = "document.querySelector('.commit-stream-row[data-active=true]').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top";
+    const savedScroll = await js<number>(readingOffset);
+    await summaryAndBack();
     await wait("document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file==='src/new.ts'");
-    await new Promise((r) => setTimeout(r, 400));
+    await waitSettled(window.webContents, 'diff-stream');
+    // Parenthesised: a negative offset would otherwise read as `)--N`, a syntax error a `.catch` here once hid.
+    await wait(`Math.abs((${readingOffset})-(${savedScroll}))<5`);
     assert.ok(
-      Math.abs((await js<number>("document.querySelector('.commit-diff-stream').scrollTop")) - savedScroll) < 5,
+      Math.abs((await js<number>(readingOffset)) - savedScroll) < 5,
       'Restore reading offset in the comparison'
     );
     // Viewed collapses the body; filtering removes it from both navigation and the stream.
@@ -278,13 +352,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.changes-tree-controls input').click()");
     await wait('!document.querySelector(\'.commit-stream-row[data-file="src/new.ts"]\')');
     await capture('unviewed');
-    for (let i = 0; i < 5; i++) {
-      const next = await js<boolean>(
-        "(()=>{const b=[...document.querySelectorAll('.commit-stream-row button')].find(b=>b.textContent.trim()==='Viewed & next');if(!b)return false;b.click();return true})()"
-      );
-      if (!next) break;
-      await new Promise((r) => setTimeout(r, 120));
-    }
+    for (let i = 0; i < 5; i++) if (!(await viewedAndNext())) break;
     await wait("document.querySelector('.commit-viewed-complete')?.textContent.includes('All files viewed')");
     await capture('all-viewed');
     await click('Show all files');
@@ -314,15 +382,25 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')?.dataset.file==='src/file119.ts'"
     );
-    await new Promise((r) => setTimeout(r, 500));
+    await waitSettled(window.webContents, 'diff-stream');
+    // A row reads full content, if it needs to, before it draws its lines: once every row on screen has drawn from its
+    // patch, the second check (that none read) can follow.
+    await wait(
+      "(()=>{const s=document.querySelector('#large-stream-test .commit-diff-stream').getBoundingClientRect();const rows=[...document.querySelectorAll('#large-stream-test .commit-stream-row')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>s.top&&b.top<s.bottom});return rows.length>0&&rows.every(r=>!!r.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line-type]'))})()"
+    );
     assert.ok(
       (await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15,
       'A large commit does not mount every diff'
     );
+    // Only the large comparison's reads count. Earlier views on the page may still be finishing their own reads
+    // (heads other than 'large-stream-head'), which once took the page total from 113 to 157 (#682 run).
+    const largeReads = await js<{ count: number; before: number; detail: string }>(
+      "({count:window.fileReads.filter(r=>r.headSha==='large-stream-head').length,before:0,detail:JSON.stringify({reads:window.fileReads.slice(window.largeFilesBefore).map(r=>[r.path,r.headSha,r.comparison?r.comparison.firstSha+'..'+r.comparison.lastSha:'',r.afterOnly?'after':'']),settled:Object.fromEntries(['stale-diffs','structure-reads','diff-stream','diff-heights'].map(k=>[k,window.__gnosisSettled?.settled(k)??null]))})})"
+    );
     assert.equal(
-      await js('window.fileReads.length'),
-      await js('window.largeFilesBefore'),
-      'Complete patches do not trigger a full-content download for every file'
+      largeReads.count,
+      largeReads.before,
+      `Complete patches do not trigger a full-content download for every file: ${largeReads.detail}`
     );
     await capture('large-commit');
     await js(
@@ -338,8 +416,7 @@ void app.whenReady().then(async () => {
     try {
       window.show();
       window.focus();
-      await new Promise((r) => setTimeout(r, 300));
-      fs.writeFileSync(path.join(os.tmpdir(), 'commits-failure.png'), (await window.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(os.tmpdir(), 'commits-failure.png'), (await captureStill(window)).toPNG());
       console.error(await js('document.body.innerText'));
     } finally {
       app.exit(1);

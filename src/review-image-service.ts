@@ -12,8 +12,9 @@ import {
 } from '../lib/review-images';
 import type { ReviewGuide } from '../lib/types';
 import { sourceForPath } from '../lib/workbench';
-import { parsePrUrl } from '../lib/github';
+import { getMergeBase, parsePrUrl } from '../lib/github';
 import { parseLocalUrl } from '../lib/localGit';
+import { localClones } from '../lib/local-clone';
 
 const execFileAsync = promisify(execFile);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -115,8 +116,7 @@ export function createReviewImageService(io: {
         }
         if (!baseRepo || !client) throw new Error('The source repository is unavailable.');
         const [owner, repo] = baseRepo.split('/');
-        const { data } = await client.repos.compareCommits({ owner, repo, base, head });
-        return data.merge_base_commit.sha;
+        return getMergeBase(client, owner, repo, base, head);
       });
     const metadata = file;
     async function side(before: boolean): Promise<ReviewImageSide> {
@@ -145,6 +145,8 @@ export function createReviewImageService(io: {
               });
               return dataUrl(stdout, mime ?? 'application/octet-stream');
             }
+            const cloned = await localClones.read(baseRepo, (clone) => clone.blob(revision, imagePath));
+            if (cloned) return dataUrl(cloned, mime ?? 'application/octet-stream');
             if (!repoName || !client) throw new Error('The source repository is unavailable.');
             const [owner, repo] = repoName.split('/');
             const response = await client.request('GET /repos/{owner}/{repo}/contents/{path}', {

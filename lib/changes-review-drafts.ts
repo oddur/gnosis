@@ -1,3 +1,4 @@
+import { readReviewState, writeReviewState } from './renderer-review-state';
 import { useSyncExternalStore } from 'react';
 import type { PendingReviewComment } from './types';
 import { isLocalUrl } from './local-url';
@@ -17,7 +18,7 @@ export function readReviewDrafts(account: string, url: string): ChangesReviewDra
   const key = keyFor(account, url);
   if (!values.has(key)) {
     try {
-      const data: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      const data: unknown = readReviewState(key) ?? [];
       values.set(
         key,
         Array.isArray(data)
@@ -36,6 +37,13 @@ export function readReviewDrafts(account: string, url: string): ChangesReviewDra
                 ['LEFT', 'RIGHT'].includes(d.side)
               );
             })
+            // Lines that do not read as lines are dropped, never the draft: its suggestion then shows without a diff.
+            .map((d) =>
+              d.targetLines === undefined ||
+              (Array.isArray(d.targetLines) && d.targetLines.every((line) => typeof line === 'string'))
+                ? d
+                : { ...d, targetLines: undefined }
+            )
           : []
       );
     } catch {
@@ -44,18 +52,29 @@ export function readReviewDrafts(account: string, url: string): ChangesReviewDra
   }
   return values.get(key) ?? empty;
 }
-export function updateReviewDrafts(
+const pending = new Map<string, Promise<void>>();
+export async function updateReviewDrafts(
   account: string,
   url: string,
   fn: (current: ChangesReviewDraft[]) => ChangesReviewDraft[]
-) {
+): Promise<void> {
   if (!url || (!account && !isLocalUrl(url))) throw new Error('Connect GitHub to save review comments.');
-  const key = keyFor(account, url),
-    next = fn(readReviewDrafts(account, url));
-  localStorage.setItem(key, JSON.stringify(next));
-  values.set(key, next);
-  version++;
-  listeners.forEach((callback) => callback());
+  const key = keyFor(account, url);
+  const save = (pending.get(key) ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      const next = fn(readReviewDrafts(account, url));
+      await writeReviewState(key, next);
+      values.set(key, next);
+      version++;
+      listeners.forEach((callback) => callback());
+    });
+  pending.set(key, save);
+  try {
+    await save;
+  } finally {
+    if (pending.get(key) === save) pending.delete(key);
+  }
 }
 export const subscribeReviewDrafts = (callback: () => void) => {
   listeners.add(callback);
@@ -70,17 +89,4 @@ export function useChangesReviewDrafts(account: string, url: string) {
     drafts,
     update: (fn: (current: ChangesReviewDraft[]) => ChangesReviewDraft[]) => updateReviewDrafts(account, url, fn),
   };
-}
-
-// Review messages are private to the current session. Each tab can open the same revision.
-const messages = new Map<string, string>();
-export function useReviewMessage(account: string, url: string, headSha: string) {
-  const key = JSON.stringify([account, url, headSha]);
-  const body = useSyncExternalStore(subscribeReviewDrafts, () => messages.get(key) ?? '');
-  function setBody(value: string) {
-    if (value) messages.set(key, value);
-    else messages.delete(key);
-    listeners.forEach((notify) => notify());
-  }
-  return { body, setBody };
 }

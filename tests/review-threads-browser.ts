@@ -1,3 +1,4 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,16 +12,10 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   win.webContents.on('console-message', (_e, _l, message) => console.log('renderer:', message));
-  const js = <T = unknown>(code: string) => (win.webContents.executeJavaScript(code) as Promise<T>).catch(error => { console.error('Failed browser expression:', code); throw error; });
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const js = <T = unknown>(code: string) => (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => { console.error('Failed browser expression:', code); throw error; });
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (label: string) =>
-    js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
+    js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const screenshots = path.join(os.tmpdir(), 'gnosis-thread-screenshots');
   fs.mkdirSync(screenshots, { recursive: true });
   const capture = async (name: string) => {
@@ -28,21 +23,20 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await wait("document.visibilityState === 'visible'");
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 150));
-    fs.writeFileSync(path.join(screenshots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(screenshots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw new Error('Missing fixture URL');
-    await win.loadURL(url + '?threads');
-    await wait("document.querySelectorAll('.queue-item').length===7");
+    await loadWorkbenchPage(win, url + '?threads');
+    await waitForWorkbenchQueue(win.webContents);
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await click('Open AI explanation');
-    await wait("!!document.querySelector('.workbench-overview')");
-    await click('Continue review');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.querySelectorAll('.github-thread').length===5");
     const toggleViewed = () => js("document.querySelector('.review-file-viewed input').click()");
     const toggleFile = () => js("document.querySelector('.review-file-expand').click()");
@@ -59,12 +53,9 @@ void app.whenReady().then(async () => {
       'Expanding a viewed file does not clear its progress'
     );
     // Reopening the review restores its viewed files collapsed, including after a renderer reload.
-    await win.loadURL(url + '?threads&keep-progress');
-    await wait("document.querySelectorAll('.queue-item').length===7");
-    await js(
-      "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
-    );
-    await click('Open AI explanation');
+    await loadWorkbenchPage(win, url + '?threads&keep-progress');
+    // Workspace restoration reopens the explanation directly after a renderer reload.
+    await wait("!!document.querySelector('.explanation-reader')");
     await wait("document.querySelectorAll('.github-thread').length===5");
     assert.equal(await js("document.querySelector('.review-file-viewed input').checked"), true);
     assert.equal(await js("document.querySelector('.review-file-content').hidden"), true);
@@ -95,7 +86,10 @@ void app.whenReady().then(async () => {
     );
     await toggleExplanations();
     await wait("document.querySelectorAll('.inline-code-explanation').length===1");
-    assert.equal(await js('document.body.dataset.discussionPr'), 'https://github.com/klang/engine/pull/121');
+    assert.ok(
+      await js("JSON.parse(document.body.dataset.discussionPrs ?? '[]').includes('https://github.com/klang/engine/pull/121')"),
+      'The displayed file source is fetched even when other stack discussions refresh too'
+    );
     assert.equal(await js("document.querySelectorAll('.review-diff .github-thread').length"), 3);
     assert.equal(await js("document.querySelectorAll('.github-unplaced-threads .github-thread').length"), 2);
     assert.equal(await js("document.querySelectorAll('.review-diff .github-thread[open]').length"), 2);
@@ -121,6 +115,8 @@ void app.whenReady().then(async () => {
       `[...document.querySelectorAll('.review-diff .github-thread')].slice(0,2).map(t=>{const slot=t.closest('[slot]');return slot?.assignedSlot?.parentElement?.getAttribute('data-side')??slot?.getAttribute('slot');})`
     );
     assert.ok(slotSides.every(Boolean), 'Threads are rendered through Pierre annotations');
+    // The split layout redraws the annotations: the explanation's slot can come a moment after the threads'.
+    await wait(`!!document.querySelector('.inline-code-explanation')?.closest('[slot]')?.assignedSlot`);
     assert.equal(
       await js(`(() => {
       const slot = document.querySelector('.inline-code-explanation').closest('[slot]');
@@ -185,7 +181,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.review-diff .github-thread[open]').length===2");
     win.setSize(800, 700);
     await wait('innerWidth<=800');
-    await click('Code');
     await capture('threads-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await js("document.body.dataset.discussionFail='true'");
@@ -221,7 +216,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.github-discussion-refresh')");
     await click('Refresh comments');
     await wait("document.querySelectorAll('.review-diff .github-thread').length===3");
-    assert.equal(await js("!!document.querySelector('.diff-context-gap')"), true);
+    assert.equal(await js("!!document.querySelector('.review-diff .diff-gap[data-gap]')"), true);
     assert.equal(
       await js("document.querySelectorAll('.review-diff .github-thread').length"),
       3,
@@ -241,17 +236,25 @@ void app.whenReady().then(async () => {
         ...h, filePath: h.filePath.replace('-121/', '-122/')
       }));
     })()`);
-    const selectTopic = (number: number) =>
-      js(`window.selectOption('[aria-label="Review topic"]', '${number}')`);
+    // The changed topics show once the explanation opens again: the open view keeps the review it was given, and a
+    // section renders only when what it is given changes.
+    await click('Review queue');
+    await wait("!!document.querySelector('.queue-list')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.review-file-viewed input')");
+    const selectTopic = async (number: number) => {
+      await js(`window.selectOption('[aria-label="Explanation section"]', '${number}')`);
+      await wait(`!!document.querySelector('[data-explanation-section="${number}"] .review-file-viewed input')`);
+    };
     await selectTopic(2);
     assert.equal(
-      await js("document.querySelector('.review-file-viewed input').checked"),
+      await js("document.querySelector('[data-explanation-section=\"2\"] .review-file-viewed input').checked"),
       true,
       'The same source file stays viewed in another topic'
     );
     await selectTopic(3);
     assert.equal(
-      await js("document.querySelector('.review-file-viewed input').checked"),
+      await js("document.querySelector('[data-explanation-section=\"3\"] .review-file-viewed input').checked"),
       false,
       'A matching filename from another PR in the stack remains unviewed'
     );

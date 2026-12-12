@@ -1,0 +1,223 @@
+diff --git a/src/billing/meter-store.ts b/src/billing/meter-store.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/meter-store.ts
+@@ -0,0 +1,38 @@
++export interface UsageEvent {
++  accountId: string;
++  meter: 'api-calls' | 'storage-gb-hours' | 'egress-gb';
++  quantity: number;
++  /** When it happened, in ms since the epoch. */
++  at: number;
++  /** The caller's id for the event; a repeated id is ignored. */
++  eventId: string;
++}
++
++export interface BillingPeriod {
++  start: number;
++  end: number;
++}
++
++/** Usage events by account, append-only, deduplicated by event id. */
++export class MeterStore {
++  private readonly events = new Map<string, UsageEvent[]>();
++  private readonly seen = new Set<string>();
++
++  append(event: UsageEvent): boolean {
++    if (this.seen.has(event.eventId)) return false;
++    this.seen.add(event.eventId);
++    const list = this.events.get(event.accountId) ?? [];
++    list.push(event);
++    this.events.set(event.accountId, list);
++    return true;
++  }
++
++  /** Every event of an account inside the period, start inclusive, end exclusive. */
++  readPeriod(accountId: string, period: BillingPeriod): UsageEvent[] {
++    return (this.events.get(accountId) ?? []).filter((event) => event.at >= period.start && event.at < period.end);
++  }
++
++  accounts(): string[] {
++    return [...this.events.keys()];
++  }
++}
+diff --git a/src/billing/usage-collector.ts b/src/billing/usage-collector.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/usage-collector.ts
+@@ -0,0 +1,25 @@
++import type { MeterStore, UsageEvent } from './meter-store';
++
++export interface CollectResult {
++  accepted: number;
++  duplicates: number;
++  rejected: string[];
++}
++
++/** The ingest endpoint's back end: checks each usage event and appends it to the meter store. */
++export class UsageCollector {
++  constructor(private readonly meters: MeterStore) {}
++
++  record(batch: UsageEvent[]): CollectResult {
++    const result: CollectResult = { accepted: 0, duplicates: 0, rejected: [] };
++    for (const event of batch) {
++      if (!(event.quantity > 0) || !Number.isFinite(event.at)) {
++        result.rejected.push(event.eventId);
++        continue;
++      }
++      if (this.meters.append(event)) result.accepted++;
++      else result.duplicates++;
++    }
++    return result;
++  }
++}
+diff --git a/src/billing/price-book.ts b/src/billing/price-book.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/price-book.ts
+@@ -0,0 +1,31 @@
++import type { UsageEvent } from './meter-store';
++
++/** One price tier: units up to `upTo` (inclusive) cost `unitPrice` cents each. The last tier has no limit. */
++export interface PriceTier {
++  upTo: number | null;
++  unitPrice: number;
++}
++
++/** Tiered prices per meter, the same for every account on a plan. */
++export class PriceBook {
++  constructor(private readonly tiers: Record<UsageEvent['meter'], PriceTier[]>) {}
++
++  tiersFor(meter: UsageEvent['meter']): PriceTier[] {
++    return this.tiers[meter];
++  }
++
++  /** The cost in cents of `quantity` units: each tier prices only the units that fall inside it. */
++  priceFor(meter: UsageEvent['meter'], quantity: number): number {
++    let left = quantity;
++    let floor = 0;
++    let cents = 0;
++    for (const tier of this.tiersFor(meter)) {
++      const room = tier.upTo === null ? left : Math.max(0, Math.min(left, tier.upTo - floor));
++      cents += room * tier.unitPrice;
++      left -= room;
++      if (tier.upTo !== null) floor = tier.upTo;
++      if (left <= 0) break;
++    }
++    return Math.round(cents);
++  }
++}
+diff --git a/src/billing/rating-engine.ts b/src/billing/rating-engine.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/rating-engine.ts
+@@ -0,0 +1,20 @@
++import type { BillingPeriod, MeterStore, UsageEvent } from './meter-store';
++import type { PriceBook } from './price-book';
++
++export interface RatedLine {
++  meter: UsageEvent['meter'];
++  quantity: number;
++  cents: number;
++}
++
++/** Turns an account's usage in a period into priced lines, one per meter. */
++export class RatingEngine {
++  constructor(private readonly meters: MeterStore, private readonly prices: PriceBook) {}
++
++  rate(accountId: string, period: BillingPeriod): RatedLine[] {
++    const totals = new Map<UsageEvent['meter'], number>();
++    for (const event of this.meters.readPeriod(accountId, period))
++      totals.set(event.meter, (totals.get(event.meter) ?? 0) + event.quantity);
++    return [...totals].map(([meter, quantity]) => ({ meter, quantity, cents: this.prices.priceFor(meter, quantity) }));
++  }
++}
+diff --git a/src/billing/invoice-builder.ts b/src/billing/invoice-builder.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/invoice-builder.ts
+@@ -0,0 +1,37 @@
++import type { BillingPeriod } from './meter-store';
++import type { RatedLine, RatingEngine } from './rating-engine';
++
++export interface Invoice {
++  accountId: string;
++  period: BillingPeriod;
++  lines: RatedLine[];
++  subtotal: number;
++  tax: number;
++  total: number;
++}
++
++export interface InvoiceStore {
++  find(accountId: string, period: BillingPeriod): Promise<Invoice | undefined>;
++  save(invoice: Invoice): Promise<void>;
++}
++
++/** Builds one account's invoice for a period from its rated usage, and saves it once. */
++export class InvoiceBuilder {
++  constructor(
++    private readonly rating: RatingEngine,
++    private readonly invoices: InvoiceStore,
++    private readonly taxRate: number
++  ) {}
++
++  /** The saved invoice when there is one already, so a rerun never bills twice. */
++  async build(accountId: string, period: BillingPeriod): Promise<{ invoice: Invoice; created: boolean }> {
++    const existing = await this.invoices.find(accountId, period);
++    if (existing) return { invoice: existing, created: false };
++    const lines = this.rating.rate(accountId, period);
++    const subtotal = lines.reduce((sum, line) => sum + line.cents, 0);
++    const tax = Math.round(subtotal * this.taxRate);
++    const invoice: Invoice = { accountId, period, lines, subtotal, tax, total: subtotal + tax };
++    await this.invoices.save(invoice);
++    return { invoice, created: true };
++  }
++}
+diff --git a/src/billing/close-period-job.ts b/src/billing/close-period-job.ts
+new file mode 100644
+--- /dev/null
++++ b/src/billing/close-period-job.ts
+@@ -0,0 +1,42 @@
++import type { BillingPeriod, MeterStore } from './meter-store';
++import type { Invoice, InvoiceBuilder } from './invoice-builder';
++
++export interface InvoiceMailer {
++  send(invoice: Invoice): Promise<void>;
++}
++
++export interface CloseSummary {
++  created: number;
++  alreadyClosed: number;
++  failed: string[];
++}
++
++/**
++ * The nightly job that closes a billing period: every account with usage gets an invoice, and a new invoice is
++ * mailed. One account's failure is recorded and the rest go on.
++ */
++export class ClosePeriodJob {
++  constructor(
++    private readonly meters: MeterStore,
++    private readonly builder: InvoiceBuilder,
++    private readonly mailer: InvoiceMailer
++  ) {}
++
++  async run(period: BillingPeriod): Promise<CloseSummary> {
++    const summary: CloseSummary = { created: 0, alreadyClosed: 0, failed: [] };
++    for (const accountId of this.meters.accounts()) {
++      try {
++        const { invoice, created } = await this.builder.build(accountId, period);
++        if (!created) {
++          summary.alreadyClosed++;
++          continue;
++        }
++        await this.mailer.send(invoice);
++        summary.created++;
++      } catch {
++        summary.failed.push(accountId);
++      }
++    }
++    return summary;
++  }
++}

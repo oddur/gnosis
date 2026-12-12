@@ -1,0 +1,69 @@
+{
+  "id": "invoice-due-dates",
+  "change": "bugfix",
+  "push": "line-shift",
+  "diffPath": "diffs/invoice-due-dates.head2.diff",
+  "previousDiffPath": "diffs/invoice-due-dates.head1.diff",
+  "title": "Move invoice due dates off weekends",
+  "description": "An invoice whose due date falls on a Saturday or Sunday is now due the next Monday, and the payment reminder goes out three days before that moved date. Adds isOverdue, which gives a grace period after the due date.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "dueDate now moves a due date that falls on a Saturday to the next Monday (+2 days) and one on a Sunday to the next Monday (+1 day). reminderDate counts REMINDER_LEAD_DAYS back from dueDate, so the reminder follows the move. It also adds isOverdue, with GRACE_DAYS = 3.",
+      "keyFacts": [["Monday"], ["reminderDate", "reminder"], ["isOverdue", "GRACE_DAYS"]]
+    },
+    {
+      "id": "where-weekend",
+      "kind": "where",
+      "question": "Where is the weekend rule implemented?",
+      "expected": "In dueDate in src/billing/due-date.ts, which checks due.getUTCDay() against SATURDAY and SUNDAY.",
+      "keyFacts": ["dueDate"]
+    },
+    {
+      "id": "saturday-invoice",
+      "kind": "before-after",
+      "question": "An invoice is issued on Thursday 2026-03-05 with net 30 terms. What are its due date and reminder date before and after this change?",
+      "expected": "Before: due Saturday 2026-04-04, reminder Wednesday 2026-04-01. After: due Monday 2026-04-06, reminder Friday 2026-04-03 (three days before the moved due date).",
+      "acceptable": [
+        "After the change it is due Monday 2026-04-06 and the reminder goes out three days earlier, on 2026-04-03."
+      ],
+      "keyFacts": [["2026-04-06", "April 6", "6 April"]],
+      "wrongFacts": ["after[^.]*2026-04-04"]
+    },
+    {
+      "id": "grace-period",
+      "kind": "edge",
+      "question": "An unpaid invoice was due on 2026-04-06. Does isOverdue report it overdue on 2026-04-08?",
+      "expected": "No. isOverdue is true only when today is later than the due date plus GRACE_DAYS (3 days), that is after 2026-04-09; on 2026-04-08 it returns false.",
+      "keyFacts": ["GRACE_DAYS"],
+      "wrongFacts": ["\\bis overdue on 2026-04-08\\b"]
+    },
+    {
+      "id": "sunday",
+      "kind": "edge",
+      "question": "What does dueDate return when the issue date plus the terms lands on a Sunday?",
+      "expected": "The next day, Monday: it adds 1 day to a Sunday due date (and 2 days to a Saturday one).",
+      "keyFacts": [["Monday", "1 day", "one day"]]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What should a reviewer watch out for in this change?",
+      "expected": "dueDate reads the weekday with getUTCDay(), so it is right only for dates at UTC midnight; a local-time date can land on the wrong weekday. Public holidays are not handled. Weekend invoices are now due, and reminded, one or two days later than before. isOverdue has no caller in this diff.",
+      "acceptable": [
+        "The weekday check uses getUTCDay, so dates that are not UTC midnight may be classed on the wrong day.",
+        "Customers whose invoices fall due on a weekend now get later due and reminder dates."
+      ],
+      "keyFacts": [["getUTCDay", "UTC", "holiday", "holidays", "reminder"]]
+    },
+    {
+      "id": "old-dates",
+      "kind": "old-behaviour",
+      "question": "How did the code before this change compute the due date and the reminder date?",
+      "expected": "dueDate returned addDays(issued, terms), even on a weekend. reminderDate returned addDays(invoice.issuedAt, invoice.terms - REMINDER_LEAD_DAYS), counted from the issue date rather than from dueDate.",
+      "keyFacts": [["addDays", "issuedAt", "issue date"]]
+    }
+  ]
+}

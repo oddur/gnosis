@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Root, Element } from 'hast';
 import { scopeMarkdownHeadings } from '../lib/markdown-headings';
-import { memberReadiness } from '../components/PrReadiness';
+import { memberReadiness } from '../lib/merge-readiness';
 import type { ReviewMember } from '../lib/workbench';
 import type { PrStatus } from '../lib/types';
 
@@ -16,6 +16,7 @@ void test('author headings are scoped beneath single-PR and stack sections witho
     }));
     const tree: Root = { type: 'root', children: nodes };
     scopeMarkdownHeadings({ startLevel })(tree);
+    assert.deepEqual(nodes.map(node => node.properties.dataReadingLevel), [2, 4, 1, 6], 'Keep the source visual hierarchy when semantic levels are scoped');
     assert.deepEqual(
       nodes.map((node) => node.tagName),
       [`h${startLevel}`, `h${startLevel + 1}`, `h${startLevel}`, `h${startLevel + 1}`]

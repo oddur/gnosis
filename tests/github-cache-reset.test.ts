@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { requestGitHubCacheClear, applyPendingGitHubCacheClear } from '../src/github-cache-reset';
+import { requestGitHubCacheClear, applyPendingGitHubCacheClear, hasPendingGitHubCacheClear } from '../src/github-cache-reset';
+import { createAppDataStore } from '../src/app-data-store';
+import { createMutedPrStore } from '../src/muted-pr-store';
+import { createStarredPrStore } from '../src/starred-pr-store';
+import { createSavedViewStore } from '../src/saved-view-store';
+import type { ReviewMember } from '../lib/workbench';
 
 function fixture() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-cache-reset-'));
@@ -46,6 +51,8 @@ void test('clear runs before restart initialization and removes late writes whil
     // The departing process could still finish an HTTP request after the button click.
     f.write('github-cache.json', { lateResponse: 'must not survive restart' });
     f.write('github-cache.json.tmp', { pending: true });
+    for (const name of ['github-cache.sqlite', 'github-cache.sqlite-wal', 'github-cache.sqlite-shm'])
+      f.write(name, 'disposable');
     let browserClears = 0;
     assert.equal(
       await applyPendingGitHubCacheClear(f.directory, () => {
@@ -56,6 +63,8 @@ void test('clear runs before restart initialization and removes late writes whil
     );
     assert.equal(f.exists('github-cache.json'), false);
     assert.equal(f.exists('github-cache.json.tmp'), false);
+    for (const name of ['github-cache.sqlite', 'github-cache.sqlite-wal', 'github-cache.sqlite-shm'])
+      assert.equal(f.exists(name), false);
     assert.deepEqual(f.read('workbench.json'), { ...saved, subjects: [] });
     for (const name of retained) assert.deepEqual(f.read(name), { marker: name, reset: 123456 });
     assert.equal(browserClears, 1);
@@ -92,6 +101,65 @@ void test('unreadable workbench data is never discarded together with saved brie
     assert.equal(f.exists('clear-github-cache.json'), false);
     assert.equal(fs.readFileSync(path.join(f.directory, 'workbench.json'), 'utf8'), 'broken json');
   } finally {
+    f.cleanup();
+  }
+});
+
+void test('hasPendingGitHubCacheClear', async () => {
+  const f = fixture();
+  try {
+    assert.equal(hasPendingGitHubCacheClear(f.directory), false);
+    requestGitHubCacheClear(f.directory);
+    assert.equal(hasPendingGitHubCacheClear(f.directory), true, 'Startup then clears before opening the window');
+    await applyPendingGitHubCacheClear(f.directory, async () => {});
+    assert.equal(hasPendingGitHubCacheClear(f.directory), false);
+  } finally {
+    f.cleanup();
+  }
+});
+
+void test('mutes, stars and saved views survive a GitHub cache reset', async () => {
+  const f = fixture();
+  const member = (number: number) =>
+    ({
+      number,
+      repo: 'o/r',
+      headRepo: 'o/r',
+      baseRepo: 'o/r',
+      url: `https://github.com/o/r/pull/${number}`,
+      title: `PR ${number}`,
+      description: `Description ${number}`,
+      author: 'author',
+      role: 'watched',
+      baseBranch: 'main',
+      headBranch: `feature-${number}`,
+      baseSha: 'base',
+      headSha: 'head',
+      merged: false,
+      state: 'open',
+      createdAt: '2026-10-22',
+      updatedAt: '2026-10-22',
+      labels: [],
+      isDraft: false,
+      requestedReviewers: [],
+      requestedTeams: [],
+    }) as unknown as ReviewMember;
+  let data = createAppDataStore();
+  try {
+    await data.open(f.directory);
+    createMutedPrStore(data).set('me', { muted: true, members: [member(1)] });
+    createStarredPrStore(data).set('me', { starred: true, members: [member(2)] });
+    const views = createSavedViewStore(data).act('me', { type: 'create', name: 'Mine' });
+    await data.close();
+    requestGitHubCacheClear(f.directory);
+    data = createAppDataStore();
+    await data.open(f.directory);
+    await applyPendingGitHubCacheClear(f.directory, () => Promise.resolve(), () => data.clearGitHub());
+    assert.equal(createMutedPrStore(data).member('me', member(1).url)?.description, 'Description 1');
+    assert.deepEqual(createStarredPrStore(data).load('me').map((entry) => entry.member.number), [2]);
+    assert.equal(createSavedViewStore(data).load('me').activeId, views.activeId);
+  } finally {
+    await data.close();
     f.cleanup();
   }
 });

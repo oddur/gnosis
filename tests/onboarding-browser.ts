@@ -1,8 +1,10 @@
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { chooseWorkspaceMenuItem } from './workspace-menu';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -11,39 +13,26 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let n = 0; n < 160; n++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (label: string) =>
-    js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
-  const tab = (label: string) =>
-    js(
-      `[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(t=>t.textContent===${JSON.stringify(label)}).dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))`
-    );
+    js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    fs.writeFileSync(
-      path.join(os.tmpdir(), `gnosis-onboarding-${name}.png`),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(os.tmpdir(), `gnosis-onboarding-${name}.png`), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw new Error('Missing fixture URL');
-    await win.loadURL(url + '?onboarding');
+    await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
-    assert.equal(await js("!!document.querySelector('.github-auth-dialog')"), false);
-    await wait(
-      "document.querySelector('.example-review .inline-code-explanation')?.textContent.includes('disables retries')"
-    );
+    await wait("!!document.querySelector('.getting-started-guide')");
+    assert.equal(await js("!!document.querySelector('.setup-dialog, .github-auth-dialog')"), false);
+    await wait("!!document.querySelector('.example-review .inline-code-explanation')");
     await js(`window.generationCalls=0; window.statusCalls=0; window.metadataReads=0;
       const metadata=window.electronAPI.getPrMetadata;
       window.electronAPI.getPrMetadata=url=>{window.metadataReads++;return metadata(url)};
-      window.electronAPI.getPrStatus=()=>{window.statusCalls++;return Promise.reject(new Error('Not authenticated'))};
+      const getStatus=window.electronAPI.getPrStatus;
+      window.electronAPI.getPrStatus=(...args)=>{window.statusCalls++;return getStatus(...args)};
       void (window.electronAPI.startReview=()=>{window.generationCalls++;return Promise.reject(new Error('Generation must not run'))})`);
     win.webContents.setZoomFactor(1);
     await wait("document.querySelector('.getting-started')?.textContent.includes('needs setup')");
@@ -53,58 +42,54 @@ void app.whenReady().then(async () => {
     await capture('light');
     await js("document.documentElement.classList.add('dark')");
     await click('Test');
-    await wait("document.querySelector('.example-review .inline-code-explanation')?.textContent.includes('assertion')");
-    assert.equal(await js("document.querySelector('.example-file').textContent"), 'retries.test.ts');
+    await wait("document.querySelector('.example-file')?.textContent==='retries.test.ts' && document.querySelector('.example-review .inline-code-explanation')?.textContent.includes('assertion')");
     await capture('dark');
     await click('Fix');
-    await wait("document.querySelector('.example-file').textContent==='retries.ts'");
+    await wait("document.querySelector('.example-file')?.textContent==='retries.ts'");
     assert.equal(await js('window.metadataReads + window.generationCalls'), 0);
     win.setSize(900, 700);
-    await new Promise((r) => setTimeout(r, 200));
+    await wait('innerWidth<=900 && innerHeight<=700');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
     assert.equal(
       await js("document.querySelector('.getting-started-actions').getBoundingClientRect().bottom < innerHeight-90"),
       true
     );
     await capture('narrow');
-    const paste = (value: string) =>
-      js(
-        `(()=>{const i=document.querySelector('[aria-label="Pull request URL"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`
-      );
+    const paste = (value: string) => js(
+      `(()=>{const i=document.querySelector('[aria-label="Pull request URL"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`
+    );
     await paste('not a PR');
-    await click('Open PR overview');
+    await click('Open this PR');
     await wait("document.activeElement.getAttribute('aria-describedby')==='pr-url-error'");
     assert.equal(await js('window.metadataReads'), 0);
     await paste('https://github.com/klang/engine/pull/120/files#diff');
     await wait("!document.querySelector('#pr-url-error')");
-    await click('Open PR overview');
+    await click('Open this PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     assert.equal(await js('window.generationCalls'), 0);
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)'), false);
+    await wait("!!document.querySelector('.pr-summary-page .pr-description')");
     assert.equal(await js('window.statusCalls'), 0);
     assert.equal(await js('window.metadataReads'), 1);
     await capture('public');
-    await tab('Changes');
-    await wait(
-      "document.querySelector('.pr-changes-tab[data-state=active]')?.textContent.includes('Sign in to inspect')"
-    );
+    await js("document.querySelector('.pr-overview-tabs [data-tour=changes]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))");
+    await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button')");
     await js("document.querySelector('.pr-changes-tab[data-state=active] button').click()");
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Close');
     await wait("!document.querySelector('.github-auth-dialog')");
-    await tab('Commits');
-    await wait("document.querySelector('[role=tab][data-state=active]')?.textContent==='Commits'");
-    await click('Back to summary');
-    await tab('Explanation');
-    await wait("document.querySelector('.pr-explanation-workspace h2')?.textContent.includes('Set up')");
-    await capture('needs-setup');
+    await click('Back to conversation');
+    await wait("!!document.querySelector('.pr-summary-content[data-state=active]')");
     await click('AI setup');
     await wait("!!document.querySelector('#ai-setup-title')");
     await js("document.querySelector('[data-slot=dialog-close]').click()");
-    await js('document.querySelector(\'[aria-label="Help and terminology"]\').click()');
-    await click('Show getting started');
-    await wait("!!document.querySelector('.getting-started') && !document.querySelector('.pr-summary-page')");
-    await wait("document.activeElement.id === 'getting-started-title'");
+    await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
+    await click('Run setup again');
+    await wait("!!document.querySelector('.setup-dialog') && !!document.querySelector('.pr-summary-page')");
+    await click('Finish later');
+    await wait("!document.querySelector('.setup-dialog')");
+    await click('Review queue');
+    await wait("!!document.querySelector('.getting-started')");
     // Expand only the setup needed, and keep each recovery route usable.
     await js("document.querySelector('.getting-started-setup summary').click()");
     await click('AI setup');
@@ -118,12 +103,16 @@ void app.whenReady().then(async () => {
     );
     await click('Check again');
     await wait("document.querySelector('.getting-started-setup').textContent.includes('found. Make sure')");
-    await js(`window.selectOption('[aria-label="Review model"]', 'codex:gpt-6.1-sol')`);
+    await js(
+      `window.selectOption('[aria-label="Review model"]', 'gpt-6.2-sol')`
+    );
     await wait("document.querySelector('.getting-started-setup').textContent.includes('Codex found')");
     await click('AI setup');
     await wait("!!document.querySelector('#ai-setup-title')");
-    await click('Show getting started →');
-    await wait("!document.querySelector('#ai-setup-title') && document.activeElement.id === 'getting-started-title'");
+    await click('Run setup again →');
+    await wait("!document.querySelector('#ai-setup-title') && !!document.querySelector('.setup-dialog')");
+    await click('Finish later');
+    await wait("!document.querySelector('.setup-dialog')");
     await click('Sign in to GitHub');
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
@@ -131,19 +120,19 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.github-auth-dialog')");
     assert.equal(await js("document.querySelectorAll('.queue-empty').length"), 0);
     await capture('connected');
-    await click('Skip');
+    await click('Dismiss setup');
     await wait("!document.querySelector('.getting-started')");
-    await win.loadURL(url + '?onboarding');
+    await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Continue with local reviews')");
       await click('Continue with local reviews');
       await wait("!document.querySelector('.github-auth-dialog')");
     }
     win.webContents.setZoomFactor(1);
     await wait("!!document.querySelector('.workbench-connect')");
     assert.equal(await js("!!document.querySelector('.getting-started')"), false);
-    await js('document.querySelector(\'[aria-label="Help and terminology"]\').click()');
+    await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await wait("!!document.querySelector('.workbench-help')");
     assert.equal(
       await js(
@@ -152,45 +141,32 @@ void app.whenReady().then(async () => {
       true
     );
     await js(
-      "[...document.querySelectorAll('.workbench-help summary')].find(s=>s.textContent==='Get more from a review').click()"
+      "[...document.querySelectorAll('.workbench-help summary')].find(s=>s.textContent==='Code and explanations').click()"
     );
+    const unzoomed = await js<number>('innerWidth');
     win.webContents.setZoomFactor(2);
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(
-      await js(
-        "document.querySelector('.workbench-help').getBoundingClientRect().right<=innerWidth && document.querySelector('.workbench-help').getBoundingClientRect().bottom<=innerHeight"
-      ),
+    await wait(`innerWidth<=${Math.ceil(unzoomed / 2) + 1}`);
+    await waitForValue(
+      win.webContents,
+      "document.querySelector('.workbench-help').getBoundingClientRect().right<=innerWidth && document.querySelector('.workbench-help').getBoundingClientRect().bottom<=innerHeight",
       true
     );
     await capture('help-zoom');
     win.webContents.setZoomFactor(1);
-    // A public PR stays open on the requested tab across sign-in.
-    await js('sessionStorage.clear()');
-    await win.loadURL(url + '?onboarding');
+    // A public PR stays open on the requested tab across the account switch.
+    await js("sessionStorage.clear()");
+    await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.getting-started .queue-url input')");
     await paste('https://github.com/klang/engine/pull/120');
-    await click('Open PR overview');
-    await wait("!!document.querySelector('.pr-summary-page')");
-    await tab('Changes');
+    await click('Open this PR');
+    await wait("!!document.querySelector('.pr-summary-page .pr-description')");
+    await js("document.querySelector('.pr-overview-tabs [data-tour=changes]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))");
     await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button')");
     await js("document.querySelector('.pr-changes-tab[data-state=active] button').click()");
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
-    await wait("!document.querySelector('.github-auth-dialog') && !!document.querySelector('.changes-file-tree')");
-    await tab('Summary');
-    await wait("!!document.querySelector('.pr-details')");
-    assert.equal(await js("document.body.innerText.includes('Connect GitHub to comment')"), false);
+    await wait("!document.querySelector('.github-auth-dialog') && !!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     await capture('resumed');
-    await win.loadURL(url + '?pr-summary');
-    await wait("!!document.querySelector('.queue-item')");
-    await js('document.querySelector(\'[aria-label="Help and terminology"]\').click()');
-    await click('Show getting started');
-    await wait("document.activeElement.id === 'getting-started-title'");
-    assert.equal(
-      await js("!!document.querySelector('.queue-item') && !document.querySelector('.example-review')"),
-      true
-    );
-    await capture('queue');
 
     console.log(
       'Onboarding checks passed: first value without AI, progressive setup, recovery, provider switch, replay/focus, dismissal, terminology and laptop/zoom layouts.'

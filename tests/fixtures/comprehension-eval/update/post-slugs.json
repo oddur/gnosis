@@ -1,0 +1,68 @@
+{
+  "id": "post-slugs",
+  "change": "multi-file",
+  "push": "rename",
+  "diffPath": "diffs/post-slugs.head2.diff",
+  "previousDiffPath": "diffs/post-slugs.head1.diff",
+  "title": "Build post slugs from ASCII words with a length cap",
+  "description": "createPost used the lowercased title with spaces turned into dashes as the slug. A new slug module strips accents, keeps ASCII letters and digits, joins the words with dashes and caps the length; createPost gets it through the posts index as makeSlug. The docs describe the new rules.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "A new src/posts/slug.ts with slugifyTitle builds the slug: it strips accents (NFKD), lowercases, splits on anything that is not a-z or 0-9, joins the words with dashes, stops before the slug would pass SLUG_MAX_CHARS (60) and falls back to \"post\". src/posts/index.ts re-exports it as makeSlug, and createPost uses makeSlug(input.title). docs/posts.md describes the rules.",
+      "keyFacts": ["slugifyTitle", ["SLUG_MAX_CHARS", "60"]],
+      "wrongFacts": ["\\bbuildSlug\\b", "\\bMAX_SLUG_LENGTH\\b"]
+    },
+    {
+      "id": "where-function",
+      "kind": "where",
+      "question": "Which function in src/posts/slug.ts builds the slug, and under which name does createPost call it?",
+      "expected": "slugifyTitle, which src/posts/index.ts re-exports as makeSlug; createPost calls makeSlug(input.title).",
+      "keyFacts": ["slugifyTitle", "makeSlug"],
+      "wrongFacts": ["\\bbuildSlug\\b"]
+    },
+    {
+      "id": "where-cap",
+      "kind": "where",
+      "question": "Which constant sets the longest slug, and what is its value?",
+      "expected": "SLUG_MAX_CHARS in src/posts/slug.ts, 60 characters.",
+      "keyFacts": ["SLUG_MAX_CHARS", "60"],
+      "wrongFacts": ["\\bMAX_SLUG_LENGTH\\b"]
+    },
+    {
+      "id": "accented-title",
+      "kind": "before-after",
+      "question": "What slug does the title \"Café Déjà Vu: Part 2\" get, before and after this change, when no other post has it?",
+      "expected": "Before: \"café-déjà-vu:-part-2\" (lowercased, spaces to dashes, accents and colon kept). After: \"cafe-deja-vu-part-2\".",
+      "keyFacts": [["cafe-deja-vu-part-2"]]
+    },
+    {
+      "id": "no-words",
+      "kind": "edge",
+      "question": "What slug does a title get when it has no ASCII letters or digits (such as \"!!!\"), or when its first word alone is longer than the cap?",
+      "expected": "The fallback slug \"post\" in both cases: no word is left, or the first word alone is longer than SLUG_MAX_CHARS so the loop stops with an empty slug, and slugifyTitle returns slug || \"post\". With other posts already at \"post\", createPost adds a number such as post-2.",
+      "keyFacts": [
+        ["fallback", "post-2", "slug || post"],
+        ["SLUG_MAX_CHARS", "slugifyTitle"]
+      ],
+      "wrongFacts": ["\\bMAX_SLUG_LENGTH\\b", "\\bbuildSlug\\b"]
+    },
+    {
+      "id": "risk",
+      "kind": "risk",
+      "question": "What should a reviewer watch out for in this change?",
+      "expected": "Titles in non-Latin scripts (such as Japanese or Cyrillic) lose every character and all get the slug \"post\", then post-2, post-3 and so on. Long titles are cut at 60 characters, so titles that share their first 60 characters share a base slug. New slugs differ from what the old rule would have made for the same title.",
+      "acceptable": ["Non-ASCII titles collapse to \"post\" plus a number."],
+      "keyFacts": [["non-Latin", "non-ASCII", "Japanese", "Cyrillic", "60", "SLUG_MAX_CHARS"]]
+    },
+    {
+      "id": "old-slug",
+      "kind": "old-behaviour",
+      "question": "How did createPost build the slug before this change?",
+      "expected": "input.title.toLowerCase().replace(/\\s+/g, '-'): lowercase, each run of whitespace turned into a dash, accents and punctuation kept, no length limit.",
+      "keyFacts": [["toLowerCase", "lowercase", "lowercased"]]
+    }
+  ]
+}

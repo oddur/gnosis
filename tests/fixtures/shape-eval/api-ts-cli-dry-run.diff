@@ -1,0 +1,67 @@
+diff --git a/packages/sync-cli/src/commands/push.ts b/packages/sync-cli/src/commands/push.ts
+index eb4ebb5..e8e646a 100644
+--- a/packages/sync-cli/src/commands/push.ts
++++ b/packages/sync-cli/src/commands/push.ts
+@@ -6,24 +6,34 @@ import { loadConfig } from '../config';
+ export interface PushOptions {
+   config?: string;
+   only?: string[];
++  /** Print what would be uploaded and deleted, and change nothing. */
++  dryRun?: boolean;
+ }
+ 
+ export function registerPush(program: Command): void {
+   program
+     .command('push')
+     .description('Upload local catalog changes to the remote store')
+     .option('-c, --config <file>', 'config file', 'catalog.config.json')
+     .option('--only <names...>', 'push only these collections')
++    .option('-n, --dry-run', 'show the changes without uploading them')
+     .action(async (options: PushOptions) => {
+       const exitCode = await push(options);
+       process.exitCode = exitCode;
+     });
+ }
+ 
+-export async function push(options: PushOptions): Promise<number> {
++/** Returns the exit code: 0 when everything was pushed (or would be, with `dryRun`), 1 on a conflict. */
++export async function push(options: PushOptions, log: (line: string) => void = console.log): Promise<number> {
+   const config = await loadConfig(options.config);
+   const plan = await planPush(config, options.only);
+-  if (plan.conflicts.length) return reportConflicts(plan.conflicts);
++  if (plan.conflicts.length) return reportConflicts(plan.conflicts, log);
++  if (options.dryRun) {
++    for (const item of plan.uploads) log(`would upload ${item.collection}/${item.key}`);
++    for (const item of plan.deletes) log(`would delete ${item.collection}/${item.key}`);
++    log(`${plan.uploads.length} to upload, ${plan.deletes.length} to delete (dry run, nothing changed)`);
++    return 0;
++  }
+   await applyPush(config, plan);
+   return 0;
+ }
+diff --git a/packages/sync-cli/README.md b/packages/sync-cli/README.md
+index 56b4851..a82b09e 100644
+--- a/packages/sync-cli/README.md
++++ b/packages/sync-cli/README.md
+@@ -38,3 +38,5 @@ Options:
+ 
+ - `-c, --config <file>`: the config file (default `catalog.config.json`).
+ - `--only <names...>`: push only these collections.
++- `-n, --dry-run`: list what would be uploaded and deleted, and change nothing. The exit code
++  is still 1 when there is a conflict, so CI can run it as a check.
+diff --git a/packages/sync-cli/test/push.test.ts b/packages/sync-cli/test/push.test.ts
+index 9dfb887..80a29ad 100644
+--- a/packages/sync-cli/test/push.test.ts
++++ b/packages/sync-cli/test/push.test.ts
+@@ -44,3 +44,11 @@ describe('push', () => {
+     expect(remote.keys('pages')).toContain('about');
+   });
++
++  it('changes nothing with --dry-run', async () => {
++    const lines: string[] = [];
++    const code = await push({ config: fixture('one-new-page'), dryRun: true }, (line) => lines.push(line));
++    expect(code).toBe(0);
++    expect(lines).toContain('would upload pages/about');
++    expect(remote.keys('pages')).not.toContain('about');
++  });
+ });

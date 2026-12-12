@@ -1,0 +1,76 @@
+{
+  "id": "notify-retry-loop",
+  "change": "refactor",
+  "diffPath": "diffs/notify-retry-loop.diff",
+  "title": "Retry webhook deliveries in Deliver instead of through the retry package",
+  "description": "Deliver called retry.Do. It now has its own loop, so the attempts and the wait are visible where the delivery happens.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "Deliver no longer calls retry.Do. Its own loop calls post up to maxAttempts (3) times, sleeping retryDelay (2 seconds) between attempts, and wraps the last error with the attempt count.",
+      "keyFacts": [
+        ["maxAttempts", "3 attempts", "three attempts", "3 times"],
+        ["retryDelay", "2 seconds", "2-second"]
+      ]
+    },
+    {
+      "id": "where-loop",
+      "kind": "where",
+      "question": "Which function holds the new retry loop?",
+      "expected": "Sender.Deliver, in internal/notify/sender.go.",
+      "keyFacts": ["Deliver"]
+    },
+    {
+      "id": "all-fail",
+      "kind": "edge",
+      "question": "What does Deliver return when every attempt fails?",
+      "expected": "An error \"after 3 attempts: …\" that wraps the last attempt's error with %w.",
+      "keyFacts": [["after 3 attempts", "after %d attempts", "wraps", "wrapping"]]
+    },
+    {
+      "id": "attempts-before-after",
+      "kind": "before-after",
+      "needsContext": true,
+      "question": "How many attempts did a delivery get before this change, with what waits, and how many now?",
+      "expected": "Before: retry.Do made up to 5 attempts, waiting 500ms first and doubling the wait after each failure, plus up to 20% jitter. Now: 3 attempts with a fixed 2-second sleep.",
+      "keyFacts": [
+        ["5 attempts", "up to 5"],
+        ["500ms", "firstWait"]
+      ]
+    },
+    {
+      "id": "old-permanent",
+      "kind": "old-behaviour",
+      "needsContext": true,
+      "question": "Which failures did the old path not retry?",
+      "expected": "Errors marked retry.Permanent: post marks a 4xx reply (the subscriber refusing the message) and a request it cannot build as permanent, and retry.Do returned those at once without another attempt.",
+      "keyFacts": [["retry.Permanent", "4xx"]]
+    },
+    {
+      "id": "refused-retried",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "What changes for a subscriber that refuses a message with a 4xx reply?",
+      "expected": "The new loop does not check for retry.Permanent errors, so the refused message is posted 3 times, with 4 seconds of sleeping, where the old code stopped after the first refusal.",
+      "keyFacts": [["retry.Permanent"]]
+    },
+    {
+      "id": "cancel",
+      "kind": "edge",
+      "needsContext": true,
+      "question": "What happens when ctx is cancelled while Deliver waits between attempts, before and after this change?",
+      "expected": "Before: retry.Do waited in a select on ctx.Done() and returned ctx.Err() at once. After: time.Sleep ignores ctx, so the loop sleeps out the 2 seconds and calls post again, which fails on the cancelled context.",
+      "keyFacts": [["ctx.Done", "ctx.Err"]]
+    }
+  ],
+  "research": {
+    "files": {
+      "internal/notify/sender.go": "package notify\n\nimport (\n\t\"bytes\"\n\t\"context\"\n\t\"fmt\"\n\t\"net/http\"\n\n\t\"example.com/hooks/internal/retry\"\n)\n\n// Sender posts notifications to a subscriber's webhook.\ntype Sender struct {\n\tclient *http.Client\n\turl    string\n}\n\n// post makes one delivery attempt. A 4xx reply is the subscriber refusing the message: it is marked Permanent.\nfunc (s *Sender) post(ctx context.Context, body []byte) error {\n\treq, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))\n\tif err != nil {\n\t\treturn retry.Permanent(err)\n\t}\n\tresp, err := s.client.Do(req)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tif resp.StatusCode >= 400 && resp.StatusCode < 500 {\n\t\treturn retry.Permanent(fmt.Errorf(\"webhook refused: %s\", resp.Status))\n\t}\n\tif resp.StatusCode >= 500 {\n\t\treturn fmt.Errorf(\"webhook failed: %s\", resp.Status)\n\t}\n\treturn nil\n}\n\n// Deliver sends one notification, retrying failed attempts.\nfunc (s *Sender) Deliver(ctx context.Context, body []byte) error {\n\treturn retry.Do(ctx, func() error { return s.post(ctx, body) })\n}\n"
+    },
+    "context": {
+      "internal/retry/retry.go": "// Package retry runs an operation again after a failure, with exponential backoff.\npackage retry\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"math/rand\"\n\t\"time\"\n)\n\nconst (\n\tattempts  = 5\n\tfirstWait = 500 * time.Millisecond\n)\n\ntype permanent struct{ err error }\n\nfunc (p permanent) Error() string { return p.err.Error() }\nfunc (p permanent) Unwrap() error { return p.err }\n\n// Permanent marks an error that another attempt cannot fix.\nfunc Permanent(err error) error { return permanent{err} }\n\n// Do makes up to 5 attempts. The wait starts at 500ms and doubles after each failure, plus up to 20% jitter. It stops\n// at once on an error marked Permanent, and when ctx is done.\nfunc Do(ctx context.Context, op func() error) error {\n\twait := firstWait\n\tvar err error\n\tfor i := 0; i < attempts; i++ {\n\t\tif err = op(); err == nil {\n\t\t\treturn nil\n\t\t}\n\t\tvar p permanent\n\t\tif errors.As(err, &p) {\n\t\t\treturn p.err\n\t\t}\n\t\tjitter := time.Duration(rand.Int63n(int64(wait) / 5))\n\t\tselect {\n\t\tcase <-ctx.Done():\n\t\t\treturn ctx.Err()\n\t\tcase <-time.After(wait + jitter):\n\t\t}\n\t\twait *= 2\n\t}\n\treturn err\n}\n"
+    }
+  }
+}

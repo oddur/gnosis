@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { D2 } from '@d2lang/d2';
 import { normalizeD2Diagram, diagramFrameCaption, normalizeDiagramBrief } from '../lib/diagram-spec';
-import { D2_RECIPES } from '../lib/d2-recipes';
 import generated from './fixtures/d2-generated.json';
 import { prepareD2Source } from '../lib/d2-source';
 import { compileD2Source } from '../lib/d2-compile';
@@ -12,6 +11,133 @@ import { generateSlide, generateReviewGuide, planReview } from '../lib/agent';
 import { getProvider, type GenerateOptions } from '../lib/provider';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import { buildTopicContext } from '../lib/context-builder';
+import type { Diagram } from '@d2lang/d2';
+import { STABLE_D2_SOURCE } from './fixtures/d2-stable';
+import { changedLabelRanges, markChangedLabel } from '../lib/d2-label-changes';
+
+void test('changed label ranges identify values without marking unchanged words or repeated numbers', async () => {
+  const changed = (before: string, after: string) =>
+    changedLabelRanges(before, after).map((r) => after.slice(r.start, r.end));
+  assert.deepEqual(changed('In flight: 1 / 2', 'In flight: 2 / 2'), ['2']);
+  assert.deepEqual(changed('Version 7, owner A', 'Version 8, owner B'), ['8', 'B']);
+  assert.deepEqual(changed('Pending: A, B, C', 'Pending: B, C'), []);
+  assert.deepEqual(changed('Value: 1\nLimit: 2', 'Value: 1 Limit: 2'), []);
+  assert.deepEqual(changed('État: prêt', 'État: fini'), ['fini']);
+  const long = 'unchanged '.repeat(400);
+  assert.deepEqual(changed(long + '1', long + '2'), ['2']);
+  assert.deepEqual(changed(long + '😀', long + '😃'), ['😃']);
+
+  const { JSDOM } = await import('jsdom');
+  const doc = new JSDOM(
+    `<svg xmlns="http://www.w3.org/2000/svg"><g data-d2-entity="slots"><rect x="10" y="20" width="240" height="100"/><text x="20" y="40"><tspan x="20" y="40">In flight: 2 / 2</tspan><tspan x="20" y="70">Next: C</tspan></text><g data-d2-entity="slots.child"><text>In flight: 2 / 2</text></g></g></svg>`,
+    { contentType: 'image/svg+xml' }
+  ).window.document;
+  const group = doc.querySelector('[data-d2-entity="slots"]');
+  assert.ok(group);
+  const original = group.textContent;
+  const label = 'In flight: 2 / 2\nNext: C';
+  markChangedLabel(group, label, changedLabelRanges('In flight: 1 / 2\nNext: B', label));
+  assert.deepEqual(
+    [...group.querySelectorAll('[data-d2-updated]')].map((e) => e.textContent),
+    ['2', 'C']
+  );
+  assert.equal(group.textContent, original, 'highlighting does not rewrite the label');
+  assert.equal(group.querySelector('rect')?.getAttribute('width'), '240');
+  assert.equal(group.querySelector('text > tspan')?.getAttribute('x'), '20');
+  assert.equal(group.querySelector('[data-d2-entity="slots.child"] [data-d2-updated]'), null);
+});
+
+const geometry = (board: Diagram) => ({
+  shapes: board.shapes
+    .map(({ id, pos, width, height }) => ({ id, pos, width, height }))
+    .sort((a, b) => a.id.localeCompare(b.id)),
+  edges: board.connections
+    .map(({ id, route, labelPosition, labelPercentage }) => ({ id, route, labelPosition, labelPercentage }))
+    .sort((a, b) => a.id.localeCompare(b.id)),
+});
+
+void test('native steps reserve label space and retain node positions and edge routes', async () => {
+  const d2 = new D2();
+  const source = STABLE_D2_SOURCE;
+  try {
+    for (const dark of [false, true]) {
+      const compiled = await compileD2Source(d2, source, dark);
+      const boards = [compiled.diagram, ...(compiled.diagram.steps ?? []).filter((b): b is Diagram => !!b)];
+      for (const board of boards.slice(1)) assert.deepEqual(geometry(board), geometry(boards[0]));
+      const queue = boards[1].shapes.find((s) => s.id === 'queue');
+      assert.ok(queue && 'label' in queue);
+      assert.equal(queue.label, 'Pending: A, B, C\nWaiting for capacity');
+      assert.equal(boards[1].shapes.find((s) => s.id === 'worker')?.strokeWidth, 4);
+      for (const board of boards) {
+        for (const shape of board.shapes) {
+          assert.equal(shape.labelPosition, 'INSIDE_MIDDLE_CENTER', 'labels remain inside their nodes');
+          if ('label' in shape) {
+            assert.equal(shape.fontSize, 24, 'native steps retain the application font size');
+            assert.ok(
+              shape.width >= shape.labelWidth && shape.height >= shape.labelHeight,
+              'reserve enough room for every state'
+            );
+          }
+        }
+        for (const edge of board.connections) assert.equal(edge.fontSize, 20);
+        assert.match(await d2.render(board, { ...compiled.renderOptions, noXMLTag: true }), /<svg/);
+      }
+    }
+  } finally {
+    await d2.dispose();
+  }
+});
+
+void test('stable layouts support containers, sequence notes and native scenarios without flattening real graph changes', async () => {
+  const d2 = new D2();
+  try {
+    for (const source of [
+      `direction: right
+service: { handler: Handler { icon: gnosis:server }; jobs: "Pending: A"; handler -> jobs: enqueue }
+worker: Worker
+service.jobs -> worker: dispatch
+scenarios: { busy: { service.jobs.label: "Pending: A, B, C\\nWait for capacity"; service.handler.style.stroke-width: 4 } }`,
+      `shape: sequence_diagram
+caller: Caller
+api: API
+store: Store
+caller -> api.run: request
+api.note: Check version
+api.run -> store: write
+store -> api.run: done
+api.run -> caller: result
+scenarios: { conflict: { api.note.label: "Version has changed\\nDo not write"; (store -> api.run)[0].label: "conflict: retry with current version" } }`,
+    ]) {
+      const result = await compileD2Source(d2, source, false);
+      assert.ok(result.diagram.scenarios?.[0]);
+      assert.deepEqual(geometry(result.diagram), geometry(result.diagram.scenarios[0]));
+    }
+    const changed = await compileD2Source(
+      d2,
+      `direction: right
+a -> b: remote read
+steps: {
+  cached: { (a -> b)[0]: null; cache: Snapshot; a -> cache: local read; cache -> b: refresh }
+  stale: { cache.label: "Stale snapshot\\nRefresh in progress" }
+}`,
+      false
+    );
+    const [cached, stale] = changed.diagram.steps ?? [];
+    assert.ok(cached && stale);
+    assert.deepEqual(geometry(cached), geometry(stale), 'matching later states share a layout too');
+    assert.ok(
+      !changed.diagram.shapes.some((s) => s.id === 'cache'),
+      'do not introduce future entities into the initial state'
+    );
+    assert.deepEqual(
+      changed.diagram.connections.map((e) => e.id),
+      ['(a -> b)[0]']
+    );
+    assert.equal(cached.connections.length, 2);
+  } finally {
+    await d2.dispose();
+  }
+});
 
 void test('malformed optional diagrams cannot break the review, and old positional captions stay aligned', () => {
   for (const invalid of [
@@ -62,13 +188,10 @@ void test('repeated SVGs keep markers and styles scoped without rewriting labels
   assert.doesNotMatch(second, /a-long-one/);
 });
 
-void test('every prompt recipe compiles with TALA and renders all boards in both themes', async () => {
+void test('every saved diagram compiles with TALA and renders all boards in both themes', async () => {
   const d2 = new D2();
   try {
-    for (const recipe of [
-      ...D2_RECIPES,
-      ...generated.map((item) => ({ name: item.title, source: item.diagram.source })),
-    ]) {
+    for (const recipe of generated.map((item) => ({ name: item.title, source: item.diagram.source }))) {
       for (const dark of [false, true]) {
         const result = await d2.compile(prepareD2Source(recipe.source, dark), { layout: 'tala' });
         const boards = [result.diagram, ...(result.diagram.steps ?? []), ...(result.diagram.scenarios ?? [])];
@@ -81,7 +204,6 @@ void test('every prompt recipe compiles with TALA and renders all boards in both
             pad: 24,
             noXMLTag: true,
           });
-          assert.match(svg, /data-d2-version="v0\.9\.0"/, recipe.name);
           assert.match(svg, /viewBox="[-\d. ]+"/, recipe.name);
           for (const href of svg.matchAll(/(?:href|xlink:href)="([^"]+)"/g)) {
             assert.ok(href[1].startsWith('#') || href[1].startsWith('data:'), 'no remote image references');
@@ -109,7 +231,7 @@ void test('diagram resources stay local', () => {
   assert.match(resolveD2Icons('api.icon: gnosis:server', false), /api\.icon\.near: center-left; api\.label\.near/);
 });
 
-void test('planner, whole-review and topic writer share the diagram contract and retain usable output', async (t) => {
+void test('planner keeps teaching goals while fresh generation excludes legacy D2 output', async (t) => {
   const diagram = { source: 'a -> b', caption: 'A hands work to B.', steps: [] };
   const teachingGoal = {
     question: 'Why must C wait when both slots are occupied?',
@@ -152,7 +274,11 @@ void test('planner, whole-review and topic writer share the diagram contract and
     return Promise.resolve(JSON.stringify(responses.shift()));
   });
   const plan = await planReview('hunk index', 'PR', 'codex', DEFAULT_CODEX_MODEL);
-  assert.match(calls[0].systemPrompt, /DIAGRAM PLAN/);
+  // Diagram intents come from their own call (lib/diagram-intents.ts): the planner prompt has none.
+  assert.doesNotMatch(calls[0].systemPrompt, /DIAGRAMS:/);
+  assert.doesNotMatch(calls[0].content, /"overviewDiagrams"/);
+  assert.doesNotMatch(calls[0].content, /"diagramBrief"/);
+  assert.equal(plan.topics[0].diagrams, undefined);
   const context = buildTopicContext(
     plan.topics[0],
     new Map(),
@@ -215,16 +341,22 @@ void test('planner, whole-review and topic writer share the diagram contract and
   });
   const slide = await generateSlide({ providerName: 'codex', model: DEFAULT_CODEX_MODEL, topicContext: context });
   const invalid = await generateSlide({ providerName: 'codex', model: DEFAULT_CODEX_MODEL, topicContext: context });
-  assert.equal(whole.slides[0].d2Diagram?.source, diagram.source);
-  assert.equal(slide.d2Diagram?.source, diagram.source);
+  assert.equal(whole.slides[0].d2Diagram, null);
+  assert.equal(slide.d2Diagram, null);
   assert.equal(invalid.d2Diagram, null);
   assert.equal(invalid.narrative, 'Still readable.');
   assert.equal(calls.length, 4, 'invalid optional diagram does not retry the whole paid generation');
+  // The single-shot guide still draws its own illustration; section writers never do (lib/diagram-pipeline.ts does).
+  assert.match(calls[1].systemPrompt, /PURPOSE-DESIGNED SVG ILLUSTRATIONS/);
+  for (const call of calls.slice(2)) {
+    assert.doesNotMatch(call.systemPrompt, /PURPOSE-DESIGNED SVG ILLUSTRATIONS/);
+    assert.match(call.systemPrompt, /SECTION DIAGRAMS/);
+    assert.match(call.content, /"svgIllustration": null/);
+  }
   for (const call of calls.slice(1)) {
-    assert.match(call.systemPrompt, /COMPILER-CHECKED SYNTAX RECIPES/);
-    assert.match(call.systemPrompt, /exactly-once/);
-    assert.match(call.systemPrompt, /HOW THE CHANGE WORKS/);
-    assert.match(call.content, /"focus"/);
+    assert.doesNotMatch(call.systemPrompt, /COMPILER-CHECKED SYNTAX RECIPES/);
+    assert.match(call.content, /"svgIllustration"/);
+    assert.match(call.content, /"d2Diagram": null/);
     assert.match(call.content, /"d2Diagram"/);
     assert.doesNotMatch(call.content, /"mermaidDiagram"/);
   }

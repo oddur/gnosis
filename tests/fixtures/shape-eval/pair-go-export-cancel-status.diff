@@ -1,0 +1,71 @@
+diff --git a/internal/export/runner.go b/internal/export/runner.go
+index 19318c6c..c3c16324 100644
+--- a/internal/export/runner.go
++++ b/internal/export/runner.go
+@@ -2,6 +2,7 @@ package export
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+ 	"log/slog"
+ )
+@@ -49,7 +50,9 @@ func (r *Runner) Run(ctx context.Context, jobID string) error {
+ 	switch {
+ 	case err == nil:
+ 		return r.store.SetStatus(saveCtx, jobID, StatusDone, "")
+-	case err == context.Canceled:
++	// writePages wraps the writer's error with the page number, so compare
++	// with errors.Is: a cancel during a page write is still a cancel.
++	case errors.Is(err, context.Canceled):
+ 		r.log.Info("export cancelled", "job", jobID)
+ 		return r.store.SetStatus(saveCtx, jobID, StatusCancelled, "")
+ 	default:
+diff --git a/internal/export/runner_test.go b/internal/export/runner_test.go
+new file mode 100644
+index 00000000..dbf1d967
+--- /dev/null
++++ b/internal/export/runner_test.go
+@@ -0,0 +1,42 @@
++package export
++
++import (
++	"context"
++	"io"
++	"log/slog"
++	"testing"
++)
++
++type memStore struct{ statuses []Status }
++
++func (s *memStore) SetStatus(_ context.Context, _ string, status Status, _ string) error {
++	s.statuses = append(s.statuses, status)
++	return nil
++}
++
++// cancellingWriter cancels the job while the second page is being written,
++// and returns the context's error the way a real writer would.
++type cancellingWriter struct{ cancel context.CancelFunc }
++
++func (w *cancellingWriter) WritePage(ctx context.Context, page int) (bool, error) {
++	if page == 1 {
++		w.cancel()
++		return false, ctx.Err()
++	}
++	return true, nil
++}
++
++func TestRunMarksCancelDuringPageAsCancelled(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	store := &memStore{}
++	runner := NewRunner(store, &cancellingWriter{cancel: cancel}, slog.New(slog.NewTextHandler(io.Discard, nil)))
++
++	if err := runner.Run(ctx, "job-1"); err != nil {
++		t.Fatalf("Run: %v", err)
++	}
++	want := []Status{StatusRunning, StatusCancelled}
++	if len(store.statuses) != len(want) || store.statuses[1] != want[1] {
++		t.Fatalf("statuses = %v, want %v", store.statuses, want)
++	}
++}

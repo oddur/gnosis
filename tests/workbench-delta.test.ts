@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { serialize } from 'node:v8';
+import { groupSubjects, type QueueItem, type ReviewMember, type WorkbenchQueue } from '../lib/workbench';
+import { stampQueue } from '../lib/workbench-revision';
+import { applyQueueDelta, queueDelta } from '../lib/workbench-delta';
+
+const member = (n: number, updatedAt = '2026-11-15T09:00:00Z'): ReviewMember => ({
+  number: n, repo: 'owner/repo', baseRepo: 'owner/repo', headRepo: 'owner/repo', url: `https://github.com/owner/repo/pull/${n}`,
+  title: `PR ${n}`, description: `Change ${n}. `.repeat(300), author: 'alice', role: 'watched', baseBranch: 'main', headBranch: `pr-${n}`,
+  baseSha: 'base', headSha: `head-${n}`, merged: false, state: 'open', createdAt: '2026-11-01T12:00:00Z', updatedAt, labels: [],
+  mergeable: true, isDraft: false, commitCount: 1, requestedReviewers: [], requestedTeams: [], mergeableState: 'clean', autoMerge: null, milestone: null,
+});
+const item = (n: number, updatedAt?: string): QueueItem => ({ subject: groupSubjects([member(n, updatedAt)])[0], attention: 'other' });
+const queueOf = (items: QueueItem[]): WorkbenchQueue =>
+  stampQueue({ items, starredItems: items.slice(0, 3), warnings: [], remaining: 0, filters: undefined, sync: { status: 'idle', checkedAt: 1 } }, []);
+
+void test('a delta names unchanged rows by revision and rebuilds the same snapshot', () => {
+  const before = queueOf(Array.from({ length: 540 }, (_, i) => item(i + 1)));
+  const rows = Array.from({ length: 540 }, (_, i) => item(i + 1, i % 90 === 0 ? '2026-11-15T09:05:00Z' : undefined));
+  const after = queueOf([rows[5], ...rows.filter((_, i) => i !== 5)]);
+  const delta = queueDelta(before, after);
+  assert.ok(delta);
+  assert.equal(delta.items.filter((entry) => typeof entry !== 'string').length, 6, 'Only the six changed rows travel');
+  // The receiver holds its own copy of the base, as the renderer store does.
+  const held = structuredClone(before);
+  const rebuilt = applyQueueDelta(held, structuredClone(delta));
+  assert.ok(rebuilt);
+  assert.deepEqual(rebuilt, after);
+  assert.equal(rebuilt.items[2], held.items[1], 'Unchanged rows keep the receiver’s objects');
+  const full = serialize(after).length;
+  const small = serialize(delta).length;
+  assert.ok(small * 10 < full, `The delta is a small part of the snapshot: ${small} of ${full} bytes`);
+  // A receiver that holds another revision, or lacks a named row, reads a full snapshot instead.
+  assert.equal(applyQueueDelta({ ...held, revision: 'other' }, delta), undefined);
+  assert.equal(applyQueueDelta({ ...held, items: held.items.slice(2), starredItems: [] }, delta), undefined);
+  assert.equal(queueDelta({ ...before, revision: undefined }, after), undefined);
+});
+
+void test('a change to a field outside the rows, such as the briefing budget, changes the revision and travels in the delta', () => {
+  const rows = Array.from({ length: 20 }, (_, i) => item(i + 1));
+  const budget = { limit: 10, used: 3, remaining: 7, resetsAt: '2026-11-16T23:00:00Z', repositories: {} };
+  const before = queueOf(rows);
+  const changes: [string, (queue: WorkbenchQueue) => WorkbenchQueue][] = [
+    ['briefingBudget', (queue) => ({ ...queue, briefingBudget: budget })],
+    ['remaining', (queue) => ({ ...queue, remaining: 4 })],
+    ['warnings', (queue) => ({ ...queue, warnings: ['GitHub rate limit reached.'] })],
+    ['savedViews', (queue) => ({ ...queue, savedViews: { views: [], counts: {} } as unknown as WorkbenchQueue['savedViews'] })],
+    ['snoozedPrs', (queue) => ({ ...queue, snoozedPrs: [{ url: 'https://github.com/owner/repo/pull/1' }] as unknown as WorkbenchQueue['snoozedPrs'] })],
+  ];
+  for (const [field, change] of changes) {
+    const after = stampQueue(change({ ...before, revision: undefined, parts: undefined }), []);
+    assert.notEqual(after.revision, before.revision, `${field} changes the revision, so main never answers “same”`);
+    const delta = queueDelta(before, after);
+    assert.ok(delta);
+    const rebuilt = applyQueueDelta(structuredClone(before), structuredClone(delta));
+    assert.deepEqual(rebuilt?.[field as keyof WorkbenchQueue], after[field as keyof WorkbenchQueue], `${field} reaches the window`);
+  }
+});
