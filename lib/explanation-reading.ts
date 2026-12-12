@@ -150,6 +150,17 @@ export function landingCorrection(change: number, anchored: number, startShows: 
   return Math.abs(missed) > Math.abs(change) ? change : missed;
 }
 
+/**
+ * The position of the section a landing hold keeps in place (holdLandings): the one at the top of the view, the last
+ * whose top is at or above the view's top. A top up to 1px below counts as at the top: a jump that lands a section's
+ * start at the top leaves it a fraction of a pixel below when the document sits at a fractional offset (a taller,
+ * wrapped toolbar above it), and the hold must keep that section, not the one above it, whose own growth would then go
+ * uncorrected (#808). 0 when none is.
+ */
+export function landingAnchorPosition(count: number, top: (position: number) => number, viewTop: number): number {
+  return Math.max(0, readingPosition(count, top, viewTop + 1));
+}
+
 /** How long a landing is held at most, in ms. */
 const LANDING_HOLD = 800;
 
@@ -208,8 +219,8 @@ export function holdLandings(
       return;
     }
     const top = scroller.getBoundingClientRect().top;
-    const position = readingPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, top);
-    const anchor = sections.at(Math.max(0, position));
+    const anchor =
+      sections[landingAnchorPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, top)];
     if (!anchor) return;
     hold = {
       anchor,
