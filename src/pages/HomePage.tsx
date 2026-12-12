@@ -696,6 +696,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     // A briefing that finishes or pauses, or a conflict that is resolved, moves its row out of the filter; its open panel stays.
     return item && matchesQueueFilters(item, { ...matchFilters, briefing: 'all', merge: 'all' }, clock, login) ? item : undefined;
   }, [itemsById, selected, matchFilters, login, clock]);
+  useEffect(() => {
+    setParentUrl('');
+    setChildUrl('');
+  }, [selectedItem?.subject.id]);
   const workspaceItems = useMemo(() => {
     const result = [...allItems];
     const ids = new Set(result.map(item => item.subject.id));
@@ -3273,7 +3277,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={grouping || !parentUrl || !childUrl}
+                    disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
                     onClick={() => void correct('link')}
                   >
                     Link parent
