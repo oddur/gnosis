@@ -104,6 +104,33 @@ void app.whenReady().then(async () => {
   // The layout's tops are the viewport's; the document's own top and height say where the reading line is.
   const readingState = `JSON.stringify({scrollTop:document.querySelector('.explanation-document').scrollTop,document:(r=>[Math.round(r.top),Math.round(r.height)])(document.querySelector('.explanation-document').getBoundingClientRect()),selected:${selectedSection},reading:${readingSection},topic8:${topic8},layout:JSON.parse(${layout})})`;
   /**
+   * For the drag landing's failure only (#808): from just before the drag, every scroll and section resize with the
+   * scroll position, topic 8's place and the document's height, the sections that changed (height, top, mounted diffs),
+   * and the landing hold's notes (lib/explanation-reading.ts holdLandings: arm, check, release and why). Bounded to
+   * 300 entries. A section resize the hold did not see as a scroll is where scroll anchoring did or did not follow.
+   */
+  const watchLanding = `(()=>{window.landingWatch?.stop();const c=document.querySelector('.explanation-document');const log=window.__gnosisSettled?.log??[];
+    const seen=new WeakSet(log);const events=[];const t0=performance.now();const sections=[...c.querySelectorAll(':scope > [data-explanation-section]')];
+    const t8=()=>Math.round((sections[7].getBoundingClientRect().top-c.getBoundingClientRect().top)*10)/10;
+    const info=s=>{const r=s.getBoundingClientRect();return [s.dataset.explanationSection,Math.round(r.height*10)/10,Math.round(r.top-c.getBoundingClientRect().top),s.querySelectorAll('diffs-container').length,s.hasAttribute('data-near'),s.hasAttribute('data-sizing')]};
+    const push=(kind,extra)=>{for(const n of log)if(!seen.has(n)){seen.add(n);if(n.kind!=='scroll'&&events.length<300)events.push({t:Math.round(n.at-t0),note:n.kind,scrollTop:n.scrollTop,detail:n.detail})}
+      if(events.length<300)events.push({t:Math.round(performance.now()-t0),kind,scrollTop:Math.round(c.scrollTop*10)/10,topic8:t8(),height:c.clientHeight,scrollHeight:c.scrollHeight,...extra})};
+    const resized=new ResizeObserver(entries=>push('resize',{sections:entries.map(e=>info(e.target))}));for(const s of sections)resized.observe(s);
+    const scrolled=()=>push('scroll');c.addEventListener('scroll',scrolled,{passive:true});
+    window.landingWatch={events,before:sections.map(info),mark:k=>push(k),stop(){resized.disconnect();c.removeEventListener('scroll',scrolled)}};return true})()`;
+  const landingDump = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => (timer = setTimeout(() => resolve('no answer in 2s'), 2000)));
+    const dump = await Promise.race([
+      js<string>(
+        "(()=>{const w=window.landingWatch;if(!w)return 'no landing watch';w.mark('failure');w.stop();const c=document.querySelector('.explanation-document');return JSON.stringify({before:w.before,after:[...c.querySelectorAll(':scope > [data-explanation-section]')].map(s=>{const r=s.getBoundingClientRect();return [s.dataset.explanationSection,Math.round(r.height*10)/10,Math.round(r.top-c.getBoundingClientRect().top),s.querySelectorAll('diffs-container').length]}),events:w.events})})()"
+      ).catch(String),
+      late,
+    ]);
+    clearTimeout(timer);
+    return `Landing dump: ${dump}`;
+  };
+  /**
    * The reader wheels up through topics that have not rendered since the Explanation opened, after a scrollbar drag
    * lands below them. Each topic renders as it comes near, a frame after the scroll; when it held an estimate until
    * then, the content under the reader jumped, and the section the toolbar shows went wrong with it.
@@ -118,13 +145,16 @@ void app.whenReady().then(async () => {
     // A scrollbar drag lands with topic 8 at the top. The topics above it mount their code as it lands and grow past
     // their code estimates (about 90px for two files), and scroll anchoring does not follow; the landing is held
     // (lib/explanation-reading.ts holdLandings). Without the hold it moved 170 to 200px.
+    await js(watchLanding);
     const landed = await js<number>(
-      `(()=>{const c=document.querySelector('.explanation-document');c.scrollTop+=${topic8};return ${topic8}})()`
+      `(()=>{const c=document.querySelector('.explanation-document');window.landingWatch.mark('drag');c.scrollTop+=${topic8};return ${topic8}})()`
     );
     await steady('after a scrollbar drag');
     await waitSettled(win.webContents, 'explanation-sections');
     const settled = await js<number>(topic8);
-    assert.ok(Math.abs(settled - landed) <= 10, `The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}`);
+    if (Math.abs(settled - landed) > 10)
+      assert.fail(`The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}\n${await landingDump()}`);
+    await js('window.landingWatch.stop()');
     await wait(`${selectedSection}===${readingSection}`);
     if (!debug.isAttached()) debug.attach('1.3');
     const at = await js<{ x: number; y: number }>(

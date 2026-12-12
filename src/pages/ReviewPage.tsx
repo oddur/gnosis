@@ -1345,12 +1345,13 @@ function ReviewPageContent({
         />
       )}
       {canShare && (
-        // Share link, in plain sight (an outline icon button named by aria-label: "Review PR" stays the one filled
-        // action); the menu keeps "Share link…" too. A disabled button gets no pointer events, so the reason sits on its
-        // wrapper's tooltip. No visible label: with one, the toolbar's width kept macOS's resize suite from settling.
+        // Share link, in plain sight (an outline button named Share: "Review PR" stays the one filled action); the menu
+        // keeps "Share link…" too. In a narrow reader the label hides and the icon stays (a container query). A
+        // disabled button gets no pointer events, so the reason sits on its wrapper's tooltip.
         <span className="explanation-share" title={canExport ? 'Share an encrypted link to this explanation' : 'Share is available once the explanation is ready'}>
           <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setShareOpen(true)}>
             <Share2 size={14} aria-hidden="true" />
+            <span className="explanation-share-label">Share</span>
           </Button>
         </span>
       )}

@@ -172,12 +172,20 @@ export function holdLandings(
   sections: readonly HTMLElement[],
   blocked: () => boolean
 ): () => void {
+  /** Why a hold may not start or go on, for the timeout dumps' notes; '' when nothing stops it. */
   const busy = () =>
-    blocked() ||
-    scrollerFollowed(scroller) ||
-    jumpOnItsWay() ||
-    isResizing() ||
-    document.documentElement.hasAttribute('data-panel-resizing');
+    blocked()
+      ? 'blocked'
+      : scrollerFollowed(scroller)
+        ? 'followed'
+        : jumpOnItsWay()
+          ? 'jump'
+          : isResizing()
+            ? 'resizing'
+            : document.documentElement.hasAttribute('data-panel-resizing')
+              ? 'panel-resizing'
+              : '';
+  const sectionName = (section: HTMLElement) => section.dataset.explanationSection ?? String(sections.indexOf(section));
   let last = scroller.scrollTop;
   let pressedAt: number | undefined;
   /** The held section, its place in the document's content, the scroll position then, and the width. */
@@ -186,14 +194,19 @@ export function holdLandings(
     | undefined;
   const placeOf = (section: HTMLElement) =>
     section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-  const release = () => {
+  const release = (why: string) => {
     if (!hold) return;
     clearTimeout(hold.timer);
     hold = undefined;
+    noteLayout({ kind: 'hold-release', where: 'explanation', scrollTop: Math.round(scroller.scrollTop), detail: why });
   };
   const arm = () => {
-    release();
-    if (busy() || !scroller.clientHeight) return;
+    release('re-armed');
+    const reason = busy() || (scroller.clientHeight ? '' : 'no height');
+    if (reason) {
+      noteLayout({ kind: 'hold-skip', where: 'explanation', scrollTop: Math.round(scroller.scrollTop), detail: reason });
+      return;
+    }
     const top = scroller.getBoundingClientRect().top;
     const position = readingPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, top);
     const anchor = sections.at(Math.max(0, position));
@@ -203,8 +216,14 @@ export function holdLandings(
       place: placeOf(anchor),
       scrollTop: scroller.scrollTop,
       width: scroller.clientWidth,
-      timer: setTimeout(release, LANDING_HOLD),
+      timer: setTimeout(() => release('timer'), LANDING_HOLD),
     };
+    noteLayout({
+      kind: 'hold-arm',
+      where: 'explanation',
+      scrollTop: Math.round(scroller.scrollTop),
+      detail: `section ${sectionName(anchor)} at ${Math.round(hold.place - hold.scrollTop)}`,
+    });
   };
   const resized = new ResizeObserver(() => {
     // Scroll anchoring moves the scroll as it lays out a height change, before this runs and before the scroll event:
@@ -213,14 +232,29 @@ export function holdLandings(
       last = scroller.scrollTop;
       return;
     }
-    if (busy() || !hold.anchor.isConnected || !scroller.clientHeight || scroller.clientWidth !== hold.width) {
-      release();
+    const reason =
+      busy() ||
+      (!hold.anchor.isConnected
+        ? 'disconnected'
+        : !scroller.clientHeight
+          ? 'no height'
+          : scroller.clientWidth !== hold.width
+            ? 'width'
+            : '');
+    if (reason) {
+      release(reason);
       return;
     }
     const change = placeOf(hold.anchor) - hold.place;
     // Where the hold keeps the section's top, against the view's top.
     const offset = hold.place - hold.scrollTop;
     const missed = landingCorrection(change, scroller.scrollTop - hold.scrollTop, offset >= -READING_LINE);
+    noteLayout({
+      kind: 'hold-check',
+      where: 'explanation',
+      scrollTop: Math.round(scroller.scrollTop),
+      detail: `change ${Math.round(change)} anchored ${Math.round(scroller.scrollTop - hold.scrollTop)} offset ${Math.round(offset)} missed ${Math.round(missed)}`,
+    });
     if (missed) {
       scroller.scrollTop += missed;
       noteLayout({
@@ -241,13 +275,13 @@ export function holdLandings(
     last = top;
     // Held, the scroll stays where the hold left it; anything else moved it, and wins.
     if (hold) {
-      if (Math.abs(top - hold.scrollTop) > 1) release();
+      if (Math.abs(top - hold.scrollTop) > 1) release(`scrolled ${Math.round(top - hold.scrollTop)}`);
       return;
     }
     if (pressedAt === undefined && Math.abs(moved) > scroller.clientHeight) arm();
   };
   const pressed = () => {
-    release();
+    release('pressed');
     pressedAt = scroller.scrollTop;
   };
   const letGo = () => {
@@ -272,9 +306,10 @@ export function holdLandings(
   window.addEventListener('pointermove', moved, { passive: true });
   window.addEventListener('contextmenu', forget, { passive: true });
   window.addEventListener('blur', forget);
-  for (const type of inputs) window.addEventListener(type, release, { capture: true, passive: true });
+  const input = (event: Event) => release(event.type);
+  for (const type of inputs) window.addEventListener(type, input, { capture: true, passive: true });
   return () => {
-    release();
+    release('cleanup');
     resized.disconnect();
     scroller.removeEventListener('scroll', scrolled);
     scroller.removeEventListener('pointerdown', pressed);
@@ -284,6 +319,6 @@ export function holdLandings(
     window.removeEventListener('pointermove', moved);
     window.removeEventListener('contextmenu', forget);
     window.removeEventListener('blur', forget);
-    for (const type of inputs) window.removeEventListener(type, release, { capture: true });
+    for (const type of inputs) window.removeEventListener(type, input, { capture: true });
   };
 }
