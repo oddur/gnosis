@@ -1,5 +1,10 @@
 import { MessageSquarePlus } from 'lucide-react';
 
+export function overviewAction(reviewed: number, total: number) {
+  if (!reviewed) return 'Continue review';
+  return reviewed === total ? 'Revisit review' : 'Resume review';
+}
+
 interface Props {
   current: number;
   total: number;
@@ -44,7 +49,7 @@ export function SlideNav({
   const showSubmitAsRight = atEnd && !!onSubmitReview;
   const showSubmitInCenter = !showSubmitAsRight && !!onSubmitReview;
 
-  const nextLeadIn = isOverview ? 'Start review' : 'Next';
+  const nextLeadIn = isOverview ? overviewAction(reviewedCount, total) : 'Next';
 
   return (
     <div className="border-t border-border bg-muted/30 shrink-0">

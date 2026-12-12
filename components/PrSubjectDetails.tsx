@@ -16,6 +16,7 @@ export function PrSubjectDetails({
   statuses = {},
   statusErrors = {},
   onRetryStatus,
+  showReadiness = true,
   compactIdentity = false,
   statusChecking = false,
   signals = [],
@@ -37,6 +38,7 @@ export function PrSubjectDetails({
   statuses?: Partial<Record<string, PrStatus>>;
   statusErrors?: Record<string, string>;
   onRetryStatus?: () => void;
+  showReadiness?: boolean;
   compactIdentity?: boolean;
   statusChecking?: boolean;
   signals?: QueueSignals[];
@@ -115,6 +117,7 @@ export function PrSubjectDetails({
           <MemberReviewStatus member={member} signals={signals.find(s => s.url === member.url && s.headSha === member.headSha) ?? statuses[member.url]?.signals} checking={statusChecking && !statusErrors[member.url]} />
         </div>}
         <PrDetails
+          showReadiness={showReadiness}
           key={member.url}
           member={member}
           starControl={

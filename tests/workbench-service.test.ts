@@ -30,7 +30,7 @@ function setup(generate: () => Promise<string>, auto = true) {
     merged: false,
     state: 'open',
     created_at: '2026-10-22',
-    updated_at: '2026-10-22',
+    updated_at: new Date().toISOString(),
     html_url: 'https://github.com/owner/repo/pull/1',
     labels: [],
     mergeable: true,
@@ -1492,6 +1492,7 @@ void test('an archived source fork does not hide a PR targeting an active reposi
 void test('415 unchanged PRs require no repeated detail reads and repository deltas stop at the update boundary', async () => {
   const s = setup(() => Promise.resolve(''), false);
   let now = Date.parse('2026-10-24T12:00:00Z');
+  s.pr.updated_at = '2026-10-22';
   const prs = Array.from({ length: 415 }, (_, i) => ({
     ...structuredClone(s.pr), number: i + 1, html_url: `https://github.com/owner/repo/pull/${i + 1}`,
     head: { ...s.pr.head, ref: `branch-${i}`, sha: `head-${i}` },
@@ -1633,6 +1634,7 @@ test('normal discovery detects new reviews on read PRs hidden by the unread filt
   const s = setup(() => Promise.resolve('unused'), false);
   let calls = 0;
   let now = Date.parse('2026-10-26T12:00:00Z');
+  s.pr.updated_at = '2026-10-22';
   let review = { id: 'old-review', at: '2026-10-25T00:00:00Z', author: 'author' };
   const service = createWorkbenchService({ ...s.deps, now: () => now,
     signals: async (_client, requests) => {

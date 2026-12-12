@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import type { PrChanges } from '../lib/pr-changes';
 import type { GitHubReviewThread as Thread } from '../lib/review-threads';
-import { useChangesReviewDrafts, type ChangesReviewDraft } from '../lib/changes-review-drafts';
+import { useReviewMessage, useChangesReviewDrafts, type ChangesReviewDraft } from '../lib/changes-review-drafts';
 import { ReviewDraftScope, useSessionDraft } from '../lib/session-drafts';
 import { GitHubReviewThread } from './GitHubReviewThread';
 import { ChangesCommentComposer } from './ChangesCommentComposer';
@@ -59,6 +59,7 @@ export function useChangesComments({
   }, [enabled]);
   const url = snapshot?.url ?? '';
   const { drafts, update } = useChangesReviewDrafts(account, url);
+  const { body: message } = useReviewMessage(account, url, snapshot?.metadata.headSha ?? '');
   const [composer, setComposer] = useSessionDraft<Location | null>(`changes-composer:${account}:${activeKey}`, null);
   const [reviewOpen, setReviewOpen] = useState(false),
     [draftsOpen, setDraftsOpen] = useState(false),
@@ -188,6 +189,7 @@ export function useChangesComments({
     </>
   );
   // Keep submission bound to the captured PR even if the file/stack selection changes.
+  const draftCount = drafts.length + Number(!!message.trim());
   const targetDrafts = target && target.url === url ? drafts : [];
   return {
     ready: !!account || !!authError,
@@ -208,7 +210,7 @@ export function useChangesComments({
         {error}
       </p>
     ) : null,
-    draftCount: drafts.length,
+    draftCount,
     annotations,
     renderAnnotation,
     renderThread,
@@ -218,7 +220,7 @@ export function useChangesComments({
     controls: (
       <>
         <Button variant="outline" size="sm" disabled={!account || !snapshot} onClick={() => setDraftsOpen((v) => !v)}>
-          Drafts{drafts.length ? ` (${drafts.length})` : ''}
+          Drafts{draftCount ? ` (${draftCount})` : ''}
         </Button>
         <Button
           size="sm"
@@ -256,8 +258,18 @@ export function useChangesComments({
                 Close drafts
               </Button>
             </header>
+            {message.trim() && (
+              <div className="review-message-draft">
+                <p>Review message · Saved for this session</p>
+                <p className="line-clamp-2 break-words">{message}</p>
+                <Button variant="link" size="sm" disabled={!writable || !!stale.length}
+                  onClick={() => { setTarget(snapshot); setReviewOpen(true); }}>
+                  Resume review message
+                </Button>
+              </div>
+            )}
             {!drafts.length && (
-              <p>No draft comments yet. Use the + beside a line or select lines and choose Comment.</p>
+              <p>No inline draft comments yet. Use the + beside a line or select lines and choose Comment.</p>
             )}
             {drafts.map((d) => (
               <div key={d.id}>
@@ -281,6 +293,8 @@ export function useChangesComments({
               onEditComment={edit}
               onRemoveComment={id => change(list => list.filter(d => d.id !== id))}
               prUrl={url}
+              prTitle={target.metadata.title}
+              account={account}
               headSha={target.metadata.headSha}
               isOwnPr={snapshot?.metadata.author === account}
               onSubmit={async (event, body) => {

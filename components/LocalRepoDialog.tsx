@@ -12,16 +12,18 @@ import {
 
 interface Props {
   supportsTools?: boolean;
+  onSetup?: () => void;
+  providerStatus: 'checking' | 'ready' | 'missing' | 'failed';
+  onCheck: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Called with a synthetic `local:…#base..head` URL and the tool-mode flag
    *  on success. `localTools` is true when the reviewer opted in to run
    *  project-local skills / MCP servers / tests during the review. */
-  onSubmit: (localUrl: string, opts: { localTools: boolean }) => void;
+  onSubmit: (localUrl: string, opts: { localTools: boolean }) => Promise<boolean>;
 }
 
 const LAST_REPO_PATH_KEY = 'gnosis-local-repo-last-path';
-const LAST_LOCAL_TOOLS_KEY = 'gnosis-local-repo-last-tools';
 
 function buildUrl(repoPath: string, baseRef: string, headRef: string): string {
   return `local:${repoPath}#${baseRef}..${headRef}`;
@@ -45,7 +47,16 @@ function saveLastRepoPath(p: string): void {
   }
 }
 
-export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSubmit }: Props) {
+export function LocalRepoDialog({
+  supportsTools = true,
+  providerStatus,
+  onCheck,
+  onSetup,
+  open,
+  onOpenChange,
+  onSubmit,
+}: Props) {
+  const providerReady = providerStatus === 'ready';
   const [repoPath, setRepoPath] = useState('');
   const [baseRef, setBaseRef] = useState('HEAD~1');
   const [headRef, setHeadRef] = useState('HEAD');
@@ -61,7 +72,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
   const [preview, setPreview] = useState<{ changedFileCount: number; mergeBase: string | null } | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
-  // Seed path + tool-mode preference from last-used values on open.
+  // Restore the path only. Permission to run project code lasts for one review.
   useEffect(() => {
     session.current++;
     submitPending.current = false;
@@ -72,11 +83,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     setError(null);
     const last = loadLastRepoPath();
     if (last) setRepoPath(last);
-    try {
-      setLocalTools(localStorage.getItem(LAST_LOCAL_TOOLS_KEY) === '1');
-    } catch {
-      /* localStorage unavailable */
-    }
+    setLocalTools(false);
     return () => {
       session.current++;
     };
@@ -169,7 +176,10 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     setError(null);
     try {
       const dir = await window.electronAPI.pickRepoDir();
-      if (current === session.current && dir) setRepoPath(dir);
+      if (current === session.current && dir) {
+        setLocalTools(false);
+        setRepoPath(dir);
+      }
     } catch {
       if (current === session.current)
         setError({
@@ -187,7 +197,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
   const handleSubmit = useCallback(
     async (e: React.SyntheticEvent) => {
       e.preventDefault();
-      if (!open || submitPending.current || browsePending.current) return;
+      if (!open || !providerReady || submitPending.current || browsePending.current) return;
       const rp = repoPath.trim();
       const br = baseRef.trim();
       const hr = headRef.trim();
@@ -207,6 +217,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
       submitPending.current = true;
       setValidating(true);
       setError(null);
+      let starting = false;
       try {
         const result = await window.electronAPI.validateLocalRepo(rp, br, hr);
         if (current !== session.current) return;
@@ -215,20 +226,23 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
           return;
         }
         saveLastRepoPath(rp);
-        try {
-          localStorage.setItem(LAST_LOCAL_TOOLS_KEY, localTools ? '1' : '0');
-        } catch {
-          /* localStorage unavailable */
-        }
-        onSubmit(buildUrl(rp, br, hr), { localTools: supportsTools && localTools });
-        onOpenChange(false);
+        starting = true;
+        const started = await onSubmit(buildUrl(rp, br, hr), { localTools: supportsTools && localTools });
+        if (current === session.current && started) onOpenChange(false);
       } catch (cause) {
         if (current === session.current)
-          setError({
-            title: 'Could not validate this repository.',
-            hint: 'Your inputs are kept. Check the repository path and refs, then try Begin review again.',
-            detail: cause instanceof Error ? cause.message : undefined,
-          });
+          setError(
+            starting
+              ? {
+                  title: 'Could not start this review.',
+                  hint: cause instanceof Error ? cause.message : String(cause),
+                }
+              : {
+                  title: 'Could not validate this repository.',
+                  hint: 'Your inputs are kept. Check the repository path and refs, then try Begin review again.',
+                  detail: cause instanceof Error ? cause.message : undefined,
+                }
+          );
       } finally {
         if (current === session.current) {
           submitPending.current = false;
@@ -236,7 +250,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
         }
       }
     },
-    [open, repoPath, baseRef, headRef, localTools, supportsTools, onSubmit, onOpenChange]
+    [open, providerReady, repoPath, baseRef, headRef, localTools, supportsTools, onSubmit, onOpenChange]
   );
 
   const inputClass =
@@ -248,14 +262,32 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Review a local git diff</DialogTitle>
+          <DialogTitle>Review a local Git diff</DialogTitle>
           <DialogDescription>
-            Point Gnosis at a local git repository and two commit refs. Any ref works — a SHA, branch, tag, or{' '}
-            <code>HEAD~n</code>.
+            Compare branches, tags or commits. For the latest commit, compare <code>HEAD~1</code> with <code>HEAD</code>.
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5 pt-2">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          {!providerReady && (
+            <p className="text-sm" role="status">
+              {providerStatus === 'checking' ? (
+                'Checking AI setup…'
+              ) : (
+                <>
+                  {providerStatus === 'failed'
+                    ? 'Could not check AI setup.'
+                    : 'Set up your AI tool to start a review. You can preview the file count now.'}
+                  <Button type="button" size="sm" variant="link" onClick={onSetup}>
+                    AI setup
+                  </Button>
+                  <Button type="button" size="sm" variant="link" onClick={onCheck}>
+                    Check again
+                  </Button>
+                </>
+              )}
+            </p>
+          )}
           <div className="flex flex-col gap-1">
             <label className="slide-meta text-foreground/70" htmlFor="local-repo-path">
               Repository
@@ -267,6 +299,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 placeholder="/absolute/path/to/repo"
                 value={repoPath}
                 onChange={(e) => {
+                  setLocalTools(false);
                   setRepoPath(e.target.value);
                   setError(null);
                 }}
@@ -367,7 +400,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
               id="local-tools"
               type="checkbox"
               checked={supportsTools && localTools}
-              disabled={!supportsTools || validating || browsing}
+              disabled={!supportsTools || !repoPath.trim() || validating || browsing}
               onChange={(e) => setLocalTools(e.target.checked)}
               className="mt-1 h-4 w-4 rounded border-border bg-transparent accent-[var(--ring)] cursor-pointer"
             />
@@ -378,6 +411,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
               <span className="slide-meta leading-relaxed">
                 Lets Claude run tests, read the whole tree, and use the repo's own MCP servers and skills. Only enable
                 for repos you trust.
+                {repoPath.trim() && <span className="block break-all">This review only · {repoPath.trim()}</span>}
               </span>
             </div>
           </label>
@@ -388,7 +422,9 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
             </Button>
             <Button
               type="submit"
-              disabled={validating || browsing || !repoPath.trim() || !baseRef.trim() || !headRef.trim()}
+              disabled={
+                !providerReady || validating || browsing || !repoPath.trim() || !baseRef.trim() || !headRef.trim()
+              }
               className="gap-2"
             >
               {validating ? (

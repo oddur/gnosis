@@ -139,6 +139,37 @@ export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => v
             </Popover.Close>
           )}
           <details className="workbench-help-shortcuts">
+            <summary>Queue filters and keyboard shortcuts</summary>
+            <p>
+              Press <kbd>/</kbd> to search. Use <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> to move
+              through results. <kbd>Enter</kbd> opens the overview or a current explanation. Double-click a queue
+              item to read the author’s description.
+            </p>
+            <p>
+              In Explanation, <kbd>j</kbd>/<kbd>k</kbd> move between topics. Use <kbd>Shift+J</kbd>/<kbd>Shift+K</kbd>
+              {' '}to change PRs, <kbd>?</kbd> for more shortcuts and <kbd>Esc</kbd> to return to the queue.
+            </p>
+            <p>
+              <strong>Review requests</strong> shows PRs you were asked to review. If PR content or stack membership
+              changed since a saved AI explanation, they appear under <strong>Updated PRs</strong> instead.
+              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each section.
+            </p>
+            <p>
+              All PR filters must match the same open PR. A matching PR keeps its whole stack visible, including merged
+              PRs. Each stack counts as one queue item. Built-in sidebar counts use cached data before your other
+              filters.
+            </p>
+            <p>
+              <strong>Involving me</strong> includes PRs you authored, are assigned to, or were asked to review. It also
+              reduces the PR details fetched from GitHub. Other filters narrow the loaded queue. Automatic briefings
+              follow the scope selected in Filters.
+            </p>
+            <p>
+              For example, PR #42 adds an API and PR #43 uses it. #43 builds on #42; reviewing #42 helps the stack move
+              forward. Expand the stack to see its PRs in dependency order, with the base PR first.
+            </p>
+          </details>
+          <details className="workbench-help-shortcuts">
             <summary>Get more from a review</summary>
             <p>
               <strong>Follow the evidence.</strong> Read the file summary, inspect its diff, then use blue inline
@@ -166,37 +197,6 @@ export function WorkbenchHelp({ onGettingStarted }: { onGettingStarted?: () => v
               </details>
             ))}
           </div>
-          <details className="workbench-help-shortcuts">
-            <summary>Queue filters and keyboard shortcuts</summary>
-            <p>
-              <strong>Review requests</strong> shows PRs you were asked to review. If PR content or stack membership
-              changed since a saved AI explanation, they appear under <strong>Updated PRs</strong> instead.
-              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each section.
-            </p>
-            <p>
-              All PR filters must match the same open PR. A matching PR keeps its whole stack visible, including merged
-              PRs. Each stack counts as one queue item. Built-in sidebar counts use cached data before your other
-              filters.
-            </p>
-            <p>
-              <strong>Involving me</strong> includes PRs you authored, are assigned to, or were asked to review. It also
-              reduces the PR details fetched from GitHub. Other filters narrow the loaded queue. Automatic briefings
-              follow the scope selected in Filters.
-            </p>
-            <p>
-              For example, PR #42 adds an API and PR #43 uses it. #43 builds on #42; reviewing #42 helps the stack move
-              forward. Expand the stack to see its PRs in dependency order, with the base PR first.
-            </p>
-            <p>
-              In the queue: <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change; <kbd>Enter</kbd>{' '}
-              opens the PR overview or a ready AI explanation; <kbd>/</kbd> searches. Double-click a change to read its
-              author description. In the PR overview, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and
-              <kbd>Esc</kbd> returns to it. Generate an AI explanation for a walkthrough alongside the code.
-            </p>
-            <p>
-              In a review, press <kbd>?</kbd> for its keyboard shortcuts.
-            </p>
-          </details>
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

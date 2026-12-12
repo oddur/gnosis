@@ -22,6 +22,7 @@ export function PrDetails({
   signals,
   statusError,
   onRetryStatus,
+  showReadiness = true,
   showTitle = true,
   showIdentity = true,
 }: {
@@ -31,6 +32,7 @@ export function PrDetails({
   signals?: QueueSignals;
   statusError?: string;
   onRetryStatus?: () => void;
+  showReadiness?: boolean;
   showTitle?: boolean;
   showIdentity?: boolean;
 }) {
@@ -58,7 +60,7 @@ export function PrDetails({
           </a>
         </header>
       )}
-      <PrReadiness member={m} status={status} signals={signals} error={statusError} onRetry={onRetryStatus} />
+      {showReadiness && <PrReadiness member={m} status={status} signals={signals} error={statusError} onRetry={onRetryStatus} />}
       <div className="pr-details-columns">
         <section className="pr-description" aria-label={`Author description for PR #${m.number}`}>
           <SectionHeading>Author description</SectionHeading>

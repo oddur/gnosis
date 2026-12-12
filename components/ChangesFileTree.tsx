@@ -32,7 +32,7 @@ export function ChangesFileTree({
   revealSelected = false,
 }: {
   showComments?: boolean;
-  revealSelected?: boolean;
+  revealSelected?: boolean | 'center';
   entries: ChangeTreeEntry[];
   selected: string;
   query: string;
@@ -79,7 +79,7 @@ export function ChangesFileTree({
             ? [
                 {
                   text: count === undefined ? '—' : String(count),
-                  color: count ? 'var(--foreground)' : undefined,
+                  color: 'var(--foreground)',
                 },
               ]
             : []),
@@ -101,8 +101,18 @@ export function ChangesFileTree({
     model.setSearch(query || null);
   }, [model, query]);
   useEffect(() => {
-    model.getItem(selected)?.select();
-    if (revealSelected && model.getItem(selected)) model.scrollToPath(selected, { focus: false, offset: 'nearest' });
+    // Pierre's select() adds to the selection, but inspection has one active file.
+    for (const previous of model.getSelectedPaths()) {
+      if (previous !== selected) model.getItem(previous)?.deselect();
+    }
+    const item = model.getItem(selected);
+    if (!item) return;
+    item.select();
+    if (!revealSelected) return;
+    const frame = requestAnimationFrame(() => {
+      model.scrollToPath(selected, { focus: false, offset: revealSelected === 'center' ? 'center' : 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [model, selected, prepared, revealSelected]);
   const activate = () => {
     const item = model.getFocusedItem();

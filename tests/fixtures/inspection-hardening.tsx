@@ -124,6 +124,8 @@ function Fixture() {
         open={dialog}
         onOpenChange={setDialog}
         comments={[]}
+        account="reviewer"
+        prTitle="Test review"
         prUrl={url}
         headSha="head"
         isOwnPr={false}

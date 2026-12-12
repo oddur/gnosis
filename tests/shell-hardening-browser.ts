@@ -71,6 +71,42 @@ void app.whenReady().then(async () => {
     await js("window.loads['failed-review'].reject(Error('Saved review could not be read.'))");
     await wait("document.querySelector('.app-toasts')?.textContent.includes('Could not open saved review')");
     await capture('notification-error');
+    // Queue form state and keyboard navigation must belong to the visible subject and view.
+    await win.loadURL(url + '?pr-summary');
+    await wait("document.querySelectorAll('.queue-item').length===7");
+    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await wait("!!document.querySelector('.grouping-controls')");
+    await js(`(async () => {
+      document.querySelector('.grouping-controls summary').click();
+      const input = document.querySelector('.grouping-controls input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'https://github.com/klang/engine/pull/151');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      await window.selectOption('[aria-label="Dependent PR"]','https://github.com/klang/engine/pull/121');
+    })()`);
+    const linkDisabled = "[...document.querySelectorAll('button')].find(b=>b.textContent==='Link parent')?.disabled";
+    await wait(linkDisabled + '===false');
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
+    await wait(linkDisabled + '===true');
+    assert.equal(await js("document.querySelector('.grouping-controls input').value"), '');
+    await js(`(async () => {
+      const existing = await window.electronAPI.listReviews();
+      window.starts = 0;
+      window.electronAPI.startReview = async () => { window.starts++; return {reviewId:'retry'}; };
+      window.electronAPI.listReviews = async () => [...existing, {id:'failed',status:'failed',prTitle:'Broken pipeline',
+        prUrl:'https://github.com/klang/ui/pull/456',error:'Provider unavailable',author:'oddur',savedAt:new Date().toISOString()}];
+      document.querySelector('[aria-label="Refresh queue"]').click();
+    })()`);
+    await js(`document.querySelector('[title="Saved reviews"]').click()`);
+    await wait("document.querySelectorAll('.saved-row').length===2");
+    await js("document.querySelector('.queue-search input').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
+    await wait("document.activeElement===document.querySelector('.saved-row .queue-row-main')");
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'j',bubbles:true}))");
+    assert.equal(await js('document.activeElement.textContent'), 'Broken pipeline');
+    await js('document.activeElement.click()');
+    await wait("document.body.innerText.includes('Provider unavailable')");
+    assert.equal(await js('window.starts'), 0);
+    await click('Retry generation');
+    await wait('window.starts===1');
     // Isolated shell: overlapping activity actions and an older polling response.
     await win.loadURL(new URL('shell-hardening.html', url).href);
     await wait("document.querySelectorAll('.activity-task').length===2");

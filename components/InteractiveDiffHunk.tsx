@@ -108,7 +108,9 @@ function InteractiveHunk({
                 }}
               >
                 {/* Line number gutter */}
-                <span
+                <button
+                  type="button"
+                  aria-label={`Comment on ${line.info.side === 'LEFT' ? 'old' : 'new'} line ${line.info.lineNumber}`}
                   className="line-number-gutter"
                   style={{
                     display: 'inline-block',
@@ -125,7 +127,7 @@ function InteractiveHunk({
                   title={`Comment on line ${line.info.lineNumber}`}
                 >
                   {line.info.lineNumber}
-                </span>
+                </button>
 
                 {/* Add comment icon (visible on hover via CSS) */}
                 <span

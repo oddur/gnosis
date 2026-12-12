@@ -598,7 +598,7 @@ export function SettingsDialog({
                   <div className="flex flex-col gap-3 mt-1">
                     {PROVIDER_IDS.map((id) => (
                       <div key={id} className="flex flex-wrap items-center gap-x-5 gap-y-2 slide-meta">
-                        <span className="text-foreground/60">{PROVIDERS[id].label}</span>
+                        <span className="text-muted-foreground">{PROVIDERS[id].label}</span>
                         {PROVIDERS[id].models.map((m) => (
                           <button
                             key={m.id}

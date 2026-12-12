@@ -80,8 +80,15 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.queue-disclosure')");
     await menuAction(js, 'Stack actions', 'Review PR #121…');
     await wait("document.querySelector('.review-submit-header')?.textContent.includes('#121')");
+    await js(`(()=>{const e=document.querySelector('.review-submit-body textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Check cancellation.');e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await click('Close');
     await wait("!!document.querySelector('.pr-stack-nav button[aria-current=true] strong')");
+    await click('Drafts (1)');
+    await wait("document.querySelector('.review-message-draft')?.textContent.includes('Check cancellation.')");
+    await click('Resume review message');
+    await wait("document.querySelector('.review-submit-body textarea')?.value==='Check cancellation.'");
+    await click('Close');
+    await click('Close drafts');
     assert.match(await js<string>("document.querySelector('.pr-stack-nav button[aria-current=true] strong').textContent"), /#121/);
     assert.equal(await js("document.querySelector('.pr-summary-review-actions').textContent.includes('Review PR #121')"), true);
     await capture('stack-summary');
@@ -160,6 +167,15 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.changes-toolbar')?.textContent.includes('Review PR #121')");
     assert.equal(await js("[...document.querySelectorAll('.changes-toolbar button')].find(b=>b.textContent.includes('Review PR')).disabled"), true);
     await capture('stale-draft-destination');
+    await click('Explanation');
+    await wait("document.querySelector('.workbench-review')?.textContent.includes('Open Changes to reposition')");
+    await js("[...document.querySelectorAll('.workbench-review button')].find(e=>e.textContent==='Open Changes to reposition').click()");
+    await wait("document.querySelector('.changes-toolbar')?.textContent.includes('Review PR #121')");
+    await wait("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/worker.ts'");
+    await wait(`(()=>{const root=document.querySelector('.changes-file-tree')?.shadowRoot;
+      const active=root?.querySelectorAll('[role=treeitem][aria-selected=true]');
+      return active?.length===1 && active[0].getAttribute('data-item-path').endsWith('#121/src/worker.ts')})()`);
+
     console.log('Review entry points passed: summary, queue/stack/header menus, explicit targets, shared drafts, approvals, change requests, stale-draft recovery and narrow/dark layout.');
   } catch (error) {
     console.error(error); process.exitCode = 1; await capture('failure');

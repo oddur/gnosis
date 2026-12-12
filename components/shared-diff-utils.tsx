@@ -144,7 +144,7 @@ export function InlineCommentForm({
   }
 
   return (
-    <div className="mx-2 my-1.5 border rounded-md bg-muted/30 p-2">
+    <div className="mx-2 my-1.5 border rounded-md bg-card text-foreground p-2">
       <textarea
         ref={textareaRef}
         value={body}
@@ -196,7 +196,7 @@ export function CommentBubble({
       <pre className="pending-comment-block-text flex-1 text-xs font-mono whitespace-pre-wrap break-words">
         {comment.body}
       </pre>
-      <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+      <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
         <button
           onClick={() => setEditing(true)}
           className="p-0.5 rounded hover:bg-muted/50 text-muted-foreground hover:text-foreground"

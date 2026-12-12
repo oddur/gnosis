@@ -19,14 +19,20 @@ export function QueueFilterPanel({
 }) {
   const id = useId();
   const days = normalizePrInactivityDays(prInactivityDays);
-  const members = items.flatMap((i) => i.subject.members).filter((m) => filters.starredOnly || (m.state === 'open' && !m.merged));
+  const members = items
+    .flatMap((i) => i.subject.members)
+    .filter((m) => filters.starredOnly || (m.state === 'open' && !m.merged));
   const authors = [
     ...new Set([...members.map((m) => m.author), ...(filters.author === 'all' ? [] : [filters.author])]),
   ].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }));
   const labels = [
     ...new Set([...members.flatMap((m) => m.labels), ...(filters.label === 'all' ? [] : [filters.label])]),
   ].sort();
-  const fields: { key: Exclude<keyof QueueFilters, 'starredOnly' | 'unreadOnly'>; label: string; options: [string, string][] }[] = [
+  const fields: {
+    key: Exclude<keyof QueueFilters, 'starredOnly' | 'unreadOnly'>;
+    label: string;
+    options: [string, string][];
+  }[] = [
     {
       key: 'status',
       label: 'PR status',
@@ -74,14 +80,52 @@ export function QueueFilterPanel({
       ],
     },
   ];
+  const isDate = (field: (typeof fields)[number]) => field.key === 'createdWithin' || field.key === 'updatedWithin';
+  const renderField = (field: (typeof fields)[number]) => (
+    <label key={field.key} htmlFor={`${id}-${field.key}`}>
+      <span>{field.label}</span>
+      {field.key === 'author' || field.key === 'label' ? (
+        <SearchableSelect
+          id={`${id}-${field.key}`}
+          label={field.label}
+          value={filters[field.key]}
+          options={field.options.map(([value, label]) => ({ value, label }))}
+          onValueChange={(value) => onChange({ [field.key]: value })}
+        />
+      ) : (
+        <select
+          id={`${id}-${field.key}`}
+          className="workbench-select"
+          value={filters[field.key]}
+          onChange={(e) =>
+            onChange({
+              [field.key]: isDate(field) ? Number(e.target.value) : e.target.value,
+            })
+          }
+        >
+          {field.options.map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      )}
+    </label>
+  );
   return (
     <section id="queue-filter-panel" className="queue-filter-panel" aria-label="Queue filters">
-      {onManageInactivity && <div className="queue-filter-policy">
-        <button type="button" className="queue-inactivity-link" onClick={onManageInactivity}
-          title="Change the global inactivity limit. Saved-view filters narrow this scope.">
-          {days ? `Active within ${days} days · starred PRs included` : 'No inactivity limit · change in Settings'}
-        </button>
-      </div>}
+      {onManageInactivity && (
+        <div className="queue-filter-policy">
+          <button
+            type="button"
+            className="queue-inactivity-link"
+            onClick={onManageInactivity}
+            title="Change the global inactivity limit. Saved-view filters narrow this scope."
+          >
+            {days ? `Active within ${days} days · starred PRs included` : 'No inactivity limit · change in Settings'}
+          </button>
+        </div>
+      )}
       <div className="queue-filter-policy queue-filter-scope">
         <label htmlFor={`${id}-involvement`}>
           Show
@@ -103,46 +147,19 @@ export function QueueFilterPanel({
         </p>
       </div>
       <label className="queue-unread-filter">
-        <input type="checkbox" checked={filters.unreadOnly} onChange={event => onChange({ unreadOnly: event.target.checked })} />
+        <input
+          type="checkbox"
+          checked={filters.unreadOnly}
+          onChange={(event) => onChange({ unreadOnly: event.target.checked })}
+        />
         Unread updates only
       </label>
-      <div className="queue-filter-fields">
-        {fields.map((field) => (
-          <label key={field.key} htmlFor={`${id}-${field.key}`}>
-            <span>{field.label}</span>
-            {field.key === 'author' || field.key === 'label' ? (
-              <SearchableSelect
-                id={`${id}-${field.key}`}
-                label={field.label}
-                value={filters[field.key]}
-                options={field.options.map(([value, label]) => ({ value, label }))}
-                onValueChange={value => onChange({ [field.key]: value })}
-              />
-            ) : (
-            <select
-              id={`${id}-${field.key}`}
-              className="workbench-select"
-              value={filters[field.key]}
-              onChange={(e) =>
-                onChange({
-                  [field.key]:
-                    field.key === 'createdWithin' || field.key === 'updatedWithin'
-                      ? Number(e.target.value)
-                      : e.target.value,
-                })
-              }
-            >
-              {field.options.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            )}
-          </label>
-        ))}
-      </div>
-      <div className="queue-filter-policy">
+      <div className="queue-filter-fields">{fields.filter((field) => !isDate(field)).map(renderField)}</div>
+      <details className="queue-filter-dates" open={!!(filters.createdWithin || filters.updatedWithin)}>
+        <summary>Creation and update dates</summary>
+        <div className="queue-filter-fields">{fields.filter(isDate).map(renderField)}</div>
+      </details>
+      <div className="queue-filter-policy queue-filter-automation">
         <label htmlFor={`${id}-briefings`}>
           Automatically brief
           <select

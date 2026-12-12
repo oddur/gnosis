@@ -93,6 +93,67 @@ void app.whenReady().then(async () => {
     await click('Continue review');
     await wait("!!document.querySelector('.review-narrative')");
     await wait("document.querySelector('.pending-comment-block')?.textContent.includes('Keep the queue slot')");
+    await js("document.querySelector('.pending-comment-block [aria-label=\"Edit comment\"]').focus()");
+    await wait("document.activeElement.ariaLabel==='Edit comment' && getComputedStyle(document.activeElement.parentElement).opacity==='1'");
+    const contrast = await js<number[]>(`(async () => {
+      const { contrastRatio } = await import('/lib/code-contrast.ts');
+      const draft = document.querySelector('.pending-comment-block');
+      const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+      const hex = color => {
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle = color;
+        ctx.fillRect(0,0,1,1);
+        const [r,g,b,a] = ctx.getImageData(0,0,1,1).data;
+        if (a !== 255) throw Error('Draft colors must be opaque');
+        return '#' + [r,g,b].map(n=>n.toString(16).padStart(2,'0')).join('');
+      };
+      const ratios = [];
+      const host = draft.parentElement;
+      const previousBackground = host.style.backgroundColor;
+      const previousDark = document.documentElement.classList.contains('dark');
+      for (const dark of [false,true]) {
+        document.documentElement.classList.toggle('dark',dark);
+        for (const background of ['#fff','#1e1e1e']) {
+          host.style.backgroundColor = background;
+          for (const selector of ['.pending-comment-block-text','button']) {
+            ratios.push(contrastRatio(hex(getComputedStyle(draft).backgroundColor),hex(getComputedStyle(draft.querySelector(selector)).color)));
+          }
+        }
+      }
+      host.style.backgroundColor = previousBackground;
+      document.documentElement.classList.toggle('dark',previousDark);
+      return ratios;
+    })()`);
+    console.log('Draft contrast ratios', contrast);
+    assert.ok(contrast.every(ratio => ratio >= 4.5));
+    // A stack member selected in Summary owns feedback in Explanation, including palette actions.
+    await click('Summary');
+    await js("document.querySelectorAll('.pr-stack-nav button')[1].click()");
+    await click('Explanation');
+    await wait("document.querySelector('.review-sources')?.textContent.includes('#121') && document.querySelector('.review-submit-target button')?.textContent.includes('#121')");
+    await js("document.querySelector('.workbench-command-trigger').click()");
+    await wait("!!document.querySelector('.global-command-dialog input[role=combobox]')");
+    await js(`(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'>submit');e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await wait("document.querySelector('.global-command-results')?.textContent.includes('Review PR #121 on GitHub (1 draft)')");
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+    await wait("!document.querySelector('.global-command-dialog')");
+    const reviewKey = (key: string) => js(`document.activeElement.blur();window.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',bubbles:true}))`);
+    await reviewKey('r');
+    await wait(`document.querySelector('[aria-label="Review topic"]').value==='2'`);
+    await reviewKey('k');
+    await wait("document.body.innerText.includes('press r to undo')");
+    await reviewKey('r');
+    await wait("document.body.innerText.includes('Mark topic reviewed and continue')");
+    assert.equal(await js(`document.querySelector('[aria-label="Review topic"]').value`), '1');
+    for (const [width, height] of [[853, 533], [640, 400]]) {
+      win.setContentSize(width, height);
+      await wait(`innerWidth===${width} && innerHeight===${height}`);
+      await capture(`reading-${width}`);
+      assert.ok(await js("document.querySelector('.review-reading-pane').clientHeight>=200"));
+      assert.ok(await js("document.querySelector('.pr-summary-page').scrollWidth<=innerWidth"));
+    }
+    win.setContentSize(1280, 800);
+    await wait("innerWidth===1280");
     // Interrupted output remains visibly incomplete and can retry without duplicating the question.
     await click('Ask a question');
     await wait("!!document.querySelector('.chat-sheet textarea')");

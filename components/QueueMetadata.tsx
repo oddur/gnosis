@@ -13,7 +13,7 @@ import { GitHubAuthor } from './GitHubAuthor';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 import { useQueueSignals } from '../lib/use-queue-signals';
 import { QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
-import { timeAgo } from '../lib/utils';
+import { formatCount, timeAgo } from '../lib/utils';
 import { subjectReadiness } from '../lib/merge-readiness';
 import { ReadinessBadge } from './MergeReadiness';
 import { SubjectReviewStatus } from './PrReviewStatus';
@@ -70,7 +70,7 @@ export function QueueMetadata({ subject, account }: { subject: ReviewSubject; ac
       : 'Checks not loaded'
     : !total
       ? 'No checks'
-      : `${passed + skipped}/${total}`;
+      : `${passed}/${total}${skipped ? ` · ${skipped} skipped` : ''}`;
   const checkDescription = !complete
     ? checkLabel
     : `${passed} of ${total} checks passed${skipped ? `, ${skipped} skipped or neutral` : ''}${state === 'failure' ? ', some checks failed' : state === 'pending' ? ', checks pending' : ''}${stack ? ' across this stack' : ''}. Last checked ${lastChecked}.`;
@@ -83,10 +83,6 @@ export function QueueMetadata({ subject, account }: { subject: ReviewSubject; ac
     : member.createdAt;
   return (
     <div ref={ref} className="queue-metadata">
-      <div className="queue-status-line">
-        <SubjectReviewStatus subject={subject} signals={values} checking={!loaded && !!account} />
-        <ReadinessBadge readiness={subjectReadiness(subject, values)} reviewStatusShown />
-      </div>
       <div className="queue-metadata-line">
         <div className="queue-meta">
           <span className="queue-repository">{member.repo}</span>
@@ -115,12 +111,16 @@ export function QueueMetadata({ subject, account }: { subject: ReviewSubject; ac
           <span
             className="queue-comments"
             title={`${comments} conversation comment${comments === 1 ? '' : 's'}${stack ? ' across this stack' : ''}`}
-            aria-label={`${comments} conversation comments`}
+            aria-label={formatCount(comments, 'conversation comment')}
           >
             <MessageSquare size={15} aria-hidden="true" />
             {comments}
           </span>
         )}
+        <div className="queue-status-line">
+          <SubjectReviewStatus subject={subject} signals={values} checking={!loaded && !!account} />
+          <ReadinessBadge readiness={subjectReadiness(subject, values)} reviewStatusShown />
+        </div>
       </div>
     </div>
   );

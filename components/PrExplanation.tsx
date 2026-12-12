@@ -6,6 +6,7 @@ import { loadExplanation, peekExplanation, type ExplanationDestination } from '.
 import { fingerprint, subjectForReview, type QueueItem } from '../lib/workbench';
 import { PROVIDERS } from '../lib/models';
 import type { Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
+import { useProviderStatus } from './useProviderStatus';
 import { Button } from './ui/button';
 
 export function PrExplanation({
@@ -21,6 +22,8 @@ export function PrExplanation({
   onGitHubAuth,
   onShowActivity,
   onBack,
+  feedbackUrl,
+  onFeedbackChange,
   onOpenChanges,
 }: {
   item: QueueItem;
@@ -35,7 +38,9 @@ export function PrExplanation({
   onGitHubAuth?: () => void;
   onShowActivity: () => void;
   onBack: () => void;
-  onOpenChanges: () => void;
+  feedbackUrl: string;
+  onFeedbackChange: (url: string) => void;
+  onOpenChanges: (url: string, path: string) => void;
 }) {
   const completed =
     entries.find((e) => !e.status || e.status === 'completed') ??
@@ -86,6 +91,8 @@ export function PrExplanation({
   usePrReadVisit(review ? (review.snapshot?.subject.members ?? [{ url: review.prUrl, headSha: review.headSha ?? '' }]) : !wanted ? item.subject.members : [], active, !review && !wanted ? 'empty-explanation' : undefined);
   const running = starting || item.review?.status === 'generating';
   const failed = item.review?.status === 'failed';
+  const { status, retry: retryTool } = useProviderStatus(preferences?.provider, active && !wanted && !running && !failed && !error);
+  const needsSetup = status === 'missing' || status === 'failed';
   const newer = completed && review && completed.id !== review.reviewId;
   const changed = review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
   async function openUpdated() {
@@ -164,6 +171,8 @@ export function PrExplanation({
             onBack={onBack}
             onReReview={onGenerate}
             onShowActivity={onShowActivity}
+            feedbackUrl={feedbackUrl}
+            onFeedbackChange={onFeedbackChange}
             onOpenChanges={onOpenChanges}
             initialSlideId={initialSlideId}
             commandDestination={incoming?.review.reviewId === review.reviewId ? incoming?.command : undefined}
@@ -177,18 +186,29 @@ export function PrExplanation({
                 ? 'Saved explanation could not be opened'
                 : wanted
                   ? 'Opening saved explanation'
-                  : 'Understand the changes, step by step'}
+                  : needsSetup
+                    ? status === 'missing' ? `Set up ${provider?.label} for explanations` : 'Could not check your AI tool'
+                    : 'Understand the changes, step by step'}
             </h2>
             <p>
               {loadError
                 ? 'Retry loading to read the explanation saved on this computer.'
                 : wanted
                   ? 'Reading the explanation saved on this computer.'
-                  : 'Get a guided walkthrough of what changed, why it matters, and where to focus your review. Explore the code, ask questions, and open interactive diagrams alongside it.'}
+                  : needsSetup
+                    ? status === 'missing'
+                      ? 'Install and sign in to your AI tool, or choose another one in AI setup. You can generate the walkthrough once the tool is ready.'
+                      : 'Check again or open AI setup to verify the path to your tool.'
+                    : 'Get a walkthrough of what changed and why, with explanations alongside the code. Follow progress in Activity and return to it in Saved reviews.'}
             </p>
-            {!wanted && !running && !failed && !error && (
+            {needsSetup ? (
               <div className="explanation-empty-actions">
-                <Button onClick={onGenerate} disabled={!preferences}>
+                <Button onClick={onAiSetup}>AI setup</Button>
+                <Button variant="outline" onClick={retryTool}>Check again</Button>
+              </div>
+            ) : !wanted && !running && !failed && !error && (
+              <div className="explanation-empty-actions">
+                <Button onClick={onGenerate} disabled={!preferences || (active && status === 'checking')}>
                   Generate explanation
                 </Button>
                 <span>
@@ -196,7 +216,7 @@ export function PrExplanation({
                 </span>
               </div>
             )}
-            {!wanted && onAiSetup && (
+            {!wanted && !needsSetup && onAiSetup && (
               <button className="workbench-help-link" onClick={onAiSetup}>
                 AI setup
               </button>

@@ -148,8 +148,26 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.settings-dialog')");
     win.setSize(1100, 800);
 
+    await js("window.electronAPI.checkCliInstalled=async()=>({installed:false});void 0");
+    await click('Local changes');
+    await wait("document.querySelector('#local-repo-path')?.closest('form').textContent.includes('Set up your AI tool')");
+    await fill('#local-repo-path', '/projects/first');
+    await js("document.querySelector('#local-tools').click()");
+    assert.equal(await js("document.querySelector('#local-tools').checked"), true);
+    await fill('#local-repo-path', '/projects/second');
+    assert.equal(await js("document.querySelector('#local-tools').checked"), false);
+    await js("document.querySelector('#local-tools').click()");
+    assert.equal(await js("document.querySelector('#local-repo-path').closest('form').querySelector('[type=submit]').disabled"), true);
+    await js("window.electronAPI.checkCliInstalled=async()=>({installed:true});void 0");
+    await click('Check again');
+    await wait("!document.querySelector('#local-repo-path').closest('form').querySelector('[type=submit]').disabled");
+    assert.equal(await js("document.querySelector('#local-repo-path').value"), '/projects/second');
+    await click('Cancel');
+    await wait("!document.querySelector('#local-repo-path')");
     await click('Local changes');
     await wait("!!document.querySelector('#local-repo-path')");
+    assert.equal(await js("document.querySelector('#local-tools').checked"), false);
+    await js("window.refs=[];void 0");
     await fill('#local-repo-path', '/projects/日本語 repo');
     await wait('window.refs.length===1');
     await fill('#local-base-ref', 'my-base');

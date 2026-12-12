@@ -1,3 +1,4 @@
+import { formatCount } from '../lib/utils';
 import { commandRecents as recentIds, rememberCommandDestination as remember } from '../lib/command-recents';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -292,7 +293,7 @@ export function GlobalCommandPalette({
           <div className="global-command-scope">
             <span className="sr-only" role="status">
               {commandOnly
-                ? `${filteredCommands.length} commands`
+                ? formatCount(filteredCommands.length, 'command')
                 : pending
                   ? 'Searching local content'
                   : term

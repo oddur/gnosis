@@ -458,7 +458,7 @@ export function PrChangesView({
                       hoverCancel.current = warmFile(key);
                     }}
                     showComments={!commit}
-                    revealSelected
+                    revealSelected={initialFile && entry?.snapshot.url === initialFile.url && entry.file.path === initialFile.path ? 'center' : true}
                   />
                 )}
               </>

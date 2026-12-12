@@ -17,7 +17,7 @@ import { ArrowLeft, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { PRSummaryBanner } from '../../components/PRSummaryBanner';
 import { StaleBanner } from '../../components/StaleBanner';
 import { WorkbenchOverview } from '../../components/WorkbenchOverview';
-import { coverageKey, subjectForReview } from '../../lib/workbench';
+import { coverageKey, sourceForPath, subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
@@ -43,7 +43,9 @@ interface Props {
   embedded?: boolean;
   active?: boolean;
   initialPreferences?: Preferences;
-  onOpenChanges?: () => void;
+  feedbackUrl?: string;
+  onFeedbackChange?: (url: string) => void;
+  onOpenChanges?: (url: string, path: string) => void;
   onBack: () => void;
   onReReview: (prUrl: string) => void;
   initialSlideId?: string;
@@ -120,6 +122,8 @@ function ReviewPageContent({
   embedded = false,
   active = true,
   initialPreferences,
+  feedbackUrl,
+  onFeedbackChange,
   onOpenChanges,
   origin,
   onSelectReview,
@@ -142,15 +146,21 @@ function ReviewPageContent({
     }
   });
   const [navOpen, setNavOpen] = useSessionDraft('topics-open', false);
-  const [submitUrl, setSubmitUrl] = useState(
+  const [standaloneTarget, setStandaloneTarget] = useState(
     initialReview.snapshot?.subject.members.find((m) => !m.merged && m.state === 'open')?.url ?? initialReview.prUrl
   );
+  const submitUrl = feedbackUrl ?? standaloneTarget;
+  const setSubmitUrl = onFeedbackChange ?? setStandaloneTarget;
+  const sources = [...new Set(review.slides[currentSlide - 1]?.diffHunks
+    .map(h => sourceForPath(review, h.filePath).member?.number)
+    .filter(n => n !== undefined))];
+  const sourceLabel = sources.map(n => `#${n}`).join(', ');
   // Discovery may be ahead of this walkthrough. Submit only the revision actually displayed;
   // GitHub submission validation rejects it if the PR has since changed.
   const submitMember = explanationSubject(review).members.find((m) => m.url === submitUrl);
   const focusBeforeTool = useRef<HTMLElement | null>(null);
 
-  const [showSubmitDialog, setShowSubmitDialog] = useState(false);
+  const [requestedTarget, setRequestedTarget] = useState<string>();
   const submissionKey = `gnosis-submissions:${review.snapshot?.fingerprint ?? review.prUrl}`;
   const [submissions, setSubmissions] = useState<Record<string, string>>(() => {
     try {
@@ -304,14 +314,15 @@ function ReviewPageContent({
         if (target !== null) {
           setCurrentSlide(target);
         } else if (next.size >= review.slides.length) {
-          // All sections reviewed — open submit dialog
-          setShowSubmitDialog(true);
+          // Let stack reviewers choose a destination before opening a review.
+          if (review.snapshot?.subject.kind === 'stack' || isLocalUrl(review.prUrl)) setCurrentSlide(0);
+          else setRequestedTarget(submitUrl);
         }
 
         return next;
       });
     },
-    [review]
+    [review, submitUrl]
   );
 
   // Jump to the next unreviewed section from wherever the user is.
@@ -354,7 +365,7 @@ function ReviewPageContent({
     refresh: async (url) => {
       await refreshDiscussion(url).catch(() => {});
     },
-    onOpenChanges,
+    onOpenChanges: onOpenChanges && (path => onOpenChanges(submitUrl, path)),
     onSubmitted: (url, event) => {
       const next = {
         ...submissions,
@@ -374,11 +385,10 @@ function ReviewPageContent({
     },
   });
   useEffect(() => {
-    if (showSubmitDialog) {
-      sharedReview.openReview();
-      setShowSubmitDialog(false);
-    }
-  }, [showSubmitDialog, submitUrl]);
+    if (!requestedTarget || !sharedReview.ready) return;
+    if (requestedTarget === submitUrl && submitMember) sharedReview.openReview();
+    setRequestedTarget(undefined);
+  }, [requestedTarget, submitUrl, sharedReview.ready, submitMember]);
   const slideChat = useSlideChat(review, chatProvider, chatModel);
   const gitFileUrlBase = useMemo(
     () => (review.snapshot?.subject.kind === 'stack' ? undefined : buildFileUrlBase(review.prUrl, review.headSha)),
@@ -490,9 +500,10 @@ function ReviewPageContent({
     setCurrentSlide((n) => Math.max(0, n - 1));
   }, []);
 
+  const resumeSlide = review.slides.find(s => !reviewed.has(s.slideNumber))?.slideNumber ?? 1;
   const handleNext = useCallback(() => {
-    setCurrentSlide((n) => Math.min(review.slides.length, n + 1));
-  }, [review.slides.length]);
+    setCurrentSlide(n => Math.min(review.slides.length, n === 0 ? resumeSlide : n + 1));
+  }, [review.slides.length, resumeSlide]);
 
   // Jump directly to a specific slide number, clamped to range.
   // Slide 0 is the overview, slides 1..N are the real chapters.
@@ -587,7 +598,10 @@ function ReviewPageContent({
       },
       // Review progress
       r: () => {
-        if (currentSlide > 0) markReviewedAndAdvance(currentSlide);
+        if (currentSlide > 0) {
+          if (reviewed.has(currentSlide)) toggleReviewed(currentSlide);
+          else markReviewedAndAdvance(currentSlide);
+        }
       },
       n: () => jumpToNextUnreviewed(),
       // Global
@@ -606,6 +620,8 @@ function ReviewPageContent({
     handleJumpTo,
     handleDiffLayoutChange,
     markReviewedAndAdvance,
+    reviewed,
+    toggleReviewed,
     jumpToNextUnreviewed,
     currentSlide,
     review.slides.length,
@@ -668,14 +684,17 @@ function ReviewPageContent({
       );
     }
 
-    commands.push(
-      {
+    if (!isLocal && sharedReview.writable && submitMember) {
+      const count = sharedReview.draftCount;
+      commands.push({
         id: 'submit',
-        label: comments.length > 0 ? `Submit to GitHub (${comments.length} comments)` : 'Submit to GitHub',
-        group: 'Reviewing',
-        keywords: 'send post approve',
-        perform: () => setShowSubmitDialog(true),
-      },
+        label: `Review PR #${submitMember.number} on GitHub${count ? ` (${count} ${count === 1 ? 'draft' : 'drafts'})` : ''}`,
+        group: submitMember.title,
+        keywords: 'submit send post approve',
+        perform: () => setRequestedTarget(submitUrl),
+      });
+    }
+    commands.push(
       {
         id: 'shortcuts',
         label: 'Show keyboard shortcuts',
@@ -701,7 +720,7 @@ function ReviewPageContent({
     );
 
     return commands;
-  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, onBack]);
+  }, [review.slides, currentSlide, isLocal, sharedReview.writable, sharedReview.draftCount, submitMember, handleJumpTo, handleDiffLayoutChange, onBack]);
 
   useEffect(() => {
     if (review.reviewId && currentLogin)
@@ -826,7 +845,7 @@ function ReviewPageContent({
   // generic "Previous" / "Next" copy.
   const prevTitle =
     currentSlide === 0 ? null : currentSlide === 1 ? 'Overview' : (review.slides[currentSlide - 2]?.title ?? null);
-  const nextTitle = currentSlide >= review.slides.length ? null : (review.slides[currentSlide]?.title ?? null);
+  const nextTitle = currentSlide >= review.slides.length ? null : (review.slides[currentSlide || resumeSlide - 1]?.title ?? null);
 
   return (
     <div className="workbench-review flex flex-col h-full overflow-hidden">
@@ -896,8 +915,9 @@ function ReviewPageContent({
         )}
         {review.snapshot?.subject.kind === 'stack' && (
           <div className="review-submit-target ml-auto flex items-center gap-2 text-xs">
-            Send feedback to
-            <SearchableSelect label="PR for review submission" value={submitUrl} onValueChange={setSubmitUrl}
+            {sourceLabel && <span className="review-sources" title={sourceLabel}>Reading {sourceLabel}</span>}
+            <span className="review-target-label">Feedback to</span>
+            <SearchableSelect label="PR for review submission" triggerLabel={submitMember ? `#${submitMember.number}` : 'Choose PR'} value={submitMember ? submitUrl : ''} onValueChange={setSubmitUrl}
               options={review.snapshot.subject.members.map(m => ({ value: m.url,
                 label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}` }))}
             />
@@ -905,9 +925,12 @@ function ReviewPageContent({
         )}
         {!isLocal && sharedReview.controls}
       </div>
+      {!isLocal && !submitMember && <p className="changes-notice" role="status">
+        The selected PR is missing from this saved explanation. Choose a PR for feedback.
+      </p>}
       {!isLocal && active && sharedReview.panel}
 
-      <div className="flex-1 overflow-hidden flex flex-row min-h-0">
+      <div className="review-reading-pane flex-1 overflow-hidden flex flex-row">
         {navOpen && (
           <TocRail
             slides={review.slides}
@@ -928,7 +951,7 @@ function ReviewPageContent({
               submissions={submissions}
               onSubmit={(url) => {
                 setSubmitUrl(url);
-                setShowSubmitDialog(true);
+                setRequestedTarget(url);
               }}
             />
           ) : (
@@ -1021,7 +1044,7 @@ function ReviewPageContent({
           onPrev={handlePrev}
           onNext={handleNext}
           commentCount={sharedReview.draftCount}
-          onSubmitReview={isLocal || embedded ? undefined : () => setShowSubmitDialog(true)}
+          onSubmitReview={isLocal || embedded ? undefined : () => setRequestedTarget(submitUrl)}
         />
       }
 

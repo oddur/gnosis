@@ -6,7 +6,7 @@ import { inspectionFiles as fileCache, previewFor } from '../lib/inspection-cach
 import { fileRevisionKey, type PrChanges, type PrChangeFile, type PrFileContents } from '../lib/pr-changes';
 import { useFileProgress } from '../lib/file-view-progress';
 import { useDiffAppearance } from '../lib/use-diff-appearance';
-import { diffContextLines } from '../lib/review-diff';
+import { diffContextLines, diffSurfaceCSS } from '../lib/review-diff';
 import { prPreviewSelection } from '../lib/pr-change-preview';
 import { CODE_THEMES } from '../lib/constants';
 import type { Preferences } from '../lib/types';
@@ -168,6 +168,7 @@ export function PrFileInspection({
       : (event) => comments.begin({ start: event.lineNumber, end: event.lineNumber, side: event.annotationSide }),
     theme: `gnosis-${CODE_THEMES.some((t) => t.id === prefs.codeTheme) ? prefs.codeTheme : 'github-dark'}`,
     themeType: 'dark',
+    unsafeCSS: diffSurfaceCSS,
     diffStyle: entry.file.status === 'added' || entry.file.status === 'deleted' ? 'unified' : prefs.diffLayout,
     disableFileHeader: true,
     collapsedContextThreshold: 0,

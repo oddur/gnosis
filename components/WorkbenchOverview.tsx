@@ -1,3 +1,5 @@
+import { isLocalUrl } from '../lib/local-url';
+import { overviewAction } from './SlideNav';
 import { GitHubAuthor } from './GitHubAuthor';
 import { sourceForPath } from '../lib/workbench';
 import { useState } from 'react';
@@ -77,7 +79,7 @@ export function WorkbenchOverview({
               size="sm"
               onClick={() => onNavigate(review.slides.find((s) => !reviewed.has(s.slideNumber))?.slideNumber ?? 1)}
             >
-              Continue review <ArrowRight size={14} />
+              {overviewAction(reviewed.size, review.slides.length)} <ArrowRight size={14} />
             </Button>
             <span className="text-xs text-muted-foreground">
               {review.totalFilesChanged} file changes · {review.totalLinesChanged} lines
@@ -100,56 +102,59 @@ export function WorkbenchOverview({
               ))}
             </section>
             <aside>
-              <h2>Where to focus</h2>
-              <Markdown className="text-sm leading-relaxed">{review.riskRationale}</Markdown>
-              <h2>{subject?.kind === 'stack' ? 'PRs in this stack' : 'GitHub feedback'}</h2>
-              {subject ? (
-                subject.members.map((m, i) => {
-                  const topics = review.slides.filter((s) =>
-                    s.diffHunks.some((h) => sourceForPath(review, h.filePath).member?.url === m.url)
-                  );
-                  const done = topics.filter((s) => reviewed.has(s.slideNumber)).length;
-                  return (
-                    <div className="overview-member" key={m.url}>
-                      <div className="flex items-start gap-2">
-                        <span className="stack-step">{i + 1}</span>
-                        <span className="text-sm font-medium">
-                          #{m.number} {m.title}
-                        </span>
-                      </div>
-                      <p>
-                        {m.repo} · <GitHubAuthor login={m.author} /> · {m.merged ? 'Merged' : m.state}
-                      </p>
-                      <p>
-                        {done}/{topics.length} topics reviewed{submissions[m.url] ? ` · ${submissions[m.url]}` : ''}
-                      </p>
-                      <div className="flex gap-3 mt-2 text-xs">
-                        <button
-                          className="text-[var(--ring)]"
-                          onClick={() => onSubmit(m.url)}
-                          disabled={m.merged || m.state === 'closed'}
-                        >
-                          Submit to GitHub
-                        </button>
-                        <button
-                          className="inline-flex items-center gap-1 text-muted-foreground"
-                          onClick={() => void window.electronAPI.openExternal(m.url)}
-                        >
-                          GitHub <ExternalLink size={11} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onSubmit(review.prUrl)}
-                  disabled={review.prUrl.startsWith('local:')}
-                >
-                  Submit to GitHub
-                </Button>
+              {review.riskRationale && (
+                <>
+                  <h2>Where to focus</h2>
+                  <Markdown className="text-sm leading-relaxed">{review.riskRationale}</Markdown>
+                </>
+              )}
+              {!isLocalUrl(review.prUrl) && (
+                <>
+                  <h2>{subject?.kind === 'stack' ? 'PRs in this stack' : 'GitHub feedback'}</h2>
+                  {subject ? (
+                    subject.members.map((m, i) => {
+                      const topics = review.slides.filter((s) =>
+                        s.diffHunks.some((h) => sourceForPath(review, h.filePath).member?.url === m.url)
+                      );
+                      const done = topics.filter((s) => reviewed.has(s.slideNumber)).length;
+                      return (
+                        <div className="overview-member" key={m.url}>
+                          <div className="flex items-start gap-2">
+                            <span className="stack-step">{i + 1}</span>
+                            <span className="text-sm font-medium">
+                              #{m.number} {m.title}
+                            </span>
+                          </div>
+                          <p>
+                            {m.repo} · <GitHubAuthor login={m.author} /> · {m.merged ? 'Merged' : m.state}
+                          </p>
+                          <p>
+                            {done}/{topics.length} topics reviewed{submissions[m.url] ? ` · ${submissions[m.url]}` : ''}
+                          </p>
+                          <div className="flex gap-3 mt-2 text-xs">
+                            <button
+                              className="text-[var(--ring)]"
+                              onClick={() => onSubmit(m.url)}
+                              disabled={m.merged || m.state === 'closed'}
+                            >
+                              Submit to GitHub
+                            </button>
+                            <button
+                              className="inline-flex items-center gap-1 text-muted-foreground"
+                              onClick={() => void window.electronAPI.openExternal(m.url)}
+                            >
+                              GitHub <ExternalLink size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => onSubmit(review.prUrl)}>
+                      Submit to GitHub
+                    </Button>
+                  )}
+                </>
               )}
               {subject?.warnings.map((w) => (
                 <p className="workbench-notice mt-3" key={w}>

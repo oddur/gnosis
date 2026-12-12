@@ -32,7 +32,7 @@ void app.whenReady().then(async () => {
     win.webContents.setZoomFactor(1);
     await wait("!!document.querySelector('.queue-checks.is-success')");
     assert.match(await js<string>("document.querySelector('.queue-meta').textContent"), /#\d+ opened .* by /);
-    assert.ok(await js("document.querySelector('.queue-checks').textContent.includes('130/130')"));
+    assert.ok(await js("document.querySelector('.queue-checks').textContent.includes('129/130 · 1 skipped')"));
     assert.ok(await js('!!document.querySelector(\'.queue-comments[aria-label="4 conversation comments"]\')'));
     assert.match(
       await js<string>("document.querySelector('.queue-checks').getAttribute('aria-label')"),

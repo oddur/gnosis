@@ -38,12 +38,17 @@ void app.whenReady().then(async () => {
     if (!url) throw new Error('Missing fixture URL');
     await win.loadURL(url + '?onboarding');
     win.webContents.setZoomFactor(1);
+    await wait("!!document.querySelector('.getting-started')");
+    assert.equal(await js("!!document.querySelector('.github-auth-dialog')"), false);
+    await click('Sign in to GitHub');
     await wait("!!document.querySelector('.github-auth-dialog')");
     await capture('welcome');
     await js(
       "document.querySelector('.github-auth-dialog').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}))"
     );
-    assert.equal(await js("!!document.querySelector('.github-auth-dialog')"), true);
+    await wait("!document.querySelector('.github-auth-dialog')");
+    await click('Sign in to GitHub');
+    await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Continue with local reviews');
     await wait("!document.querySelector('.github-auth-dialog')");
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.guestMode)'), true);
@@ -59,7 +64,10 @@ void app.whenReady().then(async () => {
       window.electronAPI.openExternal=(url)=>{window.openedAuthUrl=url;return Promise.resolve();};
       window.electronAPI.savePat=(token,pr)=>{window.savedPat={token,pr};return Promise.reject(new Error(${JSON.stringify(githubAccessMessage({ status: 403 }, 'example-organization/repository-with-a-long-name'))}));};
     })()`);
-    await js("document.querySelector('.getting-started-connection summary').click()");
+    await wait("document.querySelector('#getting-started-title')?.textContent==='Compare local changes'");
+    await click('Open a pull request');
+    await wait("document.activeElement.getAttribute('aria-label')==='Pull request URL'");
+    await js('document.querySelector(\'[aria-label="Close URL field"]\').click()');
     await click('Sign in to GitHub');
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
@@ -112,16 +120,13 @@ void app.whenReady().then(async () => {
       true
     );
     await capture('device-narrow');
-    assert.equal(
-      await js('document.querySelector(\'[data-github-account]\').getBoundingClientRect().width > 20'),
-      true
-    );
+    assert.equal(await js("document.querySelector('[data-github-account]').getBoundingClientRect().width > 20"), true);
     await js('window.approveDevice()');
     await wait(
       "!document.querySelector('.github-auth-dialog') && document.querySelector('[data-github-account]').textContent==='oddur'"
     );
     assert.equal(await js("!!document.querySelector('.workbench-connect')"), false);
-    await js('document.querySelector(\'[data-github-account]\').click()');
+    await js("document.querySelector('[data-github-account]').click()");
     await wait("document.querySelector('.github-auth-dialog')?.textContent.includes('Connected as oddur')");
     assert.equal(await js("document.querySelector('#github-auth-token')?.value ?? ''"), '');
     await capture('account');
@@ -134,6 +139,10 @@ void app.whenReady().then(async () => {
       'Signing out must leave the connection prompt visible'
     );
     assert.equal(await js('window.electronAPI.getAuthState().then(a=>a.authenticated)'), false);
+    await js(
+      "document.querySelector('.github-auth-dialog').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape',bubbles:true}))"
+    );
+    assert.equal(await js("!!document.querySelector('.github-auth-dialog')"), true);
     await capture('signed-out');
     await click('Continue with local reviews');
     await wait("!document.querySelector('.github-auth-dialog')");

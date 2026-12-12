@@ -1,3 +1,4 @@
+import { formatCount } from '../lib/utils';
 import { PrActions } from './PrActions';
 import { DiffStats } from './DiffStats';
 import { ChevronDown, CircleCheck, CircleHelp, CircleAlert, Clock3, GitPullRequest } from 'lucide-react';
@@ -129,7 +130,7 @@ export function PrReadiness({
         <span>
           <GitPullRequest size={14} />
           {status
-            ? `${status.reviewSummary.approved} ${status.reviewSummary.approved === 1 ? 'approval' : 'approvals'}`
+            ? formatCount(status.reviewSummary.approved, 'approval')
             : error
               ? 'Reviews unavailable'
               : onRetry
@@ -149,10 +150,10 @@ export function PrReadiness({
         </span>
         <span>
           {member.changedFileCount === undefined ? (
-            `${member.commitCount} commits`
+            formatCount(member.commitCount, 'commit')
           ) : (
             <>
-              {member.changedFileCount} files ·{' '}
+              {formatCount(member.changedFileCount, 'file')} ·{' '}
               <DiffStats additions={member.additions ?? 0} deletions={member.deletions ?? 0} /> lines
             </>
           )}

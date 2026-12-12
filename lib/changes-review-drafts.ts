@@ -71,3 +71,16 @@ export function useChangesReviewDrafts(account: string, url: string) {
     update: (fn: (current: ChangesReviewDraft[]) => ChangesReviewDraft[]) => updateReviewDrafts(account, url, fn),
   };
 }
+
+// Review messages are private to the current session. Each tab can open the same revision.
+const messages = new Map<string, string>();
+export function useReviewMessage(account: string, url: string, headSha: string) {
+  const key = JSON.stringify([account, url, headSha]);
+  const body = useSyncExternalStore(subscribeReviewDrafts, () => messages.get(key) ?? '');
+  function setBody(value: string) {
+    if (value) messages.set(key, value);
+    else messages.delete(key);
+    listeners.forEach((notify) => notify());
+  }
+  return { body, setBody };
+}

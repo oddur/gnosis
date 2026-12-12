@@ -26,6 +26,7 @@ export function SearchableSelect({
   popupClassName,
   disabled,
   describedBy,
+  description,
   triggerLabel,
   current,
   placeholder = 'Choose an option',
@@ -39,6 +40,7 @@ export function SearchableSelect({
   popupClassName?: string;
   disabled?: boolean;
   describedBy?: string;
+  description?: string;
   triggerLabel?: string;
   current?: boolean;
   placeholder?: string;
@@ -107,6 +109,7 @@ export function SearchableSelect({
       </ComboboxTrigger>
       <ComboboxContent container={container} className={popupClassName}>
         <ComboboxInput aria-label={`Search ${label.toLowerCase()}`} placeholder="Type to search…" />
+        {description && <p className="px-3 py-2 text-xs text-muted-foreground">{description}</p>}
         <ComboboxEmpty>No matches. Try another search.</ComboboxEmpty>
         <ComboboxList>
           {(item: string) => (

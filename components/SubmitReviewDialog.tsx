@@ -1,4 +1,4 @@
-import { useSessionDraft } from '../lib/session-drafts';
+import { useReviewMessage } from '../lib/changes-review-drafts';
 import { useState, useEffect, useRef, useCallback, useId } from 'react';
 import { ChangesDraftComment } from './ChangesDraftComment';
 import { AlertTriangle, Check, ExternalLink, ChevronRight } from 'lucide-react';
@@ -18,6 +18,8 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   comments: PendingReviewComment[];
   prUrl: string;
+  prTitle: string;
+  account: string;
   headSha?: string;
   isOwnPr: boolean;
   onEditComment?: (id: string, body: string) => void;
@@ -30,6 +32,8 @@ export function SubmitReviewDialog({
   onOpenChange,
   comments,
   prUrl,
+  prTitle,
+  account,
   headSha,
   isOwnPr,
   onSubmit,
@@ -38,7 +42,7 @@ export function SubmitReviewDialog({
 }: Props) {
   const target = prUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
   const destination = target ? `${target[1]}/${target[2]} #${target[3]}` : prUrl;
-  const [body, setBody] = useSessionDraft(`submission:${prUrl}:${headSha ?? ''}`, '');
+  const { body, setBody } = useReviewMessage(account, prUrl, headSha ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successUrl, setSuccessUrl] = useState<string | null>(null);
@@ -135,6 +139,7 @@ export function SubmitReviewDialog({
     try {
       setSubmittedCount(comments.length);
       const result = await onSubmit(event, body);
+      setBody('');
       setSuccessUrl(result.reviewUrl);
       setDroppedCount(result.droppedCommentCount);
     } catch (err) {
@@ -152,7 +157,6 @@ export function SubmitReviewDialog({
     if (pending.current) return;
     if (successUrl) {
       setSuccessUrl(null);
-      setBody('');
     }
     onOpenChange(false);
   }
@@ -206,6 +210,7 @@ export function SubmitReviewDialog({
           <DialogTitle>{target ? `Review PR #${target[3]}` : 'Submit review'}</DialogTitle>
           <DialogDescription asChild>
             <div className="submission-destination">
+              <strong className="submission-title" title={prTitle}>{prTitle}</strong>
               <a
                 href={prUrl}
                 onClick={(event) => {

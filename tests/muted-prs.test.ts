@@ -31,7 +31,7 @@ function member(number: number): ReviewMember {
     merged: false,
     state: 'open',
     createdAt: '2026-10-22',
-    updatedAt: '2026-10-22',
+    updatedAt: new Date().toISOString(),
     labels: [],
     mergeable: null,
     isDraft: false,

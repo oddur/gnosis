@@ -33,7 +33,8 @@ let fixtureAuthenticated = !onboardingScenario;
 let fixtureStarted = false;
 const polishScenario = new URLSearchParams(location.search).has('polish');
 let statusFailures = polishScenario ? 3 : 0;
-const date = '2026-10-22T15:30:00Z';
+// Keep standard PRs inside the inactivity window regardless of the test date.
+const date = new Date(Date.now() - 86_400_000).toISOString();
 const titles = [
   'Introduce a bounded command queue',
   'Route worker commands through the queue',

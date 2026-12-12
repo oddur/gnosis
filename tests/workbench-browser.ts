@@ -428,7 +428,7 @@ void app.whenReady().then(async () => {
     );
     await click('Check again');
     await wait("document.querySelector('.getting-started')?.textContent.includes('found. Make sure')");
-    await js('document.querySelector(\'[aria-label="Dismiss getting started"]\').click()');
+    await js('document.querySelector(\'[aria-label="Skip getting started"]\').click()');
     await wait("!document.querySelector('.getting-started')");
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)'), true);
     await window.loadURL(fixtureUrl + '?onboarding');
@@ -455,7 +455,6 @@ void app.whenReady().then(async () => {
     await js('document.querySelector(\'[aria-label="Help and terminology"]\').click()');
     await click('Show getting started');
     await wait("!!document.querySelector('.getting-started') && !document.querySelector('.workbench-help')");
-    await js("document.querySelector('.getting-started-connection summary').click()");
     await click('Sign in to GitHub');
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
@@ -498,7 +497,6 @@ void app.whenReady().then(async () => {
     await js(
       "void (window.electronAPI.checkCliInstalled = () => Promise.resolve({installed:true,resolvedPath:'/fixture/claude'}))"
     );
-    await click('Open a pull request');
     await wait('!!document.querySelector(\'[aria-label="Pull request URL"]\')');
     await js(`(() => {
       const input = document.querySelector('[aria-label="Pull request URL"]');
