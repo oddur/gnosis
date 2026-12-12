@@ -2132,17 +2132,29 @@ export function ChangesDiff<A>({
     // a scroll or the observer's marks that no `scrollend` read, the bars are read once from their boxes (`recheck`).
     // Never while the window resizes, so a resize's steps read no boxes.
     let quiet: ReturnType<typeof setTimeout> | undefined;
-    const quieted = () => {
-      quiet = undefined;
-      if (isResizing()) quiet = setTimeout(quieted, PINNED_QUIET_MS);
-      else if (pinnedReadAt.current === undefined || Math.abs(scroller.scrollTop - pinnedReadAt.current) >= 1) {
-        const fixed = recheck();
-        noteLayout({ kind: 'pinned-quiet-read', where: 'hunk bars', scrollTop: Math.round(scroller.scrollTop), detail: `fixed ${fixed}` });
-      }
-    };
-    const readWhenQuiet = () => {
+    // While a read waits, any scroll of the view puts it off again (`waitQuiet`, a listener only while one waits).
+    const waitQuiet = () => {
       clearTimeout(quiet);
       quiet = setTimeout(quieted, PINNED_QUIET_MS);
+    };
+    const stopQuiet = () => {
+      clearTimeout(quiet);
+      quiet = undefined;
+      scroller.removeEventListener('scroll', waitQuiet);
+    };
+    const quieted = () => {
+      if (isResizing() || document.documentElement.hasAttribute('data-panel-resizing')) {
+        quiet = setTimeout(quieted, PINNED_QUIET_MS);
+        return;
+      }
+      stopQuiet();
+      if (pinnedReadAt.current !== undefined && Math.abs(scroller.scrollTop - pinnedReadAt.current) < 1) return;
+      const fixed = recheck();
+      if (fixed) noteLayout({ kind: 'pinned-quiet-read', where: 'hunk bars', scrollTop: Math.round(scroller.scrollTop), detail: `fixed ${fixed}` });
+    };
+    const readWhenQuiet = () => {
+      if (quiet === undefined) scroller.addEventListener('scroll', waitQuiet, { passive: true });
+      waitQuiet();
     };
     const scrolled = () => {
       schedule();
@@ -2156,8 +2168,6 @@ export function ChangesDiff<A>({
         scroller.removeEventListener('scroll', scrolled);
         cancelAnimationFrame(frame);
         frame = 0;
-        clearTimeout(quiet);
-        quiet = undefined;
       }
     };
     follow.current = () => {
@@ -2177,10 +2187,11 @@ export function ChangesDiff<A>({
       stuck.current = new IntersectionObserver(
         (entries) => {
           // Pinned by the box rule against the exact line: the observer's own line is whole pixels, and with the
-          // scroller at a fractional top it took a bar 0.11px above the line for pinned (#808).
+          // scroller at a fractional top it took a bar 0.11px above the line for pinned (#808). The line and the bars
+          // are read now, together, so both come from one layout.
           const view = scroller.getBoundingClientRect();
           const line = view.top + next - air;
-          for (const entry of entries) mark(entry.target, pinnedByBox(entry.boundingClientRect, line, view.bottom));
+          for (const entry of entries) mark(entry.target, pinnedByBox(entry.target.getBoundingClientRect(), line, view.bottom));
           settled();
           // Marks are not a read of every bar's box: the quiet read checks them all once the view is still.
           pinnedReadAt.current = undefined;
@@ -2538,7 +2549,7 @@ export function ChangesDiff<A>({
     element.addEventListener('focusout', onFocus);
     return () => {
       resize.disconnect();
-      clearTimeout(quiet);
+      stopQuiet();
       scroller.removeEventListener('scrollend', recheck);
       unregisterPinned();
       stuck.current?.disconnect();

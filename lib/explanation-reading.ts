@@ -201,7 +201,14 @@ export function holdLandings(
   let pressedAt: number | undefined;
   /** The held section, its place in the document's content, the scroll position then, and the width. */
   let hold:
-    | { anchor: HTMLElement; place: number; scrollTop: number; width: number; timer: ReturnType<typeof setTimeout> }
+    | {
+        anchor: HTMLElement;
+        place: number;
+        scrollTop: number;
+        width: number;
+        timer: ReturnType<typeof setTimeout>;
+        checked?: boolean;
+      }
     | undefined;
   const placeOf = (section: HTMLElement) =>
     section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -265,12 +272,15 @@ export function holdLandings(
     // Where the hold keeps the section's top, against the view's top.
     const offset = hold.place - hold.scrollTop;
     const missed = landingCorrection(change, scroller.scrollTop - hold.scrollTop, offset >= -READING_LINE);
-    noteLayout({
-      kind: 'hold-check',
-      where: 'explanation',
-      scrollTop: Math.round(scroller.scrollTop),
-      detail: `change ${Math.round(change)} anchored ${Math.round(scroller.scrollTop - hold.scrollTop)} offset ${Math.round(offset)} missed ${Math.round(missed)}`,
-    });
+    // For the timeout dumps: the first check, and each that corrects.
+    if (missed || !hold.checked)
+      noteLayout({
+        kind: 'hold-check',
+        where: 'explanation',
+        scrollTop: Math.round(scroller.scrollTop),
+        detail: `change ${Math.round(change)} anchored ${Math.round(scroller.scrollTop - hold.scrollTop)} offset ${Math.round(offset)} missed ${Math.round(missed)}`,
+      });
+    hold.checked = true;
     if (missed) {
       scroller.scrollTop += missed;
       noteLayout({

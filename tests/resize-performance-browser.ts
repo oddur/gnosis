@@ -113,9 +113,10 @@ void app.whenReady().then(async () => {
     const seen=new WeakSet(log);const events=[];const t0=performance.now();const sections=[...c.querySelectorAll(':scope > [data-explanation-section]')];
     const s8=c.querySelector('[data-explanation-section="8"]');const t8=()=>Math.round((s8.getBoundingClientRect().top-c.getBoundingClientRect().top)*10)/10;
     const info=s=>{const r=s.getBoundingClientRect();return [s.dataset.explanationSection,Math.round(r.height*10)/10,Math.round(r.top-c.getBoundingClientRect().top),s.querySelectorAll('diffs-container').length,s.hasAttribute('data-near'),s.hasAttribute('data-sizing')]};
-    const push=(kind,extra)=>{for(const n of log)if(!seen.has(n)){seen.add(n);if(n.kind!=='scroll'&&events.length<300)events.push({t:Math.round(n.at-t0),note:n.kind,scrollTop:n.scrollTop,detail:n.detail})}
-      if(events.length<300)events.push({t:Math.round(performance.now()-t0),kind,scrollTop:Math.round(c.scrollTop*10)/10,topic8:t8(),height:c.clientHeight,scrollHeight:c.scrollHeight,...extra})};
-    const resized=new ResizeObserver(entries=>push('resize',{sections:entries.map(e=>info(e.target))}));for(const s of sections)resized.observe(s);
+    const full=()=>events.length>=300;
+    const push=(kind,extra)=>{if(full())return;for(const n of log)if(!seen.has(n)){seen.add(n);if(n.kind!=='scroll'&&!full())events.push({t:Math.round(n.at-t0),note:n.kind,scrollTop:n.scrollTop,detail:n.detail})}
+      if(!full())events.push({t:Math.round(performance.now()-t0),kind,scrollTop:Math.round(c.scrollTop*10)/10,topic8:t8(),height:c.clientHeight,scrollHeight:c.scrollHeight,...extra?.()})};
+    const resized=new ResizeObserver(entries=>push('resize',()=>({sections:entries.map(e=>info(e.target))})));for(const s of sections)resized.observe(s);
     const scrolled=()=>push('scroll');c.addEventListener('scroll',scrolled,{passive:true});
     window.landingWatch={events,before:sections.map(info),mark:k=>push(k),stop(){resized.disconnect();c.removeEventListener('scroll',scrolled)}};return true})()`;
   const landingDump = async () => {
@@ -149,12 +150,19 @@ void app.whenReady().then(async () => {
     const landed = await js<number>(
       `(()=>{const c=document.querySelector('.explanation-document');window.landingWatch.mark('drag');c.scrollTop+=${topic8};return ${topic8}})()`
     );
-    await steady('after a scrollbar drag');
-    await waitSettled(win.webContents, 'explanation-sections');
-    const settled = await js<number>(topic8);
-    if (Math.abs(settled - landed) > 10)
-      assert.fail(`The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}\n${await landingDump()}`);
-    await js('window.landingWatch.stop()');
+    try {
+      try {
+        await steady('after a scrollbar drag');
+        await waitSettled(win.webContents, 'explanation-sections');
+      } catch (error) {
+        throw Error(`${(error as Error).message}\n${await landingDump()}`);
+      }
+      const settled = await js<number>(topic8);
+      if (Math.abs(settled - landed) > 10)
+        assert.fail(`The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}\n${await landingDump()}`);
+    } finally {
+      await js('window.landingWatch?.stop()').catch(() => {});
+    }
     await wait(`${selectedSection}===${readingSection}`);
     if (!debug.isAttached()) debug.attach('1.3');
     const at = await js<{ x: number; y: number }>(
