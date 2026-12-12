@@ -18,6 +18,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DOCS_GROUPS } from '../src/lib/docs-groups.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const SITE_DIR = join(here, '..');
@@ -448,12 +449,18 @@ function checkPages(docs, report) {
   const orders = new Map();
   for (const doc of docs) {
     const data = readFrontmatter(doc);
-    for (const field of ['title', 'description', 'order'])
+    for (const field of ['title', 'description', 'group', 'order'])
       if (!data[field]) report.errors.push(`${doc.name}: the frontmatter needs "${field}".`);
+    if (data.group && !DOCS_GROUPS.includes(data.group))
+      report.errors.push(
+        `${doc.name}: group "${data.group}" is not one of ${DOCS_GROUPS.map((g) => `"${g}"`).join(', ')}.`
+      );
     if (data.order) {
-      if (orders.has(data.order))
-        report.errors.push(`${doc.name}: order ${data.order} is also used by ${orders.get(data.order)}.`);
-      orders.set(data.order, doc.name);
+      // `order` sorts pages inside their group, so it must be unique within the group.
+      const key = `${data.group}:${data.order}`;
+      if (orders.has(key))
+        report.errors.push(`${doc.name}: order ${data.order} is also used by ${orders.get(key)} in "${data.group}".`);
+      orders.set(key, doc.name);
     }
   }
   report.stats.pages = docs.length;
