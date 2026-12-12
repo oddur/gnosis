@@ -31,9 +31,9 @@ WRITES_PER_HOUR = "60"
 # plan's subrequest limit; on the paid plan use SUBREQUEST_LIMIT = "1000" and SWEEP_BATCH = "100".
 SWEEP_BATCH = "10"
 SUBREQUEST_LIMIT = "50"
-# Anonymous view counts (src/usage.ts): one `share_view` event per counted view, sent from the Worker, never from the
-# reader's browser, with no link id or reader data. The key of the "Gnosis Share" Aptabase app, kept separate from the
-# desktop app's so that views don't inflate its sessions. Empty: no events.
+# Anonymous view counts (src/usage.ts): a `share_view` event at most once per link per hour, sent from the Worker,
+# never from the reader's browser, with no link id or reader data. The key of the "Gnosis Share" Aptabase app, kept
+# separate from the desktop app's so that views don't inflate its sessions. Empty: no events.
 APTABASE_APP_KEY = "A-EU-2011075534"
 # Secrets: set with `npx wrangler secret put <NAME>`, never in this file.
 #   SESSION_SECRET        at least 32 random bytes; signs session tokens. Changing it signs everyone out.
