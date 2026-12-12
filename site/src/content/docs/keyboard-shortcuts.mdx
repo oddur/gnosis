@@ -4,13 +4,11 @@ description: Every keyboard shortcut in Gnosis, by place.
 order: 14
 ---
 
-Gnosis has keyboard shortcuts for most work. This page lists the main shortcuts, by the place where they work.
+This page lists the keyboard shortcuts of Gnosis, by the place where they work.
 
-## How to read this page
-
-- The keys are the macOS keys. On Windows and Linux, use Ctrl for ⌘, and Alt+← and Alt+→ to go back and forward.
+- The keys are the macOS keys. On Windows and Linux, use Ctrl for ⌘. To go back and forward, use Alt+← and Alt+→.
 - Single-key shortcuts do not work while you type in a text field, or while a dialog is open.
-- In an explanation, press <Kbd keys="?" /> to see the most used shortcuts. The overlay leaves out the tab, history, queue, Overview, Triage, feedback and diagram keys.
+- In an explanation, press <Kbd keys="?" /> to see the most used shortcuts.
 
 ## Everywhere
 
@@ -44,7 +42,7 @@ Gnosis has keyboard shortcuts for most work. This page lists the main shortcuts,
 | <Kbd keys="/" /> | Search the queue |
 | <Kbd keys="z" /> | Snooze the selected PRs |
 | <Kbd keys="⌘ A" /> | Select every PR in the list |
-| <Kbd keys="⌘ Space" /> | Add the focused PR to the selection, or remove it. ⌘-click does the same, and macOS often uses ⌘ Space for Spotlight. |
+| <Kbd keys="⌘ Space" /> | Add the focused PR to the selection, or remove it. On most Macs, Spotlight uses ⌘ Space, so use ⌘-click. |
 | <Kbd keys="⌘ \" /> | Show or hide the queue sidebar |
 
 Shift-click, or Shift+↑ and Shift+↓, selects a range of PRs.
@@ -69,7 +67,7 @@ Shift-click, or Shift+↑ and Shift+↓, selects a range of PRs.
 | <Kbd keys="Enter" /> | Do the card's main action |
 | <Kbd keys="o" /> | Open the PR on its Conversation tab, in this tab |
 | <Kbd keys="d" /> | Open the PR's Changes in this tab, for a full review |
-| <Kbd keys="a" /> | Approve. On a PR that needs a deep review and that you did not open, this opens the approval form. |
+| <Kbd keys="a" /> | Approve. On a PR that needs a deep review and that you did not open, this opens the approval form first. |
 | <Kbd keys="x" /> | Request changes, with a comment |
 | <Kbd keys="r" /> | Remind the reviewer that a decision waits on |
 | <Kbd keys="c" /> | Close the PR, on a decision |
@@ -108,8 +106,8 @@ Shift-click, or Shift+↑ and Shift+↓, selects a range of PRs.
 | <Kbd keys="w" /> | Show or hide quiet changes: whitespace, formatting, comments and imports |
 | <Kbd keys="y" /> | Go to the next line that changed since you viewed the file |
 | <Kbd keys="⇧ Y" /> | Go to the previous line that changed since you viewed the file |
-| <Kbd keys="⌘" /> | Hold by itself to underline every symbol link and every name in the diff that you can go to. On Windows and Linux, hold Ctrl. |
-| <Kbd keys="⌘ Click" /> | Go to the function, method or class that a name in the diff names, if the PR changes it. On Windows and Linux, use Ctrl-click. |
+| <Kbd keys="⌘" /> | Hold to underline every name that you can go to. On Windows and Linux, hold Ctrl. |
+| <Kbd keys="⌘ Click" /> | Go to the changed function, method or class that a name names. On Windows and Linux, use Ctrl-click. |
 | <Kbd keys="c" /> | Open chat for the current section or file, or put the cursor in it |
 | <Kbd keys="v" /> | Mark the current symbol or file as viewed, and go to the next one that is not viewed. In the file tree, mark the selected file or symbol <Beta /> |
 | <Kbd keys="Enter" /> | In Changes, comment on the current symbol or file. In the file tree, select a row first, then press Enter again <Beta /> |
@@ -130,7 +128,7 @@ Shift-click, or Shift+↑ and Shift+↓, selects a range of PRs.
 | <Kbd keys="g g" /> | Go to the change overview |
 | <Kbd keys="G" /> | Go to the last section |
 | <Kbd keys="1 – 9" /> | Go to a section by its number |
-| <Kbd keys="v" /> | Mark the current section viewed and go to the next section. With focused sections, this marks the section's parts of its files seen. |
+| <Kbd keys="v" /> | Mark the current section viewed and go to the next section |
 | <Kbd keys="⇧ V" /> | Undo the last <Kbd keys="v" /> and go back to its section |
 | <Kbd keys="⌘ ⇧ G" /> | Regenerate the explanation with different settings |
 
@@ -168,10 +166,10 @@ These keys work in the Conflicts view. See [Resolving conflicts](/docs/resolving
 
 | Keys | Action |
 | --- | --- |
-| <Kbd keys="⌘ ⇧ W" /> | Open the PR on screen, or the selected PR, in a worktree of its linked clone. When it has a worktree, go to it. A stack opens its top PR. |
-| <Kbd keys="⌃ `" /> | Show or hide the terminal at the bottom of a worktree. Its shells keep running while it is hidden. This is Control on every platform. |
-| <Kbd keys="⌘ +" /> <Kbd keys="⌘ -" /> | In a worktree terminal: make the terminal font bigger or smaller. Gnosis keeps the size for all terminals. |
-| <Kbd keys="⌘ 0" /> | In a worktree terminal: set the terminal font size back to 13. |
+| <Kbd keys="⌘ ⇧ W" /> | Open the PR in a worktree of its local clone, or go to its worktree. For a stack, open its top PR. |
+| <Kbd keys="⌃ `" /> | Show or hide the terminal of a worktree. This is Control on every platform. Hidden shells keep running. |
+| <Kbd keys="⌘ +" /> <Kbd keys="⌘ -" /> | In a worktree terminal: make the font bigger or smaller, for all terminals |
+| <Kbd keys="⌘ 0" /> | In a worktree terminal: set the font size back to 13 |
 
 <DocShot
   name="shortcut-overlay"

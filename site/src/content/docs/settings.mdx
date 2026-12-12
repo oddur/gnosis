@@ -1,25 +1,16 @@
 ---
 title: Settings
-description: Set up your queue, repositories, review, appearance, notifications, AI tools and updates, and see your token usage.
+description: Set up your queue, repositories, review, appearance, notifications, AI tools, shared links and updates, and see your token usage.
 order: 13
 ---
 
-Settings controls how Gnosis fills your queue, writes explanations, looks, notifies you and updates itself. Gnosis saves each change automatically.
+Settings controls how Gnosis fills your queue, writes explanations, looks, notifies you and updates itself. Gnosis saves each change at once.
 
-## When to use Settings
-
-- Use Settings after the first setup, when your work changes. For example, when you watch a new repository or want fewer notifications.
-- Use the **Repositories** tab to give one repository different defaults.
-- Use **Usage** to see how many tokens your AI calls used, and where.
-- Use **Diagnostics** when Gnosis and GitHub do not agree, or when you report a problem.
-
-## Open Settings
-
-Press <Kbd keys="⌘ ," /> to open Settings. Settings has nine tabs: **Queue & briefings**, **Repositories**, **Review**, **Appearance**, **Notifications**, **Integrations**, **Usage**, **Updates** and **Diagnostics**.
+Press <Kbd keys="⌘ ," /> to open Settings. Settings has ten tabs: **Queue & briefings**, **Repositories**, **Review**, **Appearance**, **Notifications**, **Integrations**, **Shared links**, **Usage**, **Updates** and **Diagnostics**.
 
 ## Queue & briefings
 
-- <Setting name="Ignore PRs inactive for…" section="Queue & briefings" /> hides PRs that did not change for a time. Starred PRs and PRs that a stack needs stay visible.
+- <Setting name="Ignore PRs inactive for…" section="Queue & briefings" /> hides PRs that did not change for a time. Starred PRs and PRs that a stack needs stay.
 - <Setting name="Ignore Dependabot PRs" section="Queue & briefings" /> hides Dependabot PRs from the queue and from automatic briefings. A Dependabot PR stays when a PR by a person depends on it.
 - <Setting name="Automatic briefings" section="Queue & briefings" /> lets Gnosis write briefings without a request. Set a limit <Setting name="Per repository, per day" section="Queue & briefings" /> and an <Setting name="Overall daily limit" section="Queue & briefings" />.
 - <Setting name="Briefing model" section="Queue & briefings" /> and <Setting name="Briefing effort" section="Queue & briefings" /> choose the model for briefings. They show after you turn on **Use a different model for briefings**.
@@ -32,17 +23,18 @@ Press <Kbd keys="⌘ ," /> to open Settings. Settings has nine tabs: **Queue & b
 
 ## Repositories
 
-The Repositories tab lists the repositories that you watch. Select **Add repository** to watch one more. Select a repository to give it its own settings:
+The Repositories tab lists the repositories that you watch. To watch one more, select **Add repository**. To give a repository its own settings, select it. A setting that you do not change uses the global default.
 
-- <Setting name="Explanations" section="Repositories" />: the default style, Reduce noise level, model and Split large changes by section.
+- <Setting name="Explanations" section="Repositories" />: the default style, **Reduce noise** level, model, and **Split large changes by section**.
 - <Setting name="Ignore PRs inactive for" section="Repositories" />, automatic briefings and <Setting name="Daily automatic briefings" section="Repositories" />.
 - <Setting name="Repository notifications" section="Repositories" />.
 - <Setting name="Undo conflict updates" section="Repositories" />. See [Resolving conflicts](/docs/resolving-conflicts/#settings).
 - <Setting name="Repository appearance" section="Repositories" />: an emoji and a color for the repository.
-- <Setting name="Local clone" section="Repositories" />: a clone of the repository on your computer. Gnosis then reads changes, commits and files from Git. PR details, comments and checks still come from GitHub. When the clone is not available, Gnosis reads from GitHub.
-- <Setting name="Worktrees" section="Repositories" />: for a linked clone, where **Open in worktree** puts new worktrees (by default a folder named after the clone with `.worktrees` added, beside it), the files to copy into each new worktree from the clone (such as `.env`), and a setup command (such as `npm ci`). Files are copied, never linked, and never over a file the branch has. The setup command runs in the worktree's terminal, where you can watch it. Gnosis suggests a command from the clone's lockfile, but runs nothing until you save it, and asks once before it runs a command.
-
-A repository setting that you do not change uses the global default.
+- <Setting name="Local clone" section="Repositories" />: a clone of the repository on your computer. Gnosis then reads changes, commits and files from the clone. PR details, comments and checks still come from GitHub. When the clone is not available, Gnosis reads from GitHub.
+- <Setting name="Worktrees" section="Repositories" />: for a linked clone, the settings of **Open in worktree**:
+  - the folder for new worktrees. By default, it is a folder beside the clone, with `.worktrees` added to the clone's name.
+  - the files to copy from the clone into each new worktree, such as `.env`. Gnosis never copies over a file that the branch has.
+  - a setup command, such as `npm ci`. It runs in the worktree's terminal, where you can watch it. Gnosis suggests a command, but asks you once before it runs it.
 
 <DocShot
   name="settings-repositories"
@@ -52,23 +44,25 @@ A repository setting that you do not change uses the global default.
 
 ## Review
 
-- <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. This is more thorough, but slower.
-- <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once.
-- <Setting name="Research before writing" section="Review" /> is on (Automatic) by default. Before the writers start, Gnosis looks up what the diff cannot show, such as the callers of changed code, whether a path is reachable, and the old behaviour, in a read-only copy of the PR's code. Every fact found this way cites lines that Gnosis checks. The cost depends on the PR:
-  - A small change (fewer than 40 changed lines), or a change to only docs, config or tests, is not researched.
-  - A PR with fewer than 400 changed lines in at most 3 sections gets one extra AI request, with about 6 lookups.
-  - A larger PR gets up to one extra AI request per section.
-
-  Gnosis keeps the answers of the previous run at the same commit. When you regenerate an explanation, or it is retried, at the same commit, Gnosis reuses those answers and checks them again, with no AI request. Another PR, or a new commit, is researched again. Research needs <Setting name="Write sections in parallel" section="Review" />. Local changes have no PR commits, so they are written without research. Set the setting to Off to write explanations without research.
-- <Setting name="Write a Brief" section="Review" /> is on by default. Gnosis writes a one-page Brief of each explanation with two or more sections, for readers who don't read the code. The Brief is at the top of the explanation. This is one more AI request per explanation. When it is off, explanations show the change overview and no **Write Brief** button. See [The Brief](/docs/explanations/#the-brief).
-- <Setting name="Research clones" section="Review" /> shows the disk space of the read-only copies, up to 5 GB. **Clear** removes them and the saved research answers.
-- <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Explanation model" section="Review" /> is the default model and effort for explanations, chat and interactive diagrams.
-- <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
-- <Setting name="Show changed symbols in the file tree" section="Review" /> <Beta /> shows the functions and classes that each file's changes touch under the file in the Changes file tree. It is on by default. See [Reviewing a PR](/docs/reviewing-a-pr/#find-the-changed-functions-and-classes).
-- <Setting name="Mark a symbol viewed after you scroll through it" section="Review" /> <Beta /> marks a changed function or class as viewed after all of its changed lines were on the screen and you stayed on it for a moment. It is off by default, and you can turn it on only when changed symbols show in the file tree. When the last symbol of a file is marked this way, the file is marked as viewed too, as with your own marks. If you clear the mark of a symbol, Gnosis does not mark it again in that session.
-- <Setting name="Peek at a symbol when you rest the pointer on it" section="Review" /> <Beta /> shows the changes of a symbol in a panel when you hold the pointer over its row in the file tree. It is on by default, and you can use it only when changed symbols show in the file tree. When it is off, <Kbd keys="Space" /> still opens the panel. See [Reviewing a PR](/docs/reviewing-a-pr/#peek-at-a-symbol).
 - **Review instructions** apply to every explanation. For example: "Focus on security."
+- <Setting name="Write a Brief" section="Review" /> is on by default. Gnosis writes a one-page Brief for each explanation with two or more sections. This is one more AI request for each explanation. See [Read the Brief](/docs/explanations/#read-the-brief).
+- <Setting name="Research before writing" section="Review" /> is **Automatic** by default. Before it writes, Gnosis looks up what the diff cannot show, such as the callers of changed code and the old behavior. Each finding cites lines that Gnosis checks. Set it to **Off** to write explanations without research. See the cost below.
+- <Setting name="Research clones" section="Review" /> shows the disk space of the repository copies that research reads, up to 5 GB. **Clear** deletes the copies and the saved research.
+- <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once. Research and **Split large changes by section** need this setting.
+- <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. The result is more thorough, but slower.
+- <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
+- <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
+- <Setting name="Show changed symbols in the file tree" section="Review" /> <Beta /> is on by default. See [Find the changed functions and classes](/docs/reviewing-a-pr/#find-the-changed-functions-and-classes).
+- <Setting name="Mark a symbol viewed after you scroll through it" section="Review" /> <Beta /> is off by default. It needs changed symbols in the file tree. If you clear the mark of a symbol, Gnosis does not mark it again in that session.
+- <Setting name="Peek at a symbol when you rest the pointer on it" section="Review" /> <Beta /> is on by default. It needs changed symbols in the file tree. See [Peek at a symbol](/docs/reviewing-a-pr/#peek-at-a-symbol).
+
+**Good to know: the cost of research**
+
+- Small changes, and changes to only docs, configuration or tests, get no research.
+- A medium PR gets one more AI request. A large PR gets up to one more AI request for each section.
+- When you regenerate an explanation at the same commit, Gnosis uses the earlier research again, with no AI request.
+- Local changes have no PR commits, so they get no research.
 
 <DocShot
   name="settings-review"
@@ -90,42 +84,48 @@ A repository setting that you do not change uses the global default.
 
 ## Notifications
 
-Choose the events that notify you, the repositories and bots, and the menu bar icon. See [Notifications & menu bar](/docs/notifications-and-menu-bar/).
+Choose the events that notify you, the repositories and bots, and the menu bar. See [Notifications & menu bar](/docs/notifications-and-menu-bar/).
 
 ## Integrations
 
+- <Setting name="Set up an AI tool" section="Integrations" />, the program paths and <Setting name="AI environment variables" section="Integrations" />. See [Set up an AI tool](/docs/getting-started/#set-up-an-ai-tool).
+- <Setting name="Anonymous usage analytics" section="Integrations" /> is **on by default**. It sends anonymous usage events to Aptabase, such as app starts and the features that you use. This includes how you use sharing: sign-in to gnosis.to, links that you make, post as comments or delete, and HTML exports. Events can include options such as the expiry, but never the link, its title, the PR or the repository. Gnosis sends no personal data, PRs or code. To stop the events, turn the switch off. The view counts of shared links come from the gnosis.to server, not from Gnosis. See [Views and usage counts](/docs/explanations/#views-and-usage-counts).
 - <Setting name="Preloading" section="Integrations" />: <Setting name="Preload likely next pages" section="Integrations" /> and <Setting name="Prepare the top of the queue" section="Integrations" /> load data before you open it. Choose **Light**, **Normal** or **Eager**, and an <Setting name="Hourly GitHub budget" section="Integrations" />.
-- <Setting name="GitHub cache" section="Integrations" />: set the <Setting name="Disk cache size" section="Integrations" />. **Clear cache & restart** removes downloaded PR data and restarts Gnosis. Your saved reviews, settings and sign-in stay. Save any unfinished text first.
-- <Setting name="Set up an AI tool" section="Integrations" />, the program paths and <Setting name="AI environment variables" section="Integrations" />. See [Getting started](/docs/getting-started/#set-up-an-ai-tool).
-- <Setting name="Terminal" section="Integrations" />: choose the app that **Open in terminal** opens a worktree in. Only the apps installed on your computer show. <Setting name="Refresh Changes while the terminal runs" section="Integrations" /> is **on by default**: when a worktree's terminal goes quiet, its Changes tab reads the worktree again and keeps your place. An explanation is never regenerated by itself. <Setting name="Terminal font" section="Integrations" /> is **Same as code font** by default. You can type the name of any font installed on your computer, such as a Nerd Font, and the preview shows if its icons draw. Icons that the font does not have come from the Symbols Nerd Font that Gnosis includes. Set the <Setting name="Font size" section="Integrations" /> (9 to 24, default 13) and the <Setting name="Line height" section="Integrations" /> (default 1.2). The changes apply to open terminals immediately.
-- <Setting name="Usage history" section="Integrations" /> shows how many AI calls the usage history holds and its size on disk. **Clear** removes it.
+- <Setting name="GitHub cache" section="Integrations" />: set the <Setting name="Disk cache size" section="Integrations" />. **Clear cache & restart** deletes the downloaded PR data and restarts Gnosis. Your saved reviews, settings and sign-in stay. Save any text that you did not send first.
+- <Setting name="Terminal" section="Integrations" />: the app that **Open in terminal** opens a worktree in. Only the apps on your computer show.
+- <Setting name="Refresh Changes while the terminal runs" section="Integrations" /> is **on by default**. When a worktree's terminal stops writing output, its Changes tab reads the worktree again and keeps your place. Gnosis never regenerates an explanation by itself.
+- <Setting name="Terminal font" section="Integrations" /> is **Same as code font** by default. You can type the name of any font on your computer, such as a Nerd Font. The preview shows if its icons draw. Set the <Setting name="Font size" section="Integrations" /> (9 to 24, default 13) and the <Setting name="Line height" section="Integrations" /> (default 1.2). Changes apply to open terminals at once.
+- <Setting name="Usage history" section="Integrations" /> shows how many AI calls the usage history holds, and its size. **Clear** deletes it.
 - <Setting name="Menu bar icon" section="Integrations" /> shows or hides the icon.
-- <Setting name="Anonymous usage analytics" section="Integrations" /> is **on by default**. It sends anonymous usage events, such as app starts and the features that you use, to Aptabase. This includes how you use sharing: signing in to gnosis.to, making, commenting and deleting links, and HTML exports, with options such as the expiry but never the link, its title, the PR or the repository. It sends no personal data, PRs or code. To stop it, turn the switch off. The view counts of shared links come from gnosis.to's server, not from Gnosis or the reader's browser; see [Share an explanation as a link](/docs/explanations/#share-an-explanation-as-a-link).
 - <Setting name="Show walkthrough" section="Integrations" /> starts the guided tour again.
+
+## Shared links
+
+Shared links lists the explanation links that you made on gnosis.to. You can copy a link again, delete it, or sign out. See [Manage your links](/docs/explanations/#manage-your-links).
 
 ## Usage
 
-**Usage** shows the tokens that your AI calls used. It reads the usage history: one entry for each AI call, kept for 90 days, only on your computer. The history has no prompt text, answer text or PR titles. The tab only shows the history. It changes no setting.
+Usage shows how many tokens your AI calls used, and where. The usage history is only on your computer, and it keeps each call for 90 days. It has no prompt text, answer text or PR titles.
 
-- **Period**: the last **7**, **30** or **90** days. The default is 30. A day starts at midnight in your time zone.
-- **Totals**: calls, input tokens, cache share, output tokens, and failed and cancelled calls.
-  - The **cache share** is the part of the input that the AI tool read from its cache. It counts only the calls that reported cache figures. Point at the value to see how many calls that is.
-  - When an AI tool did not report a figure, the report shows **—**. Gnosis never counts a missing figure as 0.
-- **Input per day**: one bar for each day, in two tones of one color. The full tone is uncached input and the faded tone is cached input. Input from calls that did not report cache figures shows in gray. Point at a bar to read its numbers, or focus the chart and use the arrow keys.
-- **By feature**, **By kind of call**, **By model** and **By repository**: the calls and tokens for each group, with the most input first. **Share** is the part of all the input in the period that the group used. Calls in a local worktree show as **Local worktrees**.
-- **Most expensive explanations**: the 10 explanation and briefing runs with the most input. Each row shows the PR, its title, the tokens, the cache share, the number of sections and how the run ended. Click the PR to open that explanation. When that explanation is gone, the title comes from the latest explanation of the PR, and the Explanation tab of the PR opens.
-- **Export CSV…** saves the calls of the period to a CSV file: one line for each call, with the same fields as the usage history. The file has no prompt text.
-- **Clear usage history…** removes all of the history, for every period, after you confirm. It is available while the history has any calls, even when the period shown has none.
+- **Period**: the last **7**, **30** or **90** days. The default is 30.
+- **Totals**: calls, input tokens, cache share, output tokens, and failed and cancelled calls. The cache share is the part of the input that the AI tool read from its cache.
+- **Input per day**: one bar for each day. The full color is input without cache, and the faded color is input from the cache. Point at a bar to read its numbers, or focus the chart and press the arrow keys.
+- **By feature**, **By kind of call**, **By model** and **By repository**: the calls and tokens for each group. **Share** is the group's part of all the input in the period. Calls in a local worktree show as **Local worktrees**.
+- **Most expensive explanations**: the 10 explanations and briefings with the most input. Select the PR to open that explanation.
+- **Export CSV…** saves the calls of the period to a CSV file, with one line for each call. The file has no prompt text.
+- **Clear usage history…** deletes all of the history, after you confirm.
 
-When the history is empty, the tab says so. Usage shows after the next AI call. While the tab is open, it updates when a new call ends.
+**Good to know:** When an AI tool does not report a number, Usage shows **—**. Usage changes no setting, and it updates when a new call ends.
 
 ## Updates
 
-<Setting name="This version" section="Updates" /> shows the version that you use. <Setting name="Update channel" section="Updates" /> chooses **Stable**, for tested releases, or **Pre-release**, for early builds. Features marked in these docs are only in pre-release builds.
+<Setting name="This version" section="Updates" /> shows the version that you use. <Setting name="Update channel" section="Updates" /> chooses **Stable**, for tested releases, or **Pre-release**, for early builds. Features marked **Pre-release** in these docs are only in pre-release builds.
 
 ## Diagnostics
 
+Use Diagnostics when Gnosis and GitHub do not agree, or when you report a problem.
+
 - <Setting name="Export" section="Diagnostics" /> saves one JSON file that you can attach to a problem report. It stays on your computer until you share it.
-- <Setting name="Sync health" section="Diagnostics" /> compares Gnosis with GitHub and lists mismatches.
+- <Setting name="Sync health" section="Diagnostics" /> compares Gnosis with GitHub and lists the differences.
 - <Setting name="Slow interactions" section="Diagnostics" /> counts slow clicks and key presses.
 - <Setting name="Conflict resolution stats" section="Diagnostics" /> counts how you handled Merged, Check and Decide conflicts. The counts stay on your computer.
