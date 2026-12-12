@@ -4,34 +4,21 @@ description: Generate a guided explanation of a PR, with sections, diagrams and 
 order: 7
 ---
 
-An explanation is a guided walkthrough of a PR, written by Claude Code or Codex. The explanation puts the changes in a reading order, in sections. Each section has text and the part of the diff that the text explains. In some places, the app calls a section a "topic".
+An explanation is a guided walkthrough of a PR, written by Claude Code or Codex. It puts the changes in a reading order, in sections. Each section has text beside the part of the diff that the text explains. In some places, the app calls a section a "topic".
 
-## When to use an explanation
+An explanation helps most with a large PR, or a PR in code that you do not know. For a small PR, read the diff in **Changes**.
 
-- Use an explanation for a large PR, or for a PR in code that you do not know.
-- Read the diff in **Changes** for a small PR. You do not need an explanation for it.
-
-Gnosis writes an explanation only when you ask for one. To use explanations, you need Claude Code or Codex. See [Getting started](/docs/getting-started/#set-up-an-ai-tool).
-
-## What Gnosis sends
-
-Claude Code and Codex run on your computer, but the models run at Anthropic or OpenAI. To write an explanation, Gnosis sends the PR text, the diff, the changed files (for a file that Gnosis can parse, each section gets the whole functions around its changes instead of the file), files that they import, the repository's CLAUDE.md and .claude files, and the [public API changes](/docs/code-intelligence/#public-api-changes) that it found. Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
+Gnosis writes an explanation only when you ask for one. You need Claude Code or Codex on your computer. See [Set up an AI tool](/docs/getting-started/#set-up-an-ai-tool).
 
 ## Generate an explanation
 
-1. Open the PR's **Explanation** tab. When the PR has no explanation, the tab shows one **Generate explanation** button, with a line that says what it will use: the style, the model and effort, how many files, and that it runs on your AI tool and shows in Activity. An explanation does not use the daily briefing limit.
-2. To start with your repository's defaults, select **Generate explanation**.
-3. To change the defaults first, open **Options** under the button. Choose a style:
-   - **Concise**: the main changes, their purpose, and the important code.
-   - **In Depth**: also how the parts work together, edge cases and tradeoffs.
-   - **Educational**: the ideas and the reasons behind the change. Sections can define more terms. See [Terms](#terms).
-   - **Custom**: write your own instructions.
+1. Open the PR's **Explanation** tab.
+2. To use your repository's defaults, select **Generate explanation**. The line under the button tells you the style, the model and how many files it will use.
+3. To change the defaults first, open **Options** under the button, choose the options, and then select **Generate explanation**.
 
-   Set the other options. See [Options](#options). Then select **Generate explanation**.
+Gnosis shows the progress in the tab and in Activity. You can read other PRs while you wait. An explanation does not count against the daily briefing limit.
 
-You can also select **Generate explanation** in the PR's menu, or **Generate explanation…** in <Kbd keys="⌘ K" />. These open the options in a dialog. To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
-
-Gnosis shows the progress. You can read other PRs while you wait.
+You can also start an explanation from the PR's menu, or with **Generate explanation…** in the command palette (<Kbd keys="⌘ K" />). To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
 
 <DocShot
   name="explanation-options"
@@ -39,30 +26,35 @@ Gnosis shows the progress. You can read other PRs while you wait.
   caption="Generate explanation: style, noise, split sections and model."
 />
 
-### Options
+### Choose the options
 
-- **Exclude from the explanation**: leave out **Generated files** or **Test files**, or single files. The model can still read excluded files as context.
-- **Reduce noise**: **Off** explains every hunk. **Conservative** leaves out imports, formatting, comments and other clear noise. **Aggressive** also leaves out small edits that are not part of the main change. Changes still shows the left-out code.
-- **Model and reasoning effort**: choose the provider, the model and the effort for this explanation. Claude has Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5. Codex has GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.2 Astra, GPT-6.1 Terra and GPT-6 Luna. Higher effort can take longer. Regenerate uses the same model. If the chosen tool is not installed, generation stops. Gnosis never switches to the other tool.
+- **Style**:
+  - **Concise**: the main changes, their purpose, and the important code.
+  - **In Depth**: also how the parts work together, edge cases and tradeoffs.
+  - **Educational**: the ideas and the reasons behind the change, with more defined terms.
+  - **Custom**: your own instructions.
+- **Exclude from the explanation**: leave out **Generated files**, **Test files**, or single files. The model can still read them as context.
+- **Reduce noise**: **Off** explains every hunk. **Conservative** leaves out imports, formatting, comments and other clear noise. **Aggressive** also leaves out small edits that are not part of the main change. Changes still shows all the code.
+- **Model and reasoning effort**: the AI tool, the model and the effort. Higher effort can take longer. If the AI tool is not installed, generation stops. Gnosis never changes to the other tool.
 - **Split large changes by section**: see [Split large changes by section](#split-large-changes-by-section).
-- **Cross-check text against the code**: off by default. After the explanation opens, Gnosis checks each section's text against the section's code and corrects clear errors. A claim that Gnosis cannot correct gets an **Unconfirmed** label with what the code shows. This uses one more model call for each section, and it stops when the tool reaches its usage limit. The explanation shows first, and updates in place when the check is done.
+- **Cross-check text against the code**: off by default. After the explanation opens, Gnosis compares each section's text with its code and corrects clear errors. A claim that it cannot correct gets an **Unconfirmed** label. This uses one more AI request for each section.
+- **Shape**: the kind of change, for example bugfix or refactor. The default is **Detect**. A shape that you choose applies only to this explanation. See [What the explanation tells you](#what-the-explanation-tells-you).
 
-Set the defaults for each repository in <Setting name="Explanations" section="Repositories" />. The model comes from this explanation's choice, then the repository default, then <Setting name="Explanation model" section="Review" />.
+To set the defaults for one repository, use <Setting name="Explanations" section="Repositories" />. To set the default model for all repositories, use <Setting name="Explanation model" section="Review" />.
 
-When you change a repository's **Reduce noise** level or its explanation **style** (including the instructions of the **Custom** style), the explanations that used the repository's setting show an out-of-date notice with **Regenerate**. Regenerate uses the repository's new setting. An explanation whose level or style you chose for it alone keeps it, and shows no notice.
+When you change a repository's default style or **Reduce noise** level, its explanations show an out-of-date notice with **Regenerate**. An explanation for which you chose the style or level yourself keeps it, and shows no notice.
 
-### Regenerate with different settings
+## What Gnosis sends
 
-To try a different shape, model, style or set of files on an explanation that you have:
+Claude Code and Codex run on your computer, but the models run at Anthropic or OpenAI. To write an explanation, Gnosis sends:
 
-1. Open the **Explanation actions** menu (**⋯**) and select **Regenerate with different settings…**. You can also use the command palette, or press **⌘ ⇧ G** (**Ctrl Shift G** on Windows and Linux).
-2. The options show the settings that this explanation used. A setting that the explanation did not save shows the current default, with a note.
-3. Change the settings. The line above **Regenerate** shows what changes, for example "Changes: shape Refactor → Bugfix · model Opus 5.5 → Sonnet 5.5". If you change nothing, Gnosis writes a fresh version with the same settings.
-4. Select **Regenerate**.
+- the PR's title and description, and the diff
+- the changed files, or the whole functions around each change
+- the files that the changed files import
+- the repository's CLAUDE.md and .claude files
+- the [public API changes](/docs/code-intelligence/#see-public-api-changes) that Gnosis found
 
-**Remember for this repository** is off, so the repository's defaults do not change. Select it to keep the new settings as the defaults.
-
-Regenerate writes a new version. Gnosis keeps the earlier versions: when an explanation has more than one, use **Version N of M** in the toolbar to open another version.
+When <Setting name="Research before writing" section="Review" /> is on, the model can also read other code of the repository at the PR's commit, its history, and related GitHub issues and PRs. When <Setting name="Web search and context (Claude only)" section="Review" /> is on, Claude can also search the web. Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
 
 ## Read an explanation
 
@@ -72,73 +64,99 @@ Regenerate writes a new version. Gnosis keeps the earlier versions: when an expl
   caption="An explanation section: text beside the code that it explains."
 />
 
-- Press <Kbd keys="→" /> or <Kbd keys="j" /> to go to the next section, and <Kbd keys="←" /> or <Kbd keys="k" /> to go back.
-- Press <Kbd keys="g g" /> to go to the change overview, and <Kbd keys="G" /> to go to the last section.
-- Press <Kbd keys="1 – 9" /> to go to a section by its number.
-- Select **Section viewed** under a section's file list to mark all of the section's files as viewed. Select it again to remove the marks. Select **Viewed & next section**, or press <Kbd keys="v" />, to mark the section viewed and go to the next section. Press <Kbd keys="⇧ V" /> to undo the last <Kbd keys="v" />. If you changed those files by hand after it, <Kbd keys="⇧ V" /> does nothing.
-- Press <Kbd keys="c" /> to ask about the section in chat. See [Chat](/docs/chat/).
-- Drag the line between the text and the code to make the text column wider or narrower. You can also move the keyboard focus to the line and press <Kbd keys="←" /> or <Kbd keys="→" />. Double-click the line, or press <Kbd keys="Enter" /> on it, to go back to the default width. Gnosis keeps the width as a share of the window for all explanations on this computer. In a narrow window the text is above the code and there is no line.
+| Keys | Action |
+| --- | --- |
+| <Kbd keys="→" /> <Kbd keys="j" /> | Go to the next section |
+| <Kbd keys="←" /> <Kbd keys="k" /> | Go to the previous section |
+| <Kbd keys="g g" /> | Go to the change overview, at the top |
+| <Kbd keys="G" /> | Go to the last section |
+| <Kbd keys="1 – 9" /> | Go to a section by its number |
+| <Kbd keys="v" /> | Mark the section viewed and go to the next section |
+| <Kbd keys="⇧ V" /> | Undo the last <Kbd keys="v" /> |
+| <Kbd keys="c" /> | Ask about the section in chat. See [Chat](/docs/chat/). |
 
-### The Brief
+- **Section viewed**, under a section's file list, marks all of the section's files as viewed. Select it again to clear the marks. **Viewed & next section** does the same as <Kbd keys="v" />.
+- To change the width of the text column, drag the line between the text and the code. From the keyboard, focus the line and press <Kbd keys="←" /> or <Kbd keys="→" />. To go back to the default width, double-click the line, or press <Kbd keys="Enter" /> on it. In a narrow window, the text is above the code.
 
-The Brief is the explanation on one page, for a reader who does not want to read the code. When an explanation has a Brief, the Brief is at the top of the Explanation tab, in place of the change overview. The section list calls it **Brief**.
+### Read the Brief
+
+The Brief is the explanation on one page, for a reader who does not want to read the code. It is at the top of the Explanation tab, in place of the change overview. The section list calls it **Brief**.
 
 The Brief has these parts:
 
-- **A headline:** the change in one line.
-- **A lede:** two or three sentences on what changed and why it matters.
-- **What changed:** two to five key ideas. Select **§ N** beside an idea to go to section N.
-- **Why:** the reason for the change, from the PR description and what research found.
-- **What it means:** the effect on users, operators and other teams, and what is and is not guaranteed.
-- **What this can't tell you:** what the explanation could not find out. For example, research ran out of time, research left a question open, or Gnosis removed claims that the code did not support. This part is there only when there is something to say.
-- **Key takeaways:** three to five points, beside the text under **In this explanation**.
+- **A headline** and **a lede**: the change in one line, then what changed and why it matters.
+- **What changed**: two to five key ideas. Select **§ N** beside an idea to go to section N.
+- **Why**: the reason for the change.
+- **What it means**: the effect on users, operators and other teams.
+- **What this can't tell you**: what the explanation could not find out. This part shows only when there is something to say.
+- **Key takeaways**: three to five points, under **In this explanation**.
 
-The overview's diagrams are under the Brief. Open points, the shape and the line that tells which commit and model the explanation used are at the end.
+Gnosis writes the Brief with one more AI request, from the text of the explanation, not from the code. Only explanations with two or more sections get a Brief.
 
-Gnosis writes the Brief with one more AI request after the sections and the overview are finished. It reads their text, the PR title and description and the research findings, not the code. Then code checks it: 150 to 700 words, no code blocks, about six code names at most, every part present, and every code name found in the code that the explanation read. A Brief that fails gets one rewrite. If it still fails, there is no Brief: the top of the explanation is the change overview, with **No Brief** and the reason under it. Activity shows the same reason. The explanation itself is saved in either case.
+**Good to know**
 
-Only explanations with two or more sections get a Brief. Explanations made before the Brief have none. When an explanation has no Brief, select **Write Brief** under the change overview. Gnosis then writes only the Brief, with the explanation's own model, and shows it at the top when it is ready. It shows in Activity as **Write Brief**. **Regenerate** writes a new Brief, and each version keeps its own. Turn the Brief off with <Setting name="Write a Brief" section="Review" />. When it is off, Gnosis writes no new Briefs and does not show **Write Brief**, but it still shows the Briefs it wrote.
+- If Gnosis cannot write a good Brief, the top of the explanation shows the change overview, with **No Brief** and the reason.
+- If an explanation has no Brief, select **Write Brief** under the change overview.
+- To stop new Briefs, turn off <Setting name="Write a Brief" section="Review" />. Gnosis still shows the Briefs that it wrote.
 
-### How the explanation is written
+### What the explanation tells you
 
-- **Every explanation answers the same questions first.** What changes and for whom, why, and how it works, with real code. Then, only when the code shows them: side effects and compatibility, what the tests check, and open questions.
-- **The kind of change adds to that.** Gnosis looks for one main shape and up to two more: bugfix, refactor, performance, UI, API, data, dependency, mechanical, revert, concurrency or security. A shape only adds questions. For example, a bugfix explains the input that caused the bug, the changed code before and after, and the test that checks it. When no shape clearly fits, the explanation is **General**. One muted line above the provenance line names the shape and why Gnosis chose it, for example "**Bugfix** · also concurrency — Detected: …". Select **Change** on that line to choose another shape. In the options, **Shape** is **Detect** by default. Choose **General** or a shape to use it for this explanation; Gnosis then does not detect. The choice is never remembered for the repository. Generate the explanation again to apply it.
-- **A change that answers one question is one section.** The explanation then has no change overview: the overview's help, glossary and other notes follow that section's text.
-- **The PR description is the author's account.** When the text uses the description, for example a reason, an incident, a benchmark or test results, it says that the PR reports them. Gnosis did not run the tests or the benchmarks.
-- **Can't tell** at the end of a section's text says what the section could not find out, for example that Gnosis removed claims from it because the code did not support them. Code writes these lines from what the explanation saved; no AI request writes them. A section with nothing to say has no line. When there is no Brief, **What this can't tell you** is in the change overview, or after the text of a one-section explanation. Exports show the same lines.
-- **More detail** under a section's text holds optional depth: edge cases, other triggers, and what the tests check. It is closed until you open it. Code that it shows comes from the section's own diff.
-- The foot of the change overview tells you what the explanation explains: "Explains head `abc1234` against base `def5678`", the model and when it was written. A value that Gnosis did not save is left out.
+Every explanation answers the same questions first: what changes and for whom, why, and how it works. Then, when the code shows them, it covers side effects, compatibility, what the tests check, and open questions.
 
-### Terms
+The kind of change adds more questions. For example, a bugfix explanation shows the input that caused the bug and the test that checks the fix. Gnosis finds the kind itself. The kinds are bugfix, refactor, performance, UI, API, data, dependency, mechanical, revert, concurrency and security. When no kind fits, the explanation is **General**.
 
-A term with a dotted underline has a short definition. Move the pointer onto it, move the keyboard focus to it, or select it, to see the definition. Press <Kbd keys="↓" /> or <Kbd keys="Enter" /> to move into an open definition, and <Kbd keys="Esc" /> to close it. The keyboard focus goes back to the term. If another section defines the term, the definition has a link to that section.
+A line above the foot of the change overview names the kind, for example "**Bugfix** · also concurrency". To choose another kind, select **Change** on that line, then generate the explanation again.
 
-The change overview lists all the terms in **Glossary**. Each section defines at most three terms (five with the **Educational** style). Explanations made before terms keep their **Background** notes.
+A section can also have:
+
+- **Can't tell**: what the section could not find out, for example claims that Gnosis removed because the code did not support them.
+- **More detail**: edge cases, other triggers and what the tests check. It is closed until you open it.
+
+When the text uses the PR description, for example for test results, it says that the PR reports them. Gnosis does not run the tests.
+
+The foot of the change overview tells you what the explanation covers, for example "Explains head `abc1234` against base `def5678`", with the model and the date.
+
+A change with only one section has no change overview. The section shows the notes that are usually in the overview.
+
+### Look up a term
+
+A term with a dotted underline has a short definition. To see it, point at the term, move the focus to it, or select it.
+
+- Press <Kbd keys="↓" /> or <Kbd keys="Enter" /> to move into the definition, and <Kbd keys="Esc" /> to close it.
+- If another section defines the term, the definition has a link to that section.
+- The change overview lists all terms under **Glossary**.
 
 ### Symbol links
 
-When the text names a function, method or class that the PR changes, the name in code style is a link. Select it to go to that symbol:
+When the text names a function, method or class that the PR changes, the name in code style is a link. Select it to go to that symbol. If a section shows the symbol, the explanation goes to that section. If not, Changes opens at the symbol.
 
-- If a section shows the symbol, the explanation goes to that section's code.
-- If no section shows it, Changes opens at the symbol, as when you select its row in the file tree.
-
-Gnosis gives the writer the exact list of symbols that each section changes, each with a name that links to it alone, such as `Store.flush` when another `flush` also changed.
-
-A name links only if exactly one changed symbol in the PR has that name. A common name such as `get` or `load` stays plain text when the PR changes more than one symbol with it. A qualified name, such as `Store.flush` or `store.ts:flush`, links to its symbol. Gnosis finds the changed symbols in the diff of every changed file, so a name links the same way whichever files you opened. Gnosis never reads a file only to make a link. If a changed definition does not show its name in its diff (for example, a long method that changed deep inside its body), Gnosis cannot count it, and in that rare case a link can go to the wrong one of two symbols. If GitHub sends no diff for a very large file, only names with their file, such as `store.ts:flush`, link. Names that the PR does not change never link.
+A name links only when exactly one changed symbol has that name. A common name, such as `get`, stays plain text when the PR changes more than one symbol with it. A name with its class or file, such as `Store.flush` or `store.ts:flush`, always links to its symbol.
 
 In a section's code, press <Kbd keys="⌘ Click" /> on a name to go to the changed symbol that it names. See [Go to a changed symbol from the diff](/docs/reviewing-a-pr/#go-to-a-changed-symbol-from-the-diff).
 
 ### Inline explanations
 
-An inline explanation is a short note directly above a changed function, method, or class. It shows on a blue background with the Bot icon. It is not a GitHub comment.
+An inline explanation is a short note directly above a changed function, method or class. It has a blue background and the Bot icon. It is not a GitHub comment.
 
 - The first sentence tells you what the symbol does.
-- **Changed:** tells you what the pull request changed in the symbol. A new symbol has no **Changed:** line.
-- The model skips symbols that are easy to read, for example imports, small helpers, and renames. Generated files and test cases get no notes.
+- **Changed:** tells you what the PR changed in the symbol. A new symbol has no **Changed:** line.
+- Simple code, such as imports, small helpers and renames, gets no note. Generated files and test cases get no notes.
 
-The notes show in the explanation's diffs and in **Changes**, in the same place. Click the symbol name in a note to collapse it to one line. The **Inline explanations** checkbox shows or hides all notes.
+The notes show in the explanation's diffs and in **Changes**. To collapse a note to one line, select the symbol name in it. To show or hide all notes, use the **Inline explanations** checkbox.
 
-When you update an explanation, a symbol whose code did not change keeps its note. Gnosis writes new notes only for the symbols that changed. Explanations made before this change keep their old notes below a line of code until you update them.
+When you update an explanation, Gnosis writes new notes only for the symbols that changed.
+
+## Regenerate with different settings
+
+1. Open the **Explanation actions** menu (**⋯**) and select **Regenerate with different settings…**. You can also press **⌘ ⇧ G** (**Ctrl Shift G** on Windows and Linux).
+2. Change the settings. The line above **Regenerate** lists what changes, for example "model Opus 5.5 → Sonnet 5.5".
+3. Select **Regenerate**.
+
+The options start with the settings that this explanation used. If you change nothing, Gnosis writes a new version with the same settings.
+
+To keep the new settings as the repository's defaults, select **Remember for this repository**. It is off by default.
+
+Gnosis keeps the earlier versions. To open another version, use **Version N of M** in the toolbar.
 
 ## Split large changes by section
 
@@ -152,15 +170,14 @@ A large hunk can hold code for more than one section. With **Split large changes
 
 - The end of the explanation lists **Code outside the explanation**: the code that no section shows.
 - In Changes, markers show which section explains each part of a file. Select a marker to open that section.
-- A file's Viewed box counts parts, for example "2 of 4 parts seen". Select **Mark this part seen** for each part that you read.
-- **Section viewed** marks the section's parts of its files seen. A file becomes Viewed when all of its parts are seen.
+- A file's Viewed box counts parts, for example "2 of 4 parts seen". Select **Mark this part seen** for each part that you read. A file is viewed when all of its parts are seen.
 - Changes still shows every line.
 
-This option needs <Setting name="Write sections in parallel" section="Review" />. Turn the option on in **Generate explanation**, or as a repository default.
+This option needs <Setting name="Write sections in parallel" section="Review" />. Turn it on in the options, or as a repository default.
 
 ## Diagrams and interactive explanations
 
-An explanation can have diagrams: D2, Mermaid, mechanism diagrams and SVG pictures. To zoom a D2 or Mermaid diagram, select **Expand diagram**. In the expanded viewer, press <Kbd keys="+" /> to zoom in, <Kbd keys="-" /> to zoom out, <Kbd keys="0" /> to fit the diagram, and <Kbd keys="1" /> for its actual size.
+An explanation can have diagrams and pictures. To zoom a D2 or Mermaid diagram, select **Expand diagram**. In the expanded viewer, press <Kbd keys="+" /> to zoom in, <Kbd keys="-" /> to zoom out, <Kbd keys="0" /> to fit the diagram, and <Kbd keys="1" /> for its actual size.
 
 <DocShot
   name="explanation-diagram"
@@ -168,62 +185,87 @@ An explanation can have diagrams: D2, Mermaid, mechanism diagrams and SVG pictur
   caption="A D2 diagram in an explanation section."
 />
 
-For some sections, select **Create interactive explanation**. Gnosis writes an interactive diagram that shows how the code works. Select **Open interactive explanation** to open it again later.
-
-## Export an explanation as HTML
-
-You can save an explanation as one HTML file and send it to a person who does not use Gnosis. The file opens in any browser, also offline.
-
-1. In the explanation's toolbar, open the **Explanation actions** menu (**⋯**) and select **Export as HTML…**.
-2. Under **Code**, select **Diffs** to include the code of each section, or **No code**: no code blocks or diffs; names of functions and files in the prose stay.
-3. Read the estimated size. When the PR is in a private repository, the dialog shows a warning: anyone with the file can read what is in it. When Gnosis can't check whether a repository is private, the dialog says so: treat the file as private code. **Export…** waits for this check.
-4. To encrypt the file, select **Encrypt with a passphrase**. It is off by default, and off again each time you open the dialog. Then select one:
-   - **Generate a passphrase** (the default): six random words. Select **Regenerate** for others. **Export…** waits until you select **Copy** or **I've saved this passphrase**, because Gnosis forgets the words when the dialog closes.
-   - **Use my own**: type a passphrase of at least 12 characters, then type it again under **Confirm**. When it looks easy to guess, the dialog warns you, and you can still use it.
-5. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`, or `explanation-encrypted.html` for an encrypted file, so that the name does not show the repository.
-
-The file has the overview, the Brief when the explanation has one, the sections and their "What to check" lists, the diagrams in light and dark, the illustrations that were already made, and each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. Diagrams that were not drawn are not in the file. An export never sends anything to an AI model.
-
-In the file:
-
-- On a wide screen, the text is on the left and the diagrams and code are on the right. On a phone, the diagrams and code are folded under each section.
-- Press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
-- When the explanation has a Brief, the Brief is at the top of the file, as in the Explanation tab.
-- Select **Discuss on the PR →** to comment on GitHub. The file is read-only.
-- Select the sun or moon button to change between the light and dark theme. The file follows your system's theme until you change it.
-
-The file loads nothing from the network, and bidi-control and invisible characters in code and text show as markers such as `[U+202E]`.
-
-### Encrypted files
-
-An encrypted file opens on a passphrase screen. The browser decrypts it on the reader's computer, also offline; the passphrase is not sent anywhere. A wrong passphrase shows "Wrong passphrase", and the reader can try again. After it opens, the file is the same as an unencrypted export, and `#s=3` links work.
-
-- Everything in the explanation is encrypted: the title, the repository, file names, code and text. Only the file format's version and the encryption settings are not.
-- Anyone with the file and the passphrase can read it. You can't revoke this after you share them. Send the passphrase separately from the file.
-- Gnosis does not keep the passphrase. If you lose it, nobody can open the file.
-- After an encrypted export, select **Copy link ending** to copy `#pass=` and the passphrase. Put it after the file's URL wherever you host it, in place of anything after `#`. The file then opens without the passphrase screen, and the reader removes the passphrase from the address bar, but the browser can still keep the full link in its history and suggestions. Anyone with the full link can read the file.
-- The file uses PBKDF2-SHA256 (600,000 iterations, a random salt) and AES-256-GCM in the browser's Web Crypto. A browser without Web Crypto shows that it can't decrypt the file.
-- Generated passphrases use the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
+For some sections, you can select **Create interactive explanation**. Gnosis then writes an interactive diagram that shows how the code works. To open it again later, select **Open interactive explanation**.
 
 ## Share an explanation as a link
 
-A link on gnosis.to opens the explanation in a browser, for example from a PR description. It shows the same reader as an exported file. The explanation is encrypted on your computer. The key is in the link after `#`, which browsers do not send to a server, so gnosis.to stores only data it can't read.
+A link on gnosis.to lets a person read the explanation in a browser, without Gnosis. The reader sees the same view as an exported file.
 
-- **Only the link can open it.** Anyone you send the link to can read the explanation. gnosis.to can't recover a lost link, because it never has the key.
-- **Why gnosis.to asks GitHub who you are.** gnosis.to signs you in through its own GitHub app, "Gnosis Share", which asks for no scopes: gnosis.to reads only your GitHub user ID and login, and gets no access to your repositories or code. gnosis.to reads your user ID, then revokes the GitHub token and does not keep it. gnosis.to uses your account to keep your links under it, so you can delete them later, and to limit abuse. Gnosis never sends your own GitHub token to gnosis.to.
+1. When the explanation is ready, select **Share** in the explanation's toolbar. You can also select **Share link…** in the **Explanation actions** menu (**⋯**).
+2. The first time, select **Sign in with GitHub**, and approve the "Gnosis Share" app in your browser. The browser then sends you back to Gnosis.
+3. Under **Code**, choose **Diffs** or **No code**.
+4. Under **Expires**, choose **No expiry**, **7 days**, **30 days** or **90 days**.
+5. If you want, select **Show title in link previews** or **Post the link as a comment on the PR**. See the notes below.
+6. Select **Create link**.
+7. Select **Copy**, and send the link only to people who can read the explanation.
 
-1. In the explanation's toolbar, select **Share**, or select **Share link…** in the **Explanation actions** menu (**⋯**). **Share** is available once the explanation is ready.
-2. The first time, select **Sign in with GitHub**. Your browser opens GitHub; approve the "Gnosis Share" app there, and the browser sends you back to Gnosis. After the first approval, GitHub sends you back at once. The dialog waits up to 10 minutes; select **Cancel sign-in** to stop. On Linux, and before gnosis.to is set up for browser sign-in, **Sign in with GitHub** shows a code instead. If the browser can't open Gnosis, select **Use a code instead**: copy the code, select **Open GitHub**, and enter the code there.
-3. Choose **Code** and when the link **Expires**: no expiry, or after 7, 30 or 90 days.
-4. To let chat apps show a title when someone pastes the link, select **Show title in link previews**. It is off by default. gnosis.to stores this title and summary unencrypted. Without it, previews say "Gnosis explanation · private".
-5. Read the warning when the PR is in a private repository: anyone with the link can read the explanation.
-6. To post the link on the PR, select **Post the link as a comment on the PR**. It is off by default, and Gnosis remembers your last choice for each repository. Anyone who can read the PR can then read the explanation. For a public repository, the dialog says so and asks you to select **Post it anyway**.
-7. Select **Create link**, then **Copy**. Send the link only to people who may read the explanation. Gnosis posts the comment only after the link is made. If the comment can't be posted, the link still shows, with **Retry**.
+**Anyone with the link can read the explanation.** When the PR is in a private repository, the dialog warns you.
 
-A link holds up to 10 MB. Gnosis keeps each link's key on this computer, encrypted with your system's keychain.
+**Good to know**
 
-**What gnosis.to counts.** Each time someone opens a link, gnosis.to adds one to the link's view count, which only you see in **Settings › Shared links**. gnosis.to also counts views anonymously for its usage statistics: its own server sends at most one event an hour for each link to Aptabase, an open-source, privacy-first analytics service. The event says only whether the reader opened the latest version and whether it was the link's first view (best effort: if sending fails, that view isn't counted). It carries no information about the reader: no link, title, IP address, browser or referrer, and no two events can be tied together. Aptabase may record the approximate region of the gnosis.to server that handled the view. The reader's browser sends nothing to an analytics service, and the shared pages set no cookies.
+- On Linux, and when browser sign-in is not available, the dialog shows a code. On macOS and Windows, if the browser cannot open Gnosis again, select **Use a code instead**. Copy the code, select **Open GitHub**, and enter the code there.
+- **Show title in link previews** lets chat apps show a title and summary. It is off by default. gnosis.to keeps this title and summary unencrypted. Without it, previews say "Gnosis explanation · private".
+- **Post the link as a comment on the PR** is off by default. Gnosis remembers your choice for each repository. Anyone who can read the PR can then read the explanation. For a public repository, you must also select **Post it anyway**. If the comment fails, the link still works, and you can select **Retry**.
+- A link holds up to 10 MB.
 
-Gnosis itself sends anonymous events when you sign in to gnosis.to, make a link, post it as a comment, delete a link or export an HTML file, only while <Setting name="Anonymous usage analytics" section="Integrations" /> is on. They say how, for example which expiry you chose, never which link, PR or repository.
+### Privacy of shared links
 
-**Settings › Shared links** lists your links with their title, when you made them, when they expire and how often they were opened. Select **Copy link** to copy a link again, or **Delete** to take it down: people with the link can no longer open it. For a link posted in a PR comment, Delete also offers to delete the comment. A link made on another computer shows "Link key not on this device", because its key is only on that computer. **Sign out** is in the Share link dialog and in this list.
+- **Only the link opens the explanation.** Gnosis encrypts the explanation on your computer. The key is the part of the link after `#`, which browsers do not send to a server. gnosis.to stores only data that it cannot read, and it cannot recover a lost link.
+- **Gnosis keeps each link's key on this computer**, protected by your system keychain. A link that you made on another computer shows "Link key not on this device".
+- **Why gnosis.to asks GitHub who you are.** gnosis.to keeps your links under your account, so that you can delete them later, and to limit abuse. The "Gnosis Share" app asks GitHub for no permissions. gnosis.to reads only your GitHub user ID and login. It gets no access to your repositories or code, and it does not keep the GitHub token. Gnosis never sends your own GitHub token to gnosis.to.
+
+### Views and usage counts
+
+Each time someone opens a link, gnosis.to adds one to the link's view count. Only you see this count, in **Settings › Shared links**.
+
+gnosis.to also counts views anonymously with Aptabase, an open-source analytics service. The gnosis.to server sends at most one event an hour for each link. The event says only if the reader opened the latest version, and if it was the link's first view. It has no link, title, IP address, browser or referrer, and two events cannot be connected. Aptabase can record the approximate region of the gnosis.to server. The reader's browser sends nothing to an analytics service, and the shared pages set no cookies.
+
+The Gnosis app sends anonymous events when you sign in to gnosis.to, make a link, post it as a comment, delete a link, or export an HTML file. It sends them only while <Setting name="Anonymous usage analytics" section="Integrations" /> is on. The events say how, for example which expiry you chose, but never which link, PR or repository.
+
+### Manage your links
+
+**Settings › Shared links** lists your links, with their title, when you made them, when they expire, and how often they were opened.
+
+- Select **Copy link** to copy a link again.
+- Select **Delete** to take a link down. Nobody can open it after that. For a link in a PR comment, Gnosis also offers to delete the comment.
+- **Sign out** is in this list and in the Share link dialog.
+
+## Export an explanation as HTML
+
+An exported file is one HTML file that opens in any browser, also offline. You can send it to a person who does not use Gnosis.
+
+1. Open the **Explanation actions** menu (**⋯**) and select **Export as HTML…**.
+2. Under **Code**, select **Diffs** to include each section's code, or **No code**. With **No code**, the names of functions and files in the text stay.
+3. Read the estimated size and the privacy warning. When the PR is in a private repository, anyone with the file can read it.
+4. To protect the file with a passphrase, select **Encrypt with a passphrase**. See [Encrypt the file](#encrypt-the-file).
+5. Select **Export…**, then choose where to save the file.
+
+The default file name is `<repo>-pr<N>-explanation.html`. An encrypted file is `explanation-encrypted.html`, so that the name does not show the repository.
+
+The file has the change overview, the Brief, the sections with their "What to check" lists, the diagrams, the illustrations, and the diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. An export sends nothing to an AI model.
+
+**Good to know**
+
+- If Gnosis cannot find out if the repository is private, the dialog says so. Treat the file as private code.
+- In the file, press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
+- The file is read-only. Select **Discuss on the PR →** to comment on GitHub.
+- The sun or moon button changes between light and dark. The file follows the system theme until you change it.
+- The file loads nothing from the network. Hidden characters in code and text show as markers, such as `[U+202E]`.
+
+### Encrypt the file
+
+When you select **Encrypt with a passphrase**, choose one:
+
+- **Generate a passphrase** (the default): six random words. Select **Regenerate** for other words. Then select **Copy**, or **I've saved this passphrase**. Gnosis forgets the words when the dialog closes.
+- **Use my own**: type a passphrase of at least 12 characters, then type it again under **Confirm**. If it looks easy to guess, the dialog warns you.
+
+The encryption setting is off each time you open the dialog.
+
+An encrypted file opens on a passphrase screen. The browser decrypts it on the reader's computer, also offline. The passphrase is not sent anywhere.
+
+- The whole explanation is encrypted: the title, the repository, file names, code and text.
+- Anyone with the file and the passphrase can read it. You cannot take this back after you share them. Send the passphrase separately from the file.
+- Gnosis does not keep the passphrase. If you lose it, nobody can open the file.
+- After the export, you can select **Copy link ending** to copy `#pass=` and the passphrase. Add it to the end of the file's address where you host it. The file then opens without the passphrase screen. Anyone with this full link can read the file, and the browser can keep the link in its history.
+
+Generated passphrases use the [EFF large wordlist](https://www.eff.org/dice) by the Electronic Frontier Foundation, under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
