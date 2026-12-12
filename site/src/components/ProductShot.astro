@@ -2,9 +2,9 @@
 /**
  * A real capture of the app, with a caption and an Enlarge link to the full image.
  *
- * By default `name` is a docs capture (scripts/docs-screenshots.json): the light theme files
- * public/docs/screenshots/<name>-light.webp (1600w) and <name>-light-small.webp (960w). `legacy` uses the older
- * homepage captures in public/screenshots/<name>.webp and <name>-small.webp. The image size comes from the file.
+ * `name` is a docs capture (scripts/docs-screenshots.json): the light theme files
+ * public/docs/screenshots/<name>-light.webp (1600w) and <name>-light-small.webp (960w), made by the Docs screenshots
+ * workflow from the browser-test fixtures. The image size comes from the file.
  *
  * `crop` shows one part of the capture, as fractions of its width and height. The Enlarge link still opens the whole
  * capture.
@@ -18,7 +18,6 @@ interface Props {
   name: string;
   alt: string;
   caption: string;
-  legacy?: boolean;
   crop?: { x: number; y: number; width: number; height: number };
   loading?: 'eager' | 'lazy';
   fetchpriority?: 'high' | 'low' | 'auto';
@@ -29,21 +28,18 @@ const {
   name,
   alt,
   caption,
-  legacy = false,
   crop,
   loading = 'lazy',
   fetchpriority = 'auto',
   sizes = '(max-width: 760px) calc(100vw - 40px), (max-width: 1440px) calc(100vw - 112px), 1328px',
   class: className,
 } = Astro.props;
-const folder = legacy ? 'screenshots' : 'docs/screenshots';
-const stem = legacy ? name : `${name}-light`;
-const full = `/${folder}/${stem}.webp`;
-const small = `/${folder}/${stem}-small.webp`;
-const file = join(process.cwd(), 'public', folder, `${stem}.webp`);
-if (!existsSync(file)) throw new Error(`ProductShot "${name}": public/${folder}/${stem}.webp does not exist.`);
+const full = `/docs/screenshots/${name}-light.webp`;
+const small = `/docs/screenshots/${name}-light-small.webp`;
+const file = join(process.cwd(), 'public', full);
+if (!existsSync(file)) throw new Error(`ProductShot "${name}": public${full} does not exist.`);
 const size = webpSize(readFileSync(file));
-if (!size) throw new Error(`ProductShot "${name}": public/${folder}/${stem}.webp is not a WebP image.`);
+if (!size) throw new Error(`ProductShot "${name}": public${full} is not a WebP image.`);
 const style = crop
   ? [
       `--crop-ratio:${((size.width * crop.width) / (size.height * crop.height)).toFixed(4)}`,

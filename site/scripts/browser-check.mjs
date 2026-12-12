@@ -73,20 +73,23 @@ app
         const opening=document.querySelector('.opening');
         const image=opening.querySelector('img');
         const feature=document.querySelector('#features');
-        const illustrated=document.querySelector('#illustrated-explanations');
+        const explanations=document.querySelector('#explanations');
         return {
           heading:opening.querySelector('h1').textContent,
           demoInOpening:!!opening.querySelector('#example'),
           imagePriority:image.fetchPriority,
-          featureFirst:!!(feature.compareDocumentPosition(illustrated)&Node.DOCUMENT_POSITION_FOLLOWING),
-          demoInIllustrated:!!illustrated.querySelector('#example')
+          explanationsFirst:!!(explanations.compareDocumentPosition(feature)&Node.DOCUMENT_POSITION_FOLLOWING),
+          demoInExplanations:!!explanations.querySelector('#example'),
+          sections:['#try','#needs-you','#explanations','#examples','#share','#features','#privacy','#download'].every(id=>!!document.querySelector(id))
         };
       })()`);
-      assert.match(intro.heading, /Keep up with PRs\.\s+Understand what ships\./);
+      assert.match(intro.heading, /Understand the pull requests you review/);
       assert.equal(intro.demoInOpening, false);
       assert.equal(intro.imagePriority, 'high');
-      assert.equal(intro.featureFirst, true);
-      assert.equal(intro.demoInIllustrated, true);
+      assert.equal(intro.explanationsFirst, true);
+      assert.equal(intro.demoInExplanations, true);
+      assert.equal(intro.sections, true, 'Every section of the outline is on the page');
+      assert.equal(await js("document.querySelectorAll('.showcase-item').length"), 6, 'Six showcase links');
       // Loading attributes come from the served HTML, because load() forces images to decode eagerly.
       const needsYou = await js(`(async()=>{
         const html=new DOMParser().parseFromString(await (await fetch(location.href)).text(),'text/html');
@@ -103,7 +106,7 @@ app
       })()`);
       assert.deepEqual(needsYou, {
         beforeFeatures: true,
-        terms: ['Notifications', 'Menu bar panel', 'Open in Gnosis'],
+        terms: ['Overview and Triage', 'Notifications', 'Menu bar panel', 'Open in Gnosis'],
         openingEager: 'eager',
         othersLazy: true,
         panelLoaded: true,
@@ -247,8 +250,13 @@ app
       await js(
         "Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copied=text}}});void 0"
       );
-      await js("document.documentElement.dataset.platform='other';void 0");
-      assert.equal(await js("getComputedStyle(document.querySelector('.brew-install')).display"), 'none');
+      // The download button follows the visitor's system; other systems get the button for every system.
+      const shownDownload = () =>
+        js("[...document.querySelectorAll('.opening [data-os]')].filter(e=>getComputedStyle(e).display!=='none').map(e=>e.dataset.os).join()");
+      for (const platform of ['mac', 'windows', 'linux', 'other']) {
+        await js(`document.documentElement.dataset.platform='${platform}';void 0`);
+        assert.equal(await shownDownload(), platform === 'other' ? 'any' : platform, `the ${platform} download`);
+      }
       assert.equal(await js("getComputedStyle(document.querySelector('.intro-brew')).display"), 'none');
       await js("document.documentElement.dataset.platform='mac';void 0");
       await click('[data-copy="brew-command"]');
@@ -258,7 +266,7 @@ app
       await click('[data-copy="brew-command"]');
       assert.match(await js("document.querySelector('#copy-status').textContent"), /copy it manually/);
       await load();
-      const featureIds = ['stacks', 'changes', 'markdown', 'chat', 'checks', 'conflicts'];
+      const featureIds = ['changes', 'conversation', 'checks', 'conflicts', 'stacks', 'worktrees'];
       const captureTour = async (name) => {
         await js("document.querySelector('#features').scrollIntoView({behavior: 'instant'})");
         await pause(100);
@@ -280,7 +288,10 @@ app
           'true'
         );
         assert.equal(await js("document.querySelectorAll('[data-feature-panel]:not([hidden])').length"), 1);
-        assert.equal(await js(`document.querySelector('#feature-${id} img').naturalWidth > 0`), true);
+        assert.equal(
+          await js(`!!document.querySelector('#feature-${id} .feature-keys') || document.querySelector('#feature-${id} img').naturalWidth > 0`),
+          true
+        );
         const panelHeight = await js("document.querySelector('#features').getBoundingClientRect().height");
         if (firstPanelHeight === undefined) firstPanelHeight = panelHeight;
         assert.ok(
@@ -291,18 +302,18 @@ app
         await audit('feature-' + id);
         await captureTour('feature-' + id);
       }
-      await js("document.querySelector('[data-feature-tab=conflicts]').focus()");
+      await js("document.querySelector('[data-feature-tab=worktrees]').focus()");
       for (const [key, expected] of [
-        ['ArrowRight', 'stacks'],
-        ['End', 'conflicts'],
-        ['Home', 'stacks'],
-        ['ArrowLeft', 'conflicts'],
+        ['ArrowRight', 'changes'],
+        ['End', 'worktrees'],
+        ['Home', 'changes'],
+        ['ArrowLeft', 'worktrees'],
       ]) {
         await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key });
         assert.equal(await js('document.activeElement.dataset.featureTab'), expected);
         assert.equal(await js('document.activeElement.getAttribute("aria-selected")'), 'true');
       }
-      await click('[data-feature-tab="stacks"]');
+      await click('[data-feature-tab="changes"]');
       await noOverflow();
       await audit('desktop');
       await capture('desktop');
@@ -358,7 +369,7 @@ app
         await noOverflow();
         await captureTour('feature-mobile-' + id);
       }
-      await click('[data-feature-tab="stacks"]');
+      await click('[data-feature-tab="changes"]');
       await click('[data-next]');
       await click('[data-next]');
       await noOverflow();

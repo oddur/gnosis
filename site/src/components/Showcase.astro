@@ -1,0 +1,49 @@
+---
+/**
+ * "See it on real PRs": explanations of public open-source PRs, shared as gnosis.to links. The list is in
+ * src/data/showcase.json, so it can change without touching this layout.
+ */
+import Icon from './Icon.astro';
+import showcase from '../data/showcase.json';
+---
+
+<section class="showcase-section frame" id="examples" aria-labelledby="examples-title">
+  <div class="section-intro">
+    <h2 id="examples-title">See it on real PRs</h2>
+    <div>
+      <p>
+        Read explanations of merged PRs in open-source projects. Each link opens on gnosis.to, in your browser, with no
+        install.
+      </p>
+    </div>
+  </div>
+  <ul class="showcase-list">
+    {
+      showcase.examples.map((example) => (
+        <li class="showcase-item">
+          <p class="showcase-repo">
+            <span>{example.repo}</span>
+            <span class="showcase-language">{example.language}</span>
+          </p>
+          <h3>
+            <a href={example.shareUrl} class="showcase-link">
+              {example.title}
+            </a>
+          </h3>
+          <p class="showcase-look">{example.lookFor}</p>
+          <p class="showcase-actions">
+            <span class="showcase-open" aria-hidden="true">
+              Read the explanation <Icon name="arrow" size={16} />
+            </span>
+            <a href={example.url} class="showcase-pr">
+              #{example.number} on GitHub
+            </a>
+          </p>
+        </li>
+      ))
+    }
+  </ul>
+  <p class="showcase-note">
+    These projects are not affiliated with Gnosis. Gnosis wrote each explanation from the public PR.
+  </p>
+</section>

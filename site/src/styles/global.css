@@ -194,9 +194,9 @@ code {
 }
 .product-intro {
   display: grid;
-  grid-template-columns: minmax(0, 0.36fr) minmax(0, 0.64fr);
+  grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
   align-items: center;
-  gap: 48px;
+  gap: 56px;
   padding-block: 48px 24px;
 }
 .product-intro h1 {
@@ -214,9 +214,12 @@ code {
 .intro-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px 24px;
-  margin-block: 26px 18px;
+  margin-block: 28px 0;
+}
+.intro-actions > .text-link {
+  min-height: 46px;
 }
 .product-intro-copy > .intro-note {
   font-size: 13px;
@@ -225,11 +228,6 @@ code {
 .product-intro .product-shot figcaption {
   flex-wrap: wrap;
   gap: 4px 16px;
-}
-/* The opening capture has a notification in its lower right, so its enlarge control sits over the sidebar. */
-.product-intro .enlarge {
-  right: auto;
-  left: 14px;
 }
 .illustrated-example {
   margin-top: 40px;
@@ -700,10 +698,24 @@ code {
   padding: 8px 8px 8px 14px;
   gap: 10px;
 }
+.command-copy-compact code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  min-width: 0;
+  padding-block: 4px;
+}
+.command-copy pre {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-x: auto;
+  white-space: pre;
+}
 .intro-brew {
-  margin-top: 22px;
+  margin-top: 24px;
   max-width: 440px;
-  margin-bottom: 22px;
 }
 .intro-brew > span {
   display: block;
@@ -711,7 +723,15 @@ code {
   color: var(--muted);
   margin-bottom: 8px;
 }
-:root[data-platform='other'] .mac-only {
+:root:not([data-platform='mac']) .mac-only {
+  display: none;
+}
+/* The download variant for the visitor's system (components/DownloadChoice.astro, layouts/Base.astro). */
+:root:not([data-platform]) [data-os]:not([data-os='any']),
+:root[data-platform='other'] [data-os]:not([data-os='any']),
+:root[data-platform='mac'] [data-os]:not([data-os='mac']),
+:root[data-platform='windows'] [data-os]:not([data-os='windows']),
+:root[data-platform='linux'] [data-os]:not([data-os='linux']) {
   display: none;
 }
 .copy-status {
@@ -916,7 +936,7 @@ code {
   }
 }
 @media (max-width: 900px) {
-  .nav-explore {
+  .nav-secondary {
     display: none;
   }
   .product-intro {
@@ -945,7 +965,6 @@ code {
     gap: 14px;
     font-size: 12px;
   }
-  .nav-explore,
   .nav-github span,
   .desktop-only {
     display: none;
@@ -1211,8 +1230,9 @@ code {
 }
 
 .feature-tour {
-  padding-block: 48px;
+  padding-block: 56px;
   background: var(--surface);
+  border-top: 1px solid var(--line);
 }
 .feature-tabs {
   display: flex;
@@ -1467,21 +1487,22 @@ code {
 }
 
 .needs-you {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
-  gap: 72px;
-  align-items: center;
   padding-block: 56px;
   border-top: 1px solid var(--line);
 }
-.needs-you-lead {
-  font-size: 17px;
-  line-height: 1.65;
-  max-width: 52ch;
-  margin-top: 16px;
+.needs-you-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+  gap: 72px;
+  align-items: start;
+  margin-top: 40px;
 }
 .needs-you-list {
-  margin: 28px 0 0;
+  margin: 0;
+}
+.needs-you-list > div:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 .needs-you-list > div {
   padding-block: 18px;
@@ -1566,13 +1587,13 @@ code {
   font-size: 12px;
 }
 @media (max-width: 1100px) {
-  .needs-you {
+  .needs-you-detail {
     gap: 48px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
   }
 }
 @media (max-width: 900px) {
-  .needs-you {
+  .needs-you-detail {
     grid-template-columns: minmax(0, 1fr);
     gap: 32px;
   }
@@ -1583,9 +1604,6 @@ code {
 @media (max-width: 760px) {
   .needs-you {
     padding-block: 48px;
-  }
-  .needs-you-lead {
-    font-size: 16px;
   }
   .menubar-panel {
     margin-bottom: 24px;
@@ -1599,8 +1617,524 @@ code {
     margin-top: 4px;
   }
 }
+
+
+/* ---------------------------------------------------------------- shared helpers */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+/* A status tag for features that are only in the pre-release (components/PreviewTag.astro). */
+.preview-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border: 1px solid #99aad0;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--muted);
+  vertical-align: 0.25em;
+}
+h2 .preview-tag {
+  vertical-align: 0.45em;
+}
+.inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--blue);
+  text-decoration: underline;
+}
+.inline-link svg {
+  display: inline-block;
+}
+
+/* A cropped capture: the frame keeps the crop's ratio, and the whole image sits behind it. */
+.product-shot.is-cropped > a {
+  aspect-ratio: var(--crop-ratio);
+}
+.product-shot.is-cropped img {
+  position: absolute;
+  max-width: none;
+  width: var(--crop-width);
+  height: auto;
+  left: var(--crop-left);
+  top: var(--crop-top);
+}
+
+/* ---------------------------------------------------------------- download choice */
+.download-choice {
+  display: grid;
+  gap: 10px;
+}
+.download-meta {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.download-meta a,
+.download-preview a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.download-preview {
+  font-size: 13px;
+  color: var(--muted);
+}
+.download-preview .preview-tag {
+  margin: 0 6px 0 0;
+  vertical-align: 1px;
+}
+
+/* ---------------------------------------------------------------- try first */
+.try-section {
+  padding-block: 56px;
+  border-top: 1px solid var(--line);
+}
+.try-steps {
+  list-style: none;
+  margin: 0 0 36px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 40px;
+}
+.try-steps li {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.try-steps h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+.try-steps p {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 54ch;
+}
+.try-note {
+  margin-top: 20px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 75ch;
+}
+.try-note a {
+  color: var(--blue);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- explanations */
+.explain-features {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0 40px;
+  margin: 0 0 40px;
+}
+.explain-features > div {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.explain-features dt {
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+.explain-features dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.explain-features em {
+  font-style: normal;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- showcase */
+.showcase-section {
+  padding-block: 56px;
+  border-top: 1px solid var(--line);
+}
+.showcase-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.showcase-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 22px;
+  background: var(--paper);
+  border: 1px solid #c3cde0;
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+.showcase-item:hover {
+  border-color: var(--blue);
+}
+.showcase-item:focus-within {
+  outline: 3px solid #3865df;
+  outline-offset: 3px;
+}
+.showcase-repo {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.showcase-repo > span:first-child {
+  font-weight: 550;
+  color: var(--ink);
+}
+.showcase-item h3 {
+  font-size: 18px;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+}
+/* The title link covers the card, so the whole card opens the explanation. */
+.showcase-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+}
+.showcase-link:focus-visible {
+  outline: none;
+}
+.showcase-look {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.showcase-actions {
+  margin-top: auto;
+  padding-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+.showcase-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--blue);
+  font-weight: 550;
+}
+.showcase-item:hover .showcase-open {
+  text-decoration: underline;
+}
+.showcase-pr {
+  position: relative;
+  z-index: 1;
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: underline;
+}
+.showcase-pr:hover {
+  color: var(--blue);
+}
+.showcase-note {
+  margin-top: 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- share */
+.share-section {
+  padding-block: 56px;
+  border-top: 1px solid var(--line);
+}
+.share-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
+  gap: 72px;
+  align-items: start;
+}
+.share-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 40px;
+}
+.share-list > div {
+  padding-block: 18px;
+  border-top: 1px solid var(--line);
+}
+.share-list > div:last-child {
+  grid-column: 1 / -1;
+}
+.share-list dt {
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  margin-bottom: 6px;
+}
+.share-list dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 58ch;
+}
+.share-list code {
+  font-size: 0.9em;
+  color: var(--ink);
+}
+.share-footnote {
+  padding-top: 8px;
+}
+.share-footnote a {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--blue);
+  font-size: 15px;
+}
+.share-footnote a:hover {
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- feature tour: keys instead of a capture */
+.feature-keys {
+  margin: 0;
+  display: grid;
+  gap: 12px;
+  padding: 28px;
+  background: var(--paper);
+  border: 1px solid #c3cde0;
+  border-radius: 12px;
+}
+.feature-tour[data-enhanced] .feature-keys {
+  aspect-ratio: 8 / 5;
+  align-content: center;
+  padding-inline: 12%;
+}
+.feature-keys > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 20px;
+  align-items: baseline;
+}
+.feature-keys dd {
+  margin: 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+.feature-keys kbd {
+  display: inline-block;
+  min-width: 2.2em;
+  padding: 3px 9px;
+  border: 1px solid #aebddc;
+  border-bottom-width: 2px;
+  border-radius: 6px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- privacy */
+.privacy-section {
+  background: var(--surface);
+  padding-block: 56px;
+  border-top: 1px solid var(--line);
+}
+.privacy-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 72px;
+}
+.privacy-list > div {
+  padding-block: 22px;
+  border-top: 1px solid var(--line);
+}
+.privacy-list dt {
+  font-size: 20px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+  margin-bottom: 10px;
+}
+.privacy-list dd {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.privacy-list dd p {
+  max-width: 62ch;
+}
+.privacy-list dd p + p {
+  margin-top: 10px;
+}
+.privacy-list dd a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+  color: var(--blue);
+  font-size: 14px;
+}
+.privacy-list dd a:hover {
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- install */
+.install-next {
+  margin-top: 22px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--muted);
+  max-width: 44ch;
+}
+.install-next a,
+.release-links a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.all-downloads h3 {
+  font-size: 16px;
+  margin-bottom: 8px;
+}
+.system-list {
+  margin: 0 0 24px;
+}
+.system-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding-block: 11px;
+  border-bottom: 1px solid var(--line);
+}
+.system-list dt {
+  font-size: 15px;
+  font-weight: 550;
+}
+.system-list dt span {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.system-list dd {
+  margin: 0;
+  display: flex;
+  gap: 18px;
+  font-size: 14px;
+}
+.system-list dd a {
+  color: var(--blue);
+  text-decoration: underline;
+}
+.release-links {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- responsive */
+@media (max-width: 1100px) {
+  .explain-features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .explain-features > div {
+    padding-bottom: 20px;
+  }
+  .share-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+    gap: 48px;
+  }
+  .share-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .privacy-list {
+    gap: 0 48px;
+  }
+}
+@media (max-width: 900px) {
+  .share-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .share-shot {
+    max-width: 440px;
+  }
+  .showcase-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 760px) {
-  .product-intro .enlarge {
-    left: 7px;
+  .try-section,
+  .showcase-section,
+  .share-section,
+  .privacy-section {
+    padding-block: 48px;
+  }
+  .intro-brew {
+    display: none;
+  }
+  .try-steps {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 28px;
+  }
+  .try-steps li {
+    padding-bottom: 16px;
+  }
+  /* The demo diff fits a phone, with its Before and After markers. */
+  .has-comparison .source-pane pre {
+    font-size: 11px;
+  }
+  .has-comparison .line-number {
+    width: 20px;
+  }
+  .has-comparison .source-line {
+    padding-right: 8px;
+  }
+  .source-execution {
+    margin-left: 6px;
+  }
+  .explain-features,
+  .privacy-list,
+  .showcase-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .needs-you-detail {
+    margin-top: 32px;
+  }
+  .feature-keys {
+    padding: 20px;
+  }
+  .feature-keys > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .privacy-list dt {
+    font-size: 18px;
   }
 }
