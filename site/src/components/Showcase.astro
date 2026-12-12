@@ -1,0 +1,52 @@
+---
+/**
+ * "See it on real PRs": explanations of public open-source PRs, shared as gnosis.to links. The list is in
+ * src/data/showcase.json, so it can change without touching this layout.
+ */
+import Icon from './Icon.astro';
+import showcase from '../data/showcase.json';
+---
+
+<section class="showcase-section frame" id="examples" aria-labelledby="examples-title">
+  <div class="section-intro">
+    <h2 id="examples-title">See it on real PRs</h2>
+    <div>
+      <p>
+        Explanations of merged PRs in well-known open-source projects. Each one opens on gnosis.to, in your browser. You
+        install nothing.
+      </p>
+    </div>
+  </div>
+  <ul class="showcase-list">
+    {showcase.examples.map((example, index) => (
+      <li class:list={['showcase-item', { 'is-lead': index === 0 }]}>
+        <p class="showcase-repo">
+          <span class="showcase-language">{example.language}</span>
+          <span>{example.repo}</span>
+        </p>
+        <h3>
+          <a href={example.shareUrl} class="showcase-link">
+            {example.title}
+          </a>
+        </h3>
+        <p class="showcase-look">{example.lookFor}</p>
+        <ul class="showcase-shows" aria-label="In this explanation">
+          {example.shows.map((item) => (
+            <li>{item}</li>
+          ))}
+        </ul>
+        <p class="showcase-actions">
+          <span class="showcase-open" aria-hidden="true">
+            Open the explanation <Icon name="arrow" size={16} />
+          </span>
+          <a href={example.url} class="showcase-pr">
+            #{example.number} on GitHub
+          </a>
+        </p>
+      </li>
+    ))}
+  </ul>
+  <p class="showcase-note">
+    These projects are not affiliated with Gnosis. Gnosis wrote each explanation from the public PR.
+  </p>
+</section>

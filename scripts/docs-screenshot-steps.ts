@@ -84,6 +84,18 @@ async function openExplanation(c: SceneContext, section?: number) {
   }
 }
 
+/**
+ * Going to an explanation section focuses the section picker, then the section or its heading. Waits for the
+ * navigation to settle, then blurs the focused control, so the capture shows no focus ring.
+ */
+async function unfocusSectionHeading(c: SceneContext) {
+  // The reader settles 'explanation-navigation' once the navigation has landed and moved focus (lib/test-settled.ts).
+  // Going to the section that is already open moves no focus, so the wait is on the navigation, not on the focus.
+  await c.step('wait settled:explanation-navigation');
+  await c.js(`document.activeElement?.blur(); true`);
+  await c.until(`document.activeElement === document.body`, 'no focused control');
+}
+
 /** Sets a text field's value as a person typing would, so React sees the change. */
 async function fill(c: SceneContext, selector: string, text: string) {
   await c.until(`document.querySelector(${q(selector)})`, selector);
@@ -292,6 +304,19 @@ export const scenes: Record<string, Scene> = {
     await openExplanation(c, 1);
   },
 
+  /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
+  async explanationBrief(c) {
+    await openExplanation(c, 0);
+    await unfocusSectionHeading(c);
+  },
+
+  /** Triage from the Overview's "Triage · N" button, with its list beside the card (tests/triage-browser.ts). */
+  async triage(c) {
+    await c.until(`!!document.querySelector('[data-workspace-active=true] [data-triage-start]')`, 'the Overview Triage button', 60_000);
+    await c.js(`document.querySelector('[data-workspace-active=true] [data-triage-start]').click(); true`);
+    await c.until(`!!document.querySelector('[data-workspace-active=true] [data-guided-session] [data-triage-card] [data-session-step]')`, 'the Triage card');
+  },
+
   /** Focused sections: a slice with labelled gaps (tests/explanation-parity-browser.ts, section 4). */
   async focusedSection(c) {
     await openExplanation(c, 4);
@@ -315,6 +340,7 @@ export const scenes: Record<string, Scene> = {
       return true;
     })()`);
     await openExplanation(c, 1);
+    await unfocusSectionHeading(c);
   },
 
   /** The section chat beside an explanation: `c` opens it (tests/chat-browser.ts, integrated-topic capture). */

@@ -1,24 +1,44 @@
 ---
 /*
- * Notifications, the macOS menu bar panel and gnosis:// links. The panel capture is a 360 pt popover, so it sits
- * under a plain menu bar strip with the app's real tray icon instead of inside a full window frame.
+ * The Overview and Triage, notifications, the macOS menu bar panel and the Open in Gnosis links. The panel capture is
+ * a 360 pt popover, so it sits under a plain menu bar strip with the app's real tray icon instead of inside a full
+ * window frame.
  */
+import ProductShot from './ProductShot.astro';
+import Icon from './Icon.astro';
 ---
 
 <section class="needs-you frame" id="needs-you" aria-labelledby="needs-you-title">
-  <div class="needs-you-copy">
-    <h2 id="needs-you-title">Know when a PR needs you</h2>
-    <p class="needs-you-lead">
-      Gnosis watches your review requests and your own PRs while it runs. When one needs you, it tells you once and
-      opens the PR at the right tab.
-    </p>
+  <div class="section-intro">
+    <h2 id="needs-you-title">Start with what needs you</h2>
+    <div>
+      <p>
+        Gnosis watches your review requests and your own PRs. The Overview tells you what changed and what to do next.
+        Triage then takes you through that work, one PR at a time.
+      </p>
+    </div>
+  </div>
+  <ProductShot
+    name="triage"
+    crop={{ x: 0.145, y: 0.04, width: 0.79, height: 0.81 }}
+    alt="Triage in Gnosis. On the left, a list of steps grouped as Next up, Ready to merge, To fix and To decide. On the right, a card for the selected PR, Stream build logs to the dashboard, with its briefing, its checks, what is new since you last looked, what blocks the merge, and the buttons Deep review, Approve and Request changes."
+    caption="Triage: the steps on the left, and a card with the next action for the selected PR."
+  />
+  <div class="needs-you-detail">
     <dl class="needs-you-list">
+      <div>
+        <dt>Overview and Triage</dt>
+        <dd>
+          The Overview opens first, with a briefing sentence and up to five things to do next. In Triage, each card
+          shows the PR’s checks, what is new since you last looked, and what blocks the merge. One key does the next
+          action, for example Merge, Approve or Reply.
+        </dd>
+      </div>
       <div>
         <dt>Notifications</dt>
         <dd>
-          On the desktop when Gnosis is in the background, in the app when it isn’t. One per event: review requested,
-          approved, changes requested, checks failed, ready to merge, and explanation ready. A notification never writes
-          to GitHub.
+          On the desktop when Gnosis is in the background, in the app when it is in front. One for each event, such as
+          review requested, changes requested, checks failed and ready to merge. A notification never writes to GitHub.
         </dd>
       </div>
       <div>
@@ -26,43 +46,43 @@
           Menu bar panel <span>macOS</span>
         </dt>
         <dd>
-          Click the Gnosis icon to see what needs you, grouped as To review, To fix, and Ready. Open a PR with a click,
-          or with the arrow keys and Return. The number on the icon and the Dock counts new PRs that need you.
+          Click the Gnosis icon to see what needs you, grouped as To review, To reply, To fix and Ready to merge. The
+          icon can show how many PRs need you.
         </dd>
       </div>
       <div>
         <dt>Open in Gnosis</dt>
         <dd>
-          <code>gnosis://</code> links open a PR in Gnosis at a chosen tab. Use Copy Gnosis link in a PR’s actions to
-          share one. An Open in Gnosis extension for Chrome, Edge, and Firefox adds a button to GitHub PR pages. It is
-          coming to the browser stores.
+          The Open in Gnosis extension for Chrome, Edge and Firefox adds a button to GitHub PR pages. It opens the same
+          PR in the app, on the same tab. The extension is not in the browser stores yet.
+          <a class="inline-link" href="/docs/browser-extension/">
+            Install it from the source <Icon name="arrow" size={15} />
+          </a>
         </dd>
       </div>
     </dl>
-  </div>
-  <figure class="menubar-shot">
-    <div class="menubar-scene">
-      <div class="menubar-strip" aria-hidden="true">
-        <span class="menubar-item">
-          <img src="/menubar-icon.png" alt="" width="22" height="22" />
-          <span>4</span>
-        </span>
+    <figure class="menubar-shot">
+      <div class="menubar-scene">
+        <div class="menubar-strip" aria-hidden="true">
+          <span class="menubar-item">
+            <img src="/menubar-icon.png" alt="" width="22" height="22" />
+            <span>4</span>
+          </span>
+        </div>
+        <img
+          class="menubar-panel"
+          src="/docs/screenshots/menubar-panel-light.webp"
+          alt="The Gnosis menu bar panel: 6 need you, 4 new, 1 ready. PRs are grouped as To review, with a three-PR stack, To fix, with changes requested and merge conflicts, and Ready to merge."
+          width="360"
+          height="560"
+          loading="lazy"
+          decoding="async"
+        />
       </div>
-      <img
-        class="menubar-panel"
-        src="/screenshots/menubar-panel.webp"
-        srcset="/screenshots/menubar-panel-small.webp 360w, /screenshots/menubar-panel.webp 720w"
-        sizes="360px"
-        alt="The Gnosis menu bar panel: 6 need you, 4 new, 1 ready. PRs are grouped as To review, including a three-PR stack, To fix, with changes requested and merge conflicts, and Ready."
-        width="360"
-        height="534"
-        loading="lazy"
-        decoding="async"
-      />
-    </div>
-    <figcaption>
-      The menu bar panel, opened from the Gnosis icon.
-      <span>Actual app · sample repository</span>
-    </figcaption>
-  </figure>
+      <figcaption>
+        The menu bar panel, opened from the Gnosis icon.
+        <span>Actual app · sample repository</span>
+      </figcaption>
+    </figure>
+  </div>
 </section>

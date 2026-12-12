@@ -1,0 +1,15 @@
+{
+  "prompt": "Origin: actual Gnosis application captured from commit fd526d3 by scripts/capture-docs-screenshots.mjs, recipe \"explanation-brief\" in the light theme, from tests/fixtures/workbench.html?pr-summary&brief&cant-tell (as tests/explanation-tab-browser.ts drives it) at 1280×860 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-12T21:45:38.304Z",
+  "commit": "fd526d37ecba39bef2d63810bee6dfee8f7d0250",
+  "recipe": "explanation-brief",
+  "theme": "light",
+  "fixture": "tests/fixtures/workbench.html?pr-summary&brief&cant-tell",
+  "viewport": {
+    "width": 1280,
+    "height": 860
+  },
+  "deviceScaleFactor": 2,
+  "width": 960,
+  "source": "synthetic fixture data, actual Gnosis UI"
+}

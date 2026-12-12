@@ -8,9 +8,11 @@ interface Props {
 }
 const {
   title,
-  description = 'Gnosis is an open-source desktop app for GitHub code review. It tells you when a PR needs you, then helps you read diffs, review stacks, resolve conflicts, and generate explanations with your local Claude Code or Codex.',
+  description = 'Gnosis is a free, open-source desktop app for GitHub code review on macOS, Windows and Linux. It shows the PRs that need you, explains each change with your own Claude Code or Codex, and shares explanations as encrypted links.',
 } = Astro.props;
 const canonical = new URL(Astro.url.pathname, 'https://gnosis.to');
+const ogImageAlt =
+  'Gnosis: open-source desktop app for GitHub code review. Beside the title, the Brief of a PR explanation in the app.';
 ---
 
 <!doctype html>
@@ -25,18 +27,30 @@ const canonical = new URL(Astro.url.pathname, 'https://gnosis.to');
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
-    <meta property="og:image" content="https://gnosis.to/screenshots/review-queue.webp" />
+    <meta property="og:site_name" content="Gnosis" />
+    <meta property="og:image" content="https://gnosis.to/og-card.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://gnosis.to/screenshots/review-queue.webp" />
+    <meta name="twitter:image" content="https://gnosis.to/og-card.png" />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preload" as="font" href="/fonts/onest-latin.woff2" type="font/woff2" crossorigin />
     <title>{title}</title>
     <script is:inline>
+      // The visitor's system, for the download buttons (components/DownloadChoice.astro): mac, windows, linux or other.
+      // Phones, tablets and Chrome OS are "other", which offers every system.
       (function () {
         var n = navigator;
-        var platform = (n.userAgentData && n.userAgentData.platform) || n.platform || '';
-        var mac = /mac/i.test(platform) && !(n.maxTouchPoints > 1);
-        document.documentElement.dataset.platform = mac ? 'mac' : 'other';
+        var platform = ((n.userAgentData && n.userAgentData.platform) || n.platform || '') + ' ' + (n.userAgent || '');
+        var os = 'other';
+        if (/android|iphone|ipad|ipod|cros/i.test(platform)) os = 'other';
+        else if (/mac/i.test(platform)) os = n.maxTouchPoints > 1 ? 'other' : 'mac';
+        else if (/win/i.test(platform)) os = 'windows';
+        else if (/linux/i.test(platform)) os = 'linux';
+        document.documentElement.dataset.platform = os;
       })();
     </script>
     <script>
