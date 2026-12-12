@@ -2126,20 +2126,27 @@ export function ChangesDiff<A>({
       retries = MISSED_PROBES;
       if (!frame) frame = requestAnimationFrame(probe);
     };
-    // Scroll anchoring moves pinned bars with a scroll but no `scrollend`, and an IntersectionObserver threshold can miss
-    // a move under a pixel: a bar 0.11px above the line stayed marked on macOS, with the scroller at a fractional top
-    // (#808). So once the view has been still a while after a scroll that no `scrollend` read, the bars are read once
-    // from their boxes (`recheck`). Never while the window resizes, so a resize's steps read no boxes.
+    // Scroll anchoring moves bars with a scroll but no `scrollend`, and the observer, whose line is whole pixels, can
+    // mark a bar the box says is not pinned: on macOS, with the scroller at a fractional top, a bar 0.11px above the
+    // line was marked after an anchoring scroll, and stayed marked (#808). So once the view has been still a while after
+    // a scroll or the observer's marks that no `scrollend` read, the bars are read once from their boxes (`recheck`).
+    // Never while the window resizes, so a resize's steps read no boxes.
     let quiet: ReturnType<typeof setTimeout> | undefined;
     const quieted = () => {
       quiet = undefined;
       if (isResizing()) quiet = setTimeout(quieted, PINNED_QUIET_MS);
-      else if (pinnedReadAt.current === undefined || Math.abs(scroller.scrollTop - pinnedReadAt.current) >= 1) recheck();
+      else if (pinnedReadAt.current === undefined || Math.abs(scroller.scrollTop - pinnedReadAt.current) >= 1) {
+        const fixed = recheck();
+        noteLayout({ kind: 'pinned-quiet-read', where: 'hunk bars', scrollTop: Math.round(scroller.scrollTop), detail: `fixed ${fixed}` });
+      }
+    };
+    const readWhenQuiet = () => {
+      clearTimeout(quiet);
+      quiet = setTimeout(quieted, PINNED_QUIET_MS);
     };
     const scrolled = () => {
       schedule();
-      clearTimeout(quiet);
-      quiet = setTimeout(quieted, PINNED_QUIET_MS);
+      readWhenQuiet();
     };
     const listen = (on: boolean) => {
       if (on === listening) return;
@@ -2174,6 +2181,7 @@ export function ChangesDiff<A>({
             mark(entry.target, entry.isIntersecting && entry.intersectionRatio < 1 && entry.boundingClientRect.top < top);
           }
           settled();
+          readWhenQuiet();
         },
         // A threshold every 5%: a header is partly in view both while it enters at the bottom and while it is pinned,
         // so a jump straight from one to the other, such as to a line of a file never shown, crosses one of them.
@@ -2215,13 +2223,15 @@ export function ChangesDiff<A>({
     };
     // For the timeout dumps: the last misread the 'pinned-headers' check reported, noted once (noteLayout).
     let notedMisread = '';
+    /** Marks each bar as its box says. Returns how many it changed. */
     const recheck = () => {
-      if (height === undefined) return;
+      if (height === undefined) return 0;
       pinnedReadAt.current = scroller.scrollTop;
       const wrong = misread();
-      if (!wrong) return;
+      if (!wrong) return 0;
       for (const { bar, stuckNow } of wrong) mark(bar, stuckNow);
       settled();
+      return wrong.length;
     };
     scroller.addEventListener('scrollend', recheck, { passive: true });
     // The browser checks read pinned headers once this diff has read them for where the view is now: a scroll since
@@ -2525,6 +2535,7 @@ export function ChangesDiff<A>({
     element.addEventListener('focusout', onFocus);
     return () => {
       resize.disconnect();
+      clearTimeout(quiet);
       scroller.removeEventListener('scrollend', recheck);
       unregisterPinned();
       stuck.current?.disconnect();
