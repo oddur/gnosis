@@ -10,6 +10,9 @@ import type { Context } from './env';
  * `POST https://<region>.aptabase.com/api/v0/event`, headers `App-Key` and `Content-Type: application/json`, body
  * `{timestamp, sessionId, eventName, systemProps, props}`. The key's middle part names the region (`A-EU-…`).
  *
+ * At most one event per link per hour (getVersionBlob claims it in D1), so a script that loops on a link can't flood
+ * the counts. `first` is still the link's first view: that view always makes the claim.
+ *
  * Off when `APTABASE_APP_KEY` is empty. Sent after the response (`waitUntil`); a failure is logged by its name and
  * message only, and never changes the response.
  */

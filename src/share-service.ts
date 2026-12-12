@@ -581,7 +581,7 @@ export function createShareService(deps: {
         props: {
           expiry: options.expiresInDays ?? 'never',
           preview: options.preview !== null,
-          comment: typeof rawOptions === 'object' && rawOptions !== null && (rawOptions as { comment?: unknown }).comment === true,
+          commentRequested: typeof rawOptions === 'object' && rawOptions !== null && (rawOptions as { comment?: unknown }).comment === true,
         },
       });
       return { id: created.id, url: shareLinkUrl(deps.linkOrigin, created.id, keyText), expiresAt: created.expiresAt, ...(notice ? { notice } : {}) };
@@ -733,6 +733,8 @@ export function createShareService(deps: {
       const mine = local?.find((item) => item.id === id);
       const current: ShareSession | null = await stored().catch(() => null);
       const gone = (error: unknown) => error instanceof ShareApiError && ['not_found', 'deleted', 'expired', 'removed'].includes(error.code);
+      // False when gnosis.to no longer had the link: only a real delete counts for the usage event.
+      let removed = true;
       // With the delete token this device kept: it works signed out, for another account's link, and when the
       // session has lapsed. Only its "gone" lets a link be forgotten here.
       const withToken = async (token: string) => {
@@ -740,6 +742,7 @@ export function createShareService(deps: {
           await deps.client.deleteLink(id, { deleteToken: token });
         } catch (error) {
           if (!gone(error)) throw error;
+          removed = false;
         }
       };
       if (current) {
@@ -749,17 +752,25 @@ export function createShareService(deps: {
           const fallback = error instanceof ShareApiError && ['forbidden', 'not_found', 'unauthorized'].includes(error.code);
           if (mine && fallback) await withToken(mine.deleteToken);
           else if (!gone(error)) throw error;
+          else removed = false;
         }
       } else if (mine) await withToken(mine.deleteToken);
       else throw new ShareApiError('unauthorized', 'Sign in to gnosis.to to delete this link.');
       if (mine) await links.update((list) => list.filter((item) => item.id !== id));
-      track({ name: 'share_link_deleted', props: { withComment: !!options.deleteComment && !!mine?.comment } });
-      if (!options.deleteComment || !mine?.comment) return {};
+      const deleted = (withComment: boolean) => {
+        if (removed) track({ name: 'share_link_deleted', props: { withComment } });
+      };
+      if (!options.deleteComment || !mine?.comment) {
+        deleted(false);
+        return {};
+      }
       try {
         if (!deps.deleteComment) throw new Error('GitHub is not available.');
         await deps.deleteComment(mine.comment);
+        deleted(true);
         return {};
       } catch (error) {
+        deleted(false);
         return { commentError: `The link was deleted, but the PR comment couldn’t be: ${error instanceof Error ? error.message : String(error)}` };
       }
     },

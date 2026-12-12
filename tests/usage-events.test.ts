@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +32,7 @@ const encryption = {
 /** gnosis.to's API, as little of it as the events need: sign-in (both flows), create and delete. */
 function fakeGnosisTo() {
   let next = 0;
+  const live = new Set<string>();
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
   const session = () => ({
     accessToken: `access-${++next}`,
@@ -49,17 +50,21 @@ function fakeGnosisTo() {
     if (route === 'POST /api/auth/web/exchange') return Promise.resolve(json({ status: 'signed_in', ...session() }));
     if (route === 'POST /api/links') {
       const { expiresInDays } = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { expiresInDays: number | null };
+      const id = `L${String(++next).padStart(21, '0')}`;
+      live.add(id);
       return Promise.resolve(
-        json({ id: `L${String(++next).padStart(21, '0')}`, version: 1, deleteToken: 'd'.repeat(43), expiresAt: expiresInDays ? new Date(Date.UTC(2026, 11, 19)).toISOString() : null }, 201)
+        json({ id, version: 1, deleteToken: 'd'.repeat(43), expiresAt: expiresInDays ? new Date(Date.UTC(2026, 11, 19)).toISOString() : null }, 201)
       );
     }
-    if (/^DELETE \/api\/links\/\w+$/.test(route)) return Promise.resolve(new Response(null, { status: 204 }));
+    // A link it no longer has is `not_found`, as the Worker answers.
+    if (/^DELETE \/api\/links\/\w+$/.test(route))
+      return Promise.resolve(live.delete(url.pathname.split('/').at(-1) ?? '') ? new Response(null, { status: 204 }) : json({ error: 'not_found', message: 'x' }, 404));
     return Promise.resolve(json({ error: 'not_found', message: 'x' }, 404));
   };
   return fetcher;
 }
 
-function setup(analytics: { on: boolean }) {
+function setup(t: TestContext, analytics: { on: boolean }, options: { commentDeleteFails?: boolean } = {}) {
   const sent: { name: string; props?: Record<string, unknown> }[] = [];
   const track = createUsageTracker(
     () => analytics.on,
@@ -69,6 +74,7 @@ function setup(analytics: { on: boolean }) {
     }
   );
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-usage-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const opened: string[] = [];
   const clock = { now: Date.UTC(2026, 11, 12, 12) };
   const service = createShareService({
@@ -88,7 +94,7 @@ function setup(analytics: { on: boolean }) {
       return Promise.resolve();
     },
     postComment: () => Promise.resolve({ commentId: 77 }),
-    deleteComment: () => Promise.resolve(),
+    deleteComment: () => (options.commentDeleteFails ? Promise.reject(new Error('GitHub said no')) : Promise.resolve()),
     track,
   });
   return { sent, track, service, opened, dir };
@@ -131,14 +137,14 @@ async function useSharing(context: ReturnType<typeof setup>) {
   return { title: value.meta.title, ids: [week.id, forever.id], urls: [week.url, forever.url] };
 }
 
-void test('with analytics on, each sharing and export action sends its event with its props', async () => {
-  const context = setup({ on: true });
+void test('with analytics on, each sharing and export action sends its event with its props', async (t) => {
+  const context = setup(t, { on: true });
   await useSharing(context);
   assert.deepEqual(context.sent, [
     { name: 'share_signin', props: { method: 'code' } },
     { name: 'share_signin', props: { method: 'browser' } },
-    { name: 'share_link_created', props: { expiry: 7, preview: true, comment: true } },
-    { name: 'share_link_created', props: { expiry: 'never', preview: false, comment: false } },
+    { name: 'share_link_created', props: { expiry: 7, preview: true, commentRequested: true } },
+    { name: 'share_link_created', props: { expiry: 'never', preview: false, commentRequested: false } },
     { name: 'share_comment_posted', props: undefined },
     { name: 'share_link_deleted', props: { withComment: true } },
     { name: 'share_link_deleted', props: { withComment: false } },
@@ -147,8 +153,8 @@ void test('with analytics on, each sharing and export action sends its event wit
   ]);
 });
 
-void test('no event carries a link id, URL, title, PR or repository', async () => {
-  const context = setup({ on: true });
+void test('no event carries a link id, URL, title, PR or repository', async (t) => {
+  const context = setup(t, { on: true });
   const { title, ids, urls } = await useSharing(context);
   const text = JSON.stringify(context.sent);
   for (const secret of [title, ...ids, ...urls, ORIGIN, 'klang', 'engine', 'github.com', 'Queue limits', 'octo'])
@@ -157,9 +163,24 @@ void test('no event carries a link id, URL, title, PR or repository', async () =
     for (const value of Object.values(event.props ?? {})) assert.ok(['boolean', 'number'].includes(typeof value) || ['code', 'browser', 'never'].includes(String(value)));
 });
 
-void test('with analytics off, nothing is sent, and the preference is read at each event', async () => {
+void test('share_link_deleted counts only a real delete, and withComment only a comment that was deleted', async (t) => {
+  const context = setup(t, { on: true }, { commentDeleteFails: true });
+  const { service } = context;
+  await service.completeSignIn((await service.beginSignIn()).id);
+  const link = await service.createLink(await snapshot(), {}, ['klang/engine']);
+  await service.postLinkComment(link.id, PR_URL);
+  context.sent.length = 0;
+  // The comment can't be deleted: the link is, so the event goes without the comment.
+  assert.ok((await service.deleteLink(link.id, { deleteComment: true })).commentError);
+  assert.deepEqual(context.sent, [{ name: 'share_link_deleted', props: { withComment: false } }]);
+  // gnosis.to no longer has it: nothing more is sent.
+  await service.deleteLink(link.id);
+  assert.equal(context.sent.length, 1);
+});
+
+void test('with analytics off, nothing is sent, and the preference is read at each event', async (t) => {
   const analytics = { on: false };
-  const context = setup(analytics);
+  const context = setup(t, analytics);
   await useSharing(context);
   assert.deepEqual(context.sent, []);
   // Turned on later: the next event goes.

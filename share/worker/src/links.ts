@@ -40,6 +40,7 @@ export interface Preview {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
 const blobKey = (id: string, n: number) => `links/${id}/${n}`;
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
@@ -586,11 +587,21 @@ export async function getVersionBlob(ctx: Context, id: string, nText: string): P
   if (!version) throw new HttpError(404, 'not_found', 'No such version. It may have been replaced by newer ones.');
   const object = await ctx.env.BLOBS.get(blobKey(link.id, n));
   if (!object) throw new HttpError(404, 'not_found', 'No such version.');
-  const counted = await ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ? RETURNING view_count')
-    .bind(link.id)
-    .first<{ view_count: number }>();
+  // One batch (one subrequest): the owner's count, and a claim on this link's usage event for the hour. The claim is a
+  // rate-limit row the hourly cleanup drops; it returns a row only when this view made it, so a script that loops on
+  // this call sends at most one event per link per hour.
+  const [counted, claimed] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare('UPDATE links SET view_count = view_count + 1 WHERE id = ? RETURNING view_count').bind(link.id),
+    ctx.env.DB.prepare(
+      'INSERT INTO rate_limits (key, window, count) VALUES (?, ?, 1) ON CONFLICT (key, window) DO NOTHING RETURNING count'
+    ).bind(`view-event:${link.id}`, Math.floor(ctx.now() / HOUR)),
+  ]);
   // Anonymous usage statistics, from this server after the response: never anything about the reader or the link.
-  trackView(ctx, { version: n === version.latest ? 'latest' : 'pinned', first: counted?.view_count === 1 });
+  if (claimed.results.length)
+    trackView(ctx, {
+      version: n === version.latest ? 'latest' : 'pinned',
+      first: (counted.results[0] as { view_count?: number } | undefined)?.view_count === 1,
+    });
   return new Response(object.body, {
     headers: apiHeaders({ 'Content-Type': 'application/json', 'Content-Length': String(object.size) }),
   });

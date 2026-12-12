@@ -238,16 +238,20 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
 ## Usage statistics
 
 Each counted view (an envelope fetch, `GET /api/links/:id/versions/:n`) adds one to the link's `view_count`, which
-only the owner's list shows. When `APTABASE_APP_KEY` is set, the Worker also sends one anonymous `share_view` event to
-Aptabase (`src/usage.ts`), after the response with `waitUntil`:
+only the owner's list shows. When `APTABASE_APP_KEY` is set, the Worker also sends an anonymous `share_view` event to
+Aptabase (`src/usage.ts`), after the response with `waitUntil`, at most once per link per hour:
 
 - `POST https://<region>.aptabase.com/api/v0/event` (the region from the key: `A-EU-…` is `eu`), with headers `App-Key`
   and `Content-Type` only, and the body `{timestamp, sessionId, eventName: "share_view", systemProps, props}`.
 - `props` is `{version: "latest" | "pinned", first: boolean}`: whether the reader opened the newest version, and whether
   this was the link's first view.
 - `sessionId` is a new random UUID per event, so no two views can be tied together.
-- Nothing from the request is sent: no link id, IP address, user agent, referrer or header. Aptabase sees the Worker,
-  not the reader. The reader's browser sends nothing to an analytics service, and the pages set no cookies.
+- At most one per link per hour: the view count's batch also inserts a `view-event:<id>` row for the hour into
+  `rate_limits`, and only the view that inserts it sends. The hourly cleanup drops the row. The link's first view
+  always sends, so `first` stays accurate.
+- The event carries no information about the reader: no link id, IP address, user agent, referrer or header. Aptabase
+  may record the approximate region of the gnosis.to server (the Cloudflare location) that handled the view. The
+  reader's browser sends nothing to an analytics service, and the pages set no cookies.
 - A failure is logged by its name and message, and never changes the response.
 
 The events go to their own Aptabase app, "Gnosis Share", not the desktop app's: each view is its own Aptabase session,

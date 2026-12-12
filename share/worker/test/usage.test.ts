@@ -4,6 +4,7 @@ import { aptabaseEventUrl } from '../src/usage';
 import { CONTENT, envelope, harness, type Harness } from './fakes';
 
 const KEY = 'A-EU-0000000000';
+const HOUR = 60 * 60 * 1000;
 const READER_IP = '198.51.100.23';
 const READER_AGENT = 'Mozilla/5.0 (Reader Test Browser)';
 const REFERRER = 'https://example.com/where-the-reader-came-from';
@@ -56,7 +57,9 @@ void test('later views and older versions are told apart, each with a new sessio
   const h = harness({ APTABASE_APP_KEY: KEY });
   const id = await link(h, 2);
   await read(h, id, 2);
+  h.clock.now += HOUR;
   await read(h, id, 2);
+  h.clock.now += HOUR;
   await read(h, id, 1);
   await h.settle();
   const sent = events(h);
@@ -69,6 +72,27 @@ void test('later views and older versions are told apart, each with a new sessio
     ]
   );
   assert.equal(new Set(sent.map((event) => event.sessionId)).size, 3);
+});
+
+void test('a script looping on a link sends one event per link per hour; the owner still sees every view', async () => {
+  const h = harness({ APTABASE_APP_KEY: KEY });
+  const id = await link(h);
+  const other = await link(h);
+  for (let i = 0; i < 10; i++) assert.equal((await read(h, id, 1)).status, 200);
+  await h.settle();
+  assert.equal(h.aptabase.calls.length, 1);
+  assert.deepEqual(events(h)[0].props, { version: 'latest', first: true });
+  assert.equal(h.db.row<{ view_count: number }>('SELECT view_count FROM links WHERE id = ?', id)?.view_count, 10);
+  // Another link has its own hour.
+  await read(h, other, 1);
+  await h.settle();
+  assert.equal(h.aptabase.calls.length, 2);
+  // The next hour sends again: not a first view.
+  h.clock.now += HOUR;
+  await read(h, id, 1);
+  await h.settle();
+  assert.equal(h.aptabase.calls.length, 3);
+  assert.deepEqual(events(h)[2].props, { version: 'latest', first: false });
 });
 
 void test('nothing about the reader or the link is sent', async () => {
