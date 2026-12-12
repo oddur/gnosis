@@ -129,9 +129,10 @@ void test('a callback with a wrong or spent state is refused before GitHub is as
   assert.equal(tokenCalls(), 0);
 
   assert.equal((await callback(h, { code: h.github.authorizeWeb(USER), state: started.nonce })).status, 200);
-  // The same nonce again (a reload, or a replay) is refused.
+  // The same nonce again (a reload after it worked, or a replay): GitHub isn't asked, and the page sends nothing to
+  // the app, neither a code nor an error.
   const again = await callback(h, { code: h.github.authorizeWeb(USER), state: started.nonce });
-  assert.equal(again.status, 400);
+  assert.equal((await returnLink(again)).href, undefined);
   assert.equal(tokenCalls(), 1);
 });
 
@@ -154,10 +155,10 @@ void test('a handoff code works once', async () => {
   assert.equal(((await reused.json()) as { error: string }).error, 'invalid_code');
 });
 
-void test('a handoff code expires after 2 minutes, and a sign-in GitHub returns late is refused', async () => {
+void test('a handoff code expires after 10 minutes, and a sign-in GitHub returns late is refused', async () => {
   const h = harness();
   const { code, verifier } = await approved(h);
-  h.clock.now += 2 * 60 * 1000 + 1;
+  h.clock.now += 10 * 60 * 1000 + 1;
   assert.equal((await exchange(h, code, verifier)).status, 400);
 
   const late = await start(h);
@@ -293,10 +294,28 @@ void test('the hourly cleanup drops sign-ins past their lifetime', async () => {
   await start(h);
   await approved(h);
   assert.equal(rows(h), 2);
-  h.clock.now += 11 * 60 * 1000;
+  h.clock.now += 19 * 60 * 1000;
   await cleanup(h.ctx);
   assert.equal(rows(h), 2, 'kept while a code may still be exchanged');
   h.clock.now += 60 * 1000 + 1;
   await cleanup(h.ctx);
   assert.equal(rows(h), 0);
+});
+
+void test('an unexpected failure after GitHub returns is still a page that sends the app "failed"', async () => {
+  const h = harness();
+  const started = await start(h);
+  const code = h.github.authorizeWeb(USER);
+  // D1 fails once the sign-in is claimed: saving who signed in throws something that isn't an HttpError.
+  const prepare = h.db.prepare.bind(h.db);
+  h.db.prepare = (query: string) => {
+    if (query.startsWith('UPDATE web_signins SET github_id')) throw new Error('D1 is unavailable');
+    return prepare(query);
+  };
+  const page = await callback(h, { code, state: started.nonce });
+  assert.equal(page.status, 500);
+  assert.match(page.headers.get('Content-Type') ?? '', /^text\/html/);
+  const { url } = await returnLink(page);
+  assert.equal(url?.searchParams.get('error'), 'failed');
+  assert.equal(url?.searchParams.get('state'), APP_STATE);
 });

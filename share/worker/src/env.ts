@@ -97,9 +97,9 @@ export const LIMITS = {
   signInsPerHour: 30,
   /** Per client address per hour: handoff codes exchanged by the browser sign-in (src/web-signin.ts). */
   exchangesPerHour: 30,
-  /** The browser sign-in: GitHub must send the user back within 10 minutes, and the app's code works for 2. */
+  /** The browser sign-in: GitHub must send the user back within 10 minutes, and the app's code works for 10 (PKCE binds it). */
   webSignInMs: 10 * 60 * 1000,
-  handoffMs: 2 * 60 * 1000,
+  handoffMs: 10 * 60 * 1000,
   reportsPerHour: 10,
 } as const;
 

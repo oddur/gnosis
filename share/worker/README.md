@@ -98,7 +98,7 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `SWEEP_BATCH` | var | Links one cron run, or one `DELETE /api/me`, cleans up. Default 10. |
 | `SUBREQUEST_LIMIT` | var | D1 queries and R2 calls one invocation may make. Default 50, the free plan's limit. On the Workers paid plan, set it to `1000` and raise `SWEEP_BATCH` (for example to `100`). |
 | `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
-| `GITHUB_CLIENT_SECRET` | secret | Exchanges GitHub's code in the browser sign-in, and revokes each sign-in's GitHub token. Without it, browser sign-in fails closed and only the device flow works. |
+| `GITHUB_CLIENT_SECRET` | secret | Exchanges GitHub's code in the browser sign-in, and revokes each sign-in's GitHub token: revocation needs it, in both flows. Without it, browser sign-in fails closed, only the device flow works, and its GitHub tokens are dropped without being revoked. |
 
 ### Takedowns
 
@@ -133,7 +133,7 @@ the device flow. Otherwise the app makes a PKCE verifier (kept in its main proce
 | Step | Call | What happens |
 | --- | --- | --- |
 | 1 | `GET /api/auth/web/start?challenge=<S256>&state=<app state>&redirect=gnosis` | Checks the inputs (`challenge`: 43 base64url characters; `state`: 16–128; `redirect` must be `gnosis`), stores them with a new nonce for 10 minutes, and redirects (`302`) to GitHub's authorize page with `scope=` and the nonce as `state`. |
-| 2 | `GET /api/auth/web/callback?code&state` (GitHub) | Claims the nonce (once, within 10 minutes), exchanges GitHub's code with the client secret, reads the user id and login, revokes the GitHub token, and makes a handoff code that works once for 2 minutes. It keeps only the id and login with the code; no account is saved yet. Answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`, with a "Return to Gnosis" link. |
+| 2 | `GET /api/auth/web/callback?code&state` (GitHub) | Claims the nonce (once, within 10 minutes), exchanges GitHub's code with the client secret, reads the user id and login, revokes the GitHub token, and makes a handoff code that works once for 10 minutes (the PKCE verifier binds it). It keeps only the id and login with the code; no account is saved yet. Answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`, with a "Return to Gnosis" link. |
 | 3 | `POST /api/auth/web/exchange` `{code, verifier}` | The app checks `state` first. The Worker deletes the code as it reads it, checks `base64url(SHA-256(verifier))` against the challenge, then saves the account as the device flow does (restoring a deleted one, refusing a banned one with `403 banned`), and answers `200 {status: "signed_in", accessToken, accessTokenExpiresAt, refreshToken, account}`, as the device flow does. `400 invalid_code`: unknown, used, expired, or a wrong verifier (which also spends the code). |
 
 - Once a start request is valid, every failure page also opens `gnosis://share-signin?error=<code>&state=<app state>`,

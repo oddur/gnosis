@@ -14,7 +14,7 @@ import { clientKey, rateLimit } from './limits';
  *   2. GET  /api/auth/web/callback?code&state
  *        GitHub sends the user back. The Worker checks the nonce, exchanges GitHub's code (this needs the client
  *        secret), reads the user id, revokes the GitHub token and forgets it. It makes a handoff code that works once,
- *        for 2 minutes, and answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`.
+ *        for 10 minutes, and answers with a page that opens `gnosis://share-signin?code=<handoff>&state=<app state>`.
  *   3. POST /api/auth/web/exchange {code, verifier}
  *        The app checks `state`, then sends the code with its verifier. The Worker deletes the code as it reads it,
  *        checks the verifier against the challenge, and answers with the same session as the device flow.
@@ -94,13 +94,26 @@ export const RETURN_ERRORS = ['denied', 'expired', 'rate_limited', 'misconfigure
  * An error from a page step, as a page: the browser shows it, not JSON. Once the request names a valid app state, the
  * page also opens Gnosis with the error code, so the app stops waiting and says why at once.
  */
-async function failedPage(error: unknown, appState?: string): Promise<Response> {
-  if (!(error instanceof HttpError)) throw error;
+async function failedPage(caught: unknown, appState?: string): Promise<Response> {
+  // Anything unexpected (D1 down, a bug) is `failed`, still as a page that lets the app stop waiting. Logged as the
+  // router logs: the error's kind and message only.
+  let error: HttpError;
+  if (caught instanceof HttpError) error = caught;
+  else {
+    console.error('share sign-in error:', caught instanceof Error ? `${caught.name}: ${caught.message}` : 'unknown');
+    error = new HttpError(500, 'failed', 'Something went wrong on gnosis.to.');
+  }
   const code = error.code === 'github_unavailable' ? 'github_error' : error.code;
   const returned = (RETURN_ERRORS as readonly string[]).includes(code) ? code : 'failed';
+  const next =
+    returned === 'rate_limited'
+      ? 'Try again later.'
+      : returned === 'misconfigured'
+        ? 'Use a code instead in Gnosis.'
+        : 'Return to Gnosis and sign in again.';
   const response = await signInPage(error.status, {
     title: 'Sign-in didn’t finish',
-    text: `${error.message} Return to Gnosis and sign in again.`,
+    text: `${error.message} ${next}`,
     ...(appState ? { returnUrl: returnUrl({ error: returned, state: appState }) } : {}),
   });
   for (const [name, value] of Object.entries(error.headers)) response.headers.set(name, value);
@@ -172,9 +185,15 @@ export async function webSignInCallback(ctx: Context, request: Request): Promise
       .first<PendingRow>();
     if (!pending) {
       // Late, or a second visit: the app hears "expired" if the sign-in is still known. An unknown nonce gets no return.
-      const known = await ctx.env.DB.prepare('SELECT app_state FROM web_signins WHERE nonce = ?')
+      const known = await ctx.env.DB.prepare('SELECT app_state, handoff_hash FROM web_signins WHERE nonce = ?')
         .bind(nonce)
-        .first<{ app_state: string }>();
+        .first<{ app_state: string; handoff_hash: string | null }>();
+      // Claimed already (a reload after it worked): nothing to tell the app, which has its code or is getting it.
+      if (known?.handoff_hash)
+        return await signInPage(200, {
+          title: 'This sign-in link was already used',
+          text: 'If Gnosis signed you in, you can close this tab. If not, return to Gnosis and sign in again.',
+        });
       appState = known?.app_state;
       throw new HttpError(400, 'expired', 'This sign-in expired or was already used.');
     }
@@ -255,7 +274,7 @@ export async function exchangeWebSignIn(ctx: Context, request: Request): Promise
   if (typeof code !== 'string' || !RANDOM_32.test(code) || typeof verifier !== 'string' || !VERIFIER.test(verifier))
     throw new HttpError(400, 'bad_request', 'code and verifier are required.');
   const refused = () => new HttpError(400, 'invalid_code', 'This sign-in expired or was already used. Start again.');
-  // Deleted as it is read: a code works once, even if the verifier is wrong, and only within its 2 minutes.
+  // Deleted as it is read: a code works once, even if the verifier is wrong, and only within its 10 minutes.
   const row = await ctx.env.DB.prepare(
     `DELETE FROM web_signins WHERE handoff_hash = ? AND github_id IS NOT NULL AND handoff_expires_at > ?
      RETURNING challenge, github_id, github_login`

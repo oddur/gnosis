@@ -2643,8 +2643,9 @@ const getShareService = (): ShareService => {
     sessionFile: path.join(app.getPath('userData'), 'share-session.enc'),
     linksFile: path.join(app.getPath('userData'), 'share-links.enc'),
     version: app.getVersion(),
-    // Only a packaged build receives gnosis:// (development registers gnosis-dev://), so only it signs in in the browser.
-    openBrowser: app.isPackaged ? (url) => shell.openExternal(url) : undefined,
+    // Browser sign-in only where gnosis:// reliably comes back: packaged macOS and Windows builds. Development registers
+    // gnosis-dev://, and Linux depends on the desktop's handler, so those use the code.
+    openBrowser: app.isPackaged && (process.platform === 'darwin' || process.platform === 'win32') ? (url) => shell.openExternal(url) : undefined,
     postComment: async (prUrl, body) => withGitHubPriority('interactive', () => runFeedbackAction({ prUrl, action: 'comment', body })),
     // Only the signed-in user's comments: someone else quoting the link is not this post.
     findComment: async (prUrl, needle) =>

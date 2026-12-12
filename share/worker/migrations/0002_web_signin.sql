@@ -8,7 +8,7 @@ CREATE TABLE web_signins (
   app_state TEXT NOT NULL,              -- the app's state, sent back to it with the handoff code
   created_at INTEGER NOT NULL,          -- ms since epoch; GitHub must return within 10 minutes
   handoff_hash TEXT,                    -- SHA-256 of the handoff code, base64url; set once, by the callback
-  handoff_expires_at INTEGER,           -- the code works for 2 minutes
+  handoff_expires_at INTEGER,           -- the code works for 10 minutes
   github_id INTEGER,                    -- who signed in, set with the code; the account is saved only at the exchange,
   github_login TEXT                     -- after the verifier matches
 );
