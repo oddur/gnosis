@@ -134,7 +134,10 @@ export function useVirtualizerSettled<S extends Element>(key: string, virtual: V
       // A list in a hidden tab is not on the screen the test reads.
       if (!scroller?.isConnected || !scroller.checkVisibility()) return true;
       if (v.isScrolling) return 'still scrolling';
-      if (v.scrollOffset !== scroller.scrollTop) return `offset ${v.scrollOffset} has not caught up with scrollTop ${scroller.scrollTop}`;
+      // The virtualizer can hold a fractional offset (4683.34) where the scroller reports a whole pixel (4683) on macOS;
+      // only a difference of a pixel or more is a scroll it has not heard yet.
+      if (v.scrollOffset == null || Math.abs(v.scrollOffset - scroller.scrollTop) >= 1)
+        return `offset ${v.scrollOffset} has not caught up with scrollTop ${scroller.scrollTop}`;
       const items = v.getVirtualItems();
       if (items !== drawn.current) return 'the rows on screen are not drawn yet';
       for (const item of items) {
