@@ -1,15 +1,13 @@
-import { contentHash } from './workbench-revision';
-
 /**
  * Viewed marks in the exported reader (components/ExplanationSnapshotView.tsx): the files the reader ticked Viewed, as
  * the Explanation tab ticks them, and sections without files marked Viewed on their own. They are kept in the page's
  * localStorage and never leave it: the reader makes no request.
  *
  * Storage is unencrypted, and on file:// one origin holds every exported file opened in that browser, so nothing
- * readable is stored, for any kind of export: the key and every id are hashes salted with a digest of the snapshot's
- * own text (`viewedIds`), which an encrypted file or a shared link keeps secret until it opens. Without the text, an id
- * can't be matched to a guessed path or title. Without storage (a sandboxed frame, a private window, a full quota),
- * marks last as long as the page (`openViewedStore` gives nothing, and the view keeps them in memory).
+ * readable is stored, for any kind of export: the key and every id are HMAC-SHA-256 values keyed by a SHA-256 digest of
+ * the snapshot's own text (`viewedIds`), which an encrypted file or a shared link keeps secret until it opens. Without
+ * the text, an id can't be matched to a guessed path or title. Without WebCrypto there are no such ids, and marks stay
+ * in memory. Without storage (a sandboxed frame, a private window, a full quota), marks last as long as the page.
  */
 
 /** What the marks need of a snapshot: its identity, and the sections' ids, text and files. */
@@ -23,24 +21,24 @@ export interface ViewedSnapshot {
 export const VIEWED_KEY_PREFIX = 'gnosis.reader.viewed.v1.';
 /** At most this many ids are read back: far beyond a snapshot's sections and files (SNAPSHOT_LIMITS). */
 const MAX_IDS = 50_000;
-const ID = /^[0-9a-z]{1,12}$/;
+/** 16 bytes of an HMAC, in base64url. */
+const ID = /^[A-Za-z0-9_-]{22}$/;
 
-/** The opaque ids of a snapshot's marks: its storage key, each section's id, and each file's by path. */
+/** The ids of a snapshot's marks: its storage key, each section's id, and each file's by path. */
 export interface ViewedIds {
   key: string;
   /** By section, in order (section 1 first). */
   sections: string[];
   /** By file path, for every path a section shows. */
   files: ReadonlyMap<string, string>;
+  /** Opaque ids that may be stored; without WebCrypto, plain ones the page keeps in memory only. */
+  persistent: boolean;
 }
 
-/**
- * The snapshot's salt: a digest of everything that identifies it and of its text. The same snapshot gives the same
- * salt each time it opens (as a file, decrypted, or from a link); another snapshot, even of the same PR, another.
- */
-function snapshotSalt(snapshot: ViewedSnapshot): string {
+/** Everything that identifies the snapshot, with its text: the HMAC's key is its digest. */
+function snapshotMaterial(snapshot: ViewedSnapshot): string {
   const { meta } = snapshot;
-  const material = JSON.stringify([
+  return JSON.stringify([
     meta.repo,
     meta.prs.map((pr) => pr.number),
     meta.headSha ?? '',
@@ -50,18 +48,38 @@ function snapshotSalt(snapshot: ViewedSnapshot): string {
     snapshot.overview?.summary ?? '',
     snapshot.sections.map((section) => [section.id, section.stableId ?? '', section.title, section.narrative, section.files.map((file) => file.path)]),
   ]);
-  return `${contentHash(material, 1)}.${contentHash(material, 2)}`;
 }
 
-export function viewedIds(snapshot: ViewedSnapshot): ViewedIds {
-  const salt = snapshotSalt(snapshot);
-  const files = new Map<string, string>();
-  for (const section of snapshot.sections) for (const file of section.files) if (!files.has(file.path)) files.set(file.path, contentHash(`${salt}\u0000file\u0000${file.path}`, 3));
-  return {
-    key: `${VIEWED_KEY_PREFIX}${contentHash(`${salt}\u0000key`, 4)}${contentHash(`${salt}\u0000key`, 5)}`,
-    sections: snapshot.sections.map((section, index) => contentHash(`${salt}\u0000section\u0000${index}\u0000${section.id}`, 6)),
-    files,
-  };
+const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** The labels each id is the HMAC of. */
+const fileLabel = (path: string) => `file\u0000${path}`;
+const sectionLabel = (index: number, id: string) => `section\u0000${index}\u0000${id}`;
+
+/**
+ * The snapshot's ids, once, when the reader opens: HMAC-SHA-256 keyed by the SHA-256 digest of the snapshot's text,
+ * 16 bytes each in base64url. The same snapshot gives the same ids each time it opens (as a file, decrypted, or from a
+ * link); another snapshot, even of the same PR, others. Without WebCrypto, plain ids that are never stored.
+ */
+export async function viewedIds(snapshot: ViewedSnapshot, subtle: SubtleCrypto | null = globalThis.crypto?.subtle ?? null): Promise<ViewedIds> {
+  const paths = [...new Set(snapshot.sections.flatMap((section) => section.files.map((file) => file.path)))];
+  if (!subtle)
+    return {
+      key: '',
+      sections: snapshot.sections.map((section, index) => sectionLabel(index, section.id)),
+      files: new Map(paths.map((path) => [path, fileLabel(path)])),
+      persistent: false,
+    };
+  const encoder = new TextEncoder();
+  const digest = await subtle.digest('SHA-256', encoder.encode(snapshotMaterial(snapshot)));
+  const key = await subtle.importKey('raw', digest, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const id = async (label: string) => base64url(new Uint8Array(await subtle.sign('HMAC', key, encoder.encode(label))).slice(0, 16));
+  const [storageKey, sections, files] = await Promise.all([
+    id('key'),
+    Promise.all(snapshot.sections.map((section, index) => id(sectionLabel(index, section.id)))),
+    Promise.all(paths.map(async (path) => [path, await id(fileLabel(path))] as const)),
+  ]);
+  return { key: `${VIEWED_KEY_PREFIX}${storageKey}`, sections, files: new Map(files), persistent: true };
 }
 
 /** The stored marks: ids only. */
@@ -95,6 +113,12 @@ export interface ViewedStore {
   kind: 'local' | 'memory';
   /** The stored key, for the window's `storage` event: another tab changed the marks. */
   key: string;
+  /**
+   * Another tab changed this snapshot's entry (`newValue`, null when it was removed or storage was cleared): the marks
+   * to show. A store in memory ignores it. A removal while this page still has marks keeps them and writes them back,
+   * once.
+   */
+  external(newValue: string | null, current: ReadonlySet<string>): Set<string>;
   load(): Set<string>;
   /**
    * Saves the marks, and gives back what is stored after it: this page's changes since it last loaded or saved, over
@@ -126,7 +150,8 @@ export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | u
   const known = new Set([...ids.sections, ...ids.files.values()]);
   let local: ViewedStorage | undefined;
   try {
-    local = storage();
+    // Plain ids (no WebCrypto) are never stored.
+    local = ids.persistent ? storage() : undefined;
     // A probe: some browsers hand out a storage that throws on every write.
     local?.setItem(`${VIEWED_KEY_PREFIX}probe`, '1');
     local?.removeItem(`${VIEWED_KEY_PREFIX}probe`);
@@ -142,6 +167,8 @@ export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | u
   };
   // What this page last read or wrote: its changes are measured from it.
   let base = new Set<string>();
+  // A removal by another tab is written back once.
+  let rewritten = false;
   /** Writes the entry and moves its key to the index's end, evicting beyond the limit, or `evict` more for room. */
   const write = (marks: ReadonlySet<string>, evict = 0) => {
     if (!local) return;
@@ -166,6 +193,23 @@ export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | u
       }
       return new Set(base);
     },
+    external: (newValue, current) => {
+      if (!local) return new Set(current);
+      if (newValue === null && current.size) {
+        if (!rewritten) {
+          rewritten = true;
+          try {
+            write(current);
+          } catch {
+            // Kept in memory: the next save tries again.
+          }
+        }
+        base = new Set(current);
+        return new Set(current);
+      }
+      base = parseViewed(newValue, known);
+      return new Set(base);
+    },
     save: (marks) => {
       const kept = new Set([...marks].filter((id) => known.has(id)));
       if (!local) {
@@ -182,6 +226,12 @@ export function openViewedStore(ids: ViewedIds, storage: () => ViewedStorage | u
         try {
           write(merged, Math.max(1, Math.ceil(readIndex(local).length / 4)));
         } catch {
+          // No room even then: this snapshot's own entry goes too, so no stale marks come back later.
+          try {
+            local.removeItem(ids.key);
+          } catch {
+            // Storage that can't remove either has nothing more to lose.
+          }
           local = undefined;
           store.kind = 'memory';
         }

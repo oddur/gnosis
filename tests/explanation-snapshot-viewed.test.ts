@@ -34,24 +34,24 @@ function memoryStorage() {
   return { items, storage };
 }
 
-void test('the storage key is stable for a snapshot and differs between snapshots', () => {
-  const a = viewedIds(snapshot());
-  assert.equal(viewedIds(snapshot()).key, a.key, 'the same snapshot opens with the same key');
+void test('the storage key is stable for a snapshot and differs between snapshots', async () => {
+  const a = await viewedIds(snapshot());
+  assert.equal((await viewedIds(snapshot())).key, a.key, 'the same snapshot opens with the same key');
   assert.ok(a.key.startsWith(VIEWED_KEY_PREFIX));
-  assert.notEqual(viewedIds(snapshot({ exportedAt: '2026-12-02T10:00:00.000Z' })).key, a.key, 'another export');
-  assert.notEqual(viewedIds(snapshot({ headSha: 'b1' })).key, a.key, 'another commit');
+  assert.notEqual((await viewedIds(snapshot({ exportedAt: '2026-12-02T10:00:00.000Z' }))).key, a.key, 'another export');
+  assert.notEqual((await viewedIds(snapshot({ headSha: 'b1' }))).key, a.key, 'another commit');
   // Ids: one per section, one per path (a file two sections show is one file, as in the tab), all distinct.
   assert.equal(a.sections.length, 3);
   assert.deepEqual([...a.files.keys()], ['src/command-queue.ts', 'src/worker.ts']);
   const all = [...a.sections, ...a.files.values()];
   assert.equal(new Set(all).size, all.length);
-  // Ids are salted with the snapshot's text: the same path in another snapshot has another id.
-  assert.notEqual(viewedIds(snapshot({ exportedAt: '2026-12-02T10:00:00.000Z' })).files.get('src/worker.ts'), a.files.get('src/worker.ts'));
+  // Ids are keyed by the snapshot's text: the same path in another snapshot has another id.
+  assert.notEqual((await viewedIds(snapshot({ exportedAt: '2026-12-02T10:00:00.000Z' }))).files.get('src/worker.ts'), a.files.get('src/worker.ts'));
 });
 
-void test('nothing readable is stored: no title, path, repo or text', () => {
+void test('nothing readable is stored: no title, path, repo or text', async () => {
   const value = snapshot();
-  const ids = viewedIds(value);
+  const ids = await viewedIds(value);
   const { items, storage } = memoryStorage();
   const store = openViewedStore(ids, () => storage);
   assert.equal(store.kind, 'local');
@@ -70,8 +70,8 @@ void test('nothing readable is stored: no title, path, repo or text', () => {
   assert.deepEqual([...openViewedStore(ids, () => storage).load()].sort(), [...ids.files.values(), ids.sections[2]].sort());
 });
 
-void test('marks read back only as well-formed ids of this snapshot', () => {
-  const ids = viewedIds(snapshot());
+void test('marks read back only as well-formed ids of this snapshot', async () => {
+  const ids = await viewedIds(snapshot());
   const known = new Set([...ids.sections, ...ids.files.values()]);
   const one = ids.sections[0];
   assert.deepEqual([...parseViewed(serializeViewed([one, 'zzzz', 'src/worker.ts']), known)], [one]);
@@ -79,8 +79,8 @@ void test('marks read back only as well-formed ids of this snapshot', () => {
     assert.equal(parseViewed(text, known).size, 0, String(text));
 });
 
-void test('without storage, or when it fails, marks stay in memory and nothing throws', () => {
-  const ids = viewedIds(snapshot());
+void test('without storage, or when it fails, marks stay in memory and nothing throws', async () => {
+  const ids = await viewedIds(snapshot());
   const blocked = openViewedStore(ids, () => {
     throw new DOMException('The document is sandboxed', 'SecurityError');
   });
@@ -96,13 +96,15 @@ void test('without storage, or when it fails, marks stay in memory and nothing t
   let full = false;
   const later = openViewedStore(ids, () => ({ ...storage, setItem: (key, value) => (full ? (() => { throw new Error('full'); })() : storage.setItem(key, value)) }));
   assert.equal(later.kind, 'local');
+  later.save(new Set([ids.sections[1]]));
   full = true;
   later.save(new Set([ids.sections[0]]));
   assert.equal(later.kind, 'memory');
+  assert.equal(storage.getItem(ids.key), null, 'a failed retry leaves no stale marks behind');
 });
 
-void test('a section reads viewed from its files, or from its own mark without files', () => {
-  const ids = viewedIds(snapshot());
+void test('a section reads viewed from its files, or from its own mark without files', async () => {
+  const ids = await viewedIds(snapshot());
   const paths = ['src/command-queue.ts', 'src/worker.ts'];
   let marks = new Set<string>();
   assert.equal(snapshotSectionViewed(ids, marks, 1, paths), 'none');
@@ -119,8 +121,8 @@ void test('a section reads viewed from its files, or from its own mark without f
   assert.deepEqual([...marks], [ids.sections[2]]);
 });
 
-void test('two tabs of one snapshot keep the changes of both', () => {
-  const ids = viewedIds(snapshot());
+void test('two tabs of one snapshot keep the changes of both', async () => {
+  const ids = await viewedIds(snapshot());
   const { storage } = memoryStorage();
   const [a, b] = [openViewedStore(ids, () => storage), openViewedStore(ids, () => storage)];
   a.load();
@@ -134,12 +136,14 @@ void test('two tabs of one snapshot keep the changes of both', () => {
   assert.deepEqual([...openViewedStore(ids, () => storage).load()].sort(), [two, three].sort());
 });
 
-void test('the least recently used snapshots lose their marks beyond the limit, and a full storage evicts and retries', () => {
+void test('the least recently used snapshots lose their marks beyond the limit, and a full storage evicts and retries', async () => {
   const { items, storage } = memoryStorage();
-  const stores = [0, 1, 2, 3].map((n) => {
-    const ids = viewedIds(snapshot({ exportedAt: `2026-12-0${n + 1}T10:00:00.000Z` }));
-    return { ids, store: openViewedStore(ids, () => storage, 3) };
-  });
+  const stores = await Promise.all(
+    [0, 1, 2, 3].map(async (n) => {
+      const ids = await viewedIds(snapshot({ exportedAt: `2026-12-0${n + 1}T10:00:00.000Z` }));
+      return { ids, store: openViewedStore(ids, () => storage, 3) };
+    })
+  );
   for (const { ids, store } of stores.slice(0, 3)) store.save(new Set([ids.sections[0]]));
   // Opening the first again makes it the most recent: the second is now the oldest.
   stores[0].store.load();
@@ -155,11 +159,52 @@ void test('the least recently used snapshots lose their marks beyond the limit, 
       storage.setItem(key, value);
     },
   };
-  const ids = viewedIds(snapshot({ exportedAt: '2026-12-09T10:00:00.000Z' }));
+  const ids = await viewedIds(snapshot({ exportedAt: '2026-12-09T10:00:00.000Z' }));
   const store = openViewedStore(ids, () => tight);
   quota = 1;
   store.save(new Set([ids.sections[1]]));
   assert.equal(store.kind, 'local', 'it stays in storage after the retry');
   assert.equal(items.has(ids.key), true);
   assert.equal(items.has(stores[2].ids.key), false, 'the oldest made room');
+});
+
+void test('without WebCrypto, ids are plain and never stored', async () => {
+  const ids = await viewedIds(snapshot(), null);
+  assert.equal(ids.persistent, false);
+  const { items, storage } = memoryStorage();
+  const store = openViewedStore(ids, () => storage);
+  assert.equal(store.kind, 'memory');
+  assert.deepEqual([...store.save(new Set([ids.sections[0]]))], [ids.sections[0]], 'marks still work in memory');
+  assert.equal(items.size, 0, 'nothing is written');
+});
+
+void test('ids are 16 bytes of HMAC-SHA-256: opaque, and not a digest of the label alone', async () => {
+  const ids = await viewedIds(snapshot());
+  for (const id of [...ids.sections, ...ids.files.values()]) assert.match(id, /^[A-Za-z0-9_-]{22}$/);
+  assert.match(ids.key, /^gnosis\.reader\.viewed\.v1\.[A-Za-z0-9_-]{22}$/);
+  const { createHash } = await import('node:crypto');
+  const plain = createHash('sha256').update('file\u0000src/worker.ts').digest('base64url').slice(0, 22);
+  assert.notEqual(ids.files.get('src/worker.ts'), plain, 'a guessed path does not hash to its id');
+});
+
+void test('another tab: a store in memory ignores it, and a removal keeps the marks of this page and writes them back once', async () => {
+  const ids = await viewedIds(snapshot());
+  const [one, two] = ids.sections;
+  const memory = openViewedStore(ids, () => undefined);
+  assert.deepEqual([...memory.external(null, new Set([one]))], [one], 'memory mode ignores storage events');
+  const { items, storage } = memoryStorage();
+  const store = openViewedStore(ids, () => storage);
+  store.load();
+  store.save(new Set([one]));
+  // Another tab's change is followed.
+  assert.deepEqual([...store.external(serializeViewed([one, two]), new Set([one]))].sort(), [one, two].sort());
+  // Cleared or removed while this page has marks: they stay, and go back into storage once.
+  items.delete(ids.key);
+  assert.deepEqual([...store.external(null, new Set([one, two]))].sort(), [one, two].sort());
+  assert.deepEqual([...openViewedStore(ids, () => storage).load()].sort(), [one, two].sort(), 'written back');
+  items.delete(ids.key);
+  assert.deepEqual([...store.external(null, new Set([one, two]))].sort(), [one, two].sort(), 'still shown');
+  assert.equal(items.has(ids.key), false, 'written back only once');
+  // Removed while this page has none: nothing to keep.
+  assert.equal(store.external(null, new Set()).size, 0);
 });

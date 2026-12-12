@@ -327,27 +327,53 @@ const PLAIN_FILE: FileIcon = {
  * The reader's Viewed marks (lib/explanation-snapshot-viewed.ts): files by path, as the tab marks them, and sections
  * without files by their own. Kept in the page's storage under opaque ids, or in memory where there is none.
  */
-function useSnapshotViewed(snapshot: ExplanationSnapshot): { ids: ViewedIds; marks: ReadonlySet<string>; set: (next: Set<string>) => void } {
-  const ids = useMemo(() => viewedIds(snapshot), [snapshot]);
-  const store = useMemo<ViewedStore>(() => openViewedStore(ids, () => window.localStorage), [ids]);
-  const [state, setState] = useState(() => ({ store, marks: store.load() as ReadonlySet<string> }));
-  // A new snapshot reads its own marks.
-  const marks = state.store === store ? state.marks : store.load();
-  if (state.store !== store) setState({ store, marks });
-  useLayoutEffect(() => {
-    document.documentElement.dataset.viewedStorage = store.kind;
-  }, [store, marks]);
-  // Another tab of the same snapshot changed its marks: this one reads them.
+function useSnapshotViewed(snapshot: ExplanationSnapshot): { ids: ViewedIds; marks: ReadonlySet<string>; set: (next: Set<string>) => void; ready: boolean } {
+  // The ids take WebCrypto, which answers later: until then nothing reads as viewed, and nothing is stored or read.
+  const [state, setState] = useState<{ snapshot: ExplanationSnapshot; ids: ViewedIds; store: ViewedStore; marks: ReadonlySet<string> }>();
   useEffect(() => {
+    let live = true;
+    void viewedIds(snapshot).then((ids) => {
+      if (!live) return;
+      const store = openViewedStore(ids, () => window.localStorage);
+      setState({ snapshot, ids, store, marks: store.load() });
+    });
+    return () => {
+      live = false;
+    };
+  }, [snapshot]);
+  const current = state?.snapshot === snapshot ? state : undefined;
+  const store = current?.store;
+  // The marks shown, for the handlers below: storage is written in them, never while rendering.
+  const shown = useRef<ReadonlySet<string>>(NO_MARKS);
+  shown.current = current?.marks ?? NO_MARKS;
+  useLayoutEffect(() => {
+    if (store) document.documentElement.dataset.viewedStorage = store.kind;
+  }, [store, current?.marks]);
+  // Another tab of the same snapshot changed its marks: this one follows (ViewedStore.external).
+  useEffect(() => {
+    if (!store) return;
     const changed = (event: StorageEvent) => {
-      if (event.key === store.key || event.key === null) setState({ store, marks: store.load() });
+      if (store.kind !== 'local' || (event.key !== store.key && event.key !== null)) return;
+      const marks = store.external(event.newValue, shown.current);
+      setState((previous) => (previous?.store === store ? { ...previous, marks } : previous));
     };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
   }, [store]);
-  const set = useCallback((next: Set<string>) => setState({ store, marks: store.save(next) }), [store]);
-  return { ids, marks, set };
+  const set = useCallback(
+    (next: Set<string>) => {
+      if (!store) return;
+      const marks = store.save(next);
+      setState((previous) => (previous?.store === store ? { ...previous, marks } : previous));
+    },
+    [store]
+  );
+  return { ids: current?.ids ?? NO_IDS, marks: current?.marks ?? NO_MARKS, set, ready: !!current };
 }
+
+/** Before the ids are ready: no section or file has an id, so nothing reads as viewed. */
+const NO_IDS: ViewedIds = { key: '', sections: [], files: new Map(), persistent: false };
+const NO_MARKS: ReadonlySet<string> = new Set();
 
 /** After a section or file folds: when its top has gone above the view, it comes back to the view's top. */
 function bringBack(element: HTMLElement | null) {
@@ -427,10 +453,11 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     viewed.set(next);
   };
   const changeSection = (index: number, next: boolean) =>
+    viewed.ready &&
     changeMarks(toggleSnapshotSection(viewed.ids, viewed.marks, index, sectionPaths[index - 1] ?? [], next), sectionPaths[index - 1] ?? []);
   const changeFile = (path: string, next: boolean) => {
     const id = viewed.ids.files.get(path);
-    if (!id) return;
+    if (!id || !viewed.ready) return;
     const marks = new Set(viewed.marks);
     if (next) marks.add(id);
     else marks.delete(id);

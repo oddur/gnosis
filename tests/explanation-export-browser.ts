@@ -961,7 +961,8 @@ void app.whenReady().then(async () => {
       if (char) win.webContents.sendInputEvent({ type: 'char', keyCode: char });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
     };
-    const opened = "document.documentElement.dataset.snapshotReady!==undefined";
+    // Ready once the marks' ids are (WebCrypto answers after the first render): before that a tick does nothing.
+    const opened = "document.documentElement.dataset.snapshotReady!==undefined&&document.documentElement.dataset.viewedStorage!==undefined";
     await openFresh(fileUrl);
     await wait(opened, 'the plain file opens');
     await js('localStorage.clear()');

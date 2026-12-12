@@ -123,6 +123,7 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
     // Viewed: a section's checkbox folds it to its heading. The marks stay in the frame: in its own origin's storage
     // under opaque ids, or in memory where the browser gives it none. Either way no request carries them.
     const section = (n: number) => `document.querySelector('[data-snapshot-section="${n}"]')`;
+    await until(async () => (await inFrame('document.documentElement.dataset.viewedStorage!==undefined')) === true, "the marks' ids to be ready");
     await inFrame(`${section(2)}.querySelector('[data-section-viewed]').click()`);
     await until(
       async () => (await inFrame(`${section(2)}.dataset.collapsed!==undefined&&document.querySelector('[data-viewed-progress]').dataset.sectionsViewed==='1'`)) === true,
