@@ -259,7 +259,6 @@ app
         await js(`document.documentElement.dataset.platform='${platform}';void 0`);
         assert.equal(await shownDownload(), platform === 'other' ? 'any' : platform, `the ${platform} download`);
       }
-      assert.equal(await js("getComputedStyle(document.querySelector('.intro-brew')).display"), 'none');
       await js("document.documentElement.dataset.platform='mac';void 0");
       await click('[data-copy="brew-command"]');
       assert.equal(await js('window.copied'), 'brew tap oddur/gnosis && brew install --cask gnosis');
@@ -298,12 +297,10 @@ app
         );
         const panelHeight = await js("document.querySelector('#features').getBoundingClientRect().height");
         if (firstPanelHeight === undefined) firstPanelHeight = panelHeight;
-        // Worktrees has no capture yet (its terminal needs real shells), so its panel shows its keys at their own height.
-        if (id !== 'worktrees')
-          assert.ok(
-            Math.abs(panelHeight - firstPanelHeight) < 2,
-            'Desktop feature panels must not shift following sections'
-          );
+        assert.ok(
+          Math.abs(panelHeight - firstPanelHeight) < 2,
+          'Desktop feature panels must not shift following sections'
+        );
         await noOverflow();
         await audit('feature-' + id);
         await captureTour('feature-' + id);

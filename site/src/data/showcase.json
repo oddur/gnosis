@@ -1,5 +1,5 @@
 {
-  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section.",
+  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation.",
   "examples": [
     {
       "repo": "vercel/next.js",
@@ -8,7 +8,12 @@
       "title": "Turbopack: stop idle Node.js pool workers after a timeout",
       "language": "Rust",
       "lookFor": "A dependency graph, an architecture map and a sequence diagram show how idle pool workers stop after a timeout.",
-      "shareUrl": "https://gnosis.to/e/PLPw1Tgytp8yb9j8s8D20p#key=eJ1_KRCgkdlZXCOkC7cr8Rglfx1QEscXd64xlHvm05U"
+      "shareUrl": "https://gnosis.to/e/PLPw1Tgytp8yb9j8s8D20p#key=eJ1_KRCgkdlZXCOkC7cr8Rglfx1QEscXd64xlHvm05U",
+      "shows": [
+        "Dependency graph",
+        "Architecture map",
+        "Sequence diagram"
+      ]
     },
     {
       "repo": "prometheus/prometheus",
@@ -17,7 +22,11 @@
       "title": "scrape: support scraping targets via Unix Domain Sockets",
       "language": "Go",
       "lookFor": "An architecture map and a sequence diagram show how a unix: target address reaches a socket.",
-      "shareUrl": "https://gnosis.to/e/aID4lkUaoH2U3HpiRYS2xj#key=Aybvvo5DA-2RVbdioEAzN22lifLsqa77hgTxfh_lNf8"
+      "shareUrl": "https://gnosis.to/e/aID4lkUaoH2U3HpiRYS2xj#key=Aybvvo5DA-2RVbdioEAzN22lifLsqa77hgTxfh_lNf8",
+      "shows": [
+        "Architecture map",
+        "Sequence diagram"
+      ]
     },
     {
       "repo": "django/django",
@@ -26,7 +35,11 @@
       "title": "Fixed #35899 -- Allowed multiline template tags.",
       "language": "Python",
       "lookFor": "An architecture map and an illustration show how the template lexer reads a tag on more than one line.",
-      "shareUrl": "https://gnosis.to/e/idReferJRLHpM6eEaXJI5H#key=mILHZ7QLah563QK8c4cOSJE82zJnHL-UfACQo8q9VwI"
+      "shareUrl": "https://gnosis.to/e/idReferJRLHpM6eEaXJI5H#key=mILHZ7QLah563QK8c4cOSJE82zJnHL-UfACQo8q9VwI",
+      "shows": [
+        "Architecture map",
+        "Illustration"
+      ]
     },
     {
       "repo": "tokio-rs/tokio",
@@ -35,7 +48,10 @@
       "title": "time: handle wrapped top-level timer-wheel slots",
       "language": "Rust",
       "lookFor": "The Brief tells the story in order: why a long timer stopped firing, the fix, and the test.",
-      "shareUrl": "https://gnosis.to/e/zexnmH0FYWCn73NDUr2oC8#key=d_9ERBlosD__9Nxc_J2yo2ruPGCj5oy-bN1Fdo-3W8E"
+      "shareUrl": "https://gnosis.to/e/zexnmH0FYWCn73NDUr2oC8#key=d_9ERBlosD__9Nxc_J2yo2ruPGCj5oy-bN1Fdo-3W8E",
+      "shows": [
+        "The Brief"
+      ]
     },
     {
       "repo": "rails/rails",
@@ -44,7 +60,11 @@
       "title": "Support PostgreSQL DISTINCT ON",
       "language": "Ruby",
       "lookFor": "The public API changes, and research into the code outside the diff.",
-      "shareUrl": "https://gnosis.to/e/PMk3eLflYpM284wI0hebny#key=lEW8bw6dde-xZbiUAQSzvBsCYcGSGsOQIWlUtVBbGrg"
+      "shareUrl": "https://gnosis.to/e/PMk3eLflYpM284wI0hebny#key=lEW8bw6dde-xZbiUAQSzvBsCYcGSGsOQIWlUtVBbGrg",
+      "shows": [
+        "Public API changes",
+        "Research"
+      ]
     },
     {
       "repo": "pandas-dev/pandas",
@@ -53,7 +73,10 @@
       "title": "ENH: Add DataFrame.select",
       "language": "Python",
       "lookFor": "A new public API, DataFrame.select, and the choices behind it.",
-      "shareUrl": "https://gnosis.to/e/VmUihYupN70MzlVRmcQcPE#key=RCjzX-2vL6KGFGTXxMnYxJNeFD6CGEfdxWVLuc851TI"
+      "shareUrl": "https://gnosis.to/e/VmUihYupN70MzlVRmcQcPE#key=RCjzX-2vL6KGFGTXxMnYxJNeFD6CGEfdxWVLuc851TI",
+      "shows": [
+        "Public API changes"
+      ]
     }
   ]
 }

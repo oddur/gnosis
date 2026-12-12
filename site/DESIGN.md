@@ -249,11 +249,11 @@ Feature titles use the `feature-title` role and become 23px on mobile. Feature d
 
 The shared frame has a maximum width of 1440px and horizontal padding of 56px. The stylesheet uses contextual spacing, not a universal spacing multiplier. Frontmatter records the recurring steps.
 
-The homepage sections, in order: the opening (product copy and the Brief), Try it before you sign in, Start with what needs you (Triage, then the Overview, notifications, the menu bar panel and the extension), Understand the change (four explanation features, the diagram capture and the interactive example), See it on real PRs (the showcase), Share what you learned, Review the code (the feature tour), Your code, your keys (privacy, on the technical surface), Also included (four daily features), and Install Gnosis.
+The homepage sections, in order: the opening (product copy and the Brief), New in 0.43 (the release highlights), Try it before you sign in, Start with what needs you (Triage, then the Overview, notifications, the menu bar panel and the extension), Understand the change (four explanation features, the diagram capture and the interactive example), See it on real PRs (the showcase), Share what you learned, Review the code (the feature tour), Your code, your keys (privacy, on the technical surface), Also included (four daily features), and Install Gnosis.
 
 The product introduction uses columns of `minmax(0, 0.38fr) minmax(0, 0.62fr)` with a 56px gap and centered vertical alignment. Copy occupies the narrower column. The introduction has 48px top padding and 24px bottom padding. Its body text uses 17px, line height 1.6, and a maximum width of 40ch.
 
-The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside "Try it without signing in", with the version and system under the button. On macOS, a one-line Homebrew command follows; it scrolls instead of wrapping, and it is hidden on phones. Screenshot captions wrap within the image column.
+The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code). A "New in 0.43" pill, a cobalt label inside a white rounded link, jumps to the highlights. It sits after the facts, never above the headline. Screenshot captions wrap within the image column.
 
 Wide layouts pair explanatory text with evidence. Section introductions use columns of `1fr 0.8fr` with a 70px gap. Open PR content uses `1.12fr 1fr` with a 34px column gap.
 
@@ -360,9 +360,13 @@ Try it before you sign in, Understand the change and Share what you learned use 
 
 Your code, your keys sits on the technical surface with a top rule. Four statements form a two-column list with 20px terms. Each claim matches the docs word for word in meaning, and links to the docs section that explains it.
 
+### New in this release
+
+The one cobalt band on the page, right after the opening: white text on `blue`, secondary text in a pale tint of the same hue (#d6e0fb), and white rules. A heading names the version, with a link to the release notes. Six highlights form a three-column list (two up to 1100px, one on phones); each has a benefit-first title, one line, and a link into the page or the docs. One highlight may carry a measured result in large type, with its source. `src/components/Highlights.astro` holds the items; `highlightsVersion` in `src/lib/downloads.ts` names the release.
+
 ### Showcase
 
-See it on real PRs lists shared explanations of public open-source PRs from `src/data/showcase.json` (repository, number, PR link, title, language, what to look for, share link). Each item is a white bordered block in a three-column grid (two up to 900px, one on phones). The title link covers the block; the GitHub link sits above it. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
+See it on real PRs lists shared explanations of public open-source PRs from `src/data/showcase.json` (repository, number, PR link, title, language, what to look for, share link). Each item is a white bordered block in a three-column grid (two up to 900px, one on phones): a bordered language badge and the repository, the PR title, a one-line hook, small tags for what the explanation shows, then "Open the explanation" and the GitHub link. The first item leads: it spans two columns and two rows, with a cobalt border and larger type. The title link covers the block, and the block shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
 
 ### Download choice
 

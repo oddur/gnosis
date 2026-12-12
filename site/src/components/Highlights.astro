@@ -1,0 +1,78 @@
+---
+/**
+ * "New in 0.43": the release's highlights, right after the opening. Each one names the user benefit first and links to
+ * the section or docs page that shows it. When a new release ships, change the items and highlightsVersion
+ * (src/lib/downloads.ts).
+ */
+import Icon from './Icon.astro';
+import { highlightsNotes, highlightsVersion } from '../lib/downloads';
+
+const items = [
+  {
+    title: 'The whole PR on one page',
+    text: 'The Brief says what changed, why, and what it means, before you open the diff.',
+    href: '#explanations',
+    link: 'The Brief',
+  },
+  {
+    title: 'Research that reads beyond the diff',
+    text: 'Before it writes about a larger change, Gnosis looks up callers, tests and the old behavior.',
+    figure: '69% → 91%',
+    figureLabel: 'correct answers about code in other files, in our tests',
+    href: 'https://github.com/oddur/gnosis/pull/789',
+    link: 'How we tested',
+  },
+  {
+    title: 'Share links that gnosis.to can’t read',
+    text: 'The key is in the link, after the #. Browsers never send that part to a server.',
+    href: '#share',
+    link: 'Sharing',
+  },
+  {
+    title: 'Try it before any setup',
+    text: 'Open a public PR, compare two local revisions, or look at the example. No sign-in.',
+    href: '#try',
+    link: 'Start a review',
+  },
+  {
+    title: 'It tells you what it couldn’t check',
+    text: 'Can’t tell lines name the gaps. Tags such as Security and Data mark the code to look at closely.',
+    href: '#explanations',
+    link: 'Can’t tell and tags',
+  },
+  {
+    title: 'Run the PR without leaving the review',
+    text: 'Open in worktree checks the PR out beside your clone, with a terminal in the app.',
+    href: '#feature-worktrees',
+    link: 'Worktrees',
+  },
+];
+---
+
+<section class="highlights" id="new" aria-labelledby="new-title">
+  <div class="frame">
+    <div class="highlights-heading">
+      <h2 id="new-title">New in {highlightsVersion}</h2>
+      <a href={highlightsNotes}>
+        See what’s new in {highlightsVersion} <Icon name="arrow" size={16} />
+      </a>
+    </div>
+    <ul class="highlights-list">
+      {items.map((item) => (
+        <li class:list={['highlight', { 'has-figure': item.figure }]}>
+          <h3>{item.title}</h3>
+          {item.figure && (
+            <p class="highlight-figure">
+              <strong>{item.figure}</strong>
+              <span>{item.figureLabel}</span>
+            </p>
+          )}
+          <p class="highlight-text">{item.text}</p>
+          <a href={item.href}>
+            {item.link} <Icon name="arrow" size={15} />
+          </a>
+        </li>
+      ))}
+    </ul>
+  </div>
+</section>

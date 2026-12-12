@@ -40,6 +40,17 @@ const file = join(process.cwd(), 'public', full);
 if (!existsSync(file)) throw new Error(`ProductShot "${name}": public${full} does not exist.`);
 const size = webpSize(readFileSync(file));
 if (!size) throw new Error(`ProductShot "${name}": public${full} is not a WebP image.`);
+// A crop shows only part of the image, so the whole image is shown larger than the frame: every size is the frame's
+// size divided by the crop's width. Then the browser picks a source that is sharp at the frame's size.
+const sourceSizes = crop
+  ? sizes
+      .split(',')
+      .map((entry) => {
+        const match = /^\s*(\([^)]*\)\s+)?(.+?)\s*$/.exec(entry)!;
+        return `${match[1] ?? ''}calc(${match[2]} / ${crop.width.toFixed(4)})`;
+      })
+      .join(', ')
+  : sizes;
 const style = crop
   ? [
       `--crop-ratio:${((size.width * crop.width) / (size.height * crop.height)).toFixed(4)}`,
@@ -55,7 +66,7 @@ const style = crop
     <img
       src={full}
       srcset={`${small} 960w, ${full} ${size.width}w`}
-      sizes={sizes}
+      sizes={sourceSizes}
       alt={alt}
       width={size.width}
       height={size.height}
