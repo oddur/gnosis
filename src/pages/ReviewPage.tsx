@@ -1330,6 +1330,8 @@ function ReviewPageContent({
           />
         </div>
       )}
+      {/* THROWAWAY robustness probe: extra fractional toolbar width. */}
+      <span aria-hidden="true" data-toolbar-probe="" style={{ display: 'inline-block', flex: 'none', width: '61.5px', height: '1px' }} />
       {!isLocal && sharedReview.controls}
       {versions && shownVersion && (
         <SearchableSelect
