@@ -27,7 +27,7 @@ export function showcaseBrief(): ExplanationBrief {
     takeaways: [
       'A command waits for a queue slot before the worker runs it.',
       'The slot goes back when the command ends, fails or is cancelled.',
-      'Batch size follows dispatch latency; command order does not change.',
+      'A slow dispatch shrinks the next batch; order is kept.',
     ],
   };
 }
