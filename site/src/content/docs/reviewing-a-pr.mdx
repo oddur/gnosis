@@ -4,30 +4,31 @@ description: Read a PR on its Conversation, Changes, Commits, Checks and Local n
 order: 4
 ---
 
-A PR in Gnosis has tabs: **Conversation**, **Changes**, **Commits**, **Checks**, **Explanation** and **Local notes**. While you resolve merge conflicts, a **Conflicts** tab also shows. This page tells you how to read a PR on each tab.
+A PR in Gnosis has these tabs:
 
-## When to use each tab
+| Tab | Use it to |
+| --- | --- |
+| **Conversation** | Learn what the PR is, who is in it, and if it can merge. Start here. |
+| **Changes** | Read and review the code. |
+| **Commits** | Read the PR one commit at a time. |
+| **Checks** | Find out why a check failed. |
+| **Explanation** | Read a guided walkthrough. See [Explanations](/docs/explanations/). |
+| **Local notes** | Keep private notes about the PR. |
 
-- Use **Conversation** first. It tells you what the PR is, who is in it, and if it can merge.
-- Use **Changes** to read and review the code.
-- Use **Commits** to read the PR one commit at a time.
-- Use **Checks** when a check fails.
-- Use **Explanation** for a guided walkthrough. See [Explanations](/docs/explanations/).
-- Use **Local notes** to keep private notes about the PR.
+While you resolve merge conflicts, a **Conflicts** tab also shows. See [Resolving conflicts](/docs/resolving-conflicts/).
 
-## Conversation
+## Read the Conversation tab
 
-A PR opens on its Conversation tab. Conversation shows:
+A PR opens on its Conversation tab. It shows:
 
-- the PR's briefing, when Gnosis wrote one, marked as AI;
-- the description;
-- the timeline of comments and reviews;
-- the people and labels, which you can change;
-- the readiness: whether the PR can merge, and what blocks it;
-- the checks, as one link to the Checks tab, for example "52 of 54 passed · 2 failing". Skipped and neutral checks are not counted. The readiness names the checks that failed;
-- the files that changed, by kind of work;
-- if the PR is in a stack, the PRs of the stack (see [Stacks](/docs/stacks/));
-- the time that Gnosis last checked GitHub, for example "Checked 2m ago".
+- the PR's briefing, marked as AI, when Gnosis wrote one
+- the description, and the timeline of comments and reviews
+- the people and labels, which you can change
+- whether the PR can merge, and what blocks it
+- the checks, for example "52 of 54 passed · 2 failing", as a link to the Checks tab
+- the files that changed, by kind of work
+- the PRs of its stack, if the PR is in a stack (see [Stacks](/docs/stacks/))
+- when Gnosis last read the PR from GitHub, for example "Checked 2m ago"
 
 <DocShot
   name="pr-summary"
@@ -35,26 +36,26 @@ A PR opens on its Conversation tab. Conversation shows:
   caption="The Conversation tab: description, timeline and readiness."
 />
 
-To work through the review threads on Conversation, see [Comments & reviews](/docs/comments-and-reviews/).
+To reply to review threads, see [Comments & reviews](/docs/comments-and-reviews/).
 
-### Files changed
+### See which kinds of files changed
 
-The column on the right shows how many files the PR changes, by kind of work:
+The column on the right groups the changed files by kind of work:
 
 - **Implementation**: the code of the app.
 - **Tests**: test files, fixtures and test helpers.
-- **Agent guidance**: files for coding agents, for example `AGENTS.md`, `CLAUDE.md`, the `.claude` and `.cursor` folders, skills and prompt files.
+- **Agent guidance**: files for coding agents, for example `AGENTS.md`, `CLAUDE.md`, and the `.claude` and `.cursor` folders.
 - **Documentation**: Markdown and other text files, and the files in a `docs` folder.
-- **Build & dependencies**: package manifests, CI configuration, Dockerfiles, build scripts, tool configuration, and repository configuration such as `.gitignore`, `.editorconfig` and `CODEOWNERS`.
-- **Generated & lockfiles**: lockfiles, generated code and vendored code. These show **Skip reading**, because you do not need to read them.
+- **Build & dependencies**: package manifests, CI files, Dockerfiles, build scripts and repository files such as `.gitignore` and `CODEOWNERS`.
+- **Generated & lockfiles**: lockfiles, generated code and vendored code. These show **Skip reading**.
 
-Each kind shows its number of files and the lines added and removed. Select a kind to show its files. Select a file to open it in Changes. When you mark a file as generated or as a test in Changes, the list uses your choice.
+Select a kind to show its files. Select a file to open it in Changes. If you mark a file as generated or as a test in Changes, the list uses your choice.
 
-The branch line under **Details** shows "Up to date with main", or how many commits the branch is behind its base.
+Under **Details**, the branch line shows "Up to date with main", or how many commits the branch is behind its base branch.
 
-## Changes
+## Read the changes
 
-Changes shows the diff of the PR. A file tree is on the left.
+Changes shows the diff of the PR, with a file tree on the left.
 
 <DocShot
   name="pr-changes-split"
@@ -62,89 +63,47 @@ Changes shows the diff of the PR. A file tree is on the left.
   caption="Changes with the file tree and a split diff."
 />
 
-### Read the diff
-
-- Press <Kbd keys="s" /> for the split diff, and <Kbd keys="u" /> for the unified diff. Press <Kbd keys="d" /> to switch between the two.
-- Press <Kbd keys="w" /> to show or hide quiet changes: whitespace, formatting, comments and imports. See [Code intelligence](/docs/code-intelligence/).
-- Open **Diff appearance** to set the layout, line numbers, line wrap and change highlights. These settings apply to all diffs.
-- Expand the gaps between hunks to see more lines around a change.
+- Press <Kbd keys="s" /> for a split diff, and <Kbd keys="u" /> for a unified diff. Press <Kbd keys="d" /> to switch between the two.
+- Press <Kbd keys="w" /> to show or hide quiet changes: whitespace, formatting, comments and imports. See [Code intelligence](/docs/code-intelligence/#hide-quiet-changes).
+- Open **Diff appearance** to set the layout, line numbers, line wrap and change highlights for all diffs.
+- Expand the gap between two hunks to see more lines.
 - For a Markdown file, choose **Preview** to read the rendered page, or **Source** to read the text.
-- For an image, Gnosis compares the old image with the new image.
+- For an image, Gnosis shows the old image and the new image.
+- Press <Kbd keys="c" /> to ask about the file in chat. See [Chat](/docs/chat/).
 
-### Read a database migration as a schema change
+### Mark files as viewed
 
-A `.sql` file in a migrations or schema folder gets a **Diff** | **Schema** switch. **Schema** shows what the migration does to the tables:
+When you finish a file, select its **Viewed** checkbox. You can also select the file in the file tree and press <Kbd keys="v" />.
 
-- **Risk notes** come first. They tell you about lost data, locks, table rewrites, renames that break code, and statements that fail on existing rows. Each note names its line.
-- **Summary**: one line for each change.
-- **Table cards** show each table that the migration changes. The card shows the table before this PR, read from the earlier migrations in the same folder, with the changes marked: new columns, dropped columns (struck through), and changed types, nullability and defaults as `old → new`. Indexes, unique keys and foreign keys are under the columns. Tables that a foreign key connects show in grey, with lines between them.
-- **Also runs** lists the statements that do not change tables, such as functions, backfills and `DO` blocks.
+- To mark a folder, right-click it in the file tree and select **Mark folder as viewed**. This marks only the files that match your filters.
+- To start again, select **Reset viewed** under the file tree. This clears every file and symbol, also the files that your filters hide. To get the marks back, select **Undo** in the message.
 
-Select a row or a line number to open the statement in the diff. Select **Diff** to see the raw diff.
-
-Postgres migrations are read by Postgres's own parser, with no AI. For other databases, Gnosis asks your AI provider to read the migration after you select **Read schema changes**. Code then checks each change against the lines it cites. A change that the check does not confirm is not shown. Instead, a line tells you how many statements could not be verified. Notes from the AI about the database engine have the **Engine note** label.
-
-When Gnosis cannot know something, the card tells you, for example "columns before this PR unknown" or "state uncertain after a dynamic SQL statement". Gnosis reads up to 300 earlier migrations (5 MB) for the state before the PR.
-
-In an explanation, a section that changes a migration shows the same schema card above its code.
-
-### Go to a changed symbol from the diff
-
-To go from a call to the function, method or class that it names, press <Kbd keys="⌘ Click" /> on the name in the diff. On Windows and Linux, use Ctrl-click. A name that has a target shows a dotted underline when the pointer is on it. While you hold ⌘ (or Ctrl), the underline is solid. Without the key, a click and a drag select text as usual.
-
-To see every name you can go to, hold <Kbd keys="⌘" /> by itself. Every name with a target in the code on the screen shows an underline, and so does every symbol link in explanations, comments and chat. Release the key to hide the underlines. If you press another key with ⌘, such as for a shortcut, the underlines go away.
-
-- Changes goes to the symbol, as when you select its row in the file tree.
-- A name goes to a symbol only if the PR changes that symbol. Other names have no underline.
-- A member call, such as `store.flush()`, goes to a changed method. If the code names the class, such as `Store.load()`, the method must be in that class. Gnosis does not know the type of `store`, so a common name such as `get` or `load` has no target when the PR changes more than one method with it.
-- If the PR changes a method whose name its diff does not show (a change deep inside a long method), Gnosis cannot tell which name that method has. Then a member call such as `store.flush()` to a method in that same file has no target, unless the code names the class (`Store.flush()`) or the call is `self.` or `this.` inside that class. In C# and Java, the class name can also be the file name: `SeedlingAnimationUtils.PlaysClipOf` goes to `PlaysClipOf` in `SeedlingAnimationUtils.cs`.
-- A plain name, such as `flush()`, goes to its definition in the same file if that file has exactly one definition with that name and the PR changes it. A plain name never goes to a method, except in Java and C#.
-- A plain name that the file imports by name from another changed file, such as `import { flush } from './store'`, `from .store import flush` or `use super::store::{flush}`, goes to the definition in that file. A plain name that the file does not define or import needs exactly one changed function or type with that name in the PR.
-- A parameter, a variable or an alias with the same name can hide the symbol, so a name that the file also uses that way has no target.
-- A name in a string or a comment, and the name of a definition at its own definition, have no target.
-- Gnosis finds the changed symbols in the diff of every changed file, so a name has the same target whichever files you opened. A plain name gets its target when the symbols of its own file are known, which happens as that file shows. An explanation written for an older version of the PR has no targets in its code.
-
-You can also select exactly one name with the mouse or the keyboard. The selection menu then shows **Go to** and the name.
-
-The diffs in an explanation work the same way. If a section shows the symbol, the explanation goes to that section. If not, Changes opens. A commit, a range of commits or the combined diff of a stack has no targets.
+Viewed marks stay on your computer. They do not change the Viewed boxes on GitHub.
 
 ### Find the changed functions and classes
 
-<Beta /> A TypeScript, JavaScript, Python, Go, Rust, Java or C# file in the file tree has a chevron. Select the chevron to see the functions, classes and methods that the file's changes touch. The file you read opens by itself.
+<Beta /> In this page, a symbol is a function, a method or a class.
 
-- Select a symbol to go to it in the diff. As you scroll the diff, the file tree highlights the symbol that you read.
-- Changes outside every function and class show first, as **Imports** or **Top level**.
-- A class that is not changed, but has a changed method, shows in gray so you can open it.
-- Each symbol shows its added and removed lines. A symbol whose changes are only formatting or comments shows a short word, such as **Format**, instead.
-- To mark a symbol as viewed, select it and press <Kbd keys="v" />, or right-click it. The symbol then shows a gray check (**✓**) in place of its counts. This updates the outline above the diff too.
-- The search box above the file tree also finds symbol names.
+For TypeScript, JavaScript, Python, Go, Rust, Java and C# files, the file tree can show the symbols that the PR changes. Select the chevron beside a file to see them.
 
-To turn this on or off, clear or select **Symbols** above the file tree, next to **Unviewed only**. This is the same setting as <Setting name="Show changed symbols in the file tree" section="Review" />.
+- Select a symbol to go to it in the diff. As you scroll, the file tree highlights the symbol that you read.
+- Changes outside every symbol show first, as **Imports** or **Top level**.
+- Each symbol shows its added and removed lines. A symbol with only formatting or comment changes shows a word, such as **Format**.
+- A class that did not change, but has a changed method, shows in gray.
+- The search box above the file tree also finds symbols.
 
-When **Symbols** is selected, a second line of checkboxes shows under it:
+To show or hide symbols, select or clear **Symbols** above the file tree. This is the same setting as <Setting name="Show changed symbols in the file tree" section="Review" />.
 
-- **Auto-mark** is the same setting as <Setting name="Mark a symbol viewed after you scroll through it" section="Review" />.
-- **Peek on hover** is the same setting as <Setting name="Peek at a symbol when you rest the pointer on it" section="Review" />. See [Peek at a symbol](#peek-at-a-symbol).
-
-### Review symbol by symbol
-
-<Beta /> When the file tree shows changed symbols, it also shows your progress through them.
-
-- After you mark a symbol of a file as viewed, the file shows how many of its changed symbols are viewed, such as **2/5**, instead of its added and removed lines. Symbols with only formatting or comment changes do not count. The **Imports** or **Top level** row counts as one more symbol: mark it as viewed with <Kbd keys="v" />, right-click, or its tick in the outline above the diff.
-- When you mark the last changed symbol of a file as viewed, Gnosis marks the file as viewed. The file stays open while you read it, and it collapses when you go to another file or scroll past it. If you clear the mark of one symbol, the file is not viewed any more, and the other symbols stay marked.
-- If you clear the **Viewed** checkbox of a file, its symbols keep their marks. The file then shows a gray check, such as **✓ 5/5**, until you mark it again.
-- A class or namespace whose changes are in its methods is not a symbol to mark: it shows a gray check when everything in it is viewed. If the class has changes of its own, such as a changed field, they show as a **Body** row first under it, which you mark like a symbol.
-- A folder shows the total for its files, for the files whose symbols Gnosis has read.
-- Press <Kbd keys="n" /> to go to the next symbol that is not viewed. Press <Kbd keys="⇧ N" /> to go to the previous one. Gnosis starts at the symbol that you read, or at the symbol that you selected in the file tree. It skips viewed files and opens the file of the symbol in the file tree. If it must read the symbols of the next file first, it shows **Loading symbols…**. At the last symbol, it tells you that there are no more symbols after it.
-- To mark symbols as viewed while you scroll, turn on <Setting name="Mark a symbol viewed after you scroll through it" section="Review" />. A symbol is marked after all of its changed lines were on the screen and you stayed on it for a moment. Symbols that you scroll past quickly are not marked.
+When **Symbols** is selected, two more checkboxes show under it: **Auto-mark** and **Peek on hover**. See [Review with V](#review-with-v) and [Peek at a symbol](#peek-at-a-symbol).
 
 ### Review with V
 
-<Beta /> To review a PR one change at a time, turn on **Unviewed only** and **Symbols** above the file tree.
+<Beta /> Review with V takes you through the PR one symbol at a time.
 
-1. Select the first symbol in the file tree, or press <Kbd keys="n" />. Until you first press <Kbd keys="v" />, a tip under the file tree options reminds you of it.
-2. Read it, then press <Kbd keys="v" />. Gnosis marks it as viewed and goes to the next symbol that is not viewed. A file without symbols, such as a JSON file or an image, is one step.
-3. Press <Kbd keys="v" /> again until nothing is left. The toolbar shows how many files are viewed, and how many changes are left to review, such as **2 / 10 files viewed · 14 left to review**. When you mark the last symbol of a file, Gnosis marks the file as viewed and goes on to the next file.
+1. Above the file tree, turn on **Unviewed only** and **Symbols**.
+2. Select the first symbol, or press <Kbd keys="n" />.
+3. Read the symbol, then press <Kbd keys="v" />. Gnosis marks it as viewed and goes to the next symbol that is not viewed.
+4. Do step 3 again until nothing is left. Then Gnosis shows **Everything viewed**, with a button to review the PR.
 
 <DocShot
   name="review-with-v"
@@ -152,79 +111,87 @@ When **Symbols** is selected, a second line of checkboxes shows under it:
   caption="Review with V: each V marks a symbol as viewed and goes to the next one."
 />
 
-A function or class that moved to another file, or was renamed, is one step: its new copy. Its old copy shows **Moved**, goes to the new copy when you select it, and shows **✓ moved** when you mark the new copy.
+The toolbar shows your progress, for example **2 / 10 files viewed · 14 left to review**. Each file shows how many of its symbols are viewed, for example **2/5**. When you mark the last symbol of a file, Gnosis marks the file as viewed.
 
-A symbol that is taller than the screen is not marked at once: <Kbd keys="v" /> scrolls down one screen at a time, and the symbol shows how much of it you have read, such as **Reading 40%**. When all of its changed lines have been on the screen, it shows **Read**, and the next <Kbd keys="v" /> marks it.
+| Keys | Action |
+| --- | --- |
+| <Kbd keys="v" /> | Mark the symbol as viewed and go to the next one |
+| <Kbd keys="⇧ V" /> | Undo the last <Kbd keys="v" /> and go back |
+| <Kbd keys="n" /> <Kbd keys="⇧ N" /> | Go to the next or previous symbol that is not viewed |
+| <Kbd keys="Enter" /> | Comment on the symbol. In the file tree, press it again on the selected row. |
+| <Kbd keys="⌘ ⇧ Enter" /> | Add the comment and go to the next symbol |
 
-If you press <Kbd keys="v" /> or <Kbd keys="Enter" /> while the diff still scrolls to a symbol, Gnosis waits until the symbol is on the screen, and then marks it or opens the comment. A scroll of your own, such as with the mouse wheel or the arrow keys, cancels the key.
+**Good to know**
 
-To comment on the symbol you are on, press <Kbd keys="Enter" />: in the file tree, press it again on the selected row. The comment covers the symbol's changed lines, or the lines you selected. Press <Kbd keys="⌘ ⇧ Enter" /> to add the comment and go to the next symbol.
-
-If you press <Kbd keys="v" /> by mistake, press <Kbd keys="⇧ V" /> to undo it and go back. If you started part way down, <Kbd keys="v" /> goes back to the first item you have not viewed when it reaches the end. When everything is viewed, Gnosis shows **Everything viewed** with a button to review the PR.
+- A file without symbols, such as a JSON file or an image, is one step.
+- A symbol that is taller than the screen needs more than one <Kbd keys="v" />. Each press scrolls one screen, and the symbol shows how much you read, for example **Reading 40%**.
+- A symbol that moved to another file, or was renamed, is one step. The old copy shows **Moved**.
+- A class whose only changes are in its methods shows a gray check when all of them are viewed. Changes to the class itself, such as a new field, show as a **Body** row.
+- If you started part way down the list, <Kbd keys="v" /> goes back to the first symbol that is not viewed when it reaches the end.
+- A folder shows the totals of its files.
+- If you clear a file's **Viewed** checkbox, its symbols keep their marks. The file then shows a gray check, for example **✓ 5/5**.
+- To mark symbols while you scroll, select **Auto-mark**, or turn on <Setting name="Mark a symbol viewed after you scroll through it" section="Review" />. Gnosis marks a symbol after all of its changed lines were on the screen for a moment.
 
 ### Peek at a symbol
 
-<Beta /> To look at a symbol without leaving your place, select it in the file tree and press <Kbd keys="Space" />, or hold the pointer over it. A panel shows its changes, as the diff shows them, and the changed functions and classes in this PR that call it.
+<Beta /> To look at a symbol without leaving your place, select it in the file tree and press <Kbd keys="Space" />. You can also hold the pointer over it. A panel shows the symbol's changes, and the changed symbols in this PR that call it.
 
 - Press <Kbd keys="Enter" /> to go to the symbol, <Kbd keys="v" /> to mark it as viewed, or <Kbd keys="Esc" /> to close the panel.
-- Use <Kbd keys="↑" /> and <Kbd keys="↓" /> to choose a caller, and <Kbd keys="Enter" /> to peek at it. Press <Kbd keys="Backspace" /> to go back.
-- To stop the panel from opening when you hold the pointer over a symbol, clear **Peek on hover** above the file tree. <Kbd keys="Space" /> still opens it.
-- Gnosis only looks in the files that it has read. To look in every file, select **Look in all files**. A name that more than one changed function uses is not matched. For a class, struct or other type, the panel lists the callers of its changed methods.
+- Press <Kbd keys="↑" /> and <Kbd keys="↓" /> to choose a caller, and <Kbd keys="Enter" /> to peek at it. Press <Kbd keys="Backspace" /> to go back.
+- At first, Gnosis looks for callers only in the files that it has read. To look in every file, select **Look in all files**.
+- For a class or another type, the panel lists the callers of its changed methods.
+- To stop the panel from opening when you hold the pointer over a symbol, clear **Peek on hover** above the file tree. This is the same setting as <Setting name="Peek at a symbol when you rest the pointer on it" section="Review" />.
 
-### After the author pushes
+### Go to a changed symbol from the diff
 
-<Beta /> When the file tree shows symbols, a new push keeps your marks on the code that did not change. Gnosis compares each symbol you marked as viewed with the new version of the PR. Changes to spaces and blank lines do not count.
+To go from a name in the diff to the symbol that it names, press <Kbd keys="⌘ Click" /> on the name. On Windows and Linux, use Ctrl-click. You can also select the name, then select **Go to** in the selection menu.
 
-- A symbol that is the same stays marked as viewed. If every symbol of a file is the same, the file stays viewed.
-- A symbol that changed shows **↻ Changed** in the file tree and in the outline above the diff, and is not viewed any more. Its hunks show **Changed since you viewed**. A file or folder shows how many items in it changed, such as **2 changed**, and so does the toolbar. <Kbd keys="n" /> and <Kbd keys="v" /> go to them like to any other item that is not viewed.
-- A file without symbols stays viewed if its changes are the same.
-- Marks that you made before this version of Gnosis do not carry over.
+To see every name that you can go to, hold <Kbd keys="⌘" /> by itself. Gnosis underlines each of these names on the screen, and every symbol link in explanations, comments and chat.
 
-### Lines changed since you viewed
+A name goes somewhere only if the PR changes the symbol that it names. Gnosis opens that symbol in Changes. In an explanation, it goes to the section that shows the symbol, if there is one.
 
-When you marked a file as viewed and the author changed it later, the diff marks the lines that changed between the version you viewed and this one. This works for every file, also without symbols.
+**Good to know:** Some names have no target, because Gnosis cannot tell which symbol they name. This happens with a common name, such as `get`, that the PR changes in more than one place. To be sure, write the class name, for example `Store.flush()`. Names in commits, in a stack's combined diff, and in explanations for an older version of the PR have no targets.
 
-- A changed line has its line number on a purple background, with a purple dot before it, and a light purple background behind the code. A line can be both a change in the PR and a change since you viewed.
-- Where lines were removed since you viewed, a note says **3 lines removed since you viewed**, for example. Hold the pointer over the note, or move focus to it, to see the removed lines.
-- The hunk header shows **Changed since you viewed**. Select it to go to the first changed line.
-- Press <Kbd keys="y" /> to go to the next changed line, and <Kbd keys="⇧ Y" /> to go to the previous one.
-- To turn the marks off, open **Diff appearance** and clear **Since you viewed**.
-- Gnosis does not mark lines in files that are very large, in commits and stack views, and in local work. In these files, the hunk header still shows **Changed since you viewed** for the symbols that changed.
+### See what changed since you viewed
 
-### Mark files as viewed
+When the author pushes new commits, Gnosis keeps your Viewed marks on the code that did not change. Changes to spaces and blank lines do not count.
 
-Select the **Viewed** checkbox of a file when you finish it, or select the file in the file tree and press <Kbd keys="v" />. This works for every file, also files without symbols, such as JSON or Markdown files. To mark a whole folder, right-click it in the file tree and select **Mark folder as viewed**. This marks only the files that match your filters. To start again, select **Reset viewed** under the file tree. This clears **Viewed** for every file and symbol in these changes, also the files that your filters hide. Select **Undo** in the message that shows to get them back.
+- A symbol that changed shows **↻ Changed**, and is not viewed any more. A file or a folder shows how many of its items changed, for example **2 changed**.
+- A file that you marked as viewed marks the lines that changed since then. The line numbers of these lines have a purple background, and the hunk header shows **Changed since you viewed**.
+- Where lines were removed, a note says, for example, **3 lines removed since you viewed**. Hold the pointer over the note to see the lines.
+- Press <Kbd keys="y" /> to go to the next changed line, and <Kbd keys="⇧ Y" /> to go to the previous one. <Kbd keys="n" /> and <Kbd keys="v" /> also go to changed symbols.
+- To turn the line marks off, open **Diff appearance** and clear **Since you viewed**.
 
-Viewed marks stay on your computer. They do not change the Viewed boxes on GitHub.
+Gnosis does not mark lines in very large files, in commits, in stack views, or in local work.
 
-### Ask about a file
+### Read a database migration as a schema change
 
-Press <Kbd keys="c" /> to open chat beside the file. See [Chat](/docs/chat/).
+A `.sql` file in a migrations or schema folder has a **Diff** | **Schema** switch. Select **Schema** to see what the migration does to the tables:
 
-## Commits
+- **Risk notes** come first: lost data, locks, table rewrites, renames that break code, and statements that fail on existing rows. Each note names its line.
+- **Summary** has one line for each change.
+- **Table cards** show each changed table as it was before the PR, with new, dropped and changed columns, indexes and keys marked. Related tables show in gray.
+- **Also runs** lists the statements that do not change tables, such as functions and backfills.
+
+Select a row or a line number to open the statement in the diff.
+
+For Postgres, Gnosis reads the migration itself, with no AI. For other databases, select **Read schema changes** to ask your AI tool. Gnosis then shows only the changes that it can match to lines in the migration. It tells you how many statements it did not match. AI notes about the database engine have the label **Engine note**.
+
+When Gnosis does not know something, the card says so, for example "columns before this PR unknown". In an explanation, a section that changes a migration shows the same card.
+
+## Read one commit at a time
 
 Commits lists the commits of the PR. Select a commit to see only its diff.
 
-## Checks
+## Find out why a check failed
 
 Checks shows the CI results for the PR's last commit.
 
 1. Choose **List** to see each check, or **Graph** to see the workflow as a graph.
-2. In the list, filter by **All checks**, **Needs attention** or **Running**.
-3. Select a check to see its steps and its annotations. For a GitHub Actions job, select **Load log** to read the log. Gnosis shows the first 2 MB; open GitHub for the complete log.
-4. To run failed jobs again, select **Re-run failed jobs**. You must have write access to the repository.
-
-### How long a running check will take
-
-For a running GitHub Actions job, Gnosis estimates the time that is left, for example "~6 min left", and shows a thin progress bar under it. The PR header shows the longest time left of all running jobs, for example "Checks: ~12 min left". Select it to open Checks.
-
-- Gnosis uses runs on the PR's branch in the PR's own repository. If there are fewer than 3 runs of the job, it uses runs on the repository's default branch. Cancelled runs do not count.
-- Each shard of a matrix job has its own history. For example, "Browser (windows-latest 3/5)" uses its own runs. If a shard has fewer than 3 runs, Gnosis uses the runs of all "Browser (windows-latest N/5)" shards together.
-- The time starts when the job starts, not when it is queued. A queued job shows **Queued** and no estimate: GitHub does not say if it waits for a runner, an approval or another run.
-- When a job runs more than 1.5 times longer than its estimate, it shows "taking longer than usual (usually 8 min)". The job may be stuck.
-- A job with fewer than 3 successful runs, and checks from other services than GitHub Actions, show no estimate.
-
-Gnosis reads the run history of a workflow from GitHub at most once an hour for each branch, and saves it on your computer. While a check runs, the estimate does not make more requests to GitHub.
+2. In the list, choose **All checks**, **Needs attention** or **Running**.
+3. Select a check to see its steps and annotations.
+4. For a GitHub Actions job, select **Load log** to read the log. For a long log, Gnosis shows the start. Open GitHub for the complete log.
+5. To run the failed jobs again, select **Re-run failed jobs**. You need write access to the repository.
 
 <DocShot
   name="pr-checks"
@@ -232,14 +199,23 @@ Gnosis reads the run history of a workflow from GitHub at most once an hour for 
   caption="Checks as a workflow graph."
 />
 
-## Local notes
+### See how long a check will take
 
-Local notes are private notes about lines of code in the PR. Gnosis saves them on your computer and never posts them to GitHub. Use them to collect work for a coding agent.
+For a running GitHub Actions job, Gnosis shows the time that is left, for example "~6 min left", with a progress bar. The PR header shows the longest time left, for example "Checks: ~12 min left". Select it to open Checks.
+
+- The estimate comes from earlier runs of the same job. A new job, and checks from other services, have no estimate.
+- A job that waits for a runner shows **Queued**, with no estimate.
+- A job that runs much longer than usual shows "taking longer than usual (usually 8 min)". The job can be stuck.
+
+## Keep private notes for an agent
+
+Local notes are private notes about lines of code in the PR. Gnosis keeps them on your computer and never posts them to GitHub. Use them to collect work for a coding agent.
 
 1. In Changes, start a comment on a line. See [Comments & reviews](/docs/comments-and-reviews/).
 2. Under **Save as**, choose **Local note**, then select **Add local note**.
-3. Open the Local notes tab. Select **Preview** to see what your agent receives.
-4. Select **Copy for agent**. Gnosis copies your notes with the code, the file locations and the version that you reviewed. Paste the text into your coding agent.
+3. Open the **Local notes** tab. Select **Preview** to see what your agent gets.
+4. Select **Copy for agent**. Gnosis copies your notes with the code, the file locations and the version that you reviewed.
+5. Paste the text into your coding agent.
 
 <DocShot
   name="pr-local-notes"

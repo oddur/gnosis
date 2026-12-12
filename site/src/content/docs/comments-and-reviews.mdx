@@ -4,19 +4,13 @@ description: Comment on lines, reply to and resolve threads, keep drafts, and su
 order: 5
 ---
 
-In Gnosis, you write review comments on lines of a diff, reply to threads, and submit a GitHub review. A comment stays a draft on your computer until you submit the review.
+In Gnosis, you comment on lines of a diff, reply to threads, and submit a GitHub review. A comment stays a draft on your computer until you submit the review. Then GitHub gets all your draft comments together, in one review.
 
-## When to use this page
-
-- Use **draft comments** when you review a PR and want to send all your comments in one review.
-- Use **Post to GitHub now** when one comment cannot wait for the review.
-- Use **threads on Conversation** to answer the feedback on your own PR, or to follow a discussion.
-
-## Write a comment on a line
+## Comment on a line
 
 1. Open the PR's **Changes** tab.
 2. Select the **+** beside a line. To comment on more than one line, select the lines and choose **Comment**.
-3. Write the comment. The editor supports Markdown. Use the toolbar for lists, quotes, code and a **Suggested change**. Select **Preview** to see the result.
+3. Write the comment. You can use Markdown, and the toolbar has lists, quotes, code and **Suggested change**. Select **Preview** to see the result.
 4. Under **Save as**, choose **Review draft**.
 5. Select **Add to review**, or press <Kbd keys="⌘ ↵" /> (Ctrl+Enter on Windows and Linux).
 
@@ -28,9 +22,8 @@ In Gnosis, you write review comments on lines of a diff, reply to threads, and s
 
 The comment is now a draft. Nobody on GitHub can see it yet.
 
-To send one comment at once, without a review, select **Post to GitHub now**.
-
-To keep a private note for yourself or for a coding agent, choose **Local note** under **Save as**. See [Reviewing a PR](/docs/reviewing-a-pr/#local-notes).
+- To post one comment at once, without a review, select **Post to GitHub now**.
+- To keep a private note for yourself or for a coding agent, choose **Local note** under **Save as**. See [Keep private notes for an agent](/docs/reviewing-a-pr/#keep-private-notes-for-an-agent).
 
 <DocShot
   name="comment-composer"
@@ -38,21 +31,50 @@ To keep a private note for yourself or for a coding agent, choose **Local note**
   caption="The comment editor with Markdown tools."
 />
 
-## See your drafts
+## Submit a review
 
-Select **Pending comments** in the PR header. The number beside it shows how many drafts you have. In a narrow window, **Pending comments** is in the ⋯ menu. The **Pending review** panel lists each draft with its file and line. You can edit or remove a draft there.
+1. Select **Review PR** in the PR header, or press <Kbd keys="⌘ ⇧ V" />.
+2. Choose a decision:
+   - **Comment**: give feedback without an approval.
+   - **Approve**: approve the changes.
+   - **Request changes**: ask the author to change the PR.
+3. Write a **Review message**. **Comment** and **Request changes** need a message when you have no draft comments.
+4. Select **Submit review**. Gnosis sends your draft comments with the review.
 
-When the PR gets new commits, a draft can refer to an earlier version of the code. Gnosis then tells you, and you must copy or remove that draft before you submit the review.
+<DocShot
+  name="submit-review"
+  alt="The Review PR dialog with three decisions: Comment, Approve and Request changes, the Review message field, and the Submit review button."
+  caption="Review PR: approve, comment or request changes."
+/>
+
+**Good to know**
+
+- When threads wait for your reply, the button is **Reply to feedback**. On your own PR, it is **Request review…**, and GitHub lets you choose only **Comment**.
+- A review is always for one PR. In the whole-stack view, <Kbd keys="⌘ ⇧ V" /> does nothing.
+- By default, Gnosis adds "Reviewed using gnosis.to" to the end of the review message. To leave it out, clear **Add “Reviewed using gnosis.to” signature** in the review dialog.
+- A draft on a line that is no longer in GitHub's diff cannot go on the line. Gnosis adds it to the review message, with its file and line.
+
+## See your draft comments
+
+Select **Pending comments** in the PR header. The number beside it shows how many drafts you have. In a narrow window, **Pending comments** is in the ⋯ menu.
+
+The **Pending review** panel lists each draft with its file and line. You can edit or remove a draft there.
+
+When the PR gets new commits, a draft can refer to old code. Gnosis tells you. You must then copy or remove that draft before you submit the review.
 
 ## Reply to and resolve threads
 
-The Conversation tab shows the PR's threads in its timeline. Each thread shows the code that the comment was about.
+The Conversation tab shows the PR's threads in its timeline. Each thread shows the code that the comment is about.
 
-- Press <Kbd keys="j" /> and <Kbd keys="k" /> to move through the timeline. The focus must be in the timeline; otherwise these keys go to the next or previous PR.
-- Press <Kbd keys="n" /> to go to the next unresolved thread.
-- Press <Kbd keys="r" /> to reply to the thread.
-- Press <Kbd keys="e" /> to resolve the thread.
-- Press <Kbd keys="u" /> to mark the item as unread.
+| Keys | Action |
+| --- | --- |
+| <Kbd keys="j" /> <Kbd keys="k" /> | Go to the next or previous item in the timeline |
+| <Kbd keys="n" /> | Go to the next unresolved thread |
+| <Kbd keys="r" /> | Reply to the thread |
+| <Kbd keys="e" /> | Resolve the thread |
+| <Kbd keys="u" /> | Mark the item as unread |
+
+The focus must be in the timeline. If it is not, <Kbd keys="j" /> and <Kbd keys="k" /> go to the next or previous PR.
 
 <DocShot
   name="review-threads"
@@ -62,27 +84,18 @@ The Conversation tab shows the PR's threads in its timeline. Each thread shows t
 
 ## Comment on the PR
 
-To add a comment to the PR's conversation, type it in the box under the timeline on the Conversation tab and select **Comment**, or press <Kbd keys="⌘ Enter" />. To go to the box from anywhere in the PR, choose **Comment on PR** in the command palette (<Kbd keys="⌘ K" />). The comment shows in the timeline at once. If GitHub refuses it, your text stays in the box with the reason. You can't comment on local work, when you aren't signed in to GitHub, or on a locked conversation unless you are a collaborator.
+1. On the Conversation tab, type in the box under the timeline. To go to the box from anywhere in the PR, choose **Comment on PR** in the command palette (<Kbd keys="⌘ K" />).
+2. Select **Comment**, or press <Kbd keys="⌘ Enter" />.
 
-In a comment, a name in code style that names a symbol the PR changes is a link, for example `flush()` or `Store.flush`. Select it to open that symbol in Changes. The rule is the same as in explanations: see [Symbol links](/docs/explanations/#symbol-links).
+The comment shows in the timeline at once. If GitHub refuses it, your text stays in the box, with the reason.
 
-## Submit a review
+You cannot comment on local work, or when you are not signed in to GitHub. On a locked conversation, only collaborators can comment.
 
-1. Select **Review PR** in the PR header, or press <Kbd keys="⌘ ⇧ V" />. When threads wait for your reply, the button is **Reply to feedback**. On your own PR, it is **Request review…**.
-2. Choose one decision:
-   - **Comment**: give feedback without approval.
-   - **Approve**: approve the changes.
-   - **Request changes**: ask the author to change the PR.
-3. Write a **Review message**. **Comment** and **Request changes** need one when you have no draft comments.
-4. Select **Submit review**. Gnosis sends your drafts with the review.
+## Symbol links in comments
 
-By default, Gnosis adds the line "Reviewed using gnosis.to" to the end of the review message. To leave it out, clear **Add “Reviewed using gnosis.to” signature** in the review dialog.
-
-A draft on a line that is no longer in GitHub's diff cannot go inline. Gnosis adds it to the review message as text, with its file and line.
-
-On your own PR, GitHub lets you choose only **Comment**.
+In a comment, a name in code style is a link when it names a symbol that the PR changes, for example `flush()` or `Store.flush`. Select it to open that symbol in Changes. See [Symbol links](/docs/explanations/#symbol-links).
 
 ## Related pages
 
-- [Merging & PR actions](/docs/merging-and-pr-actions/) covers what to do after the review.
-- [Notifications & menu bar](/docs/notifications-and-menu-bar/) tells you when someone replies to you.
+- [Merging & PR actions](/docs/merging-and-pr-actions/): what to do after the review.
+- [Notifications & menu bar](/docs/notifications-and-menu-bar/): get told when someone replies to you.

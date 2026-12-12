@@ -4,17 +4,15 @@ description: See which PRs need you, go through them one at a time in Triage, th
 order: 2
 ---
 
-The Review Queue lists the open PRs that Gnosis watches for you. The Overview is a separate morning page. It opens by default, and it tells you what changed, what to do next, and who waits on whom. Triage goes through what needs you one PR at a time.
+Gnosis has three places to find the PRs that need you:
 
-## When to use the Overview and the queue
+- The **Overview** tells you what changed, what to do next, and who waits on whom. It opens by default. Use it at the start of the day.
+- **Triage** goes through that work one PR at a time, without leaving the page.
+- The **Review Queue** lists every open PR that Gnosis watches for you. Use it to find a PR, or to act on many PRs at the same time.
 
-- Use the **Overview** at the start of the day, or when you come back to work. It answers one question: what do I do now?
-- Use **Triage** to work through that answer, one PR at a time, without leaving the page.
-- Use the **queue** to find a PR, to work through a list of PRs, or to act on many PRs at the same time.
+## Start the day in the Overview
 
-## The Overview
-
-Select **Overview** in the sidebar, under **Triage**. The page starts with a briefing sentence. Each number in it is a link to the rows that it counts. A **Since yesterday** line and a freshness line follow.
+Select **Overview** in the sidebar, under **Triage**. A briefing sentence is at the top. Each number in it is a link to the rows that it counts.
 
 <DocShot
   name="overview"
@@ -22,28 +20,40 @@ Select **Overview** in the sidebar, under **Triage**. The page starts with a bri
   caption="The Overview: a briefing, then what needs you next."
 />
 
-The page has these sections:
+The Overview has these sections:
 
-- **Starred**: the PRs and stacks that you starred. This section shows only when you starred something.
-- **Next up**: up to five things to do. People who wait on you come first, then approved merges, then fixes. Its **Triage** button shows how many steps are open in Triage, and opens it.
-- **Waiting on you**: the people who wait for your review or your reply. These are your **To review** and **To reply** PRs, grouped by person.
+- **Starred**: the PRs and stacks that you starred.
+- **Next up**: up to five things to do. People who wait on you come first, then approved merges, then fixes.
+- **Waiting on you**: the people who wait for your review or your reply, grouped by person.
 - **Waiting on others**: your PRs, grouped by the person or the check that blocks them.
 - **To decide**: your PRs that fail, have no approval, or did not change for more than a week.
 
-Each row has one action, and it is the verb of the row's bucket: **Review** or **Re-review** (To review), **Reply** (To reply), **Fix** (To fix), **Merge** (Ready to merge), **Remind** (Waiting on others) and **Close PR** (To decide). In **Waiting on others**, **Remind** asks a reviewer for a review again. In **To decide**, **Close PR** closes a PR without a merge. **Remind** and **Close PR** open a confirmation before Gnosis writes to GitHub.
+Each row has one action button:
 
-To move through the rows, press <Kbd keys="j" /> and <Kbd keys="k" />. Press <Kbd keys="a" /> to do the row's action, <Kbd keys="r" /> to remind a reviewer, <Kbd keys="c" /> to close a PR in To decide, and <Kbd keys="z" /> to snooze the row. A letter does the same thing here and in Triage, so <Kbd keys="a" /> never closes a PR.
+| Row | Action |
+| --- | --- |
+| To review | **Review** or **Re-review** |
+| To reply | **Reply** |
+| To fix | **Fix** |
+| Ready to merge | **Merge** |
+| Waiting on others | **Remind**: ask a reviewer for a review again |
+| To decide | **Close PR**: close the PR without a merge |
 
-## Triage
+**Remind** and **Close PR** ask you to confirm before Gnosis writes to GitHub.
 
-Triage goes through what needs you, one PR at a time. It is the place to start. Select **Triage** at the top of the sidebar, press <Kbd keys="g t" />, or select **Triage** in the Overview's Next up. The sidebar shows how many steps are still open in Next up and the buckets below it. The Overview and Triage tabs show the same number. The page shows that number, and how many steps you did today.
+Press <Kbd keys="j" /> and <Kbd keys="k" /> to move through the rows. Press <Kbd keys="a" /> to do the row's action, <Kbd keys="r" /> to remind a reviewer, <Kbd keys="c" /> to close a PR in To decide, and <Kbd keys="z" /> to snooze the row. A letter does the same thing here and in Triage, so <Kbd keys="a" /> never closes a PR.
 
-The page has two parts:
+## Work through your PRs in Triage
 
-- **The list**: the steps, in groups. **Next up** is the Overview's Next up. The work Next up had no room for follows under its bucket: **Ready to merge** for approved merges, **To fix** for failing checks to rerun, and **To reply** or **To review** when there are more of those. **To decide** has the PRs that need a decision. It shows its first five, and **Show all** shows the rest for the day. A stack is one step. Each line shows the PR's title, its repository and number, the kind of step, and a mark for what you did.
-- **The card**: the selected step. Its top line shows the lines added and removed and, when Gnosis has the PR's file list, the files by kind of work, for example "44 implementation files · 7 test files · 2 build files". It shows the PR's briefing, its checks, what is new since you last looked, and what blocks the merge, each with the action that clears it. The card's main button does the step's next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
+To open Triage, do one of these:
 
-When you finish a step, the selection moves to the next open step. The groups show only open steps, so each group's number is the number of steps in it. While **To decide** shows only its first five, its number says how many of how many, for example "5 of 9". A step whose checks you reran, or whose branch you updated, stays in its group with an hourglass until GitHub shows the result. A step that you merged, reviewed, skipped, snoozed or muted moves to **Handled today** at the bottom of the list, with its mark, until the next morning, at the same time as a **Tomorrow morning** snooze ends. **Handled today** is closed by default. Open it to see what you did, in the order you did it, and select a step to see its card. Gnosis remembers if it is open until the next morning. When a snooze ends, or you unmute a PR, its step is open again, at the bottom under **New**, so no step moves above the one you are on. A step that needs you after Gnosis has read every PR's status shows at the bottom of the open steps, under **New**. Your marks and your place in the list stay when you restart Gnosis, and every window shows the same list.
+- Select **Triage** at the top of the sidebar.
+- Press <Kbd keys="g t" />.
+- Select **Triage** in the Overview's **Next up**.
+
+The sidebar shows how many steps are still open. A step is one PR or one stack that needs you.
+
+The page has a list of steps on the left and a card for the selected step. The card shows the PR's size and kinds of files, its briefing, its checks, what is new since you last looked, and what blocks the merge. The card's main button does the next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
 
 | Keys | Action |
 | --- | --- |
@@ -57,23 +67,41 @@ When you finish a step, the selection moves to the next open step. The groups sh
 | <Kbd keys="z" /> | Snooze the PR until tomorrow morning |
 | <Kbd keys="m" /> | Mute the PR |
 
-A PR that you open from Triage opens in the same tab, with a **Triage** bar above it: its place in the list, **Back** and **Next**. When you submitted a review or viewed every change, **Next** is the bar's main button. **Back**, or <Kbd keys="[" />, returns to Triage on the same step. **Next**, or <Kbd keys="]" />, returns on the next open step.
+When you finish a step, Gnosis selects the next open step.
 
-When no step is open, Triage shows **Triage done**: what you did today, what is snoozed and until when, and your approved PRs whose checks are running.
+### Open a PR from Triage
 
-In a narrow window, the list becomes one line above the card, for example "8 open · Next up". Select it to show the list.
+A PR that you open from Triage opens in the same tab, with a **Triage** bar above it. The bar shows the PR's place in the list.
 
-## The Review Queue
+- Select **Back**, or press <Kbd keys="[" />, to go back to Triage on the same step.
+- Select **Next**, or press <Kbd keys="]" />, to go back to Triage on the next open step.
+
+### How the list is grouped
+
+- **Next up** is the same as in the Overview.
+- **Ready to merge**, **To reply**, **To review** and **To fix** hold the work that Next up had no room for, in this order.
+- **To decide** shows its first five PRs. Select **Show all** to see the rest.
+- **Handled today** holds the steps that you merged, reviewed, skipped, snoozed or muted. It is closed by default, and it empties the next morning.
+
+**Good to know**
+
+- A step whose checks you reran, or whose branch you updated, shows an hourglass until GitHub shows the result.
+- A step that comes back, for example when a snooze ends, goes to the bottom under **New**. The step that you are on does not move.
+- When no step is open, Triage shows **Triage done**: what you did today, what is snoozed, and your approved PRs whose checks are running.
+- Your place in the list stays when you restart Gnosis.
+- In a narrow window, the list becomes one line above the card. Select it to show the list.
+
+## Find a PR in the Review Queue
 
 The sidebar has the queue's lists:
 
-- **Review queue**: all the PRs that match your filters. Above the list, choose a view: **All**, **To review** (your review requests), **To reply** (your PRs with changes requested or unresolved feedback) or **Changed since explanation** (PRs that changed after a saved AI explanation). The ⌘K palette has each view too.
+- **Review queue**: all the PRs that match your filters. Above the list, choose **All**, **To review**, **To reply** or **Changed since explanation** (PRs that changed after their saved explanation). The command palette has each view too.
 - **Starred** and **Stacks**.
 - **Saved reviews**: the explanations that you generated before.
 - **Saved views**: the views that you saved.
 - **Snoozed** and **Muted PRs**.
 
-Select a PR to see its briefing beside the list. Press <Kbd keys="Enter" /> to open it. Press <Kbd keys="⌘ \" /> to show or hide the sidebar.
+Select a PR to see its briefing beside the list. Press <Kbd keys="Enter" /> to open it. Press <Kbd keys="/" /> to search the queue. Press <Kbd keys="⌘ \" /> to show or hide the sidebar.
 
 <DocShot
   name="queue"
@@ -81,14 +109,14 @@ Select a PR to see its briefing beside the list. Press <Kbd keys="Enter" /> to o
   caption="The queue with a PR selected and its briefing beside it."
 />
 
-### Filter, sort and group
+### Filter, sort and group the queue
 
 1. Open the filters from the queue toolbar.
-2. Filter by read state, involvement, repository, author, target branch, draft state, dates, labels, PR or stack, explanation state, briefing state, or merge conflicts.
-3. Open the sort menu and choose an order, for example **Priority**, **Last updated**, **Change size** or **Unread first**. **Starred first** keeps your starred PRs at the top.
-4. Open **Group by** and choose **None** (one list, without headings), **Action** (the buckets: To reply, To review, Ready to merge, To fix, Waiting on others, then the rest) or **Repository**.
+2. Choose the filters: read state, involvement, repository, author, target branch, draft state, dates, labels, PR or stack, explanation state, briefing state, or merge conflicts.
+3. Open the sort menu and choose an order, for example **Priority**, **Last updated**, **Change size** or **Unread first**.
+4. Open **Group by** and choose **None**, **Action** or **Repository**.
 
-Press <Kbd keys="/" /> to search the queue.
+**Action** groups the PRs into To reply, To review, Ready to merge, To fix, Waiting on others, and the rest. While **Starred first** is on, starred PRs stay at the top.
 
 <DocShot
   name="queue-filters"
@@ -98,21 +126,29 @@ Press <Kbd keys="/" /> to search the queue.
 
 ### Save a view
 
-When the filters, sort and grouping show what you need, select **Save view…** and give the view a name. The view shows in the sidebar under **Saved views**.
+1. Set the filters, sort and grouping.
+2. Select **Save view…**.
+3. Type a name for the view.
 
-### Star, snooze and mute
+The view shows in the sidebar under **Saved views**.
 
-- **Star** a PR or a stack to show it in the Overview's Starred section. While **Starred first** is on, which is the default, starred PRs also stay at the top of the queue.
-- **Snooze** a PR to hide it until later. Choose **Later today** (until about 6 PM), **Tomorrow morning**, **Next week**, **Until new activity**, **Until checks finish** (your own PRs only) or **Custom…**. A timed snooze also ends early on a new review or a review request.
-- **Mute** a PR to hide it until you unmute it. Muted PRs are in **Muted PRs**.
+### Star, snooze or mute a PR
 
-These actions are in the menu of each row. Right-click the row, or press <Kbd keys="⇧ F10" />.
+Right-click a row, or press <Kbd keys="⇧ F10" />, to open its menu. Then choose one:
+
+- **Star**: show the PR or stack in the Overview's **Starred** section.
+- **Snooze**: hide the PR until later. Choose **Later today** (until about 6 PM), **Tomorrow morning**, **Next week**, **Until new activity**, **Until checks finish** (your own PRs only) or **Custom…**. A new review or review request ends a timed snooze early.
+- **Mute**: hide the PR until you unmute it. Muted PRs are in **Muted PRs**.
 
 ### Act on many PRs
 
-⌘-click a row to add it to the selection, or to remove it. Shift-click selects a range. Press <Kbd keys="⌘ A" /> to select every PR in the list. From the keyboard, <Kbd keys="⌘ Space" /> also adds or removes the focused row, but macOS uses ⌘ Space for Spotlight on most Macs. The selection menu can mark PRs as read or unread, generate explanations or briefings, star, copy links, snooze and mute.
+1. ⌘-click each row that you want. Shift-click selects a range. <Kbd keys="⌘ A" /> selects every PR in the list.
+2. Open the selection menu.
+3. Choose an action: mark as read or unread, generate explanations or briefings, star, copy links, snooze or mute.
 
-## The command palette
+From the keyboard, <Kbd keys="⌘ Space" /> adds or removes the focused row. On most Macs, ⌘ Space opens Spotlight, so ⌘-click is easier.
+
+## Find anything with the command palette
 
 Press <Kbd keys="⌘ K" /> to open the command palette. Type to find PRs, code, explanations and commands. Start with `>` to show only commands.
 
@@ -124,5 +160,5 @@ Press <Kbd keys="⌘ K" /> to open the command palette. Type to find PRs, code, 
 
 ## Related pages
 
-- [Tabs & navigation](/docs/tabs-and-navigation/) shows how to open PRs in tabs.
-- [Notifications & menu bar](/docs/notifications-and-menu-bar/) shows the queue from the macOS menu bar.
+- [Tabs & navigation](/docs/tabs-and-navigation/): open PRs in tabs.
+- [Notifications & menu bar](/docs/notifications-and-menu-bar/): see the queue from the macOS menu bar.

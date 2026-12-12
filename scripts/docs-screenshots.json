@@ -219,7 +219,7 @@
     },
     {
       "name": "submit-review",
-      "page": "pr-actions",
+      "page": "comments",
       "title": "Review PR: approve, comment or request changes",
       "fixture": "workbench.html?pr-summary",
       "suite": "tests/pr-actions-browser.ts",

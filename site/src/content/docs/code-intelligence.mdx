@@ -4,69 +4,15 @@ description: Breadcrumbs, whole functions, moved code and quiet changes in diffs
 order: 11
 ---
 
-Gnosis reads the structure of the code in a diff with tree-sitter. It knows the functions, methods and classes around each change. It uses this structure to show where a change is, to show more of the code around it, and to find code that moved.
+Gnosis knows the functions, methods and classes around each change in a diff. It uses this to show where a change is, to show more of the code around it, and to find code that moved.
 
-## When to use code intelligence
+Code intelligence works for TypeScript, TSX, JavaScript, Rust, Go, Python, Java, C#, JSON and YAML.
 
-- Use **breadcrumbs** and the **outline** to know where you are in a large file.
-- Use **Show whole function** when a hunk does not show enough of the function to understand it.
-- Use **quiet changes** to hide changes that do not change behavior, such as formatting.
+## Hide quiet changes
 
-Code intelligence works for TypeScript, TSX, JavaScript, Rust, Go, Python, Java, C#, JSON and YAML. Quiet changes and moved code also use it, and follow the language settings.
+Quiet changes are lines that change only whitespace, formatting, comments or imports. Gnosis can collapse them, so that you read the changes that matter.
 
-## Breadcrumbs
-
-Each hunk header has a breadcrumb of the definitions around the hunk, for example `impl StoreBridge › fn save`. A long chain shows the two innermost parts. The file header above already names the file, so the file name is only in the tooltip.
-
-The page breadcrumb at the top of the view is different. It shows the PR, the tab and the file. Select a part of it to go there. Some parts have a menu, so you can choose a different item.
-
-<DocShot
-  name="breadcrumbs"
-  alt="The breadcrumb in a diff hunk header. It shows a class name, then a method name."
-  caption="Breadcrumbs: the class and function that a hunk is in."
-/>
-
-## Show the whole function
-
-Each hunk names the function or class around it. Select **Show whole function** (or class, or method) to see all of it, not only the changed lines.
-
-When a short function or class needs at most 10 more lines above and below the change, Gnosis shows all of it automatically. A light blue background behind the line numbers marks these lines. You can collapse them on any hunk.
-
-## The outline
-
-The outline lists the functions and classes that each file changes. Each symbol is marked as added, modified or removed, and has its own Viewed tick. Use the outline button to show or hide the outline.
-
-## Public API changes
-
-A file header says **Public API changed** when the file adds, removes or changes the signature of something other code can use. Move the pointer onto the words to see each change, for example "Changed: Store.save()". Only the signature counts: a change inside a function's body is not an API change.
-
-What is public depends on the language:
-
-- **TypeScript and JavaScript**: `export`, names in an `export { … }` list, and re-exports. Members of an exported class or interface, unless they are `private` or `#private`.
-- **Rust**: `pub`. `pub(crate)`, `pub(super)` and `pub(in …)` are not public.
-- **Go**: names that start with a capital letter.
-- **C# and Java**: `public` and `protected` (not `private protected`).
-- **Python**: module-level names that do not start with an underscore, names in `__all__`, and the public methods of public classes, including `__init__`.
-
-Gnosis compares the old and new versions of the file. When it has only the diff, the header says **Public API changed · diff only**: Gnosis saw a changed declaration line, but did not compare the whole file. Files in other languages show nothing, which does not mean that their API did not change.
-
-The **Files changed** list in Summary has a **Public API changed** row with the files whose diff shows such a change. Explanations get the same facts, so the explanation can put those changes first and say what callers must change.
-
-## Moved code
-
-When a PR moves a function to a different place, Changes keeps both copies and notes the move on each. The new copy says where it came from, for example "Moved from src/queue.ts:22", and the old copy says where it went. The note also tells you how many lines changed in the move, and has a link to the other copy. Lines that did not change are dimmed, so the edits stand out.
-
-<DocShot
-  name="moved-symbols"
-  alt="A moved function in a diff with a note above it: Moved from, followed by the old file path."
-  caption="A moved function, noted where it landed."
-/>
-
-## Quiet changes
-
-Quiet changes are lines that change only whitespace, formatting, comments or imports. Gnosis can collapse them, so you read the changes that matter.
-
-- Press <Kbd keys="w" /> to show or hide all quiet changes at the same time.
+- Press <Kbd keys="w" /> to show or hide all quiet changes.
 - To choose which kinds to hide, open **Diff appearance**. Under **Quiet changes**, select **Hide whitespace-only changes**, **Hide formatting-only changes**, **Hide comment-only changes** or **Hide import-only changes**.
 
 These choices apply to all diffs.
@@ -83,8 +29,52 @@ These choices apply to all diffs.
   caption="Diff appearance: layout and quiet-change options."
 />
 
+## See where a change is
+
+Each hunk header shows a breadcrumb of the code around the hunk, for example `impl StoreBridge › fn save`. A long breadcrumb shows only the two innermost parts. Point at it to see the file name.
+
+<DocShot
+  name="breadcrumbs"
+  alt="The breadcrumb in a diff hunk header. It shows a class name, then a method name."
+  caption="Breadcrumbs: the class and function that a hunk is in."
+/>
+
+The breadcrumb at the top of the page is different. It shows the PR, the tab and the file. Select a part to go there. Some parts have a menu, where you can choose a different item.
+
+The outline lists the functions and classes that each file changes. Each one is marked as added, modified or removed, and has its own Viewed tick. To show or hide the outline, use the outline button.
+
+## Show the whole function
+
+To see all of the function, class or method around a hunk, select **Show whole function** (or class, or method).
+
+When the function or class is short, Gnosis shows all of it automatically. A light blue background behind the line numbers marks these extra lines. You can collapse them on any hunk.
+
+## See public API changes
+
+A file header shows **Public API changed** when the PR adds, removes or changes something that other code can use. Point at the words to see each change, for example "Changed: Store.save()". A change inside a function's body is not an API change.
+
+Each language has its own rule for what is public, for example `export` in TypeScript, `pub` in Rust, a capital first letter in Go, `public` and `protected` in C# and Java, and names without a leading underscore in Python.
+
+**Good to know**
+
+- **Public API changed · diff only** means that Gnosis saw a changed declaration in the diff, but did not compare the whole file.
+- Files in other languages show nothing. This does not mean that their API did not change.
+- On the Conversation tab, the files list has a **Public API changed** row. Explanations get the same facts, so they can put these changes first and say what callers must change.
+
+## Follow moved code
+
+When a PR moves a function to a different place, Changes keeps both copies and notes the move on each. The new copy says where it came from, for example "Moved from src/queue.ts:22". The old copy says where it went.
+
+The note also tells you how many lines changed in the move, and has a link to the other copy. Lines that did not change are dimmed, so that the edits stand out.
+
+<DocShot
+  name="moved-symbols"
+  alt="A moved function in a diff with a note above it: Moved from, followed by the old file path."
+  caption="A moved function, noted where it landed."
+/>
+
 ## Settings
 
-Turn code intelligence on or off in <Setting name="Show code structure in diffs" section="Appearance" />. Turn the automatic whole function on or off in <Setting name="Show the whole function or class when it’s short" section="Appearance" />. You can also turn off single languages there.
-
-For explanations, <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
+- To turn code intelligence on or off, use <Setting name="Show code structure in diffs" section="Appearance" />. You can also turn off single languages there.
+- To turn the automatic whole function on or off, use <Setting name="Show the whole function or class when it’s short" section="Appearance" />.
+- For explanations, <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
