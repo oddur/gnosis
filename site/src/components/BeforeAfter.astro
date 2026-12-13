@@ -1,0 +1,88 @@
+---
+/**
+ * One PR twice: its GitHub Files changed page, and the Brief of its Gnosis explanation. Both images are real captures
+ * from scripts/before-after-captures.mjs. src/data/before-after.json names the PR and keeps its counts from the
+ * GitHub API at capture time; src/data/showcase.json gives its links.
+ *
+ * Wider than 1100px each side shows the desktop page, so the diff reads as a long page. Up to 1100px each side shows
+ * a tighter crop of the phone layout (the first hunk, the Brief title and What changed), at about its real size.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import Icon from './Icon.astro';
+import beforeAfter from '../data/before-after.json';
+import showcase from '../data/showcase.json';
+import { webpSize } from '../lib/webp-size';
+
+const example = showcase.examples.find((item) => item.repo === beforeAfter.repo && item.number === beforeAfter.number);
+if (!example) throw new Error(`BeforeAfter: ${beforeAfter.repo} #${beforeAfter.number} is not in showcase.json.`);
+const lines = (beforeAfter.additions + beforeAfter.deletions).toLocaleString('en-US');
+/** The width where the narrow images start; global.css uses the same width. */
+const narrowMedia = '(max-width: 1100px)';
+const image = (side: string, layout: string) => {
+  const src = `/before-after/${side}-${layout}.webp`;
+  const size = webpSize(readFileSync(join(process.cwd(), 'public', src)));
+  if (!size) throw new Error(`BeforeAfter: public${src} is not a WebP image.`);
+  return { src, small: `/before-after/${side}-${layout}-small.webp`, ...size };
+};
+const sides = [
+  {
+    key: 'github',
+    label: 'On GitHub',
+    meta: `${beforeAfter.files} files changed · +${beforeAfter.additions.toLocaleString('en-US')} −${beforeAfter.deletions.toLocaleString('en-US')}`,
+    href: `${example.url}/files`,
+    action: `See all ${lines} changed lines on GitHub`,
+    alt: `The Files changed tab of ${example.repo} #${example.number} on GitHub. The diff starts with project.rs: red and green lines of Rust, with line numbers.`,
+  },
+  {
+    key: 'brief',
+    label: 'In Gnosis',
+    meta: 'The Brief of the explanation',
+    href: example.shareUrl,
+    action: 'Read the whole explanation',
+    alt: `The Brief of ${example.repo} #${example.number}: Turbopack Node.js pools now stop idle workers after a timeout. A short summary says what changed and why. What changed then names each part of the change in one paragraph.`,
+  },
+].map((side) => ({ ...side, wide: image(side.key, 'wide'), narrow: image(side.key, 'narrow') }));
+---
+
+<div class="before-after">
+  <div class="before-after-panels">
+    {sides.map((side) => (
+      <figure class:list={['before-after-panel', `before-after-${side.key}`]}>
+        <figcaption>
+          <span class="before-after-label">{side.label}</span>
+          <span class="before-after-meta">{side.meta}</span>
+        </figcaption>
+        <a class="before-after-shot" href={side.href}>
+          <picture>
+            <source
+              media={narrowMedia}
+              srcset={`${side.narrow.small} ${side.narrow.width / 2}w, ${side.narrow.src} ${side.narrow.width}w`}
+              sizes="(max-width: 700px) calc(100vw - 40px), 520px"
+              width={side.narrow.width}
+              height={side.narrow.height}
+            />
+            <img
+              src={side.wide.src}
+              srcset={`${side.wide.small} ${side.wide.width / 2}w, ${side.wide.src} ${side.wide.width}w`}
+              sizes="(max-width: 1440px) calc(50vw - 70px), 650px"
+              width={side.wide.width}
+              height={side.wide.height}
+              alt={side.alt}
+              loading="lazy"
+              decoding="async"
+            />
+          </picture>
+          <span class="before-after-action">
+            {side.action} <Icon name="arrow" size={15} />
+          </span>
+        </a>
+      </figure>
+    ))}
+  </div>
+  <p class="before-after-question">Same PR. Which would you rather start with?</p>
+  <p class="before-after-note">
+    {example.repo} #{example.number}. The project is not affiliated with Gnosis. Gnosis wrote the explanation from the
+    public PR.
+  </p>
+</div>

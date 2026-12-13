@@ -1412,6 +1412,108 @@ code {
   border-top: 1px solid var(--line);
 }
 
+/* ---------------------------------------------------------------- why: the same PR on GitHub and in Gnosis */
+.before-after {
+  padding-bottom: 36px;
+}
+.before-after-panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  align-items: start;
+}
+.before-after-panel {
+  margin: 0;
+  min-width: 0;
+}
+.before-after-panel figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.before-after-label {
+  font-size: 23px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+.before-after-meta {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.before-after-shot {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border: 1px solid #c3cde0;
+  border-radius: 12px;
+  background: white;
+}
+.before-after-brief .before-after-shot {
+  border-color: var(--blue);
+  background: #fcfcfd;
+}
+.before-after-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+/* The images end mid-page: a fade shows that the page goes on, and carries the link text. */
+.before-after-action {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 7px;
+  min-height: 140px;
+  padding: 0 16px 18px;
+  background: linear-gradient(to bottom, rgb(255 255 255 / 0), white 72%);
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--blue);
+  text-align: center;
+}
+.before-after-brief .before-after-action {
+  background: linear-gradient(to bottom, rgb(252 252 253 / 0), #fcfcfd 72%);
+}
+.before-after-shot:hover .before-after-action {
+  text-decoration: underline;
+}
+.before-after-question {
+  margin-top: 28px;
+  text-align: center;
+  font-size: clamp(1.25rem, 1.8vw, 1.5rem);
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.before-after-note {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+/* Up to 1100px the images are the narrow crops (BeforeAfter.astro): about their real size in two columns. */
+@media (max-width: 1100px) {
+  .before-after-panels {
+    max-width: 1060px;
+    gap: 20px;
+  }
+  .before-after-action {
+    min-height: 110px;
+  }
+}
+@media (max-width: 700px) {
+  .before-after-panels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+
 /* ---------------------------------------------------------------- try first */
 
 /* ---------------------------------------------------------------- explanations */

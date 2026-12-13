@@ -1,0 +1,9 @@
+{
+  "note": "The PR that the 'Don't merge what you don't understand' section shows twice: on GitHub, and as the Brief of its Gnosis explanation. The PR must be in showcase.json, which gives its GitHub link and share link. scripts/before-after-captures.mjs makes the images in public/before-after/ and writes the counts below from the GitHub API, so the label matches the images.",
+  "repo": "vercel/next.js",
+  "number": 102346,
+  "files": 15,
+  "additions": 771,
+  "deletions": 478,
+  "capturedAt": "2026-12-13"
+}
