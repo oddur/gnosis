@@ -4,9 +4,9 @@ import type { Readable, Writable } from 'node:stream';
 import {
   RESEARCH_ENV,
   RESEARCH_SERVER_NAME,
-  RESEARCH_TOOL_DEFINITIONS,
   isResearchToolName,
   researchToolCost,
+  researchToolDefinitions,
   type ResearchBudget,
   type ResearchChannelRequest,
   type ResearchChannelResponse,
@@ -32,11 +32,16 @@ interface JsonRpcResponse {
   error?: { code: number; message: string };
 }
 
-/** A run's budget: tool uses, result bytes and wall time. `charge` refuses a call that would go over. */
+/**
+ * A run's budget: tool uses, result bytes and wall time, and its web pages and searches. `charge` refuses a call that
+ * would go over. A web lookup is a tool use too.
+ */
 export function createResearchBudget(budget: ResearchBudget, now: () => number = Date.now) {
   const started = now();
   let uses = 0;
   let bytes = 0;
+  let pages = 0;
+  let searches = 0;
   return {
     /** Takes a call's cost, or says why the budget refuses it. */
     charge(tool: ResearchToolName, input: unknown): string | undefined {
@@ -44,7 +49,17 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
       const cost = researchToolCost(tool, input);
       if (uses + cost > budget.toolUses)
         return `The research budget of ${budget.toolUses} tool uses is spent (${uses} used). Write your findings now.`;
+      if (tool === 'web_fetch' && pages >= (budget.webPages ?? 0))
+        return budget.webPages
+          ? `The run's ${budget.webPages} web pages are read. Write your findings from what you have.`
+          : 'This run has no web lookups.';
+      if (tool === 'web_search' && searches >= (budget.webSearches ?? 0))
+        return budget.webSearches
+          ? `The run's ${budget.webSearches} web searches are spent. Read a page you found, or write your findings.`
+          : 'This run has no web searches.';
       uses += cost;
+      if (tool === 'web_fetch') pages++;
+      if (tool === 'web_search') searches++;
       return undefined;
     },
     /**
@@ -54,6 +69,8 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
      */
     refund(tool: ResearchToolName, input: unknown) {
       uses = Math.max(0, uses - researchToolCost(tool, input));
+      if (tool === 'web_fetch') pages = Math.max(0, pages - 1);
+      if (tool === 'web_search') searches = Math.max(0, searches - 1);
     },
     /** Takes a result's size, or says why it does not fit what is left. */
     take(size: number): string | undefined {
@@ -62,7 +79,12 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
       bytes += size;
       return undefined;
     },
-    used: () => ({ toolUses: uses, resultBytes: bytes, wallMs: now() - started }),
+    used: () => ({
+      toolUses: uses,
+      resultBytes: bytes,
+      wallMs: now() - started,
+      ...(budget.webPages ? { webPages: pages, webSearches: searches } : {}),
+    }),
   };
 }
 
@@ -70,10 +92,17 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
 export function parseResearchBudget(value: string | undefined): ResearchBudget | undefined {
   try {
     const parsed = JSON.parse(value ?? '') as Record<string, unknown>;
-    const { toolUses, resultBytes, wallMs } = parsed;
+    const { toolUses, resultBytes, wallMs, webPages, webSearches } = parsed;
     const positive = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
+    const web = (n: unknown) => (positive(n) ? Math.floor(n) : 0);
     return positive(toolUses) && positive(resultBytes) && positive(wallMs)
-      ? { toolUses, resultBytes, wallMs }
+      ? {
+          toolUses,
+          resultBytes,
+          wallMs,
+          ...(web(webPages) ? { webPages: web(webPages) } : {}),
+          ...(web(webSearches) ? { webSearches: web(webSearches) } : {}),
+        }
       : undefined;
   } catch {
     return undefined;
@@ -86,7 +115,11 @@ const toolText = (text: string, isError = false) => ({ content: [{ type: 'text',
 export function createResearchMcpHandler(deps: {
   call: (tool: ResearchToolName, input: unknown) => Promise<unknown>;
   budget: ReturnType<typeof createResearchBudget>;
+  /** The run's web budget: with web pages, `web_fetch` is listed and callable. Without, the repository tools only. */
+  web?: Pick<ResearchBudget, 'webPages'>;
 }) {
+  const definitions = researchToolDefinitions(deps.web ?? {});
+  const listed = new Set<string>(definitions.map((tool) => tool.name));
   const respond = (id: JsonRpcId, result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id, result });
   const error = (id: JsonRpcId, code: number, message: string): JsonRpcResponse => ({
     jsonrpc: '2.0',
@@ -96,7 +129,8 @@ export function createResearchMcpHandler(deps: {
 
   async function callTool(params: Record<string, unknown>) {
     const name = params.name;
-    if (!isResearchToolName(name)) return undefined;
+    // Only the tools this run lists: `web_search` is the main process's check for the provider's search, never a tool.
+    if (!isResearchToolName(name) || !listed.has(name)) return undefined;
     const input = params.arguments ?? {};
     const refused = deps.budget.charge(name, input);
     if (refused) return toolText(refused, true);
@@ -134,9 +168,9 @@ export function createResearchMcpHandler(deps: {
         return respond(id, {});
       case 'tools/list':
         return respond(id, {
-          tools: RESEARCH_TOOL_DEFINITIONS.map((tool) => ({
+          tools: definitions.map((tool) => ({
             ...tool,
-            annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+            annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: tool.name === 'web_fetch' },
           })),
         });
       case 'tools/call': {
@@ -210,6 +244,7 @@ export async function runResearchMcpServer(options: {
   const handle = createResearchMcpHandler({
     call: (tool, input) => channel.call(tool, input),
     budget: createResearchBudget(budget, options.now),
+    web: budget,
   });
   const lines = readline.createInterface({ input: options.input, crlfDelay: Infinity });
   // A client that goes away (EPIPE on stdout, an error on stdin) ends the server quietly.
@@ -250,4 +285,63 @@ export async function runResearchMcpServer(options: {
   }
   await Promise.all(inFlight);
   channel.close();
+}
+
+// ── The web search hook ─────────────────────────────────────────────────────
+
+/** The decision a Claude PreToolUse hook prints: allow the call, or deny it with a reason the model reads. */
+export function hookDecision(allow: boolean, reason: string) {
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: allow ? 'allow' : 'deny',
+      permissionDecisionReason: reason,
+    },
+  };
+}
+
+/** The tool Claude's web search runs as. */
+export const CLAUDE_WEB_SEARCH = 'WebSearch';
+
+/**
+ * Claude's PreToolUse hook for its WebSearch tool: the Gnosis executable started with RESEARCH_HOOK_FLAG
+ * (src/research-mcp-start.ts). It reads the call from stdin and asks the main process, over the run's channel, whether
+ * the query may go out (`web_search`: the public-names check and the run's search budget). It prints `allow` only when
+ * the main process says so; anything else prints `deny`. If it prints nothing (it crashed), the call needs a permission
+ * nobody can give (`--permission-prompts none`), so it is denied too: the hook fails closed either way.
+ */
+export async function runResearchSearchHook(options: {
+  input: Readable;
+  output: Writable;
+  env: Record<string, string | undefined>;
+}): Promise<void> {
+  const write = (allow: boolean, reason: string) =>
+    new Promise<void>((resolve) =>
+      options.output.write(JSON.stringify(hookDecision(allow, reason)) + '\n', () => resolve())
+    );
+  let text = '';
+  for await (const chunk of options.input) {
+    text += typeof chunk === 'string' ? chunk : (chunk as Buffer).toString('utf8');
+    if (text.length > 64 * 1024) return write(false, 'The search request is too large.');
+  }
+  let call: { tool_name?: unknown; tool_input?: { query?: unknown } };
+  try {
+    call = JSON.parse(text) as typeof call;
+  } catch {
+    return write(false, 'Gnosis could not read the search request.');
+  }
+  if (call.tool_name !== CLAUDE_WEB_SEARCH || typeof call.tool_input?.query !== 'string')
+    return write(false, 'Gnosis allows only web searches with a query here.');
+  const address = options.env[RESEARCH_ENV.socket];
+  const token = options.env[RESEARCH_ENV.token];
+  if (!address || !token) return write(false, 'Gnosis cannot check this search, so it is refused.');
+  const channel = connectResearchChannel(address, token);
+  try {
+    await channel.call('web_search', { query: call.tool_input.query });
+    await write(true, 'Gnosis checked the query: public names only.');
+  } catch (error) {
+    await write(false, error instanceof Error ? error.message : 'Gnosis refused the search.');
+  } finally {
+    channel.close();
+  }
 }

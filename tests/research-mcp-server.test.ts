@@ -11,15 +11,16 @@ import {
   createResearchMcpHandler,
   parseResearchBudget,
   runResearchMcpServer,
+  runResearchSearchHook,
 } from '../lib/research-mcp-server';
 import { ResearchToolError } from '../lib/research-tools';
 import {
   RESEARCH_ENV,
-  RESEARCH_TOOL_NAMES,
+  RESEARCH_REPO_TOOLS,
   type ResearchBudget,
   type ResearchToolName,
 } from '../lib/research-tools-types';
-import { openResearchChannel, researchToolConfig } from '../src/research-service';
+import { claudeWebSettings, openResearchChannel, researchToolConfig, shellQuote } from '../src/research-service';
 import { researchModeSwitches } from '../src/research-mcp-start';
 
 /**
@@ -120,7 +121,7 @@ void test('the server speaks MCP: initialize, tools/list, tools/call, and JSON-R
   const tools = list.result?.tools as { name: string; annotations: { readOnlyHint: boolean } }[];
   assert.deepEqual(
     tools.map((tool) => tool.name),
-    [...RESEARCH_TOOL_NAMES]
+    [...RESEARCH_REPO_TOOLS]
   );
   assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
 
@@ -307,4 +308,114 @@ void test('research mode asks Chromium for as little as it can: no GPU, and head
   assert.deepEqual(researchModeSwitches('darwin', {}), [['disable-gpu']]);
   assert.deepEqual(researchModeSwitches('linux', { DISPLAY: ':0' }), [['disable-gpu']]);
   assert.deepEqual(researchModeSwitches('linux', {}), [['disable-gpu'], ['ozone-platform', 'headless']]);
+});
+
+const webBudget: ResearchBudget = { ...budget, toolUses: 10, webPages: 2, webSearches: 2 };
+
+void test('a run with web pages lists web_fetch and caps its pages; web_search is never a tool', async (t) => {
+  const { channel, calls } = await channelFixture(t, webBudget, (tool) => Promise.resolve({ tool }));
+  const server = serve(t, envFor(channel.address, webBudget));
+  const list = await server.request(1, 'tools/list');
+  const names = ((list.result?.tools ?? []) as { name: string }[]).map((tool) => tool.name);
+  assert.ok(names.includes('web_fetch'));
+  assert.ok(!names.includes('web_search'));
+  const fetch = (id: number) => server.request(id, 'tools/call', { name: 'web_fetch', arguments: { url: 'https://react.dev/' } });
+  assert.equal(toolResult(await fetch(2)).isError, false);
+  assert.equal(toolResult(await fetch(3)).isError, false);
+  // Past the run's pages: refused before the main process is asked.
+  assert.equal(toolResult(await fetch(4)).isError, true);
+  assert.equal(calls.filter(([tool]) => tool === 'web_fetch').length, 2);
+  // The search check is the hook's, through the channel only: the MCP server does not know it.
+  const search = await server.request(5, 'tools/call', { name: 'web_search', arguments: { query: 'react' } });
+  assert.ok(search.error);
+  assert.ok(!calls.some(([tool]) => tool === 'web_search'));
+});
+
+void test('a run without web pages lists no web tool and refuses web_fetch', async (t) => {
+  const { channel, calls } = await channelFixture(t, budget, (tool) => Promise.resolve({ tool }));
+  const server = serve(t, envFor(channel.address));
+  const list = await server.request(1, 'tools/list');
+  assert.ok(!((list.result?.tools ?? []) as { name: string }[]).some((tool) => tool.name.startsWith('web_')));
+  const fetch = await server.request(2, 'tools/call', { name: 'web_fetch', arguments: { url: 'https://react.dev/' } });
+  assert.ok(fetch.error);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(parseResearchBudget(JSON.stringify(budget)), budget);
+  assert.deepEqual(parseResearchBudget(JSON.stringify(webBudget)), webBudget);
+});
+
+/** Runs the WebSearch hook on one call and returns the decision it printed. */
+async function hook(env: Record<string, string>, call: unknown) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let printed = '';
+  output.on('data', (chunk: Buffer) => (printed += chunk.toString('utf8')));
+  input.end(typeof call === 'string' ? call : JSON.stringify(call));
+  await runResearchSearchHook({ input, output, env });
+  return (JSON.parse(printed) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } })
+    .hookSpecificOutput;
+}
+
+void test('the WebSearch hook allows a query only when the main process does, and denies everything else', async (t) => {
+  const { channel, calls } = await channelFixture(t, webBudget, (_tool, input) =>
+    (input as { query: string }).query.includes('applyDiscount')
+      ? Promise.reject(new ResearchToolError('Refused: "applyDiscount" names something in this repository.'))
+      : Promise.resolve({ allowed: true })
+  );
+  const env = envFor(channel.address, webBudget);
+  const search = (query: string) => ({ tool_name: 'WebSearch', tool_input: { query } });
+  assert.equal((await hook(env, search('react 19 strict mode effects'))).permissionDecision, 'allow');
+  const refused = await hook(env, search('applyDiscount react'));
+  assert.equal(refused.permissionDecision, 'deny');
+  assert.match(refused.permissionDecisionReason, /applyDiscount/);
+  // A refused query still counts: the run's two searches are spent, and the next one is refused before it is checked.
+  assert.equal((await hook(env, search('react 19 effects'))).permissionDecision, 'deny');
+  assert.deepEqual(
+    calls.map(([tool]) => tool),
+    ['web_search', 'web_search']
+  );
+  // Another tool, a malformed call, or no channel: denied without asking.
+  assert.equal((await hook(env, { tool_name: 'WebFetch', tool_input: { url: 'https://x.dev' } })).permissionDecision, 'deny');
+  assert.equal((await hook(env, 'not json')).permissionDecision, 'deny');
+  assert.equal((await hook({}, search('react'))).permissionDecision, 'deny');
+  assert.equal((await hook(envFor(channel.address, webBudget, 'wrong-token'), search('react'))).permissionDecision, 'deny');
+});
+
+void test('a Claude web run gets WebSearch behind the hook, not allowed up front, with prompts answered by nobody', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-research-web-config-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const server = {
+    command: '/Applications/Gnosis.app/Contents/MacOS/gnosis',
+    args: ['--gnosis-research-mcp'],
+    hookArgs: ['--gnosis-research-search-hook'],
+  };
+  const channel = { directory, address: path.join(directory, 'channel.sock'), token: 'run-token-123', budget: webBudget, server };
+  const claude = await researchToolConfig('claude', channel, { platform: 'darwin', env: {} });
+  const args = claude.tools.args;
+  const flag = (name: string) => args[args.indexOf(name) + 1];
+  assert.equal(flag('--tools'), 'WebSearch');
+  assert.equal(flag('--allowedTools'), 'mcp__gnosis_research__*');
+  assert.equal(flag('--permission-prompts'), 'none');
+  const settings = JSON.parse(await fs.readFile(flag('--settings'), 'utf8')) as ReturnType<typeof claudeWebSettings>;
+  const [entry] = settings.hooks.PreToolUse;
+  assert.equal(entry.matcher, 'WebSearch');
+  assert.ok(entry.hooks[0].command.includes('--gnosis-research-search-hook'));
+  // The hook reaches the channel through the environment; the token is not in any argument.
+  assert.equal(claude.tools.env[RESEARCH_ENV.token], 'run-token-123');
+  assert.ok(!args.join(' ').includes('run-token-123'));
+  if (process.platform !== 'win32') assert.equal((await fs.stat(flag('--settings'))).mode & 0o777, 0o600);
+
+  // Without web pages in the budget, or without the hook command, the run has no built-in tool at all.
+  for (const other of [{ ...channel, budget }, { ...channel, server: { command: server.command, args: server.args } }]) {
+    const plain = await researchToolConfig('claude', other, { platform: 'darwin', env: {} });
+    assert.equal(plain.tools.args[plain.tools.args.indexOf('--tools') + 1], '');
+    assert.ok(!plain.tools.args.includes('--settings'));
+  }
+  // Codex never lists a web tool.
+  const codex = await researchToolConfig('codex', channel, { platform: 'darwin', env: {} });
+  assert.ok(!codex.tools.args.join(' ').includes('web_'));
+});
+
+void test('hook commands are quoted for the shell Claude runs them in', () => {
+  assert.equal(shellQuote("/Apps/It's Gnosis/gnosis", 'darwin'), `'/Apps/It'\\''s Gnosis/gnosis'`);
+  assert.equal(shellQuote('C:\\Program Files\\Gnosis.exe', 'win32'), '"C:\\\\Program Files\\\\Gnosis.exe"');
 });

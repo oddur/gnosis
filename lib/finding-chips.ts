@@ -28,9 +28,31 @@ function endsSentence(text: string, at: number): boolean {
   return !ABBREVIATIONS.test(text.slice(0, at + 1));
 }
 
-/** What a chip shows: the first citation's file name and line, or "PR description" for an uncited author claim. */
+/** A web citation's host, as a chip shows it: `react.dev`. */
+export function webHost(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' ? parsed.hostname.replace(/^www\./, '') : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The https address of a finding's first web page, when it cites no code. */
+export function findingWebUrl(finding: SavedFinding): string | undefined {
+  if (finding.citations.length) return undefined;
+  const url = finding.web?.at(0)?.url;
+  return url && webHost(url) ? url : undefined;
+}
+
+/**
+ * What a chip shows: the first citation's file name and line, the web page's host for a finding that cites only the
+ * web, or "PR description" for an uncited author claim.
+ */
 export function findingChipLabel(finding: SavedFinding): string {
   const citation = finding.citations.at(0);
+  const web = findingWebUrl(finding);
+  if (!citation && web) return webHost(web) ?? finding.id;
   if (!citation) return finding.kind === 'author-claim' ? 'PR description' : finding.id;
   return `${citation.path.split('/').pop()}:${citation.startLine}`;
 }
@@ -108,6 +130,10 @@ export function exportFindingMarkdown(markdown: string, findings: unknown, repos
   const shown = new Set(repos.map((repo) => repo.toLowerCase()));
   return findingMarkdown(markdown, readSavedFindings(findings), (finding, label) => {
     const citation = finding.citations.at(0);
+    // A public web page links to itself.
+    const web = findingWebUrl(finding);
+    if (!citation && web)
+      return `[${label.replace(/[[\]\\]/g, '\\$&')}](${web.replace(/[()\s]/g, encodeURIComponent)})`;
     // No citation, no label: the export has no claim panel to show it in.
     if (!citation) return undefined;
     if (shown.has(citation.repo.toLowerCase()))

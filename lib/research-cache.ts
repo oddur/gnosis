@@ -27,7 +27,7 @@ import {
  * - A question counts as answered when its record has at least one finding that survives, or was researched with
  *   nothing found. Only unanswered questions go to the model.
  * - A question is not recorded when the parser rejected or the citation check dropped any of its findings, and
- *   findings citing another repository are never cached: such questions are researched again.
+ *   findings citing another repository or a web page are never cached: such questions are researched again.
  *
  * Least recently used records go first past `maxRecords` or `maxBytes`. Storage is injected (src/main.ts keeps it in
  * the app's data folder); Settings › Research clones › Clear empties it.
@@ -429,7 +429,8 @@ export async function recordAnswers(
       at = asked.findIndex((question) => question.topicId === finding.topicId);
     if (at < 0) continue;
     const citations: CachedCitation[] = [];
-    let bad = false;
+    // A web page can change, and its text is not kept: a finding that cites one is researched again.
+    let bad = !!finding.web?.length;
     for (const c of finding.citations) {
       const side = sideOf(c.rev.toLowerCase());
       const blob = side && c.repo.toLowerCase() === repo ? blobs[side].get(c.path) : undefined;

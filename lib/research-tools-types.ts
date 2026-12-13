@@ -16,9 +16,18 @@ export const RESEARCH_GITHUB_TOOLS = [
   'gh_related_prs',
   'gh_file',
 ] as const;
-export const RESEARCH_TOOL_NAMES = [...RESEARCH_CODE_TOOLS, ...RESEARCH_GITHUB_TOOLS] as const;
+/**
+ * Web lookups, for external questions only (lib/research-web-filter.ts). `web_fetch` is a tool the MCP server lists
+ * when the run has web pages in its budget. `web_search` is never listed: it is the check the main process makes before
+ * the provider's own web search runs (Claude's WebSearch, through a PreToolUse hook, src/research-mcp-start.ts).
+ */
+export const RESEARCH_WEB_TOOLS = ['web_fetch', 'web_search'] as const;
+/** The tools every run's MCP server lists. */
+export const RESEARCH_REPO_TOOLS = [...RESEARCH_CODE_TOOLS, ...RESEARCH_GITHUB_TOOLS] as const;
+export const RESEARCH_TOOL_NAMES = [...RESEARCH_REPO_TOOLS, ...RESEARCH_WEB_TOOLS] as const;
 export type ResearchCodeToolName = (typeof RESEARCH_CODE_TOOLS)[number];
 export type ResearchGitHubToolName = (typeof RESEARCH_GITHUB_TOOLS)[number];
+export type ResearchWebToolName = (typeof RESEARCH_WEB_TOOLS)[number];
 export type ResearchToolName = (typeof RESEARCH_TOOL_NAMES)[number];
 
 export const isResearchToolName = (value: unknown): value is ResearchToolName =>
@@ -45,7 +54,14 @@ export interface ResearchBudget {
   resultBytes: number;
   /** Milliseconds from the server's start. */
   wallMs: number;
+  /** Web pages `web_fetch` may read. Absent or 0: the run has no web tools. */
+  webPages?: number;
+  /** Web searches the provider may run. Absent or 0: none. */
+  webSearches?: number;
 }
+
+/** Whether a run's budget gives it web lookups. */
+export const hasWebBudget = (budget: Pick<ResearchBudget, 'webPages'>) => (budget.webPages ?? 0) > 0;
 
 /** What a whole-repository search costs, in tool uses. */
 export const WHOLE_REPO_COST = 3;
@@ -157,6 +173,17 @@ export interface ResearchToolInputs {
   gh_blame: GhBlameInput;
   gh_related_prs: GhRelatedPrsInput;
   gh_file: GhFileInput;
+  web_fetch: WebFetchInput;
+  web_search: WebSearchInput;
+}
+
+/** An https address. Its host must be public; its words must be public names (lib/research-web-filter.ts). */
+export interface WebFetchInput {
+  url: string;
+}
+/** The query the provider's web search is about to send. */
+export interface WebSearchInput {
+  query: string;
 }
 
 // ── Results ───────────────────────────────────────────────────────────────────
@@ -277,6 +304,21 @@ export interface ResearchToolResults {
   gh_blame: GhBlameResult;
   gh_related_prs: GhRelatedPrsResult;
   gh_file: GhFileResult;
+  web_fetch: WebFetchResult;
+  web_search: WebSearchResult;
+}
+
+/** A fetched page as text. A web finding cites `url` and quotes a passage of `text`. */
+export interface WebFetchResult {
+  url: string;
+  /** Where the page was read, after redirects. */
+  finalUrl: string;
+  title: string;
+  text: string;
+  truncated: boolean;
+}
+export interface WebSearchResult {
+  allowed: true;
 }
 
 // ── Caps ──────────────────────────────────────────────────────────────────────
@@ -294,6 +336,12 @@ export const REFERENCE_LIMIT = 100;
 export const SEARCH_BLOB_LIMIT = 5_000;
 export const GITHUB_ITEM_LIMIT = 30;
 export const GITHUB_BODY_CHARACTERS = 4_000;
+/** Bytes of a web page read from the network, before decompression and after it. */
+export const WEB_BYTE_LIMIT = 2 * 1024 * 1024;
+/** Characters of a page's text returned to the researcher. */
+export const WEB_TEXT_LIMIT = 40_000;
+export const WEB_TIMEOUT_MS = 10_000;
+export const WEB_REDIRECT_LIMIT = 3;
 
 // ── The channel between the MCP server and the main process ─────────────────
 
@@ -349,7 +397,7 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
   additionalProperties: false,
 });
 
-export const RESEARCH_TOOL_DEFINITIONS: readonly ResearchToolDefinition[] = [
+export const RESEARCH_REPO_TOOL_DEFINITIONS: readonly ResearchToolDefinition[] = [
   {
     name: 'search',
     description: `Search file contents at one of the PR's commits with a regular expression (git grep -E). At most ${SEARCH_MATCH_LIMIT} matches.`,
@@ -415,3 +463,19 @@ export const RESEARCH_TOOL_DEFINITIONS: readonly ResearchToolDefinition[] = [
     ]),
   },
 ];
+
+/** The web tool a run with web pages in its budget lists beside the others. */
+export const RESEARCH_WEB_TOOL_DEFINITIONS: readonly ResearchToolDefinition[] = [
+  {
+    name: 'web_fetch',
+    description:
+      'Read a public https page as text, for an [external] question only. The address may carry public names only: package names, versions, public API names, error strings. Never code, file paths or names from this repository: such an address is refused. Cite the page by its url and quote a passage of its text.',
+    inputSchema: object({ url: { type: 'string' } }, ['url']),
+  },
+];
+
+/** The tools a run's MCP server lists: the repository's, and the web tool when its budget has web pages. */
+export const researchToolDefinitions = (budget: Pick<ResearchBudget, 'webPages'>): readonly ResearchToolDefinition[] =>
+  hasWebBudget(budget)
+    ? [...RESEARCH_REPO_TOOL_DEFINITIONS, ...RESEARCH_WEB_TOOL_DEFINITIONS]
+    : RESEARCH_REPO_TOOL_DEFINITIONS;

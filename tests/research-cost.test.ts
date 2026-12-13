@@ -662,3 +662,39 @@ void test('cross-file research: when every topic with questions is chore or test
   assert.match(researchActivityNote(outcome.summary), /tests or chores/);
   assert.match(researchText(outcome.summary), /tests or chores/);
 });
+
+void test('a web finding is never cached, and an external question with web lookups never reuses an answer found without them', async () => {
+  const PAGE = { url: 'https://example.dev/http-caching', finalUrl: 'https://example.dev/http-caching', text: 'A shared cache stores the response until it becomes stale.' };
+  const external = '[external] How long may a shared HTTP cache keep a response?';
+  const topics = [topic('slide-1', [external])];
+  const calls: boolean[] = [];
+  const runResearch: RunResearch = (_t, _questions, options) => {
+    calls.push(options.web === true);
+    const findings = options.web
+      ? [{ id: 'F1', kind: 'fact', claim: 'It keeps it until stale.', citations: [], web: [{ url: PAGE.url, quote: 'stores the response until it becomes stale' }], checked: 'read', question: 1 }]
+      : [];
+    return Promise.resolve<RawFindings>({
+      output: JSON.stringify({ findings }),
+      lookups: 2,
+      ...(options.web ? { web: { pages: [PAGE], searches: 1, refused: 0 } } : {}),
+    });
+  };
+  const cache = createFindingsCache(memoryStorage());
+  const run = (web: boolean) =>
+    runTopicResearch({
+      topics,
+      pr: pr(A, B),
+      deps: { runResearch, readAtRev, blobIds, cache },
+      change: LARGE,
+      web: web ? { available: true } : { available: false, reason: 'no checked web search' },
+    });
+  // Without web lookups, nothing is found: that answer is cached for runs without the web only.
+  await run(false);
+  await run(false);
+  assert.deepEqual(calls, [false]);
+  // With them, the question is researched again, and its web finding is not cached.
+  const first = await run(true);
+  assert.equal(first.findings.get('slide-1')?.[0].web?.[0].url, PAGE.url);
+  await run(true);
+  assert.deepEqual(calls, [false, true, true]);
+});

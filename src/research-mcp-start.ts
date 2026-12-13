@@ -1,5 +1,5 @@
 import { format } from 'node:util';
-import { runResearchMcpServer } from '../lib/research-mcp-server';
+import { runResearchMcpServer, runResearchSearchHook } from '../lib/research-mcp-server';
 import type { SingleInstance } from './single-instance';
 
 /**
@@ -10,6 +10,11 @@ import type { SingleInstance } from './single-instance';
  * that is not primary). It ends when its stdin closes.
  */
 export const RESEARCH_MCP_FLAG = '--gnosis-research-mcp';
+/**
+ * The same headless mode as Claude's PreToolUse hook for WebSearch (lib/research-mcp-server.ts
+ * `runResearchSearchHook`): it asks the main process whether a query may go out, prints the decision and exits.
+ */
+export const RESEARCH_HOOK_FLAG = '--gnosis-research-search-hook';
 
 /** Variables that may hold a GitHub token in a CLI's environment. The server never needs one. */
 const TOKEN_VARIABLES = [
@@ -44,7 +49,7 @@ export function researchModeSwitches(
   return switches;
 }
 
-export function startResearchMcpMode(app: ResearchModeApp): SingleInstance {
+export function startResearchMcpMode(app: ResearchModeApp, mode: 'server' | 'hook' = 'server'): SingleInstance {
   // Stdout carries JSON-RPC: every log goes to stderr, from here on and from any module that loads after this one.
   const output = process.stdout;
   for (const level of ['log', 'info', 'debug', 'warn'] as const)
@@ -67,7 +72,8 @@ export function startResearchMcpMode(app: ResearchModeApp): SingleInstance {
   } catch {
     /* Cosmetic. */
   }
-  void runResearchMcpServer({ input: process.stdin, output, env: process.env }).then(
+  const run = mode === 'hook' ? runResearchSearchHook : runResearchMcpServer;
+  void run({ input: process.stdin, output, env: process.env }).then(
     () => app.exit(0),
     (error: unknown) => {
       process.stderr.write(`[research] ${error instanceof Error ? error.message : String(error)}\n`);

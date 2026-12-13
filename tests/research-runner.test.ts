@@ -11,14 +11,14 @@ import type { Octokit } from '@octokit/rest';
 import { buildGroundingMaterial, checkGrounding } from '../lib/explanation-grounding';
 import { groundExplanationSections } from '../lib/explanation-grounding-pass';
 import type { GenerateOptions } from '../lib/provider';
-import { ResearchUnavailableError, type ResearchPr, type ResearchRunOptions } from '../lib/research-findings';
-import { runResearchMcpServer } from '../lib/research-mcp-server';
+import { checkFindings, parseFindings, ResearchUnavailableError, type ResearchPr, type ResearchRunOptions } from '../lib/research-findings';
+import { runResearchMcpServer, runResearchSearchHook } from '../lib/research-mcp-server';
 import { runTopicResearch, sectionFindingMaterial } from '../lib/research-pipeline';
 import { findingsBlock, normalizeOpenQuestions, researcherMessage, researcherSystem } from '../lib/research-prompt';
 import { createResearchRepos } from '../src/research-repo';
 import { createResearchRunner, researchCallBudget, resultRevs, RESEARCH_WRITE_MARGIN_MS } from '../src/research-runner';
 import { createResearchService, type ResearchRun } from '../src/research-service';
-import { RESEARCH_TOOL_DEFINITIONS } from '../lib/research-tools-types';
+import { RESEARCH_REPO_TOOL_DEFINITIONS } from '../lib/research-tools-types';
 
 /**
  * The research runner (src/research-runner.ts) against a real research service over a temporary Git repository: a
@@ -109,7 +109,7 @@ function fakeGitHub() {
 }
 
 /** A real research service on the served repository; every run it starts is recorded with its dispose count. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, extra: Partial<Parameters<typeof createResearchService>[0]> = {}) {
   const repo = await served(t);
   const repos = createResearchRepos({
     directory: () => path.join(repo.root, 'research'),
@@ -132,6 +132,7 @@ async function fixture(t: TestContext) {
           )
       ),
     server: () => ({ command: 'unused', args: [] }),
+    ...extra,
   });
   t.after(() => service.dispose());
   const runs: { run: ResearchRun; disposed: number; directory?: string }[] = [];
@@ -545,7 +546,7 @@ void test('end to end: planned questions, research, checked findings, the writer
 
 void test('the researcher prompt names exactly the tools the MCP server defines', () => {
   const prompt = researcherSystem(10);
-  const defined = new Set(RESEARCH_TOOL_DEFINITIONS.map((tool) => tool.name as string));
+  const defined = new Set(RESEARCH_REPO_TOOL_DEFINITIONS.map((tool) => tool.name as string));
   for (const name of defined) assert.match(prompt, new RegExp(`\\b${name}\\b`), `the prompt names ${name}`);
   // Every tool-like name (snake_case) the prompt mentions is a defined tool, so a renamed tool cannot linger.
   const mentioned = [...prompt.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]);
@@ -628,4 +629,179 @@ void test('each tool call reaches onToolCall with its input, and its result or e
   );
   assert.match(String((calls[0].result as { text?: string }).text), /applyDiscount/);
   assert.match(calls[1].error ?? '', /No file/);
+});
+
+// ── Web lookups ─────────────────────────────────────────────────────────────
+
+const WEB_PAGE_TEXT =
+  'RangeError: The value is outside the range of allowed values. A RangeError is thrown when a number is outside the range a function accepts.';
+
+/** A web-capable service: the hook command is set, and pages come from a stub instead of the network. */
+async function webFixture(t: TestContext) {
+  const fetched: string[] = [];
+  const base = await fixture(t, {
+    server: () => ({ command: 'unused', args: [], hookArgs: ['--hook'] }),
+    fetchPage: (url) => {
+      fetched.push(url);
+      return Promise.resolve({ url, finalUrl: url, title: 'RangeError', text: WEB_PAGE_TEXT, truncated: false });
+    },
+  });
+  return { ...base, fetched };
+}
+
+/**
+ * Claude with web lookups, faked: WebSearch runs the real hook against the run's channel, and the stream reports the
+ * call and its result as Claude's would. `bypass` reports a search that ran without asking the hook.
+ */
+function fakeWebClaude(script: (tools: {
+  call: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+  search: (query: string, options?: { bypass?: boolean }) => Promise<string>;
+}) => Promise<string>) {
+  const seen: GenerateOptions[] = [];
+  const generate = async (options: GenerateOptions) => {
+    seen.push(options);
+    const args = options.researchTools?.args ?? [];
+    const config = JSON.parse(await fs.readFile(args[args.indexOf('--mcp-config') + 1], 'utf8')) as {
+      mcpServers: { gnosis_research: { env: Record<string, string> } };
+    };
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const waiting = new Map<number, (response: McpResponse) => void>();
+    readline.createInterface({ input: output }).on('line', (line) => {
+      const response = JSON.parse(line) as McpResponse;
+      waiting.get(response.id)?.(response);
+    });
+    const done = runResearchMcpServer({ input, output, env: config.mcpServers.gnosis_research.env });
+    let serial = 0;
+    const request = (method: string, params: unknown) =>
+      new Promise<McpResponse>((resolve) => {
+        const id = ++serial;
+        waiting.set(id, resolve);
+        input.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    await request('initialize', { protocolVersion: '2025-06-18' });
+    const call = async (name: string, toolArgs: Record<string, unknown>) => {
+      const response = await request('tools/call', { name, arguments: toolArgs });
+      const text = response.result?.content?.[0]?.text ?? response.error?.message ?? '';
+      if (response.result?.isError || response.error) throw new Error(text);
+      return JSON.parse(text) as unknown;
+    };
+    let searches = 0;
+    const search = async (query: string, { bypass = false } = {}) => {
+      const id = `search-${++searches}`;
+      options.onToolCall?.({ id, name: 'WebSearch', input: { query } });
+      let decision = 'allow';
+      if (!bypass) {
+        const hookIn = new PassThrough();
+        const hookOut = new PassThrough();
+        let printed = '';
+        hookOut.on('data', (chunk: Buffer) => (printed += chunk.toString('utf8')));
+        hookIn.end(JSON.stringify({ tool_name: 'WebSearch', tool_input: { query } }));
+        await runResearchSearchHook({ input: hookIn, output: hookOut, env: options.researchTools?.env ?? {} });
+        decision = (JSON.parse(printed) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput
+          .permissionDecision;
+      }
+      options.onToolResult?.({ id, output: decision === 'allow' ? 'results' : 'denied', isError: decision !== 'allow' });
+      return decision;
+    };
+    try {
+      return await script({ call, search });
+    } finally {
+      input.end();
+      await done;
+    }
+  };
+  return { seen, generate };
+}
+
+const EXTERNAL = ['[external] When does a JavaScript RangeError get thrown?'];
+const webOptions = (pr: ResearchPr): ResearchRunOptions => ({
+  ...options(pr),
+  content: researcherMessage(TOPIC, EXTERNAL, pr),
+  systemPrompt: researcherSystem(10, { web: true }),
+  web: true,
+});
+
+void test('an external question’s run checks every query and address, and its web finding must quote a page it read', async (t) => {
+  const { service, repos, github, pr, fetched } = await webFixture(t);
+  const claude = fakeWebClaude(async ({ call, search }) => {
+    assert.equal(await search('applyDiscount RangeError'), 'deny', 'a name from the PR is refused');
+    assert.equal(await search('JavaScript RangeError thrown when'), 'allow');
+    await assert.rejects(call('web_fetch', { url: 'https://example-search.dev/?q=applyDiscount' }), /Refused/);
+    await assert.rejects(call('web_fetch', { url: 'http://developer.mozilla.org/RangeError' }), /Refused/);
+    await call('web_fetch', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError' });
+    return JSON.stringify({
+      findings: [
+        {
+          id: 'F1',
+          kind: 'fact',
+          claim: 'A RangeError is thrown when a number is outside the range a function accepts.',
+          citations: [],
+          web: [
+            {
+              url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError',
+              quote: 'thrown when a number is outside the range a function accepts',
+            },
+          ],
+          checked: 'read the RangeError reference',
+          question: 1,
+        },
+        {
+          id: 'F2',
+          kind: 'fact',
+          claim: 'A RangeError is thrown for any invalid argument.',
+          citations: [],
+          web: [{ url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError', quote: 'thrown for any invalid argument at all' }],
+          checked: 'guessed',
+        },
+      ],
+    });
+  });
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => claude.generate });
+  const raw = await runner.runResearch(TOPIC, EXTERNAL, webOptions(pr));
+  const args = claude.seen[0].researchTools?.args ?? [];
+  assert.equal(args[args.indexOf('--tools') + 1], 'WebSearch');
+  assert.equal(fetched.length, 1, 'only the checked address was fetched');
+  assert.deepEqual({ searches: raw.web?.searches, pages: raw.web?.pages.length, refused: raw.web?.refused }, {
+    searches: 1,
+    pages: 1,
+    refused: 3,
+  });
+  const parsed = parseFindings(raw.output, TOPIC.id);
+  const checked = await checkFindings(parsed.findings, { readAtRev: runner.readAtRev, pr, webPages: raw.web?.pages });
+  assert.deepEqual(
+    checked.verdicts.map((verdict) => verdict.outcome),
+    ['kept', 'dropped']
+  );
+});
+
+void test('a web search that ran without the hook’s allow throws the call’s answer away', async (t) => {
+  const { service, repos, github, pr } = await webFixture(t);
+  const claude = fakeWebClaude(async ({ search }) => {
+    await search('JavaScript RangeError', { bypass: true });
+    return '{"findings": []}';
+  });
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => claude.generate });
+  await assert.rejects(runner.runResearch(TOPIC, EXTERNAL, webOptions(pr)), /without Gnosis/);
+});
+
+void test('a question that is not external gets no web tools, and Codex gets none at all', async (t) => {
+  const { service, repos, github, pr, runs } = await webFixture(t);
+  const seen: GenerateOptions[] = [];
+  const generate = (options: GenerateOptions) => {
+    seen.push(options);
+    return Promise.resolve('{"findings": []}');
+  };
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => generate });
+  const internal = await runner.runResearch(TOPIC, QUESTIONS, options(pr));
+  assert.equal(internal.web, undefined);
+  assert.equal(seen[0].researchTools?.args[seen[0].researchTools.args.indexOf('--tools') + 1], '');
+  const codex = await runner.runResearch(TOPIC, EXTERNAL, {
+    ...webOptions(pr),
+    model: { provider: 'codex', model: 'gpt-5.5' as GenerateOptions['model'] },
+  });
+  assert.equal(codex.web, undefined);
+  assert.ok(codex.webSkipped);
+  assert.ok(!(seen[1].researchTools?.args ?? []).join(' ').includes('web_'));
+  assert.equal(runs.at(-1)?.run.web(), undefined);
 });

@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { citationUrl, findingChipLabel } from '../lib/finding-chips';
+import { citationUrl, findingChipLabel, findingWebUrl } from '../lib/finding-chips';
 import { readSavedFindings, type SavedFinding } from '../lib/research-findings';
 
 /** The explanation's checked findings and its PR address, for the citation chips (lib/finding-chips.ts). */
@@ -22,10 +22,11 @@ export function FindingChip({ id, children }: { id: string; children?: ReactNode
   if (!finding) return null;
   const label = findingChipLabel(finding);
   const citation = finding.citations.at(0);
-  const url = citation ? citationUrl(citation, source.prUrl) : undefined;
+  const web = findingWebUrl(finding);
+  const url = citation ? citationUrl(citation, source.prUrl) : web;
   const where = citation
     ? `${citation.path}:${citation.startLine}${citation.endLine > citation.startLine ? `-${citation.endLine}` : ''} at ${citation.rev.slice(0, 7)}`
-    : 'the PR description';
+    : (web ?? 'the PR description');
   const title = `${finding.kind === 'author-claim' ? 'The author says: ' : ''}${finding.claim}\n${where}`;
   if (!url)
     return (

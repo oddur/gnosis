@@ -13,6 +13,7 @@ import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
 import { readVerification, researchText, verificationNote } from '../lib/explanation-verification';
 import { ResearchUnavailableError, type RawFindings, type ReadAtRev, type RunResearch } from '../lib/research-findings';
 import {
+  cacheQuestion,
   findingMaterial,
   openPoints,
   researchActivityNote,
@@ -600,4 +601,102 @@ void test('open points are cut to the length the export uses', () => {
   );
   assert.equal(point.length, 600);
   assert.ok(point.endsWith('…'));
+});
+
+// ── Web lookups ─────────────────────────────────────────────────────────────
+
+const WEB_URL = 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Caching';
+const webTopics: ResearchTopicInput[] = [
+  { ...topics[0], openQuestions: ['[external] How long may a shared HTTP cache keep a response?'] },
+  topics[2],
+];
+
+void test('only a call with an external question gets web lookups, and its web findings are checked against its pages', async () => {
+  const calls: { topic: string; web: boolean; prompt: string }[] = [];
+  const runResearch: RunResearch = (topic, _questions, options) => {
+    calls.push({ topic: topic.id, web: options.web === true, prompt: options.systemPrompt });
+    if (!options.web) return Promise.resolve(answer([]));
+    return Promise.resolve({
+      ...answer([
+        {
+          id: 'F1',
+          kind: 'fact',
+          claim: 'A shared cache may keep a response until it is stale.',
+          citations: [],
+          web: [{ url: WEB_URL, quote: 'a shared cache stores the response until it becomes stale' }],
+          checked: 'read the caching guide',
+        },
+        {
+          id: 'F2',
+          kind: 'fact',
+          claim: 'A shared cache keeps a response forever.',
+          citations: [],
+          web: [{ url: WEB_URL, quote: 'a shared cache keeps the response forever' }],
+          checked: 'guessed',
+        },
+      ]),
+      web: {
+        pages: [{ url: WEB_URL, finalUrl: WEB_URL, text: 'In short, a shared cache stores the response until it becomes stale.' }],
+        searches: 1,
+        refused: 1,
+        refusal: '"PriceCache" names something in this repository',
+      },
+    });
+  };
+  const outcome = await runTopicResearch({
+    topics: webTopics,
+    pr: PR,
+    deps: { runResearch, readAtRev },
+    web: { available: true },
+  });
+  const byTopic = new Map(calls.map((call) => [call.topic, call]));
+  assert.equal(byTopic.get('slide-1')?.web, true);
+  assert.match(byTopic.get('slide-1')?.prompt ?? '', /web_fetch/);
+  assert.equal(byTopic.get('slide-3')?.web, false);
+  assert.doesNotMatch(byTopic.get('slide-3')?.prompt ?? '', /web_fetch/);
+  assert.deepEqual(
+    (outcome.findings.get('slide-1') ?? []).map((finding) => finding.web?.[0].url),
+    [WEB_URL]
+  );
+  assert.equal(outcome.summary.dropped, 1);
+  assert.deepEqual(outcome.summary.web, {
+    searches: 1,
+    pages: 1,
+    refused: 1,
+    refusal: '"PriceCache" names something in this repository',
+  });
+  assert.match(researchActivityNote(outcome.summary), /web/);
+  assert.match(researchText(outcome.summary), /web/);
+  // Saved and read back, the web counts survive; malformed ones are dropped.
+  const base = { context: {}, grounding: emptyGroundingStats() };
+  assert.deepEqual(readVerification({ ...base, research: true, researchRun: outcome.summary })?.researchRun?.web, outcome.summary.web);
+  assert.equal(
+    readVerification({ ...base, research: true, researchRun: { ...outcome.summary, web: { searches: -1 } } })?.researchRun?.web,
+    undefined
+  );
+});
+
+void test('a provider that cannot run checked web lookups researches external questions without them, and says so', async () => {
+  const webs: boolean[] = [];
+  const runResearch: RunResearch = (_topic, _questions, options) => {
+    webs.push(options.web === true);
+    return Promise.resolve(answer([fact]));
+  };
+  const outcome = await runTopicResearch({
+    topics: webTopics,
+    pr: PR,
+    deps: { runResearch, readAtRev },
+    web: { available: false, reason: 'Codex’s web search cannot be checked by Gnosis before it runs' },
+  });
+  assert.deepEqual(webs, [false, false]);
+  assert.equal(outcome.summary.web, undefined);
+  assert.ok(outcome.summary.webSkipped);
+  assert.match(researchActivityNote(outcome.summary), /no web lookups/);
+  assert.match(researchText(outcome.summary), /no web lookups/);
+});
+
+void test('an external question’s cached answer is not reused across runs with and without web lookups', () => {
+  const external = '[external] How long may a shared HTTP cache keep a response?';
+  assert.notEqual(cacheQuestion(external, true), cacheQuestion(external, false));
+  assert.equal(cacheQuestion('Who reads ttlMs?', true), cacheQuestion('Who reads ttlMs?', false));
 });

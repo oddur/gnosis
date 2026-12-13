@@ -17,7 +17,7 @@ import { DEFAULT_CODE_INTELLIGENCE, codeIntelligenceSettings, type CodeIntellige
 import { CodeIntelligenceSettings } from './CodeIntelligenceSettings';
 import { Button } from './ui/button';
 import { Toggle, SettingRow } from './SettingsControls';
-import { ResearchSettings } from './ResearchSettings';
+import { ResearchSettings, SinglePassWebSetting } from './ResearchSettings';
 import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { UsageHistorySettings } from './UsageHistorySettings';
@@ -775,21 +775,6 @@ export function SettingsDialog({
             </Tabs.Content>
             <Tabs.Content value="review" className="settings-panel">
               <SettingRow
-                label="Web search and context (Claude only)"
-                description="Let Claude search the web and fetch GitHub context during generation. More thorough, but slower."
-              >
-                <Toggle
-                  checked={enableTools}
-                  ariaLabel="Enable AI tools"
-                  onChange={() => {
-                    const next = !enableTools;
-                    setEnableTools(next);
-                    saveField({ enableTools: next });
-                  }}
-                />
-              </SettingRow>
-
-              <SettingRow
                 label="Write sections in parallel"
                 description="Write several explanation sections at once. This can speed up large explanations and uses concurrent AI requests."
               >
@@ -803,6 +788,15 @@ export function SettingsDialog({
                   }}
                 />
               </SettingRow>
+
+              <SinglePassWebSetting
+                enabled={enableTools}
+                parallel={parallelReview}
+                onChange={(next) => {
+                  setEnableTools(next);
+                  saveField({ enableTools: next });
+                }}
+              />
 
               <ResearchSettings
                 mode={research}
