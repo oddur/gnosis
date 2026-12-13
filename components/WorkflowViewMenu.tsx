@@ -43,7 +43,7 @@ export function WorkflowViewMenu({
               Tab to a job, then press Enter to open it. Escape in details returns to the job. Groups expand with Enter.
               Show dependencies keeps this job, its prerequisites, and its dependants.
             </p>
-            <p>Arrows follow workflow prerequisites. Pan to explore, or use Fit entire workflow to see its shape.</p>
+            <p>Choose Trace in job details to follow dependencies from top to bottom. Pan to explore, or use Fit entire workflow to see its shape.</p>
           </details>
           <fieldset className="workflow-visibility">
             <legend>Visible jobs</legend>

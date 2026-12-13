@@ -271,8 +271,19 @@ void app
       await js('document.querySelector(\'.workflow-job-open[aria-label="Tests / macOS: Failed"]\').click()');
       await wait("document.querySelector('.check-detail:not([hidden]) h2')?.textContent.includes('Tests / macOS')");
       await wait("!!document.querySelector('.check-steps')");
-      assert.ok(await js("document.querySelector('.check-detail:not([hidden])').textContent.includes('Load log')"));
+      await wait(`document.querySelector('.workflow-evidence pre')?.textContent.includes('FAIL reconnect.test.ts')`);
+      await js(`(()=>{
+        const field=document.querySelector('[aria-label="Find in job log"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'expected');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+      await wait(`document.querySelector('.workflow-evidence mark')?.textContent.includes('Expected 0 commands')`);
+      await graphSettled();
       await capture('detail-light');
+      await js(`document.querySelector('.evidence-location button').click()`);
+      await wait(`!!document.querySelector('[aria-label="Annotated source"] [data-selected]')`);
+      assert.equal(await js(`document.querySelector('.evidence-line[data-selected] i').textContent`),'35');
+      await capture('graph-source-light');
       await js('document.querySelector(\'[aria-label="Close job details"]\').click()');
       await click('Collapse Platform tests');
       await wait("document.querySelectorAll('.workflow-job').length===4");
@@ -624,7 +635,20 @@ void app
         false,
         'Focus excludes sibling branches'
       );
+      await wait(`!!document.querySelector('.workflow-trace-toggle') && !!document.querySelector('.workflow-graph-view[data-trace]')`);
+      await graphSettled();
+      assert.ok(await js(`(()=>{
+        const rect=id=>document.querySelector('[data-id="'+id+'"] .workflow-job').getBoundingClientRect();
+        const build=rect('build-macos'),publish=rect('publish');
+        return ['semantic-version','define-release-channel'].every(id=>rect(id).bottom<build.top) &&
+          build.bottom<publish.top && Math.abs(build.left-publish.left)<1;
+      })()`),'Trace puts both prerequisites before the build and its dependent after it');
       await capture('dependencies-focus-dark');
+      await js(`document.querySelector('.workflow-trace-toggle').click()`);
+      await wait(`document.querySelectorAll('.workflow-job').length===23 && !!document.querySelector('.workflow-trace-toggle')`);
+      await js(`document.querySelector('.workflow-trace-toggle').click()`);
+      await wait(`document.querySelectorAll('.workflow-job').length===4 && !!document.querySelector('.workflow-graph-view[data-trace]')`);
+      assert.equal(await js('window.graphNetworkCalls'),0,'Trace uses the prepared graph');
       assert.ok(
         await js(
           `document.querySelector('.workflow-scope-status').textContent.includes('Failed prerequisites outside this view')`

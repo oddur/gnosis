@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ScanSearch, Workflow } from 'lucide-react';
 import { Button } from './ui/button';
 
 export interface WorkflowRelation {
@@ -16,6 +16,8 @@ export function WorkflowDetailNavigation({
   dependants,
   onReveal,
   onClose,
+  onTrace,
+  tracing,
   showRelations = true,
 }: {
   /** External checks have no dependency data, so there is nothing to summarise. */
@@ -27,6 +29,8 @@ export function WorkflowDetailNavigation({
   dependants: WorkflowRelation[];
   onReveal: (id: string) => void;
   onClose: () => void;
+  onTrace?: () => void;
+  tracing?: boolean;
 }) {
   const summary = [
     prerequisites.length ? `Needs: ${prerequisites.map((n) => n.name).join(', ')}` : 'No mapped prerequisites',
@@ -44,7 +48,7 @@ export function WorkflowDetailNavigation({
     >
       <nav className="workflow-issue-navigation" aria-label="Navigate workflow issues">
         <Button size="sm" variant="ghost" aria-label="Previous issue" disabled={!count} onClick={() => onMove(-1)}>
-          <ArrowLeft size={14} /> Previous
+          <ArrowLeft size={14} /> <span>Previous</span>
         </Button>
         <span role="status">
           {position >= 0
@@ -54,8 +58,27 @@ export function WorkflowDetailNavigation({
               : 'No issues in view'}
         </span>
         <Button size="sm" variant="ghost" aria-label="Next issue" disabled={!count} onClick={() => onMove(1)}>
-          Next <ArrowRight size={14} />
+          <span>Next</span> <ArrowRight size={14} />
         </Button>
+        {onTrace && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="workflow-trace-toggle"
+            onClick={onTrace}
+            title={tracing ? 'Return to the full workflow' : 'Trace prerequisites and dependants'}
+          >
+            {tracing ? (
+              <>
+                <Workflow size={14} /> Full graph
+              </>
+            ) : (
+              <>
+                <ScanSearch size={14} /> Trace
+              </>
+            )}
+          </Button>
+        )}
       </nav>
       {showRelations && (
         <details className="workflow-detail-relations">
