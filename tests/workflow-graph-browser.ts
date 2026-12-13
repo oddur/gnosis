@@ -22,8 +22,9 @@ void app
       webPreferences: { backgroundThrottling: false },
     });
     const errors: string[] = [];
+    let lastCheckpoint = 'startup';
     win.webContents.on('console-message', ({ level, message }) => {
-      if (level === 'error') errors.push(message);
+      if (level === 'error') errors.push(`After ${lastCheckpoint}: ${message}`);
     });
     const js = async <T = unknown>(code: string): Promise<T> => {
       try {
@@ -78,6 +79,7 @@ void app
       );
     const capture = async (name: string, settle = true) => {
       if (settle) await painted();
+      lastCheckpoint = name;
       const dir = path.resolve('.impeccable/review/workflow-graph');
       if (!screenshotsEnabled()) return;
       fs.mkdirSync(dir, { recursive: true });

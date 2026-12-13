@@ -186,10 +186,19 @@ function JobCard({ id, data }: NodeProps<JobNode>) {
     const text = annotationText.current;
     if (!text) return;
     const measure = () => setAnnotationOverflow(text.scrollHeight > text.clientHeight + 1);
-    const observer = settledObserver(measure);
+    // The expand button takes space away from the text being observed. Commit its
+    // visibility outside resize delivery so the new text height gets its own pass.
+    let frame = 0;
+    const observer = settledObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     observer.observe(text);
     measure();
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [insight?.annotation?.message, insight?.annotation?.title, item.annotationsExpanded]);
   const job = item.jobs.length === 1 && !item.stage && !item.collapsed ? item.jobs[0] : undefined;
   const steps = job && !data.tracing ? workflowJobSteps(job) : [];

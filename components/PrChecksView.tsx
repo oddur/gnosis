@@ -91,9 +91,18 @@ export function PrChecksView({
   const [graphToolbar, setGraphToolbar] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!panes.current) return;
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width <= 650));
+    // Changing the inspector mode updates graph nodes and their observed bounds.
+    // Avoid re-rendering the graph in the ResizeObserver delivery that triggered it.
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setNarrow(entry.contentRect.width <= 650));
+    });
     observer.observe(panes.current);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
   const closeGraphDetails = () => {
     restoreGraphFocus.current = true;
