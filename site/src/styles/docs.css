@@ -62,10 +62,13 @@
 }
 
 /* Search (Pagefind). */
+.docs-search {
+  position: relative;
+}
 .docs-search input {
   width: 100%;
   min-height: 40px;
-  padding: 8px 12px;
+  padding: 8px 36px 8px 12px;
   border: 1px solid #aebddc;
   border-radius: 6px;
   background: var(--paper);
@@ -80,6 +83,27 @@
   outline: 3px solid #3865df;
   outline-offset: 2px;
 }
+.docs-search-key {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid #c3cde0;
+  border-radius: 4px;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  pointer-events: none;
+}
+.docs-search input:focus ~ .docs-search-key,
+.docs-search input:not(:placeholder-shown) ~ .docs-search-key {
+  display: none;
+}
 .docs-search-status {
   font-size: 12px;
   color: var(--muted);
@@ -87,12 +111,11 @@
 .docs-search-status:not(:empty) {
   margin-top: 6px;
 }
+/* The list has no scroll box of its own: the sidebar scrolls. */
 .docs-search-results {
   list-style: none;
   margin: 6px 0 0;
   padding: 4px;
-  max-height: 60vh;
-  overflow-y: auto;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -103,15 +126,23 @@
   padding: 8px 10px;
   border-radius: 6px;
 }
-.docs-search-results a:hover {
+.docs-search-results a:hover,
+.docs-search-results a:focus-visible {
   background: #edf2ff;
+}
+.docs-search-results a:focus-visible {
+  outline: 2px solid #3865df;
+  outline-offset: -2px;
 }
 .docs-search-results strong {
   font-size: 14px;
   font-weight: 550;
   color: var(--blue);
 }
-.docs-search-results span {
+.docs-search-section {
+  font-weight: 450;
+}
+.docs-search-excerpt {
   font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
@@ -556,6 +587,9 @@
   }
 }
 @media (max-width: 760px) {
+  .docs-search-key {
+    display: none;
+  }
   .docs {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;

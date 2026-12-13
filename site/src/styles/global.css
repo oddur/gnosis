@@ -886,10 +886,17 @@ code {
   .desktop-only {
     display: none;
   }
+  /* On a phone, the opening's "See it on a real PR" is the one filled button. The header's Download is outlined. */
   .nav-download {
     font-size: 13px;
     padding: 10px 13px;
     min-height: 40px;
+    background: var(--paper);
+    color: var(--blue);
+    border: 1px solid #aebddc;
+  }
+  .nav-download:hover {
+    background: var(--selected);
   }
   .nav-download svg {
     width: 16px;
@@ -1523,11 +1530,13 @@ h2 .preview-tag {
   padding-top: 6px;
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   font-size: 14px;
 }
 .showcase-open {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -1941,10 +1950,6 @@ h2 .preview-tag {
   margin-top: 8px;
   gap: 8px;
 }
-.showcase-item.is-lead .showcase-shows li {
-  padding: 5px 12px;
-  font-size: 14px;
-}
 
 /* ---------------------------------------------------------------- tour video (components/TourVideo.astro) */
 .tour-section {
@@ -2094,6 +2099,25 @@ h2 .preview-tag {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* On a phone, the label would cover the poster: only the round icon shows. The label stays the button's name. */
+@media (max-width: 600px) {
+  .tour-play-icon {
+    width: 56px;
+    height: 56px;
+  }
+  .tour-play-icon svg {
+    width: 22px;
+    height: 22px;
+  }
+  .tour-play-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
 .tour-player video:focus-visible {
   outline: 3px solid #3865df;
   outline-offset: -3px;
@@ -2109,16 +2133,24 @@ h2 .preview-tag {
 }
 
 /* ---------------------------------------------------------------- opening: the copy above a full-width Brief */
+/* One column up to 1100 px. Wider, the headline, facts and release line sit on the left and the lead and actions on
+   the right, so both columns end at about the same height and the Brief starts in the first screen. */
 .product-intro {
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 32px 64px;
+  gap: 0;
   padding-block: 40px 36px;
 }
 .product-intro h1 {
   font-size: clamp(2.5rem, 4.4vw, 4rem);
-  max-width: 13ch;
+  max-width: 22ch;
   margin: 0;
+}
+.product-intro-copy {
+  margin-top: 20px;
+}
+.product-intro-copy > .intro-lead {
+  max-width: 60ch;
 }
 .intro-actions {
   margin-top: 24px;
@@ -2126,6 +2158,43 @@ h2 .preview-tag {
 .intro-facts {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), max-content));
   margin-top: 24px;
+}
+/* One column on a laptop or tablet: the facts run in one line. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .intro-facts {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 20px;
+  }
+}
+@media (min-width: 1101px) {
+  .product-intro {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas:
+      'title copy'
+      'facts copy'
+      'release copy';
+    column-gap: 64px;
+  }
+  .product-intro h1 {
+    grid-area: title;
+    max-width: 13ch;
+  }
+  .product-intro-copy {
+    grid-area: copy;
+    margin-top: 0;
+  }
+  .product-intro-copy > .intro-lead {
+    max-width: 44ch;
+  }
+  .intro-facts {
+    grid-area: facts;
+    margin-top: 32px;
+  }
+  .product-intro .release-callout {
+    grid-area: release;
+  }
 }
 .intro-shot {
   padding-bottom: 56px;
@@ -2143,8 +2212,6 @@ h2 .preview-tag {
 }
 @media (max-width: 900px) {
   .product-intro {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
     padding-block: 24px 28px;
   }
   .product-intro h1 {
@@ -2207,19 +2274,21 @@ h2 .preview-tag {
   gap: 0;
   overflow: hidden;
 }
+/* Every thumbnail fills a box of a fixed shape (16:9 in the rows, the card's height beside the text), and the image
+   fits inside it. A tall diagram cannot make its card taller, so the text below the thumbnails lines up. */
 .showcase-thumb {
-  display: grid;
-  place-items: center;
+  display: flex;
   aspect-ratio: 16 / 9;
+  min-height: 0;
   padding: 10px;
+  overflow: hidden;
   background: #fdfdfe;
   border-bottom: 1px solid #dbe2f0;
 }
 .showcase-thumb img {
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
   object-fit: contain;
 }
 .showcase-body {
@@ -2455,14 +2524,10 @@ h2 .preview-tag {
   margin-top: 20px;
   font-size: 14px;
   line-height: 2;
-  max-width: 64ch;
 }
 .release-callout-label {
-  margin-right: 10px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--blue);
-  color: white;
+  margin-right: 12px;
+  color: var(--muted);
   font-size: 13px;
   font-weight: 550;
   white-space: nowrap;

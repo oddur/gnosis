@@ -1,10 +1,24 @@
 // Search over the docs (components/docs/DocsSearch.astro). Pagefind's index exists only on the built site.
+// Each result links to the section that matched (Pagefind's first sub-result), not to the top of the page.
+// Keys: "/" moves to the search box. ArrowDown and ArrowUp move through the results. Escape clears the search and
+// goes back to the box.
 // Pagefind loads through window.loadPagefind, which the component defines in an inline script: an import() in this
 // bundled module would get Vite's preload helper, and Astro inlines that helper with __VITE_PRELOAD__ unreplaced.
+interface PagefindSubResult {
+  url: string;
+  title: string;
+  excerpt: string;
+}
 interface PagefindResult {
-  data: () => Promise<{ url: string; excerpt: string; meta: { title?: string } }>;
+  data: () => Promise<{
+    url: string;
+    excerpt: string;
+    meta: { title?: string };
+    sub_results?: PagefindSubResult[];
+  }>;
 }
 interface Pagefind {
+  options: (options: { excerptLength?: number }) => Promise<void>;
   search: (query: string) => Promise<{ results: PagefindResult[] } | null>;
   debouncedSearch: (query: string, options?: object, ms?: number) => Promise<{ results: PagefindResult[] } | null>;
 }
@@ -19,10 +33,16 @@ if (root && input && list && status) {
   const load = () =>
     (pagefind ??= (
       (window as { loadPagefind?: () => Promise<Pagefind> }).loadPagefind?.() ?? Promise.reject(new Error('No loader'))
-    ).catch(() => {
-      pagefind = undefined;
-      return undefined;
-    }));
+    )
+      .then(async (loaded) => {
+        // About 16 words: two or three lines in the sidebar.
+        await loaded.options({ excerptLength: 16 });
+        return loaded;
+      })
+      .catch(() => {
+        pagefind = undefined;
+        return undefined;
+      }));
   input.addEventListener('focus', () => void load(), { once: true });
   let latest = 0;
   input.addEventListener('input', async () => {
@@ -49,14 +69,24 @@ if (root && input && list && status) {
     if (run !== latest) return;
     list.replaceChildren(
       ...pages.map((page) => {
+        // The first sub-result is the section with the best match. A page without headings has none.
+        const hit = page.sub_results?.[0] ?? page;
+        const pageTitle = page.meta.title ?? page.url;
         const item = document.createElement('li');
         const link = document.createElement('a');
-        link.href = page.url;
+        link.href = hit.url;
         const title = document.createElement('strong');
-        title.textContent = page.meta.title ?? page.url;
+        title.textContent = pageTitle;
+        if ('title' in hit && hit.title && hit.title !== pageTitle) {
+          const section = document.createElement('span');
+          section.className = 'docs-search-section';
+          section.textContent = hit.title;
+          title.append(' › ', section);
+        }
         const excerpt = document.createElement('span');
+        excerpt.className = 'docs-search-excerpt';
         // Pagefind's excerpt is text from these docs, escaped, with <mark> around the matches.
-        excerpt.innerHTML = page.excerpt;
+        excerpt.innerHTML = hit.excerpt;
         link.append(title, excerpt);
         item.append(link);
         return item;
@@ -67,11 +97,38 @@ if (root && input && list && status) {
       ? `${found.results.length} ${found.results.length === 1 ? 'page' : 'pages'} found`
       : 'No pages found';
   });
-  input.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && input.value) {
-      input.value = '';
-      input.dispatchEvent(new Event('input'));
+  const links = () => [...list.querySelectorAll<HTMLAnchorElement>('a')];
+  const clear = () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    input.focus();
+  };
+  // Arrow keys move the focus: from the box into the results, between results, and from the first result back up.
+  root.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const all = links();
+    const at = all.indexOf(document.activeElement as HTMLAnchorElement);
+    if (event.key === 'ArrowDown' && !list.hidden && all.length) {
+      event.preventDefault();
+      all[Math.min(at + 1, all.length - 1)].focus();
+    } else if (event.key === 'ArrowUp' && at >= 0) {
+      event.preventDefault();
+      if (at === 0) input.focus();
+      else all[at - 1].focus();
+    } else if (event.key === 'Escape' && (input.value || at >= 0)) {
+      event.preventDefault();
+      clear();
     }
+  });
+  // "/" moves to the search box, unless the focus is in a field or the box is not on screen (the phone layout).
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (!input.getClientRects().length) return;
+    event.preventDefault();
+    input.focus();
+    input.select();
   });
 }
 

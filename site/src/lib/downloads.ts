@@ -63,7 +63,8 @@ export const brewCommand = 'brew tap oddur/gnosis && brew install --cask gnosis'
 
 /**
  * The release that the homepage's "New in …" line names (components/ReleaseCallout.astro). For the next release,
- * change these two values and the highlights in that component.
+ * change this value and the highlights in that component. The notes link opens the release on the changelog page,
+ * which gives each release the id of its tag (pages/changelog.astro).
  */
 export const highlightsVersion = '0.43';
-export const highlightsNotes = `https://github.com/oddur/gnosis/releases/tag/v${highlightsVersion}.0`;
+export const highlightsNotes = `/changelog/#v${highlightsVersion}.0`;
