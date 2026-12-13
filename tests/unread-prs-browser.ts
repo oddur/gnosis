@@ -101,6 +101,12 @@ void app.whenReady().then(async () => {
     win.setSize(900, 760);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('queue-dark');
+    assert.ok(await js(`[...document.querySelectorAll('.queue-member')].every(row => {
+      const author = row.querySelector('.github-author').getBoundingClientRect();
+      const signals = row.querySelector('.queue-signals').getBoundingClientRect();
+      const labels = row.querySelector('.pr-labels')?.getBoundingClientRect();
+      return author.right <= signals.left && (!labels || labels.bottom <= author.top);
+    })`), 'Expanded stack labels and author badges stay clear of metadata and status in split view');
     await capture('tooltip-dark');
     win.setSize(640, 760);
     await wait(`innerWidth===${win.getContentSize()[0]}`);

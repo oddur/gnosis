@@ -3561,10 +3561,17 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-metadata-line .queue-meta { min-width:0; }
 .queue-metadata-line .queue-meta > * { flex-shrink:0; }
 
-.queue-pr-author { display:inline-flex; align-items:center; min-width:0; gap:4px; white-space:nowrap; }
-.queue-row-main .queue-title-line .pr-labels { flex:0 1 auto; flex-wrap:nowrap; min-width:0; overflow:clip; overflow-clip-margin:6px; }
-.queue-row-main .queue-title-line .pr-label { flex-shrink:1; min-width:5ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
-.queue-row-main .queue-title-line .pr-label-more { flex-shrink:0; }
+.queue-metadata-line .queue-meta .queue-pr-author { display:inline-flex; align-items:center; flex-shrink:1; min-width:18px; gap:4px; white-space:nowrap; }
+.queue-item :is(.queue-title-line,.queue-member-title) .pr-labels { flex:0 1 auto; flex-wrap:nowrap; min-width:0; overflow:clip; overflow-clip-margin:6px; }
+.queue-item :is(.queue-title-line,.queue-member-title) .pr-label { flex-shrink:1; min-width:5ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
+.queue-item :is(.queue-title-line,.queue-member-title) .pr-label-more { flex-shrink:0; }
+/* At split-pane widths keep the full labels in the briefing and the author on the avatar tooltip. */
+@container queue-list (max-width:440px) {
+  .queue-item :is(.queue-title-line,.queue-member-title) .pr-labels { display:none; }
+}
+@container (max-width:240px) {
+  .queue-meta .github-author .entity-badge-value { display:none; }
+}
 .pr-review-statuses { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; }
 .pr-review-status { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; padding:3px 7px; border-radius:4px; font-size:var(--type-caption); font-weight:650; line-height:20px; color:var(--muted-foreground); background:color-mix(in srgb, currentColor 9%, var(--background)); font-variant-numeric:tabular-nums; }
 .pr-review-status svg { flex-shrink:0; }
