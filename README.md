@@ -1,4 +1,9 @@
-# Gnosis
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="icon/logos/dark/gnosis-horizontal-dark.svg">
+    <img src="icon/logos/light/gnosis-horizontal-light.svg" alt="Gnosis" width="230">
+  </picture>
+</h1>
 
 Gnosis is a desktop app for reviewing GitHub pull requests. I built it because I couldn't keep up with the PRs coming my way: we write code much faster than we used to, and reviewing it hasn't sped up. Gnosis collects the PRs that need me in one place and tells me what to do next. When a PR is big or unfamiliar, it explains the change in a sensible reading order, with the prose right next to the code it describes.
 

@@ -316,6 +316,7 @@ void test('the export splices the snapshot into the template, escaped, with a po
   vm.runInNewContext(scripts[0].textContent, scope);
   assert.equal(JSON.stringify(scope.window.GNOSIS_SNAPSHOT), JSON.stringify(snapshot));
   // The policy is right after the charset, and its hashes are the page's scripts and the illustration frame's script.
+  assert.ok(document.querySelector('link[rel="icon"]')?.getAttribute('href')?.startsWith('data:image/svg+xml;base64,'));
   const head = [...document.head.children];
   assert.equal(head[0].getAttribute('charset'), 'utf-8');
   const policy = head[1].getAttribute('content') ?? '';

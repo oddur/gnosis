@@ -77,6 +77,8 @@ void test('start, callback and exchange sign in with no scopes, and no token is 
   assert.match(csp, /frame-ancestors 'none'/);
   assert.doesNotMatch(csp, /unsafe-inline|\*/);
   const { html, url } = await returnLink(page);
+  assert.ok(csp.includes('img-src data:;'));
+  assert.ok(html.includes('href="data:image/svg+xml;base64,'));
   assert.equal(`${url?.protocol}//${url?.host}`, 'gnosis://share-signin');
   assert.equal(url?.searchParams.get('state'), APP_STATE);
   const code = url?.searchParams.get('code') ?? '';

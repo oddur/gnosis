@@ -275,7 +275,7 @@ The website has no box shadows. Pale fills, one-pixel borders, and connected row
 
 Corners stay gently rounded. Primary buttons, source panes, and command containers use the default radius. Assembly and screenshot containers use the larger container radius. PR rows use the layer radius, while playback and enlargement controls use the control radius.
 
-Mobile assembly corners use the mobile radius. Mobile screenshots use the layer radius. The wordmark dot is circular. Inline SVG icons use rounded strokes with width 1.7 and a default size of 20px.
+Mobile assembly corners use the mobile radius. Mobile screenshots use the layer radius. The header and footer use the outlined Brackets logo from `/gnosis.svg`. Inline SVG icons use rounded strokes with width 1.7 and a default size of 20px.
 
 ## Components
 

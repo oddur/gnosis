@@ -1,3 +1,4 @@
+import { FAVICON } from '../../../icon/brand/favicon';
 import { GITHUB_ACCESS_TOKEN_URL, USER_AGENT, form, github, githubUser, issueSession, saveAccount } from './auth';
 import { LIMITS, type Context } from './env';
 import { BASE_HEADERS, HttpError, base64Url, escapeHtml, json, readJson, sha256Base64, sha256Base64Url } from './http';
@@ -61,18 +62,18 @@ const RETURN_SCRIPT = "location.replace(document.getElementById('return').href)"
 
 /**
  * A sign-in page: the callback's "return to Gnosis" page, or why the sign-in failed. `default-src 'none'`, with only
- * the page's own style and, on the return page, its one script, both by hash. Never cached, never sends a referrer.
+ * the inline icon, the hashed style and, on the return page, one hashed script. Never cached, never sends a referrer.
  */
 export async function signInPage(
   status: number,
   page: { title: string; text: string; returnUrl?: string }
 ): Promise<Response> {
   const scripts = page.returnUrl ? `; script-src 'sha256-${await sha256Base64(RETURN_SCRIPT)}'` : '';
-  const csp = `default-src 'none'; style-src 'sha256-${await sha256Base64(STYLE)}'${scripts}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  const csp = `default-src 'none'; style-src 'sha256-${await sha256Base64(STYLE)}'${scripts}; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
   const link = page.returnUrl
     ? `<p><a id="return" href="${escapeHtml(page.returnUrl)}">Return to Gnosis</a></p><script>${RETURN_SCRIPT}</script>`
     : '';
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(page.title)} · gnosis.to</title><style>${STYLE}</style></head><body><main><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.text)}</p>${link}</main></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">${FAVICON}<title>${escapeHtml(page.title)} · gnosis.to</title><style>${STYLE}</style></head><body><main><h1>${escapeHtml(page.title)}</h1><p>${escapeHtml(page.text)}</p>${link}</main></body></html>`;
   return new Response(html, {
     status,
     headers: {

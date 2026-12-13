@@ -580,6 +580,9 @@ function createWindow() {
         ? path.join(process.resourcesPath, 'gnosis.png')
         : path.join(app.getAppPath(), 'icon', 'linux', 'gnosis.png'),
     }),
+    ...(!app.isPackaged && process.platform === 'win32' && {
+      icon: path.join(app.getAppPath(), 'icon', 'windows', 'Gnosis.ico'),
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // Sandboxed preloads cannot read main's environment.
@@ -1130,6 +1133,10 @@ void app.whenReady().then(async () => {
     return;
   }
   mark('when-ready');
+  // Installed releases use the native icon in the bundle. Give the development Dock the same mark.
+  if (!app.isPackaged && process.platform === 'darwin') {
+    app.dock?.setIcon(path.join(app.getAppPath(), 'icon', 'macos', 'Gnosis.iconset', 'icon_512x512@2x.png'));
+  }
   setupLogging();
   harnessEnvironments = createHarnessEnvironmentStore(path.join(app.getPath('userData'), 'harness-environment.enc'), {
     available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),

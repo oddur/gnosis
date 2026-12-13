@@ -1,3 +1,4 @@
+import { FAVICON } from '../../../icon/brand/favicon';
 import { SVG_ILLUSTRATION_SCRIPT } from '../../../lib/svg-illustration-document';
 import { escapeHtml } from './http';
 
@@ -89,6 +90,7 @@ export async function shellDocument(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+${FAVICON}
 <title>${title}</title>
 <meta property="og:site_name" content="Gnosis">
 <meta property="og:type" content="article">
@@ -107,6 +109,7 @@ export async function shellDocument(
     "default-src 'none'",
     `script-src ${await hash(script)}`,
     `style-src ${await hash(SHELL_STYLE)}`,
+    'img-src data:',
     `frame-src ${contentOrigin}`,
     "base-uri 'none'",
     "form-action 'none'",
@@ -194,6 +197,7 @@ export async function contentDocument(
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+${FAVICON}
 <title>${escapeHtml(SITE_TITLE)}</title>
 <style>${reader.style}</style>
 <style>${CONTENT_STYLE}</style>

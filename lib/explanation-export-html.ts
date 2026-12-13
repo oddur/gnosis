@@ -1,3 +1,4 @@
+import { FAVICON } from '../icon/brand/favicon';
 import { createHash } from 'node:crypto';
 import { SVG_ILLUSTRATION_SCRIPT } from './svg-illustration-document';
 import type { ExplanationSnapshot } from './explanation-snapshot';
@@ -44,6 +45,7 @@ export function readerTemplate(script: string, css: string): string {
 ${POLICY_SLOT}
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${FAVICON}
 <title>Gnosis explanation</title>
 <style>${inlineStyle(css)}</style>
 </head>

@@ -40,6 +40,8 @@ void test('the shell frames the content origin under a strict policy', async () 
   assert.equal(directives.get('script-src'), inlineHashes(html, 'script').join(' '));
   assert.equal(directives.get('style-src'), inlineHashes(html, 'style').join(' '));
   assert.equal(directives.get('frame-src'), CONTENT);
+  assert.equal(directives.get('img-src'), 'data:');
+  assert.ok(html.includes('href="data:image/svg+xml;base64,'));
   assert.equal(directives.get('frame-ancestors'), "'none'");
   assert.equal(directives.get('form-action'), "'none'");
   assert.equal(directives.get('base-uri'), "'none'");
