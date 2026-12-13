@@ -231,7 +231,7 @@ export function PrFeedbackView({
   /** Above the timeline and side column, scrolling away: the briefing and merge readiness (Conversation page). */
   band?: ReactNode;
   /** The side column beside the timeline, from the same discussions. */
-  sidebar?: (values: Record<string, GitHubReviewThreads | undefined>) => ReactNode;
+  sidebar?: (values: Record<string, GitHubReviewThreads | undefined>, reveal: () => void) => ReactNode;
   /** The page that scrolls, when the timeline is part of one; otherwise the timeline scrolls itself. */
   scroller?: RefObject<HTMLElement | null>;
   onOpenChanges?: () => void;
@@ -256,7 +256,10 @@ export function PrFeedbackView({
   const [activeKey, setActiveKey] = useSessionDraft<string | undefined>(`feedback-active:${scope}`, undefined);
   const [expanded, setExpanded] = useSessionDraft<string[]>(`feedback-expanded:${scope}`, []);
   const [inbox, setInbox] = useState(false);
-  const [details, setDetails] = useState(true);
+  const [showDetails, setShowDetails] = useState({ timeline: true, inbox: false });
+  const layoutName = inbox ? 'inbox' : 'timeline';
+  const details = showDetails[layoutName];
+  const setDetails = (show: boolean) => setShowDetails(previous => ({ ...previous, [layoutName]: show }));
   const [prUrl, setPrUrl] = useState(initialPrUrl ?? '');
   const [version, rerender] = useState(0);
   const [savingOptions, setSavingOptions] = useState(false);
@@ -264,6 +267,7 @@ export function PrFeedbackView({
   const hideGitHubActions = !account || readReviewState(feedbackOptionsKey(account)) !== false;
   const [readError, setReadError] = useState('');
   const [writeError, setWriteError] = useState('');
+  const pendingPost = useRef<{ url: string; body: string } | undefined>(undefined);
   const [requesting, setRequesting] = useState('');
   const [requested, setRequested] = useState<Set<string>>(new Set());
   const root = useRef<HTMLDivElement>(null);
@@ -325,11 +329,13 @@ export function PrFeedbackView({
   );
   // Rows keep their identity while only the cursor moves, so rows on screen do not render again (MemoRow).
   const shownKey = scoped.filter((item) => matches(item) || feedbackKey(item) === activeItemKey).map(feedbackKey).join('|');
-  const entries = useMemo(
+  const { entries, inboxEntries } = useMemo(
     () => {
       const keys = new Set(shownKey.split('|'));
       const items = scoped.filter((item) => keys.has(feedbackKey(item)));
-      return inbox ? buildInbox(items) : buildTimeline(members, items, events, { conversationOnly: filter !== 'all' });
+      const inboxEntries = inbox ? buildInbox(items) : undefined;
+      const entries = inboxEntries ?? buildTimeline(members, items, events, { conversationOnly: filter !== 'all' });
+      return { entries, inboxEntries };
     },
     [all, events, shownKey, filter, prUrl, inbox]
   );
@@ -427,6 +433,18 @@ export function PrFeedbackView({
     paddingEnd: 48,
   });
   useVirtualizerSettled('feedback-timeline', virtual, rowsShown);
+  // Posting from the pinned composer can put the new row far beyond the virtual window.
+  // Reveal this write once, without following other people's comments or taking focus from a new draft.
+  useLayoutEffect(() => {
+    const post = pendingPost.current;
+    if (!post || !rowsShown) return;
+    const target = entries.find(entry => entry.type === 'item' && entry.item.kind === 'comment' &&
+      entry.item.member.url === post.url && entry.item.comments[0]?.sending && entry.item.comments[0].body === post.body);
+    if (!target) return;
+    pendingPost.current = undefined;
+    if (inbox) setActiveKey(target.key);
+    else virtual.scrollToIndex(rows.indexOf(target), { align: 'start' });
+  }, [entries, inbox, rows, rowsShown, virtual]);
   // Every read dwell has ended and every read it started is saved: what is marked read or unread now stays so.
   useEffect(
     () =>
@@ -461,10 +479,11 @@ export function PrFeedbackView({
     virtual.scrollToIndex(index, { align: 'start' });
     let frames = 0;
     const settle = () => {
-      const element = timeline.current?.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`);
+      if (!timeline.current || ++frames > 3) return;
+      const element = timeline.current.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`);
       if (element) {
         // Sizes settle as code excerpts mount; align once more on the frame after.
-        if (frames++ < 2) virtual.scrollToIndex(index, { align: 'start' });
+        if (frames <= 2) virtual.scrollToIndex(index, { align: 'start' });
         if (focus) element.focus({ preventScroll: true });
       }
       if (frames < 3) requestAnimationFrame(settle);
@@ -1122,7 +1141,7 @@ export function PrFeedbackView({
     // The comment shows in the timeline at once: a filter that would hide it gives way to All, and comes back if
     // GitHub refuses the comment, unless the reader chose another filter meanwhile.
     const previous = { filter, responseOnly };
-    if (inbox) setActiveKey(undefined);
+    pendingPost.current = { url: commentUrl, body };
     setFilter('all');
     setResponseOnly(false);
     setCompleted(false);
@@ -1132,6 +1151,8 @@ export function PrFeedbackView({
       setFilter((current) => (current === 'all' ? previous.filter : current));
       setResponseOnly((current) => current || previous.responseOnly);
       throw error;
+    } finally {
+      pendingPost.current = undefined;
     }
     void refreshDiscussion(commentUrl).catch(() =>
       setWriteError('Comment posted. Could not refresh feedback; your comment was sent.')
@@ -1140,7 +1161,6 @@ export function PrFeedbackView({
   function changeLayout(next: boolean) {
     if (inbox === next) return;
     setInbox(next);
-    setDetails(!next);
     setCompleted(false);
     // Keep an individual discussion selected in both directions. Skip event-only rows in Inbox.
     const item = selected && entryItems(selected)[0];
@@ -1155,7 +1175,7 @@ export function PrFeedbackView({
         {band && <div className="conversation-band">{band}</div>}
         <div className="conversation-grid" data-sidebar={sidebar && details ? '' : undefined}>
         <div className="conversation-main" data-inbox={inbox || undefined} style={{ '--conversation-bar': `${layout.bar}px` } as React.CSSProperties}>
-        <div className="feedback-toolbar" ref={toolbar} role="toolbar" aria-label="Feedback timeline">
+        <div className="feedback-toolbar" ref={toolbar} role="toolbar" aria-label="Conversation controls">
           <div className="conversation-layout" role="group" aria-label="Conversation layout">
             <Button variant="ghost" size="sm" aria-pressed={!inbox} aria-label="Timeline" title="Timeline" onClick={() => changeLayout(false)}>
               <ListTree size={15} /><span>Timeline</span>
@@ -1164,7 +1184,7 @@ export function PrFeedbackView({
               <Inbox size={15} /><span>Inbox</span>
             </Button>
           </div>
-          <div className="feedback-filters" role="group" aria-label="Show in the timeline">
+          <div className="feedback-filters" role="group" aria-label="Filter discussion">
             {(['all', 'unresolved', 'unread', 'mentions'] as const).map((value) => (
               <Button
                 key={value}
@@ -1184,7 +1204,7 @@ export function PrFeedbackView({
               </Button>
             ))}
           </div>
-          <nav className="feedback-thread-navigation" aria-label="Timeline navigation">
+          <nav className="feedback-thread-navigation" aria-label="Discussion navigation">
             <Button
               variant="outline"
               size="sm"
@@ -1397,8 +1417,8 @@ export function PrFeedbackView({
           </div>
         )}
         <div className="conversation-reader">
-        {inbox && selected && (
-          <ConversationInbox entries={entries as InboxEntry[]} active={selected.key} stack={stack} isUnread={isUnread} onSelect={goTo} />
+        {inboxEntries && selected && (
+          <ConversationInbox entries={inboxEntries} active={selected.key} stack={stack} isUnread={isUnread} onSelect={goTo} />
         )}
         <div className="conversation-discussion">
         <div
@@ -1492,7 +1512,7 @@ export function PrFeedbackView({
         </div>
         </div>
         </div>
-        {sidebar && <div hidden={!details} className="conversation-side">{sidebar(discussions.values)}</div>}
+        {sidebar && <div hidden={!details} className="conversation-side">{sidebar(discussions.values, () => setDetails(true))}</div>}
         </div>
       </div>
     </ReviewDraftBoundary>

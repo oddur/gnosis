@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, captureStill, screenshotsEnabled } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -68,9 +68,20 @@ void app.whenReady().then(async () => {
       await timeline();
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await js('document.fonts.ready');
+        await timeline();
         const title = `${name}-${width}x${height}-${dark ? 'dark' : 'light'}`;
-        const png = (await win.webContents.capturePage()).toPNG();
+        // The compositor can still be showing the previous theme after computed styles change.
+        // Check a plain area of the tab strip before saving this frame.
+        let frame = await captureStill(win);
+        for (let attempt = 0; ; attempt++) {
+          const { width } = frame.getSize();
+          const pixel = frame.crop({ x: Math.floor(width / 2), y: 4, width: 1, height: 1 }).toBitmap();
+          if ((pixel[1] < 128) === dark) break;
+          if (attempt === 30) throw Error(`The ${title} theme did not paint`);
+          await sleep(40); // timing-ok: poll for the requested theme
+          frame = await win.webContents.capturePage();
+        }
+        const png = frame.toPNG();
         if (shots) console.log(`FISHOT ${title} ${png.toString('base64')}`);
         if (screenshotsEnabled()) {
           const dir = path.resolve('.impeccable/review/conversation');
@@ -227,7 +238,10 @@ void app.whenReady().then(async () => {
     const strip = await js<{ position: string; above: boolean; overflow: boolean }>("(()=>{const s=document.querySelector('.conversation-side'),m=document.querySelector('.conversation-main');return {position:getComputedStyle(s).position,above:s.getBoundingClientRect().bottom<=m.getBoundingClientRect().top+1,overflow:document.documentElement.scrollWidth>innerWidth||(()=>{const p=document.querySelector('[data-feedback-scroller]');return getComputedStyle(p).overflowX!=='hidden'&&p.scrollWidth>p.clientWidth+1})()}})()");
     const wide = await js<string>("(()=>{const p=document.querySelector('[data-feedback-scroller]');const r=p.getBoundingClientRect().right;return JSON.stringify([...p.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>r+1&&e.checkVisibility()).slice(0,6).map(e=>e.tagName+'.'+String(e.className).slice(0,50)+':'+Math.round(e.getBoundingClientRect().right)))})()");
     assert.ok(strip.position === 'static' && strip.above && !strip.overflow, `The details collapse to a strip at 760px: ${JSON.stringify(strip)} ${wide}`);
-    await capture('narrow', [[760, 800]], () => js("document.querySelector('[data-feedback-scroller]').scrollTop=0"));
+    await js("document.querySelector('[data-feedback-scroller]').scrollTop=0");
+    await timeline();
+    assert.ok(await js("document.querySelector('.conversation-description').getBoundingClientRect().top < innerHeight - 36"), 'The narrow strip leaves room for the description');
+    await capture('narrow', [[760, 800]]);
     await resize(1280, 800);
     // Both layouts read the same PR. List previews never mount a second thread editor.
     const mode = (name: string) => `document.querySelector('.conversation-layout [aria-label="${name}"]')`;

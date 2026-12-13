@@ -84,6 +84,7 @@ const date = (value: string) => {
  * in view beside the timeline; below about 1100px it becomes a compact strip above it.
  */
 export function ConversationSidebar({
+  onReveal,
   member: m,
   status,
   snapshot,
@@ -94,6 +95,8 @@ export function ConversationSidebar({
   files,
   evidence,
 }: {
+  /** A people command can be issued even when the reader has hidden PR details. */
+  onReveal: () => void;
   /** The shown head's status read, for how far the branch is behind its base. */
   signal?: QueueSignals;
   /** The changed files by category (components/FileCategories.tsx), after the checks. */
@@ -147,7 +150,10 @@ export function ConversationSidebar({
     group: `PR #${m.number}`,
     // The picker takes focus: it opens once the palette has closed and handed focus back.
     afterClose: true,
-    perform: () => setOpenRequest((previous) => ({ field, n: (previous?.n ?? 0) + 1 })),
+    perform: () => {
+      onReveal();
+      setOpenRequest((previous) => ({ field, n: (previous?.n ?? 0) + 1 }));
+    },
   });
   // Only the fields this account can change on this PR: no "Request reviewers…" on a closed PR.
   const editable = (field: PrPeopleField) => !!people.access && !fieldBlockedReason(people.access, field);

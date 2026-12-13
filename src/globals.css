@@ -8173,8 +8173,8 @@ button.schema-row-button:hover { background:var(--accent); }
 .conversation-main .feedback-entry[data-entry-type=item] { padding-bottom:18px; }
 .conversation-main .feedback-entry[aria-current=true] > .timeline-indicator { box-shadow:none; color:var(--ring); background:var(--accent); }
 .conversation-main .feedback-thread-actions button[data-slot] { box-shadow:none; }
-.conversation-main .feedback-thread-actions button[data-variant=outline] { background:none; border-color:transparent; color:var(--muted-foreground); }
-.conversation-main .feedback-thread-actions button[data-variant=outline]:hover { color:var(--strong); background:var(--hover); }
+.conversation-main .feedback-thread-actions button[data-variant=outline] { background:var(--card); border-color:var(--border); color:var(--card-foreground); }
+.conversation-main .feedback-thread-actions button[data-variant=outline]:hover { background:var(--secondary); color:var(--strong); }
 .conversation-main .feedback-comment-composer {
   position:sticky; bottom:0; z-index:4; margin:0; padding:10px 0; background:var(--background);
   border-top:1px solid var(--border); max-height:50cqh; overflow:auto;
@@ -8228,7 +8228,7 @@ button.schema-row-button:hover { background:var(--accent); }
   .conversation-main .feedback-toolbar:has(.feedback-pr-filter) .conversation-layout span { display:none; }
 }
 @container conversation (width < 900px) {
-  .conversation-layout span { display:none; }
+  .conversation-main .conversation-layout button { padding-inline:5px; gap:4px; }
   .conversation-main .feedback-toolbar { gap:2px; }
   .conversation-main .feedback-toolbar .feedback-filters button[data-size=sm] { padding-inline:5px; }
   .conversation-reader:has(.conversation-inbox) { grid-template-columns:minmax(0,1fr); gap:0; }
@@ -8237,9 +8237,23 @@ button.schema-row-button:hover { background:var(--accent); }
   .conversation-inbox select { display:block; width:100%; min-width:0; background:var(--secondary); color:var(--foreground); border-radius:5px; padding:8px; }
   .conversation-main[data-inbox] .feedback-timeline { padding-top:0; }
 }
+@container conversation (width < 810px) {
+  .conversation-layout span { display:none; }
+}
 @container conversation (width < 720px) {
   .conversation-main .feedback-filters { flex-wrap:wrap; }
   .conversation-main .feedback-filters button span { display:none; }
   .conversation-main .feedback-toolbar .feedback-thread-navigation { padding:0; }
   .conversation-main .feedback-toolbar .feedback-actions-filter { margin-left:0; }
+}
+
+@container (max-width:1100px) {
+  /* The compact strip keeps the checks tally and the control for all evidence on one row. */
+  .conversation-sidebar .review-evidence-compact:not(:has(.review-evidence-details)) { border:0; margin:0; padding:0; }
+  .conversation-sidebar .review-evidence-compact:not(:has(.review-evidence-details)) header { padding:0; gap:0; }
+  .conversation-sidebar .review-evidence-compact .review-evidence-summary { display:none; }
+  .conversation-sidebar .checks-link { display:flex; }
+  .conversation-sidebar .review-evidence-controls { justify-content:flex-start; }
+  .conversation-sidebar:not(.is-stack) { padding-block:6px; }
+  .conversation-side { padding-bottom:4px; }
 }

@@ -1051,8 +1051,8 @@ function PrSummaryContent({
                   <BandReadiness reveal={mergeLanding !== undefined}><PrReadiness compact member={activeMember} status={statuses[activeMember.url]} signals={signals.find((s) => s.url === activeMember.url)} error={statusErrors[activeMember.url]} onRetry={onRetryStatus} checks={checks.values[activeMember.url]} /></BandReadiness>
                 </>}
               </>}
-              sidebar={stacked ? undefined : (values) => (
-                <ConversationSidebar evidence={evidence} context={parentStack && <StackRail subject={parentStack} currentUrl={first.url} account={account} signals={signals} onOpen={changeScope} onStack={() => changeScope(parentStack.id)} />}
+              sidebar={stacked ? undefined : (values, reveal) => (
+                <ConversationSidebar onReveal={reveal} evidence={evidence} context={parentStack && <StackRail subject={parentStack} currentUrl={first.url} account={account} signals={signals} onOpen={changeScope} onStack={() => changeScope(parentStack.id)} />}
                   files={<FileCategories member={activeMember} onOpenFile={(path) => { setInitialFile({ url: activeMember.url, path }); onTabChange('changes'); }} />}
                   member={activeMember} status={statuses[activeMember.url]} snapshot={values[activeMember.url]} checks={checks.values[activeMember.url]}
                   signal={[...signals, statuses[activeMember.url]?.signals].filter((value): value is QueueSignals => !!value && value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
