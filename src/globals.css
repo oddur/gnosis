@@ -1470,8 +1470,9 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-sidebar button.active { background:var(--accent); color:var(--accent-foreground); font-weight:580; }
 .nav-count { margin-left:auto; font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
 .workbench-main { min-width:0; flex:1; display:flex; flex-direction:column; }
-.queue-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px var(--workbench-inset) 12px; flex-shrink:0; }
-.queue-toolbar h1 { color:var(--strong); font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; text-wrap:balance; }
+.queue-toolbar, .muted-prs { padding:16px var(--workbench-inset) 12px; }
+.queue-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0; }
+.queue-toolbar h1, .muted-prs h1 { color:var(--strong); font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; text-wrap:balance; }
 .queue-toolbar p { margin-top:5px; font-size:var(--type-control); color:var(--muted-foreground); }
 /* The description stays on one line at every width, so the header is the same height in every section, with or
    without the freshness label beside the actions (#341). */
@@ -1710,7 +1711,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .overview-member { border-bottom:1px solid var(--border);padding:12px 0; }
 .overview-member p { font-size:var(--type-control);line-height:1.5;color:var(--muted-foreground);margin-top:5px; }
 @media(max-width:1100px) { .briefing-panel{width:320px;} .queue-state{display:none;} }
-@media(max-width:850px) { .briefing-panel{max-width:50%;width:320px;} .queue-toolbar{padding:18px 24px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
+@media(max-width:850px) { .briefing-panel{max-width:50%;width:320px;} .queue-toolbar, .muted-prs {padding-block:18px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
 @media(max-width:620px) { .queue-content:has(.briefing-panel) .queue-list{display:none;} .briefing-panel{width:100%;max-width:100%;border-left:0;} .queue-toolbar p{display:none;} .queue-filters{padding:0 24px 12px;flex-wrap:wrap;} .workbench-overview{padding:16px;} .review-toolbar select{max-width:200px;} }
 
 
@@ -3501,10 +3502,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .pr-mute-menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; }
 .pr-mute-menu p { margin: 6px 8px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 /* Muted PRs is a sidebar destination like the queue views, so its title sits where theirs does. */
-.muted-prs { overflow-y: auto; padding: 22px 24px 24px; }
-@media (max-width: 850px) { .muted-prs { padding-top: 18px; } }
+.muted-prs { overflow-y:auto; padding-bottom:24px; }
 .muted-prs header { margin-bottom: 20px; }
-.muted-prs h1 { font-size: var(--type-page-title); font-weight: 650; letter-spacing: -.025em; line-height: 1.35; }
 .muted-prs h1 span { font-size: 14px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; margin-left: 6px; }
 .muted-prs header p, .muted-pr-list p { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; margin-top: 6px; }
 .muted-prs header p { max-width: 75ch; }
@@ -6195,6 +6194,14 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section-navigation > button:not(.selection-trigger) { flex-shrink:0; }
 .explanation-next-section { white-space:nowrap; }
 .explanation-reading-toolbar .explanation-file-progress { margin-left:0; }
+/* Make room for the review destination in a stack before the action row wraps. */
+@container explanation-reader (min-width:1100px) and (max-width:1460px) {
+  .explanation-reading-toolbar:has(.review-submit-target) .review-submit-target .selection-trigger { max-width:144px; }
+  .explanation-reading-toolbar:has(.review-submit-target) .review-toolbar { gap:6px; }
+  .explanation-reading-toolbar:has(.review-submit-target) .explanation-diff-controls .toolbar-label {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+}
 
 /* The Brief (components/ExplanationBrief.tsx) as section 0: a reading page on the sections' grid. The headline is the
    section's largest text; the parts step down from it; ideas are prose, not cards. */
@@ -6542,6 +6549,12 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
    changes shortens to Update, then the file tree drops its label, then the viewed count, then Review PR #n shortens to Review. Hidden
    words stay in the accessibility tree and in each button's title. */
 .changes-toolbar { container:changes-toolbar / inline-size; }
+/* The stack switch and Drafts occupy space that a single PR leaves for settings labels. */
+@container changes-toolbar (max-width:1530px) {
+  .changes-toolbar:has(.stack-changes-switch) :is(.toolbar-label:not(.is-secondary), .quiet-chip-count, .toolbar-label-extra) {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+}
 @container changes-toolbar (max-width:1180px) {
   .toolbar-label:not(.is-secondary) { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 }
