@@ -135,20 +135,13 @@ code {
   gap: 24px;
 }
 .wordmark {
-  font-size: 27px;
-  font-weight: 700;
-  letter-spacing: -0.04em;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  min-height: 42px;
 }
-.wordmark-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--blue);
-  align-self: flex-end;
-  margin-bottom: 11px;
+.wordmark img {
+  width: 118px;
+  height: auto;
 }
 .site-header nav {
   display: flex;
@@ -901,8 +894,8 @@ code {
   .nav-download svg {
     width: 16px;
   }
-  .wordmark {
-    font-size: 24px;
+  .wordmark img {
+    width: 96px;
   }
 
   .assembly {

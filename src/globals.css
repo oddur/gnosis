@@ -4471,7 +4471,8 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .setup-menubar-preview { display:inline-flex; align-items:center; gap:14px; height:30px; padding:0 12px 0 10px; border:1px solid var(--border); border-radius:6px; background:var(--secondary); color:var(--foreground); font:500 13px/1 -apple-system, system-ui, sans-serif; }
 .setup-menubar-item { display:inline-flex; align-items:center; gap:4px; height:22px; padding:0 7px; border-radius:5px; background:color-mix(in oklab, var(--foreground) 12%, transparent); }
 .setup-menubar-icon { position:relative; display:inline-flex; }
-.setup-menubar-dot { position:absolute; top:-1px; right:-3px; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.setup-menubar-icon::before { content:""; width:18px; height:15px; background:currentColor; mask:url(../icon/brand/mark.svg) center/contain no-repeat; }
+.setup-menubar-dot { position:absolute; top:-2px; right:-2px; width:5px; height:5px; border-radius:50%; background:currentColor; }
 .setup-menubar-count { font-variant-numeric:tabular-nums; }
 .setup-menubar-system { color:var(--muted-foreground); }
 .setup-badge { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px 16px; padding-top:16px; border-top:1px solid var(--border); }

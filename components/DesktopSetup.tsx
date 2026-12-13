@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { BatteryFull, Bell, Check, Lightbulb, Wifi, X } from 'lucide-react';
+import { BatteryFull, Bell, Check, Wifi, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import {
@@ -239,7 +239,6 @@ function MenubarPreview({ badge }: { badge: MenubarBadge }) {
     <div className="setup-menubar-preview" aria-hidden="true">
       <span className="setup-menubar-item">
         <span className="setup-menubar-icon">
-          <Lightbulb size={15} strokeWidth={2} />
           {badge === 'dot' && <span className="setup-menubar-dot" />}
         </span>
         {PREVIEW_COUNT[badge] && <span className="setup-menubar-count">{PREVIEW_COUNT[badge]}</span>}

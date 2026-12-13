@@ -92,10 +92,10 @@ app
       assert.equal(intro.demoInExplanations, true);
       assert.equal(intro.sections, true, 'Every section of the outline is on the page');
       assert.equal(await js("document.querySelectorAll('.showcase-item').length"), 6, 'Six showcase links');
-      // Loading attributes come from the served HTML, because load() forces images to decode eagerly.
+      // Check the opening screenshot and subsequent content images before load() forces eager decoding.
       const loading = await js(`(async()=>{
         const html=new DOMParser().parseFromString(await (await fetch(location.href)).text(),'text/html');
-        const images=[...html.images];
+        const images=[...html.querySelectorAll('main img')];
         return {
           openingEager:images[0].getAttribute('loading'),
           othersLazy:images.slice(1).every(i=>i.getAttribute('loading')==='lazy'),

@@ -575,6 +575,11 @@ function createWindow() {
     height: 900,
     backgroundColor: dark ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light,
     ...windowChromeOptions(dark),
+    ...(process.platform === 'linux' && {
+      icon: app.isPackaged
+        ? path.join(process.resourcesPath, 'gnosis.png')
+        : path.join(app.getAppPath(), 'icon', 'linux', 'gnosis.png'),
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // Sandboxed preloads cannot read main's environment.

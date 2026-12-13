@@ -44,7 +44,7 @@ This writes:
 - `dist-extension/chrome/` and `dist-extension/open-in-gnosis-chrome-<version>.zip` (Chrome and Edge)
 - `dist-extension/firefox/` and `dist-extension/open-in-gnosis-firefox-<version>.xpi` (Firefox, unsigned)
 
-The source is in `src/`. `manifest.ts` is the one manifest source; `build.ts` writes a variant for each browser (Chrome uses a background service worker; Firefox uses a background script and needs `browser_specific_settings.gecko`). The icons in `icons/` were made from `Icon/web/icon-512.png`.
+The source is in `src/`. `manifest.ts` is the one manifest source; `build.ts` writes a variant for each browser (Chrome uses a background service worker; Firefox uses a background script and needs `browser_specific_settings.gecko`). The icons in `icons/` come from the [shared Brackets artwork](../../icon/README.md).
 
 For a build that opens the development app, set the scheme:
 

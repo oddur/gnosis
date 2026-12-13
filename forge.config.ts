@@ -8,13 +8,30 @@ import { PublisherGithub } from '@electron-forge/publisher-github';
 import { VitePlugin } from '@electron-forge/plugin-vite';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'path';
 import fs from 'fs';
 import { publishAsPrerelease } from './lib/release-guard';
 import { copyNodePty, finishNodePty } from './lib/node-pty-packaging';
 
 // The Release workflow writes the tag's version into package.json before it publishes (docs/releasing.md).
-const version = (JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version: string }).version;
+const version = (JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as { version: string })
+  .version;
+
+const windowsIcon = path.resolve(__dirname, 'icon/windows/Gnosis.ico');
+const linuxIcon = path.resolve(__dirname, 'icon/linux/gnosis.png');
+const classicIcon = path.resolve(__dirname, 'icon/macos/AppIcon.icns');
+
+// Electron Packager compiles a .icon only on macOS 26 with Xcode 26+. Keep the ICNS in every Mac build.
+function applicationIcon() {
+  if (process.platform === 'win32') return windowsIcon;
+  if (process.platform !== 'darwin') return linuxIcon;
+  if (parseInt(os.release(), 10) < 25) return classicIcon;
+  const version = spawnSync('actool', ['--version'], { encoding: 'utf8' }).stdout;
+  const major = version?.match(/<key>short-bundle-version<\/key>\s*<string>(\d+)/)?.[1];
+  return Number(major) >= 26 ? [classicIcon, path.resolve(__dirname, 'icon/macos/Gnosis.icon')] : classicIcon;
+}
 
 const config: ForgeConfig = {
   packagerConfig: {
@@ -26,9 +43,10 @@ const config: ForgeConfig = {
     // Pinned to the value Forge used by default. macOS keys notification permission, Focus settings and saved
     // credentials by bundle id: changing it would reset them for every user.
     appBundleId: 'com.electron.gnosis',
-    icon: path.resolve(__dirname, 'Icon/macos/AppIcon'),
+    icon: applicationIcon(),
     extraResource: [
-      path.resolve(__dirname, 'Icon/tray'),
+      path.resolve(__dirname, 'icon/tray'),
+      ...(process.platform === 'linux' ? [linuxIcon] : []),
       path.resolve(__dirname, 'resources/mergiraf'),
       // Postgres's parser for the schema diff (src/pg-schema-worker.ts), read by path from Resources.
       path.resolve(__dirname, 'node_modules/libpg-query/wasm/libpg-query.wasm'),
@@ -68,13 +86,13 @@ const config: ForgeConfig = {
   makers: [
     new MakerSquirrel({
       authors: 'Oddur Magnusson',
-      iconUrl: 'https://raw.githubusercontent.com/oddur/gnosis/main/Icon/web/favicon.ico',
-      setupIcon: path.resolve(__dirname, 'Icon/web/favicon.ico'),
+      iconUrl: 'https://raw.githubusercontent.com/oddur/gnosis/main/icon/windows/Gnosis.ico',
+      setupIcon: windowsIcon,
     }),
     new MakerZIP({}, ['darwin']),
-    new MakerDMG({ name: 'Gnosis' }),
-    new MakerDeb({}),
-    new MakerRpm({ options: { license: 'MIT' } }),
+    new MakerDMG({ name: 'Gnosis', icon: classicIcon }),
+    new MakerDeb({ options: { icon: linuxIcon } }),
+    new MakerRpm({ options: { license: 'MIT', icon: linuxIcon } }),
   ],
   publishers: [
     new PublisherGithub({

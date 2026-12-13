@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+<title>Gnosis</title>
+<style>@media (prefers-reduced-motion:no-preference){
+@keyframes gnosis-assemble-dark-iris{
+0%{transform:translate(0px,0px) rotate(0deg) scale(0,0);opacity:0}
+6.25%{transform:translate(0px,0px) rotate(0deg) scale(0.18,0.18);opacity:1}
+22.5%{transform:translate(0px,0px) rotate(0deg) scale(1.1,1.1);opacity:1}
+31.875%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-assemble-dark-iris{transform-origin:0 0;animation:gnosis-assemble-dark-iris 1.6s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-assemble-dark-turn{
+0%{transform:translate(0px,0px) rotate(-72deg) scale(0.6,0.6);opacity:0}
+5.625%{transform:translate(0px,0px) rotate(-66deg) scale(0.75,0.75);opacity:0.1}
+30.625%{transform:translate(0px,0px) rotate(3deg) scale(1.02,1.02);opacity:1}
+42.5%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-assemble-dark-turn{transform-origin:0 0;animation:gnosis-assemble-dark-turn 1.6s cubic-bezier(.333333,0,.666667,1) 1 both}
+}</style>
+<g fill="#a6bfff" transform="translate(100 100) scale(1)"><g class="gnosis-assemble-dark-turn"><path d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/>
+  <path transform="rotate(180)" d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/></g><g class="gnosis-assemble-dark-iris"><circle r="26"/></g></g>
+</svg>

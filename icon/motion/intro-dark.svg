@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="200" viewBox="0 0 640 200">
+<title>Gnosis</title>
+<style>@media (prefers-reduced-motion:no-preference){
+@keyframes gnosis-intro-dark-iris{
+0%{transform:translate(0px,0px) rotate(0deg) scale(0,0);opacity:0}
+4.1667%{transform:translate(0px,0px) rotate(0deg) scale(0.18,0.18);opacity:1}
+15%{transform:translate(0px,0px) rotate(0deg) scale(1.1,1.1);opacity:1}
+21.25%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-iris{transform-origin:0 0;animation:gnosis-intro-dark-iris 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-turn{
+0%{transform:translate(0px,0px) rotate(-72deg) scale(0.6,0.6);opacity:0}
+3.75%{transform:translate(0px,0px) rotate(-66deg) scale(0.75,0.75);opacity:0.1}
+20.4167%{transform:translate(0px,0px) rotate(3deg) scale(1.02,1.02);opacity:1}
+28.3333%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-turn{transform-origin:0 0;animation:gnosis-intro-dark-turn 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-slide{
+0%{transform:translate(215px,0px) rotate(0deg) scale(1,1);opacity:1}
+28.3333%{transform:translate(215px,0px) rotate(0deg) scale(1,1);opacity:1}
+54.5833%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-slide{transform-origin:0 0;animation:gnosis-intro-dark-slide 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter0{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+51.6667%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+63.3333%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter0{transform-origin:0 0;animation:gnosis-intro-dark-letter0 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter1{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+53.875%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+65.5417%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter1{transform-origin:0 0;animation:gnosis-intro-dark-letter1 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter2{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+56.0833%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+67.75%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter2{transform-origin:0 0;animation:gnosis-intro-dark-letter2 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter3{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+58.2917%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+69.9583%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter3{transform-origin:0 0;animation:gnosis-intro-dark-letter3 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter4{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+60.5%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+72.1667%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter4{transform-origin:0 0;animation:gnosis-intro-dark-letter4 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+@keyframes gnosis-intro-dark-letter5{
+0%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+62.7083%{transform:translate(0px,10px) rotate(0deg) scale(1,1);opacity:0}
+74.375%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+100%{transform:translate(0px,0px) rotate(0deg) scale(1,1);opacity:1}
+}
+.gnosis-intro-dark-letter5{transform-origin:0 0;animation:gnosis-intro-dark-letter5 2.4s cubic-bezier(.333333,0,.666667,1) 1 both}
+}</style>
+<g fill="#a6bfff" transform="translate(105 96) scale(1)"><g class="gnosis-intro-dark-slide"><g class="gnosis-intro-dark-turn"><path d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/>
+  <path transform="rotate(180)" d="M-80 0L-39 -41Q-16 -64 29 -48L-7 -39Q-17 -36.5 -25 -28.5L-53.5 0L-25 28.5L-40 40Z"/></g><g class="gnosis-intro-dark-iris"><circle r="26"/></g></g></g><g fill="#e3e7ef" transform="translate(196 29) scale(0.9858823529411764)"><g transform="translate(4 10)">
+  <g transform="translate(0 0)"><g class="gnosis-intro-dark-letter0"><path fill-rule="evenodd" d="M58 25H79V94Q79 130 40 130Q8 130 3 107H26Q29 113 40 113Q58 113 58 96V90C39 111 1 99 1 62C1 26 38 12 58 34ZM40 42C15 42 15 81 40 81C65 81 65 42 40 42Z"/></g></g>
+  <g transform="translate(89 0)"><g class="gnosis-intro-dark-letter1"><path fill-rule="evenodd" d="M0 27H21V37Q28 25 45 25Q70 25 70 53V100H48V58Q48 43 36 43Q22 43 22 60V100H0Z"/></g></g>
+  <g transform="translate(166 0)"><g class="gnosis-intro-dark-letter2"><path fill-rule="evenodd" d="M0.5 63a38.5 38.5 0 1 1 77 0a38.5 38.5 0 1 1 -77 0M20.5 63a18.5 18.5 0 1 1 37 0a18.5 18.5 0 1 1 -37 0"/></g></g>
+  <g transform="translate(249 0)"><g class="gnosis-intro-dark-letter3"><path fill-rule="evenodd" d="M64 49H44Q43 40 32 40Q22 40 22 46C22 58 66 48 66 78Q66 102 33 102Q1 102 0 77H21Q22 87 34 87Q45 87 45 80C45 67 2 78 2 48Q2 25 33 25Q62 25 64 49Z"/></g></g>
+  <g transform="translate(323 0)"><g class="gnosis-intro-dark-letter4"><path fill-rule="evenodd" d="M0 25H21V100H0ZM-1.3000000000000007 5a11.8 11.8 0 1 1 23.6 0a11.8 11.8 0 1 1 -23.6 0"/></g></g>
+  <g transform="translate(351 0)"><g class="gnosis-intro-dark-letter5"><path fill-rule="evenodd" d="M64 49H44Q43 40 32 40Q22 40 22 46C22 58 66 48 66 78Q66 102 33 102Q1 102 0 77H21Q22 87 34 87Q45 87 45 80C45 67 2 78 2 48Q2 25 33 25Q62 25 64 49Z"/></g></g></g></g>
+</svg>

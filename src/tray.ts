@@ -159,7 +159,7 @@ function getTrayIcon(name: 'trayTemplate' | 'trayDotTemplate' = 'trayTemplate'):
   if (app.isPackaged) {
     iconDir = path.join(process.resourcesPath, 'tray');
   } else {
-    iconDir = path.join(app.getAppPath(), 'Icon', 'tray');
+    iconDir = path.join(app.getAppPath(), 'icon', 'tray');
   }
 
   if (process.platform === 'darwin') {
