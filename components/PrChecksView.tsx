@@ -347,6 +347,8 @@ export function PrChecksView({
       if (operation.current === token) setRerunning(false);
     }
   }
+  const hasChecks = subject.members.some((member) => values[member.url]?.checks.length);
+  const loaded = subject.members.every((member) => values[member.url]);
   return (
     <section className="pr-checks-workspace" aria-label="PR checks">
       {viewPreferenceError && (
@@ -582,8 +584,19 @@ export function PrChecksView({
           )}
           {!selected || !displayedCheck ? (
             <div className="checks-empty">
-              <h2>Select a check</h2>
-              <p>Choose a result to inspect its output and annotations.</p>
+              {hasChecks ? (
+                <>
+                  <h2>Select a check</h2>
+                  <p>Choose a result to inspect its output and annotations.</p>
+                </>
+              ) : busy ? (
+                <LoadingIndicator>Loading checks…</LoadingIndicator>
+              ) : (
+                <>
+                  <h2>{loaded ? 'No checks reported' : 'Checks not loaded'}</h2>
+                  <p>Refresh checks to get the latest results from GitHub.</p>
+                </>
+              )}
             </div>
           ) : (
             <>

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { ViewedProgressBar } from './ViewedProgressBar';
 import { SuggestionBatchBar } from './SuggestionApply';
 import { useRenderSpan } from '../lib/perf-spans';
@@ -23,7 +24,7 @@ import { useDiffAppearance } from '../lib/use-diff-appearance';
 import { DiffWorkerPool, diffThemeName } from '../lib/diff-worker-pool';
 import { publishDiffLayout, useBeforeDiffLayoutChange, useDiffLayout, useDiffLayoutTarget } from '../lib/use-diff-layout';
 import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { PrHeaderReviewContext } from '../lib/pr-header-review';
+import { StackReviewSlot, PrHeaderReviewContext } from '../lib/pr-header-review';
 import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
 import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
 import { onMoves } from '../lib/moved-symbols-store';
@@ -1609,6 +1610,7 @@ export function PrChangesView({
   });
   // In a PR's workspace, Drafts and Review PR are in the header (#542): hand them this diff's drafts while shown.
   // Activity hides this view with its effects, so the header takes them back on every other tab.
+  const stackSlot = useContext(StackReviewSlot);
   const toHeader = useContext(PrHeaderReviewContext);
   const headerReview = useRef(comments.header);
   headerReview.current = comments.header;
@@ -1742,7 +1744,7 @@ export function PrChangesView({
         )}
         <span className="changes-toolbar-spacer" />
         {commit?.tools}
-        {!commit && !supplied && !toHeader && comments.controls}
+        {!commit && !supplied && !toHeader && (stackSlot ? createPortal(comments.controls, stackSlot) : comments.controls)}
         {!commit && !supplied && entry && (
           <Button
             variant="ghost"

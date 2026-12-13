@@ -120,6 +120,7 @@ export const WorkspaceTabs = memo(
     return (
       // One row holds the window controls, tabs and header controls; its empty space moves the window.
       <header className="app-titlebar">
+        <span className="app-titlebar-mark" aria-hidden="true" />
         <div ref={leadingRef} className="app-titlebar-leading" />
         <nav className="workspace-tabs" aria-label="Open reviews">
           <div

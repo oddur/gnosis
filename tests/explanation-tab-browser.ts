@@ -838,7 +838,16 @@ void app.whenReady().then(async () => {
     win.setContentSize(1280, 800);
     await wait('innerWidth===1280');
     await js("document.documentElement.classList.add('dark')");
+    await waitSettled(win.webContents, 'explanation-navigation');
     await capture('dark');
+    // Keep the destination in the tab row and verify the link against the rendered diff, including its shadow root.
+    const source = `document.querySelector('[data-explanation-section="1"] .review-check-source')`;
+    await wait(`${source}?.checkVisibility() && !!document.querySelector('.stack-review-slot [aria-label="PR for review submission"]')`);
+    await js(`${source}.focus({preventScroll:true})`);
+    await wait("window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')");
+    await capture('linked-check');
+    await js(`${source}.blur()`);
+    await wait("window.deepAll('[data-check-preview]').length===0");
     win.setContentSize(1024, 800);
     await wait('innerWidth===1024');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);

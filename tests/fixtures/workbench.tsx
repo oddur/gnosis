@@ -186,7 +186,7 @@ const review: ReviewGuide = {
         },
       ],
       explainer: { ...explainer },
-      reviewChecks: [{ text: 'Does cancellation release the slot before the next producer waits?' }],
+      reviewChecks: [{ text: 'Does cancellation release the slot before the next producer waits?', filePath: prefix + 'src/command-queue.ts', startLine: 6 }],
     },
     {
       ...slide,

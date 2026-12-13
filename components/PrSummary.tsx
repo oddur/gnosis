@@ -26,7 +26,7 @@ import { RepositoryBadge, PrBadge } from './EntityBadge';
 import { usePrReadVisit } from '../lib/pr-read-context';
 import { PrActions, isShortcut, shortcutLabel } from './PrActions';
 import type { EntryActionGroups } from './EntryActions';
-import { PrHeaderReviewContext, useChangesHeaderReview, type HeaderReview } from '../lib/pr-header-review';
+import { StackReviewSlot, PrHeaderReviewContext, useChangesHeaderReview, type HeaderReview } from '../lib/pr-header-review';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { ReviewBreadcrumbProvider, useReviewBreadcrumbs } from '../lib/review-breadcrumbs';
 import { ReviewBreadcrumbs } from './ReviewBreadcrumbs';
@@ -668,6 +668,7 @@ function PrSummaryContent({
   const [notes, setNotes] = useState<HTMLDivElement | null>(null);
   const [changesReview, setChangesReview] = useChangesHeaderReview(tab === 'changes');
   const headerReview: HeaderReview = tab === 'changes' && changesReview ? changesReview : summaryReview.header;
+  const [stackSlot, setStackSlot] = useState<HTMLDivElement | null>(null);
   const navigationRow = useRef<HTMLDivElement>(null);
   // Measured again only when the row's contents change; a tab switch never forces a layout read here.
   const collapse = useCollapsedActions(navigationRow, `${item.subject.id}:${!stacked && visited.has('conflicts')}`);
@@ -773,42 +774,6 @@ function PrSummaryContent({
       asChild
     >
       <main className={`pr-summary-page ${stacked ? 'is-stack' : ''} ${tab !== 'summary' ? 'showing-changes' : ''} ${tab === 'conflicts' ? 'is-resolving' : ''}`}>
-        <div className="pr-summary-toolbar">
-          <div className="pr-summary-toolbar-inner">
-            <ReviewBreadcrumbs scope={tab} base={[
-              { id: 'origin', label: navigation.viewName, navigate: () => { remember(); (onQueue ?? onBack)(); } },
-              ...(parentStack ? [{ id: 'parent-stack', kind: 'stack' as const, label: parentStack.title, title: 'Stack', navigate: () => changeScope(parentStack.id) }] : []),
-              { id: 'subject', kind: stacked ? 'stack' : 'pr', pr: stacked ? undefined : first, label: stacked ? item.subject.title : `${first.repo} #${first.number}`,
-                title: item.subject.title, navigate: () => { remember(); onTabChange('summary'); },
-                pickerLabel: parentStack ? 'PR in stack' : 'PR or stack', value: item.subject.id, options: parentStack ? stackScopeChoices(parentStack).slice(1) : navigation.choices,
-                select: id => { remember(); if (parentStack) changeScope(id); else navigation.select(id); } },
-              { id: 'tab', workspaceTab: tab, label: tabs.find(t => t.value === tab)?.label ?? 'Conversation',
-                pickerLabel: 'Review tab', value: tab, options: tabs,
-                select: value => { remember(); onTabChange(value as typeof tab); } },
-            ]} />
-            <nav className="pr-queue-navigation" aria-label="Changes in current view">
-              <button
-                aria-label="Previous change"
-                disabled={!navigation.previous}
-                title={navigation.previous ? `Previous: ${navigation.previous} (k)` : 'First change in this view'}
-                onClick={() => move(-1)}
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <span title={navigation.viewName}>
-                {navigation.index < 0 ? 'Outside current view' : `${navigation.index + 1} / ${navigation.total}`}
-              </span>
-              <button
-                aria-label="Next change"
-                disabled={!navigation.next}
-                title={navigation.next ? `Next: ${navigation.next} (j)` : 'Last change in this view'}
-                onClick={() => move(1)}
-              >
-                <ChevronRight size={16} />
-              </button>
-            </nav>
-          </div>
-        </div>
         <TriageBar urls={item.subject.members.map((member) => member.url)} onLeave={onQueue ?? onBack} />
         <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
           busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra} trailing={stacked ? undefined : lifecycleActions}
@@ -825,7 +790,6 @@ function PrSummaryContent({
               {/* Once GitHub confirms a close, a clean, pushed worktree offers PR closed · Remove worktree here. */}
               <PrWorktreeHeaderAction subject={item.subject} />
               {actions}
-              {stacked && <StackMergeActions subject={item.subject} signals={signals} checks={checks.values} onChanged={onRetryStatus} />}
             </div>
             <div ref={statusRef} className="pr-heading-meta" data-tour="summary" aria-label={stacked ? 'Stack status' : 'PR status'}>
               <span className="pr-summary-context">
@@ -853,6 +817,43 @@ function PrSummaryContent({
                 updating={item.subject.members.some(member => statuses[member.url]?.stale && !statusErrors[member.url])}
                 freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')}
                 open={statusOpen} onOpenChange={setStatusOpen} settings={stacked ? undefined : setSettingsSlot} />}
+              {stacked && <StackMergeActions subject={item.subject} signals={signals} checks={checks.values} onChanged={onRetryStatus} />}
+            </div>
+            <div className="pr-summary-toolbar">
+              <div className="pr-summary-toolbar-inner">
+                <ReviewBreadcrumbs compact scope={tab} base={[
+                  { id: 'origin', label: navigation.viewName, navigate: () => { remember(); (onQueue ?? onBack)(); } },
+                  ...(parentStack ? [{ id: 'parent-stack', kind: 'stack' as const, label: parentStack.title, title: 'Stack', navigate: () => changeScope(parentStack.id) }] : []),
+                  { id: 'subject', kind: stacked ? 'stack' : 'pr', pr: stacked ? undefined : first, label: stacked ? item.subject.title : `${first.repo} #${first.number}`,
+                    title: item.subject.title, navigate: () => { remember(); onTabChange('summary'); },
+                    pickerLabel: parentStack ? 'PR in stack' : 'PR or stack', value: item.subject.id, options: parentStack ? stackScopeChoices(parentStack).slice(1) : navigation.choices,
+                    select: id => { remember(); if (parentStack) changeScope(id); else navigation.select(id); } },
+                  { id: 'tab', workspaceTab: tab, label: tabs.find(t => t.value === tab)?.label ?? 'Conversation',
+                    pickerLabel: 'Review tab', value: tab, options: tabs,
+                    select: value => { remember(); onTabChange(value as typeof tab); } },
+                ]} />
+                <nav className="pr-queue-navigation" aria-label="Changes in current view">
+                  <button
+                    aria-label="Previous change"
+                    disabled={!navigation.previous}
+                    title={navigation.previous ? `Previous: ${navigation.previous} (k)` : 'First change in this view'}
+                    onClick={() => move(-1)}
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <span title={navigation.viewName}>
+                    {navigation.index < 0 ? 'Outside current view' : `${navigation.index + 1} / ${navigation.total}`}
+                  </span>
+                  <button
+                    aria-label="Next change"
+                    disabled={!navigation.next}
+                    title={navigation.next ? `Next: ${navigation.next} (j)` : 'Last change in this view'}
+                    onClick={() => move(1)}
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </nav>
+              </div>
             </div>
           </div>
           {snoozeBack && <p className="queue-snooze-back pr-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(snoozeBack)}</p>}
@@ -887,6 +888,7 @@ function PrSummaryContent({
           {conflictsOpen && <Tabs.Trigger value="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
         </Tabs.List>
         {headerActions}
+        {stacked && <div className="stack-review-slot" ref={setStackSlot} />}
         </div>
         <div className="pr-header-notes" ref={setNotes} />
         {/* The header's Drafts and Review PR open here on every other section; Summary shows them in its body. */}
@@ -899,6 +901,7 @@ function PrSummaryContent({
           </KeptTab>
         )}
         <KeptTab value="changes" tab={tab} visited={visited} arrival={arrival('changes')} className="pr-changes-tab">
+          <StackReviewSlot.Provider value={stacked && tab === "changes" ? stackSlot : null}>
           <ExplainedChangesContext.Provider value={explained}>
           <HunkTagsContext.Provider value={hunkTags}>
           <SymbolNotesContext.Provider value={symbolNotes}>
@@ -919,6 +922,7 @@ function PrSummaryContent({
           </SymbolNotesContext.Provider>
           </HunkTagsContext.Provider>
           </ExplainedChangesContext.Provider>
+          </StackReviewSlot.Provider>
         </KeptTab>
         {/* Open in worktree (docs/local-work.md): the worktree's own view, kept while the PR shows. */}
         {!stacked && (worktreeLinked || tab === 'worktree') && (
@@ -965,6 +969,7 @@ function PrSummaryContent({
           )}
         </KeptTab>
         <Tabs.Content value="explanation" className="pr-changes-tab" forceMount>
+          <StackReviewSlot.Provider value={stacked && tab === "explanation" ? stackSlot : null}>
           <PrExplanation
             item={item}
             entries={explanations}
@@ -996,6 +1001,7 @@ function PrSummaryContent({
               onTabChange('changes');
             }}
           />
+          </StackReviewSlot.Provider>
         </Tabs.Content>
         <KeptTab value="summary" tab={tab} visited={visited} arrival={arrival('summary')} className="pr-summary-content conversation-page" ref={page} onScroll={remember}>
           {/* The Conversation page (#418): the briefing and merge readiness, then the PR's timeline beside its details.

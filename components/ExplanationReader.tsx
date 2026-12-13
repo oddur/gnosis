@@ -737,6 +737,7 @@ export function ExplanationReader({
     <div className="explanation-reader" data-chat-open={chatOpen || undefined}>
       <div className="explanation-reading-toolbar">
         <nav className="explanation-section-navigation" aria-label="Explanation navigation">
+          <span className="section-position" aria-hidden="true">{section > 0 ? `${section} / ${review.slides.length}` : null}</span>
           <SearchableSelect
             label="Explanation section"
             value={String(section)}
@@ -757,14 +758,14 @@ export function ExplanationReader({
             <ArrowUp size={16} aria-hidden="true" />
           </Button>
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             className="explanation-next-section"
             title={section < review.slides.length ? `Next: ${review.slides[section]?.title} (→ / J)` : 'Last section'}
             disabled={section >= review.slides.length}
             onClick={() => navigate(section + 1)}
           >
-            Next section <ArrowDown size={16} aria-hidden="true" />
+            <span className="sr-only">Next section</span><ArrowDown size={16} aria-hidden="true" />
           </Button>
         </nav>
         {collapseUnchanged && (

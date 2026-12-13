@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { StackReviewSlot } from '../../lib/pr-header-review';
 import { activeWorkspaceRoot } from '../../lib/workspace-navigation';
 import { explanationFileRule } from '../../lib/hunk-tags-changes';
 import { useFileKindOverrides } from '../../lib/use-raw-file-filters';
@@ -1279,6 +1281,26 @@ function ReviewPageContent({
   // The Share button shows for every GitHub explanation, disabled until it is ready (canExport).
   const canShare = !isLocal && !isWorktreeUrl(review.prUrl);
   const shownVersion = versions?.list.find((version) => version.id === versions.current);
+  const stackSlot = useContext(StackReviewSlot);
+  const submission = !isLocal && (
+    <div className="explanation-submission">
+      {sharedReview.controls}
+      {review.snapshot?.subject.kind === 'stack' && (
+        <div className="review-submit-target">
+          <SearchableSelect
+            label="PR for review submission"
+            triggerLabel={stackSlot ? '' : undefined}
+            value={submitUrl}
+            onValueChange={setSubmitUrl}
+            options={review.snapshot.subject.members.map((m) => ({
+              value: m.url, kind: 'pr' as const, pr: m,
+              label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}`,
+            }))}
+          />
+        </div>
+      )}
+    </div>
+  );
   const readerActions = (
     <div className="review-toolbar">
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
@@ -1288,7 +1310,7 @@ function ReviewPageContent({
             checked={prefs?.showInlineExplanations !== false}
             onChange={(event) => handleShowInlineExplanationsChange(event.target.checked)}
           />
-          Inline explanations
+          <span>Inline explanations</span>
         </label>
         <DiffAppearanceMenu
           layout={diffLayout}
@@ -1300,6 +1322,7 @@ function ReviewPageContent({
       <Button
         variant="outline"
         size="sm"
+        className="explanation-ask"
         title="Ask a question (C)"
         onClick={() => {
           if (!chatOpen) {
@@ -1309,7 +1332,7 @@ function ReviewPageContent({
           openChat();
         }}
       >
-        <WorkbenchIcon name="chat" /> Ask a question
+        <WorkbenchIcon name="chat" /> <span>Ask a question</span>
       </Button>
       {exploreOpen && (
         <button onClick={() => setExploreOpen(false)}>
@@ -1317,20 +1340,7 @@ function ReviewPageContent({
           Close interactive explanation
         </button>
       )}
-      {review.snapshot?.subject.kind === 'stack' && (
-        <div className="review-submit-target ml-auto flex items-center gap-2 text-xs">
-          <SearchableSelect
-            label="PR for review submission"
-            value={submitUrl}
-            onValueChange={setSubmitUrl}
-            options={review.snapshot.subject.members.map((m) => ({
-              value: m.url, kind: 'pr' as const, pr: m,
-              label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}`,
-            }))}
-          />
-        </div>
-      )}
-      {!isLocal && sharedReview.controls}
+      {stackSlot ? createPortal(submission, stackSlot) : submission}
       {versions && shownVersion && (
         <SearchableSelect
           label="Explanation version"

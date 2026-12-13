@@ -1,5 +1,8 @@
 import { createContext, useCallback, useMemo, useRef, useState } from 'react';
 
+/** A stack's active diff owns the review target. Keep its controls with the tabs without copying draft state. */
+export const StackReviewSlot = createContext<HTMLDivElement | null>(null);
+
 /** The PR header's Drafts and Review PR act on the drafts of the view that shows them (#542). */
 export interface HeaderReview {
   draftCount: number;
