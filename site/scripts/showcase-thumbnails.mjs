@@ -23,6 +23,9 @@ const only = process.argv[2];
 const LEAD_WIDTH = 1200;
 const WIDTH = 600;
 const SCALE = 2;
+/** The window is tall enough for the tallest diagram card, so the whole thumbnail is on screen. */
+const VIEWPORT = { width: 1440, height: 2400 };
+const chromeHelp = 'Set CHROME to a Chrome or Chromium binary.';
 
 function thumbnailFile(example) {
   return `${example.repo.split('/')[1]}-${example.number}.webp`;
@@ -55,7 +58,8 @@ async function launch() {
       const match = /ws:\/\/\S+/.exec(text);
       if (match) resolve(match[0]);
     });
-    proc.on('exit', () => reject(Error('Chrome exited. Set CHROME to a Chrome or Chromium binary.')));
+    proc.on('error', (error) => reject(Error(`Could not start Chrome (${error.message}). ${chromeHelp}`)));
+    proc.on('exit', () => reject(Error(`Chrome exited. ${chromeHelp}`)));
   });
   const targets = await (await fetch(`http://127.0.0.1:${new URL(wsUrl).port}/json`)).json();
   const ws = new WebSocket(targets.find((target) => target.type === 'page').webSocketDebuggerUrl);
@@ -80,14 +84,18 @@ async function launch() {
     if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? 'Script failed');
     return result.result.value;
   };
-  await send('Emulation.setDeviceMetricsOverride', {
-    width: 1440,
-    height: 1000,
-    deviceScaleFactor: SCALE,
-    mobile: false,
-  });
+  await send('Emulation.setDeviceMetricsOverride', { ...VIEWPORT, deviceScaleFactor: SCALE, mobile: false });
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-  return { send, js, close: () => (ws.close(), proc.kill()) };
+  const close = async () => {
+    ws.close();
+    if (proc.exitCode === null) {
+      const exited = new Promise((resolve) => proc.once('exit', resolve));
+      proc.kill();
+      await exited;
+    }
+    fs.rmSync(profile, { recursive: true, force: true });
+  };
+  return { send, js, close };
 }
 
 // Runs in the share page. Returns the page rectangle of the diagram's art, or of the top of the Brief. `keep` is the
@@ -101,8 +109,8 @@ const locate = (diagram, keep = 1, withTitle = false) => `(async () => {
   let target;
   let from;
   if (${JSON.stringify(diagram ?? null)}) {
-    const card = [...doc.querySelectorAll('.explanation-diagram-card')].find((card) =>
-      card.textContent.includes(${JSON.stringify(diagram ?? '')})
+    const card = [...doc.querySelectorAll('.explanation-diagram-card')].find(
+      (card) => card.querySelector('.explanation-diagram-title')?.textContent.trim() === ${JSON.stringify(diagram ?? '')}
     );
     if (!card) return { error: 'No diagram card has the title ' + ${JSON.stringify(diagram ?? '')} };
     // An illustration's stage leaves out its caption and controls. withTitle keeps the card's title and summary.
@@ -121,14 +129,23 @@ const locate = (diagram, keep = 1, withTitle = false) => `(async () => {
   const box = from.getBoundingClientRect();
   const width = Math.min(box.width * ${keep}, 1400);
   const bottom = target.getBoundingClientRect().bottom;
-  // A Brief is long: keep its top, at the card's shape.
-  const height = ${diagram ? 'bottom - box.top' : 'Math.min(bottom - box.top, width * 0.5)'};
+  // A Brief is long: keep its top, at the card's shape. Never past the bottom of the window.
+  const wanted = ${diagram ? 'bottom - box.top' : 'Math.min(bottom - box.top, width * 0.5)'};
+  const height = Math.min(wanted, innerHeight - (box.top + outer.top));
+  if (height < wanted) return { error: 'The thumbnail is taller than the window. Make VIEWPORT taller.' };
   return { x: box.left + outer.left, y: box.top + outer.top, width, height };
 })()`;
 
-const ready = `(() => {
+// Runs in the share page: true when the named diagram card (or the Brief) is there and every diagram has drawn.
+const ready = (diagram) => `(() => {
   const doc = document.getElementById('reader')?.contentDocument;
-  return !!doc?.querySelector('.explanation-brief-header, .explanation-diagram-art') && [...doc.querySelectorAll('.explanation-diagram-art')].every((art) => art.querySelector('svg, img, canvas') || art.textContent.trim());
+  if (!doc) return false;
+  const name = ${JSON.stringify(diagram ?? null)};
+  const found = name
+    ? [...doc.querySelectorAll('.explanation-diagram-title')].some((title) => title.textContent.trim() === name)
+    : !!doc.querySelector('.explanation-brief-header');
+  const arts = [...doc.querySelectorAll('.explanation-diagram-art')];
+  return found && arts.every((art) => art.querySelector('svg, img, canvas') || art.textContent.trim());
 })()`;
 
 const browser = await launch();
@@ -139,7 +156,7 @@ try {
     if (only && !example.repo.includes(only)) continue;
     await browser.send('Page.navigate', { url: example.shareUrl });
     const deadline = Date.now() + 30000;
-    while (!(await browser.js(ready).catch(() => false))) {
+    while (!(await browser.js(ready(example.thumbnail?.diagram)).catch(() => false))) {
       if (Date.now() > deadline) throw Error(`${example.repo}: the explanation did not load in 30 s.`);
       await pause(500);
     }
@@ -163,6 +180,6 @@ try {
     console.log(`${path.relative(root, file)}  ${Math.round(fs.statSync(file).size / 1024)} KB`);
   }
 } finally {
-  browser.close();
+  await browser.close();
 }
 if (failed) process.exitCode = 1;

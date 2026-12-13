@@ -1192,7 +1192,7 @@ code {
   }
   .feature-tabs {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
     gap: 4px;
   }
   .feature-tabs a {
@@ -2145,10 +2145,11 @@ h2 .preview-tag {
   .product-intro {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
-    padding-bottom: 28px;
+    padding-block: 24px 28px;
   }
   .product-intro h1 {
     max-width: 16ch;
+    font-size: clamp(2.1rem, 5.6vw, 3rem);
   }
 }
 /* On a phone, Gnosis cannot be installed, but a shared explanation can be read: that link leads. */

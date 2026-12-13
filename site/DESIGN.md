@@ -263,7 +263,7 @@ The install section uses 48px vertical padding on desktop. The other homepage se
 
 Mobile keeps PR dependency order, explanation text, playback controls, and source. Long code scrolls within its pane. Release tables also scroll within their own region.
 
-At widths up to 760px, the seven feature tabs form four equal columns. Feature descriptions become single columns. The showcase section uses 48px vertical padding. Feature descriptions remove their minimum height and reduce their gap to 16px.
+At widths up to 760px, the seven feature tabs form a grid of columns at least 5rem wide. Feature descriptions become single columns. The showcase section uses 48px vertical padding. Feature descriptions remove their minimum height and reduce their gap to 16px.
 
 ## Elevation & Depth
 
@@ -331,7 +331,7 @@ Under the panels, one ruled line, "Also in the app", names the smaller features 
 
 Tabs use muted text (15px), a transparent bottom border (2px), and the padding in frontmatter. Hover uses cobalt text on the canvas fill. Selection adds a cobalt underline and weight 600. The shared keyboard focus outline remains visible independently of selection.
 
-Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in four columns. All seven labels remain visible in the grid.
+Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in as many columns of at least 5rem as fit (four on most phones, three at 320px). All seven labels remain visible in the grid.
 
 Without JavaScript, the labels link to stacked sections and every screenshot remains available. Enhancement adds tab and panel semantics, selects one panel, and gives only the selected tab a place in the Tab order. Left and Right wrap through tabs. Home and End select the first and last tabs. Space selects the focused tab. Panels accept keyboard focus.
 
@@ -363,7 +363,7 @@ See it on real PRs lists shared explanations of public open-source PRs from `src
 
 The lead (next.js) runs across the grid, its diagram (1200px wide, with the diagram's title and summary) beside its text, with a cobalt border and larger type. The next three cards share a row; the last two share a row and also put the thumbnail beside the text. Up to 900px the cards form two columns with the thumbnail on top, and one on phones. The title link covers the card, and the card shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
 
-Thumbnails are WebP files in `public/showcase/<repo>-<number>.webp` (600px wide; the lead 1200px), with width, height and alt text from `showcase.json`. A missing file fails the build. `node scripts/showcase-thumbnails.mjs` makes them again: it opens each public share link in headless Chrome and captures the diagram that `thumbnail.diagram` names (an illustration's stage only, or the top of the Brief, from its header into What changed, when no diagram is named; tokio uses its Brief). `keepWidth` keeps the left part of a diagram too wide to read, and `withTitle` keeps the diagram's title and summary.
+Thumbnails are WebP files in `public/showcase/<repo>-<number>.webp` (600px wide; the lead 1200px). `Showcase.astro` reads each width and height from the image file; the alt text is in `showcase.json`. A missing file fails the build. `node scripts/showcase-thumbnails.mjs` makes them again: it opens each public share link in headless Chrome and captures the diagram that `thumbnail.diagram` names (an illustration's stage only, or the top of the Brief, from its header into What changed, when no diagram is named; tokio uses its Brief). `keepWidth` keeps the left part of a diagram too wide to read, and `withTitle` keeps the diagram's title and summary.
 
 ### Download choice
 

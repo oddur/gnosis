@@ -8,7 +8,7 @@
  *
  * `crop` shows one part of the capture, as fractions of its width and height. The Enlarge link still opens the whole
  * capture. `narrowCrop` is a tighter crop for screens up to 700px wide, where the whole crop would be too small to
- * read. Its sizes entry must come first in `sizes`, as `(max-width: 700px) ...`.
+ * read. Only the `(max-width: 700px)` entry of `sizes` uses its width.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,6 +49,9 @@ const file = join(process.cwd(), 'public', full);
 if (!existsSync(file)) throw new Error(`ProductShot "${name}": public${full} does not exist.`);
 const size = webpSize(readFileSync(file));
 if (!size) throw new Error(`ProductShot "${name}": public${full} is not a WebP image.`);
+if (narrowCrop && !crop) throw new Error(`ProductShot "${name}": narrowCrop needs crop.`);
+/** The media condition where narrowCrop applies; global.css uses the same width. */
+const narrowMedia = '(max-width: 700px)';
 const cropVars = (area: Crop, suffix = '') => [
   `--crop-ratio${suffix}:${((size.width * area.width) / (size.height * area.height)).toFixed(4)}`,
   `--crop-width${suffix}:${(100 / area.width).toFixed(3)}%`,
@@ -60,9 +63,9 @@ const cropVars = (area: Crop, suffix = '') => [
 const sourceSizes = crop
   ? sizes
       .split(',')
-      .map((entry, index) => {
+      .map((entry) => {
         const match = /^\s*(\([^)]*\)\s+)?(.+?)\s*$/.exec(entry)!;
-        const area = narrowCrop && index === 0 ? narrowCrop : crop;
+        const area = narrowCrop && match[1]?.trim() === narrowMedia ? narrowCrop : crop;
         return `${match[1] ?? ''}calc(${match[2]} / ${area.width.toFixed(4)})`;
       })
       .join(', ')
