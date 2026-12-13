@@ -3977,7 +3977,6 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .saved-view-actions { display: flex; min-width: 0; }
 .workbench-sidebar .saved-view-actions .entry-menu-trigger { width: 100%; min-width: 0; padding-inline: 0; }
 
-/* Review composition: one scroll region and one explicit submit action. */
 /* One review per workspace, below the persistent PR navigation. */
 .pr-review-split,.pr-review-surface { display:flex; flex:1; min-height:0; min-width:0; }
 .pr-review-surface { flex-direction:column; }
@@ -3990,6 +3989,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .review-drawer { flex:0 0 clamp(388px,32vw,494px); border-left:1px solid var(--border); outline:none; }
 [data-review=compact] .review-drawer { flex:1; border:0; }
 .review-submit-dialog .review-submit-header { position:relative; flex:none; padding:13px var(--review-pad); gap:5px; text-align:left; border-bottom:1px solid var(--border); }
+.review-submit-header h2 { font-size:var(--type-prose); letter-spacing:-.02em; }
 .review-drawer-close { display:grid; place-items:center; position:absolute; top:9px; right:10px; height:28px; width:28px; color:var(--muted-foreground); border-radius:4px; }
 .review-drawer-close:hover { background:var(--hover); color:var(--foreground); }
 .review-submit-dialog .submission-destination { display:flex; flex-wrap:wrap; align-items:center; gap:3px 12px; padding:0; border:0; background:transparent; font-size:var(--type-caption); color:var(--muted-foreground); }
@@ -4035,6 +4035,7 @@ button.review-submit-line:hover span { text-decoration:underline; text-underline
 .review-submit-comment .changes-comment-buttons[data-compact=true] { position:absolute; top:9px; right:calc(var(--review-pad) - 5px); display:flex; margin:0; gap:1px; }
 .review-submit-comment .changes-comment-buttons[data-compact=true] button { width:27px; height:26px; padding:0; color:var(--muted-foreground); }
 .review-submit-comment .changes-comment-buttons[data-compact=true] button:hover { color:var(--foreground); }
+.changes-pending-comment[data-review-selected] > .github-comment-body { padding:5px 12px 9px; font-size:var(--type-control); }
 .changes-pending-comment[data-review-selected=true] { background:var(--accent); outline:1px solid var(--ring); outline-offset:-1px; }
 .review-submit-notice { display:flex; gap:8px; font-size:var(--type-control); line-height:1.5; color:var(--color-warning); }
 .review-submit-notice svg { flex-shrink:0; margin-top:2px; }

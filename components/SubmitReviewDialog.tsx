@@ -85,15 +85,25 @@ export function SubmitReviewDialog({
   const decisionId = useId();
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef(typeof document === 'undefined' ? null : document.activeElement);
-  useLayoutEffect(() => {
-    if (!open || !focusDraft || !panel.current) return;
+  // A return on a wide window uses the mounted panel. Compact windows remount
+  // its focus scope, so handle the same request during Radix autofocus too.
+  const focusReview = useCallback(() => {
+    if (!panel.current) return;
     const link = Array.from(panel.current.querySelectorAll<HTMLButtonElement>('[data-review-draft]')).find(
-      (button) => button.dataset.reviewDraft === focusDraft.id
+      (button) => button.dataset.reviewDraft === focusDraft?.id
     );
     const el = link ?? panel.current.querySelector<HTMLElement>('input[type=radio]:checked');
     el?.focus({ preventScroll: true });
-    el?.scrollIntoView?.({ block: 'nearest' });
-  }, [open, focusDraft]);
+    const row = link?.closest('.review-submit-comment');
+    (row ?? el)?.scrollIntoView?.({ block: 'nearest' });
+  }, [focusDraft]);
+  useLayoutEffect(() => {
+    if (open && focusDraft) focusReview();
+  }, [open, focusDraft, focusReview]);
+  const failure = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (error) failure.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
   const [decision, setDecision] = useState<ReviewEvent>('COMMENT');
   const [busyDraftIds, setBusyDraftIds] = useState<Set<string>>(() => new Set());
   const onDraftBusyChange = useCallback((id: string, busy: boolean) => {
@@ -438,7 +448,7 @@ export function SubmitReviewDialog({
         )}
         {error && (
           // The review was rolled back everywhere it showed. The text and comments stay here for Retry.
-          <div className="review-submit-error write-failure" role="alert">
+          <div ref={failure} className="review-submit-error write-failure" role="alert">
             <p>
               <strong>{failureTitle('submit-review')}</strong> <span className="write-failure-detail">{error}</span>
             </p>
@@ -486,10 +496,14 @@ export function SubmitReviewDialog({
         <DialogPrimitive.Content
           className="review-submit-dialog review-drawer"
           ref={panel}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            focusReview();
+          }}
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (opener.current instanceof HTMLElement && opener.current.isConnected)
+            if (open && !panel.current && opener.current instanceof HTMLElement && opener.current.isConnected)
               opener.current.focus({ preventScroll: true });
           }}
         >

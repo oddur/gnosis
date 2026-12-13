@@ -122,12 +122,13 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-review-split')?.dataset.review==='compact'");
     await js(`document.querySelector('${draftLink}').click()`);
     await wait("!!document.querySelector('.review-return') && !document.querySelector('.review-drawer')");
+    await capture('compact-code');
     await js("document.querySelector('.review-return').click()");
     await wait(`document.activeElement?.matches('${draftLink}')`);
     assert.equal(await js("document.querySelector('.review-submit-message textarea').value"), 'Please check the retry limit.');
     assert.equal(await js('window.reviewSubmissions.length'), 1, 'Inspection does not send the review');
+    await capture('compact-return');
     await click('Conversation');
-    await js("document.documentElement.classList.add('dark')");
     await narrow(520, 740);
     await capture('comments-narrow-dark');
     assert.equal(await js("document.querySelector('.review-submit-footer').getBoundingClientRect().bottom<=innerHeight"), true);

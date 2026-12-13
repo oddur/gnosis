@@ -310,7 +310,7 @@ export function useChangesComments({
     <>
       {metadata.threads.map(renderThread)}
       {metadata.drafts.map((d) => (
-        <div className="changes-pending-comment" key={d.id} data-review-selected={reviewing && drawer.selected === d.id}>
+        <div className="changes-pending-comment" key={d.id} data-review-selected={reviewing ? drawer.selected === d.id : undefined}>
           <span>
             Pending review · Only you can see this
             {reviewing && (
