@@ -262,8 +262,9 @@ export function WorkbenchHelp({
               forward. Expand the stack to see its PRs in dependency order, with the base PR first.
             </p>
             <p>
-              In the queue: <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change; <kbd>Enter</kbd>{' '}
-              opens the PR or its ready explanation; <kbd>/</kbd> searches. Double-click a change to read its author
+              In the queue, <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change. <kbd>Enter</kbd>{' '}
+              opens it and <kbd>/</kbd> searches. Use <kbd>D</kbd> for inline summaries, <kbd>S</kbd> for the sidebar
+              and <kbd>T</kbd> to switch themes. Double-click a change to read its author
               description. In a PR, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and <kbd>Esc</kbd>
               returns to it. Generate an explanation for a walkthrough alongside the code.
             </p>

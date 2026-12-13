@@ -112,6 +112,8 @@ import { BriefingStatusChips, type BriefingBudgetSummary } from '../../component
 import { Activity, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { conversationTab, type HomeLocation, type WorkspaceTab } from '../../lib/navigation-history';
 import {
+  Sun,
+  Moon,
   AlignLeft,
   ArrowDown,
   ArrowUp,
@@ -555,6 +557,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); closeSubject(); }
   }, [initialSubjectId]);
+  const [showMemberStatus, setShowMemberStatus] = useState(false);
+  const stackMembersId = useId();
   const [briefingFiltersOpen, setBriefingFiltersOpen] = useState(false);
   const briefingFilterId = useId();
   const [showSummaries, setShowSummaries] = useState(() => {
@@ -1235,6 +1239,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     preferencesUpdated(next);
     setPrefs(next);
     void refresh();
+  };
+  const [themePending, setThemePending] = useState(false);
+  const switchTheme = async () => {
+    if (themePending || !prefs) return;
+    setThemePending(true);
+    const theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+    try {
+      const current = await window.electronAPI.loadPreferences();
+      await savePrefs({ ...current, theme });
+      applyTheme(theme);
+    } catch {
+      setError('Could not save your theme. Try again in Settings.');
+    } finally {
+      setThemePending(false);
+    }
   };
   const [explanationSetup, setExplanationSetup] = useState<{
     requests: GenerateReviewRequest[];
@@ -1975,6 +1994,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useKeyboardShortcuts(
     {
       '/': () => searchInput.current?.focus(),
+      t: (e) => {
+        if (e.repeat || !homeRoot.current?.querySelector('.queue-density')?.checkVisibility()) return false;
+        void switchTheme();
+      },
       d: (e) => {
         if (e.repeat || !homeRoot.current?.querySelector('.queue-density')?.checkVisibility()) return false;
         toggleSummaries();
@@ -2565,6 +2588,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <span className="sidebar-label">Import review</span>
                 </button>
               </SidebarDestination>
+              <SidebarDestination>
+                <button data-sidebar-destination className="queue-theme-switch" aria-label="Switch theme"
+                  title="Switch between light and dark. Choose System in Settings to follow your device."
+                  disabled={!prefs || themePending} onClick={() => void switchTheme()}>
+                  <Sun size={16} className="theme-light" /><Moon size={16} className="theme-dark" />
+                  <span className="sidebar-label">Switch theme</span>
+                </button>
+              </SidebarDestination>
             </>
           }
         />
@@ -2744,18 +2775,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {!newWorkspace && <div className="queue-toolbar queue-list-toolbar">
             <div>
               <div className="queue-heading">
-              <h1>
-                {section === 'saved'
-                  ? 'Saved reviews'
-                  : activeQueueView
-                    ? activeQueueView.name
-                    : QUEUE_VIEW_IDS.includes(section)
-                      ? 'Review queue'
-                      : section === 'stacks'
-                        ? 'Stacks'
-                        : 'Starred'}
-              </h1>
-              <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
+                <h1>
+                  {section === 'saved'
+                    ? 'Saved reviews'
+                    : activeQueueView
+                      ? activeQueueView.name
+                      : QUEUE_VIEW_IDS.includes(section)
+                        ? 'Review queue'
+                        : section === 'stacks'
+                          ? 'Stacks'
+                          : 'Starred'}
+                </h1>
+                <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
               </div>
               {/* The queue's views replace its description; every other list has one, so the filters below start at the
                   same place in each. */}
@@ -2935,8 +2966,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           </div>}
           {!newWorkspace && section !== 'saved' && prefs && !loading && (
             <div id={briefingFilterId} hidden={!briefingFiltersOpen}>
-            <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
-              onChange={chooseBriefing} onSettings={openBriefingSettings} />
+              <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
+                onChange={chooseBriefing} onSettings={openBriefingSettings} />
             </div>
           )}
           {section !== 'saved' && filterCount > 0 && (
@@ -3167,19 +3198,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   </section>
                 )}
                 {selectedItem.briefing?.status === 'ready' ? (
-                  <>
-                    <Markdown className="briefing-summary">{selectedItem.briefing.summary ?? ''}</Markdown>
-                    {!!selectedItem.briefing.systems?.length && (
-                      <>
-                        <h3>Affected systems</h3>
-                        <div className="briefing-tags">
-                          {selectedItem.briefing.systems.map((s) => (
-                            <span key={s}>{s}</span>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </>
+                  <Markdown className="briefing-summary">{selectedItem.briefing.summary ?? ''}</Markdown>
                 ) : (
                   <div className="briefing-status">
                     <p>
@@ -3218,12 +3237,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     )}
                   </div>
                 )}
-                <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
-                <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
-                <div className="stack-members">
-                  {selectedItem.subject.members.map((m, i) => (
+                {selectedItem.subject.kind === 'stack' && (
+                  <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
+                )}
+                <div className="briefing-stack-heading">
+                  <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
+                  {selectedItem.subject.kind === 'stack' && (
+                    <button type="button" aria-expanded={showMemberStatus} aria-controls={stackMembersId}
+                      onClick={() => setShowMemberStatus(value => !value)}>
+                      {showMemberStatus ? 'Hide details' : 'Show details'}
+                    </button>
+                  )}
+                </div>
+                <div id={stackMembersId} className={`stack-members${selectedItem.subject.kind === 'stack' && !showMemberStatus ? ' briefing-members-compact' : ''}`}>
+                  {selectedItem.subject.members.map(m => (
                     <div key={m.url} className="stack-member">
-                      <span className="stack-step">{i + 1}</span>
                       <div className="briefing-member">
                         <a
                           title={m.title}
@@ -3233,7 +3261,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             void window.electronAPI.openExternal(m.url);
                           }}
                         >
-                          <SubjectIcon kind="pr" pr={m} decorative />#{m.number} {m.title}
+                          <SubjectIcon kind="pr" pr={m} decorative /><span className="briefing-number">#{m.number}</span> {m.title}
                         </a>
                         <PrLabels members={[m]} />
                         <p>
@@ -3283,16 +3311,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     </div>
                   ))}
                 </div>
-                    {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
-                      <>
-                        <h3>What to check</h3>
-                        <ul>
-                          {selectedItem.briefing.priorities.map((p) => (
-                            <li key={p}>{p}</li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
+                {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
+                  <>
+                    <h3>What to check</h3>
+                    <ul>
+                      {selectedItem.briefing.priorities.map((p) => (
+                        <li key={p}>{p}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
                 <div className="briefing-actions">
                   {selectedItem.review?.status === 'completed' && (
                     <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
@@ -3310,6 +3338,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   {briefingStar && canSnooze(selectedItem.subject.members) && <button className="workbench-icon" title="Snooze (Z)" aria-label="Snooze this entry"
                     onClick={() => snoozeEntries([selectedItem])}><AlarmClock size={16} /></button>}
                 </div>
+                {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.systems?.length && (
+                  <>
+                    <h3>Affected systems</h3>
+                    <div className="briefing-tags">
+                      {selectedItem.briefing.systems.map((s) => (
+                        <span key={s}>{s}</span>
+                      ))}
+                    </div>
+                  </>
+                )}
                 {briefingSelection && (
                   <p className="briefing-model" aria-label="Briefing model">
                     Briefing model: {briefingModelLabel}

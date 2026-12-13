@@ -81,6 +81,7 @@ export function SubjectSignalWords({ subject, account }: { subject: ReviewSubjec
   return <span ref={ref}>{[checkWords, leadLabel].filter(Boolean).join(' · ')}</span>;
 }
 
+const updateDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 const attentionLabels = {
   updated: { icon: RefreshCw, label: 'Updated' },
   requested: { icon: UserRound, label: 'Review requested' },
@@ -160,7 +161,7 @@ export function QueueMetadata({ subject, account, onChecks, attention, children 
           </span>
         </div>
         <time className="queue-updated" dateTime={updated} title={`Updated ${new Date(updated).toLocaleString()}`} aria-label={`Updated ${age}`}>
-          {age === 'just now' ? 'now' : age.endsWith(' ago') ? age.slice(0, -4) : new Date(updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          {age === 'just now' ? 'now' : age.endsWith(' ago') ? age.slice(0, -4) : updateDate.format(new Date(updated))}
         </time>
       </div>
     </div>

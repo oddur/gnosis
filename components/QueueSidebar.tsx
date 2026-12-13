@@ -184,12 +184,17 @@ export function QueueSidebar({
   const sidebar = useRef<HTMLElement>(null);
   const mac = isMac();
   const shortcut = mac ? '⌘\\' : 'Ctrl+\\';
+  const toggleFromKeyboard = (event: KeyboardEvent) => {
+    if (event.repeat) return;
+    if (sidebar.current?.contains(document.activeElement)) toggle.current?.focus();
+    toggleSidebar();
+  };
   useKeyboardShortcuts(
     {
-      [mac ? 'cmd+\\' : 'ctrl+\\']: (event) => {
-        if (event.repeat) return;
-        if (sidebar.current?.contains(document.activeElement)) toggle.current?.focus();
-        toggleSidebar();
+      [mac ? 'cmd+\\' : 'ctrl+\\']: toggleFromKeyboard,
+      s: event => {
+        if (page !== 'queue' || !sidebar.current?.closest('.workbench-frame')?.querySelector('.queue-density')?.checkVisibility()) return false;
+        toggleFromKeyboard(event);
       },
     },
     { scope: sidebar }

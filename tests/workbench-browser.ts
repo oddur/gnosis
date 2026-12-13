@@ -93,6 +93,7 @@ void app.whenReady().then(async () => {
     await js('document.querySelector(\'.queue-disclosure[aria-label*="Introduce"]\').click()');
     assert.equal(await js("document.querySelectorAll('.queue-member').length"), 3);
     await capture('queue-light');
+    await click('Briefings');
     await click('Briefing settings');
     await wait("!!document.querySelector('#settings-briefing-limit')");
     assert.equal(await js("document.querySelector('#settings-briefing-limit').value"), '10');

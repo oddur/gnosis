@@ -176,7 +176,7 @@ void app.whenReady().then(async () => {
       resting = null;
       win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
       await wait(`Number(document.querySelector('[data-queue-id="${moved.id}"]')?.getAttribute('aria-posinset'))<${moved.position}`);
-      // A metadata line of 440 px or less shows the narrow layout (icons only): the log says which this size checked.
+      // Log the available space so failures identify the responsive layout under test.
       console.log(`Rows stay in place at ${width}px: ${plain.length} rows, heights ${[...new Set(plain.map((row) => Math.round(row.height)))].join('/')} px, metadata line ${Math.round(plain[0].cells.line?.[2] ?? 0)} px.`);
     }
     win.setSize(1280, 800);
@@ -256,7 +256,10 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
     await js("document.documentElement.classList.add('dark')");
     await wait("!!document.querySelector('.queue-checks.is-success') && !!document.querySelector('.queue-item .queue-disclosure') && !!document.querySelector('.queue-density')");
+    await js("document.documentElement.classList.add('dark')");
     await capture('compact');
+    const namesFit = `[...document.querySelectorAll('.queue-item .github-author .entity-badge-start')].every(e=>e.scrollWidth<=e.clientWidth+1)`;
+    assert.equal(await js(namesFit), true, 'Short logins fit in compact rows');
     await js("document.querySelector('.queue-density').click()");
     await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='true' && !!document.querySelector('.queue-summary')");
     await capture('summaries');
@@ -265,6 +268,10 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await wait("!!document.querySelector('.briefing-panel .stack-members') && !!document.querySelector('.briefing-position')?.textContent");
     await capture('stack-briefing');
+    await js("document.querySelector('.briefing-stack-heading button').click()");
+    await wait("document.querySelector('.briefing-member > p')?.checkVisibility()");
+    await js("document.querySelector('.briefing-stack-heading button').click()");
+    await wait("document.querySelector('.briefing-stack-heading button')?.getAttribute('aria-expanded')==='false'");
     await js(`document.querySelector('[aria-label="Next briefing"]').click()`);
     await wait("!document.querySelector('.queue-item.is-selected .queue-disclosure') && !!document.querySelector('.briefing-panel h2')");
     await js(`document.querySelector('[aria-label="Previous briefing"]').click()`);
@@ -272,6 +279,12 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('[aria-label="Close briefing"]').click(); document.querySelector('.queue-disclosure').click()`);
     await wait("!!document.querySelector('.queue-item .queue-member-title') && !document.querySelector('.briefing-panel')");
     await capture('stack-expanded');
+    win.setSize(760, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await capture('queue-narrow');
+    assert.equal(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"), true);
+    win.setSize(1280, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await js("document.querySelector('.queue-disclosure').click()");
     await wait("document.querySelector('.queue-disclosure').getAttribute('aria-expanded')==='false'");
     await loadWorkbenchPage(win, url + '?polish');
