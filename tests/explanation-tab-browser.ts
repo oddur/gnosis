@@ -849,11 +849,17 @@ void app.whenReady().then(async () => {
     await wait("window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')");
     await capture('linked-check');
     // A linked claim keeps its place through a reflow, and focus returns across the diff's shadow boundary.
+    const toolbarTop = await js<number>("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top");
     await js(`${source}.click()`);
     await wait("!!document.querySelector('.reader-return') && window.deepAll('[data-line]').some(row=>row.dataset.lineNumber==='6'&&row.matches(':focus'))");
+    assert.equal(await js("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top"), toolbarTop,
+      'A citation scrolls the reader document without moving the toolbar');
     await capture('reader-code');
     await click('Ask a question');
     await wait("!!document.querySelector('.chat-sheet textarea')");
+    win.setContentSize(1060, 800);
+    await wait("innerWidth===1060 && document.querySelector('.explanation-document').clientWidth < 798");
+    await waitSettled(win.webContents, 'explanation-scroll');
     await capture('reader-chat');
     await click('Back to explanation');
     await wait(`document.activeElement===${source} && !document.querySelector('.reader-return')`);
@@ -871,6 +877,8 @@ void app.whenReady().then(async () => {
     await js("document.querySelectorAll('.reader-topics > button')[2].click()");
     await wait(`document.querySelector('[aria-label="Explanation section"]').value==='2'`);
     await waitSettled(win.webContents, 'explanation-navigation');
+    await waitSettled(win.webContents, 'explanation-scroll');
+    await wait(`${readingSection}==='2' && document.querySelectorAll('.reader-topics > button')[2].getAttribute('aria-current')==='location'`);
     await capture('reader-topics');
     win.setContentSize(1024, 800);
     await wait("innerWidth===1024 && getComputedStyle(document.querySelector('.reader-topics')).position==='absolute'");

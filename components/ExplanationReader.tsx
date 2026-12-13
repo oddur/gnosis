@@ -541,6 +541,7 @@ export function ExplanationReader({
     setOrigin(undefined);
     onCancelCodeJump();
     if (floating()) setTopicsOpen(false);
+    reading.cancelRestore();
     setRevealed(index);
     cancelAnimationFrame(navigationFrame.current);
     const origin = window.document.activeElement;
@@ -588,20 +589,25 @@ export function ExplanationReader({
           sectionOffset: source.getBoundingClientRect().top - top,
         });
       } else if (!link) setOrigin(undefined);
+      reading.cancelRestore();
       stopFollowing.current();
       navigating.current = false;
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {
         navigationFrame.current = 0;
-        reading.node.current
-          ?.querySelector(`[data-explanation-section="${index}"] .explanation-section-code`)
-          ?.scrollIntoView({ block: 'nearest' });
+        const code = container?.querySelector(`[data-explanation-section="${index}"] .explanation-section-code`);
+        if (!container || !code) return;
+        const bounds = container.getBoundingClientRect();
+        const rect = code.getBoundingClientRect();
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom)
+          container.scrollTop += rect.top - bounds.top;
       });
     },
   }));
   function returnToText() {
     if (!back) return;
+    reading.cancelRestore();
     onCancelCodeJump();
     setOrigin(undefined);
     stopFollowing.current();

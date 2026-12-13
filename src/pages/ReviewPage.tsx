@@ -140,6 +140,18 @@ interface Props {
   onExplanationSaved?: (reviewId: string) => Promise<void>;
 }
 
+// A citation in a shadow diff can have several scrollable ancestors above the reader.
+// Move only the document, and leave an already visible line next to its explanation.
+function revealReaderTarget(file: HTMLElement, target: HTMLElement) {
+  const scroller = file.closest<HTMLElement>('.explanation-document');
+  if (!scroller) return;
+  const view = scroller.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  if (rect.top >= view.top + 12 && rect.bottom <= view.bottom - 12) return;
+  const inset = target === file ? 12 : Math.max(0, (view.height - rect.height) / 2);
+  scroller.scrollTop += rect.top - view.top - inset;
+}
+
 // Per-check "done" marks inside the "What to check" callout. Same
 // keying scheme as slide progress so one review's marks don't leak
 // into another review of the same PR. Each entry is
@@ -722,7 +734,7 @@ function ReviewPageContent({
         if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side)) return;
         if (target) {
           inspectedTarget.current = codeTarget.nonce;
-          target.scrollIntoView({ block: 'center' });
+          revealReaderTarget(file, target);
           // A line gets the same "here" as a jump in Changes (lib/diff-here.ts); a whole file, a brief wash.
           if (target.matches('[data-line]')) markHere([target]);
           else {
@@ -740,7 +752,7 @@ function ReviewPageContent({
         // A line that never showed (a jump from a gap, #563): land on its block.
         if (file && codeTarget.line && inspectedTarget.current !== codeTarget.nonce) {
           inspectedTarget.current = codeTarget.nonce;
-          file.scrollIntoView({ block: 'start' });
+          revealReaderTarget(file, file);
           file.tabIndex = -1;
           file.focus({ preventScroll: true });
         }

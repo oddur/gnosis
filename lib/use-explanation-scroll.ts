@@ -272,7 +272,10 @@ export function useExplanationScroll(key: string, active = true) {
     },
     [save]
   );
-  return { node, ref, onScroll, preserve };
+  // Explicit navigation from outside the scrollport (e.g. Topics) takes precedence over
+  // a pending restoration. Those clicks never reach the scrollport's input listeners.
+  const cancelRestore = useCallback(() => stopRestore.current?.(), []);
+  return { node, ref, onScroll, preserve, cancelRestore };
 }
 
 const positions = new Map<string, ExplanationPosition>();
