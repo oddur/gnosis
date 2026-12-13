@@ -165,3 +165,83 @@ void test('a save made before the saved setup loads is kept, and does not lose t
   assert.deepEqual(view.saves.at(-1)?.draft?.repositories, saved.draft?.repositories);
   await view.unmount();
 });
+
+void test('a write held before the load does not leak into the next account', async () => {
+  const first = deferred<OnboardingState>();
+  const second = deferred<OnboardingState>();
+  const view = await mount([first.promise, second.promise], 'a');
+  await React.act(async () => view.hook().tourStep(3));
+  await view.signIn('b');
+  await React.act(async () => first.resolve(pausedSetup()));
+  await React.act(async () => second.resolve({}));
+  assert.equal(view.hook().state.tourStep, undefined);
+  assert.equal(view.hook().state.draft, undefined);
+  assert.equal(view.saves.length, 0);
+  await view.unmount();
+});
+
+void test('switching accounts and back before Resume resumes the first account paused setup', async () => {
+  const saved = pausedSetup();
+  const reload = deferred<OnboardingState>();
+  const view = await mount([Promise.resolve(saved), deferred<OnboardingState>().promise, reload.promise], 'a');
+  assert.equal(view.hook().state.paused, true);
+  await view.signIn('b');
+  await view.signIn('a');
+  // Resume before A's setup has loaded again: it waits for it.
+  await React.act(async () => view.hook().start());
+  assert.equal(view.saves.length, 0);
+  await React.act(async () => reload.resolve(saved));
+  assert.equal(view.hook().open, true);
+  assert.equal(view.saves.length, 1);
+  assert.deepEqual(view.accounts, ['a']);
+  assert.equal(view.saves[0].draft?.step, saved.draft?.step);
+  assert.deepEqual(view.saves[0].draft?.repositories, saved.draft?.repositories);
+  await view.unmount();
+});
+
+void test('a failed load writes nothing, and the retry resumes the paused setup with the held write', async () => {
+  const failed = deferred<OnboardingState>();
+  const retry = deferred<OnboardingState>();
+  const view = await mount([failed.promise, retry.promise]);
+  await React.act(async () => view.hook().tourStep(3));
+  await React.act(async () => failed.reject(new Error('disk unavailable')));
+  assert.equal(view.saves.length, 0);
+  await React.act(async () => view.hook().start());
+  assert.equal(view.saves.length, 0);
+  const saved = pausedSetup();
+  await React.act(async () => retry.resolve(saved));
+  assert.equal(view.hook().open, true);
+  assert.equal(view.hook().state.tourStep, 3);
+  assert.deepEqual(view.hook().state.draft?.repositories, saved.draft?.repositories);
+  assert.ok((view.saves.length as number) > 0);
+  assert.ok(view.saves.every((state) => state.tourStep === 3 && state.draft?.repositories.includes('acme/app')));
+  await view.unmount();
+});
+
+void test('a dismissed notification prompt stays dismissed after a held answer', async () => {
+  const load = deferred<OnboardingState>();
+  const view = await mount([load.promise]);
+  await React.act(async () => view.hook().startDesktop());
+  await React.act(async () => load.resolve({ completed: true, desktop: { prompt: 'dismissed' } }));
+  assert.equal(view.hook().state.desktop?.prompt, 'dismissed');
+  assert.equal(view.saves.length, 1);
+  assert.equal(view.saves[0].desktop?.prompt, 'dismissed');
+  await view.unmount();
+});
+
+void test('a start made before an A → B → A switch waits for A to load again', async () => {
+  const first = deferred<OnboardingState>();
+  const reload = deferred<OnboardingState>();
+  const view = await mount([first.promise, deferred<OnboardingState>().promise, reload.promise], 'a');
+  await React.act(async () => view.hook().start());
+  await view.signIn('b');
+  await view.signIn('a');
+  await React.act(async () => first.resolve({}));
+  assert.equal(view.saves.length, 0);
+  assert.equal(view.hook().open, false);
+  const saved = pausedSetup();
+  await React.act(async () => reload.resolve(saved));
+  assert.equal(view.hook().open, true);
+  assert.deepEqual(view.saves[0].draft?.repositories, saved.draft?.repositories);
+  await view.unmount();
+});

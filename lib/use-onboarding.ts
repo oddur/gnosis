@@ -24,36 +24,46 @@ export function useOnboarding(
   const ready = !!prefs;
   const latest = useRef({ prefs, views, open, login });
   latest.current = { prefs, views, open, login };
-  // Every write bumps `written`; `unloaded` marks a write made before the account's saved setup loaded. Such a
-  // write can replace the whole file, so the load merges the saved setup under it and writes the result back.
-  const written = useRef(0);
-  const unloaded = useRef(false);
+  // Nothing is written for an account until its saved setup has loaded. Until then, persist() only updates
+  // current.current and marks it as holding writes for that account; a successful load merges them over the saved
+  // setup and writes once. A failed load writes nothing and keeps them for the next try.
   const loadedAccount = useRef<string | null | undefined>(undefined);
-  // The read in flight, shared by the launch check and Set up review queue. It is dropped once it settles: a later
-  // read goes to disk again, and a failed read is retried by the next start.
-  const loading = useRef<{ login: string | null; promise: Promise<OnboardingState> } | null>(null);
+  const held = useRef<{ account: string | null } | null>(null);
+  // Bumped on every account change, so a read started for an earlier account (even the same one, A → B → A) is ignored.
+  const epoch = useRef(0);
+  // The read in flight, shared by the launch check and Set up review queue. It is dropped once it settles. After a
+  // successful read the in-memory setup is the record, so the account is not read again.
+  const loading = useRef<{ epoch: number; promise: Promise<OnboardingState> } | null>(null);
+  const seenLogin = useRef(login);
+  if (seenLogin.current !== login) {
+    seenLogin.current = login;
+    epoch.current++;
+    held.current = null;
+    current.current = {};
+    loadedAccount.current = undefined;
+    loading.current = null;
+  }
   function loadSaved(): Promise<OnboardingState> {
     const account = latest.current.login;
-    if (loading.current?.login === account) return loading.current.promise;
-    const before = written.current;
+    if (loadedAccount.current === account) return Promise.resolve(current.current);
+    const started = epoch.current;
+    if (loading.current?.epoch === started) return loading.current.promise;
     const promise = window.electronAPI.loadOnboarding().then((loaded) => {
       const saved = { ...loaded, draft: loaded.draft ? normalizeSetup(loaded.draft) : undefined };
-      if (latest.current.login !== account) return saved;
-      const newer = unloaded.current || written.current !== before;
-      unloaded.current = false;
+      if (epoch.current !== started) return saved;
       loadedAccount.current = account;
       setLoadedFor(account);
-      if (!newer) {
+      if (held.current?.account !== account) {
         current.current = saved;
         setState(saved);
         return saved;
       }
-      // Something was saved while the read was in flight: keep it over what the read returned.
+      held.current = null;
       const merged = mergeOnboarding(saved, current.current);
       void persist(merged).catch(() => setError('Could not save setup progress. Keep this window open and retry.'));
       return merged;
     });
-    const entry = { login: account, promise };
+    const entry = { epoch: started, promise };
     loading.current = entry;
     const settle = () => {
       if (loading.current === entry) loading.current = null;
@@ -62,13 +72,12 @@ export function useOnboarding(
     return promise;
   }
   useEffect(() => {
+    // An account change cleared the setup (above): show that, and wait for the new account's load.
+    setState(current.current);
+    setLoadedFor(loadedAccount.current);
+  }, [login]);
+  useEffect(() => {
     if (!ready) return;
-    // Another account's setup must not leak into this one while its own loads.
-    if (loadedAccount.current !== undefined && loadedAccount.current !== login) {
-      loadedAccount.current = undefined;
-      current.current = {};
-      setState({});
-    }
     let alive = true;
     void loadSaved()
       .then(() => {
@@ -90,10 +99,12 @@ export function useOnboarding(
   }, [ready, login]);
   function persist(next: OnboardingState) {
     const account = latest.current.login;
-    written.current++;
-    if (loadedAccount.current !== account) unloaded.current = true;
     current.current = next;
     setState(next);
+    if (loadedAccount.current !== account) {
+      held.current = { account };
+      return Promise.resolve();
+    }
     const operation = writes.current.then(() => window.electronAPI.saveOnboarding(next, account));
     writes.current = operation.catch(() => {});
     return operation;
@@ -131,14 +142,13 @@ export function useOnboarding(
     // Before the saved setup has loaded, current.current is empty: wait for it, and never write over
     // the saved setup when it can't be read. If the account changes during the read, wait for the new
     // account's setup instead.
-    if (loadedFor === login) {
+    if (loadedAccount.current === login) {
       begin();
       return;
     }
-    const attempt = (): Promise<void> => {
-      const account = latest.current.login;
-      return loadSaved().then(() => (latest.current.login === account ? begin() : attempt()));
-    };
+    // Open only on the current account's loaded setup; a read that an account change made stale waits again.
+    const attempt = (): Promise<void> =>
+      loadSaved().then(() => (loadedAccount.current === latest.current.login ? begin() : attempt()));
     void attempt().catch(() => setError('Could not load setup progress. Run setup again to retry.'));
   };
   const pause = async () => {
@@ -210,7 +220,7 @@ export function useOnboarding(
     answerDesktopPrompt('started');
     setDesktopOpen(true);
   };
-  const loaded = ready && loadedFor === login;
+  const loaded = ready && loadedFor === login && loadedAccount.current === login;
   return {
     ready: loaded,
     state,
@@ -242,10 +252,16 @@ export function useOnboarding(
   };
 }
 
-/** The saved setup with the fields written since the read on top. Unset fields don't hide saved ones. */
+/**
+ * Writes held before the load, over the saved setup. Unset fields don't hide saved ones, and a notification prompt
+ * already answered on disk (such as a dismissal) stays answered.
+ */
 function mergeOnboarding(saved: OnboardingState, newer: OnboardingState): OnboardingState {
   const set = Object.fromEntries(Object.entries(newer).filter(([, value]) => value !== undefined)) as OnboardingState;
   const merged: OnboardingState = { ...saved, ...set };
-  if (saved.desktop && newer.desktop) merged.desktop = { ...saved.desktop, ...newer.desktop };
+  if (saved.desktop || newer.desktop) {
+    merged.desktop = { ...saved.desktop, ...newer.desktop };
+    if (saved.desktop?.prompt) merged.desktop.prompt = saved.desktop.prompt;
+  }
   return merged;
 }
