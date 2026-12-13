@@ -2,6 +2,7 @@
 /**
  * Search over the docs. `pagefind --site dist` builds a static index after `astro build` (npm run build); there is no
  * search service. Without JavaScript the box stays hidden. In `astro dev` the index does not exist, so the box says so.
+ * "/" moves to the box (src/scripts/docs-search.ts). The key shows in the empty box on wide windows.
  */
 ---
 
@@ -17,7 +18,11 @@
     spellcheck="false"
     aria-controls="docs-search-results"
     aria-describedby="docs-search-status"
+    aria-keyshortcuts="/"
   />
+  <kbd class="docs-search-key" aria-hidden="true">
+    /
+  </kbd>
   <p id="docs-search-status" class="docs-search-status" role="status" aria-live="polite"></p>
   <ol id="docs-search-results" class="docs-search-results" hidden></ol>
 </div>

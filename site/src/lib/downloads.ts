@@ -1,4 +1,4 @@
-import { getReleases, releasesUrl, type Release } from './releases';
+import { changelogReleases, getReleases, releasesUrl, type Release } from './releases';
 
 /**
  * Preview tags. While new features are only in a pre-release, set this to true: the features that the page marks
@@ -63,7 +63,19 @@ export const brewCommand = 'brew tap oddur/gnosis && brew install --cask gnosis'
 
 /**
  * The release that the homepage's "New in …" line names (components/ReleaseCallout.astro). For the next release,
- * change these two values and the highlights in that component.
+ * change this value and the highlights in that component.
  */
 export const highlightsVersion = '0.43';
-export const highlightsNotes = `https://github.com/oddur/gnosis/releases/tag/v${highlightsVersion}.0`;
+
+/**
+ * The "See what's new" link. The changelog page gives each release it shows the id of its tag (pages/changelog.astro),
+ * from the same GitHub request. When the built changelog has that release, the link opens it there. When it does not
+ * (GitHub did not answer, or the release is not out yet), the link opens the release on GitHub.
+ */
+export async function getHighlightsNotes(): Promise<string> {
+  const tag = `v${highlightsVersion}.0`;
+  const { releases } = await getReleases();
+  return changelogReleases(releases).some((release) => release.tag_name === tag)
+    ? `/changelog/#${tag}`
+    : `${releasesUrl}/tag/${tag}`;
+}

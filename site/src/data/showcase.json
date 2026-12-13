@@ -1,5 +1,5 @@
 {
-  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation. `thumbnail` names the diagram that scripts/showcase-thumbnails.mjs captures for the card (no diagram: the Brief), with its alt text. `keepWidth` keeps only the left part of a wide diagram, and `withTitle` keeps the diagram's title and summary.",
+  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation. `thumbnail` names the diagram that scripts/showcase-thumbnails.mjs captures for the card (no diagram: the top of the Brief), with its alt text. `keepWidth` keeps only the left part of a wide diagram, and `withTitle` keeps the diagram's title and summary.",
   "examples": [
     {
       "repo": "vercel/next.js",
@@ -61,13 +61,15 @@
       "url": "https://github.com/tokio-rs/tokio/pull/8334",
       "title": "time: handle wrapped top-level timer-wheel slots",
       "language": "Rust",
-      "lookFor": "The Brief tells the story in order: why a long timer stopped firing, the fix, and the test.",
+      "lookFor": "An illustration shows the order in which the timer wheel scans its top-level slots.",
       "shareUrl": "https://gnosis.to/e/zexnmH0FYWCn73NDUr2oC8#key=d_9ERBlosD__9Nxc_J2yo2ruPGCj5oy-bN1Fdo-3W8E",
       "shows": [
+        "Illustration",
         "The Brief"
       ],
       "thumbnail": {
-        "alt": "The top of the Brief, headed Tokio’s runtime timer wheels now select a nearer slot before a distant timer in the current slot. Under a short summary, What changed lists The current slot stays eligible and Tests cover deadline order across rotations. Beside them are the three sections of the explanation and Key takeaways."
+        "diagram": "Top-level slot scan order",
+        "alt": "Illustration, Top-level slot scan order. At level 5, with now = 0, the scan starts at slot 1, runs to slot 63, then wraps to slot 0. With occupied 0b11, the result is slot 1, in the current rotation. With 0b01, the result is slot 0, in the next rotation."
       }
     },
     {
