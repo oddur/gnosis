@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitDiffLayout, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -107,14 +107,25 @@ void app.whenReady().then(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Please check the retry limit.');
       field.dispatchEvent(new Event('input',{bubbles:true}));
     })()`);
+    const waitForDraftInCode = async () => {
+      await wait("!!document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link')");
+      await waitDiffLayout(win.webContents);
+      await wait(`(() => {
+        const link = document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link');
+        if (!link || !link.checkVisibility()) return false;
+        const rect = link.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === link;
+      })()`);
+    };
     const draftLink = ".review-submit-line[data-review-draft=shared-review-draft]";
     await js(`document.querySelector('${draftLink}').click()`);
-    await wait("!!document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link')");
+    await waitForDraftInCode();
     await wait("document.querySelector('.pr-review-split')?.dataset.review==='docked'");
     assert.equal(await js(`document.querySelector('.changes-workspace').getBoundingClientRect().right <=
       document.querySelector('.review-drawer').getBoundingClientRect().left + 1`), true);
     await js("document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link').click()");
     await wait(`document.activeElement?.matches('${draftLink}')`);
+    await waitForDraftInCode();
     await capture('drawer-changes-light');
     await js("document.documentElement.classList.add('dark')");
     await capture('drawer-changes-dark');
@@ -122,6 +133,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-review-split')?.dataset.review==='compact'");
     await js(`document.querySelector('${draftLink}').click()`);
     await wait("!!document.querySelector('.review-return') && !document.querySelector('.review-drawer')");
+    await waitForDraftInCode();
     await capture('compact-code');
     await js("document.querySelector('.review-return').click()");
     await wait(`document.activeElement?.matches('${draftLink}')`);
