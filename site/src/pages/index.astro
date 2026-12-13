@@ -8,6 +8,7 @@ import PreviewTag from '../components/PreviewTag.astro';
 import Showcase from '../components/Showcase.astro';
 import Icon from '../components/Icon.astro';
 import TourVideo from '../components/TourVideo.astro';
+import ReleaseCallout from '../components/ReleaseCallout.astro';
 import showcase from '../data/showcase.json';
 import { brewCommand, getDownloads } from '../lib/downloads';
 const { stable, downloads, allDownloads } = await getDownloads();
@@ -53,6 +54,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
               <Icon name="check" size={16} /> No Gnosis server sees your code
             </li>
           </ul>
+          <ReleaseCallout />
         </div>
       </div>
       <ProductShot
@@ -99,7 +101,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
         </div>
       </div>
       <dl class="explain-features">
-        <div>
+        <div id="brief">
           <dt>
             The Brief <PreviewTag />
           </dt>
@@ -108,7 +110,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             means for users and other teams.
           </dd>
         </div>
-        <div>
+        <div id="research">
           <dt>
             Research across files <PreviewTag />
           </dt>
@@ -122,7 +124,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             With research, the model also reads the callers, tests and config that the change affects.
           </dd>
         </div>
-        <div>
+        <div id="cant-tell">
           <dt>
             Says what it could not check <PreviewTag />
           </dt>
@@ -131,7 +133,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             Gnosis removed a claim that the code did not support.
           </dd>
         </div>
-        <div>
+        <div id="tags">
           <dt>
             Tags on the code <PreviewTag />
           </dt>

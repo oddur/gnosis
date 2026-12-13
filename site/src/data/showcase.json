@@ -67,8 +67,7 @@
         "The Brief"
       ],
       "thumbnail": {
-        "diagram": "Top-level slot scan order",
-        "alt": "Illustration, Top-level slot scan order. With occupied = 0b11 the scan selects slot 1 in the current rotation. With occupied = 0b01 it selects slot 0 in the next rotation."
+        "alt": "The top of the Brief, headed Tokio’s runtime timer wheels now select a nearer slot before a distant timer in the current slot. Under a short summary, What changed lists The current slot stays eligible and Tests cover deadline order across rotations. Beside them are the three sections of the explanation and Key takeaways."
       }
     },
     {

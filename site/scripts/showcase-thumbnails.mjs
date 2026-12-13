@@ -109,9 +109,10 @@ const locate = (diagram, keep = 1, withTitle = false) => `(async () => {
     target = card.querySelector('.svg-illustration-stage') ?? card.querySelector('.explanation-diagram-art') ?? card;
     if (${withTitle}) from = card;
   } else {
-    const title = doc.querySelector('h1');
-    if (!title) return { error: 'The Brief has no title.' };
-    target = title.closest('section, article') ?? title.parentElement;
+    // The Brief: from its header (label, headline and summary) into its What changed list.
+    from = doc.querySelector('.explanation-brief-header');
+    if (!from) return { error: 'The explanation has no Brief.' };
+    target = from.parentElement;
   }
   from ??= target;
   from.scrollIntoView({ block: 'start' });
@@ -121,13 +122,13 @@ const locate = (diagram, keep = 1, withTitle = false) => `(async () => {
   const width = Math.min(box.width * ${keep}, 1400);
   const bottom = target.getBoundingClientRect().bottom;
   // A Brief is long: keep its top, at the card's shape.
-  const height = ${diagram ? 'bottom - box.top' : 'Math.min(bottom - box.top, width * 0.6)'};
+  const height = ${diagram ? 'bottom - box.top' : 'Math.min(bottom - box.top, width * 0.5)'};
   return { x: box.left + outer.left, y: box.top + outer.top, width, height };
 })()`;
 
 const ready = `(() => {
   const doc = document.getElementById('reader')?.contentDocument;
-  return !!doc?.querySelector('h1') && [...doc.querySelectorAll('.explanation-diagram-art')].every((art) => art.querySelector('svg, img, canvas') || art.textContent.trim());
+  return !!doc?.querySelector('.explanation-brief-header, .explanation-diagram-art') && [...doc.querySelectorAll('.explanation-diagram-art')].every((art) => art.querySelector('svg, img, canvas') || art.textContent.trim());
 })()`;
 
 const browser = await launch();
