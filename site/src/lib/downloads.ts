@@ -65,7 +65,7 @@ export const brewCommand = 'brew tap oddur/gnosis && brew install --cask gnosis'
  * The release that the homepage's "New in …" line names (components/ReleaseCallout.astro). For the next release,
  * change this value and the highlights in that component.
  */
-export const highlightsVersion = '0.43';
+export const highlightsVersion = '0.44';
 
 /**
  * The "See what's new" link. The changelog page gives each release it shows the id of its tag (pages/changelog.astro),

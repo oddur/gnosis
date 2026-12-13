@@ -1,9 +1,7 @@
 ---
 /**
- * "New in 0.43": one compact line in the opening. A plain label, three highlights as short links to the sections
- * that describe them, and the release on the changelog page (on GitHub when the
- * changelog does not have it). Keep it to three highlights: the opening is for one
- * decision. It names the highlights only; the sections below say what they do.
+ * Keep the release callout to one line with three short links to the changes and a link
+ * to the changelog. The notes link falls back to GitHub until the changelog includes the release.
  * For the next release, change highlightsVersion (src/lib/downloads.ts) and the items here.
  */
 import Icon from './Icon.astro';
@@ -12,9 +10,9 @@ import { getHighlightsNotes, highlightsVersion } from '../lib/downloads';
 const highlightsNotes = await getHighlightsNotes();
 
 const items = [
-  { label: 'The Brief', href: '#brief' },
-  { label: 'Research beyond the diff', href: '#research' },
-  { label: 'Encrypted share links', href: '#share' },
+  { label: 'New app icon', href: `https://github.com/oddur/gnosis/tree/v${highlightsVersion}.0/icon` },
+  { label: 'Web research', href: '/docs/explanations/#what-gnosis-sends' },
+  { label: 'Diagram controls', href: '/docs/explanations/#diagrams-and-interactive-explanations' },
 ];
 ---
 
