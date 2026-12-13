@@ -662,10 +662,16 @@ void app
       await wait("document.querySelectorAll('.workflow-job').length===23");
       await wait("document.querySelector('.react-flow__viewport').style.transform.includes('scale(1)')");
       await capture('stages-expanded-dark');
+      await graphSettled();
+      lastCheckpoint = 'expanded fit';
       await click('Fit entire workflow');
       await wait("!document.querySelector('.react-flow__viewport').style.transform.includes('scale(1)')");
+      await graphSettled();
+      lastCheckpoint = 'restore readable size';
       await click('Readable size');
       await wait("document.querySelector('.react-flow__viewport').style.transform.includes('scale(1)')");
+      await graphSettled();
+      lastCheckpoint = 'show build dependencies';
       await js('document.querySelector(\'[aria-label="Show dependencies for build-macos"]\').click()');
       await wait("document.querySelectorAll('.workflow-job').length===4");
       assert.equal(
@@ -687,10 +693,14 @@ void app
         'Trace puts both prerequisites before the build and its dependent after it'
       );
       await capture('dependencies-focus-dark');
+      await graphSettled();
+      lastCheckpoint = 'return to full graph';
       await js(`document.querySelector('.workflow-trace-toggle').click()`);
       await wait(
         `document.querySelectorAll('.workflow-job').length===23 && !!document.querySelector('.workflow-trace-toggle')`
       );
+      await graphSettled();
+      lastCheckpoint = 'trace build again';
       await js(`document.querySelector('.workflow-trace-toggle').click()`);
       await wait(
         `document.querySelectorAll('.workflow-job').length===4 && !!document.querySelector('.workflow-graph-view[data-trace]')`
@@ -710,13 +720,19 @@ void app
         await js(`[...document.querySelectorAll('.workflow-job')].every(n=>getComputedStyle(n).opacity==='1')`),
         'All job text remains readable during focus/highlight'
       );
+      await graphSettled();
+      lastCheckpoint = 'reveal prerequisite';
       await js(
         `document.querySelector('[aria-label="Reveal failed prerequisite outside this view: build-windows"]').click()`
       );
       await wait("document.querySelectorAll('.workflow-job').length===23");
+      await graphSettled();
+      lastCheckpoint = 'collapse stages';
       await js("document.querySelector('.workflow-expanded-groups button').click()");
       await wait("document.querySelectorAll('.workflow-job').length===6");
       assert.equal(await js('window.graphNetworkCalls'), 0, 'Stage and dependency navigation must stay local');
+      await graphSettled();
+      lastCheckpoint = 'reload for workflow list';
       // Many workflows: readable full names, status/count evidence, and local search.
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
       await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks`);
