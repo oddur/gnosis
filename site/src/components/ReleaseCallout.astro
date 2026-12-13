@@ -1,0 +1,34 @@
+---
+/**
+ * "New in 0.43": one compact line in the opening. A label, the release's highlights as short links to the sections
+ * that describe them, and the release notes. It names the highlights only; the sections below say what they do.
+ * For the next release, change highlightsVersion (src/lib/downloads.ts) and the items here.
+ */
+import Icon from './Icon.astro';
+import { highlightsNotes, highlightsVersion } from '../lib/downloads';
+
+const items = [
+  { label: 'The Brief', href: '#brief' },
+  { label: 'Research beyond the diff', href: '#research' },
+  { label: 'Encrypted share links', href: '#share' },
+  { label: 'Try before setup', href: '#try' },
+  { label: 'Says what it couldn’t check', href: '#cant-tell' },
+  { label: 'Worktrees', href: '#feature-worktrees' },
+];
+---
+
+<nav class="release-callout" aria-labelledby="release-callout-label">
+  <span class="release-callout-label" id="release-callout-label">
+    New in {highlightsVersion}
+  </span>
+  <ul>
+    {items.map((item) => (
+      <li>
+        <a href={item.href}>{item.label}</a>
+      </li>
+    ))}
+  </ul>
+  <a class="release-callout-notes" href={highlightsNotes}>
+    See what’s new <Icon name="arrow" size={15} />
+  </a>
+</nav>

@@ -328,10 +328,6 @@
         "displayName": "Feature title",
         "purpose": "Heading within a feature tour panel."
       },
-      "daily-title": {
-        "displayName": "Daily feature term",
-        "purpose": "Term in the compact capability definition list."
-      },
       "product-display": {
         "displayName": "Product introduction",
         "purpose": "Homepage product heading beside the Review Queue screenshot; uses its own size at 900px and below."

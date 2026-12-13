@@ -69,12 +69,6 @@ typography:
     fontWeight: 550
     lineHeight: 1.25
     letterSpacing: "-0.02em"
-  daily-title:
-    fontFamily: "Onest, ui-sans-serif, system-ui, sans-serif"
-    fontSize: "20px"
-    fontWeight: 550
-    lineHeight: 1.55
-    letterSpacing: "-0.02em"
 rounded:
   inline-code: "3px"
   tag: "4px"
@@ -119,10 +113,7 @@ components:
   navigation:
     textColor: "{colors.ink}"
   product-intro:
-    padding: "48px 0 24px"
-  project-resources:
-    textColor: "{colors.blue}"
-    padding: "22px 0 32px"
+    padding: "40px 0 36px"
   privacy-section:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
@@ -158,8 +149,6 @@ components:
     textColor: "{colors.blue}"
   feature-tab-selected:
     textColor: "{colors.blue}"
-  daily-feature:
-    padding: "24px 0"
 ---
 
 # Design System: Gnosis website
@@ -170,7 +159,7 @@ components:
 
 The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Feature names, factual captions, and plain installation instructions carry the content. Cool lavender surfaces, cobalt actions, and Onest type keep the presentation calm and technical.
 
-The product summary and a readable crop of the Brief introduce the application. The page then follows what a visitor asks in order: can I try it, what needs me, how does it explain a change, what does it look like on real PRs, how do I share it, what is the review like, and where does my code go. Fine lines explain relationships. Motion shows a mechanism, while text and manual controls preserve its meaning without movement. Source, setup, and issue links make the project directly accessible.
+The product summary sits above a full-width, readable crop of the Brief. The page then says each thing once, in the order a visitor asks: what does it look like in use (the tour), why does it matter, how does it explain a change, what does that look like on real PRs (and how do I share one), what is the review like, where does my code go, and how do I install it. Fine lines explain relationships. Motion shows a mechanism, while text and manual controls preserve its meaning without movement. The header and footer carry the source, docs and license links.
 
 This system covers the website in `site/`. The repository root design files describe the desktop application. The source of visual values is `src/styles/global.css`, with behavior in `src/components/` and `src/scripts/`.
 
@@ -239,7 +228,7 @@ Headings use balanced wrapping, moderate weight, and negative tracking. Section 
 
 Release text uses 16px with line height 1.7 and a maximum width of 75ch. Explanation text uses 14px and a maximum width of 54ch.
 
-Feature titles use the `feature-title` role and become 23px on mobile. Feature descriptions use line height 1.65 and a maximum width of 66ch. Daily feature terms use `daily-title`. Their descriptions use 15px with line height 1.65 and a maximum width of 58ch.
+Feature titles use the `feature-title` role and become 23px on mobile. Feature descriptions use line height 1.65 and a maximum width of 66ch.
 
 **The Source Type Rule.** Reserve monospace for code, commands, and file labels.
 
@@ -249,11 +238,11 @@ Feature titles use the `feature-title` role and become 23px on mobile. Feature d
 
 The shared frame has a maximum width of 1440px and horizontal padding of 56px. The stylesheet uses contextual spacing, not a universal spacing multiplier. Frontmatter records the recurring steps.
 
-The homepage sections, in order: the opening (product copy and the Brief), Watch the 2-minute tour (the video), New in 0.43 (the release highlights), Try it before you sign in, Start with what needs you (Triage, then the Overview, notifications, the menu bar panel and the extension), Understand the change (four explanation features, the diagram capture and the interactive example), See it on real PRs (the showcase), Share what you learned, Review the code (the feature tour), Your code, your keys (privacy, on the technical surface), Also included (four daily features), and Install Gnosis.
+The homepage has eight sections, in order: the opening (product copy, then the Brief), Watch the 2-minute tour (the video and its chapters), Don’t merge what you don’t understand (why), Understand the change (four explanation features and the interactive example), See it on real PRs (the showcase, then sharing), Review the code (the feature tour, from Triage to Worktrees, and one line on the rest of the app), Your code, your keys (privacy, on the technical surface), and Install Gnosis (with Try it before you sign in). Each feature is described in one place only. The opening names the release highlights in one line, and links to the sections that describe them.
 
-The product introduction uses columns of `minmax(0, 0.38fr) minmax(0, 0.62fr)` with a 56px gap and centered vertical alignment. Copy occupies the narrower column. The introduction has 48px top padding and 24px bottom padding. Its body text uses 17px, line height 1.6, and a maximum width of 40ch.
+The product introduction puts the headline beside the copy, in columns of `minmax(0, 1.05fr) minmax(0, 0.95fr)` with a 64px gap, aligned to the top. The headline uses the display size, with a maximum width of 13ch. The copy column holds the lead (18px, line height 1.6, 44ch), the actions and the facts. The Brief follows at the full frame width, so its text reads at about the app's own size on a laptop. The introduction has 40px top padding and 36px bottom padding.
 
-The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code). A "New in 0.43" pill, a cobalt label inside a white rounded link, jumps to the highlights. It sits after the facts, never above the headline. Screenshot captions wrap within the image column.
+The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts in two columns state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code). Under them, the release callout (`src/components/ReleaseCallout.astro`): a small cobalt "New in 0.43" pill, then the highlights as short cobalt links that jump to their sections (#brief, #research, #share, #try, #cant-tell, #feature-worktrees), then "See what’s new →" to the release notes. It is one flowing line that wraps, never a band, and it only names the highlights. `highlightsVersion` in `src/lib/downloads.ts` names the release and builds the release-notes link, so the next release changes that constant and the items. Up to 760px, "See it on a real PR" becomes the full-width primary button and comes first, and the download becomes the secondary style: a phone cannot install Gnosis, but it can read a shared explanation.
 
 Wide layouts pair explanatory text with evidence. Section introductions use columns of `1fr 0.8fr` with a 70px gap. Open PR content uses `1.12fr 1fr` with a 34px column gap.
 
@@ -262,8 +251,6 @@ Comparison playback spans both columns before the illustration and diff. Its min
 Release entries separate metadata from prose with a 220px first column and a 55px gap. Horizontal rules define the entries. Screenshots fill their containing column or section. Standalone screenshots retain their original aspect ratio.
 
 The feature tour uses a pale surface with 48px vertical padding. Descriptions pair columns of `1fr 0.6fr` with a 48px gap and a minimum height of 156px. Enhanced screenshot frames retain an 8:5 aspect ratio across viewport sizes. Images use `object-fit: contain`, which preserves the full capture without cropping.
-
-Daily features form a two-column definition list with a 72px column gap. Each entry has a top rule and 24px vertical padding. This section uses 48px vertical padding.
 
 The install section uses 48px vertical padding on desktop. The other homepage sections use 56px. A top rule separates the interactive example from its screenshot, with 40px margin and 32px padding. The example introduction has a maximum width of 70ch and a 24px bottom margin.
 
@@ -276,7 +263,7 @@ The install section uses 48px vertical padding on desktop. The other homepage se
 
 Mobile keeps PR dependency order, explanation text, playback controls, and source. Long code scrolls within its pane. Release tables also scroll within their own region.
 
-At widths up to 760px, feature tabs form three equal columns. Feature descriptions and daily features become single columns. Both showcase sections use 48px vertical padding. Feature descriptions remove their minimum height and reduce their gap to 16px.
+At widths up to 760px, the seven feature tabs form a grid of columns at least 5rem wide. Feature descriptions become single columns. The showcase section uses 48px vertical padding. Feature descriptions remove their minimum height and reduce their gap to 16px.
 
 ## Elevation & Depth
 
@@ -300,9 +287,9 @@ Primary hover uses deep cobalt over 150ms. Text links use cobalt and gain an und
 
 ### Navigation
 
-The header pairs a bold wordmark with Features, Explanations, Privacy, Docs, Changelog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy and Changelog; Features and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint.
+The header pairs a bold wordmark with Review, Explanations, Privacy, Docs, Changelog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy and Changelog; Review and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint.
 
-Source, Getting started, issue, and MIT license links sit below the product introduction. All four links use cobalt text with hover underlines. The row wraps with gaps of 12px by 28px. Mobile uses 13px text and gaps of 14px by 24px.
+The opening has no separate row of project links; the header (GitHub, Docs) and the footer (source and license) carry them.
 
 The footer uses the same wordmark, a factual product description, a fine top border, and small text links: Docs, Changelog, Privacy, source and license. Links wrap onto a separate row on mobile. A keyboard-visible skip link precedes the header.
 
@@ -334,63 +321,59 @@ Real application captures provide the product evidence. Each image has descripti
 
 Captures come from the docs screenshot pipeline (scripts/docs-screenshots.json at the repository root): the actual app, rendered from the browser-test fixtures with synthetic data, in `public/docs/screenshots/<name>-light.webp`. `ProductShot` reads each image's size from the file. A `crop` shows one readable part of a capture inside a frame with the crop's aspect ratio; Enlarge still opens the whole capture.
 
-The opening Brief image loads eagerly with high fetch priority. Its responsive sizes follow the introduction grid, including the single-column breakpoint at 900px. Other screenshots default to lazy loading and automatic priority. Images retain explicit dimensions, asynchronous decoding, and 960px/1600px source variants.
+The opening Brief image loads eagerly with high fetch priority. It uses the `crop` of the whole Brief (headline, summary, What changed, sections and Key takeaways) at the full frame width. Up to 700px, `narrowCrop` shows only the What changed column, because the whole Brief would be too small to read on a phone; Enlarge still opens the whole capture. Its responsive sizes follow the frame padding. Other screenshots default to lazy loading and automatic priority. Images retain explicit dimensions, asynchronous decoding, and 960px/1600px source variants.
 
 ### Feature tour
 
-Six labeled tabs cover Changes, Conversation, Checks, Conflicts, Stacks and Worktrees. Each panel pairs a short explanation and a detail list with a real application screenshot. Worktrees has no capture yet, so its frame shows its keys at the same 8:5 size. The description precedes the image, so the reader knows what to inspect.
+Seven labeled tabs cover Triage, Changes, Conversation, Checks, Conflicts, Stacks and Worktrees. Triage comes first: it holds what the old "Start with what needs you" section said (the Overview and Triage, notifications, the menu bar panel and the Open in Gnosis extension) as one panel with the Triage capture. Each panel pairs a short explanation and a detail list with a real application screenshot. Worktrees has no capture yet, so its frame shows its keys at the same 8:5 size. The description precedes the image, so the reader knows what to inspect.
+
+Under the panels, one ruled line, "Also in the app", names the smaller features (chat, GitHub comments and reviews, ⌘K search, the token usage report) and links to the docs. It replaces the old "Also included" section.
 
 Tabs use muted text (15px), a transparent bottom border (2px), and the padding in frontmatter. Hover uses cobalt text on the canvas fill. Selection adds a cobalt underline and weight 600. The shared keyboard focus outline remains visible independently of selection.
 
-Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px). All six labels remain visible in the grid.
+Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in as many columns of at least 5rem as fit (four on most phones, three at 320px). All seven labels remain visible in the grid.
 
 Without JavaScript, the labels link to stacked sections and every screenshot remains available. Enhancement adds tab and panel semantics, selects one panel, and gives only the selected tab a place in the Tab order. Left and Right wrap through tabs. Home and End select the first and last tabs. Space selects the focused tab. Panels accept keyboard focus.
 
 Feature fragments select the matching panel on initial load and hash changes. Modified clicks retain normal link behavior. Ordinary tab activation changes the panel without adding a history entry.
 
-### Start with what needs you
+### Explanations, sharing and privacy
 
-A ruled section on the canvas: a section introduction, the Triage capture, then four definition terms (Overview and Triage, Notifications, Menu bar panel, Open in Gnosis) beside the menu bar panel capture. Those columns use `minmax(0, 1fr) minmax(0, 400px)` with a 72px gap, 48px up to 1100px, and one column up to 900px. Terms use 18px weight 550; descriptions use 15px muted text. A small bordered tag marks the macOS-only panel.
+Understand the change uses ruled definition lists: a top rule, an 18px term and 15px muted text, in four columns (two up to 1100px, one on phones). The research term leads with its measured result, 69% → 91%, in 30px cobalt type with tabular numerals, and the link to the test. The interactive example follows under a top rule. The section has no screenshot: the showcase right after it shows real diagrams.
 
-The panel capture is a 360pt popover, not a window. It sits under a plain 30px menu bar strip on a pale blue scene, centered beneath the app's real tray icon (`public/menubar-icon.png`) and a count in a selected pill. The strip is decorative and hidden from assistive technology. The panel keeps a fine border and 10px corners, with no shadow, and loads lazily at 360px/720px.
-
-### Try, explanations, sharing and privacy
-
-Try it before you sign in, Understand the change and Share what you learned use the same ruled definition lists as the daily features: a top rule, an 18px term and 15px muted text. Try uses three columns above a cropped capture of the start screen; explanations use four (two up to 1100px). Share pairs a two-column list with the cropped Share link dialog.
+Sharing sits at the end of See it on real PRs, under a top rule: a 24px heading beside a short muted intro, then a two-by-two list beside the cropped Share link dialog.
 
 Your code, your keys sits on the technical surface with a top rule. Four statements form a two-column list with 20px terms. Each claim matches the docs word for word in meaning, and links to the docs section that explains it.
 
 ### Tour video
 
-`src/components/TourVideo.astro`, after the opening and before the New in this release band, with a top rule. The captioned walkthrough (108 s, no sound track, sample data) is hosted on `media.gnosis.to`, not in the repository. The video sits in a dark frame with the screenshot border and 12px corners, beside a ruled, numbered list of its three chapters (Catch up, Understand, Unblock); up to 1100px the list moves below it, in three columns, then one on phones. Width and height attributes and a 16:9 aspect ratio reserve the space. Links under the video open the 1080p and 720p files.
+`src/components/TourVideo.astro`, after the opening and before the why section, with a top rule. The captioned walkthrough (108 s, no sound track, sample data) is hosted on `media.gnosis.to`, not in the repository. The video sits in a dark frame with the screenshot border and 12px corners, beside a ruled, numbered list of its three chapters (Catch up, Understand, Unblock), each with its start time; up to 1100px the list moves below it, in three columns, then one on phones. Width and height attributes and a 16:9 aspect ratio reserve the space. Links under the video open the 1080p and 720p files.
 
-The video never starts by itself and uses `preload="none"`, so nothing downloads before Play. Without JavaScript it plays the 720p file. The native controls stay on. `src/scripts/tour-video.ts` adds a large cobalt Play button over the poster, which hides when the video plays. On the first Play it picks the 1080p file when the player is wider than 1280 device pixels, and falls back to 720p if that file fails. Any other failure shows a line that opens the 720p file in a new tab. The video has `tabindex="-1"`, so focus moves to it after Play. It pauses when it leaves the viewport, except in Picture-in-Picture or full screen, and the script leaves alone a video that started before it ran.
+The video never starts by itself and uses `preload="none"`, so nothing downloads before Play. Without JavaScript it plays the 720p file, and the chapter list is plain text. The native controls stay on. `src/scripts/tour-video.ts` adds a large cobalt Play button over the poster, which hides when the video plays, and hides the native controls until then. On the first Play it picks the 1080p file when the player is wider than 1280 device pixels, and falls back to 720p if that file fails. Any other failure shows a line that opens the 720p file in a new tab. The video has `tabindex="-1"`, so focus moves to it after Play. It pauses when it leaves the viewport, except in Picture-in-Picture or full screen, and the script leaves alone a video that started before it ran.
 
+The script also turns each chapter heading into a button ("Play from Catch up 0:00"). The button covers its chapter, scrolls the video into view, and plays from the chapter's start (0:00, 0:29.5 and 1:15.75: where the "1 Catch up / 2 Understand / 3 Unblock" stepper in the video changes). The chapter that plays gets `aria-current`, a filled number, a cobalt title and "Playing ·" before its time.
 
 ### Why (cognitive debt)
 
-A short section after the tour video and before the New in this release band, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
-### New in this release
-
-The one cobalt band on the page, after the opening, the tour video and the why section: white text on `blue`, secondary text in a pale tint of the same hue (#d6e0fb), and white rules. A heading names the version, with a link to the release notes. Six highlights form a three-column list (two up to 1100px, one on phones); each has a benefit-first title, one line, and a link into the page or the docs. One highlight may carry a measured result in large type, with its source. `src/components/Highlights.astro` holds the items; `highlightsVersion` in `src/lib/downloads.ts` names the release.
+A short section after the tour video and before Understand the change, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
 
 ### Showcase
 
-See it on real PRs lists shared explanations of public open-source PRs from `src/data/showcase.json` (repository, number, PR link, title, language, what to look for, share link). Each item is a white bordered block in a three-column grid (two up to 900px, one on phones): a bordered language badge and the repository, the PR title, a one-line hook, small tags for what the explanation shows, then "Open the explanation" and the GitHub link. The first item leads: it spans two columns and two rows, with a cobalt border and larger type. The title link covers the block, and the block shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
+See it on real PRs lists shared explanations of public open-source PRs from `src/data/showcase.json` (repository, number, PR link, title, language, what to look for, share link, and `thumbnail`). Each item is a white bordered card: a thumbnail of one diagram from its explanation on a near-white stage, then a bordered language badge and the repository, the PR title, a one-line hook, small tags for what the explanation shows, then "Open the explanation" and the GitHub link.
+
+The lead (next.js) runs across the grid, its diagram (1200px wide, with the diagram's title and summary) beside its text, with a cobalt border and larger type. The next three cards share a row; the last two share a row and also put the thumbnail beside the text. Up to 900px the cards form two columns with the thumbnail on top, and one on phones. The title link covers the card, and the card shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
+
+Thumbnails are WebP files in `public/showcase/<repo>-<number>.webp` (600px wide; the lead 1200px). `Showcase.astro` reads each width and height from the image file; the alt text is in `showcase.json`. A missing file fails the build. `node scripts/showcase-thumbnails.mjs` makes them again: it opens each public share link in headless Chrome and captures the diagram that `thumbnail.diagram` names (an illustration's stage only, or the top of the Brief, from its header into What changed, when no diagram is named; tokio uses its Brief). `keepWidth` keeps the left part of a diagram too wide to read, and `withTitle` keeps the diagram's title and summary.
 
 ### Download choice
 
 `DownloadChoice` shows the download for the visitor's system from the latest stable release: the .dmg on macOS, the Setup.exe on Windows, and the .deb (with the .rpm beside it) on Linux. An inline script in `layouts/Base.astro` sets `data-platform` on the root to `mac`, `windows`, `linux` or `other`; phones, Chrome OS and visits without JavaScript see the variant for every system. The install section always lists every file for every system, and the Homebrew commands on two lines.
 
-### Daily features
-
-The definition list presents compact capabilities as text, without card backgrounds or shadows. Each term has a clear description beneath it. Fine horizontal rules define the rows. Code examples retain monospace styling at 0.9em.
-
 ### Commands and release metadata
 
 The Homebrew command appears in a white bordered container with selectable source text. Its copy control uses the icon-button treatment. A polite status region reports success or gives a manual-copy fallback.
 
-The install section names the action directly. It offers the download for the visitor's system, every file for every system, the Homebrew commands, and a link to Getting started. Links remain cobalt and underlined.
+The install section names the action directly. It offers the download for the visitor's system, then "Try it before you sign in" (what the first screen, Start a review, does without a GitHub sign-in or an AI tool) and a link to Getting started, beside every file for every system and the Homebrew commands. Links remain cobalt and underlined.
 
 Preview release tags use small text, a fine border, and modest corners. These tags communicate status and are not interactive filters. On the homepage, `<PreviewTag />` marks features that are only in a pre-release, and the download areas offer "Get the preview build". Both show only while `SHOW_PREVIEW` in `src/lib/downloads.ts` is true. Release failures retain a visible route to GitHub notes and downloads.
 
@@ -420,7 +403,7 @@ Inline components: `<Kbd keys="⌘ K" />` draws key caps in the UI font; `<Setti
 - **Do** keep feature content accessible without JavaScript.
 - **Do** preserve full screenshots inside the stable feature frame.
 - **Do** use factual feature names, screenshot captions, and setup instructions.
-- **Do** keep source, setup, and issue links easy to find.
+- **Do** keep source and setup links easy to find, in the header and footer.
 - **Do** pair before/after diagrams with source changes, explicit counts, and stable object identities.
 
 ### Don't:

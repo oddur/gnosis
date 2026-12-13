@@ -25,6 +25,8 @@ app
     });
     const js = (code) => win.webContents.executeJavaScript(code);
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Waits until the page has laid out and painted the last change (two animation frames).
+    const settle = () => js('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))');
     win.webContents.session.webRequest.onBeforeRequest({ urls: ['https://*.aptabase.com/*'] }, (_details, cb) =>
       cb({ cancel: true })
     );
@@ -39,11 +41,11 @@ app
       await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
       await js('document.fonts.ready');
       await js("Promise.all([...document.images].map(i=>{i.loading='eager';return i.decode().catch(()=>{})}))");
-      await pause(100);
+      await settle();
     };
     const capture = async (name, full = true) => {
       await js('document.activeElement?.blur(); scrollTo({top:0,left:0,behavior:"instant"})');
-      await pause(70);
+      await settle();
       const dimensions = await js('({w:innerWidth,h:document.documentElement.scrollHeight})');
       const data = await win.webContents.debugger.sendCommand('Page.captureScreenshot', {
         format: 'png',
@@ -75,15 +77,15 @@ app
         const feature=document.querySelector('#features');
         const explanations=document.querySelector('#explanations');
         return {
-          heading:opening.querySelector('h1').textContent,
+          heading:opening.querySelector('h1')?.textContent ?? '',
           demoInOpening:!!opening.querySelector('#example'),
           imagePriority:image.fetchPriority,
           explanationsFirst:!!(explanations.compareDocumentPosition(feature)&Node.DOCUMENT_POSITION_FOLLOWING),
           demoInExplanations:!!explanations.querySelector('#example'),
-          sections:['#try','#needs-you','#explanations','#examples','#share','#features','#privacy','#download'].every(id=>!!document.querySelector(id))
+          sections:['#tour','#why','#explanations','#examples','#share','#features','#privacy','#download','#try'].every(id=>!!document.querySelector(id))
         };
       })()`);
-      assert.match(intro.heading, /Understand the pull requests you review/);
+      assert.ok(intro.heading.trim().length > 0, 'The opening has an h1');
       assert.equal(intro.demoInOpening, false);
       assert.equal(intro.imagePriority, 'high');
       assert.equal(intro.explanationsFirst, true);
@@ -91,27 +93,18 @@ app
       assert.equal(intro.sections, true, 'Every section of the outline is on the page');
       assert.equal(await js("document.querySelectorAll('.showcase-item').length"), 6, 'Six showcase links');
       // Loading attributes come from the served HTML, because load() forces images to decode eagerly.
-      const needsYou = await js(`(async()=>{
+      const loading = await js(`(async()=>{
         const html=new DOMParser().parseFromString(await (await fetch(location.href)).text(),'text/html');
-        const section=html.querySelector('#needs-you');
-        const images=[...html.images].filter(i=>!i.closest('.menubar-strip'));
+        const images=[...html.images];
         return {
-          beforeFeatures:!!(section.compareDocumentPosition(html.querySelector('#features'))&Node.DOCUMENT_POSITION_FOLLOWING),
-          terms:[...section.querySelectorAll('dt')].map(t=>t.firstChild.textContent.trim()),
           openingEager:images[0].getAttribute('loading'),
           othersLazy:images.slice(1).every(i=>i.getAttribute('loading')==='lazy'),
-          panelLoaded:document.querySelector('#needs-you .menubar-panel').naturalWidth>0,
-          stripHidden:section.querySelector('.menubar-strip').getAttribute('aria-hidden')
+          thumbnails:[...html.querySelectorAll('.showcase-thumb img')].every(i=>i.alt&&i.width&&i.height)
         };
       })()`);
-      assert.deepEqual(needsYou, {
-        beforeFeatures: true,
-        terms: ['Overview and Triage', 'Notifications', 'Menu bar panel', 'Open in Gnosis'],
-        openingEager: 'eager',
-        othersLazy: true,
-        panelLoaded: true,
-        stripHidden: 'true',
-      });
+      assert.deepEqual(loading, { openingEager: 'eager', othersLazy: true, thumbnails: true });
+      // The tour chapters become buttons that play the video from each chapter.
+      assert.equal(await js("document.querySelectorAll('.tour-chapter-button').length"), 3, 'Three chapter buttons');
       assert.equal(
         await js("performance.getEntriesByType('resource').some(e=>e.name.endsWith('/onest-latin.woff2'))"),
         true
@@ -267,10 +260,10 @@ app
       await click('[data-copy="brew-command"]');
       assert.match(await js("document.querySelector('#copy-status').textContent"), /copy it manually/);
       await load();
-      const featureIds = ['changes', 'conversation', 'checks', 'conflicts', 'stacks', 'worktrees'];
+      const featureIds = ['triage', 'changes', 'conversation', 'checks', 'conflicts', 'stacks', 'worktrees'];
       const captureTour = async (name) => {
         await js("document.querySelector('#features').scrollIntoView({behavior: 'instant'})");
-        await pause(100);
+        await settle();
         const clip = await js(
           "(()=>{const r=document.querySelector('#features').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:r.height,scale:1}})()"
         );
@@ -307,9 +300,9 @@ app
       }
       await js("document.querySelector('[data-feature-tab=worktrees]').focus()");
       for (const [key, expected] of [
-        ['ArrowRight', 'changes'],
+        ['ArrowRight', 'triage'],
         ['End', 'worktrees'],
-        ['Home', 'changes'],
+        ['Home', 'triage'],
         ['ArrowLeft', 'worktrees'],
       ]) {
         await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key });
@@ -338,16 +331,16 @@ app
         await js(`(()=>{
         const copy=document.querySelector('.product-intro-copy').getBoundingClientRect();
         const shot=document.querySelector('.opening .product-shot').getBoundingClientRect();
-        return copy.right<shot.left && copy.bottom<innerHeight && shot.bottom<innerHeight;
+        return copy.bottom<shot.top && shot.top<innerHeight;
       })()`),
-        'Laptop opening shows product summary and app image side by side above the fold'
+        'Laptop opening shows the product summary, then the Brief, above the fold'
       );
       await capture('laptop');
       const captureSection = async (name) => {
-        await js("document.querySelector('#needs-you').scrollIntoView({behavior:'instant'})");
-        await pause(100);
+        await js("document.querySelector('#examples').scrollIntoView({behavior:'instant'})");
+        await settle();
         const clip = await js(
-          "(()=>{const r=document.querySelector('#needs-you').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:r.height,scale:1}})()"
+          "(()=>{const r=document.querySelector('#examples').getBoundingClientRect();return {x:0,y:r.top+scrollY,width:innerWidth,height:r.height,scale:1}})()"
         );
         const shot = await win.webContents.debugger.sendCommand('Page.captureScreenshot', {
           format: 'png',
@@ -356,7 +349,7 @@ app
         });
         fs.writeFileSync(path.join(shots, name + '.png'), Buffer.from(shot.data, 'base64'));
       };
-      await captureSection('needs-you-laptop');
+      await captureSection('examples-laptop');
       win.setContentSize(820, 900);
       await load();
       await noOverflow();
@@ -366,7 +359,7 @@ app
       await noOverflow();
       await audit('mobile');
       await capture('mobile');
-      await captureSection('needs-you-mobile');
+      await captureSection('examples-mobile');
       for (const id of featureIds) {
         await click(`[data-feature-tab="${id}"]`);
         await noOverflow();

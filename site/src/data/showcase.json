@@ -1,5 +1,5 @@
 {
-  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation.",
+  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation. `thumbnail` names the diagram that scripts/showcase-thumbnails.mjs captures for the card (no diagram: the Brief), with its alt text. `keepWidth` keeps only the left part of a wide diagram, and `withTitle` keeps the diagram's title and summary.",
   "examples": [
     {
       "repo": "vercel/next.js",
@@ -13,7 +13,12 @@
         "Dependency graph",
         "Architecture map",
         "Sequence diagram"
-      ]
+      ],
+      "thumbnail": {
+        "diagram": "Per-pool idle reapers",
+        "alt": "Architecture diagram, Per-pool idle reapers. Each pool starts its own idle_reaper, which holds a weak reference to the idle queue. The worker-thread pool and the child-process pool each spawn one, and the global WORKER_POOLS and ACTIVE_POOLS registries are marked removed.",
+        "withTitle": true
+      }
     },
     {
       "repo": "prometheus/prometheus",
@@ -26,7 +31,12 @@
       "shows": [
         "Architecture map",
         "Sequence diagram"
-      ]
+      ],
+      "thumbnail": {
+        "diagram": "HTTP host and socket path",
+        "keepWidth": 0.76,
+        "alt": "Part of an architecture diagram, HTTP host and socket path. scrape reads the new __unix_socket__ target label, and a new WithDialContextFunc callback, installed by newScrapeClient, dials the connection."
+      }
     },
     {
       "repo": "django/django",
@@ -39,7 +49,11 @@
       "shows": [
         "Architecture map",
         "Illustration"
-      ]
+      ],
+      "thumbnail": {
+        "diagram": "Two candidate verbatim closers",
+        "alt": "Illustration, Two candidate verbatim closers. For the opener {% verbatim a  b %}, the default mode ends the block at the first closer and raises TemplateSyntaxError at the second. Legacy mode keeps the first as text and ends at the second."
+      }
     },
     {
       "repo": "tokio-rs/tokio",
@@ -51,7 +65,10 @@
       "shareUrl": "https://gnosis.to/e/zexnmH0FYWCn73NDUr2oC8#key=d_9ERBlosD__9Nxc_J2yo2ruPGCj5oy-bN1Fdo-3W8E",
       "shows": [
         "The Brief"
-      ]
+      ],
+      "thumbnail": {
+        "alt": "The top of the Brief, headed Tokio’s runtime timer wheels now select a nearer slot before a distant timer in the current slot. Under a short summary, What changed lists The current slot stays eligible and Tests cover deadline order across rotations. Beside them are the three sections of the explanation and Key takeaways."
+      }
     },
     {
       "repo": "rails/rails",
@@ -64,7 +81,11 @@
       "shows": [
         "Public API changes",
         "Research"
-      ]
+      ],
+      "thumbnail": {
+        "diagram": "Two row numbers, two roles",
+        "alt": "Illustration, Two row numbers, two roles. A table of users with a per-name row number and an overall order. The outer query keeps the first row of each name, Ada 9 and Ben 7, and LIMIT 2 drops Cy."
+      }
     },
     {
       "repo": "pandas-dev/pandas",
@@ -76,7 +97,11 @@
       "shareUrl": "https://gnosis.to/e/VmUihYupN70MzlVRmcQcPE#key=RCjzX-2vL6KGFGTXxMnYxJNeFD6CGEfdxWVLuc851TI",
       "shows": [
         "Public API changes"
-      ]
+      ],
+      "thumbnail": {
+        "diagram": "Working columns and output columns",
+        "alt": "Illustration, Working columns and output columns. For df.select('A', A=pd.col('A') * 2, E=pd.col('A')), each argument updates data, and chunks keeps both versions of A, then E, in order."
+      }
     }
   ]
 }

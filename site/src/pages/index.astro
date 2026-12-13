@@ -2,16 +2,15 @@
 import Base from '../layouts/Base.astro';
 import StackDemo from '../components/StackDemo.astro';
 import FeatureTour from '../components/FeatureTour.astro';
-import NeedsYou from '../components/NeedsYou.astro';
 import ProductShot from '../components/ProductShot.astro';
 import DownloadChoice from '../components/DownloadChoice.astro';
 import PreviewTag from '../components/PreviewTag.astro';
 import Showcase from '../components/Showcase.astro';
 import Icon from '../components/Icon.astro';
-import Highlights from '../components/Highlights.astro';
 import TourVideo from '../components/TourVideo.astro';
+import ReleaseCallout from '../components/ReleaseCallout.astro';
 import showcase from '../data/showcase.json';
-import { brewCommand, getDownloads, highlightsVersion } from '../lib/downloads';
+import { brewCommand, getDownloads } from '../lib/downloads';
 const { stable, downloads, allDownloads } = await getDownloads();
 const file = (platform: string) => downloads.find((download) => download.platform === platform)!;
 const sendsDocs = '/docs/explanations/#what-gnosis-sends';
@@ -26,15 +25,15 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
   <main id="main">
     <section class="opening frame" aria-labelledby="headline">
       <div class="product-intro">
+        <h1 id="headline">Understand a pull request before you read the diff</h1>
         <div class="product-intro-copy">
-          <h1 id="headline">Understand a pull request before you read the diff</h1>
           <p class="intro-lead">
             Gnosis is a desktop app for GitHub code review. It shows the PRs that need you, then explains each change
             with your own Claude Code or Codex: what changed, why, and where to look closely.
           </p>
           <div class="intro-actions">
             <DownloadChoice />
-            <a class="button button-secondary" href={lead.shareUrl}>
+            <a class="button button-secondary intro-proof" href={lead.shareUrl}>
               See it on a real PR <Icon name="arrow" size={16} />
             </a>
             <a class="text-link" href="#tour">
@@ -55,30 +54,20 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
               <Icon name="check" size={16} /> No Gnosis server sees your code
             </li>
           </ul>
-          <a class="new-pill" href="#new">
-            <span>New in {highlightsVersion}</span> The Brief, encrypted share links and more
-            <Icon name="arrow" size={15} />
-          </a>
+          <ReleaseCallout />
         </div>
-        <ProductShot
-          name="explanation-brief"
-          class="intro-shot"
-          crop={{ x: 0.045, y: 0.355, width: 0.935, height: 0.615 }}
-          alt="The Brief of a Gnosis explanation. The headline says that commands now wait for a free queue slot before they run. Under it are What changed, with links to sections 1 and 2, and Key takeaways beside an outline of the explanation."
-          caption="The Brief: the change on one page, before you read the code."
-          loading="eager"
-          fetchpriority="high"
-          sizes="(max-width: 900px) calc(100vw - 40px), (max-width: 1440px) calc((100vw - 168px) * 0.62), 790px"
-        />
       </div>
-      <nav class="project-links" aria-label="Project resources">
-        <a href="https://github.com/oddur/gnosis">
-          Source on GitHub <Icon name="arrow" size={16} />
-        </a>
-        <a href="/docs/getting-started/">Getting started</a>
-        <a href="https://github.com/oddur/gnosis/issues">Bugs &amp; ideas</a>
-        <a href="https://github.com/oddur/gnosis/blob/main/LICENSE">MIT license</a>
-      </nav>
+      <ProductShot
+        name="explanation-brief"
+        class="intro-shot"
+        crop={{ x: 0.045, y: 0.355, width: 0.935, height: 0.615 }}
+        narrowCrop={{ x: 0.045, y: 0.57, width: 0.38, height: 0.4 }}
+        alt="The Brief of a Gnosis explanation, headed Commands now wait for a free queue slot before they run. Under a short summary, What changed names the two parts of the change, each with a link to its section. Beside them are the three sections of the explanation and Key takeaways."
+        caption="The Brief: the whole change on one page, before you read the code."
+        loading="eager"
+        fetchpriority="high"
+        sizes="(max-width: 700px) calc(100vw - 36px), (max-width: 760px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), (max-width: 1440px) calc(100vw - 112px), 1328px"
+      />
     </section>
 
     <TourVideo />
@@ -89,61 +78,16 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
         <div>
           <p>
             Approving a PR you only skimmed feels free, but it isn’t. The next time that code breaks, or someone has to
-            change it, nobody remembers how it works. That’s cognitive debt, and it grows faster now that agents write so
-            much of the code.
+            change it, nobody remembers how it works. That’s cognitive debt, and it grows faster now that agents write
+            so much of the code.
           </p>
           <p>
-            Gnosis reads the change and the code around it, then tells you what changed, why, and what it couldn’t check.
-            You still do the review. You just start it knowing what you’re looking at.
+            Gnosis reads the change and the code around it, then tells you what changed, why, and what it couldn’t
+            check. You still do the review. You just start it knowing what you’re looking at.
           </p>
         </div>
       </div>
     </section>
-
-    <Highlights />
-
-    <section class="try-section frame" id="try" aria-labelledby="try-title">
-      <div class="section-intro">
-        <h2 id="try-title">
-          Try it before you sign in <PreviewTag />
-        </h2>
-        <div>
-          <p>
-            The first time Gnosis opens, it shows <strong>Start a review</strong>. You do not need a GitHub sign-in or a
-            review queue to try it.
-          </p>
-        </div>
-      </div>
-      <ul class="try-steps">
-        <li>
-          <h3>Open a public PR</h3>
-          <p>
-            Paste the link of a public PR to see its description and branches. To see its changes and checks, sign in to
-            GitHub. Gnosis then opens the same PR on the same tab.
-          </p>
-        </li>
-        <li>
-          <h3>Compare two local revisions</h3>
-          <p>Choose a Git repository on your computer, then a base and a head: a branch, a tag or a commit.</p>
-        </li>
-        <li>
-          <h3>Look at the example review</h3>
-          <p>A small fix and its test, with notes beside the changed lines.</p>
-        </li>
-      </ul>
-      <ProductShot
-        name="start-review"
-        crop={{ x: 0.225, y: 0.15, width: 0.685, height: 0.45 }}
-        alt="The Start a review screen. On the left: a field for a GitHub pull request URL, the buttons Open this PR and Review local changes, and the links Sign in to GitHub and Set up review queue. On the right: an example review of a one-line fix in retries.ts, with a note on the changed line."
-        caption="Start a review, on first launch, before you sign in."
-      />
-      <p class="try-note">
-        Gnosis runs no AI tool when you open a public PR or look at the example. When you want your queue, select
-        <strong>Set up review queue</strong>. <a href="/docs/getting-started/">Getting started</a>
-      </p>
-    </section>
-
-    <NeedsYou />
 
     <section class="review-section frame" id="explanations" aria-labelledby="review-title">
       <div class="section-intro">
@@ -157,7 +101,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
         </div>
       </div>
       <dl class="explain-features">
-        <div>
+        <div id="brief">
           <dt>
             The Brief <PreviewTag />
           </dt>
@@ -166,28 +110,30 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             means for users and other teams.
           </dd>
         </div>
-        <div>
+        <div id="research">
           <dt>
             Research across files <PreviewTag />
           </dt>
           <dd>
+            <span class="explain-figure">
+              <strong>69% → 91%</strong> correct answers about code in other files,
+              <a class="inline-link" href={evalLink}>
+                in our tests
+              </a>
+            </span>
             With research, the model also reads the callers, tests and config that the change affects.
-            <a class="inline-link" href={evalLink}>
-              In our tests
-            </a>
-            , correct answers about code in other files rose from 69% to 91%.
           </dd>
         </div>
-        <div>
+        <div id="cant-tell">
           <dt>
-            Can’t tell <PreviewTag />
+            Says what it could not check <PreviewTag />
           </dt>
           <dd>
-            The explanation says what it could not find out, for example when research timed out, or when Gnosis removed
-            a claim that the code did not support.
+            Can’t tell lines say what the explanation could not find out, for example when research timed out, or when
+            Gnosis removed a claim that the code did not support.
           </dd>
         </div>
-        <div>
+        <div id="tags">
           <dt>
             Tags on the code <PreviewTag />
           </dt>
@@ -197,17 +143,6 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
           </dd>
         </div>
       </dl>
-      <ProductShot
-        name="explanation-diagram"
-        alt="An explanation section in Gnosis. On the left, text about the queue limit above a D2 diagram of the desktop app, its review cache and the GitHub API. On the right, the diff of command-queue.ts with an inline note on why the worker call is awaited."
-        caption="A section with a D2 diagram, beside the code that it explains."
-      />
-      <div class="review-footnote">
-        <p>Diagrams show how the parts connect. Expand a diagram to zoom in and look at its parts.</p>
-        <a href="#example">
-          Try an interactive example <Icon name="arrow" size={18} />
-        </a>
-      </div>
       <div class="illustrated-example">
         <p class="example-introduction">
           For some sections, you can also ask for an interactive explanation. This sample shows a subtle change: adding
@@ -217,73 +152,66 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
       </div>
     </section>
 
-    <Showcase />
-
-    <section class="share-section frame" id="share" aria-labelledby="share-title">
-      <div class="section-intro">
-        <h2 id="share-title">
-          Share what you learned <PreviewTag />
-        </h2>
-        <div>
-          <p>
-            Send an explanation to a teammate as a link. They read it in a browser, without Gnosis. Or post the link on
-            the PR, where your team already reads.
-          </p>
+    <Showcase>
+      <div class="share-block" id="share">
+        <div class="share-intro">
+          <h3 id="share-title">
+            Share an explanation as a link <PreviewTag />
+          </h3>
+          <div>
+            <p>
+              Send an explanation to a teammate as a link. They read it in a browser, without Gnosis. Or post the link
+              on the PR, where your team already reads.
+            </p>
+          </div>
         </div>
+        <div class="share-layout">
+          <dl class="share-list">
+            <div>
+              <dt>Encrypted on your computer</dt>
+              <dd>
+                Gnosis encrypts the explanation before it uploads it. The key is the part of the link after the
+                <code>#</code>, which browsers do not send to a server. gnosis.to stores only data that it cannot read.
+              </dd>
+            </div>
+            <div>
+              <dt>Expiry and control</dt>
+              <dd>
+                A link expires after 7, 30 or 90 days, or never. To take a link down, delete it in Settings › Shared
+                links.
+              </dd>
+            </div>
+            <div>
+              <dt>Post it on the PR</dt>
+              <dd>
+                An option posts the link as a comment on the PR. Gnosis tells you that anyone who can read the PR can
+                then read the explanation.
+              </dd>
+            </div>
+            <div>
+              <dt>Encrypted HTML export</dt>
+              <dd>
+                Where links are not allowed, export one HTML file that opens offline. You can protect it with a
+                passphrase. Then the title, the file names, the code and the text are all encrypted.
+              </dd>
+            </div>
+          </dl>
+          <ProductShot
+            name="share-link-dialog"
+            class="share-shot"
+            crop={{ x: 0.28, y: 0.08, width: 0.44, height: 0.64 }}
+            alt="The Share link dialog. It says that the key is in the link, so gnosis.to cannot read the explanation. Under Code, it has two options: Diffs or No code. Under Expires, it has No expiry, 7, 30 or 90 days. Two checkboxes: Show title in link previews and Post the link as a comment on the PR. A warning says that the link contains code from klang/engine."
+            caption="The Share link dialog."
+            sizes="(max-width: 900px) calc(100vw - 40px), 440px"
+          />
+        </div>
+        <p class="share-footnote">
+          <a href="/docs/explanations/#share-an-explanation-as-a-link">
+            How sharing works <Icon name="arrow" size={18} />
+          </a>
+        </p>
       </div>
-      <div class="share-layout">
-        <dl class="share-list">
-          <div>
-            <dt>Encrypted on your computer</dt>
-            <dd>
-              Gnosis encrypts the explanation before it uploads it. The key is the part of the link after the
-              <code>#</code>, which browsers do not send to a server. gnosis.to stores only data that it cannot read.
-            </dd>
-          </div>
-          <div>
-            <dt>Expiry and control</dt>
-            <dd>
-              A link expires after 7, 30 or 90 days, or never. To take a link down, delete it in Settings › Shared
-              links.
-            </dd>
-          </div>
-          <div>
-            <dt>Post it on the PR</dt>
-            <dd>
-              An option posts the link as a comment on the PR. Gnosis tells you that anyone who can read the PR can then
-              read the explanation.
-            </dd>
-          </div>
-          <div>
-            <dt>Viewed marks for readers</dt>
-            <dd>
-              Readers can mark sections and files as viewed. A viewed section folds to its title. The marks stay in the
-              reader’s browser and are never sent.
-            </dd>
-          </div>
-          <div>
-            <dt>Encrypted HTML export</dt>
-            <dd>
-              Where links are not allowed, export one HTML file that opens offline. You can protect it with a
-              passphrase. Then the title, the file names, the code and the text are all encrypted.
-            </dd>
-          </div>
-        </dl>
-        <ProductShot
-          name="share-link-dialog"
-          class="share-shot"
-          crop={{ x: 0.28, y: 0.08, width: 0.44, height: 0.64 }}
-          alt="The Share link dialog. It says that the key is in the link, so gnosis.to cannot read the explanation. Under Code, it has two options: Diffs or No code. Under Expires, it has No expiry, 7, 30 or 90 days. Two checkboxes: Show title in link previews and Post the link as a comment on the PR. A warning says that the link contains code from klang/engine."
-          caption="The Share link dialog."
-          sizes="(max-width: 900px) calc(100vw - 40px), 440px"
-        />
-      </div>
-      <p class="share-footnote">
-        <a href="/docs/explanations/#share-an-explanation-as-a-link">
-          How sharing works <Icon name="arrow" size={18} />
-        </a>
-      </p>
-    </section>
+    </Showcase>
 
     <FeatureTour />
 
@@ -358,40 +286,6 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
       </div>
     </section>
 
-    <section class="daily-section frame" aria-labelledby="daily-title">
-      <div class="section-intro">
-        <h2 id="daily-title">Also included</h2>
-      </div>
-      <dl class="daily-features">
-        <div>
-          <dt>Chat about the code</dt>
-          <dd>
-            Select lines in a diff, or open a section of an explanation, and ask a question. Choose the model and how
-            much of the PR to send.
-          </dd>
-        </div>
-        <div>
-          <dt>GitHub comments and reviews</dt>
-          <dd>
-            Read GitHub threads beside the code. Draft comments with a Markdown preview, then submit them with your
-            review decision.
-          </dd>
-        </div>
-        <div>
-          <dt>Search with ⌘K</dt>
-          <dd>Find PRs, files and saved explanations on your computer, and go back to recent reviews.</dd>
-        </div>
-        <div>
-          <dt>
-            Token usage report <PreviewTag />
-          </dt>
-          <dd>
-            Settings › Usage shows the tokens that your AI calls used in the last 90 days, by day, model and feature.
-          </dd>
-        </div>
-      </dl>
-    </section>
-
     <section class="download-section frame" id="download" aria-labelledby="download-title">
       <div class="download-heading">
         <h2 id="download-title">Install Gnosis</h2>
@@ -400,10 +294,18 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
       <div class="install-options">
         <div class="direct-download">
           <DownloadChoice large fallback={false} />
-          <p class="install-next">
-            Then open Gnosis and try a PR. To add your queue and an AI tool, read
-            <a href="/docs/getting-started/">Getting started</a>.
-          </p>
+          <div class="install-try" id="try">
+            <h3>
+              Try it before you sign in <PreviewTag />
+            </h3>
+            <p>
+              The first screen, <strong>Start a review</strong>, needs no GitHub sign-in. Open a public PR, compare two
+              local revisions, or look at the example review. Gnosis runs no AI tool for these.
+            </p>
+            <p>
+              To add your queue and an AI tool, read <a href="/docs/getting-started/">Getting started</a>.
+            </p>
+          </div>
         </div>
         <div class="all-downloads">
           <h3>All systems{stable ? ` · ${stable.tag_name}` : ''}</h3>

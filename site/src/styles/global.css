@@ -408,19 +408,6 @@ code {
   text-align: center;
   color: #5c6c8c;
 }
-.source-link {
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  border-top: 1px solid #d3dced;
-  color: var(--blue);
-}
-.source-link:hover {
-  text-decoration: underline;
-}
 .playback {
   grid-column: 1/-1;
   display: flex;
@@ -491,7 +478,6 @@ code {
   font-size: 15px;
 }
 .assembly-footer a,
-.review-footnote a,
 .text-link {
   display: inline-flex;
   align-items: center;
@@ -500,30 +486,12 @@ code {
   font-size: 14px;
 }
 .assembly-footer a:hover,
-.text-link:hover,
-.review-footnote a:hover {
+.text-link:hover {
   text-decoration: underline;
 }
 .demo-noscript {
   font-size: 14px;
   padding-block: 16px;
-}
-.project-links {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px 28px;
-  font-size: 14px;
-  padding: 22px 0 32px;
-}
-.project-links a {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--blue);
-}
-.project-links a:hover {
-  text-decoration: underline;
 }
 
 .section-intro {
@@ -590,14 +558,7 @@ code {
 
 .review-section {
   padding-block: 56px;
-}
-.review-footnote {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-  padding-top: 29px;
-  font-size: 15px;
+  border-top: 1px solid var(--line);
 }
 .download-section {
   padding-block: 48px;
@@ -992,8 +953,7 @@ code {
   .source-pane pre {
     font-size: 12px;
   }
-  .source-heading,
-  .source-link {
+  .source-heading {
     font-size: 12px;
   }
   .playback {
@@ -1020,11 +980,6 @@ code {
   .assembly-footer p {
     font-size: 14px;
     margin-bottom: 8px;
-  }
-  .project-links {
-    padding: 20px 0 28px;
-    gap: 14px 24px;
-    font-size: 13px;
   }
 
   .section-intro {
@@ -1057,13 +1012,6 @@ code {
 
   .review-section {
     padding-block: 48px;
-  }
-  .review-footnote {
-    display: block;
-    font-size: 14px;
-  }
-  .review-footnote > a {
-    margin-top: 12px;
   }
   .download-section {
     padding-block: 48px;
@@ -1238,41 +1186,13 @@ code {
   height: 100%;
   object-fit: contain;
 }
-.daily-section {
-  padding-block: 48px;
-}
-.daily-features {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 72px;
-}
-.daily-features > div {
-  padding-block: 24px;
-  border-top: 1px solid var(--line);
-}
-.daily-features dt {
-  font-size: 20px;
-  font-weight: 550;
-  letter-spacing: -0.02em;
-  margin-bottom: 10px;
-}
-.daily-features dd {
-  font-size: 15px;
-  color: var(--muted);
-  line-height: 1.65;
-  max-width: 58ch;
-}
-.daily-features code {
-  font-size: 0.9em;
-}
 @media (max-width: 760px) {
-  .feature-tour,
-  .daily-section {
+  .feature-tour {
     padding-block: 48px;
   }
   .feature-tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
     gap: 4px;
   }
   .feature-tabs a {
@@ -1291,9 +1211,6 @@ code {
   }
   .feature-description p {
     font-size: 15px;
-  }
-  .daily-features {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1425,138 +1342,6 @@ code {
   }
 }
 
-.needs-you {
-  padding-block: 56px;
-  border-top: 1px solid var(--line);
-}
-.needs-you-detail {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 400px);
-  gap: 72px;
-  align-items: start;
-  margin-top: 40px;
-}
-.needs-you-list {
-  margin: 0;
-}
-.needs-you-list > div:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-.needs-you-list > div {
-  padding-block: 18px;
-  border-top: 1px solid var(--line);
-}
-.needs-you-list dt {
-  font-size: 18px;
-  font-weight: 550;
-  letter-spacing: -0.02em;
-  margin-bottom: 6px;
-}
-.needs-you-list dt span {
-  margin-left: 8px;
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0;
-  color: var(--muted);
-  vertical-align: 2px;
-}
-.needs-you-list dd {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.65;
-  color: var(--muted);
-  max-width: 62ch;
-}
-.needs-you-list code {
-  font-size: 0.9em;
-  color: var(--ink);
-}
-.menubar-scene {
-  border: 1px solid #c3cde0;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #dce4f5;
-}
-.menubar-strip {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 30px;
-  background: #f4f7fe;
-  border-bottom: 1px solid var(--line);
-}
-.menubar-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 22px;
-  padding: 0 8px 0 5px;
-  border-radius: 5px;
-  background: rgb(30 37 55 / 0.12);
-  font-size: 13px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.menubar-item img {
-  width: 18px;
-  height: 18px;
-}
-.menubar-panel {
-  width: min(360px, calc(100% - 32px));
-  height: auto;
-  margin: 6px auto 36px;
-  border: 1px solid rgb(30 37 55 / 0.18);
-  border-radius: 10px;
-  background: var(--paper);
-}
-.menubar-shot figcaption {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  font-size: 13px;
-  margin-top: 13px;
-  color: var(--muted);
-}
-.menubar-shot figcaption span {
-  font-size: 12px;
-}
-@media (max-width: 1100px) {
-  .needs-you-detail {
-    gap: 48px;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
-  }
-}
-@media (max-width: 900px) {
-  .needs-you-detail {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 32px;
-  }
-  .menubar-shot {
-    max-width: 440px;
-  }
-}
-@media (max-width: 760px) {
-  .needs-you {
-    padding-block: 48px;
-  }
-  .menubar-panel {
-    margin-bottom: 24px;
-  }
-  .menubar-shot figcaption {
-    display: block;
-    font-size: 12px;
-  }
-  .menubar-shot figcaption span {
-    display: block;
-    margin-top: 4px;
-  }
-}
-
 /* ---------------------------------------------------------------- shared helpers */
 .visually-hidden {
   position: absolute;
@@ -1641,45 +1426,6 @@ h2 .preview-tag {
 }
 
 /* ---------------------------------------------------------------- try first */
-.try-section {
-  padding-block: 56px;
-  border-top: 1px solid var(--line);
-}
-.try-steps {
-  list-style: none;
-  margin: 0 0 36px;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 40px;
-}
-.try-steps li {
-  padding-top: 18px;
-  border-top: 1px solid var(--line);
-}
-.try-steps h3 {
-  font-size: 18px;
-  letter-spacing: -0.02em;
-  margin-bottom: 8px;
-}
-.try-steps p {
-  font-size: 15px;
-  line-height: 1.65;
-  color: var(--muted);
-  max-width: 54ch;
-}
-.try-note {
-  margin-top: 20px;
-  font-size: 14px;
-  line-height: 1.65;
-  color: var(--muted);
-  max-width: 75ch;
-}
-.try-note a {
-  color: var(--blue);
-  text-decoration: underline;
-  white-space: nowrap;
-}
 
 /* ---------------------------------------------------------------- explanations */
 .explain-features {
@@ -1808,10 +1554,6 @@ h2 .preview-tag {
 }
 
 /* ---------------------------------------------------------------- share */
-.share-section {
-  padding-block: 56px;
-  border-top: 1px solid var(--line);
-}
 .share-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 440px);
@@ -1827,9 +1569,6 @@ h2 .preview-tag {
 .share-list > div {
   padding-block: 18px;
   border-top: 1px solid var(--line);
-}
-.share-list > div:last-child {
-  grid-column: 1 / -1;
 }
 .share-list dt {
   font-size: 18px;
@@ -1957,14 +1696,14 @@ h2 .preview-tag {
 }
 
 /* ---------------------------------------------------------------- install */
-.install-next {
+.install-try {
   margin-top: 22px;
   font-size: 14px;
   line-height: 1.65;
   color: var(--muted);
   max-width: 44ch;
 }
-.install-next a,
+.install-try a,
 .release-links a {
   color: var(--blue);
   text-decoration: underline;
@@ -2040,18 +1779,9 @@ h2 .preview-tag {
   }
 }
 @media (max-width: 760px) {
-  .try-section,
   .showcase-section,
-  .share-section,
   .privacy-section {
     padding-block: 48px;
-  }
-  .try-steps {
-    grid-template-columns: minmax(0, 1fr);
-    margin-bottom: 28px;
-  }
-  .try-steps li {
-    padding-bottom: 16px;
   }
   /* The demo diff fits a phone, with its Before and After markers. */
   .has-comparison .source-pane pre {
@@ -2070,9 +1800,6 @@ h2 .preview-tag {
   .privacy-list,
   .showcase-list {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .needs-you-detail {
-    margin-top: 32px;
   }
   .feature-tour[data-enhanced] .feature-keys {
     aspect-ratio: auto;
@@ -2133,114 +1860,8 @@ h2 .preview-tag {
 .intro-facts svg {
   color: var(--blue);
 }
-.new-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 22px;
-  padding: 5px 12px 5px 5px;
-  border: 1px solid #aebddc;
-  border-radius: 999px;
-  background: var(--paper);
-  font-size: 14px;
-  color: var(--ink);
-  transition: border-color 0.15s;
-}
-.new-pill span {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--blue);
-  color: white;
-  font-size: 13px;
-  font-weight: 550;
-}
-.new-pill svg {
-  color: var(--blue);
-}
-.new-pill:hover {
-  border-color: var(--blue);
-}
 
 /* ---------------------------------------------------------------- new in this release */
-.highlights {
-  background: var(--blue);
-  color: white;
-  padding-block: 48px 52px;
-}
-.highlights-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 24px;
-  margin-bottom: 28px;
-}
-.highlights-heading a,
-.highlight a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: white;
-  font-size: 15px;
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-  text-decoration-color: rgb(255 255 255 / 0.5);
-}
-.highlights-heading a:hover,
-.highlight a:hover {
-  text-decoration-color: white;
-}
-.highlights a:focus-visible {
-  outline-color: white;
-}
-.highlights-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0 40px;
-}
-.highlight {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-block: 20px 24px;
-  border-top: 1px solid rgb(255 255 255 / 0.32);
-}
-.highlight h3 {
-  font-size: 20px;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-}
-.highlight-text {
-  font-size: 15px;
-  line-height: 1.6;
-  color: #d6e0fb;
-  max-width: 44ch;
-}
-.highlight a {
-  margin-top: auto;
-  padding-top: 6px;
-  font-size: 14px;
-}
-.highlight-figure {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.highlight-figure strong {
-  font-size: 34px;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-.highlight-figure span {
-  font-size: 13px;
-  color: #d6e0fb;
-  max-width: 22ch;
-}
 
 /* ---------------------------------------------------------------- showcase: language badge and the lead card */
 .showcase-repo {
@@ -2280,30 +1901,12 @@ h2 .preview-tag {
 .showcase-item.is-lead .showcase-open {
   font-size: 16px;
 }
-
-@media (max-width: 1100px) {
-  .highlights-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 900px) {
   .showcase-item.is-lead {
     grid-row: auto;
   }
 }
 @media (max-width: 760px) {
-  .highlights {
-    padding-block: 40px;
-  }
-  .highlights-heading {
-    display: block;
-  }
-  .highlights-heading a {
-    margin-top: 10px;
-  }
-  .highlights-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .intro-facts {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2341,15 +1944,6 @@ h2 .preview-tag {
 .showcase-item.is-lead .showcase-shows li {
   padding: 5px 12px;
   font-size: 14px;
-}
-.new-pill span {
-  white-space: nowrap;
-}
-@media (max-width: 760px) {
-  .new-pill {
-    font-size: 13px;
-    border-radius: 18px;
-  }
 }
 
 /* ---------------------------------------------------------------- tour video (components/TourVideo.astro) */
@@ -2448,7 +2042,7 @@ h2 .preview-tag {
   letter-spacing: -0.02em;
   margin: 0 0 8px;
 }
-.tour-chapters h3 span {
+.tour-chapter-number {
   display: grid;
   place-items: center;
   width: 24px;
@@ -2512,4 +2106,396 @@ h2 .preview-tag {
 .tour-error a {
   color: var(--blue);
   text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- opening: the copy above a full-width Brief */
+.product-intro {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  align-items: start;
+  gap: 32px 64px;
+  padding-block: 40px 36px;
+}
+.product-intro h1 {
+  font-size: clamp(2.5rem, 4.4vw, 4rem);
+  max-width: 13ch;
+  margin: 0;
+}
+.intro-actions {
+  margin-top: 24px;
+}
+.intro-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), max-content));
+  margin-top: 24px;
+}
+.intro-shot {
+  padding-bottom: 56px;
+}
+/* A tighter crop on phones: the whole Brief would be too small to read. */
+@media (max-width: 700px) {
+  .product-shot.has-narrow-crop > a {
+    aspect-ratio: var(--crop-ratio-narrow);
+  }
+  .product-shot.has-narrow-crop img {
+    width: var(--crop-width-narrow);
+    left: var(--crop-left-narrow);
+    top: var(--crop-top-narrow);
+  }
+}
+@media (max-width: 900px) {
+  .product-intro {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding-block: 24px 28px;
+  }
+  .product-intro h1 {
+    max-width: 16ch;
+    font-size: clamp(2.1rem, 5.6vw, 3rem);
+  }
+}
+/* On a phone, Gnosis cannot be installed, but a shared explanation can be read: that link leads. */
+@media (max-width: 760px) {
+  .intro-actions {
+    gap: 14px 20px;
+  }
+  .intro-actions > .intro-proof {
+    order: -1;
+    width: 100%;
+    background: var(--blue);
+    border-color: var(--blue);
+    color: white;
+  }
+  .intro-actions > .intro-proof:hover {
+    background: var(--blue-hover);
+  }
+  .intro-actions .download-choice .button-primary {
+    background: var(--paper);
+    color: var(--blue);
+    border: 1px solid #aebddc;
+  }
+  .intro-actions .download-choice .button-primary:hover {
+    background: var(--selected);
+  }
+  .intro-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .intro-shot {
+    padding-bottom: 44px;
+  }
+}
+
+/* ---------------------------------------------------------------- explanations: the research result */
+.explain-figure {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.explain-figure strong {
+  display: block;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- showcase: thumbnails */
+.showcase-item,
+.showcase-item.is-lead {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.showcase-thumb {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  padding: 10px;
+  background: #fdfdfe;
+  border-bottom: 1px solid #dbe2f0;
+}
+.showcase-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.showcase-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 22px 20px;
+}
+/* The lead runs across the grid, its diagram beside its text. The other five sit in rows of three and two. */
+.showcase-list {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.showcase-item {
+  grid-column: span 2;
+}
+.showcase-item:nth-child(n + 5) {
+  grid-column: span 3;
+}
+.showcase-item.is-lead {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  flex-direction: row;
+}
+.showcase-item.is-lead .showcase-thumb {
+  flex: 1.75 1 0;
+  aspect-ratio: auto;
+  padding: 20px 24px;
+  border-bottom: 0;
+  border-right: 1px solid #dbe2f0;
+}
+.showcase-item.is-lead .showcase-body {
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 28px 32px;
+}
+/* The two wide cards of the last row also put their thumbnail beside their text. */
+.showcase-item:nth-child(n + 5) {
+  flex-direction: row;
+}
+.showcase-item:nth-child(n + 5) .showcase-thumb {
+  flex: 1 1 0;
+  aspect-ratio: auto;
+  border-bottom: 0;
+  border-right: 1px solid #dbe2f0;
+}
+.showcase-item:nth-child(n + 5) .showcase-body {
+  flex: 1 1 0;
+}
+@media (max-width: 900px) {
+  .showcase-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .showcase-item,
+  .showcase-item:nth-child(n + 5) {
+    grid-column: span 1;
+  }
+  .showcase-item:last-child {
+    grid-column: 1 / -1;
+  }
+  .showcase-item.is-lead,
+  .showcase-item:nth-child(n + 5) {
+    flex-direction: column;
+  }
+  .showcase-item.is-lead {
+    grid-column: 1 / -1;
+  }
+  .showcase-item:nth-child(n + 5) .showcase-thumb {
+    flex: none;
+    aspect-ratio: 16 / 9;
+    border-right: 0;
+    border-bottom: 1px solid #dbe2f0;
+  }
+  .showcase-item.is-lead .showcase-thumb {
+    flex: none;
+    padding: 16px;
+    border-right: 0;
+    border-bottom: 1px solid #dbe2f0;
+  }
+}
+@media (max-width: 760px) {
+  .showcase-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .showcase-item:last-child {
+    grid-column: auto;
+  }
+  .showcase-item.is-lead .showcase-body {
+    padding: 18px 20px 20px;
+  }
+}
+
+/* ---------------------------------------------------------------- showcase: share your own */
+.share-block {
+  margin-top: 48px;
+  padding-top: 36px;
+  border-top: 1px solid var(--line);
+}
+.share-intro {
+  display: grid;
+  grid-template-columns: 1fr 0.8fr;
+  gap: 70px;
+  align-items: end;
+  padding-bottom: 24px;
+}
+.share-intro h3 {
+  font-size: 24px;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+}
+.share-intro p {
+  max-width: 49ch;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .share-intro {
+    display: block;
+  }
+  .share-intro > div {
+    margin-top: 12px;
+  }
+  .share-intro h3 {
+    font-size: 22px;
+  }
+}
+
+/* ---------------------------------------------------------------- tour: chapter buttons */
+.tour-chapters li {
+  position: relative;
+}
+.tour-chapter-time {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.tour-chapter-button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+}
+/* The button covers the chapter, so its text also plays it. */
+.tour-chapter-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.tour-chapter-button:focus-visible {
+  outline: none;
+}
+.tour-chapters li:has(.tour-chapter-button:focus-visible) {
+  outline: 3px solid #3865df;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.tour-chapters li:has(.tour-chapter-button) {
+  transition: background 0.15s;
+}
+.tour-chapters li:has(.tour-chapter-button:hover) .tour-chapter-title {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+.tour-chapters li.is-current .tour-chapter-number {
+  background: var(--blue);
+  color: white;
+}
+.tour-chapters li.is-current .tour-chapter-title {
+  color: var(--blue);
+}
+.tour-chapters li.is-current .tour-chapter-time::before {
+  content: 'Playing · ';
+  color: var(--blue);
+}
+
+/* ---------------------------------------------------------------- feature tour: the rest of the app */
+.feature-more {
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  max-width: 96ch;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+.feature-more strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+.feature-more kbd {
+  font-family: inherit;
+  font-size: 0.92em;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.feature-more a {
+  margin-left: 4px;
+  color: var(--blue);
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- install: try it first */
+.install-try h3 {
+  margin-bottom: 6px;
+  font-size: 16px;
+  color: var(--ink);
+}
+.install-try p + p {
+  margin-top: 8px;
+}
+.install-try strong {
+  font-weight: 550;
+  color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- opening: New in this release (components/ReleaseCallout.astro) */
+.release-callout {
+  margin-top: 20px;
+  font-size: 14px;
+  line-height: 2;
+  max-width: 64ch;
+}
+.release-callout-label {
+  margin-right: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--blue);
+  color: white;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.release-callout ul {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.release-callout li {
+  display: inline-block;
+  margin-right: 14px;
+  line-height: 1.6;
+}
+.release-callout a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-decoration-color: rgb(33 59 142 / 0.35);
+}
+.release-callout a:hover {
+  text-decoration-color: currentColor;
+}
+.release-callout-notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 550;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+@media (max-width: 760px) {
+  .release-callout {
+    line-height: 2.3;
+  }
 }
