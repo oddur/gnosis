@@ -509,21 +509,15 @@ export const scenes: Record<string, Scene> = {
       'the PR on its Worktree tab',
       30_000
     );
+    // Short enough that the command stays in view in the drawer's default height.
     const output = [
       '\x1b[1mfix-0\x1b[0m $ npm test',
-      '',
-      '> engine@2.3.0 test',
-      '> node --test',
-      '',
       '\x1b[32m✔\x1b[0m reconnects after the transport shuts down \x1b[2m(14ms)\x1b[0m',
       '\x1b[32m✔\x1b[0m drops queued commands when the socket closes \x1b[2m(3ms)\x1b[0m',
       '\x1b[32m✔\x1b[0m backs off between reconnect attempts \x1b[2m(41ms)\x1b[0m',
       '\x1b[32m✔\x1b[0m keeps the session id across a reconnect \x1b[2m(6ms)\x1b[0m',
-      '\x1b[34mℹ\x1b[0m tests 4',
       '\x1b[34mℹ\x1b[0m pass 4',
       '\x1b[34mℹ\x1b[0m fail 0',
-      '\x1b[34mℹ\x1b[0m duration_ms 212',
-      '',
       '\x1b[1mfix-0\x1b[0m $ ',
     ].join('\r\n');
     await c.js(`(()=>{
@@ -537,7 +531,7 @@ export const scenes: Record<string, Scene> = {
     await c.js(`document.querySelector('.pr-worktree-tab [data-terminal-toggle]').click()`);
     await c.until(`!!document.querySelector('.pr-worktree-tab [data-terminal-id][data-attached]')`, 'the terminal drawer');
     await c.until(
-      `(document.querySelector('.pr-worktree-tab [data-terminal-id]')?.gnosisTerminalText?.()??'').includes('duration_ms 212')`,
+      `(document.querySelector('.pr-worktree-tab [data-terminal-id]')?.gnosisTerminalText?.()??'').includes('fail 0')`,
       'the test run in the terminal'
     );
     await c.js(`document.activeElement?.blur(); true`);
