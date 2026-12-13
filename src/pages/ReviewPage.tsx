@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { StackReviewSlot } from '../../lib/pr-header-review';
+import { settledObserver } from '../../lib/resize-activity';
 import { activeWorkspaceRoot } from '../../lib/workspace-navigation';
 import { explanationFileRule } from '../../lib/hunk-tags-changes';
 import { useFileKindOverrides } from '../../lib/use-raw-file-filters';
@@ -150,6 +151,27 @@ function revealReaderTarget(file: HTMLElement, target: HTMLElement) {
   if (rect.top >= view.top + 12 && rect.bottom <= view.bottom - 12) return;
   const inset = target === file ? 12 : Math.max(0, (view.height - rect.height) / 2);
   scroller.scrollTop += rect.top - view.top - inset;
+}
+
+// The selected line can move below the fold when chat stacks code beneath prose. Re-resolve
+// the diff row after layout changes without stealing focus from chat. Reader input wins.
+function followReaderLine(file: HTMLElement, path: string, line: number, side?: DiffSide) {
+  const scroller = file.closest<HTMLElement>('.explanation-document');
+  if (!scroller) return;
+  const observer = settledObserver(() => {
+    if (!scroller.clientHeight || !file.isConnected) return;
+    const row = findReviewLine(file, path, line, side);
+    if (row) revealReaderTarget(file, row);
+  });
+  const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const stop = () => {
+    observer.disconnect();
+    for (const event of inputs) scroller.removeEventListener(event, stop, true);
+  };
+  for (const event of inputs) scroller.addEventListener(event, stop, { capture: true, passive: true });
+  observer.observe(scroller);
+  observer.observe(file);
+  return stop;
 }
 
 // Per-check "done" marks inside the "What to check" callout. Same
@@ -717,7 +739,8 @@ function ReviewPageContent({
   );
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
+    if (!active || !codeTarget || inspectedTarget.current === codeTarget.nonce) return;
+    let stopFollowing: (() => void) | undefined;
     let tries = 0;
     const timer = setInterval(() => {
       // A section can show a file in more than one block (lib/slide-file-groups.ts): the one that holds the line.
@@ -735,6 +758,8 @@ function ReviewPageContent({
         if (target) {
           inspectedTarget.current = codeTarget.nonce;
           revealReaderTarget(file, target);
+          if (codeTarget.line)
+            stopFollowing = followReaderLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side);
           // A line gets the same "here" as a jump in Changes (lib/diff-here.ts); a whole file, a brief wash.
           if (target.matches('[data-line]')) markHere([target]);
           else {
@@ -758,8 +783,11 @@ function ReviewPageContent({
         }
       }
     }, 50);
-    return () => clearInterval(timer);
-  }, [codeTarget]);
+    return () => {
+      clearInterval(timer);
+      stopFollowing?.();
+    };
+  }, [codeTarget, active]);
   const commentCallbacks = useMemo(
     () => ({ onAddComment: addComment, onRemoveComment: removeComment, onEditComment: editComment }),
     [addComment, removeComment, editComment]

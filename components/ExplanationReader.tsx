@@ -623,9 +623,15 @@ export function ExplanationReader({
       const visible = control.isConnected && control.getClientRects().length > 0;
       const target = visible ? control : section;
       // Opening chat can turn two columns into a single stream. Follow the citation through reflow.
-      stopFollowing.current = scrollToMovingTarget(container, () =>
-        target.isConnected ? container.scrollTop + target.getBoundingClientRect().top - top() -
-          (visible ? back.offset : back.sectionOffset) : undefined, { smooth: false });
+      stopFollowing.current = scrollToMovingTarget(container, () => {
+        if (!target.isConnected) return;
+        const rect = target.getBoundingClientRect();
+        // A shorter window or wrapped toolbar can put the old reading position below the fold.
+        const offset = visible
+          ? Math.max(0, Math.min(back.offset, container.clientHeight - rect.height - 8))
+          : back.sectionOffset;
+        return container.scrollTop + rect.top - top() - offset;
+      }, { smooth: false });
       target.focus({ preventScroll: true });
       trackReading();
     });
@@ -945,7 +951,10 @@ export function ExplanationReader({
                     <ArrowLeft size={14} /> Back to explanation
                   </Button>
                   <span title={back.filePath}>{back.filePath.split('/').pop()}{back.line ? ` · L${back.line}` : ''}</span>
-                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss return link" onClick={() => setOrigin(undefined)}>
+                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss return link" onClick={() => {
+                    onCancelCodeJump();
+                    setOrigin(undefined);
+                  }}>
                     <X size={14} />
                   </Button>
                 </div>

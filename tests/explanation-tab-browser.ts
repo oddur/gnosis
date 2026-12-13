@@ -849,18 +849,35 @@ void app.whenReady().then(async () => {
     await wait("window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')");
     await capture('linked-check');
     // A linked claim keeps its place through a reflow, and focus returns across the diff's shadow boundary.
+    // Start near the lower edge so the original offset will not fit after the toolbar wraps.
+    await js(`(()=>{
+      const doc=document.querySelector('.explanation-document');
+      doc.scrollTop+=${source}.getBoundingClientRect().bottom-doc.getBoundingClientRect().bottom+10;
+    })()`);
+    const citationBottom = await js<number>(`${source}.getBoundingClientRect().bottom-document.querySelector('.explanation-document').getBoundingClientRect().top`);
     const toolbarTop = await js<number>("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top");
     await js(`${source}.click()`);
     await wait("!!document.querySelector('.reader-return') && window.deepAll('[data-line]').some(row=>row.dataset.lineNumber==='6'&&row.matches(':focus'))");
     assert.equal(await js("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top"), toolbarTop,
       'A citation scrolls the reader document without moving the toolbar');
+    const linkedFile = await js<string>("window.deepAll('[data-line]').find(row=>row.matches(':focus')).dataset.filePath");
     await capture('reader-code');
     await click('Ask a question');
     await wait("!!document.querySelector('.chat-sheet textarea')");
-    win.setContentSize(1060, 800);
+    win.setContentSize(1060, 720);
     await wait("innerWidth===1060 && document.querySelector('.explanation-document').clientWidth < 798");
     await waitSettled(win.webContents, 'explanation-scroll');
+    const lineInView = `(()=>{
+      const row=window.deepAll('[data-line]').find(r=>r.dataset.lineNumber==='6'&&r.dataset.filePath===${JSON.stringify(linkedFile)});
+      const c=document.querySelector('.explanation-document').getBoundingClientRect();
+      const r=row?.getBoundingClientRect();
+      return !!r&&r.top>=c.top&&r.bottom<=c.bottom;
+    })()`;
+    await wait(lineInView);
+    assert.ok(citationBottom > await js<number>("document.querySelector('.explanation-document').clientHeight"),
+      'Returning at the previous offset would put the citation below the fold');
     await capture('reader-chat');
+    assert.equal(await js(lineInView), true, 'Chat leaves the linked line in view after reflow');
     await click('Back to explanation');
     await wait(`document.activeElement===${source} && !document.querySelector('.reader-return')`);
     await waitSettled(win.webContents, 'explanation-navigation');
