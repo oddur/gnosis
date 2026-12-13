@@ -410,6 +410,17 @@
       "ready": ".stack-merge-plan h2"
     },
     {
+      "name": "worktree-terminal",
+      "page": "worktrees",
+      "title": "A PR open in its worktree, with the terminal showing a test run",
+      "fixture": "workbench.html?local-work",
+      "suite": "tests/open-in-worktree-browser.ts",
+      "scene": "worktreeTerminal",
+      "ready": "js:!!document.querySelector(\".pr-worktree-tab [data-terminal-id][data-attached]\")",
+      "note": "Local work: the fix-0 worktree opens PR #150 on its Worktree tab; the terminal shows a synthetic test run. Also used on gnosis.to.",
+      "substitutes": "a terminal whose saved output is a synthetic npm test run, for the real shell the suites start"
+    },
+    {
       "name": "breadcrumbs",
       "page": "code-intelligence",
       "title": "Breadcrumbs: the class and function a hunk sits in",

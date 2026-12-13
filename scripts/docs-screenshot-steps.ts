@@ -493,6 +493,56 @@ export const scenes: Record<string, Scene> = {
     await c.js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true}))`);
   },
 
+  /**
+   * A PR open in its worktree, with the terminal drawer showing a test run (tests/sidebar-browser.ts phase 3,
+   * tests/open-in-worktree-browser.ts). The local-work fixture checks out PR #150's branch in engine-wt/fix-0; its
+   * sidebar row opens the PR on its Worktree tab. The fixture has no shells, so the terminal calls answer with one
+   * terminal whose saved output is a synthetic `npm test` run: the drawer draws it as it draws a shell's replay.
+   */
+  async worktreeTerminal(c) {
+    await queue(c);
+    const row = `document.querySelector('[data-local-worktree$="/fix-0"]')`;
+    await c.until(row, 'the fix-0 worktree in Local work');
+    await c.js(`${row}.click()`);
+    await c.until(
+      `document.querySelector('.pr-overview-tabs [aria-selected=true]')?.hasAttribute('data-pr-worktree-tab') && !!document.querySelector('.pr-local-scope .changes-file-header, .pr-local-scope [data-viewed-next]')`,
+      'the PR on its Worktree tab',
+      30_000
+    );
+    const output = [
+      '\x1b[1mfix-0\x1b[0m $ npm test',
+      '',
+      '> engine@2.3.0 test',
+      '> node --test',
+      '',
+      '\x1b[32m✔\x1b[0m reconnects after the transport shuts down \x1b[2m(14ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m drops queued commands when the socket closes \x1b[2m(3ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m backs off between reconnect attempts \x1b[2m(41ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m keeps the session id across a reconnect \x1b[2m(6ms)\x1b[0m',
+      '\x1b[34mℹ\x1b[0m tests 4',
+      '\x1b[34mℹ\x1b[0m pass 4',
+      '\x1b[34mℹ\x1b[0m fail 0',
+      '\x1b[34mℹ\x1b[0m duration_ms 212',
+      '',
+      '\x1b[1mfix-0\x1b[0m $ ',
+    ].join('\r\n');
+    await c.js(`(()=>{
+      const output=${q(output)};
+      const terminal={id:'docs-terminal-1',title:'Terminal 1'};
+      window.electronAPI.listTerminals=()=>Promise.resolve([terminal]);
+      window.electronAPI.openTerminal=()=>Promise.resolve(terminal);
+      window.electronAPI.attachTerminal=()=>Promise.resolve({data:output,end:output.length,replay:true,exited:false});
+      return true;
+    })()`);
+    await c.js(`document.querySelector('.pr-worktree-tab [data-terminal-toggle]').click()`);
+    await c.until(`!!document.querySelector('.pr-worktree-tab [data-terminal-id][data-attached]')`, 'the terminal drawer');
+    await c.until(
+      `(document.querySelector('.pr-worktree-tab [data-terminal-id]')?.gnosisTerminalText?.()??'').includes('duration_ms 212')`,
+      'the test run in the terminal'
+    );
+    await c.js(`document.activeElement?.blur(); true`);
+  },
+
   settingsQueue: settingsScene('Queue & briefings'),
   settingsRepositories: settingsScene('Repositories'),
   settingsReview: settingsScene('Review'),
