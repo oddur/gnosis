@@ -8,8 +8,8 @@ export function PrListSortControl({ value, onChange, savedReviews = false, disab
 }) {
   return <Popover.Root>
     <Popover.Trigger asChild>
-      <button className="queue-filter-toggle" disabled={disabled} aria-label={`Sort: ${PR_SORT_LABELS[value.key]}`}>
-        <ArrowDownWideNarrow size={14} /> {PR_SORT_LABELS[value.key]}
+      <button className="queue-filter-toggle" disabled={disabled} aria-label={`Sort: ${PR_SORT_LABELS[value.key]}`} title={`Sort: ${PR_SORT_LABELS[value.key]}`}>
+        <ArrowDownWideNarrow size={14} /> <span>{PR_SORT_LABELS[value.key]}</span>
       </button>
     </Popover.Trigger>
     <Popover.Portal>

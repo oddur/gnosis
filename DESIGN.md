@@ -185,7 +185,7 @@ One quiet 38px title bar row replaces the native title bar, tab strip, and works
 | Surface | Wide layout | Narrow behavior |
 | --- | --- | --- |
 | Workspace sidebar | Part of the frame on queue and subject pages. 232px, collapsible to a 52px icon rail. Queue pages push the content; subject pages (PR, stack, worktree, saved review) start on the rail and expand over the page | At ≤850px, use the rail with an expandable navigation popover on every page |
-| Briefing pane | 38% of the queue, 355–510px | Overlays the list at queue widths up to 780px |
+| Briefing pane | 38% of the queue, 355–510px | Overlays the list at queue widths up to 650px |
 | Explanation reader | One scrolling document; each section pairs prose and code in adjustable 41% / 59% columns with a 32px gap | At ≤850px of reader width, including beside chat, stack prose then code with a 24px gap; no pane tabs |
 | Overview | Maximum 1100px; 1.4fr/1fr columns; 32px gap | One column at ≤850px |
 | Settings | Maximum 672px wide and 80dvh high; internal scrolling | Tabs form two columns at ≤620px |
@@ -197,7 +197,7 @@ Queue rows start at 54px. A 14px title leads, followed by one line of 12px repos
 
 Keep status, checks, comments and update time in aligned columns so live updates leave click targets in place. Show the reason for attention when a PR is ready to merge or has no specific verdict. Blockers and review decisions take priority. Below 760px of list width the signals move beside the identity. At narrower widths the icons keep their full descriptions in accessible labels and tooltips.
 
-Selecting an entry opens its briefing alongside the list. Keep the position and previous, next and close controls visible as the briefing scrolls. J and K move in the current filtered order. Escape clears a range first, then closes the briefing.
+Selecting an entry opens its briefing alongside the list. Keep the position and previous, next and close controls visible as the briefing scrolls. At window heights of 600px and above, the body scrolls between the header and the action bar. J and K move in the current filtered order. Escape clears a range first, then closes the briefing.
 
 The spacing tokens cover common intervals. Existing optical adjustments mean this is not a strict grid.
 

@@ -709,7 +709,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     for (const item of allItems) if (!byId.has(item.subject.id)) byId.set(item.subject.id, item);
     return byId;
   }, [allItems]);
-  const briefingPanel = useRef<HTMLElement>(null);
+  const briefingBody = useRef<HTMLDivElement>(null);
   const selectedItem = useMemo(() => {
     const item = selected ? itemsById.get(selected) : undefined;
     // A briefing that finishes or pauses, or a conflict that is resolved, moves its row out of the filter; its open panel stays.
@@ -718,7 +718,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     setParentUrl('');
     setChildUrl('');
-    if (briefingPanel.current) briefingPanel.current.scrollTop = 0;
+    if (briefingBody.current) briefingBody.current.scrollTop = 0;
   }, [selectedItem?.subject.id]);
   const workspaceItems = useMemo(() => {
     const result = [...allItems];
@@ -2881,7 +2881,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     searchInput.current?.blur();
                   }
                 }}
-                placeholder={section === 'saved' ? 'Search saved reviews…' : 'Title, #number, author, or repo…'}
+                placeholder={section === 'saved' ? 'Search saved reviews…' : 'Search queue…'}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -3156,7 +3156,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </section>
             {selectedItem && items.some((i) => i.subject.id === selected) && section !== 'saved' && (
-              <aside ref={briefingPanel} className="briefing-panel" aria-label="Change briefing">
+              <aside className="briefing-panel" aria-label="Change briefing">
                 <div className="briefing-top">
                   <BookOpen size={14} /> Briefing
                   <span className="briefing-position">{selectedPosition >= 0 && `${selectedPosition + 1} / ${orderedItems.length}`}</span>
@@ -3168,159 +3168,218 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     <X size={16} />
                   </button>
                 </div>
-                <h2>{selectedItem.subject.title}</h2>
-                <div className="briefing-identity">
-                  <SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />
-                  {selectedItem.subject.kind === 'stack' ? `${selectedItem.subject.members.length} PRs` : `#${selectedItem.subject.members[0].number}`}
-                  {' · '}{[...new Set(selectedItem.subject.members.map(m => m.repo))].join(', ')}
-                  {' · '}{[...new Set(selectedItem.subject.members.map(m => m.author))].join(', ')}
-                </div>
-                {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
-                  <section className="saved-briefing" aria-label="Saved review summary">
-                    <h3>From saved review</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Saved {timeAgo(fallbackReview.savedAt)} ·{' '}
-                      {fallbackReview.snapshot
-                        ? fallbackReview.snapshot.fingerprint === fingerprint(selectedItem.subject)
-                          ? 'Matches the last queue update; latest changes are not verified.'
-                          : 'The queue has changed since this review.'
-                        : 'Could not check whether this explanation includes the latest changes.'}
-                    </p>
-                    <Markdown className="briefing-summary">
-                      {savedSummary?.id === fallbackReview.id ? savedSummary.summary : (fallbackReview.summary ?? '')}
-                    </Markdown>
-                    {savedSummary?.id === fallbackReview.id && savedSummary.focus && (
-                      <>
-                        <h3>Where to focus</h3>
-                        <Markdown className="briefing-summary">{savedSummary.focus}</Markdown>
-                      </>
-                    )}
-                  </section>
-                )}
-                {selectedItem.briefing?.status === 'ready' ? (
-                  <Markdown className="briefing-summary">{selectedItem.briefing.summary ?? ''}</Markdown>
-                ) : (
-                  <div className="briefing-status">
-                    <p>
-                      {selectedItem.briefing?.status === 'generating'
-                        ? 'Generating briefing…'
-                        : selectedItem.briefing?.status === 'failed'
-                          ? 'Briefing failed.'
-                          : selectedItem.briefing?.status === 'cancelled'
-                            ? 'Briefing cancelled. Retry it from Activity.'
-                            : selectedItem.briefing?.status === 'paused'
-                              ? selectedItem.briefing.pauseReason === 'filter'
-                                ? 'Automatic briefing paused: outside your current filters.'
-                                : selectedItem.briefing.pauseDetail ?? 'Briefing is paused. Check Activity or briefing settings for details.'
-                              : selectedItem.briefing?.status === 'queued' ? 'Briefing queued.' : 'No briefing yet.'}
-                    </p>
-                    {selectedItem.briefing?.status === 'failed' && selectedItem.briefing.error && (
-                      <details className="status-diagnostics">
-                        <summary>Technical details</summary>
-                        <p>{selectedItem.briefing.error}</p>
-                      </details>
-                    )}
-                    {selectedItem.briefing?.status === 'paused' && (
-                      <button onClick={() => openSettings()}>Manage briefings</button>
-                    )}
-                    {selectedItem.briefing?.status === 'failed' && (
-                      <button
-                        onClick={() =>
-                          void window.electronAPI
-                            .workbenchBriefing(selectedItem.subject.id)
-                            .then(next => workbenchStore.apply(next))
-                            .catch((e: unknown) => setError(String(e)))
-                        }
-                      >
-                        Retry briefing
+                <div ref={briefingBody} className="briefing-body">
+                  <h2>{selectedItem.subject.title}</h2>
+                  <div className="briefing-identity">
+                    <SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />
+                    {selectedItem.subject.kind === 'stack' ? `${selectedItem.subject.members.length} PRs` : `#${selectedItem.subject.members[0].number}`}
+                    {' · '}{[...new Set(selectedItem.subject.members.map(m => m.repo))].join(', ')}
+                    {' · '}{[...new Set(selectedItem.subject.members.map(m => m.author))].join(', ')}
+                  </div>
+                  {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
+                    <section className="saved-briefing" aria-label="Saved review summary">
+                      <h3>From saved review</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Saved {timeAgo(fallbackReview.savedAt)} ·{' '}
+                        {fallbackReview.snapshot
+                          ? fallbackReview.snapshot.fingerprint === fingerprint(selectedItem.subject)
+                            ? 'Matches the last queue update; latest changes are not verified.'
+                            : 'The queue has changed since this review.'
+                          : 'Could not check whether this explanation includes the latest changes.'}
+                      </p>
+                      <Markdown className="briefing-summary">
+                        {savedSummary?.id === fallbackReview.id ? savedSummary.summary : (fallbackReview.summary ?? '')}
+                      </Markdown>
+                      {savedSummary?.id === fallbackReview.id && savedSummary.focus && (
+                        <>
+                          <h3>Where to focus</h3>
+                          <Markdown className="briefing-summary">{savedSummary.focus}</Markdown>
+                        </>
+                      )}
+                    </section>
+                  )}
+                  {selectedItem.briefing?.status === 'ready' ? (
+                    <Markdown className="briefing-summary">{selectedItem.briefing.summary ?? ''}</Markdown>
+                  ) : (
+                    <div className="briefing-status">
+                      <p>
+                        {selectedItem.briefing?.status === 'generating'
+                          ? 'Generating briefing…'
+                          : selectedItem.briefing?.status === 'failed'
+                            ? 'Briefing failed.'
+                            : selectedItem.briefing?.status === 'cancelled'
+                              ? 'Briefing cancelled. Retry it from Activity.'
+                              : selectedItem.briefing?.status === 'paused'
+                                ? selectedItem.briefing.pauseReason === 'filter'
+                                  ? 'Automatic briefing paused: outside your current filters.'
+                                  : selectedItem.briefing.pauseDetail ?? 'Briefing is paused. Check Activity or briefing settings for details.'
+                                : selectedItem.briefing?.status === 'queued' ? 'Briefing queued.' : 'No briefing yet.'}
+                      </p>
+                      {selectedItem.briefing?.status === 'failed' && selectedItem.briefing.error && (
+                        <details className="status-diagnostics">
+                          <summary>Technical details</summary>
+                          <p>{selectedItem.briefing.error}</p>
+                        </details>
+                      )}
+                      {selectedItem.briefing?.status === 'paused' && (
+                        <button onClick={() => openSettings()}>Manage briefings</button>
+                      )}
+                      {selectedItem.briefing?.status === 'failed' && (
+                        <button
+                          onClick={() =>
+                            void window.electronAPI
+                              .workbenchBriefing(selectedItem.subject.id)
+                              .then(next => workbenchStore.apply(next))
+                              .catch((e: unknown) => setError(String(e)))
+                          }
+                        >
+                          Retry briefing
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {selectedItem.subject.kind === 'stack' && (
+                    <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
+                  )}
+                  <div className="briefing-stack-heading">
+                    <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
+                    {selectedItem.subject.kind === 'stack' && (
+                      <button type="button" aria-expanded={showMemberStatus} aria-controls={stackMembersId}
+                        onClick={() => setShowMemberStatus(value => !value)}>
+                        {showMemberStatus ? 'Hide details' : 'Show details'}
                       </button>
                     )}
                   </div>
-                )}
-                {selectedItem.subject.kind === 'stack' && (
-                  <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
-                )}
-                <div className="briefing-stack-heading">
-                  <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
-                  {selectedItem.subject.kind === 'stack' && (
-                    <button type="button" aria-expanded={showMemberStatus} aria-controls={stackMembersId}
-                      onClick={() => setShowMemberStatus(value => !value)}>
-                      {showMemberStatus ? 'Hide details' : 'Show details'}
-                    </button>
-                  )}
-                </div>
-                <div id={stackMembersId} className={`stack-members${selectedItem.subject.kind === 'stack' && !showMemberStatus ? ' briefing-members-compact' : ''}`}>
-                  {selectedItem.subject.members.map(m => (
-                    <div key={m.url} className="stack-member">
-                      <div className="briefing-member">
-                        <a
-                          title={m.title}
-                          href={m.url}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void window.electronAPI.openExternal(m.url);
-                          }}
-                        >
-                          <SubjectIcon kind="pr" pr={m} decorative /><span className="briefing-number">#{m.number}</span> {m.title}
-                        </a>
-                        <PrLabels members={[m]} />
-                        <p>
-                          {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state === 'open' ? 'Open' : 'Closed'} ·{' '}
-                          {/* The row's own words (components/QueueMetadata.tsx), from the same signals as its row. */}
-                          {statusErrors[m.url] && !statuses[m.url]
-                            ? 'Status unavailable'
-                            : <SubjectSignalWords subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={statusAccount} />}
-                        </p>
-                        {selectedItem.subject.edges
-                          .filter((edge) => edge.child === m.url)
-                          .map((edge) => (
-                            <p key={edge.parent} className="stack-dependency">
-                              Builds on{' '}
-                              <a
-                                href={edge.parent}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  void window.electronAPI.openExternal(edge.parent);
+                  <div id={stackMembersId} className={`stack-members${selectedItem.subject.kind === 'stack' && !showMemberStatus ? ' briefing-members-compact' : ''}`}>
+                    {selectedItem.subject.members.map(m => (
+                      <div key={m.url} className="stack-member">
+                        <div className="briefing-member">
+                          <a
+                            title={m.title}
+                            href={m.url}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void window.electronAPI.openExternal(m.url);
+                            }}
+                          >
+                            <SubjectIcon kind="pr" pr={m} decorative /><span className="briefing-number">#{m.number}</span> {m.title}
+                          </a>
+                          <PrLabels members={[m]} />
+                          <p>
+                            {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state === 'open' ? 'Open' : 'Closed'} ·{' '}
+                            {/* The row's own words (components/QueueMetadata.tsx), from the same signals as its row. */}
+                            {statusErrors[m.url] && !statuses[m.url]
+                              ? 'Status unavailable'
+                              : <SubjectSignalWords subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={statusAccount} />}
+                          </p>
+                          {selectedItem.subject.edges
+                            .filter((edge) => edge.child === m.url)
+                            .map((edge) => (
+                              <p key={edge.parent} className="stack-dependency">
+                                Builds on{' '}
+                                <a
+                                  href={edge.parent}
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    void window.electronAPI.openExternal(edge.parent);
+                                  }}
+                                >
+                                  #{edge.parent.split('/').at(-1)}
+                                </a>
+                              </p>
+                            ))}
+                          {statusErrors[m.url] && (
+                            <div className="member-status-error" role="status">
+                              <p>{githubFailureMessage(statusErrors[m.url])}</p>
+                              <button onClick={() => setStatusAttempt((n) => n + 1)}>Retry status</button>
+                              <details className="status-diagnostics">
+                                <summary>Technical details</summary>
+                                <p>{statusErrors[m.url]}</p>
+                              </details>
+                            </div>
+                          )}
+                          {selectedItem.subject.kind === 'stack' && (
+                              <button className="briefing-member-open" title={`Open PR #${m.number}`}
+                                onClick={() => {
+                                  setError('');
+                                  setOpenedItem(focusStackPr(selectedItem, m));
                                 }}
                               >
-                                #{edge.parent.split('/').at(-1)}
-                              </a>
-                            </p>
-                          ))}
-                        {statusErrors[m.url] && (
-                          <div className="member-status-error" role="status">
-                            <p>{githubFailureMessage(statusErrors[m.url])}</p>
-                            <button onClick={() => setStatusAttempt((n) => n + 1)}>Retry status</button>
-                            <details className="status-diagnostics">
-                              <summary>Technical details</summary>
-                              <p>{statusErrors[m.url]}</p>
-                            </details>
-                          </div>
-                        )}
-                        {selectedItem.subject.kind === 'stack' && (
-                            <button className="briefing-member-open" title={`Open PR #${m.number}`}
-                              onClick={() => {
-                                setError('');
-                                setOpenedItem(focusStackPr(selectedItem, m));
-                              }}
-                            >
-                              <span className="sr-only">Open this PR</span><ArrowRight size={14} />
-                            </button>
-                        )}
+                                <span className="sr-only">Open this PR</span><ArrowRight size={14} />
+                              </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    ))}
+                  </div>
+                  {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
+                    <>
+                      <h3>What to check</h3>
+                      <ul>
+                        {selectedItem.briefing.priorities.map((p) => (
+                          <li key={p}>{p}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.systems?.length && (
+                    <>
+                      <h3>Affected systems</h3>
+                      <div className="briefing-tags">
+                        {selectedItem.briefing.systems.map((s) => (
+                          <span key={s}>{s}</span>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {briefingSelection && (
+                    <p className="briefing-model" aria-label="Briefing model">
+                      Briefing model: {briefingModelLabel}
+                    </p>
+                  )}
+                  {selectedItem.subject.warnings.map((w) => (
+                    <p className="workbench-notice" key={w}>
+                      {w}
+                    </p>
                   ))}
+                  <details className="grouping-controls">
+                    <summary>
+                      <Link2 size={14} />
+                      Correct stack grouping
+                    </summary>
+                    <p>
+                        A parent PR contains work that another PR builds on. Choose the dependent PR and paste its
+                        parent’s full GitHub URL.
+                    </p>
+                    <input
+                      aria-label="Parent PR URL"
+                      placeholder="Parent PR URL"
+                      value={parentUrl}
+                      onChange={(e) => setParentUrl(e.target.value)}
+                    />
+                    <SearchableSelect label="Dependent PR" value={childUrl} onValueChange={setChildUrl}
+                      placeholder="Choose dependent PR"
+                      options={selectedItem.subject.members.map(m => ({ value: m.url, kind: 'pr' as const, pr: m, label: `#${m.number} ${m.title}` }))}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
+                      onClick={() => void correct('link')}
+                    >
+                      Link parent
+                    </Button>
+                    {selectedItem.subject.edges.map((e) => (
+                        <button
+                          key={e.child}
+                          disabled={grouping}
+                          onClick={() => void correct('unlink', e.parent, e.child)}
+                        >
+                        Separate #{e.child.split('/').at(-1)} from #{e.parent.split('/').at(-1)}
+                      </button>
+                    ))}
+                  </details>
                 </div>
-                {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
-                  <>
-                    <h3>What to check</h3>
-                    <ul>
-                      {selectedItem.briefing.priorities.map((p) => (
-                        <li key={p}>{p}</li>
-                      ))}
-                    </ul>
-                  </>
-                )}
                 <div className="briefing-actions">
                   {selectedItem.review?.status === 'completed' && (
                     <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
@@ -3338,63 +3397,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   {briefingStar && canSnooze(selectedItem.subject.members) && <button className="workbench-icon" title="Snooze (Z)" aria-label="Snooze this entry"
                     onClick={() => snoozeEntries([selectedItem])}><AlarmClock size={16} /></button>}
                 </div>
-                {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.systems?.length && (
-                  <>
-                    <h3>Affected systems</h3>
-                    <div className="briefing-tags">
-                      {selectedItem.briefing.systems.map((s) => (
-                        <span key={s}>{s}</span>
-                      ))}
-                    </div>
-                  </>
-                )}
-                {briefingSelection && (
-                  <p className="briefing-model" aria-label="Briefing model">
-                    Briefing model: {briefingModelLabel}
-                  </p>
-                )}
-                {selectedItem.subject.warnings.map((w) => (
-                  <p className="workbench-notice" key={w}>
-                    {w}
-                  </p>
-                ))}
-                <details className="grouping-controls">
-                  <summary>
-                    <Link2 size={14} />
-                    Correct stack grouping
-                  </summary>
-                  <p>
-                      A parent PR contains work that another PR builds on. Choose the dependent PR and paste its
-                      parent’s full GitHub URL.
-                  </p>
-                  <input
-                    aria-label="Parent PR URL"
-                    placeholder="Parent PR URL"
-                    value={parentUrl}
-                    onChange={(e) => setParentUrl(e.target.value)}
-                  />
-                  <SearchableSelect label="Dependent PR" value={childUrl} onValueChange={setChildUrl}
-                    placeholder="Choose dependent PR"
-                    options={selectedItem.subject.members.map(m => ({ value: m.url, kind: 'pr' as const, pr: m, label: `#${m.number} ${m.title}` }))}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
-                    onClick={() => void correct('link')}
-                  >
-                    Link parent
-                  </Button>
-                  {selectedItem.subject.edges.map((e) => (
-                      <button
-                        key={e.child}
-                        disabled={grouping}
-                        onClick={() => void correct('unlink', e.parent, e.child)}
-                      >
-                      Separate #{e.child.split('/').at(-1)} from #{e.parent.split('/').at(-1)}
-                    </button>
-                  ))}
-                </details>
               </aside>
             )}
           </div>

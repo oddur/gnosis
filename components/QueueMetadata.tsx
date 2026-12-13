@@ -105,7 +105,7 @@ export function QueueMetadata({ subject, account, onChecks, attention, children 
   );
   const comments = counts.every((n) => n !== undefined) ? counts.reduce<number>((n, count) => n + count, 0) : undefined;
   const updated = subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt);
-  const age = timeAgo(updated);
+  const age = Number.isFinite(Date.parse(updated)) ? timeAgo(updated) : null;
   const author = subject.members.every(m => m.author === member.author) ? member.author : null;
   // A specific review decision or blocker takes priority over an inbox reason. Preserve the full verdict in the tooltip.
   const reason = attention && attention !== 'other' && (!lead || (lead.kind === 'readiness' && readiness.ready && !readiness.stale))
@@ -160,9 +160,9 @@ export function QueueMetadata({ subject, account, onChecks, attention, children 
             )}
           </span>
         </div>
-        <time className="queue-updated" dateTime={updated} title={`Updated ${new Date(updated).toLocaleString()}`} aria-label={`Updated ${age}`}>
+        {age ? <time className="queue-updated" dateTime={updated} title={`Updated ${new Date(updated).toLocaleString()}`} aria-label={`Updated ${age}`}>
           {age === 'just now' ? 'now' : age.endsWith(' ago') ? age.slice(0, -4) : updateDate.format(new Date(updated))}
-        </time>
+        </time> : <span className="queue-updated" aria-label="Update time unavailable">—</span>}
       </div>
     </div>
   );

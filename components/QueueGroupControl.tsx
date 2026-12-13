@@ -16,9 +16,9 @@ export function QueueGroupControl({ value, onChange, disabled = false }: { value
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <button className="queue-filter-toggle" disabled={disabled} aria-label={`Group by: ${QUEUE_GROUP_BY_LABEL[value]}`} data-queue-group-by={value}>
+        <button className="queue-filter-toggle" disabled={disabled} aria-label={`Group by: ${QUEUE_GROUP_BY_LABEL[value]}`} title={`Group by: ${QUEUE_GROUP_BY_LABEL[value]}`} data-queue-group-by={value}>
           <Rows3 size={14} aria-hidden="true" />
-          {value === 'none' ? 'Group' : QUEUE_GROUP_BY_LABEL[value]}
+          <span>{value === 'none' ? 'Group' : QUEUE_GROUP_BY_LABEL[value]}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>

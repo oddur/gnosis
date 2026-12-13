@@ -254,20 +254,35 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
     await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
-    await js("document.documentElement.classList.add('dark')");
+    const queueKey = (key: string) => js(`document.querySelector('.queue-row-main').dispatchEvent(
+      new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
     await wait("!!document.querySelector('.queue-checks.is-success') && !!document.querySelector('.queue-item .queue-disclosure') && !!document.querySelector('.queue-density')");
-    await js("document.documentElement.classList.add('dark')");
+    await wait("document.querySelector('.queue-theme-switch')?.disabled===false");
+    const toggleTheme = async (dark: boolean) => {
+      await queueKey('t');
+      await wait(`document.documentElement.classList.contains('dark')===${dark} && !document.querySelector('.queue-theme-switch').disabled`);
+    };
+    if (await js("document.documentElement.classList.contains('dark')")) await toggleTheme(false);
+    await capture('compact-light');
+    await toggleTheme(true);
     await capture('compact');
+    for (const collapsed of [true, false]) {
+      await queueKey('s');
+      await wait(`document.querySelector('.workbench-sidebar').dataset.collapsed==='${collapsed}'`);
+      await wait("document.querySelector('.workbench-sidebar').getAnimations({subtree:true}).every(a=>a.playState==='finished')");
+    }
     const namesFit = `[...document.querySelectorAll('.queue-item .github-author .entity-badge-start')].every(e=>e.scrollWidth<=e.clientWidth+1)`;
     assert.equal(await js(namesFit), true, 'Short logins fit in compact rows');
     await js("document.querySelector('.queue-density').click()");
     await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='true' && !!document.querySelector('.queue-summary')");
     await capture('summaries');
-    await js("document.querySelector('.queue-density').click()");
+    await queueKey('d');
     await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='false' && !document.querySelector('.queue-summary')");
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await wait("!!document.querySelector('.briefing-panel .stack-members') && !!document.querySelector('.briefing-position')?.textContent");
     await capture('stack-briefing');
+    assert.ok(await js("document.querySelector('.briefing-body').getBoundingClientRect().bottom <= document.querySelector('.briefing-actions').getBoundingClientRect().top"),
+      'The action bar stays outside the scrolling briefing');
     await js("document.querySelector('.briefing-stack-heading button').click()");
     await wait("document.querySelector('.briefing-member > p')?.checkVisibility()");
     await js("document.querySelector('.briefing-stack-heading button').click()");
@@ -276,12 +291,16 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.queue-item.is-selected .queue-disclosure') && !!document.querySelector('.briefing-panel h2')");
     await js(`document.querySelector('[aria-label="Previous briefing"]').click()`);
     await wait("!!document.querySelector('.queue-item.is-selected .queue-disclosure')");
-    await js(`document.querySelector('[aria-label="Close briefing"]').click(); document.querySelector('.queue-disclosure').click()`);
+    await queueKey('Escape');
+    await wait("!document.querySelector('.briefing-panel') && document.activeElement.matches('.queue-row-main')");
+    await js("document.querySelector('.queue-disclosure').click()");
     await wait("!!document.querySelector('.queue-item .queue-member-title') && !document.querySelector('.briefing-panel')");
     await capture('stack-expanded');
     win.setSize(760, 800);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('queue-narrow');
+    assert.ok(await js("document.querySelector('.save-view-controls').getBoundingClientRect().top < document.querySelector('.queue-search').getBoundingClientRect().bottom"),
+      'The save control still fits on the search line at narrow width');
     assert.equal(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"), true);
     win.setSize(1280, 800);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
