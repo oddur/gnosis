@@ -49,25 +49,34 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** Mounts the hook with a controllable loadOnboarding, recording every save. */
-async function mount(loads: Promise<OnboardingState>[]) {
+/** Mounts the hook with a controllable loadOnboarding, recording every save and the account it was saved for. */
+async function mount(loads: Promise<OnboardingState>[], login: string | null = 'me') {
   const saves: OnboardingState[] = [];
+  const accounts: (string | null)[] = [];
   let loadCalls = 0;
   (dom.window as unknown as { electronAPI: unknown }).electronAPI = {
     loadOnboarding: () => loads[Math.min(loadCalls++, loads.length - 1)],
-    saveOnboarding: (state: OnboardingState) => {
+    saveOnboarding: (state: OnboardingState, account: string | null) => {
       saves.push(state);
+      accounts.push(account);
       return Promise.resolve();
     },
   };
   let hook!: ReturnType<typeof onboarding.useOnboarding>;
-  function Probe() {
-    hook = onboarding.useOnboarding(prefs, 'me', undefined, false);
+  function Probe({ account }: { account: string | null }) {
+    hook = onboarding.useOnboarding(prefs, account, undefined, false);
     return null;
   }
   const root = createRoot(document.createElement('div'));
-  await React.act(async () => root.render(React.createElement(Probe)));
-  return { saves, hook: () => hook, loadCalls: () => loadCalls, unmount: () => React.act(async () => root.unmount()) };
+  await React.act(async () => root.render(React.createElement(Probe, { account: login })));
+  return {
+    saves,
+    accounts,
+    hook: () => hook,
+    loadCalls: () => loadCalls,
+    signIn: (account: string) => React.act(async () => root.render(React.createElement(Probe, { account }))),
+    unmount: () => React.act(async () => root.unmount()),
+  };
 }
 
 const pausedSetup = (): OnboardingState => ({
@@ -111,5 +120,48 @@ void test('a failed load never writes over the saved setup, and the next start r
   assert.equal(view.hook().open, true);
   assert.equal(view.saves.length, 1);
   assert.deepEqual(view.saves[0].draft?.repositories, saved.draft?.repositories);
+  await view.unmount();
+});
+
+// A deep link to setup (target.onboarding === 'setup') can run start while the GitHub login is still settling.
+void test('a start made while the account changes resumes the new account setup', async () => {
+  const before = deferred<OnboardingState>();
+  const after = deferred<OnboardingState>();
+  const view = await mount([before.promise, after.promise], null);
+  await React.act(async () => view.hook().start());
+  await view.signIn('me');
+  await React.act(async () => before.resolve({}));
+  assert.equal(view.saves.length, 0);
+  assert.equal(view.hook().open, false);
+  const saved = pausedSetup();
+  await React.act(async () => after.resolve(saved));
+  assert.equal(view.hook().open, true);
+  assert.equal(view.saves.length, 1);
+  assert.deepEqual(view.accounts, ['me']);
+  assert.deepEqual(view.saves[0].draft?.repositories, saved.draft?.repositories);
+  await view.unmount();
+});
+
+void test('a save made before the saved setup loads is kept, and does not lose the saved setup', async () => {
+  const load = deferred<OnboardingState>();
+  const view = await mount([load.promise, load.promise]);
+  // The walkthrough and notification steps save on their own, before the read has returned.
+  await React.act(async () => view.hook().tourStep(3));
+  await React.act(async () => view.hook().desktopOutcome('notifications', 'completed'));
+  const saved = { ...pausedSetup(), desktop: { prompt: 'started' as const } };
+  await React.act(async () => load.resolve(saved));
+  const state = view.hook().state;
+  assert.equal(state.tourStep, 3);
+  assert.equal(state.paused, true);
+  assert.deepEqual(state.draft?.repositories, saved.draft?.repositories);
+  assert.deepEqual([state.desktop?.prompt, state.desktop?.notifications], ['started', 'completed']);
+  // The last write puts the saved setup back next to the newer answers.
+  const last = view.saves[view.saves.length - 1];
+  assert.equal(last.tourStep, 3);
+  assert.deepEqual(last.draft?.repositories, saved.draft?.repositories);
+  // Starting setup now resumes the paused setup.
+  await React.act(async () => view.hook().start());
+  assert.equal(view.hook().open, true);
+  assert.deepEqual(view.saves.at(-1)?.draft?.repositories, saved.draft?.repositories);
   await view.unmount();
 });
