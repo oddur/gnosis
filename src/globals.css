@@ -1479,6 +1479,40 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-toolbar > div:first-child { min-width:0; flex:1 1 auto; }
 .queue-toolbar > div:first-child > p { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .queue-toolbar > div:last-child { flex-shrink:0; }
+.queue-toolbar.queue-list-toolbar { position:relative; align-items:flex-start; padding-bottom:0; }
+.queue-heading, .queue-list-actions, .queue-briefings-toggle { display:flex; align-items:center; gap:8px; }
+.queue-heading h1 { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.queue-total { font-size:var(--type-body); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.queue-list-actions { position:absolute; top:14px; right:var(--workbench-inset); }
+.queue-list-toolbar .queue-heading { padding-right:330px; }
+.queue-list-toolbar > div:first-child > p:not(.team-requests-note) { margin:5px 0 6px; padding-right:110px; }
+.queue-briefings-toggle { position:absolute; top:calc(16px + var(--type-review-title) * 1.35 + 5px); right:var(--workbench-inset); height:26px; font-size:var(--type-caption); color:var(--muted-foreground); }
+.queue-briefings-toggle:hover, .queue-briefings-toggle[aria-expanded=true] { color:var(--accent-foreground); }
+.queue-briefings-toggle[aria-expanded=true] svg:last-child { transform:rotate(180deg); }
+.queue-list-filters.queue-filters { padding-block:5px 6px; gap:4px; background:var(--secondary); border-top:1px solid var(--divider); }
+.queue-list-filters .queue-search { background:var(--background); padding:3px 8px; min-height:30px; margin-right:6px; }
+.queue-search kbd { font-size:var(--type-caption); padding-inline:4px; border:1px solid var(--border); border-radius:3px; }
+.queue-list-filters :is(.queue-filter-toggle,.selection-trigger) {
+  height:30px; padding:0 7px; color:var(--muted-foreground); border-color:transparent; background:transparent; box-shadow:none;
+}
+.queue-list-filters :is(.queue-filter-toggle,.selection-trigger):hover { background:var(--hover); color:var(--strong); }
+.queue-list-filters [aria-label^="Sort:"] { margin-left:auto; }
+.queue-list-filters .queue-density[aria-pressed=true] { color:var(--accent-foreground); background:var(--accent); }
+.queue-list-filters .save-view-controls { margin-left:6px; }
+.queue-list-filters .save-view-controls button { font-size:var(--type-caption); }
+@media(max-width:850px) {
+  .queue-toolbar.queue-list-toolbar { padding-bottom:0; }
+  .queue-list-toolbar .queue-heading { padding-right:178px; }
+  .queue-list-actions .queue-freshness { min-width:0; max-width:76px; overflow:hidden; text-overflow:ellipsis; }
+  .queue-list-toolbar:has(.queue-freshness:not(:empty)) .queue-heading { padding-right:260px; }
+  .queue-list-filters .queue-filter-toggle { padding-inline:4px; }
+  .queue-list-filters.queue-filters > .selection-trigger { max-width:150px; }
+}
+@media(max-width:620px) {
+  .queue-list-actions .queue-freshness { display:none; }
+  .queue-list-toolbar:has(.queue-freshness:not(:empty)) .queue-heading { padding-right:178px; }
+  .queue-list-toolbar > div:first-child > p { display:block; }
+}
 .workbench-icon { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; color:var(--muted-foreground); flex-shrink:0; }
 .workbench-icon:hover { background:var(--muted); color:var(--foreground); }
 .workbench-select { background:var(--background); color:var(--foreground); border:1px solid var(--border); border-radius:5px; padding:6px 9px; font-size:var(--type-control); max-width:220px; }
@@ -1502,7 +1536,31 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-selection-summary { display:flex;align-items:center;gap:6px;margin-inline-start:auto;color:var(--accent-foreground);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums; }
 .queue-selection-summary .entry-menu-trigger { opacity:1; }
 .queue-row-main, .queue-row-content { user-select:none; }
-.queue-row { display:flex; gap:8px; padding:8px 20px 8px 14px; align-items:flex-start; }
+.queue-list { container:queue-list / inline-size; }
+.queue-row, .queue-item .queue-member {
+  position:relative; display:flex; align-items:flex-start; gap:8px; padding:6px 12px 5px 20px;
+  --queue-signals-width:396px;
+}
+.queue-row-content, .queue-member-content { position:relative; }
+.queue-item :is(.queue-row-content,.queue-member-content) { gap:0; }
+.queue-item :is(.queue-row-heading,.queue-member-title) { height:20px; align-items:center; gap:6px; padding-right:var(--queue-signals-width); }
+.queue-item .queue-member-title { flex-wrap:nowrap; overflow:clip; overflow-clip-margin:4px; }
+.queue-item .queue-row-heading .queue-row-main { min-width:0; }
+.queue-item .queue-title, .queue-item .queue-member-title { line-height:20px; font-size:.875rem; }
+.queue-item[data-attention=updated] .queue-title { font-weight:600; }
+.queue-row .queue-pr-gutter { height:42px; padding:0; }
+.queue-row .queue-pr-icon.is-open, .queue-member .queue-pr-icon.is-open { color:var(--muted-foreground); }
+.queue-stack-count { white-space:nowrap; font-size:var(--type-caption); color:var(--muted-foreground); }
+.queue-item .queue-disclosure { height:42px; width:40px; margin-left:-16px; gap:5px; }
+.queue-item .queue-stack-icon { color:var(--accent-foreground); }
+.queue-row-heading .entry-menu-trigger { position:absolute; top:7px; right:0; }
+.queue-row-heading .pr-unread-dot { align-self:center; }
+.queue-item .queue-member { padding-left:54px; border-top:1px solid var(--divider); gap:10px; background:var(--background); }
+.queue-item .queue-member:hover { background:var(--secondary); }
+.queue-item .queue-member::before { content:""; position:absolute; top:0; left:31px; height:26px; width:15px; border:solid var(--border); border-width:0 0 1px 1px; border-radius:0 0 0 5px; }
+.queue-item .queue-member > .queue-pr-icon { margin-top:12px; }
+.queue-item .queue-member > .entry-menu-trigger { margin-top:7px; }
+.queue-item .queue-summary { margin:3px 0 2px; }
 .queue-disclosure { display:flex; align-items:center; justify-content:center; width:24px; min-height:24px; color:var(--muted-foreground); flex-shrink:0; }
 .queue-disclosure:disabled { opacity:1; cursor:default; }
 .queue-row-main { display:flex; flex-direction:column; gap:6px; text-align:left; flex:1; min-width:0; }
@@ -1516,16 +1574,30 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-empty { padding:64px 24px; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; color:var(--muted-foreground); }
 .queue-empty h2 { font-size:16px; font-weight:600; color:var(--foreground); }
 .queue-empty p { font-size:var(--type-body); max-width:42ch; line-height:1.6; }
-.briefing-panel { width:360px; max-width:44%; border-left:1px solid var(--border); background:var(--card); padding:16px 20px 24px; overflow:auto; flex-shrink:0; animation:drawer-edge-in 280ms var(--drawer-ease); }
-.briefing-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:16px; }
+.queue-content { container:queue-content / inline-size; position:relative; }
+.briefing-panel { width:clamp(355px,38%,510px); max-width:100%; border-left:1px solid var(--border); background:var(--card); padding:0 20px 24px; overflow:auto; flex-shrink:0; animation:drawer-edge-in 280ms var(--drawer-ease); }
+.briefing-top { display:flex; align-items:center; gap:5px; height:45px; margin-bottom:5px; font-size:var(--type-caption); color:var(--muted-foreground); position:sticky; top:0; background:var(--card); z-index:1; }
+.briefing-top .workbench-icon { width:24px; }
+.briefing-position { margin-left:auto; font-variant-numeric:tabular-nums; }
+.briefing-identity, .briefing-signals { margin:10px 0 14px; color:var(--muted-foreground); font-size:var(--type-control); overflow-wrap:anywhere; }
+.briefing-identity svg { display:inline; margin-right:4px; }
+.briefing-star { margin-left:auto; }
+.briefing-member { min-width:0; flex:1; padding-right:24px; position:relative; }
+.briefing-member > a { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.briefing-member .briefing-member-open { display:grid; place-items:center; width:26px; height:26px; position:absolute; top:-3px; right:-4px; margin:0; color:var(--muted-foreground); border-radius:4px; }
+.briefing-member .briefing-member-open:hover { color:var(--strong); background:var(--hover); }
+.briefing-panel .stack-members { gap:9px; }
+.briefing-panel .stack-member p { margin:0; }
+.briefing-panel .stack-member > .stack-step { background:transparent; min-width:12px; color:var(--muted-foreground); }
 .briefing-top>button { flex-shrink:0; }
-.briefing-panel h2 { min-width:0; font-size:var(--type-panel-title); font-weight:650; line-height:1.4; margin:0; letter-spacing:-.02em; }
+.briefing-panel h2 { min-width:0; font-size:var(--type-review-title); font-weight:600; line-height:1.4; margin:0; letter-spacing:-.02em; }
 .briefing-model { margin-top:16px; color:var(--muted-foreground); font-size:var(--type-caption); line-height:1.5; }
-.briefing-actions { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:22px; }
-.briefing-actions>button:not([data-slot]) { font-size:var(--type-control); color:var(--ring); }
-.briefing-summary { font-size:var(--type-body); line-height:1.7; }
-.briefing-panel h3 { font-size:var(--type-body); font-weight:650; margin:24px 0 10px; }
-.briefing-panel ul { padding-left:16px; list-style:disc; font-size:var(--type-body); line-height:1.7; }
+.briefing-actions { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin:16px 0; padding-top:14px; border-top:1px solid var(--border); }
+.briefing-actions [data-slot=button] { padding-inline:8px; }
+.briefing-actions .workbench-icon { width:26px; }
+.briefing-summary { font-size:.875rem; line-height:1.58; }
+.briefing-panel h3 { font-size:var(--type-control); color:var(--strong); font-weight:600; margin:16px 0 6px; }
+.briefing-panel ul { padding-left:16px; list-style:disc; font-size:.875rem; line-height:1.55; }
 .briefing-panel li+li { margin-top:8px; }
 .briefing-tags { display:flex; gap:6px; flex-wrap:wrap; }
 .briefing-tags span { border:1px solid var(--border); border-radius:4px; padding:3px 7px; font-size:var(--type-caption); }
@@ -1709,9 +1781,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .overview-topic:hover { color:var(--ring); }
 .overview-member { border-bottom:1px solid var(--border);padding:12px 0; }
 .overview-member p { font-size:var(--type-control);line-height:1.5;color:var(--muted-foreground);margin-top:5px; }
-@media(max-width:1100px) { .briefing-panel{width:320px;} .queue-state{display:none;} }
-@media(max-width:850px) { .briefing-panel{max-width:50%;width:320px;} .queue-toolbar, .muted-prs {padding-block:18px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
-@media(max-width:620px) { .queue-content:has(.briefing-panel) .queue-list{display:none;} .briefing-panel{width:100%;max-width:100%;border-left:0;} .queue-toolbar p{display:none;} .queue-filters{padding:0 24px 12px;flex-wrap:wrap;} .workbench-overview{padding:16px;} .review-toolbar select{max-width:200px;} }
+@container queue-content (max-width:780px) {
+  .briefing-panel { position:absolute; inset:0 0 0 auto; width:min(410px,100%); z-index:4; box-shadow:-12px 0 32px #0001; }
+}
+@media(max-width:850px) { .queue-toolbar, .muted-prs {padding-block:18px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
+@media(max-width:620px) { .queue-toolbar p{display:none;} .queue-filters{padding:0 24px 12px;flex-wrap:wrap;} .workbench-overview{padding:16px;} .review-toolbar select{max-width:200px;} }
 
 
 /* The workspace fills the window below the title bar; Activity lives in the title bar. */
@@ -2493,15 +2567,14 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    Selection uses the navigation's accent pair, as the sidebar does. */
 /* The row takes the description's height (5px margin, one 13px line) so the filters below stay where every other
    list has them; the 28px buttons overhang the space under it. Narrow, it scrolls on one line rather than wrap. */
-.queue-views { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; height:28px; margin-top:3px; margin-bottom:calc(var(--type-control) * 1.55 + 2px - 28px); overflow-x:auto; scrollbar-width:none; }
+.queue-views { display:flex; align-items:center; gap:20px; height:calc(var(--type-control) * 1.55 + 9px); margin:2px 112px 0 0; overflow-x:auto; scrollbar-width:none; }
 .queue-views::-webkit-scrollbar { display:none; }
-.queue-view { flex:none; }
-.queue-view { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:var(--radius-md); font-size:var(--type-control); font-weight:500; color:var(--muted-foreground); white-space:nowrap; transition:background-color 120ms ease-out, color 120ms ease-out; }
+.queue-view { flex:none; display:inline-flex; align-items:center; gap:6px; height:100%; border-bottom:2px solid transparent; font-size:var(--type-control); font-weight:500; color:var(--muted-foreground); white-space:nowrap; transition:background-color 120ms ease-out, color 120ms ease-out; }
 .queue-view:hover:not(:disabled) { background:color-mix(in srgb, var(--foreground) 6%, transparent); color:var(--foreground); }
-.queue-view[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground); }
-.queue-view:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.queue-view[aria-pressed=true] { border-color:currentColor; color:var(--accent-foreground); }
+.queue-view:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .queue-view:disabled { opacity:.5; }
-.queue-view-count { font-weight:400; font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
+.queue-view-count { font-size:var(--type-caption); font-weight:400; font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
 .queue-view[aria-pressed=true] .queue-view-count { color:var(--accent-foreground); }
 @media (forced-colors: active) { .queue-view[aria-pressed=true] { outline:1px solid Highlight; } }
 .briefing-chips { --briefing-chip-hover: color-mix(in srgb, var(--foreground) 6%, transparent); --briefing-chip-active: color-mix(in srgb, var(--foreground) 9%, transparent); display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:6px 20px 6px 24px; border-bottom:1px solid var(--border); font-size:var(--type-caption); color:var(--muted-foreground); }
@@ -2915,14 +2988,19 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-pr-icon.is-merged { color:var(--color-info); }
 .queue-pr-icon.is-closed { color:var(--color-danger); }
 .queue-stack-icon { color:var(--muted-foreground);align-self:center;flex-shrink:0; }
-.queue-metadata-line { display:flex;align-items:center;gap:6px;min-width:0;height:22px;overflow:clip;overflow-clip-margin:6px; }
-/* The facts and the signals share one flex line (both groups are display:contents), so one set of shrink weights
-   decides what gives way: the time first, then in a short line the repository name and the status. The PR badge,
-   the author, the checks and the comments never shrink. A spacer keeps the signals right-aligned. */
-.queue-metadata-line .queue-meta, .queue-signals { display:contents; }
-.queue-meta-spacer { flex:1 0 10px; }
-/* Plain facts, not chips: the repository, PR and author badges keep their copy, preview and profile actions, and show
-   them on hover and focus. A middle dot separates the repository from the rest. */
+.queue-metadata-line { display:flex;align-items:center;gap:6px;min-width:0;height:22px; }
+/* Keep the identity and the right-hand cells on the same baseline when there is no room beside the title. */
+.queue-metadata-line .queue-meta { display:flex; flex:1; gap:6px; }
+.queue-signals { display:flex; align-items:center; gap:6px; font-size:var(--type-caption); flex:none; }
+.queue-updated { width:54px; font-variant-numeric:tabular-nums; text-align:right; font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.queue-row .queue-metadata { margin-right:38px; }
+.queue-row .queue-state { display:inline-flex; color:var(--accent-foreground); margin:0; min-width:0; }
+.queue-row .queue-meta > .queue-state { flex-shrink:1; overflow:hidden; }
+.queue-meta .entity-badge[data-entity-kind=repository] .entity-badge-icon { display:none; }
+.queue-reason { display:inline-flex; align-items:center; gap:6px; color:var(--muted-foreground); white-space:nowrap; }
+.queue-status-line[data-reason=updated] .queue-reason svg, .queue-status-line[data-reason=reply] .queue-reason { color:var(--accent-foreground); }
+.queue-status-line[data-reason] .merge-readiness-badge { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.queue-reason svg { flex:none; }
 .queue-meta .entity-badge { min-height:20px; padding:0 2px; margin:0 -2px; border-color:transparent; background:none; color:var(--muted-foreground); font-weight:400; }
 .queue-meta .entity-badge.github-author { color:var(--muted-foreground); }
 .queue-meta .entity-badge:hover, .queue-meta .entity-badge.github-author:hover { border-color:transparent; background:none; color:var(--foreground); }
@@ -3409,33 +3487,35 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-metadata { display:flex; flex-direction:column; min-width:0; }
 /* A row is two lines: the title, then one line of plain facts on the left and signals on the right. The signals
    (status, checks, comments) are right-aligned cells, so they line up from row to row. */
-/* The status is a column of one fixed width, its words starting at the left: when sync changes the words, the cell
-   does not move, so the author's copy button never slides under a pointer aimed at the status (#549). */
-.queue-status-line { display:flex; align-items:center; justify-content:flex-start; gap:8px; min-width:0; flex:0 1 13rem; }
+/* Live status updates must not move any hit target. At desktop widths the signal cells span both lines. */
+.queue-status-line { display:flex; align-items:center; justify-content:flex-start; height:20px; gap:6px; min-width:0; flex:0 0 154px; }
 .queue-metadata-line .queue-meta > .entity-badge[data-entity-kind=repository] { flex-shrink:1; min-width:3em; }
-/* Only defaults: no visible cell, no gap and nothing to click beside Checks; the words stay for assistive technology. */
-.queue-status-line.is-quiet { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-/* Checks and comments are cells of one fixed width each, whatever they say: the signals are right-aligned, so a cell
-   that grew or shrank when sync changed its words would slide the status beside it under a pointer aimed at it (a
-   comment count gaining a digit moved the status icon about 7 px). The checks label is short and ends in an ellipsis
-   if it does not fit; the count shows up to 99+. Both say everything in their tooltip and accessible name. */
-.queue-signals > .queue-checks { flex:0 0 7.5em; width:7.5em; min-width:0; margin-left:6px; }
+.queue-status-line.is-quiet { pointer-events:none; }
+.queue-signals > .queue-checks { width:84px; min-width:0; }
 .queue-signals > .queue-checks .queue-checks-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.queue-comments-cell { display:flex; align-items:center; align-self:stretch; flex:0 0 3.5em; width:3.5em; margin-left:6px; }
-/* The status cell is 13rem, and a longer status ends in an ellipsis; its tooltip starts with the whole label.
-   When the line is short, the time gives way first, then the repository name (which truncates in the middle as
-   entity badges do) and the status. The PR badge and the author never truncate (#549); the checks and comments
-   cells keep their fixed widths, and a checks label too long for its cell ends in an ellipsis.
-   In a very narrow list the status keeps its colored icon and moves its words (and a stack's blocked count) to the
-   tooltip and assistive technology, so the PR and author keep their room. */
+.queue-comments-cell { display:flex; align-items:center; width:42px; }
+@container queue-list (min-width:760px) {
+  .queue-signals, .queue-updated { position:relative; top:-11px; }
+}
+@container queue-list (max-width:759.98px) {
+  .queue-row, .queue-item .queue-member { --queue-signals-width:38px; }
+  .queue-item .queue-member-title { padding-right:0; }
+  .queue-row .queue-state { display:none; }
+  .queue-status-line { flex-basis:134px; }
+  .queue-comments-cell { width:34px; }
+  .queue-signals > .queue-checks { width:68px; }
+}
 .queue-metadata-line { container-type:inline-size; }
-@container (max-width: 440px) {
-  .queue-status-line .pr-review-status > span:not(.sr-only), .queue-status-line .merge-readiness-badge > span, .queue-status-line .merge-readiness-blocked { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-  .queue-status-line { flex:0 0 auto; }
-  .queue-signals > .queue-checks, .queue-comments-cell { margin-left:2px; }
-  /* The checks cell is its icon alone; the comments cell keeps its fixed width, empty or not. */
-  .queue-signals > .queue-checks { flex:0 0 auto; width:auto; }
+@container (max-width:560px) {
+  .queue-status-line .pr-review-status > span:not(.sr-only), .queue-status-line .merge-readiness-badge > span, .queue-status-line .merge-readiness-blocked,
+  .queue-reason > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .queue-status-line { flex-basis:16px; }
+  .queue-updated { display:none; }
+}
+@container (max-width:400px) {
+  .queue-signals > .queue-checks { width:16px; }
   .queue-checks-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .queue-comments-cell { display:none; }
 }
 /* A queue row keeps its height whatever sync reports (#549). Badges appear and disappear and labels change length as
    sync runs; if that changed a row's height, the rows below would move under the pointer, and a click aimed at one
@@ -3452,7 +3532,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-status-line .merge-readiness-blocked { flex-shrink:0; white-space:nowrap; }
 .queue-metadata-line .queue-meta { min-width:0; }
 .queue-metadata-line .queue-meta > * { flex-shrink:0; }
-.queue-metadata-line .queue-meta > .queue-pr-when { flex-shrink:1000; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
+
 .queue-pr-author { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 .queue-row-main .queue-title-line .pr-labels { flex:0 1 auto; flex-wrap:nowrap; min-width:0; overflow:clip; overflow-clip-margin:6px; }
 .queue-row-main .queue-title-line .pr-label { flex-shrink:1; min-width:5ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; overflow-wrap:normal; }
@@ -3916,10 +3996,10 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 }
 
 /* Unread updates: reserve bold type for information not yet opened. */
-.queue-item .queue-title, .queue-member .queue-member-title { font-weight:500; color:var(--strong); letter-spacing:-.015em; }
+.queue-item .queue-title, .queue-member .queue-member-title { font-weight:500; color:var(--foreground); letter-spacing:-.015em; }
 .queue-item.is-unread .queue-title, .queue-member.is-unread .queue-member-title { font-weight:650; }
 .pr-unread-dot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--primary); }
-.queue-row-heading > .pr-unread-dot { margin-top:8px; }
+.queue-row-heading > .pr-unread-dot { margin-top:0; }
 .pr-unread-dot:focus-visible { outline:2px solid var(--ring); outline-offset:4px; }
 
 /* Label filters use the same GitHub badges as PR rows. */

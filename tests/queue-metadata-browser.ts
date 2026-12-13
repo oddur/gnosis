@@ -253,6 +253,30 @@ void app.whenReady().then(async () => {
     await capture('light');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
+    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
+    await js("document.documentElement.classList.add('dark')");
+    await wait("!!document.querySelector('.queue-checks.is-success') && !!document.querySelector('.queue-item .queue-disclosure') && !!document.querySelector('.queue-density')");
+    await capture('compact');
+    await js("document.querySelector('.queue-density').click()");
+    await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='true' && !!document.querySelector('.queue-summary')");
+    await capture('summaries');
+    await js("document.querySelector('.queue-density').click()");
+    await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='false' && !document.querySelector('.queue-summary')");
+    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await wait("!!document.querySelector('.briefing-panel .stack-members') && !!document.querySelector('.briefing-position')?.textContent");
+    await capture('stack-briefing');
+    await js(`document.querySelector('[aria-label="Next briefing"]').click()`);
+    await wait("!document.querySelector('.queue-item.is-selected .queue-disclosure') && !!document.querySelector('.briefing-panel h2')");
+    await js(`document.querySelector('[aria-label="Previous briefing"]').click()`);
+    await wait("!!document.querySelector('.queue-item.is-selected .queue-disclosure')");
+    await js(`document.querySelector('[aria-label="Close briefing"]').click(); document.querySelector('.queue-disclosure').click()`);
+    await wait("!!document.querySelector('.queue-item .queue-member-title') && !document.querySelector('.briefing-panel')");
+    await capture('stack-expanded');
+    await js("document.querySelector('.queue-disclosure').click()");
+    await wait("document.querySelector('.queue-disclosure').getAttribute('aria-expanded')==='false'");
+    await loadWorkbenchPage(win, url + '?polish');
+    await wait("!!document.querySelector('.queue-checks.is-success')");
+    await js("document.documentElement.classList.add('dark')");
     await js(`(async()=>{
       const queue=await window.electronAPI.workbenchQueue();
       const source=queue.items.find(i=>i.subject.kind==='pr');
@@ -316,6 +340,8 @@ void app.whenReady().then(async () => {
     // Briefing chips: counts from the loaded snapshot that filter the queue through the shared filters.
     await loadWorkbenchPage(win, url + '?briefing-chips');
     await wait("document.querySelectorAll('.briefing-chip').length >= 5 && document.querySelectorAll('.queue-item').length > 0");
+    await js("document.querySelector('.queue-briefings-toggle').click()");
+    await wait("document.querySelector('.briefing-chip')?.checkVisibility()");
     const chipLabels = () => js<string[]>("[...document.querySelectorAll('.briefing-chip')].map(chip => chip.getAttribute('aria-label'))");
     const before = await chipLabels();
     const total = await js<number>("document.querySelectorAll('.queue-item').length");

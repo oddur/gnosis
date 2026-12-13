@@ -50,11 +50,11 @@ import { usePredictions } from '../../lib/use-predictions';
 import type { Prediction } from '../../lib/navigation-predictor';
 import { openRows } from '../../lib/pr-open-targets';
 import { EntryActions } from '../../components/EntryActions';
-import { prEntryActionGroups, type PrGenerationActionsFor } from '../../components/PrEntryActions';
+import { starAction, prEntryActionGroups, type PrGenerationActionsFor } from '../../components/PrEntryActions';
 import { MutedPrs } from '../../components/MutedPrs';
 import { SnoozedPrs } from '../../components/SnoozedPrs';
 import { runSnooze } from '../../components/SnoozePicker';
-import { openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
+import { canSnooze, openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
 import { isMutedReview, type MutePrRequest } from '../../lib/muted-prs';
 import { setDiscussionAccount } from '../../lib/review-discussion-cache';
 import { explanationItem, matchesExplanation, type ExplanationDestination } from '../../lib/explanation-workspace';
@@ -112,6 +112,11 @@ import { BriefingStatusChips, type BriefingBudgetSummary } from '../../component
 import { Activity, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { conversationTab, type HomeLocation, type WorkspaceTab } from '../../lib/navigation-history';
 import {
+  AlignLeft,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  ChevronDown,
   ArrowRight,
   Plus,
   Layers,
@@ -550,6 +555,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); closeSubject(); }
   }, [initialSubjectId]);
+  const [briefingFiltersOpen, setBriefingFiltersOpen] = useState(false);
+  const briefingFilterId = useId();
+  const [showSummaries, setShowSummaries] = useState(() => {
+    try { return localStorage.getItem('gnosis-queue-summaries') === 'true'; } catch { return false; }
+  });
+  const toggleSummaries = () => {
+    setShowSummaries(!showSummaries);
+    try { localStorage.setItem('gnosis-queue-summaries', String(!showSummaries)); } catch { /* Optional preference. */ }
+  };
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [settings, setSettings] = useState(false);
   // The dialog loads on first open and then stays mounted, so closing it keeps its exit animation.
@@ -691,6 +705,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     for (const item of allItems) if (!byId.has(item.subject.id)) byId.set(item.subject.id, item);
     return byId;
   }, [allItems]);
+  const briefingPanel = useRef<HTMLElement>(null);
   const selectedItem = useMemo(() => {
     const item = selected ? itemsById.get(selected) : undefined;
     // A briefing that finishes or pauses, or a conflict that is resolved, moves its row out of the filter; its open panel stays.
@@ -699,6 +714,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     setParentUrl('');
     setChildUrl('');
+    if (briefingPanel.current) briefingPanel.current.scrollTop = 0;
   }, [selectedItem?.subject.id]);
   const workspaceItems = useMemo(() => {
     const result = [...allItems];
@@ -1886,6 +1902,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     // Selecting the same row again does not read its status again, so keep the status it already has.
     if (id !== selected && !modifiers?.shiftKey && !modifiers?.metaKey && !modifiers?.ctrlKey) setStatuses({});
   };
+  const selectedPosition = selected ? orderedIds.indexOf(selected) : -1;
+  const closeBriefing = () => {
+    if (!multiple) selection.clear();
+    if (selected) rowButtons.current.get(selected)?.focus({ preventScroll: true });
+    setSelected(null);
+  };
+  const briefingStarred = selectedItem?.subject.members.some(m => starredUrls.has(m.url)) ?? false;
+  const briefingStar = selectedItem && auth?.authenticated && !selectedItem.subject.members.some(m => isLocalUrl(m.url))
+    ? starAction({ members: selectedItem.subject.members, starred: briefingStarred, busy: starBusy, onStarChange: changeStars })
+    : undefined;
   const moveSelection = (direction: number, modifiers?: SelectionModifiers) => {
     const index = orderedItems.findIndex((item) => item.subject.id === selected);
     const next = orderedItems.at(
@@ -1949,6 +1975,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useKeyboardShortcuts(
     {
       '/': () => searchInput.current?.focus(),
+      d: (e) => {
+        if (e.repeat || !homeRoot.current?.querySelector('.queue-density')?.checkVisibility()) return false;
+        toggleSummaries();
+      },
+      Escape: (e) => {
+        if (e.defaultPrevented || multiple || !homeRoot.current?.querySelector('.briefing-panel')?.checkVisibility()) return false;
+        closeBriefing();
+      },
       // Z snoozes the selected entries. Unused in the queue, review, diff and menu bar maps.
       z: (e) => {
         if (e.repeat || !auth?.authenticated) return false;
@@ -2104,7 +2138,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     selectAll: () => latest.current.selection.all(),
     toggleSelect: (id, modifiers) => latest.current.selection.select(id, modifiers),
     clearSelection: () => {
-      if (!latest.current.selection.keys.size) return false;
+      if (latest.current.selection.keys.size < 2) return false;
       latest.current.selection.clear();
       return true;
     },
@@ -2141,12 +2175,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const id = item.subject.id, focused = selected === id;
     const active = selection.keys.size ? selection.keys.has(id) : focused;
     const bulk = multiple && active;
-    return <QueueRow key={id} item={item} focused={focused} active={active} multiple={multiple} bulk={bulk}
+    return <QueueRow key={id} item={item} showSummaries={showSummaries} focused={focused} active={active} multiple={multiple} bulk={bulk}
       tabStop={focused || fallbackTabStop === id} expanded={expanded.has(id)} selectedCount={selectedItems.length}
       account={statusAccount} filters={matchFilters} starredUrls={starredUrls} readStates={readStates}
       menuKey={menuKey} bulkMenu={bulk ? bulkMenu : undefined} actions={rowActions} />;
   // Selection keys are compared by content.
-  }, [selected, selectionSignature, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
+  }, [selected, selectionSignature, showSummaries, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
   /** Opens a list: a sidebar entry, or one of the Review queue's views above its rows. */
   const openList = (id: SidebarSection | 'saved') => {
     leaveSubject();
@@ -2707,8 +2741,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </Activity>
           )}
           {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen || triageOpen ? 'hidden' : 'visible'}><>
-          {!newWorkspace && <div className="queue-toolbar">
+          {!newWorkspace && <div className="queue-toolbar queue-list-toolbar">
             <div>
+              <div className="queue-heading">
               <h1>
                 {section === 'saved'
                   ? 'Saved reviews'
@@ -2720,6 +2755,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         ? 'Stacks'
                         : 'Starred'}
               </h1>
+              <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
+              </div>
               {/* The queue's views replace its description; every other list has one, so the filters below start at the
                   same place in each. */}
               {!activeQueueView && section !== 'saved' && QUEUE_VIEW_IDS.includes(section) ? (
@@ -2752,7 +2789,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 />
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="queue-list-actions">
               <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
               <button
                 className="workbench-icon"
@@ -2763,10 +2800,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               >
                 <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
-              {!emptyStart && <Button size="sm" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
-                Open PR by URL <ArrowRight size={14} />
+              {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
+                <Plus size={14} /> Open PR by URL
               </Button>}
             </div>
+            {section !== 'saved' && prefs && !loading && (
+              <button type="button" className="queue-briefings-toggle" aria-controls={briefingFilterId}
+                aria-expanded={briefingFiltersOpen} onClick={() => setBriefingFiltersOpen(value => !value)}>
+                <BookOpen size={14} /> Briefings <ChevronDown size={12} />
+              </button>
+            )}
           </div>}
           {showUrl && !emptyStart && prForm}
           {error && (
@@ -2787,7 +2830,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </div>
           )}
-          {!newWorkspace && <div className="queue-filters">
+          {!newWorkspace && <div className="queue-filters queue-list-filters">
             <label className="queue-search">
               <Search size={15} />
               <input
@@ -2811,6 +2854,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {section !== 'saved' && !query && <kbd aria-hidden="true">/</kbd>}
             </label>
             {section !== 'saved' && (
               <SearchableSelect
@@ -2856,6 +2900,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             )}
             <PrListSortControl value={section === 'saved' ? savedSort : filters.sort} onChange={changeSort} savedReviews={section === 'saved'} disabled={viewBusy} />
             {section !== 'saved' && <QueueGroupControl value={filters.groupBy} onChange={groupBy => updateFilters({ groupBy })} disabled={viewBusy} />}
+            {section !== 'saved' && (
+              <button type="button" className="workbench-icon queue-density" aria-pressed={showSummaries}
+                aria-label="Inline summaries" aria-keyshortcuts="d" title={showSummaries ? 'Hide inline summaries (D)' : 'Show inline summaries (D)'}
+                onClick={toggleSummaries}><AlignLeft size={16} /></button>
+            )}
             {section !== 'saved' && auth?.authenticated && (
               <EntryActions label="Review queue actions" groups={[[{
                 label: 'Mark visible PRs as read',
@@ -2874,8 +2923,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <button type="button" className="workbench-icon" aria-label="Clear entry selection" title="Clear selection · Escape"
                 onClick={() => { selection.clear(); rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }); }}><X size={15} /></button>
             </div> : <span
-              className="queue-count"
-              aria-live="polite"
+              className="queue-count sr-only"
                 title={
                   section === 'saved'
                 ? 'AI explanations saved on this computer'
@@ -2886,8 +2934,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </span>}
           </div>}
           {!newWorkspace && section !== 'saved' && prefs && !loading && (
+            <div id={briefingFilterId} hidden={!briefingFiltersOpen}>
             <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
               onChange={chooseBriefing} onSettings={openBriefingSettings} />
+            </div>
           )}
           {section !== 'saved' && filterCount > 0 && (
             <div className="queue-active-filters">
@@ -2911,7 +2961,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {section !== 'saved' && filters.involvement === 'response' && auth?.login && <ResponseFilterStatus account={auth.login} members={responseMembers} incomplete={responseIncomplete} onUpdated={refreshResponseQueue} onUnavailableChange={setResponseUnavailable} />}
           {section !== 'saved' && (
             <p className="sr-only" id="queue-keyboard-help">
-                <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>/</kbd>{' '}
+                <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>d</kbd> toggle summaries · <kbd>/</kbd>{' '}
                 search · Shift-click or Shift+arrows select a range · Command/Control-click titles opens tabs; click row backgrounds to toggle selection · Command/Control+A selects all · Escape clears selection
             </p>
           )}
@@ -2991,6 +3041,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 )
               ) : items.length ? (
                   <VirtualReviewQueue
+                    showSummaries={showSummaries}
                     items={orderedItems}
                     groups={queueLayout.grouping}
                     onToggleGroup={toggleGroup}
@@ -3074,29 +3125,24 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </section>
             {selectedItem && items.some((i) => i.subject.id === selected) && section !== 'saved' && (
-              <aside className="briefing-panel" aria-label="Change briefing">
+              <aside ref={briefingPanel} className="briefing-panel" aria-label="Change briefing">
                 <div className="briefing-top">
-                  <h2><SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />{selectedItem.subject.title}</h2>
-                  <button className="workbench-icon" aria-label="Close briefing" onClick={() => setSelected(null)}>
+                  <BookOpen size={14} /> Briefing
+                  <span className="briefing-position">{selectedPosition >= 0 && `${selectedPosition + 1} / ${orderedItems.length}`}</span>
+                  <button type="button" className="workbench-icon" aria-label="Previous briefing" title="Previous briefing (K)"
+                    disabled={selectedPosition <= 0} onClick={() => moveSelection(-1)}><ArrowUp size={15} /></button>
+                  <button type="button" className="workbench-icon" aria-label="Next briefing" title="Next briefing (J)"
+                    disabled={selectedPosition < 0 || selectedPosition >= orderedItems.length - 1} onClick={() => moveSelection(1)}><ArrowDown size={15} /></button>
+                  <button className="workbench-icon" aria-label="Close briefing" title="Close briefing (Esc)" onClick={closeBriefing}>
                     <X size={16} />
                   </button>
                 </div>
-                <div className="briefing-actions">
-                    <Button size="sm" onClick={() => activate(selectedItem)}>
-                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
-                    <ArrowRight size={14} />
-                  </Button>
-                    {selectedItem.review?.status === 'completed' && (
-                      <button
-                        onClick={() => {
-                          if (selectedItem.review) void open(selectedItem.review);
-                        }}
-                      >
-                        {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
-                          ? 'Open previous explanation'
-                          : 'Open AI explanation'}
-                      </button>
-                    )}
+                <h2>{selectedItem.subject.title}</h2>
+                <div className="briefing-identity">
+                  <SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />
+                  {selectedItem.subject.kind === 'stack' ? `${selectedItem.subject.members.length} PRs` : `#${selectedItem.subject.members[0].number}`}
+                  {' · '}{[...new Set(selectedItem.subject.members.map(m => m.repo))].join(', ')}
+                  {' · '}{[...new Set(selectedItem.subject.members.map(m => m.author))].join(', ')}
                 </div>
                 {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
                   <section className="saved-briefing" aria-label="Saved review summary">
@@ -3131,16 +3177,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             <span key={s}>{s}</span>
                           ))}
                         </div>
-                      </>
-                    )}
-                    {!!selectedItem.briefing.priorities?.length && (
-                      <>
-                        <h3>Where to focus</h3>
-                        <ul>
-                          {selectedItem.briefing.priorities.map((p) => (
-                            <li key={p}>{p}</li>
-                          ))}
-                        </ul>
                       </>
                     )}
                   </>
@@ -3182,18 +3218,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     )}
                   </div>
                 )}
-                {briefingSelection && (
-                  <p className="briefing-model" aria-label="Briefing model">
-                    Briefing model: {briefingModelLabel}
-                  </p>
-                )}
-                <h3>{selectedItem.subject.kind === 'stack' ? 'PRs in this stack' : 'Pull request'}</h3>
+                <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
+                <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
                 <div className="stack-members">
                   {selectedItem.subject.members.map((m, i) => (
                     <div key={m.url} className="stack-member">
                       <span className="stack-step">{i + 1}</span>
-                      <div>
+                      <div className="briefing-member">
                         <a
+                          title={m.title}
                           href={m.url}
                           onClick={(e) => {
                             e.preventDefault();
@@ -3237,19 +3270,51 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                           </div>
                         )}
                         {selectedItem.subject.kind === 'stack' && (
-                            <button
+                            <button className="briefing-member-open" title={`Open PR #${m.number}`}
                               onClick={() => {
-                            setError('');
+                                setError('');
                                 setOpenedItem(focusStackPr(selectedItem, m));
                               }}
                             >
-                            Open this PR
-                          </button>
+                              <span className="sr-only">Open this PR</span><ArrowRight size={14} />
+                            </button>
                         )}
                       </div>
                     </div>
                   ))}
                 </div>
+                    {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
+                      <>
+                        <h3>What to check</h3>
+                        <ul>
+                          {selectedItem.briefing.priorities.map((p) => (
+                            <li key={p}>{p}</li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                <div className="briefing-actions">
+                  {selectedItem.review?.status === 'completed' && (
+                    <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
+                      <BookOpen size={14} />
+                      {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
+                        ? 'Open previous explanation' : 'Open AI explanation'}
+                    </Button>
+                  )}
+                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} onClick={() => activate(selectedItem)}>
+                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
+                    <ArrowRight size={14} />
+                  </Button>
+                  {briefingStar && <button className="workbench-icon briefing-star" title={briefingStar.label} aria-label={briefingStar.label}
+                    disabled={briefingStar.disabled} onClick={() => briefingStar.run()}><Star size={16} fill={briefingStarred ? 'currentColor' : 'none'} /></button>}
+                  {briefingStar && canSnooze(selectedItem.subject.members) && <button className="workbench-icon" title="Snooze (Z)" aria-label="Snooze this entry"
+                    onClick={() => snoozeEntries([selectedItem])}><AlarmClock size={16} /></button>}
+                </div>
+                {briefingSelection && (
+                  <p className="briefing-model" aria-label="Briefing model">
+                    Briefing model: {briefingModelLabel}
+                  </p>
+                )}
                 {selectedItem.subject.warnings.map((w) => (
                   <p className="workbench-notice" key={w}>
                     {w}

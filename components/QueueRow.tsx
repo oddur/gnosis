@@ -44,6 +44,7 @@ export interface QueueRowActions {
 
 interface Props {
   item: QueueItem;
+  showSummaries: boolean;
   /** The keyboard selection. Part of the row's identity for memoization; `tabStop` derives from it. */
   focused: boolean;
   active: boolean;
@@ -71,7 +72,7 @@ declare global {
   }
 }
 
-export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, tabStop, expanded, selectedCount, account, filters, starredUrls, readStates, bulkMenu, actions }: Props) {
+export const QueueRow = memo(function QueueRow({ item, showSummaries, active, multiple, bulk, tabStop, expanded, selectedCount, account, filters, starredUrls, readStates, bulkMenu, actions }: Props) {
   if (window.__countRenders) window.__queueRowRenders = (window.__queueRowRenders ?? 0) + 1;
   const tabs = useWorkspaceNavigation();
   // Menu content reads HomePage state when the menu opens, so render once more on open.
@@ -83,10 +84,11 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
   const merge = useMergeStates(account, s.members, s.kind === 'stack' && filters.merge === 'conflicts');
   const matching = s.kind === 'stack' || filters.involvement === 'response' ? matchingStackMembers(item, filters, account, undefined, merge) : [];
   const snoozed = item.snoozedUrls ?? [];
+  const reply = s.members.some(m => !snoozed.includes(m.url) && item.responses?.[m.url]?.awaitingReply);
   const back = Object.values(item.back ?? {}).find((value) => !!value);
   const selectionCheck = active ? <SquareCheck size={16} className="queue-selection-check" aria-hidden="true" /> : <Square size={16} className="queue-selection-check" aria-hidden="true" />;
   return (
-    <div className={`queue-item ${active ? 'is-selected' : ''} ${item.unreadUrls?.length ? 'is-unread' : ''} ${item.briefing?.status === 'generating' ? 'is-briefing-generating' : ''}`}>
+    <div data-attention={item.attention} className={`queue-item ${active ? 'is-selected' : ''} ${item.unreadUrls?.length ? 'is-unread' : ''} ${item.briefing?.status === 'generating' ? 'is-briefing-generating' : ''}`}>
       <EntryActions
         label={bulk ? `Actions for ${selectedCount} selected entries` : s.kind === 'stack' ? 'Stack actions' : `Actions for PR #${s.members[0].number}`}
         groups={bulk && bulkMenu ? bulkMenu.groups : actions.menuGroups(item)}
@@ -102,7 +104,8 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
           aria-controls={`members-${s.id}`}
           onClick={() => actions.toggleExpanded(s.id)}
         >
-          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {multiple ? selectionCheck : <Layers size={16} aria-hidden="true" className="queue-stack-icon" />}
         </button>}
         <div className="queue-row-content"
           onClick={event => { if ((event.target as HTMLElement).closest('a,button')) return; actions.select(s.id, event); }}
@@ -140,40 +143,41 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
           }}
         >
           <span className="queue-title-line">
-            {s.kind === 'stack' && (multiple ? selectionCheck : <Layers size={16} aria-label="PR stack" className="queue-stack-icon" />)}
             <span className="queue-title" title={s.title}>{s.title}</span>
+            {s.kind === 'stack' && <span className="queue-stack-count">{s.members.length} PRs</span>}
             <PrLabels members={s.members} limit={3} />
           </span>
         </button>
-        {(item.review?.status === 'generating' ||
-          item.review?.status === 'completed' ||
-          item.briefing?.status === 'generating') && (
-          <span className={`queue-state ${item.attention === 'updated' ? 'needs-attention' : ''}`}>
-            {item.review?.status === 'generating' ? (
-              <>
-                <Loader2 size={13} className="animate-spin" />
-                Generating explanation
-              </>
-            ) : item.review?.status === 'completed' ? (
-              <>
-                <Check size={13} />
-                {explanationStateLabel(item.review, opened)}
-              </>
-            ) : item.briefing?.status === 'generating' ? (
-              <>
-                <Loader2 size={13} className="animate-spin" />
-                Generating briefing
-              </>
-            ) : null}
-          </span>
-        )}
         {s.kind !== 'stack' && <LocalPrBadge url={s.members[0].url} />}
         {/* The actions menu ends every row, whether or not the entry shows a status. */}
         <UnreadPrMarker urls={s.members.filter(member => !snoozed.includes(member.url)).map(member => member.url)} />
         <PrStarMarker members={s.members} starredUrls={starredUrls} />
         {menu}
         </div>
-          <QueueMetadata onChecks={() => actions.openChecks(item)} subject={s} account={account} />
+          <QueueMetadata onChecks={() => actions.openChecks(item)} subject={s} account={account} attention={reply ? 'reply' : item.attention}>
+            {(item.review?.status === 'generating' ||
+              item.review?.status === 'completed' ||
+              item.briefing?.status === 'generating') && (
+              <span className={`queue-state ${item.attention === 'updated' ? 'needs-attention' : ''}`}>
+                {item.review?.status === 'generating' ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    Generating explanation
+                  </>
+                ) : item.review?.status === 'completed' ? (
+                  <>
+                    <Check size={13} />
+                    {explanationStateLabel(item.review, opened)}
+                  </>
+                ) : item.briefing?.status === 'generating' ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    Generating briefing
+                  </>
+                ) : null}
+              </span>
+            )}
+          </QueueMetadata>
           {s.kind === 'stack' && matching.length < s.members.length && <span className="queue-stack-matches">{matching.length} of {s.members.length} PRs match</span>}
           {s.kind === 'stack' && snoozed.length > 0 && <span className="queue-stack-matches">{snoozed.length} of {s.members.length} PRs snoozed</span>}
           {back && <span className="queue-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(back)}</span>}
@@ -186,7 +190,7 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
               {response.awaitingReply > 0 && <button onClick={() => actions.openResponse(focusStackPr(item, member), 'response-threads')} title={`${response.unresolvedThreads} unresolved on GitHub`} aria-label={`Reply to ${response.awaitingReply} ${response.awaitingReply === 1 ? 'thread' : 'threads'} on PR #${member.number}: ${member.title}. ${response.unresolvedThreads} unresolved on GitHub.`}>{awaitingReplyLabel(response.awaitingReply)}<ArrowRight size={12} aria-hidden="true" /></button>}
             </span>];
           })}</div>}
-          {item.briefing?.summary && <span className="queue-summary">{item.briefing.summary}</span>}
+          {showSummaries && item.briefing?.summary && <span className="queue-summary">{item.briefing.summary}</span>}
         </div>
       </div>}</EntryActions>
       {expanded && (

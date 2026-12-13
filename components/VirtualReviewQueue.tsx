@@ -51,6 +51,7 @@ function useScrollMargin(scrollElement: HTMLElement | null, container: RefObject
 
 interface Props {
   items: QueueItem[];
+  showSummaries: boolean;
   selected: string | null;
   scrollElement: HTMLElement | null;
   initialOffset: number;
@@ -85,7 +86,7 @@ function GroupHeading({ group, onToggle }: { group: QueueGroup; onToggle?: (key:
 }
 
 /** Keep expanded stacks measured and the keyboard selection mounted in large queues. */
-export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
+export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, showSummaries, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   // Without groups, one line per entry, as before. Grouped, a heading line before each group's entries.
@@ -129,7 +130,7 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, sele
     count: lines.length,
     getScrollElement: () => scrollElement,
     getItemKey: rowKey,
-    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 : 104,
+    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 : showSummaries && lines[index]?.item.briefing?.summary ? 84 : 54,
     overscan: 5,
     enabled: virtual,
     initialOffset,

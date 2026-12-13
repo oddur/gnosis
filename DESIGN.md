@@ -185,7 +185,7 @@ One quiet 38px title bar row replaces the native title bar, tab strip, and works
 | Surface | Wide layout | Narrow behavior |
 | --- | --- | --- |
 | Workspace sidebar | Part of the frame on queue and subject pages. 232px, collapsible to a 52px icon rail. Queue pages push the content; subject pages (PR, stack, worktree, saved review) start on the rail and expand over the page | At ≤850px, use the rail with an expandable navigation popover on every page |
-| Briefing pane | 360px, maximum 44% | 320px at ≤1100px; maximum 50% at ≤850px; replaces the queue at ≤620px |
+| Briefing pane | 38% of the queue, 355–510px | Overlays the list at queue widths up to 780px |
 | Explanation reader | One scrolling document; each section pairs prose and code in adjustable 41% / 59% columns with a 32px gap | At ≤850px of reader width, including beside chat, stack prose then code with a 24px gap; no pane tabs |
 | Overview | Maximum 1100px; 1.4fr/1fr columns; 32px gap | One column at ≤850px |
 | Settings | Maximum 672px wide and 80dvh high; internal scrolling | Tabs form two columns at ≤620px |
@@ -193,8 +193,12 @@ One quiet 38px title bar row replaces the native title bar, tab strip, and works
 | Checks graph | Canvas with a 260px workflow sidebar; selected job opens the existing detail pane beside it | At ≤1000px viewport width, workflows use an overlay drawer; at ≤1050px workspace width, details overlay the right side, covering the canvas at ≤700px |
 
 Explanation sections have 28px vertical and 24px horizontal padding, reduced to 24px and 20px in the stacked layout. Other review prose retains 20px vertical and 22px horizontal padding; code panes use 16px.
-Queue rows use 13px vertical padding, 14px on the left, and 20px on the right.
-A queue row is two lines. The title (with its labels) leads; below it, one quiet run of 12px muted text carries the plain facts (repository · #number opened … by author, or the stack's PR count and last update) with no chip fills or borders, and right-aligned cells carry the signals so they line up down the list: one status, then checks, then comments. The status is the one that most needs action (lib/queue-status.ts): problems lead, then good news; defaults most rows share, such as "No review required", show nothing and are read out after the lead and in its tooltip. When the line is short, the time gives way first, then the repository name; in a very narrow list the status and checks keep their icons and move their words to the tooltip.
+Queue rows start at 54px. A 14px title leads, followed by one line of 12px repository, PR and author details. Updated and unread titles are heavier. Stacks show a member count and expand inline. The Inline summaries control (D) adds up to two lines per briefing and remembers the choice locally.
+
+Keep status, checks, comments and update time in aligned columns so live updates leave click targets in place. Show the reason for attention when a PR is ready to merge or has no specific verdict. Blockers and review decisions take priority. Below 760px of list width the signals move beside the identity. At narrower widths the icons keep their full descriptions in accessible labels and tooltips.
+
+Selecting an entry opens its briefing alongside the list. Keep the position and previous, next and close controls visible as the briefing scrolls. J and K move in the current filtered order. Escape clears a range first, then closes the briefing.
+
 The spacing tokens cover common intervals. Existing optical adjustments mean this is not a strict grid.
 
 ## Elevation & Depth
@@ -230,7 +234,7 @@ PR actions use three shared shapes (components/PrActionControls.tsx): a toggle (
 Briefing tags have thin borders and compact padding. Settings option chips distinguish selection with an underline and ring.
 The queue search field uses a panel surface, muted icon, and 12px input text.
 Focus outlines the search container. Keep an accessible input label even when placeholder text is present.
-Briefing status chips sit in one quiet row below the queue toolbar: All, Generating, Ready, and Paused always; Queued and Failed only when present. They use the title bar pill treatment (24px, 6px radius, muted text, tonal hover and pressed fills) with a small semantic dot and a tabular count. Paused names its reason when there is one. Counts come from the loaded snapshot with every other filter applied; a chip sets the shared `briefing` queue filter, so saved views, Filters, and Clear filters include it. The row ends with the automatic budget and a Briefing settings button; narrow windows keep the chips on one fading, scrolling line and move the budget into the button tooltip. A row whose briefing is generating shows a 1px shimmer on its lower edge, static under reduced motion.
+The Briefings control reveals a row of status filters below the queue toolbar. All, Generating, Ready, and Paused always; Queued and Failed only when present. They use the title bar pill treatment (24px, 6px radius, muted text, tonal hover and pressed fills) with a small semantic dot and a tabular count. Paused names its reason when there is one. Counts come from the loaded snapshot with every other filter applied; a chip sets the shared `briefing` queue filter, so saved views, Filters, and Clear filters include it. The row ends with the automatic budget and a Briefing settings button; narrow windows keep the chips on one fading, scrolling line and move the budget into the button tooltip. A row whose briefing is generating shows a 1px shimmer on its lower edge, static under reduced motion.
 
 ### Copyable entity badges
 
