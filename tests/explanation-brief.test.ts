@@ -28,6 +28,8 @@ import { createActivityService } from '../src/activity-service';
 import type { Preferences, ReviewGuide } from '../lib/types';
 import { exportFixtureReview } from './fixtures/explanation-export';
 import { fixtureBrief } from './fixtures/explanation-brief';
+import { showcaseBrief } from './fixtures/explanation-brief-showcase';
+import { COMMAND_QUEUE_HUNK } from './fixtures/command-queue-hunk';
 
 const material = () =>
   buildGroundingMaterial({ diff: ['+ export async function dispatch(command) {\n+  const slot = await queue.acquire();'] });
@@ -38,6 +40,16 @@ void test('a Brief with every part, in range, passes the fixed checks', () => {
   assert.ok(words >= 150 && words <= 700, `${words} words`);
   assert.deepEqual(checkBrief(brief, 3, material()), []);
   assert.deepEqual(briefCodeNames(brief).sort(), ['dispatch', 'queue.acquire']);
+});
+
+void test('the screenshot Brief passes the fixed checks against the workbench diff, and repeats no sentence', () => {
+  const diff = [COMMAND_QUEUE_HUNK.content];
+  const brief = showcaseBrief();
+  assert.deepEqual(checkBrief(brief, 3, buildGroundingMaterial({ diff })), []);
+  const sentences = [brief.lede, ...brief.whatChanged.map((idea) => idea.text), brief.why, brief.whatItMeans, ...brief.takeaways]
+    .flatMap((text) => text.split(/(?<=\.)\s+/))
+    .map((sentence) => sentence.trim());
+  assert.equal(new Set(sentences).size, sentences.length, 'every sentence is different');
 });
 
 void test('the fixed checks fail closed on each rule, with a reason that names it', () => {

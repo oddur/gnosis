@@ -4,6 +4,11 @@
 // the context only, and waits on conditions, never on time (AGENTS.md). The setups follow the browser suites named
 // beside each scene, which check the same screens.
 //
+// Some scenes substitute fixture data that the suites keep as it is, and their recipes say so in "substitutes", which
+// goes into each image's provenance: explanationBrief substitutes the showcase Brief
+// (tests/fixtures/explanation-brief-showcase.ts) for the suites' fixtureBrief(), whose sentences repeat to reach a word
+// count; explanationSection and d2Explanation serve the contents the explanation's hunks come from.
+//
 // This module must stay free of Electron imports: tests/docs-screenshots.test.ts loads it to check recipe names.
 
 export interface SceneContext {
@@ -94,6 +99,27 @@ async function unfocusSectionHeading(c: SceneContext) {
   await c.step('wait settled:explanation-navigation');
   await c.js(`document.activeElement?.blur(); true`);
   await c.until(`document.activeElement === document.body`, 'no focused control');
+}
+
+/**
+ * The explanation's files, with the contents their hunks come from: src/command-queue.ts (section 1,
+ * tests/fixtures/command-queue-hunk.ts) and queue.ts (sections 2 and 3, tests/fixtures/explainer.ts). The fixture
+ * serves 90 "const valueN" lines for any other file, which match neither hunk, so their diffs would end in "Couldn't
+ * match this file to its diff".
+ */
+async function explanationFileContents(c: SceneContext) {
+  await c.js(`(async()=>{
+    const {COMMAND_QUEUE_BEFORE,COMMAND_QUEUE_AFTER}=await import('/tests/fixtures/command-queue-hunk.ts');
+    const files=[
+      [/(^|\\/)src\\/command-queue\\.ts$/,COMMAND_QUEUE_BEFORE,COMMAND_QUEUE_AFTER],
+      [/(^|\\/)queue\\.ts$/,'runAll();\\n','queue.shift();\\n'],
+    ];
+    const find=(request)=>files.find(([path])=>path.test(request.path));
+    const read=window.electronAPI.getPrChangeFile,readAfter=window.electronAPI.getPrChangeFileAfter;
+    window.electronAPI.getPrChangeFile=(request,...rest)=>{const file=find(request);return file?Promise.resolve({before:{kind:'text',content:file[1]},after:{kind:'text',content:file[2]}}):read(request,...rest);};
+    window.electronAPI.getPrChangeFileAfter=(request,...rest)=>{const file=find(request);return file?Promise.resolve({kind:'text',content:file[2]}):readAfter(request,...rest);};
+    return true;
+  })()`);
 }
 
 /** Sets a text field's value as a person typing would, so React sees the change. */
@@ -301,11 +327,25 @@ export const scenes: Record<string, Scene> = {
   },
 
   async explanationSection(c) {
+    await queue(c);
+    await explanationFileContents(c);
     await openExplanation(c, 1);
+    await unfocusSectionHeading(c);
   },
 
-  /** The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts). */
+  /**
+   * The Brief, section 0 of an explanation with a saved Brief and a "Can't tell" item (tests/explanation-tab-browser.ts).
+   * It substitutes the showcase Brief (tests/fixtures/explanation-brief-showcase.ts) for the suites' fixtureBrief(),
+   * whose sentences repeat to reach a word count.
+   */
   async explanationBrief(c) {
+    await queue(c);
+    await c.js(`(async()=>{
+      const {showcaseBrief}=await import('/tests/fixtures/explanation-brief-showcase.ts');
+      const load=window.electronAPI.loadReview;
+      window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);return review?.brief?{...review,brief:showcaseBrief()}:review;};
+      return true;
+    })()`);
     await openExplanation(c, 0);
     await unfocusSectionHeading(c);
   },
@@ -339,6 +379,7 @@ export const scenes: Record<string, Scene> = {
       window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);const diagram=structuredClone(D2_EXAMPLES[0].diagram);const h=review.slides[0].diffHunks[0];diagram.steps[0].evidence={filePath:h.filePath,startLine:parseInt(h.hunkHeader.split('+')[1])};return {...review,slides:[{...review.slides[0],title:'Architecture with annotations',d2Diagram:diagram,mermaidDiagram:null}]};};
       return true;
     })()`);
+    await explanationFileContents(c);
     await openExplanation(c, 1);
     await unfocusSectionHeading(c);
   },

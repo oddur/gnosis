@@ -32,6 +32,7 @@ import {
   WEBP_QUALITY,
   imagePaths,
   provenance,
+  sameProvenance,
   selectRecipes,
   validateRecipes,
 } from './docs-screenshot-recipes.mjs';
@@ -153,14 +154,18 @@ for (const result of results.filter((entry) => entry.png)) {
   for (const [size, file] of Object.entries(files)) {
     const width = OUTPUT_WIDTHS[size];
     const webp = await sharp(result.png).resize({ width, withoutEnlargement: true }).webp({ quality: WEBP_QUALITY }).toBuffer();
+    const { width: actual } = await sharp(webp).metadata();
+    const sidecar = provenance({ recipe, theme: result.theme, commit, width: actual ?? width, createdAt });
     if (fs.existsSync(file) && (await samePixels(sharp, webp, fs.readFileSync(file)))) {
       unchanged.push(file);
+      // The same pixels from a recipe that now says something else (such as "substitutes"): only the sidecar changes.
+      const old = fs.existsSync(`${file}.json`) ? JSON.parse(fs.readFileSync(`${file}.json`, 'utf8')) : undefined;
+      if (!old || !sameProvenance(old, sidecar)) fs.writeFileSync(`${file}.json`, `${JSON.stringify(sidecar, null, 2)}\n`);
       continue;
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, webp);
-    const { width: actual } = await sharp(webp).metadata();
-    fs.writeFileSync(`${file}.json`, `${JSON.stringify(provenance({ recipe, theme: result.theme, commit, width: actual ?? width, createdAt }), null, 2)}\n`);
+    fs.writeFileSync(`${file}.json`, `${JSON.stringify(sidecar, null, 2)}\n`);
     written.push(file);
   }
 }

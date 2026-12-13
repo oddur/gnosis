@@ -1,10 +1,11 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit 210a69e by scripts/capture-docs-screenshots.mjs, recipe \"explanation-brief\" in the dark theme, from tests/fixtures/workbench.html?pr-summary&brief&cant-tell (as tests/explanation-tab-browser.ts drives it) at 1280×860 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-12-12T21:38:33.871Z",
-  "commit": "210a69e985714846f767bf5ae7aac2529d35ad8d",
+  "prompt": "Origin: actual Gnosis application captured from commit c2ed0d0 by scripts/capture-docs-screenshots.mjs, recipe \"explanation-brief\" in the dark theme, from tests/fixtures/workbench.html?pr-summary&brief&cant-tell (as tests/explanation-tab-browser.ts drives it) at 1280×860 CSS pixels and device scale factor 2. The scene substitutes the showcase Brief (tests/fixtures/explanation-brief-showcase.ts) for the saved Brief of tests/fixtures/explanation-brief.ts. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-12T23:57:57.653Z",
+  "commit": "c2ed0d09e6f787feb1a4685afa397ab39b34528a",
   "recipe": "explanation-brief",
   "theme": "dark",
   "fixture": "tests/fixtures/workbench.html?pr-summary&brief&cant-tell",
+  "substitutes": "the showcase Brief (tests/fixtures/explanation-brief-showcase.ts) for the saved Brief of tests/fixtures/explanation-brief.ts",
   "viewport": {
     "width": 1280,
     "height": 860

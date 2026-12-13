@@ -57,6 +57,7 @@ import { hunkTagKey, type HunkTag } from '../../lib/hunk-tags';
 import { fixtureDrawnDiagram, withDiagramFixtures } from './explanation-diagrams';
 import { applyDiagramOutcome } from '../../lib/explanation-diagrams';
 import { fixtureBrief } from './explanation-brief';
+import { COMMAND_QUEUE_HUNK } from './command-queue-hunk';
 // What the review is on, for the tree-symbols suite's reports on a timeout.
 (window as unknown as { __review: unknown }).__review = {
   target: () => peekReviewTarget(),
@@ -166,9 +167,7 @@ const review: ReviewGuide = {
       diffHunks: slide.diffHunks.map((h) => ({
         ...h,
         filePath: prefix + 'src/command-queue.ts',
-        hunkHeader: '@@ -1,3 +1,8 @@',
-        content:
-          ' export async function dispatch(command) {\n-  return worker.run(command);\n+  const slot = await queue.acquire();\n+  try {\n+    return await worker.run(command);\n+  } finally {\n+    slot.release();\n+  }\n }',
+        ...COMMAND_QUEUE_HUNK,
       })),
       affectedFiles: [prefix + 'src/command-queue.ts'],
       fileSummaries: [
