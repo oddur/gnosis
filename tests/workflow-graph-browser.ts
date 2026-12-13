@@ -364,6 +364,14 @@ void app
         `!!document.querySelector('.check-detail[hidden]') && !!document.querySelector('.workflow-graph-view[data-trace]')`
       );
       await graphSettled();
+      assert.ok(
+        await js(`(()=>{
+          const canvas=document.querySelector('.workflow-canvas').getBoundingClientRect();
+          const job=document.querySelector('.workflow-job[data-selected]').getBoundingClientRect();
+          return canvas.height>0 && job.top>=canvas.top && job.bottom<=canvas.bottom;
+        })()`),
+        'The narrow trace leaves room for the selected job below outside-prerequisite notices'
+      );
       await capture('trace-narrow-dark');
       await click('Back to workflow');
       await wait(`document.querySelectorAll('.workflow-job').length===4`);

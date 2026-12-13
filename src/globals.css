@@ -5591,7 +5591,6 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .workflow-view-metadata a { display:inline-flex; align-items:center; gap:4px; text-decoration:underline; text-underline-offset:3px; }
 @container checks (max-width:700px) {
   .workflow-selectors [role=combobox] { flex:1; max-width:100%; min-width:0; }
-  .workflow-scope-status { flex-basis:100%; order:2; }
 }
 
 /* Keep investigation controls in reach while job output scrolls. */
@@ -5644,7 +5643,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 }
 
 .workflow-browser { display:flex; position:relative; flex:1; min-width:0; min-height:0; overflow:hidden; }
-.workflow-content { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
+.workflow-content { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:auto; }
 .workflow-sidebar { flex:0 0 260px; width:260px; min-height:0; display:flex; flex-direction:column; background:var(--sidebar); border-right:1px solid var(--border); }
 .workflow-sidebar[hidden] { display:none; }
 .workflow-sidebar-heading { display:flex; align-items:center; justify-content:space-between; padding:8px 12px; gap:8px; }
@@ -8277,7 +8276,7 @@ button.schema-row-button:hover { background:var(--accent); }
 .workflow-graph-view .workflow-navigation { padding:5px 10px; flex-wrap:nowrap; }
 .workflow-navigation > span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .workflow-navigation button { flex-shrink:0; }
-.workflow-content:has(.workflow-viewport-actions) .workflow-canvas { min-height:0; }
+.workflow-content:has(.workflow-viewport-actions) .workflow-canvas { min-height:160px; }
 .checks-graph-panes.with-detail { flex-direction:row; }
 .checks-graph-panes.with-detail .check-detail {
   position:relative; flex:0 0 clamp(360px,39%,650px); width:auto; min-width:0;
