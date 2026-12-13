@@ -148,8 +148,11 @@ const lead = showcase.examples[0];
                 <dd>A teammate opens the link in any browser. They install nothing.</dd>
               </div>
               <div>
-                <dt>Only people with the link can read it</dt>
-                <dd>Gnosis encrypts the explanation on your computer before it uploads it.</dd>
+                <dt>Only people you give the link to can read it</dt>
+                <dd>
+                  Gnosis encrypts the explanation on your computer before it uploads it. Post the link on the PR, and
+                  anyone who can see the PR can read it.
+                </dd>
               </div>
               <div>
                 <dt>Links expire, or you delete them</dt>
@@ -205,7 +208,7 @@ const lead = showcase.examples[0];
             <dd>
               <p>
                 A share link is the only thing that Gnosis uploads to gnosis.to. Gnosis encrypts it on your computer
-                first.
+                first, except a preview title, if you turn it on.
               </p>
               <a href="/docs/explanations/#privacy-of-shared-links">
                 Privacy of shared links <Icon name="arrow" size={16} />
@@ -223,7 +226,13 @@ const lead = showcase.examples[0];
           <div>
             <dt>Usage counts are anonymous</dt>
             <dd>
-              <p>The app counts which features you use, with no PRs and no code. You can turn this off in Settings.</p>
+              <p>
+                The app counts which features you use, with no PRs and no code. This is on by default, and you can turn
+                it off in Settings.
+              </p>
+              <p>
+                This website counts anonymous page views: the page path and the browser language. It sets no cookies.
+              </p>
               <a href="/docs/settings/#integrations">
                 Anonymous usage analytics <Icon name="arrow" size={16} />
               </a>

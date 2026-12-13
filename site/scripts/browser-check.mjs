@@ -260,7 +260,7 @@ app
       await click('[data-copy="brew-command"]');
       assert.match(await js("document.querySelector('#copy-status').textContent"), /copy it manually/);
       await load();
-      const featureIds = ['triage', 'changes', 'conversation', 'checks', 'conflicts', 'stacks', 'worktrees'];
+      const featureIds = ['triage', 'changes', 'checks', 'conflicts', 'stacks', 'worktrees'];
       const captureTour = async (name) => {
         await js("document.querySelector('#features').scrollIntoView({behavior: 'instant'})");
         await settle();
@@ -282,12 +282,7 @@ app
           'true'
         );
         assert.equal(await js("document.querySelectorAll('[data-feature-panel]:not([hidden])').length"), 1);
-        assert.equal(
-          await js(
-            `!!document.querySelector('#feature-${id} .feature-keys') || document.querySelector('#feature-${id} img').naturalWidth > 0`
-          ),
-          true
-        );
+        assert.equal(await js(`document.querySelector('#feature-${id} img').naturalWidth > 0`), true);
         const panelHeight = await js("document.querySelector('#features').getBoundingClientRect().height");
         if (firstPanelHeight === undefined) firstPanelHeight = panelHeight;
         assert.ok(

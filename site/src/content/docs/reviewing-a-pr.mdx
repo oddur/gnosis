@@ -211,7 +211,7 @@ For a running GitHub Actions job, Gnosis shows the time that is left, for exampl
 
 ## Try the PR in a worktree
 
-Open in worktree checks out the PR's branch in its own folder, beside your clone. Your clone and your own work do not change. You need a linked clone of the repository, in <Setting name="Worktrees" section="Repositories" />.
+Open in worktree checks out the PR's branch in its own folder, beside your clone. Your clone and your own work do not change. Gnosis uses the clone in <Setting name="Local clone" section="Repositories" />. If the repository has no clone there, Gnosis offers to link one or to clone the repository.
 
 1. In the PR header, select **Open in worktree**, or press <Kbd keys="⌘ ⇧ W" />.
 2. Gnosis fetches the branch and makes the worktree. The **Worktree** tab opens.
@@ -225,7 +225,7 @@ Open in worktree checks out the PR's branch in its own folder, beside your clone
 
 The Worktree tab shows the changes in the worktree, also the changes that you did not commit. To use your own terminal app, select **Open in terminal**. When you do not need the worktree, select **Remove worktree…**. Gnosis does not remove a worktree that has work you can lose.
 
-In <Setting name="Worktrees" section="Repositories" />, you can also set files to copy into each new worktree, such as `.env`, and a setup command, such as `npm ci`.
+In <Setting name="Worktrees" section="Repositories" />, you can set the folder for new worktrees, files to copy into each new worktree, such as `.env`, and a setup command, such as `npm ci`.
 
 ## Keep private notes for an agent
 
