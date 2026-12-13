@@ -30,7 +30,7 @@ import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/Di
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, Bot, FileDown, Link2, Share2, X } from 'lucide-react';
+import { ArrowLeft, Bot, FileDown, Link2, Share2, TextQuote, X } from 'lucide-react';
 import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
 import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
@@ -291,7 +291,19 @@ function ReviewPageContent({
     setChatOpen(true);
     setChatFocusRequest((request) => request + 1);
   }, [setChatOpen]);
-  const [chatQuotedCode, setChatQuotedCode] = useState<string | null>(null);
+  const [shorter, setShorter] = useSessionDraft('explanation-shorter', false);
+  // Like the composer draft, a pending quote belongs to the topic that supplied it.
+  const [chatQuotes, setChatQuotes] = useState(() => new Map<string, string>());
+  const topicKey = (index: number) => `${positionId}:${review.slides[index - 1]?.id}`;
+  function setChatQuote(index: number, code: string | null) {
+    const key = topicKey(index);
+    setChatQuotes((previous) => {
+      const next = new Map(previous);
+      if (code) next.set(key, code);
+      else next.delete(key);
+      return next;
+    });
+  }
   // The topic chat's model: its own choice from the prompt input, else the chat model preference.
   const [chatModel, setChatModel] = useState<ChatModelChoice>(() => rememberedChatModel(initialPreferences, 'topic'));
   const [pickedContextTokens, setChatContextTokens] = useState<number>();
@@ -1343,6 +1355,20 @@ function ReviewPageContent({
   );
   const readerActions = (
     <div className="review-toolbar">
+      <Button
+        className="reader-shorter"
+        variant="ghost"
+        size="sm"
+        aria-label="Shorter explanations"
+        aria-pressed={shorter}
+        title={shorter ? 'Show full explanations' : 'Show just the opening paragraph of longer topics'}
+        onClick={() => {
+          reader.current?.preservePosition();
+          setShorter(!shorter);
+        }}
+      >
+        <TextQuote size={15} aria-hidden="true" /> <span>Shorter</span>
+      </Button>
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
         <label className="inline-explanations-toggle">
           <input
@@ -1561,6 +1587,13 @@ function ReviewPageContent({
               <SlideView
                 {...sharedSlideProps}
                 presentation="narrative"
+                shorter={shorter}
+                onAskQuestion={(trigger) => {
+                  focusBeforeTool.current = trigger;
+                  setCurrentSlide(index);
+                  setExploreOpen(false);
+                  openChat();
+                }}
                 slide={slide}
                 slideNumber={index}
                 sectionViewed={viewedParts.sectionState(sectionFileLists.at(index - 1) ?? [], index)}
@@ -1589,7 +1622,7 @@ function ReviewPageContent({
                 onAskAboutSelection={(code) => {
                   setCurrentSlide(index);
                   setExploreOpen(false);
-                  setChatQuotedCode(code);
+                  setChatQuote(index, code);
                   openChat();
                 }}
                 // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
@@ -1625,7 +1658,7 @@ function ReviewPageContent({
             open={chatOpen}
             focusRequest={chatFocusRequest}
             onOpenChange={setChatOpen}
-            slideId={`${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}:${review.slides[currentSlide - 1].id}`}
+            slideId={topicKey(currentSlide)}
             slideTitle={review.slides[currentSlide - 1].title}
             reviewFocus={prefs?.reviewSuggestions === false ? null : review.slides[currentSlide - 1].reviewFocus}
             messages={slideChat.getMessages(currentSlide)}
@@ -1657,9 +1690,9 @@ function ReviewPageContent({
               setChatModel(choice);
               void rememberChatModel('topic', choice).catch(() => {});
             }}
-            quotedCode={chatQuotedCode}
-            onQuotedCodeConsumed={() => setChatQuotedCode(null)}
-            onQuoteSelection={setChatQuotedCode}
+            quotedCode={chatQuotes.get(topicKey(currentSlide)) ?? null}
+            onQuotedCodeConsumed={() => setChatQuote(currentSlide, null)}
+            onQuoteSelection={(code) => setChatQuote(currentSlide, code)}
           />
         )}
       </div>

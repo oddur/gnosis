@@ -113,7 +113,8 @@ export interface SlideViewProps {
   onDiffLayoutChange: (layout: Preferences['diffLayout']) => void;
   diffAppearance?: DiffAppearance;
   onDiffAppearanceChange: (value: DiffAppearance) => void;
-  onAskQuestion?: () => void;
+  onAskQuestion?: (trigger: HTMLButtonElement) => void;
+  shorter?: boolean;
   onExplore?: () => void;
   onAskAboutSelection?: (quotedCode: string) => void;
   /** The topic chat's model, for Suggest a change… on a selected line (#405, phase 5). Needs comments too. */
@@ -510,6 +511,24 @@ function renderReviewChecks(
   );
 }
 
+// Mounted only in short mode, so switching back to full text resets per-topic reveals.
+function TopicLength() {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <button
+      type="button"
+      className="topic-length"
+      aria-expanded={expanded}
+      onClick={(event) => {
+        keepInPlace(event.currentTarget);
+        setExpanded(!expanded);
+      }}
+    >
+      {expanded ? 'Show less' : 'Show full text'}
+    </button>
+  );
+}
+
 /**
  * A section of the Explanation, narrative or code. It renders again only when what it shows changes: its function props
  * keep their identity across the page's renders (lib/stable-props.ts), so a render of the PR view above it, for the
@@ -545,6 +564,7 @@ function SlideViewContent({
   diffAppearance = DEFAULT_DIFF_APPEARANCE,
   onDiffAppearanceChange,
   onAskQuestion,
+  shorter,
   onExplore,
   onAskAboutSelection,
   suggestionChat,
@@ -999,7 +1019,8 @@ function SlideViewContent({
       <TermSectionContext.Provider value={slide.id}>
         <ExcerptContext.Provider value={renderExcerpt}>
           <NarrativeCheckContext.Provider value={slide.narrativeChecks}>
-            <Markdown className="slide-prose select-text">{narrative}</Markdown>
+            <Markdown className="slide-prose select-text topic-narrative">{narrative}</Markdown>
+            {shorter && <TopicLength />}
           </NarrativeCheckContext.Provider>
           {details && (
             <details
@@ -1126,6 +1147,18 @@ function SlideViewContent({
         </div>
       )}
 
+      {onAskQuestion && (
+        <Button
+          className="topic-ask"
+          variant="ghost"
+          size="sm"
+          title={`Ask about ${slide.title}`}
+          onClick={(event) => onAskQuestion(event.currentTarget)}
+        >
+          <WorkbenchIcon name="chat" /> Ask about this
+        </Button>
+      )}
+
       {sectionViewed && sectionViewed !== 'empty' && onSectionViewedChange && (
         <div className="explanation-section-viewed" data-state={sectionViewed}>
           <label
@@ -1181,37 +1214,27 @@ function SlideViewContent({
         </details>
       )}
 
-      {(onMarkReviewed || onAskQuestion) && (
+      {onMarkReviewed && (
         <div className="flex flex-col gap-2 mt-2">
-          {onMarkReviewed && (
-            <button
-              aria-describedby="topic-progress-help"
-              onClick={isReviewed ? onToggleReviewed : onMarkReviewed}
-              className={`slide-meta flex items-center gap-1.5 hover:text-foreground transition-colors self-start ${
-                isReviewed ? 'text-[var(--ring)]' : ''
-              }`}
-            >
-              {isReviewed ? (
-                <>
-                  <Check size={14} aria-hidden="true" />
-                  Topic reviewed · press r to undo
-                </>
-              ) : (
-                <>Mark topic reviewed and continue · r</>
-              )}
-            </button>
-          )}
-          {onMarkReviewed && (
-            <p id="topic-progress-help" className="text-xs text-muted-foreground">
-              Tracks your progress in Gnosis. Does not approve or submit feedback to GitHub.
-            </p>
-          )}
-          {onAskQuestion && (
-            <Button variant="outline" size="sm" onClick={onAskQuestion} className="gap-1.5 w-full">
-              <WorkbenchIcon name="chat" />
-              Ask a question
-            </Button>
-          )}
+          <button
+            aria-describedby="topic-progress-help"
+            onClick={isReviewed ? onToggleReviewed : onMarkReviewed}
+            className={`slide-meta flex items-center gap-1.5 hover:text-foreground transition-colors self-start ${
+              isReviewed ? 'text-[var(--ring)]' : ''
+            }`}
+          >
+            {isReviewed ? (
+              <>
+                <Check size={14} aria-hidden="true" />
+                Topic reviewed · press r to undo
+              </>
+            ) : (
+              <>Mark topic reviewed and continue · r</>
+            )}
+          </button>
+          <p id="topic-progress-help" className="text-xs text-muted-foreground">
+            Tracks your progress in Gnosis. Does not approve or submit feedback to GitHub.
+          </p>
         </div>
       )}
 

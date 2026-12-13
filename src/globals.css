@@ -6261,6 +6261,17 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document .review-narrative { padding:0;gap:12px; }
 .explanation-section-text .slide-prose { font-size:clamp(var(--type-body),1.16cqw,var(--type-prose)); line-height:1.65; }
 .explanation-introduction-text > h2 { color:var(--strong);font-size:clamp(22px,2.1cqw,30px);letter-spacing:-.03em;line-height:1.3; }
+/* Fold complete paragraphs in the rendered Markdown. Keep structured content, links,
+   evidence and review warnings visible without splitting or re-parsing the source. */
+.topic-length { display:none;align-self:flex-start;color:var(--primary);font-size:var(--type-control); }
+.topic-length:hover { text-decoration:underline;text-underline-offset:3px; }
+.topic-narrative:has(> p + p):not(:has(> :not(p), > p ~ p :is(a,button,img,.finding-chip,.narrative-check))) {
+  & + .topic-length { display:inline-flex; }
+  &:has(+ .topic-length[aria-expanded=false]) > p:first-child { margin-bottom:0; }
+  &:has(+ .topic-length[aria-expanded=false]) > p + p { display:none; }
+}
+.review-narrative .topic-ask { align-self:flex-start;color:var(--muted-foreground);margin-left:-8px;padding:0 8px;gap:6px; }
+.review-narrative .topic-ask:hover { color:var(--foreground); }
 .explanation-section-text .editorial-callout { padding:0; border:none; background:none; }
 .explanation-section-text .editorial-callout .slide-prose { font-size:14px; }
 .explanation-section-text .editorial-callout .editorial-label { display:block; font-size:var(--type-control); margin-bottom:5px; }
@@ -6379,6 +6390,12 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section-navigation .selection-trigger:hover { background:var(--hover); }
 .explanation-reading-toolbar .review-toolbar { justify-content:flex-end; gap:6px; }
 .explanation-reading-toolbar .review-toolbar .explanation-ask { order:1; }
+.explanation-reading-toolbar .reader-shorter { gap:6px;padding:0 8px;color:var(--muted-foreground); }
+.explanation-reading-toolbar .reader-shorter[aria-pressed=true] { color:var(--accent-foreground);background:var(--accent); }
+.explanation-reader:not(:has(.topic-narrative > p + p)) .reader-shorter { display:none; }
+@container explanation-reader (max-width:1380px) {
+  .explanation-reading-toolbar .reader-shorter span { display:none; }
+}
 .explanation-reading-toolbar .explanation-share button:not(:hover) { background:transparent; box-shadow:none; border-color:transparent; color:var(--muted-foreground); }
 @container explanation-reader (max-width:1380px) {
   .explanation-reader .explanation-share-label { display:none; }

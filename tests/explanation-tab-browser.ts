@@ -842,6 +842,46 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await waitSettled(win.webContents, 'explanation-navigation');
     await capture('dark');
+    const topicOne = `document.querySelector('[data-explanation-section="1"]')`;
+    const topicTwo = `document.querySelector('[data-explanation-section="2"]')`;
+    const continuation = `${topicOne}.querySelector('.topic-narrative > p + p')`;
+    const toggleText = `${topicOne}.querySelector('.topic-length')`;
+    assert.equal(await js(`${continuation}.checkVisibility()`), true, 'Full text is the default');
+    await click('Shorter explanations');
+    await wait(`${toggleText}?.checkVisibility() && !${continuation}.checkVisibility()`);
+    assert.equal(await js(`${topicOne}.querySelector('.topic-narrative > p').checkVisibility()
+      && ${topicOne}.querySelector('.review-check-source').checkVisibility()
+      && ${topicOne}.querySelector('.review-code').checkVisibility()`), true, 'The opening, review check and diff remain visible');
+    assert.equal(await js(`${topicTwo}.querySelector('.topic-length')?.checkVisibility() ?? false`), false,
+      'A one-paragraph topic needs no disclosure');
+    await waitSettled(win.webContents, 'explanation-scroll');
+    await capture('shorter');
+    await js(`${toggleText}.click()`);
+    await wait(`${continuation}.checkVisibility() && ${toggleText}.getAttribute('aria-expanded')==='true'`);
+    await js(`${toggleText}.click()`);
+    await wait(`!${continuation}.checkVisibility()`);
+    await click('Shorter explanations');
+    await wait(`${continuation}.checkVisibility() && !${toggleText}`);
+
+    // Open a different topic from the one at the top. Switching topics keeps each draft local.
+    const askTopic = async (topic: string) => {
+      await js(`${topic}.querySelector('.topic-ask').click()`);
+      await wait(`document.querySelector('.chat-sheet .chat-panel-context')?.textContent.trim()===${topic}.querySelector('h2').textContent.trim()
+        && document.activeElement?.matches('.chat-sheet textarea')`);
+    };
+    await askTopic(topicTwo);
+    await js("window.fill('.chat-sheet textarea','How does the batch size change?')");
+    await wait("document.querySelector('.chat-sheet textarea').value==='How does the batch size change?'");
+    await askTopic(topicOne);
+    await wait("document.querySelector('.chat-sheet textarea').value===''");
+    await capture('topic-question');
+    await askTopic(topicTwo);
+    await wait("document.querySelector('.chat-sheet textarea').value==='How does the batch size change?'");
+    await js("window.fill('.chat-sheet textarea','')");
+    await click('Close chat');
+    await wait(`document.activeElement===${topicTwo}.querySelector('.topic-ask') && !document.querySelector('.chat-sheet textarea')`);
+    await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
     // Keep the destination in the tab row and verify the link against the rendered diff, including its shadow root.
     const source = `document.querySelector('[data-explanation-section="1"] .review-check-source')`;
     await wait(`${source}?.checkVisibility() && !!document.querySelector('.stack-review-slot [aria-label="PR for review submission"]')`);

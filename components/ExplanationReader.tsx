@@ -72,6 +72,7 @@ interface ReadingOrigin extends CodeLink {
 
 export interface ExplanationReaderHandle {
   navigate: (section: number) => void;
+  preservePosition: () => void;
   /**
    * Goes to a file block in a section (Viewed & next): its top at the top of the view, as a section jump lands, and
    * held there the same way while the code around it renders. Focus moves to the block's Viewed & next button.
@@ -575,6 +576,7 @@ export function ExplanationReader({
   navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
     navigate: (index) => navigate(index),
+    preservePosition: reading.preserve,
     navigateToBlock: (index, block) => navigate(index, block),
     showCode: (index = inspected, link) => {
       const container = reading.node.current;
