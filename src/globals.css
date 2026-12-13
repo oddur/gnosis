@@ -3067,7 +3067,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .pr-changes-tab { flex:1;min-height:0;display:flex;flex-direction:column; }
 .pr-changes-tab[data-state=inactive] { display:none; }
 .pr-changes { display:flex;flex:1;flex-direction:column;min-height:0;min-width:0; }
-.changes-toolbar { display:flex;align-items:center;gap:8px;padding:8px 16px;flex-wrap:wrap;border-bottom:1px solid var(--border);flex-shrink:0; }
+.changes-toolbar { display:flex;align-items:center;gap:4px;padding:8px 16px;flex-wrap:wrap;border-bottom:1px solid var(--border);flex-shrink:0; }
 .changes-toolbar select { font-size:var(--type-control);padding:5px 8px;background:var(--background);border:1px solid var(--border);border-radius:var(--radius); }
 .changes-toolbar-spacer { flex:1; }
 .changes-progress,.changes-source,.changes-file-stats { font-size:var(--type-caption);color:var(--muted-foreground);font-variant-numeric:tabular-nums; }
@@ -3089,9 +3089,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-tree-hint button { flex:none;display:inline-flex;padding:2px;border-radius:var(--radius);color:inherit; }
 .changes-tree-hint button:hover { background:var(--muted);color:var(--foreground); }
 .changes-tree-reset { grid-column:3;grid-row:1;justify-self:end;color:var(--muted-foreground); }
-.changes-tree-controls>input { width:100%;border:1px solid var(--input);background:var(--background);padding:6px 8px;border-radius:var(--radius); }
+.changes-tree-controls>input { width:100%;border:1px solid var(--border);background:var(--background);padding:6px 9px;border-radius:5px;font-size:var(--type-control); }
 .changes-tree-controls label,.changes-file-actions label { display:inline-flex;align-items:center;gap:5px; }
-.changes-file-tree { flex:1;min-height:0;color-scheme:light;--trees-theme-sidebar-bg:var(--sidebar);--trees-theme-sidebar-fg:var(--foreground);--trees-theme-git-added-fg:var(--color-success);--trees-theme-git-modified-fg:var(--color-info);--trees-theme-git-deleted-fg:var(--color-danger);--trees-theme-list-active-selection-bg:var(--accent);--trees-theme-list-active-selection-fg:var(--accent-foreground);--trees-theme-list-hover-bg:var(--hover);--trees-theme-focus-ring:var(--ring); }
+.changes-file-tree { flex:1;min-height:0;color-scheme:light;--trees-theme-sidebar-bg:var(--sidebar);--trees-theme-sidebar-fg:var(--foreground);--trees-theme-git-added-fg:var(--foreground);--trees-theme-git-modified-fg:var(--foreground);--trees-theme-git-deleted-fg:var(--muted-foreground);--trees-theme-list-active-selection-bg:var(--accent);--trees-theme-list-active-selection-fg:var(--accent-foreground);--trees-theme-list-hover-bg:var(--hover);--trees-theme-focus-ring:var(--ring); }
 .changes-resize { width:5px;flex-shrink:0;cursor:col-resize;border-left:1px solid var(--border);touch-action:none; }
 .changes-resize:hover,.changes-resize:focus-visible { background:var(--accent);outline:1px solid var(--ring); }
 .changes-diff-pane { flex:1;min-width:0;display:flex;flex-direction:column; }
@@ -3121,8 +3121,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   --color-danger:var(--diff-file-deleted, color-mix(in oklab, var(--code-deleted) 70%, #fff));
   container:file-header / inline-size;
   color-scheme:dark;
-  display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; flex-shrink:0;
-  min-height:44px; padding:6px 10px 6px 14px;
+  display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; flex-shrink:0;
+  min-height:44px; padding:6px 10px 6px 12px;
   background:var(--file-bg); color:var(--file-fg);
   border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #171719) 55%, #000));
 }
@@ -3137,7 +3137,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
    Markdown switch), they wrap to a second row instead of squeezing the path to nothing. */
 /* The title grows from nothing (flex-basis 0), so a long path never claims the row: it shortens from the left first,
    and the actions only wrap below when the title would get less than 260px. */
-.changes-file-title { display:flex; align-items:baseline; gap:12px; flex:1 1 0; min-width:min(100%, 260px); }
+.changes-file-title { display:flex; align-items:baseline; gap:8px; flex:1 1 0; min-width:min(100%, 260px); }
 /* The file's type icon leads the path, centred on its line; the path keeps its own gap to the counts. */
 .changes-file-title > .file-type-icon { align-self:center; margin-right:-4px; }
 .changes-file-header h2 { display:flex; align-items:baseline; min-width:0; overflow:hidden; white-space:nowrap; font-family:var(--font-mono); font-size:var(--type-diff-file); line-height:var(--leading-code); font-weight:400; }
@@ -3155,10 +3155,15 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-file-arrow { flex:none; white-space:pre; color:var(--file-muted); }
 .changes-file-header .changes-file-stats { flex:none; color:var(--file-muted); font-size:var(--type-caption); white-space:nowrap; }
 .changes-file-sep { white-space:pre; }
-.changes-file-actions { display:flex; flex:none; align-items:center; gap:4px; flex-wrap:nowrap; font-size:var(--type-caption); }
+.changes-file-actions { display:flex; flex:none; align-items:center; gap:2px; flex-wrap:nowrap; font-size:var(--type-caption); }
 /* Controls on the dark surface: text-coloured, a hairline for outlined ones, a lifted fill on hover and when pressed,
    and the code's focus ring. */
 .changes-file-header .changes-file-actions :is(button, [role=combobox]) { color:var(--file-fg); background:transparent; border-color:var(--file-control-line); box-shadow:none; }
+.changes-file-header .changes-file-actions [data-viewed-next] { background:var(--file-hover); border-color:transparent; padding-inline:9px; }
+.changes-file-header .changes-file-actions [data-viewed-next]:hover { background:var(--file-pressed); }
+.changes-file-fold { display:grid;place-items:center;flex:none;width:24px;height:28px;color:var(--file-muted);border-radius:4px;margin-left:-5px; }
+.changes-file-fold:hover { background:var(--file-hover);color:var(--file-fg); }
+.changes-file-fold:focus-visible { outline:2px solid var(--code-ring); }
 .changes-file-header .changes-file-actions :is(button, [role=combobox]):hover:not(:disabled) { color:var(--file-fg); background:var(--file-hover); }
 .changes-file-header .changes-file-actions :is(button[aria-pressed=true], button[aria-expanded=true], button[data-state=open]) { background:var(--file-pressed); }
 .changes-file-header .changes-file-actions :is(button, [role=combobox]):focus-visible { outline:2px solid var(--code-ring); outline-offset:1px; box-shadow:none; }
@@ -3185,6 +3190,13 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 /* Narrow, the path keeps its room: the actions keep their icons and their names for screen readers, then the counts go
    to the status word, and a rename keeps its new path (the status word, the blue rule and the tooltip still say where
    it came from). */
+/* Let the path and the primary action lead. Retain all commands and their accessible names. */
+.changes-file-actions button:not([data-viewed-next]):has(.changes-file-action-label) { padding-inline:8px; }
+.changes-file-actions button:not([data-viewed-next]) .changes-file-action-label,
+.changes-file-header[data-status=modified] .changes-file-status,
+.changes-file-header[data-status=modified] .changes-file-status + .changes-file-sep {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
 @container file-header (width < 720px) {
   .changes-file-actions { gap:2px; }
   .changes-file-action-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
@@ -3831,7 +3843,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .commit-stream-file { min-width:0;border:1px solid var(--border);border-radius:6px;overflow:clip;overflow-clip-margin:8px;background:var(--background); }
 /* The clip margin lets a pinned hunk bar's folded crumbs open past a short file's end, so the frame's corners are
    drawn by the parts that meet them: the file header on top, the trailing bar below. */
-.commit-stream-file > .changes-file-header { border-radius:5px 5px 0 0; }
+.commit-diff-stream .commit-stream-file { border-inline:0; border-radius:0; }
+.commit-diff-stream .commit-stream-file > .changes-file-header { border-radius:0; }
 .commit-stream-file .diff-gap[data-trailing]:last-child { border-radius:0 0 5px 5px; }
 .commit-stream-row { padding:0 var(--diff-stream-inset) var(--diff-file-gap); }
 .commit-stream-row[data-index="0"] { padding-top:var(--diff-stream-inset); }
@@ -5168,7 +5181,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .changes-progress .viewed-progress-bar, .explanation-file-progress .viewed-progress-bar {
   display:inline-block; width:52px; margin-right:8px; vertical-align:middle;
 }
-@container changes-toolbar (max-width:1260px) { .changes-progress .viewed-progress-bar { display:none; } }
+@container changes-toolbar (max-width:1070px) { .changes-progress .viewed-progress-bar { display:none; } }
 @container explanation-reader (max-width:1180px) { .explanation-file-progress .viewed-progress-bar { display:none; } }
 .stack-personal-progress.is-complete .viewed-progress-bar > span { background:var(--color-success); }
 @container (max-width:760px) {
@@ -6724,13 +6737,19 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
    changes shortens to Update, then the file tree drops its label, then the viewed count, then Review PR #n shortens to Review. Hidden
    words stay in the accessibility tree and in each button's title. */
 .changes-toolbar { container:changes-toolbar / inline-size; }
+.changes-toolbar [data-slot=button] { color:var(--muted-foreground); font-size:var(--type-caption); }
+.changes-toolbar [data-slot=button][data-size=sm] { padding-inline:7px; }
+.changes-toolbar [data-slot=button]:is(:hover,[aria-expanded=true]) { color:var(--strong); background:var(--hover); }
+.changes-file-steps { display:flex; align-items:center; }
+.changes-toolbar .changes-progress { margin-left:6px; }
+@container changes-toolbar (max-width:900px) { .changes-file-steps { display:none; } }
 /* The stack switch and Drafts occupy space that a single PR leaves for settings labels. */
 @container changes-toolbar (max-width:1530px) {
   .changes-toolbar:has(.stack-changes-switch) :is(.toolbar-label:not(.is-secondary), .quiet-chip-count, .toolbar-label-extra) {
     position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
   }
 }
-@container changes-toolbar (max-width:1180px) {
+@container changes-toolbar (max-width:1360px) {
   .toolbar-label:not(.is-secondary) { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 }
 @container changes-toolbar (max-width:960px) {
@@ -8080,3 +8099,39 @@ button.schema-row-button:hover { background:var(--accent); }
 .pr-worktree-tab[data-terminal-expanded] > .local-workspace-notices,
 .pr-worktree-tab[data-terminal-expanded] > .worktree-sync,
 .pr-worktree-tab[data-terminal-expanded] > .changes-empty { display:none; }
+
+/* Changes can move published threads out of the stream without moving draft anchors. */
+.changes-workspace { container:changes-workspace / inline-size; }
+.changes-threads {
+  width:clamp(318px, 30%, 450px); max-width:100%; min-height:0; flex:none;
+  display:flex; flex-direction:column; background:var(--card); border-left:1px solid var(--border);
+}
+.changes-threads > header {
+  display:flex; align-items:center; gap:7px; padding:0 12px 0 16px; height:44px; flex:none;
+  color:var(--muted-foreground); font-size:var(--type-caption); border-bottom:1px solid var(--border);
+}
+.changes-threads > header strong { font-size:var(--type-control); color:var(--strong); }
+.changes-threads > header [aria-pressed] { margin-left:auto; padding:5px 7px; border-radius:4px; }
+.changes-threads > header [aria-pressed]:hover { color:var(--strong); }
+.changes-threads > header [aria-pressed=true] { color:var(--accent-foreground); background:var(--accent); }
+.changes-threads-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.changes-threads-list > p { padding:14px; color:var(--muted-foreground); font-size:var(--type-control); }
+.changes-threads-list > p button,.changes-thread-item > button { color:var(--ring); font-size:var(--type-caption); }
+.changes-thread-item { padding:12px 14px; border-bottom:1px solid var(--border); }
+.changes-thread-item[data-current=true] { background:var(--background); }
+.thread-location { display:flex; align-items:center; gap:6px; width:100%; min-height:24px; font-family:var(--font-mono); white-space:nowrap; }
+.thread-location > span { overflow:hidden; text-overflow:ellipsis; }
+.thread-location:hover > span { text-decoration:underline; text-underline-offset:3px; }
+.thread-location small { margin-left:auto; font:var(--type-caption) var(--font-sans); color:var(--muted-foreground); }
+.thread-draft { margin-top:6px; font-size:var(--type-control); white-space:pre-wrap; overflow-wrap:anywhere; }
+.thread-draft strong { color:var(--muted-foreground); margin-right:4px; }
+.changes-thread-item .github-thread { margin:4px 0 0; border:0; background:transparent; }
+.changes-thread-item .github-thread > summary { padding-inline:0; font-size:var(--type-caption); }
+.changes-thread-item .github-thread-comments article,.changes-thread-item .github-thread form { padding-inline:0; }
+.changes-thread-item .github-thread-actions { flex-wrap:wrap; padding-inline:0; }
+.changes-thread-item .github-thread-comments article:first-child { border-top:0; padding-top:2px; }
+:is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread .github-comment-body { font-size:var(--type-control); line-height:1.55; }
+:is(.commit-stream-file,.review-file-group) .github-thread { max-width:74ch; margin-inline:clamp(10px,6%,80px) 12px; border-radius:7px; }
+@container changes-workspace (max-width:1000px) {
+  .changes-threads { position:absolute; inset:0 0 0 auto; z-index:5; width:min(390px,100%); box-shadow:-8px 0 24px #0001; }
+}

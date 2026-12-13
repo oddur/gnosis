@@ -194,44 +194,50 @@ export function useChangesComments({
       throw new Error('Could not save your local notes.');
     }
   };
-  const renderThread = (thread: Thread) => renderThreadOverride ? renderThreadOverride(thread) : (
-    <ReviewDraftBoundary key={thread.id} value={`feedback:${account}`}>
-      <GitHubReviewThread
-        onOpenFeedback={onOpenFeedback ? () => onOpenFeedback(url, thread.id) : undefined}
-        thread={thread}
-        // Not in a comparison view, which offers no suggestions (its diff is not the PR's), and only where the batch bar
-        // shows too: not in single-commit views, which turn comments off.
-        prUrl={enabled && account && url && !snapshot?.comparison && !snapshot?.stackComparison ? url : undefined}
-        onAction={
-          account
-            ? async (action, body) => {
-                const next = await window.electronAPI.reviewThreadAction({
-                  prUrl: url,
-                  threadId: thread.id,
-                  action,
-                  body,
-                });
-                replaceThread(url, next);
-              }
-            : undefined
-        }
-        onCommentAction={
-          account
-            ? async (commentId, action, body) => {
-                const next = await window.electronAPI.reviewCommentAction({
-                  prUrl: url,
-                  threadId: thread.id,
-                  commentId,
-                  action,
-                  body,
-                });
-                replaceThread(url, next);
-              }
-            : undefined
-        }
-      />
-    </ReviewDraftBoundary>
-  );
+  // A docked discussion can belong to a different PR than the active file. Bind every action
+  // to the thread's own snapshot, even after scrolling into the next PR in a stack.
+  const renderSourceThread = (thread: Thread, source: PrChanges | undefined) => {
+    const sourceUrl = source?.url ?? '';
+    return (
+      <ReviewDraftBoundary key={thread.id} value={`feedback:${account}`}>
+        <GitHubReviewThread
+          onOpenFeedback={onOpenFeedback ? () => onOpenFeedback(sourceUrl, thread.id) : undefined}
+          thread={thread}
+          // Not in a comparison view, which offers no suggestions (its diff is not the PR's), and only where the batch bar
+          // shows too: not in single-commit views, which turn comments off.
+          prUrl={enabled && account && sourceUrl && !source?.comparison && !source?.stackComparison ? sourceUrl : undefined}
+          onAction={
+            account && sourceUrl
+              ? async (action, body) => {
+                  const next = await window.electronAPI.reviewThreadAction({
+                    prUrl: sourceUrl,
+                    threadId: thread.id,
+                    action,
+                    body,
+                  });
+                  replaceThread(sourceUrl, next);
+                }
+              : undefined
+          }
+          onCommentAction={
+            account && sourceUrl
+              ? async (commentId, action, body) => {
+                  const next = await window.electronAPI.reviewCommentAction({
+                    prUrl: sourceUrl,
+                    threadId: thread.id,
+                    commentId,
+                    action,
+                    body,
+                  });
+                  replaceThread(sourceUrl, next);
+                }
+              : undefined
+          }
+        />
+      </ReviewDraftBoundary>
+    );
+  };
+  const renderThread = (thread: Thread) => renderThreadOverride ? renderThreadOverride(thread) : renderSourceThread(thread, snapshot);
   const annotations: DiffLineAnnotation<Annotation>[] = [];
   const location = (line: number, side: Location['side']) => {
     const name = side === 'LEFT' ? 'deletions' : 'additions';
@@ -470,6 +476,8 @@ export function useChangesComments({
     annotations,
     renderAnnotation,
     renderThread,
+    renderSourceThread,
+    account,
     begin,
     beginDrafted,
     suggestionProblem,

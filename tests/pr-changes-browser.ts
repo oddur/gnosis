@@ -247,6 +247,23 @@ void app.whenReady().then(async () => {
       window.commentFile='src/worker.ts';window.commentLine=()=>window.deepAll('[data-column-number]',[...document.querySelectorAll('.commit-stream-row')].find(e=>e.dataset.file===window.commentFile)).find(e=>e.getAttribute('data-column-number')==='36'&&e.getAttribute('data-line-type')==='change-addition').click();})()`);
     await click('Refresh comments');
     await wait("[...document.querySelectorAll('.github-thread button')].some(b=>b.textContent==='Edit')");
+    await capture('stream-inline');
+    await click('Threads');
+    await wait("!!document.querySelector('.changes-threads .github-thread') && !document.querySelector('.commit-stream-file .github-thread')");
+    await streamSettled();
+    await capture('stream-threads');
+    await js("document.querySelector('.changes-threads .thread-location').click()");
+    await wait("document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file==='src/worker.ts'");
+    await click('Close threads');
+    await wait("!!document.querySelector('.commit-stream-file .github-thread') && !document.querySelector('.changes-threads')");
+    await streamSettled();
+    const fileToggle = `document.querySelector('.commit-stream-row[data-file="src/worker.ts"] .changes-file-fold')`;
+    await js(`${fileToggle}.click()`);
+    await wait(`${fileToggle}?.getAttribute('aria-expanded')==='false'`);
+    assert.equal(await js(`${fileToggle}.closest('header').querySelector('input[type=checkbox]').checked`), false, 'Folding leaves viewed progress alone');
+    await js(`${fileToggle}.click()`);
+    await wait(`${fileToggle}?.getAttribute('aria-expanded')==='true' && !!document.querySelector('.commit-stream-file .github-thread')`);
+    await streamSettled();
     // Viewed collapse and Unviewed-only filtering preserve the same live editor.
     const toggleWorkerViewed = () =>
       js(`document.querySelector('.commit-stream-row[data-file="src/worker.ts"] .changes-file-actions input').click()`);

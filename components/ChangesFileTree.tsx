@@ -11,7 +11,10 @@ import { prepareFileTreeInput, type GitStatusEntry } from '@pierre/trees';
 // Lucide MessageSquare (ISC), used inside Pierre's shadow-DOM text decoration.
 const commentIcon = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>')}")`;
 export const decorationCSS = `
-  [data-item-section="content"] { flex: 1 1 auto; }
+  [data-item-section="content"] { flex: 1 1 auto; font-size:var(--type-control); }
+  [data-item-section="decoration"] { font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
+  [data-item-section="decoration"] > [title^="Viewed"] { color:var(--muted-foreground); }
+  [role="treeitem"]:has([data-item-section="decoration"] > [title^="Viewed"]) [data-item-section="content"] { color:var(--muted-foreground); }
   [data-item-section="decoration"] { flex: 0 0 auto; }
   [data-item-section="decoration"] > span { display: inline-flex; align-items: center; gap: 4px; }
 `;
@@ -98,7 +101,7 @@ export function fileRowDecoration(
         ? [
             {
               text: count === undefined ? '—' : String(count),
-              color: count ? 'var(--foreground)' : undefined,
+              color: count ? 'var(--accent-foreground)' : undefined,
             },
           ]
         : []),

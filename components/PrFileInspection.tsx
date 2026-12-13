@@ -14,7 +14,7 @@ import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
 import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
-import { Bot, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
+import { Bot, ChevronDown, ChevronRight, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
 import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
 import { useChatProviderProblem } from '../lib/use-chat-available';
@@ -64,7 +64,7 @@ import { ruleHunkTag, type DiffHunkTags, type HunkTag } from '../lib/hunk-tags';
 import type { FileCategory } from '../lib/file-categories';
 import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
-import { newJump, setOpenViewed, unfoldFile, useFold } from '../lib/changes-folds';
+import { foldFiles, newJump, setOpenViewed, unfoldFile, useFold } from '../lib/changes-folds';
 import { ViewedEndNotice, ViewedNextButton, type ViewedEnd } from './ViewedNextButton';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
@@ -103,6 +103,7 @@ export function PrFileInspection({
   entry,
   preferences: prefs,
   discussion,
+  dockThreads = false,
   onViewedNext,
   filesHidden,
   onAsk,
@@ -157,6 +158,7 @@ export function PrFileInspection({
   classificationTags?: ReactNode;
   preferences: Preferences;
   discussion: ReturnType<typeof usePrDiscussions>;
+  dockThreads?: boolean;
   /** Viewed & next: goes on to the next unviewed file; with none after this one, says where it ended. */
   onViewedNext?: () => ViewedEnd | undefined;
   /** Some files of the comparison are hidden by its filters. */
@@ -608,7 +610,7 @@ export function PrFileInspection({
     path: entry.file.path,
     activeKey,
     // Unchanged moves keep all published discussions below both source and Markdown views.
-    inline: unchangedMove ? [] : combined ? combinedThreads.filter((t) => t.inline).map((t) => t.thread) : inline,
+    inline: dockThreads || unchangedMove ? [] : combined ? combinedThreads.filter((t) => t.inline).map((t) => t.thread) : inline,
     refresh: refreshThreads,
     replaceThread: discussion.replace,
   });
@@ -1107,6 +1109,23 @@ export function PrFileInspection({
       {fileContext && <div className="changes-file-context">{fileContext}</div>}
       <DiffFileHeader
         headerRef={headerRef}
+        lead={foldScope && !focusThreadId && (
+          <button type="button" className="changes-file-fold" aria-expanded={!collapsed}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${entry.file.path}`}
+            onClick={() => {
+              if (headerRef.current) keepInPlace(headerRef.current);
+              if (collapsed) {
+                unfoldFile(foldScope, activeKey);
+                setJumpedOpen(true);
+              } else {
+                releaseHeld({ only: activeKey });
+                setJumpedOpen(false);
+                foldFiles(foldScope, [activeKey], () => viewed);
+              }
+            }}>
+            {collapsed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+          </button>
+        )}
         path={entry.file.path}
         previousPath={entry.file.previousPath}
         status={unchangedMove ? 'renamed' : entry.file.status}
@@ -1517,7 +1536,7 @@ export function PrFileInspection({
         {unavailableFocus.comments[0]?.diffHunk && <pre className="feedback-code" aria-label="Code when commented">{unavailableFocus.comments[0].diffHunk}</pre>}
         {renderFeedbackThread(unavailableFocus)}
       </section>}
-      {!!visibleDiscussions.length && (
+      {!dockThreads && !!visibleDiscussions.length && (
         <section className="changes-other-threads">
           <h3>{unchangedMove ? 'Discussions on this file' : 'Other discussions on this file'}</h3>
           {!unchangedMove && <p>These comments refer to a different revision or no longer have an inline location.</p>}

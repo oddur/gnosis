@@ -1,4 +1,5 @@
 import { createPortal } from 'react-dom';
+import { ChangesThreads } from './ChangesThreads';
 import { ViewedProgressBar } from './ViewedProgressBar';
 import { SuggestionBatchBar } from './SuggestionApply';
 import { useRenderSpan } from '../lib/perf-spans';
@@ -48,7 +49,7 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ListChecks, PanelRight, ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { lazyComponent } from '../lib/lazy-component';
 import type { DependencyGraphRequest } from '../lib/dependency-graph';
@@ -319,6 +320,17 @@ export function PrChangesView({
   );
   const progress = useFileProgress();
   const discussion = usePrDiscussions(commit || local ? [] : subject.members.map((member) => member.url));
+  const [showThreads, setShowThreads] = useState(false);
+  const threadsButton = useRef<HTMLButtonElement>(null);
+  const threadsOpen = showThreads && !commit && !local;
+  const toggleThreads = () => {
+    stream.current?.preservePosition();
+    if (!threadsOpen) {
+      setChatOpen(false);
+      if (window.innerWidth <= 700) setTreeOpen(false);
+    } else threadsButton.current?.focus({ preventScroll: true });
+    setShowThreads(!threadsOpen);
+  };
   const [chatOpen, setChatOpen] = useState(false),
     [selection, setSelection] = useState('');
   const alive = useRef(true),
@@ -640,6 +652,7 @@ export function PrChangesView({
       if (!entry) return;
       if (!chatEntry || viewKey(chatEntry) !== viewKey(entry)) setSelection('');
       setChatEntry(entry);
+      setShowThreads(false);
       setChatOpen(true);
       setChatFocusRequest((request) => request + 1);
     },
@@ -1604,6 +1617,7 @@ export function PrChangesView({
       : (entry?.snapshot ?? entries.find((e) => e.key === selected)?.snapshot ?? snapshots.at(0)),
     path: entry?.file.path,
     activeKey,
+    onOpenFeedback,
     inline: [],
     refresh: refreshThreads,
     replaceThread: discussion.replace,
@@ -1674,6 +1688,7 @@ export function PrChangesView({
     setGraphOpen(true);
   }, [initialFile, graphRequest]);
   // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
+  const fileIndex = entry ? visible.indexOf(entry) : -1;
   const graphJump = useRef(jumpToLines);
   graphJump.current = jumpToLines;
   const graphLinks = useMemo(() => {
@@ -1696,6 +1711,11 @@ export function PrChangesView({
       data-diff-layout={layout}
       aria-label={commit ? 'Commit changes' : 'PR changes'}
       onKeyDown={(e) => {
+        if (e.key === 'Escape' && threadsOpen && !e.defaultPrevented && !(e.target as HTMLElement).closest('textarea, input, [contenteditable=true]')) {
+          e.stopPropagation();
+          toggleThreads();
+          return;
+        }
         if (e.key === 'Escape' && treeOpen && window.innerWidth <= 700) {
           e.stopPropagation(); setTreeOpen(false); return;
         }
@@ -1703,8 +1723,10 @@ export function PrChangesView({
       }}
     >
       <div className="changes-toolbar">
-        {toolbar}
-        <Button variant="ghost" size="sm" onClick={() => setTreeOpen((v) => !v)} aria-expanded={treeOpen} title={commit ? 'Commits & files' : 'File tree'}>
+        <Button variant="ghost" size="sm" onClick={() => {
+          if (threadsOpen && window.innerWidth <= 700) toggleThreads();
+          setTreeOpen((v) => !v);
+        }} aria-expanded={treeOpen} title={commit ? 'Commits & files' : 'File tree'}>
           <PanelLeft size={15} />
           {commit ? (
             <span className="toolbar-label is-secondary">Commits &amp; files</span>
@@ -1714,7 +1736,15 @@ export function PrChangesView({
             </>
           )}
         </Button>
-        {!commit && onOpenFeedback && <Button variant="outline" size="sm" onClick={() => onOpenFeedback()}>Address feedback</Button>}
+        {toolbar}
+        {!commit && (
+          <div className="changes-file-steps">
+            <Button variant="ghost" size="icon-sm" title="Previous file" aria-label="Previous file" disabled={fileIndex <= 0}
+              onClick={() => void select(visible[fileIndex - 1].key)}><ArrowUp size={14} /></Button>
+            <Button variant="ghost" size="icon-sm" title="Next file" aria-label="Next file" disabled={fileIndex < 0 || fileIndex >= visible.length - 1}
+              onClick={() => void select(visible[fileIndex + 1].key)}><ArrowDown size={14} /></Button>
+          </div>
+        )}
         {(!commit || commit.snapshot) && (
           <span className="changes-progress">
             <ViewedProgressBar viewed={viewedCount} total={entries.length} />
@@ -1743,6 +1773,14 @@ export function PrChangesView({
           </span>
         )}
         <span className="changes-toolbar-spacer" />
+        {!commit && !local && (
+          <Button ref={threadsButton} variant="ghost" size="sm" title="Threads" aria-label="Threads"
+            aria-expanded={threadsOpen} onClick={toggleThreads}>
+            <PanelRight size={15} /><span className="toolbar-label">Threads</span>
+          </Button>
+        )}
+        {!commit && onOpenFeedback && <Button variant="ghost" size="sm" title="Address feedback" aria-label="Address feedback"
+          onClick={() => onOpenFeedback()}><ListChecks size={15} /><span className="toolbar-label">Address feedback</span></Button>}
         {commit?.tools}
         {!commit && !supplied && !toHeader && (stackSlot ? createPortal(comments.controls, stackSlot) : comments.controls)}
         {!commit && !supplied && entry && (
@@ -1799,7 +1837,7 @@ export function PrChangesView({
         {!commit && !supplied && (
           <Button variant="ghost" size="sm" disabled={loading} aria-label="Update changes" title="Update changes" onClick={() => void load(true)}>
             <RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} />
-            <span>{loading ? 'Loading…' : <>Update<span className="toolbar-label-extra"> changes</span></>}</span>
+            <span className="toolbar-label">{loading ? 'Loading…' : <>Update<span className="toolbar-label-extra"> changes</span></>}</span>
           </Button>
         )}
       </div>
@@ -2133,6 +2171,7 @@ export function PrChangesView({
                       />
                     }
                     discussion={discussion}
+                    dockThreads={threadsOpen}
                     onOpenFeedback={onOpenFeedback}
                     onOpenCurrentFile={commit?.onOpenCurrentFile}
                     onOpenSource={combined?.onOpenSource}
@@ -2144,6 +2183,7 @@ export function PrChangesView({
                     onAsk={(text) => {
                       setChatEntry(e);
                       setSelection(text);
+                      setShowThreads(false);
                       setChatOpen(true);
                       // Opening or not, the chat takes focus with the selection in its prompt.
                       setChatFocusRequest((request) => request + 1);
@@ -2193,6 +2233,14 @@ export function PrChangesView({
             <p className="changes-empty">{loadErrors.length ? 'Changed files are unavailable. Retry or open the PR on GitHub.' : 'No changed files.'}</p>
           )}
         </div>
+        {threadsOpen && (
+          <ChangesThreads entries={entries} selected={entry?.key} snapshots={snapshots} discussion={discussion}
+            account={comments.account} renderThread={comments.renderSourceThread} onOpenSource={combined?.onOpenSource}
+            onClose={toggleThreads} onJump={(target, side, line, start) => {
+              if (line == null) void select(target.key);
+              else jumpToLines(target, { line: start ?? line, endLine: line, side: side === 'LEFT' ? 'before' : 'after' });
+            }} />
+        )}
         {chatOpen && chatRequest && (
           <PrFileChat
             key={chatEntry ? viewKey(chatEntry) : activeKey}

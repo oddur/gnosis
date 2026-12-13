@@ -8,7 +8,7 @@ import { Button } from './ui/button';
  */
 export function ViewedNextButton({ onClick, label, title }: { onClick: () => void; label?: string; title?: string }) {
   return (
-    <Button variant="outline" size="sm" data-viewed-next aria-label={label} title={title} onClick={onClick}>
+    <Button variant="outline" size="sm" data-viewed-next aria-label={label} title={title ?? label ?? 'Viewed & next'} onClick={onClick}>
       <CheckCheck size={14} aria-hidden="true" />
       <span className="changes-file-action-label">Viewed & next</span>
     </Button>
