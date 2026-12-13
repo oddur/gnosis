@@ -655,7 +655,7 @@ function ReviewPageContent({
   function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
     setCurrentSlide(section);
     setExploreOpen(false);
-    reader.current?.showCode(section);
+    reader.current?.showCode(section, filePath ? { filePath, line } : undefined);
     if (!filePath) return;
     setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
@@ -1483,6 +1483,7 @@ function ReviewPageContent({
           <SymbolLinkOverride open={openSymbolHere}>
           <ExplanationReader
             ref={reader}
+            onCancelCodeJump={() => setCodeTarget(undefined)}
             diffAppearance={diffAppearance}
             active={active}
             review={review}

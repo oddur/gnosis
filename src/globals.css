@@ -6116,6 +6116,41 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 
 /* A section's explanation and evidence share one vertical reading path. */
 .explanation-reader { display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;container:explanation-reader / inline-size; }
+/* The toolbar uses the whole reader. The adjustable split, diagrams and sticky columns
+   use the remaining width after Topics and chat have taken their space. */
+.explanation-workspace { position:relative;display:flex;flex:1;min-height:0; }
+.reader-page { display:flex;flex-direction:column;flex:1;min-width:0;container:explanation-reader / inline-size; }
+.reader-topics {
+  position:relative;flex:0 0 222px;overflow:auto;overscroll-behavior:contain;
+  padding:8px 10px 20px;background:var(--secondary);border-right:1px solid var(--border);
+  font-size:var(--type-control);color:var(--muted-foreground);
+}
+.reader-topics-heading,.reader-return { display:flex;align-items:center;gap:8px;font-size:var(--type-caption); }
+.reader-topics-heading { padding:0 0 6px 9px;font-weight:550; }
+.reader-topics-heading button { margin-left:auto; }
+.reader-topics > button {
+  display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:start;gap:9px;
+  width:100%;padding:9px;text-align:left;overflow-wrap:anywhere;line-height:1.45;border-radius:var(--radius-control);
+}
+.reader-topics > button svg { margin-top:2px; }
+.reader-topic-index { text-align:center;font-variant-numeric:tabular-nums; }
+.reader-topics small { display:block;margin-top:3px;font:11px/1.5 var(--font-mono);overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
+.reader-topics small:empty { display:none; }
+.reader-topics > button:hover { color:var(--foreground);background:var(--hover); }
+.reader-topics > button[aria-current],.explanation-section-navigation button[aria-expanded=true]:not(.selection-trigger) {
+  background:var(--accent);color:var(--accent-foreground);
+}
+.reader-return { background:var(--accent);color:var(--accent-foreground);border-bottom:1px solid var(--border);padding:2px 12px; }
+.reader-return span { margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--font-mono); }
+.reader-return button { flex-shrink:0;color:inherit; }
+@container explanation-reader (max-width:1072px) {
+  .reader-topics { position:absolute;inset:0 auto 0 0;width:min(290px,100%);z-index:9;background:var(--popover); }
+}
+@container explanation-reader (max-width:540px) {
+  .reader-return span { display:none; }
+  .reader-return button:last-child { margin-left:auto; }
+  .explanation-section-navigation .section-position { display:none; }
+}
 /* The prose column's width (lib/explanation-split.ts): a share of what a section's grid divides, which is the reader's
    width less the 8px scrollbar gutter, 2 × 24px padding and the 32px gap. At least 280px and a quarter; at most 70%,
    leaving the code 360px. The separator (components/ExplanationSplit.tsx) sets the share on .explanation-split, so the
@@ -6224,14 +6259,14 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document > :is([data-near],[data-sizing]) { content-visibility:visible; }
 .explanation-document .review-file-group { content-visibility:auto;contain-intrinsic-block-size:auto 480px;overflow-clip-margin:8px; }
 .explanation-document .review-narrative { padding:0;gap:12px; }
-.section-index { font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.explanation-section-text .slide-prose { font-size:var(--type-body); line-height:1.55; }
+.explanation-section-text .slide-prose { font-size:clamp(var(--type-body),1.16cqw,var(--type-prose)); line-height:1.65; }
+.explanation-introduction-text > h2 { color:var(--strong);font-size:clamp(22px,2.1cqw,30px);letter-spacing:-.03em;line-height:1.3; }
 .explanation-section-text .editorial-callout { padding:0; border:none; background:none; }
 .explanation-section-text .editorial-callout .slide-prose { font-size:14px; }
 .explanation-section-text .editorial-callout .editorial-label { display:block; font-size:var(--type-control); margin-bottom:5px; }
 .linked-check { display:inline-block; max-width:100%; vertical-align:top; border-radius:4px; }
 .linked-check:is(:hover,:focus-within) { background:var(--accent); box-shadow:0 0 0 4px var(--accent); }
-.review-check-source { display:flex; text-align:left; align-items:center; gap:5px; font-size:var(--type-caption); padding:3px 0; margin-left:24px; color:var(--accent-foreground); overflow-wrap:anywhere; }
+.review-check-source { font-family:var(--font-mono); display:flex; text-align:left; align-items:center; gap:5px; font-size:var(--type-caption); padding:3px 0; margin-left:24px; color:var(--accent-foreground); overflow-wrap:anywhere; }
 .review-check-source svg { flex:none; }
 .review-check-source:hover { text-decoration:underline; text-underline-offset:3px; }
 .review-check-source:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
@@ -6255,7 +6290,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document .pending-comment-block { background:var(--card);border-color:var(--border); }
 .explanation-document .pending-comment-block-text { color:var(--card-foreground); }
 
-.explanation-document .slide-title { font-size:var(--type-topic-title);line-height:1.25;font-weight:610;letter-spacing:-.03em; }
+.explanation-document .slide-title { font-size:clamp(var(--type-topic-title),1.66cqw,24px);line-height:1.25;font-weight:610;letter-spacing:-.03em; }
 .explanation-section:not(.explanation-section-collapsed) .slide-title { color:var(--strong); }
 .explanation-section-text { --leading-prose:1.6; --weight-prose:400; --tracking-prose:0; }
 
@@ -6338,7 +6373,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-diff-controls .inline-explanations-toggle { white-space:nowrap; }
 .explanation-reading-toolbar .review-submit-target .selection-trigger { max-width:210px; }
 .explanation-section-navigation { display:flex;align-items:center;gap:2px;flex:1 1 240px;min-width:min(214px,100%);max-width:410px; }
-.section-position { font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.section-position { padding-inline:4px;font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .section-position:empty { display:none; }
 .explanation-section-navigation .selection-trigger { border-color:transparent; background:transparent; box-shadow:none; font-weight:500; }
 .explanation-section-navigation .selection-trigger:hover { background:var(--hover); }

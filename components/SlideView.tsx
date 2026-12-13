@@ -971,7 +971,7 @@ function SlideViewContent({
   const narrativeContent = (
     <div className="review-narrative px-8 py-10 flex flex-col gap-6">
       {presentation === 'narrative' && totalSlides > 1 && (
-        <div className="section-index">Section {sectionNumber} of {totalSlides}</div>
+        <div className="sr-only">Section {sectionNumber} of {totalSlides}</div>
       )}
       {!presentation && (
         <div className="slide-chapter select-text">

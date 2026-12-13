@@ -10,11 +10,12 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { ArrowUp, ArrowDown, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ArrowDown, BookOpen, Check, ChevronDown, ChevronRight, ListTree, X } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
 import { Markdown } from './Markdown';
 import { Button } from './ui/button';
 import { explanationPositionKey, useExplanationScroll } from '../lib/use-explanation-scroll';
+import { useSessionDraft } from '../lib/session-drafts';
 import { useBeforeDiffLayoutChange } from '../lib/use-diff-layout';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
@@ -57,6 +58,18 @@ import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead'
 import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
+interface CodeLink {
+  filePath: string;
+  line?: number;
+}
+interface ReadingOrigin extends CodeLink {
+  revision: string;
+  control: HTMLElement;
+  section: HTMLElement;
+  offset: number;
+  sectionOffset: number;
+}
+
 export interface ExplanationReaderHandle {
   navigate: (section: number) => void;
   /**
@@ -64,7 +77,7 @@ export interface ExplanationReaderHandle {
    * held there the same way while the code around it renders. Focus moves to the block's Viewed & next button.
    */
   navigateToBlock: (section: number, block: { filePath: string; run: number }) => void;
-  showCode: (section?: number) => void;
+  showCode: (section?: number, link?: CodeLink) => void;
 }
 interface Props {
   ref?: Ref<ExplanationReaderHandle>;
@@ -80,6 +93,7 @@ interface Props {
   tool?: ReactNode;
   actions?: ReactNode;
   onReadingSection: (index: number) => void;
+  onCancelCodeJump: () => void;
   onOpenChanges?: () => void;
   /** Opens a spot in Changes: a hunk the overview lists as left out as noise. */
   onOpenChangesFile?: (target: ChangesFileTarget) => void;
@@ -106,6 +120,7 @@ export function ExplanationReader({
   tool,
   actions,
   onReadingSection,
+  onCancelCodeJump,
   onOpenChanges,
   onOpenChangesFile,
   onReview,
@@ -289,6 +304,7 @@ export function ExplanationReader({
           id: slide.id,
           title: slide.title,
           files: paths.size,
+          path: paths.size === 1 ? slide.diffHunks[0].filePath : undefined,
           // A topic whose hunks an earlier section owns shows its code there (#560), so it is not "No code".
           shownIn: slide.shownIn ?? [],
           viewed,
@@ -369,6 +385,23 @@ export function ExplanationReader({
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
+  const [topicsOpen, setTopicsOpen] = useSessionDraft('explanation-topics', false);
+  const topicsId = useId();
+  const topics = useRef<HTMLElement>(null);
+  const topicsToggle = useRef<HTMLButtonElement>(null);
+  const open = hasOutline && topicsOpen;
+  const floating = () => topics.current && getComputedStyle(topics.current).position === 'absolute';
+  useEffect(() => {
+    if (!active || !open) return;
+    const nav = topics.current;
+    const selected = nav?.querySelector<HTMLElement>('[aria-current]');
+    if (!nav || !selected) return;
+    if (selected.offsetTop < nav.scrollTop || selected.offsetTop + selected.offsetHeight > nav.scrollTop + nav.clientHeight)
+      nav.scrollTop = selected.offsetTop - (nav.clientHeight - selected.offsetHeight) / 2;
+  }, [open, section, active]);
+  const [origin, setOrigin] = useState<ReadingOrigin>();
+  const back = origin?.revision === id ? origin : undefined;
+  const clicked = useRef<HTMLElement | null>(null);
   // The explanation's terms (lib/explanation-terms.ts): each opens its definition in place; the overview lists them.
   const terms = useMemo(() => normalizeReviewTerms(review.terms), [review.terms]);
   const navigateRef = useRef<(index: number) => void>(() => {});
@@ -505,6 +538,9 @@ export function ExplanationReader({
   function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
+    setOrigin(undefined);
+    onCancelCodeJump();
+    if (floating()) setTopicsOpen(false);
     setRevealed(index);
     cancelAnimationFrame(navigationFrame.current);
     const origin = window.document.activeElement;
@@ -539,7 +575,21 @@ export function ExplanationReader({
   useImperativeHandle(ref, () => ({
     navigate: (index) => navigate(index),
     navigateToBlock: (index, block) => navigate(index, block),
-    showCode: (index = inspected) => {
+    showCode: (index = inspected, link) => {
+      const container = reading.node.current;
+      const control = clicked.current ?? window.document.activeElement;
+      const source = control?.closest<HTMLElement>('[data-explanation-section]');
+      if (link && container && control instanceof HTMLElement && source && container.contains(source)
+          && control.closest('.explanation-section-text, .explanation-introduction')) {
+        const top = container.getBoundingClientRect().top;
+        setOrigin({
+          ...link, revision: id, control, section: source,
+          offset: control.getBoundingClientRect().top - top,
+          sectionOffset: source.getBoundingClientRect().top - top,
+        });
+      } else if (!link) setOrigin(undefined);
+      stopFollowing.current();
+      navigating.current = false;
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {
@@ -550,6 +600,30 @@ export function ExplanationReader({
       });
     },
   }));
+  function returnToText() {
+    if (!back) return;
+    onCancelCodeJump();
+    setOrigin(undefined);
+    stopFollowing.current();
+    cancelAnimationFrame(navigationFrame.current);
+    navigationFrame.current = requestAnimationFrame(() => {
+      navigationFrame.current = 0;
+      const container = reading.node.current;
+      if (!container?.contains(back.section)) return;
+      const { control, section } = back;
+      const top = () => container.getBoundingClientRect().top;
+      // Start in the original section so a sticky prose column is pinned on the correct side.
+      container.scrollTop += section.getBoundingClientRect().top - top() - back.sectionOffset;
+      const visible = control.isConnected && control.getClientRects().length > 0;
+      const target = visible ? control : section;
+      // Opening chat can turn two columns into a single stream. Follow the citation through reflow.
+      stopFollowing.current = scrollToMovingTarget(container, () =>
+        target.isConnected ? container.scrollTop + target.getBoundingClientRect().top - top() -
+          (visible ? back.offset : back.sectionOffset) : undefined, { smooth: false });
+      target.focus({ preventScroll: true });
+      trackReading();
+    });
+  }
   function trackReading() {
     reading.onScroll();
     readSection();
@@ -577,6 +651,11 @@ export function ExplanationReader({
       data-diff-scroller=""
       ref={documentRef}
       onScroll={trackReading}
+      onClickCapture={(event) => {
+        // WebKit can leave the previous control focused after a pointer click.
+        clicked.current = (event.target as Element).closest<HTMLElement>('button, a, [role="button"]');
+        queueMicrotask(() => { clicked.current = null; });
+      }}
       onWheelCapture={() => {
         navigating.current = false;
         jumped.current = false;
@@ -734,10 +813,41 @@ export function ExplanationReader({
     </div>
   );
   return (
-    <div className="explanation-reader" data-chat-open={chatOpen || undefined}>
+    <div
+      className="explanation-reader"
+      data-chat-open={chatOpen || undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        const el = event.target as HTMLElement;
+        if (open && (topics.current?.contains(el) || floating())) {
+          setTopicsOpen(false);
+          topicsToggle.current?.focus();
+        } else if (back && !el.closest('input, textarea, [contenteditable], [role="dialog"], [role="menu"]')) {
+          returnToText();
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
       <div className="explanation-reading-toolbar">
         <nav className="explanation-section-navigation" aria-label="Explanation navigation">
-          <span className="section-position" aria-hidden="true">{section > 0 ? `${section} / ${review.slides.length}` : null}</span>
+          {hasOutline && (
+            <Button
+              ref={topicsToggle}
+              variant="ghost"
+              size="icon-sm"
+              aria-expanded={open}
+              aria-controls={open ? topicsId : undefined}
+              aria-label="Toggle topics"
+              title={open ? 'Hide topics' : 'Show topics'}
+              onClick={() => {
+                reading.preserve();
+                setTopicsOpen(!open);
+              }}
+            >
+              <ListTree size={16} aria-hidden="true" />
+            </Button>
+          )}
           <SearchableSelect
             label="Explanation section"
             value={String(section)}
@@ -757,6 +867,7 @@ export function ExplanationReader({
           >
             <ArrowUp size={16} aria-hidden="true" />
           </Button>
+          {section > 0 && <span className="section-position" aria-hidden="true">{section} / {review.slides.length}</span>}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -794,7 +905,48 @@ export function ExplanationReader({
       </div>
       <TermContext.Provider value={termSource}>
         <FindingContext.Provider value={findingSource}>
-          <ExplanationSplit>{document}</ExplanationSplit>
+          <div className="explanation-workspace">
+            {open && (
+              <nav ref={topics} className="reader-topics" id={topicsId} aria-label="Explanation topics">
+                <div className="reader-topics-heading">
+                  Topics
+                  <Button variant="ghost" size="icon-sm" aria-label="Close topics" onClick={() => {
+                    reading.preserve();
+                    setTopicsOpen(false);
+                    topicsToggle.current?.focus();
+                  }}><X size={14} /></Button>
+                </div>
+                <button type="button" onClick={() => navigate(0)} aria-current={section === 0 ? 'location' : undefined}>
+                  <BookOpen size={15} aria-hidden="true" />{brief ? 'Brief' : 'Change overview'}
+                </button>
+                {outline.map((row, i) => (
+                  <button key={row.id} type="button" onClick={() => navigate(i + 1)}
+                    aria-current={section === i + 1 ? 'location' : undefined}>
+                    <span className="reader-topic-index">{i + 1}</span>
+                    <span>{row.title}
+                      {badges[i] && <> <SinceReadBadge change={badges[i]} /></>}
+                      <small title={row.path}>{row.path?.split('/').pop() ?? (row.files ? `${row.files} files` : '')}</small>
+                    </span>
+                    {row.done && <Check size={14} aria-label="Viewed" />}
+                  </button>
+                ))}
+              </nav>
+            )}
+            <div className="reader-page" onPointerDownCapture={() => { if (floating()) setTopicsOpen(false); }}>
+              {back && (
+                <div className="reader-return">
+                  <Button variant="ghost" size="sm" onClick={returnToText} title="Back to explanation (Esc)">
+                    <ArrowLeft size={14} /> Back to explanation
+                  </Button>
+                  <span title={back.filePath}>{back.filePath.split('/').pop()}{back.line ? ` · L${back.line}` : ''}</span>
+                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss return link" onClick={() => setOrigin(undefined)}>
+                    <X size={14} />
+                  </Button>
+                </div>
+              )}
+              <ExplanationSplit>{document}</ExplanationSplit>
+            </div>
+          </div>
         </FindingContext.Provider>
       </TermContext.Provider>
     </div>
