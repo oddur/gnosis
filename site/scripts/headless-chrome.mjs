@@ -49,6 +49,16 @@ export async function launch(viewport, scale) {
   await new Promise((resolve) => ws.addEventListener('open', resolve));
   let id = 0;
   const pending = new Map();
+  // When Chrome or the connection goes away, fail every waiting command, so a script stops instead of hanging.
+  let gone;
+  const fail = (reason) => {
+    gone ??= Error(reason);
+    for (const request of pending.values()) request.reject(gone);
+    pending.clear();
+  };
+  ws.addEventListener('close', () => fail('The connection to Chrome closed.'));
+  ws.addEventListener('error', () => fail('The connection to Chrome failed.'));
+  proc.on('exit', () => fail('Chrome exited.'));
   ws.addEventListener('message', (event) => {
     const message = JSON.parse(event.data);
     const request = pending.get(message.id);
@@ -59,6 +69,7 @@ export async function launch(viewport, scale) {
   });
   const send = (method, params = {}) =>
     new Promise((resolve, reject) => {
+      if (gone) return reject(gone);
       pending.set(++id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params }));
     });

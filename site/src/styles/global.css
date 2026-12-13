@@ -1500,8 +1500,10 @@ code {
 /* Up to 1100px the images are the narrow crops (BeforeAfter.astro): about their real size in two columns. */
 @media (max-width: 1100px) {
   .before-after-panels {
-    max-width: 1060px;
     gap: 20px;
+  }
+  .before-after-shot img {
+    aspect-ratio: var(--narrow-ratio);
   }
   .before-after-action {
     min-height: 110px;

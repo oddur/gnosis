@@ -362,7 +362,7 @@ Under the two paragraphs, `src/components/BeforeAfter.astro` shows the argument:
 Both images are real captures, never mock-ups. `src/data/before-after.json` names the PR (it must be in `showcase.json`, which gives both links) and keeps its counts from the GitHub API at capture time, so the label matches the images. `node scripts/before-after-captures.mjs` makes them again in `public/before-after/`, with headless Chrome (`scripts/headless-chrome.mjs`, shared with the showcase thumbnails), signed out. Each side has two layouts, each as a 2x file and a `-small` 1x file in `srcset`:
 
 - **Wide** (1280px window, about 1120px of page): the desktop page, shown in two columns wider than 1100px. The diff reads as a long page beside a Brief that fits.
-- **Narrow** (420px window, 640px of page): the phone page, from the first file's header through its first hunk, and from the Brief's title into What changed. A `<picture>` source uses it up to 1100px, so the text stays at about its real size: two columns up to 1060px wide, and one column up to 700px.
+- **Narrow** (420px window, 640px of page): the phone page, from the first file's header through its first hunk, and from the Brief's title into What changed. A `<picture>` source uses it up to 1100px, so the text stays at about its real size: two columns from 701px to 1100px, and one column up to 700px. The narrow image's aspect ratio is set in CSS from the file, so its space is kept before it loads.
 
 The images load lazily, like every homepage image after the opening.
 

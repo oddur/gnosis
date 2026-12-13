@@ -41,7 +41,7 @@ const pr = await response.json();
 
 // Runs in the GitHub page: the top of the PR title (wide) or of the first file's diff (narrow), in page pixels.
 const githubTop = (narrow) => `(() => {
-  const target = ${narrow} ? document.querySelector('.file.js-file') : document.querySelector('main h1, h1');
+  const target = ${narrow} ? document.querySelector('.file.js-file') : (document.querySelector('main h1') ?? document.querySelector('h1'));
   if (!target) return null;
   return target.getBoundingClientRect().top + scrollY;
 })()`;
@@ -67,6 +67,8 @@ try {
   for (const side of sides) {
     for (const [layout, size] of Object.entries(LAYOUTS)) {
       await browser.setViewport({ width: size.width, height: 2400 });
+      // A blank page first, so the ready check below never sees the page of the last capture.
+      await browser.send('Page.navigate', { url: 'about:blank' });
       await browser.send('Page.navigate', { url: side.url });
       const deadline = Date.now() + 40000;
       while (!(await browser.js(side.ready).catch(() => false))) {
