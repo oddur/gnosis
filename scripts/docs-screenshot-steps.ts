@@ -175,6 +175,40 @@ const settingsScene =
   (c) =>
     settings(c, label);
 
+/** The worktree screenshot's reconnect fix (worktreeTerminal): src/transport/reconnect.ts before and after, and its test. */
+const RECONNECT_BEFORE = `import type { Outbox } from './outbox';
+import type { Transport } from './transport';
+
+export async function reconnect(transport: Transport, outbox: Outbox) {
+  await transport.close();
+  outbox.clear();
+  const next = await transport.open();
+  return next;
+}
+`;
+const RECONNECT_AFTER = `import type { Outbox } from './outbox';
+import type { Transport } from './transport';
+
+export async function reconnect(transport: Transport, outbox: Outbox) {
+  await transport.close();
+  const next = await transport.open();
+  // Send what waited during the shutdown, in order, on the new transport.
+  await outbox.flush(next);
+  return next;
+}
+`;
+const RECONNECT_TEST = `import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reconnect } from '../src/transport/reconnect';
+import { fakeOutbox, fakeTransport } from './fakes';
+
+test('reconnects after the transport shuts down', async () => {
+  const outbox = fakeOutbox(['ping', 'subscribe']);
+  const next = await reconnect(fakeTransport(), outbox);
+  assert.deepEqual(next.sent, ['ping', 'subscribe']);
+});
+`;
+
 export const scenes: Record<string, Scene> = {
   /** A PR selected in the queue, with its briefing beside it. */
   async queueSelected(c) {
@@ -491,6 +525,79 @@ export const scenes: Record<string, Scene> = {
     await openExplanation(c, 1);
     await c.js(`document.activeElement?.blur()`);
     await c.js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'?',shiftKey:true,bubbles:true}))`);
+  },
+
+  /**
+   * A PR open in its worktree, with the terminal drawer showing a test run (tests/sidebar-browser.ts phase 3,
+   * tests/open-in-worktree-browser.ts). The local-work fixture checks out PR #150's branch in engine-wt/fix-0; its
+   * sidebar row opens the PR on its Worktree tab. The fixture's worktree changes are filler (`const valueN` lines), so
+   * this scene answers fix-0's changes and file reads with a small reconnect fix and its test, without changing the
+   * shared fixture. The fixture has no shells, so the terminal calls answer with one terminal whose saved output is a
+   * synthetic `npm test` run: the drawer draws it as it draws a shell's replay.
+   */
+  async worktreeTerminal(c) {
+    await queue(c);
+    await c.js(`(()=>{
+      const api=window.electronAPI;
+      const fix0=(path)=>/\\/fix-0(#worktree)?$/.test(path??'');
+      const before=${q(RECONNECT_BEFORE)},after=${q(RECONNECT_AFTER)},test=${q(RECONNECT_TEST)};
+      const lines=(text)=>text.replace(/\\n$/,'').split('\\n');
+      const reconnect={path:'src/transport/reconnect.ts',status:'modified',additions:2,deletions:1,changeId:'docs-reconnect',blobSha:'1'.repeat(40),
+        patch:'@@ -4,6 +4,7 @@\\n export async function reconnect(transport: Transport, outbox: Outbox) {\\n   await transport.close();\\n-  outbox.clear();\\n   const next = await transport.open();\\n+  // Send what waited during the shutdown, in order, on the new transport.\\n+  await outbox.flush(next);\\n   return next;\\n }'};
+      const added={path:'test/reconnect.test.ts',status:'added',additions:lines(test).length,deletions:0,changeId:'docs-reconnect-test',blobSha:'2'.repeat(40),
+        patch:'@@ -0,0 +1,'+lines(test).length+' @@\\n'+lines(test).map(l=>'+'+l).join('\\n')};
+      const changes=api.getLocalWorkChanges,read=api.getPrChangeFile,readAfter=api.getPrChangeFileAfter;
+      api.getLocalWorkChanges=async(request,...rest)=>{
+        const result=await changes(request,...rest);
+        if(!fix0(request.path))return result;
+        const files=request.scope==='branch'?[reconnect,added]:[reconnect];
+        return {...result,files,metadata:{...result.metadata,changedFileCount:files.length},local:{...result.local,totalFiles:files.length}};
+      };
+      const contents=(request)=>!request.url?.startsWith('local:')||!fix0(request.url)?undefined
+        :request.path===reconnect.path?{before:{kind:'text',content:before},after:{kind:'text',content:after}}
+        :request.path===added.path?{before:{kind:'absent'},after:{kind:'text',content:test}}:undefined;
+      api.getPrChangeFile=(request,...rest)=>{const file=contents(request);return file?Promise.resolve(file):read(request,...rest);};
+      api.getPrChangeFileAfter=(request,...rest)=>{const file=contents(request);return file?Promise.resolve(file.after):readAfter(request,...rest);};
+      return true;
+    })()`);
+    const row = `document.querySelector('[data-local-worktree$="/fix-0"]')`;
+    await c.until(row, 'the fix-0 worktree in Local work');
+    await c.js(`${row}.click()`);
+    await c.until(
+      `document.querySelector('.pr-overview-tabs [aria-selected=true]')?.hasAttribute('data-pr-worktree-tab') && !!document.querySelector('.pr-local-scope .changes-file-header, .pr-local-scope [data-viewed-next]')`,
+      'the PR on its Worktree tab',
+      30_000
+    );
+    await c.until(
+      `!!document.querySelector('.pr-local-scope .commit-stream-row[data-file="src/transport/reconnect.ts"] .changes-diff')`,
+      'the reconnect fix in the worktree'
+    );
+    // Short enough that the command stays in view in the drawer's default height.
+    const output = [
+      '\x1b[1mfix-0\x1b[0m $ npm test',
+      '\x1b[32m✔\x1b[0m reconnects after the transport shuts down \x1b[2m(14ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m drops queued commands when the socket closes \x1b[2m(3ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m backs off between reconnect attempts \x1b[2m(41ms)\x1b[0m',
+      '\x1b[32m✔\x1b[0m keeps the session id across a reconnect \x1b[2m(6ms)\x1b[0m',
+      '\x1b[34mℹ\x1b[0m pass 4',
+      '\x1b[34mℹ\x1b[0m fail 0',
+      '\x1b[1mfix-0\x1b[0m $ ',
+    ].join('\r\n');
+    await c.js(`(()=>{
+      const output=${q(output)};
+      const terminal={id:'docs-terminal-1',title:'Terminal 1'};
+      window.electronAPI.listTerminals=()=>Promise.resolve([terminal]);
+      window.electronAPI.openTerminal=()=>Promise.resolve(terminal);
+      window.electronAPI.attachTerminal=()=>Promise.resolve({data:output,end:output.length,replay:true,exited:false});
+      return true;
+    })()`);
+    await c.js(`document.querySelector('.pr-worktree-tab [data-terminal-toggle]').click()`);
+    await c.until(`!!document.querySelector('.pr-worktree-tab [data-terminal-id][data-attached]')`, 'the terminal drawer');
+    await c.until(
+      `(document.querySelector('.pr-worktree-tab [data-terminal-id]')?.gnosisTerminalText?.()??'').includes('fail 0')`,
+      'the test run in the terminal'
+    );
+    await c.js(`document.activeElement?.blur(); true`);
   },
 
   settingsQueue: settingsScene('Queue & briefings'),

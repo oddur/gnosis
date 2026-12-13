@@ -1,7 +1,7 @@
 ---
 /**
- * Keep the release callout to one line with three short links to the changes and a link
- * to the changelog. The notes link falls back to GitHub until the changelog includes the release.
+ * Keep the release callout to one line: three short highlights and a link to the changelog. A highlight links only
+ * to a docs section of its own; the others are plain text. The notes link falls back to GitHub until the changelog includes the release.
  * For the next release, change highlightsVersion (src/lib/downloads.ts) and the items here.
  */
 import Icon from './Icon.astro';
@@ -9,9 +9,10 @@ import { getHighlightsNotes, highlightsVersion } from '../lib/downloads';
 
 const highlightsNotes = await getHighlightsNotes();
 
-const items = [
-  { label: 'New app icon', href: `https://github.com/oddur/gnosis/tree/v${highlightsVersion}.0/icon` },
-  { label: 'Web research', href: '/docs/explanations/#what-gnosis-sends' },
+// The icon and web research have no docs section of their own, so they are plain text.
+const items: { label: string; href?: string }[] = [
+  { label: 'New app icon' },
+  { label: 'Web research' },
   { label: 'Diagram controls', href: '/docs/explanations/#diagrams-and-interactive-explanations' },
 ];
 ---
@@ -22,9 +23,7 @@ const items = [
   </span>
   <ul>
     {items.map((item) => (
-      <li>
-        <a href={item.href}>{item.label}</a>
-      </li>
+      <li>{item.href ? <a href={item.href}>{item.label}</a> : item.label}</li>
     ))}
   </ul>
   <a class="release-callout-notes" href={highlightsNotes}>

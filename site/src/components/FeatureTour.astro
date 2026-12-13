@@ -1,6 +1,5 @@
 ---
 import ProductShot from './ProductShot.astro';
-import PreviewTag from './PreviewTag.astro';
 
 interface Feature {
   id: string;
@@ -8,25 +7,22 @@ interface Feature {
   title: string;
   description: string;
   details: string[];
-  /** A docs capture (scripts/docs-screenshots.json). A feature without one shows its keys instead. */
-  image?: string;
-  alt?: string;
-  caption?: string;
-  keys?: { keys: string; action: string }[];
-  preview?: boolean;
+  /** A docs capture (scripts/docs-screenshots.json). */
+  image: string;
+  alt: string;
+  caption: string;
 }
 const features: Feature[] = [
   {
     id: 'triage',
     label: 'Triage',
-    title: 'Start with what needs you',
+    title: 'See what needs you, and act with one key',
     description:
-      'Gnosis watches your review requests and your own PRs. The Overview says what changed and what to do next. Triage then takes you through that work, one PR at a time. Each card shows the checks, what is new since you last looked, and what blocks the merge.',
+      'Gnosis watches your review requests and your own PRs. Triage takes you through them, one PR at a time. Each card shows the checks, what is new since you last looked, and what blocks the merge. One key does the next step, such as Merge, Approve or Reply.',
     details: [
-      'One key does the next action, such as Merge, Approve or Reply',
-      'A notification for each event. It never writes to GitHub.',
+      'A notification when something needs you',
       'A menu bar panel on macOS',
-      'The Open in Gnosis browser extension for GitHub PR pages',
+      'Open in Gnosis, from a PR page on GitHub',
     ],
     image: 'triage',
     alt: 'Triage in Gnosis. On the left, a list of steps grouped as Next up, Ready to merge, To fix and To decide. On the right, a card for the selected PR, Stream build logs to the dashboard, with its briefing, its checks, what is new since you last looked, what blocks the merge, and the buttons Deep review, Approve and Request changes.',
@@ -35,46 +31,40 @@ const features: Feature[] = [
   {
     id: 'changes',
     label: 'Changes',
-    title: 'Work through the changes with one key',
+    title: 'After a push, read only what’s new',
     description:
-      'Expand a file to see each changed function, method or class. Press V to mark what you read as viewed and go to the next change. After the author pushes, only the code that changed comes back.',
+      'Press V to mark a change as read and go to the next one. When the author pushes again, only the code that changed since you read it comes back. The rest stays marked as read.',
     details: [
+      'Changed functions and classes in the file tree',
       'Split or unified diffs',
-      'Moved functions found and counted once',
-      'Quiet changes: hide formatting-only lines',
+      'Hide lines that only change formatting',
     ],
     image: 'review-with-v',
     alt: 'The Gnosis Changes tab. The file tree shows the changed symbols of store.ts, with Imports and flush marked as viewed and gone selected. Beside it, the diffs of store.ts and tasks.ts.',
     caption: 'Review with V: changed symbols in the file tree, two marked as viewed.',
   },
   {
-    id: 'conversation',
-    label: 'Conversation',
-    title: 'The PR, its discussion and what blocks the merge',
-    description:
-      'The description is at the top, then one timeline of pushes, reviews and comments. The header has every action, such as Merge, Update and Review PR, with a chip that sums up checks, reviews and conflicts.',
-    details: ['Edit reviewers, labels and the milestone', 'Disabled actions say why', 'Merge asks you to confirm'],
-    image: 'pr-summary',
-    alt: 'The Conversation tab of a PR in Gnosis. The header shows the title, Open in worktree, the merge state and the buttons Review PR and Merge. A Merge blocked panel names the failing checks. Below it, the PR description with a diagram, and a sidebar with reviewers, labels and checks.',
-    caption: 'The Conversation tab, with the PR header and why the merge is blocked.',
-  },
-  {
     id: 'checks',
     label: 'Checks',
-    title: 'Find out why a check failed',
+    title: 'Know why a PR can’t merge, and fix it',
     description:
-      'See which checks need attention, read job steps and logs, and go from an annotation to the code. Re-run failed or cancelled jobs from Gnosis.',
-    details: ['Failing checks first', 'Job steps, timings and logs', 'List or workflow graph'],
+      'The PR header says what blocks the merge: failing checks, missing reviews or conflicts. Open a failing check to read its steps and logs, and go from an error to the line of code. Then re-run the job from Gnosis.',
+    details: [
+      'Failing checks first, with job steps and logs',
+      'A button that you cannot use says why',
+      'Edit reviewers, labels and the milestone',
+      'Merge asks you to confirm',
+    ],
     image: 'pr-checks-failure',
-    alt: 'The Gnosis Checks tab. A list of checks with three failures, and a selected job with its steps, a failed unit test step, and an annotation that links to src/worker.ts line 35.',
-    caption: 'A check with its job steps and an annotation in the code.',
+    alt: 'The Gnosis Checks tab. The PR header says Approved, merge blocked. A list of checks with three failures, and a selected job with its steps, a failed unit test step, the buttons to re-run jobs, and an annotation that links to src/worker.ts line 35.',
+    caption: 'A failing check with its job steps, and an annotation that links to the code.',
   },
   {
     id: 'conflicts',
     label: 'Conflicts',
-    title: 'Merged when proven, otherwise you decide',
+    title: 'Resolve conflicts without guessing',
     description:
-      'Gnosis merges a conflict only when its checks prove the result. Every other conflict waits for you, with the PR’s change beside main’s. Nothing is pushed until you confirm. In our conflict lab’s 1,235 generated cases, 43% merge correctly and none merges wrongly.',
+      'Gnosis merges a conflict only when it can prove that the result is correct. You decide every other conflict, with the PR’s change beside main’s. Nothing is pushed until you confirm.',
     details: [
       'Keep the PR’s change, main’s, or both',
       'Ask a model, only when you click',
@@ -87,9 +77,9 @@ const features: Feature[] = [
   {
     id: 'stacks',
     label: 'Stacks',
-    title: 'Review a stack or one PR',
+    title: 'Review a stack as one change, or PR by PR',
     description:
-      'See the PRs of a stack in dependency order, and what blocks each one. Read the changes PR by PR, or the whole stack against its base. When you merge the whole stack, all its PRs merge together, or none of them do.',
+      'See the PRs of a stack in order, and what blocks each one. Read the changes PR by PR, or the whole stack against its base. When you merge the whole stack, all its PRs merge together, or none of them do.',
     details: ['Stack and PR overviews', 'Combined or per-PR changes', 'An explanation for each scope'],
     image: 'stack-overview',
     alt: 'A stack overview in Gnosis: three PRs block the stack, with the failing required checks of each PR, then the list of pull requests with their review state and checks.',
@@ -98,19 +88,17 @@ const features: Feature[] = [
   {
     id: 'worktrees',
     label: 'Worktrees',
-    title: 'Run the PR in its own worktree',
+    title: 'Try the PR on your machine in one step',
     description:
-      'Open a PR in a worktree of your local clone, then use the terminal in Gnosis to run it. When the terminal stops writing output, Changes reads the worktree again and keeps your place.',
+      'Open in worktree checks out the PR in its own folder, beside your clone. Your own work stays as it is. Run the PR in the terminal inside Gnosis, or open the folder in your own terminal app.',
     details: [
       'Copy files such as .env into each worktree',
-      'A setup command, such as npm ci',
-      'Or open the worktree in your own terminal app',
+      'Run a setup command, such as npm ci',
+      'Remove the worktree when you are done',
     ],
-    keys: [
-      { keys: '⌘ ⇧ W', action: 'Open the PR in a worktree, or go to its worktree' },
-      { keys: '⌃ `', action: 'Show or hide the terminal. Hidden shells keep running.' },
-    ],
-    preview: true,
+    image: 'worktree-terminal',
+    alt: 'PR #150, Fix reconnect handling after transport shutdown, open on its Worktree tab in Gnosis. The tab shows the changes in the worktree. Below them, the terminal drawer shows npm test with four passing tests.',
+    caption: 'A PR in its own worktree, with a test run in the terminal.',
   },
 ];
 ---
@@ -118,11 +106,11 @@ const features: Feature[] = [
 <section class="feature-tour" id="features" aria-labelledby="features-title" data-feature-tour>
   <div class="frame">
     <div class="section-intro">
-      <h2 id="features-title">Review the code</h2>
+      <h2 id="features-title">Get through your review queue</h2>
       <div>
         <p>
-          Start from what needs you, read the changes, follow the discussion, and see what blocks a merge. These are
-          screenshots of the app with a sample repository.
+          Start from what needs you, read what is new, and get each PR to a merge. These are screenshots of the app with
+          a sample repository.
         </p>
       </div>
     </div>
@@ -142,9 +130,7 @@ const features: Feature[] = [
       >
         <div class="feature-description">
           <div>
-            <h3 id={`feature-title-${feature.id}`}>
-              {feature.title} {feature.preview && <PreviewTag />}
-            </h3>
+            <h3 id={`feature-title-${feature.id}`}>{feature.title}</h3>
             <p>{feature.description}</p>
           </div>
           <ul>
@@ -153,26 +139,7 @@ const features: Feature[] = [
             ))}
           </ul>
         </div>
-        {feature.image ? (
-          <ProductShot name={feature.image} alt={feature.alt!} caption={feature.caption!} />
-        ) : (
-          <figure class="product-shot">
-            <dl class="feature-keys">
-              {feature.keys?.map((key) => (
-                <div>
-                  <dt>
-                    <kbd>{key.keys}</kbd>
-                  </dt>
-                  <dd>{key.action}</dd>
-                </div>
-              ))}
-            </dl>
-            <figcaption>
-              Keys for the worktree and its terminal.
-              <span>⌘ is Ctrl on Windows and Linux</span>
-            </figcaption>
-          </figure>
-        )}
+        <ProductShot name={feature.image} alt={feature.alt} caption={feature.caption} />
       </section>
     ))}
     <p class="feature-more">
