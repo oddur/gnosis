@@ -7606,6 +7606,14 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .pr-action-group { display:inline-flex; align-items:center; gap:8px; }
 /* A stack member's picker shares the row with the tabs, which scroll before they wrap under it. */
 .pr-workspace-navigation:has(.stack-scope-bar) .pr-overview-tabs { flex:1 1 0; min-width:min(18cqw,240px); }
+/* Keep the active tab readable when the stack picker and review controls need most of the row. */
+.pr-summary-page.is-stack .pr-workspace-navigation { row-gap:0; }
+@container review-nav (max-width:950px) {
+  .pr-summary-page.is-stack .pr-workspace-navigation .stack-scope-bar { min-height:38px; border-right:0; }
+  .pr-summary-page.is-stack .pr-workspace-navigation:has(.stack-scope-bar) .pr-overview-tabs {
+    order:1; flex-basis:100%; padding-left:var(--pr-frame-inset);
+  }
+}
 .pr-merge-methods { display:grid; gap:2px; margin:0; padding:0; border:0; min-width:0; }
 .pr-merge-methods legend { margin-bottom:6px; padding:0; font-size:var(--type-control); color:var(--muted-foreground); }
 .pr-merge-methods label { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:4px; font-size:var(--type-control); cursor:pointer; }

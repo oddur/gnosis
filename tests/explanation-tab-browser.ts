@@ -858,6 +858,12 @@ void app.whenReady().then(async () => {
     await wait('innerWidth===640');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     await capture('narrow');
+    assert.equal(await js(`(() => {
+      const tabs = document.querySelector('.pr-summary-page.is-stack .pr-overview-tabs');
+      const active = tabs.querySelector('[data-state=active]').getBoundingClientRect();
+      const bounds = tabs.getBoundingClientRect();
+      return active.left >= bounds.left && active.right <= bounds.right;
+    })()`), true, 'The selected stack tab stays visible after narrowing the reader');
     assert.equal(
       await js(`${share}.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&${share}.querySelector('.explanation-share-label')?.checkVisibility()===false`),
       true,
