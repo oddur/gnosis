@@ -91,30 +91,37 @@ async function launch() {
 }
 
 // Runs in the share page. Returns the page rectangle of the diagram's art, or of the top of the Brief. `keep` is the
-// part of the width to keep, from the left, for a diagram too wide to read at thumbnail size.
-const locate = (diagram, keep = 1) => `(async () => {
+// part of the width to keep, from the left, for a diagram too wide to read at thumbnail size. `withTitle` also keeps
+// the diagram card's title and summary above the diagram.
+const locate = (diagram, keep = 1, withTitle = false) => `(async () => {
   const frame = document.getElementById('reader');
   const doc = frame?.contentDocument;
   if (!doc) return { error: 'The explanation frame is not readable.' };
+  // The thumbnail runs from the top of "from" to the bottom of "target".
   let target;
+  let from;
   if (${JSON.stringify(diagram ?? null)}) {
     const card = [...doc.querySelectorAll('.explanation-diagram-card')].find((card) =>
       card.textContent.includes(${JSON.stringify(diagram ?? '')})
     );
     if (!card) return { error: 'No diagram card has the title ' + ${JSON.stringify(diagram ?? '')} };
-    target = card.querySelector('.explanation-diagram-art') ?? card;
+    // An illustration's stage leaves out its caption and controls. withTitle keeps the card's title and summary.
+    target = card.querySelector('.svg-illustration-stage') ?? card.querySelector('.explanation-diagram-art') ?? card;
+    if (${withTitle}) from = card;
   } else {
     const title = doc.querySelector('h1');
     if (!title) return { error: 'The Brief has no title.' };
     target = title.closest('section, article') ?? title.parentElement;
   }
-  target.scrollIntoView({ block: 'start' });
+  from ??= target;
+  from.scrollIntoView({ block: 'start' });
   await new Promise((resolve) => setTimeout(resolve, 600));
   const outer = frame.getBoundingClientRect();
-  const box = target.getBoundingClientRect();
+  const box = from.getBoundingClientRect();
   const width = Math.min(box.width * ${keep}, 1400);
+  const bottom = target.getBoundingClientRect().bottom;
   // A Brief is long: keep its top, at the card's shape.
-  const height = ${diagram ? 'box.height' : 'Math.min(box.height, width * 0.6)'};
+  const height = ${diagram ? 'bottom - box.top' : 'Math.min(bottom - box.top, width * 0.6)'};
   return { x: box.left + outer.left, y: box.top + outer.top, width, height };
 })()`;
 
@@ -136,7 +143,9 @@ try {
       await pause(500);
     }
     await pause(1500);
-    const box = await browser.js(locate(example.thumbnail?.diagram, example.thumbnail?.keepWidth));
+    const box = await browser.js(
+      locate(example.thumbnail?.diagram, example.thumbnail?.keepWidth, example.thumbnail?.withTitle)
+    );
     if (box.error) {
       console.error(`${example.repo}: ${box.error}`);
       failed = true;

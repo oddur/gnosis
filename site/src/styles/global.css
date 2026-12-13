@@ -408,19 +408,6 @@ code {
   text-align: center;
   color: #5c6c8c;
 }
-.source-link {
-  padding: 10px 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  border-top: 1px solid #d3dced;
-  color: var(--blue);
-}
-.source-link:hover {
-  text-decoration: underline;
-}
 .playback {
   grid-column: 1/-1;
   display: flex;
@@ -571,6 +558,7 @@ code {
 
 .review-section {
   padding-block: 56px;
+  border-top: 1px solid var(--line);
 }
 .download-section {
   padding-block: 48px;
@@ -965,8 +953,7 @@ code {
   .source-pane pre {
     font-size: 12px;
   }
-  .source-heading,
-  .source-link {
+  .source-heading {
     font-size: 12px;
   }
   .playback {
@@ -1583,9 +1570,6 @@ h2 .preview-tag {
   padding-block: 18px;
   border-top: 1px solid var(--line);
 }
-.share-list > div:last-child {
-  grid-column: 1 / -1;
-}
 .share-list dt {
   font-size: 18px;
   font-weight: 550;
@@ -2127,7 +2111,7 @@ h2 .preview-tag {
 /* ---------------------------------------------------------------- opening: the copy above a full-width Brief */
 .product-intro {
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-  align-items: end;
+  align-items: start;
   gap: 32px 64px;
   padding-block: 40px 36px;
 }
@@ -2140,7 +2124,7 @@ h2 .preview-tag {
   margin-top: 24px;
 }
 .intro-facts {
-  grid-template-columns: repeat(2, minmax(0, max-content));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), max-content));
   margin-top: 24px;
 }
 .intro-shot {
@@ -2159,6 +2143,7 @@ h2 .preview-tag {
 }
 @media (max-width: 900px) {
   .product-intro {
+    grid-template-columns: minmax(0, 1fr);
     gap: 20px;
     padding-bottom: 28px;
   }
@@ -2224,7 +2209,7 @@ h2 .preview-tag {
 .showcase-thumb {
   display: grid;
   place-items: center;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 9;
   padding: 10px;
   background: #fdfdfe;
   border-bottom: 1px solid #dbe2f0;
@@ -2243,22 +2228,84 @@ h2 .preview-tag {
   gap: 10px;
   padding: 18px 22px 20px;
 }
+/* The lead runs across the grid, its diagram beside its text. The other five sit in rows of three and two. */
+.showcase-list {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.showcase-item {
+  grid-column: span 2;
+}
+.showcase-item:nth-child(n + 5) {
+  grid-column: span 3;
+}
+.showcase-item.is-lead {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  flex-direction: row;
+}
 .showcase-item.is-lead .showcase-thumb {
-  flex: 1 1 auto;
+  flex: 1.75 1 0;
   aspect-ratio: auto;
-  min-height: 0;
-  padding: 16px 20px;
+  padding: 20px 24px;
+  border-bottom: 0;
+  border-right: 1px solid #dbe2f0;
 }
 .showcase-item.is-lead .showcase-body {
-  flex: none;
-  padding: 22px 28px 24px;
+  flex: 1 1 0;
+  justify-content: center;
+  padding: 28px 32px;
+}
+/* The two wide cards of the last row also put their thumbnail beside their text. */
+.showcase-item:nth-child(n + 5) {
+  flex-direction: row;
+}
+.showcase-item:nth-child(n + 5) .showcase-thumb {
+  flex: 1 1 0;
+  aspect-ratio: auto;
+  border-bottom: 0;
+  border-right: 1px solid #dbe2f0;
+}
+.showcase-item:nth-child(n + 5) .showcase-body {
+  flex: 1 1 0;
 }
 @media (max-width: 900px) {
+  .showcase-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .showcase-item,
+  .showcase-item:nth-child(n + 5) {
+    grid-column: span 1;
+  }
+  .showcase-item:last-child {
+    grid-column: 1 / -1;
+  }
+  .showcase-item.is-lead,
+  .showcase-item:nth-child(n + 5) {
+    flex-direction: column;
+  }
+  .showcase-item.is-lead {
+    grid-column: 1 / -1;
+  }
+  .showcase-item:nth-child(n + 5) .showcase-thumb {
+    flex: none;
+    aspect-ratio: 16 / 9;
+    border-right: 0;
+    border-bottom: 1px solid #dbe2f0;
+  }
   .showcase-item.is-lead .showcase-thumb {
-    aspect-ratio: 2.2;
+    flex: none;
+    padding: 16px;
+    border-right: 0;
+    border-bottom: 1px solid #dbe2f0;
   }
 }
 @media (max-width: 760px) {
+  .showcase-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .showcase-item:last-child {
+    grid-column: auto;
+  }
   .showcase-item.is-lead .showcase-body {
     padding: 18px 20px 20px;
   }

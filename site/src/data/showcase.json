@@ -1,5 +1,5 @@
 {
-  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation. `thumbnail` names the diagram that scripts/showcase-thumbnails.mjs captures for the card (no diagram: the Brief), with its alt text. `keepWidth` keeps only the left part of a wide diagram.",
+  "note": "Explanations of merged PRs in public open-source projects, shared as gnosis.to links. The homepage shows them in this order, in the 'See it on real PRs' section. 'shows' names what to look at in each explanation. `thumbnail` names the diagram that scripts/showcase-thumbnails.mjs captures for the card (no diagram: the Brief), with its alt text. `keepWidth` keeps only the left part of a wide diagram, and `withTitle` keeps the diagram's title and summary.",
   "examples": [
     {
       "repo": "vercel/next.js",
@@ -16,7 +16,8 @@
       ],
       "thumbnail": {
         "diagram": "Per-pool idle reapers",
-        "alt": "Architecture diagram, Per-pool idle reapers. The worker-thread pool and the child-process pool each start their own idle_reaper, which is new. The global WORKER_POOLS and ACTIVE_POOLS registries are marked removed."
+        "alt": "Architecture diagram, Per-pool idle reapers. Each pool starts its own idle_reaper, which holds a weak reference to the idle queue. The worker-thread pool and the child-process pool each spawn one, and the global WORKER_POOLS and ACTIVE_POOLS registries are marked removed.",
+        "withTitle": true
       }
     },
     {
