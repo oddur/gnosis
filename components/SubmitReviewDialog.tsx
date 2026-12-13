@@ -2,9 +2,20 @@ import { CommentMarkdown } from './CommentMarkdown';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { CommitBadge } from './EntityBadge';
 import { useSessionDraft } from '../lib/session-drafts';
-import { useState, useEffect, useRef, useCallback, useId } from 'react';
+import { useState, useEffect, useRef, useCallback, useId, useLayoutEffect } from 'react';
 import { ChangesDraftComment } from './ChangesDraftComment';
-import { AlertTriangle, Check, ExternalLink, ChevronRight } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  CircleAlert,
+  CircleCheck,
+  ExternalLink,
+  FileCode2,
+  MessageSquare,
+  X,
+} from 'lucide-react';
+import { Dialog as DialogPrimitive } from 'radix-ui';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,6 +32,11 @@ import { draftSuggestionTarget } from '@/lib/suggestions';
 
 interface Props {
   open: boolean;
+  docked?: boolean;
+  selected?: string;
+  focusDraft?: { id?: string };
+  onInspect?: (draft: PendingReviewComment) => void;
+  stale?: boolean;
   onOpenChange: (open: boolean) => void;
   comments: PendingReviewComment[];
   prUrl: string;
@@ -34,6 +50,11 @@ interface Props {
 
 export function SubmitReviewDialog({
   open,
+  docked = false,
+  selected,
+  focusDraft,
+  onInspect,
+  stale = false,
   onOpenChange,
   comments,
   prUrl,
@@ -62,6 +83,17 @@ export function SubmitReviewDialog({
   /** The decision last submitted, for Retry after a failure. */
   const lastEvent = useRef<ReviewEvent | undefined>(undefined);
   const decisionId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const opener = useRef(typeof document === 'undefined' ? null : document.activeElement);
+  useLayoutEffect(() => {
+    if (!open || !focusDraft || !panel.current) return;
+    const link = Array.from(panel.current.querySelectorAll<HTMLButtonElement>('[data-review-draft]')).find(
+      (button) => button.dataset.reviewDraft === focusDraft.id
+    );
+    const el = link ?? panel.current.querySelector<HTMLElement>('input[type=radio]:checked');
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [open, focusDraft]);
   const [decision, setDecision] = useState<ReviewEvent>('COMMENT');
   const [busyDraftIds, setBusyDraftIds] = useState<Set<string>>(() => new Set());
   const onDraftBusyChange = useCallback((id: string, busy: boolean) => {
@@ -77,14 +109,20 @@ export function SubmitReviewDialog({
   const needsMessage = decision !== 'APPROVE' && !comments.length;
   const canSubmit =
     !submitting &&
+    !stale &&
     signatureState === 'ready' &&
     !draftsBusy &&
     !(isOwnPr && decision !== 'COMMENT') &&
     (!needsMessage || !!body.trim());
-  const decisions: { value: ReviewEvent; label: string; description: string }[] = [
-    { value: 'COMMENT', label: 'Comment', description: 'Give feedback without approval.' },
-    { value: 'APPROVE', label: 'Approve', description: 'Approve these changes.' },
-    { value: 'REQUEST_CHANGES', label: 'Request changes', description: 'Ask the author to revise these changes.' },
+  const decisions: { value: ReviewEvent; label: string; description: string; icon: typeof MessageSquare }[] = [
+    { value: 'COMMENT', icon: MessageSquare, label: 'Comment', description: 'Give feedback without approval.' },
+    { value: 'APPROVE', icon: CircleCheck, label: 'Approve', description: 'Approve these changes.' },
+    {
+      value: 'REQUEST_CHANGES',
+      icon: CircleAlert,
+      label: 'Request changes',
+      description: 'Ask the author to revise these changes.',
+    },
   ];
 
   async function syncSignature(desired?: boolean) {
@@ -124,19 +162,11 @@ export function SubmitReviewDialog({
     };
   }, [open]);
 
-  // Group comments by file for the summary
-  const fileGroups = new Map<string, PendingReviewComment[]>();
-  for (const c of comments) {
-    const existing = fileGroups.get(c.filePath);
-    if (existing) {
-      existing.push(c);
-    } else {
-      fileGroups.set(c.filePath, [c]);
-    }
-  }
-
+  const fileCount = new Set(comments.map((comment) => comment.filePath)).size;
+  const commentCount = `${comments.length} comment${comments.length === 1 ? '' : 's'}`;
   async function handleSubmit(event: ReviewEvent) {
-    if (pending.current || signaturePending.current || signatureState !== 'ready' || successUrl || draftsBusy) return;
+    if (stale || pending.current || signaturePending.current || signatureState !== 'ready' || successUrl || draftsBusy)
+      return;
     if (event !== 'COMMENT' && isOwnPr) return;
     if (event !== 'APPROVE' && !comments.length && !body.trim()) return;
     pending.current = true;
@@ -210,193 +240,266 @@ export function SubmitReviewDialog({
     );
   }
 
-  return (
-    <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="review-submit-dialog" showCloseButton={!submitting}>
-        <DialogHeader className="review-submit-header">
-          <DialogTitle>{target ? `Review PR #${target[3]}` : 'Submit review'}</DialogTitle>
-          <DialogDescription asChild>
-            <div className="submission-destination">
-              <strong className="submission-title" title={prTitle}>{prTitle}</strong>
-              <a
-                href={prUrl}
-                onClick={(event) => {
-                  event.preventDefault();
-                  void window.electronAPI.openExternal(prUrl);
-                }}
-                aria-label={`Open ${destination} on GitHub`}
-              >
-                {target ? `${target[1]}/${target[2]}` : prUrl} <ExternalLink size={13} aria-hidden="true" />
-              </a>
-              {headSha && (
-                <span title={`Reviewing revision ${headSha}`}>
-                  Revision <CommitBadge sha={headSha} repo={target ? `${target[1]}/${target[2]}` : undefined} />
-                </span>
-              )}
-            </div>
-          </DialogDescription>
-        </DialogHeader>
+  const content = (
+    <>
+      <DialogHeader className="review-submit-header">
+        {docked && (
+          <DialogPrimitive.Close
+            className="review-drawer-close"
+            data-slot="dialog-close"
+            disabled={submitting}
+            aria-label="Close"
+          >
+            <X size={16} aria-hidden="true" />
+          </DialogPrimitive.Close>
+        )}
+        <DialogTitle>{target ? `Review PR #${target[3]}` : 'Submit review'}</DialogTitle>
+        <DialogDescription asChild>
+          <div className="submission-destination">
+            <strong className="submission-title" title={prTitle}>
+              {prTitle}
+            </strong>
+            <a
+              href={prUrl}
+              onClick={(event) => {
+                event.preventDefault();
+                void window.electronAPI.openExternal(prUrl);
+              }}
+              aria-label={`Open ${destination} on GitHub`}
+            >
+              {target ? `${target[1]}/${target[2]}` : prUrl} <ExternalLink size={13} aria-hidden="true" />
+            </a>
+            {headSha && (
+              <span title={`Reviewing revision ${headSha}`}>
+                Revision <CommitBadge sha={headSha} repo={target ? `${target[1]}/${target[2]}` : undefined} />
+              </span>
+            )}
+          </div>
+        </DialogDescription>
+      </DialogHeader>
 
-        <div className="review-submit-body">
-          {!headSha && (
-            <p className="review-submit-notice" role="status">
-              <AlertTriangle size={16} aria-hidden="true" />
-              This saved review has no commit reference. Open the current changes before posting line comments.
+      <div className="review-submit-body">
+        {stale && (
+          <p className="review-submit-notice" role="alert">
+            Drafts refer to a different revision. Close the review and check your drafts before submitting.
+          </p>
+        )}
+        {!headSha && (
+          <p className="review-submit-notice" role="status">
+            <AlertTriangle size={16} aria-hidden="true" />
+            This saved review has no commit reference. Open the current changes before posting line comments.
+          </p>
+        )}
+        <fieldset className="review-decision" disabled={submitting}>
+          <legend>Review decision</legend>
+          {decisions.map((option) => (
+            <label
+              key={option.value}
+              className="review-decision-option"
+              title={option.description}
+              data-selected={decision === option.value}
+            >
+              <input
+                type="radio"
+                name={decisionId}
+                value={option.value}
+                checked={decision === option.value}
+                disabled={isOwnPr && option.value !== 'COMMENT'}
+                aria-describedby={`${decisionId}-${option.value}-description`}
+                onChange={() => {
+                  setDecision(option.value);
+                  setError(null);
+                }}
+              />
+              <option.icon size={14} aria-hidden="true" />
+              <strong>{option.label}</strong>
+              <span className="sr-only" id={`${decisionId}-${option.value}-description`}>
+                {option.description}
+              </span>
+            </label>
+          ))}
+          {isOwnPr && (
+            <p className="review-submit-hint">
+              You can comment on your own PR, but cannot approve it or request changes.
             </p>
           )}
-          <fieldset className="review-decision" disabled={submitting}>
-            <legend>Review decision</legend>
-            {decisions.map((option) => (
-              <label key={option.value} className="review-decision-option" data-selected={decision === option.value}>
-                <input
-                  type="radio"
-                  name={decisionId}
-                  value={option.value}
-                  checked={decision === option.value}
-                  disabled={isOwnPr && option.value !== 'COMMENT'}
-                  aria-describedby={`${decisionId}-${option.value}-description`}
-                  onChange={() => {
-                    setDecision(option.value);
-                    setError(null);
-                  }}
-                />
-                <span>
-                  <strong>{option.label}</strong>
-                  <span id={`${decisionId}-${option.value}-description`}>{option.description}</span>
-                </span>
-              </label>
-            ))}
-            {isOwnPr && (
-              <p className="review-submit-hint">
-                You can comment on your own PR, but cannot approve it or request changes.
-              </p>
-            )}
-          </fieldset>
+        </fieldset>
 
-          <div className="review-submit-message">
-            <label htmlFor="review-summary">
-              Review message <span>{needsMessage ? 'Required' : 'Optional'}</span>
-            </label>
-            <MarkdownCommentEditor
-              id="review-summary"
-              value={body}
-              disabled={submitting}
-              rows={3}
-              maxLength={65536}
-              aria-required={needsMessage}
-              aria-describedby={needsMessage || comments.length ? 'review-message-hint' : undefined}
-              onValueChange={setBody}
-              placeholder={
-                decision === 'REQUEST_CHANGES'
-                  ? 'Describe the changes you need…'
-                  : decision === 'APPROVE'
-                    ? 'Add an approval note…'
-                    : 'Share your feedback…'
-              }
-            />
-            {(needsMessage || comments.length > 0) && (
-              <p id="review-message-hint" className="review-submit-hint">
-                {needsMessage
-                  ? 'Add a message or an inline comment before submitting.'
-                  : 'Your inline comments will be included.'}
-              </p>
-            )}
-          </div>
-
-          {comments.length > 0 && (
-            <section className="review-submit-comments" aria-label="Pending inline comments">
-              <h3>
-                {comments.length} {comments.length === 1 ? 'comment' : 'comments'}{' '}
-                <span>
-                  in {fileGroups.size} {fileGroups.size === 1 ? 'file' : 'files'}
-                </span>
-              </h3>
-              {Array.from(fileGroups.entries()).map(([filePath, fileComments]) => (
-                <details key={filePath} className="review-submit-file" open>
-                  <summary>
-                    <ChevronRight size={14} aria-hidden="true" />
-                    <span>{filePath}</span>
-                    <span className="review-submit-file-count">{fileComments.length}</span>
-                  </summary>
-                  {fileComments.map((comment) => (
-                    <div key={comment.id} className="review-submit-comment">
-                      <div className="review-submit-line">
-                        {comment.side === 'LEFT' ? 'Old' : 'New'}{' '}
-                        {comment.startLine ? `lines ${comment.startLine}–${comment.line}` : `line ${comment.line}`}
-                      </div>
-                      {comment.codeSnippet && (
-                        <pre className="review-submit-snippet">
-                          <code>{comment.codeSnippet}</code>
-                        </pre>
-                      )}
-                      {onEditComment && onRemoveComment ? (
-                        <ChangesDraftComment
-                          comment={comment}
-                          onEdit={onEditComment}
-                          onRemove={onRemoveComment}
-                          disabled={submitting}
-                          onBusyChange={onDraftBusyChange}
-                          suggestionTarget={draftSuggestionTarget(comment)}
-                        />
-                      ) : (
-                        <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown>
-                      )}
-                    </div>
-                  ))}
-                </details>
-              ))}
-            </section>
-          )}
-
-          <label className="review-submit-signature">
-            <input
-              type="checkbox"
-              checked={reviewSignature}
-              disabled={submitting || signatureState === 'loading' || signatureState === 'saving'}
-              onChange={(event) => {
-                void syncSignature(event.target.checked);
-              }}
-            />
-            <span>Add “Reviewed using gnosis.to” signature</span>
+        <div className="review-submit-message">
+          <label htmlFor="review-summary">
+            Review message <span>{needsMessage ? 'Required' : 'Optional'}</span>
           </label>
-          {signatureError && (
-            <div className="review-submit-error" role="alert">
-              <p>{signatureError}</p>
-              <Button variant="link" size="sm" onClick={() => void syncSignature(signatureIntent.current)}>
-                Retry signature setting
-              </Button>
-            </div>
-          )}
-          {error && (
-            // The review was rolled back everywhere it showed. The text and comments stay here for Retry.
-            <div className="review-submit-error write-failure" role="alert">
-              <p>
-                <strong>{failureTitle('submit-review')}</strong> <span className="write-failure-detail">{error}</span>
-              </p>
-              {lastEvent.current && (
-                <div className="write-failure-actions">
-                  <button type="button" disabled={!canSubmit} onClick={() => lastEvent.current && void handleSubmit(lastEvent.current)}>
-                    Retry
-                  </button>
-                </div>
-              )}
-            </div>
+          <MarkdownCommentEditor
+            id="review-summary"
+            value={body}
+            disabled={submitting}
+            rows={3}
+            maxLength={65536}
+            aria-required={needsMessage}
+            aria-describedby={needsMessage ? 'review-message-hint' : undefined}
+            onValueChange={setBody}
+            placeholder={
+              decision === 'REQUEST_CHANGES'
+                ? 'Describe the changes you need…'
+                : decision === 'APPROVE'
+                  ? 'Add an approval note…'
+                  : 'Share your feedback…'
+            }
+          />
+          {needsMessage && (
+            <p id="review-message-hint" className="review-submit-hint">
+              Add a message or an inline comment before submitting.
+            </p>
           )}
         </div>
-        <DialogFooter className="review-submit-footer">
-          <span className="review-submit-hint" role="status">
-            {submitting ? 'Posting to GitHub…' : draftsBusy ? 'Finish editing or removing draft comments before submitting.' : ''}
-          </span>
-          <div>
-            <Button variant="outline" size="sm" onClick={handleClose} disabled={submitting}>
-              Cancel
-            </Button>
-            <Button size="sm" onClick={() => void handleSubmit(decision)} disabled={!canSubmit}>
-              {submitting ? 'Submitting…' : 'Submit review'}
+        <label className="review-submit-signature">
+          <input
+            type="checkbox"
+            checked={reviewSignature}
+            disabled={submitting || signatureState === 'loading' || signatureState === 'saving'}
+            onChange={(event) => {
+              void syncSignature(event.target.checked);
+            }}
+          />
+          <span>Add “Reviewed using gnosis.to” signature</span>
+        </label>
+        {signatureError && (
+          <div className="review-submit-error" role="alert">
+            <p>{signatureError}</p>
+            <Button variant="link" size="sm" onClick={() => void syncSignature(signatureIntent.current)}>
+              Retry signature setting
             </Button>
           </div>
-        </DialogFooter>
-      </DialogContent>
+        )}
+        {comments.length > 0 && (
+          <section className="review-submit-comments" aria-label="Pending inline comments">
+            <div className="review-comments-heading">
+              <strong>Inline comments</strong>
+              <h3>
+                {commentCount} in {fileCount} file{fileCount === 1 ? '' : 's'}
+              </h3>
+            </div>
+            {comments.map((comment) => {
+              const side = comment.side === 'LEFT' ? 'Old' : 'New';
+              const lines = comment.startLine ? `${comment.startLine}–${comment.line}` : comment.line;
+              const location = `${comment.filePath} · ${side} ${comment.startLine ? 'lines' : 'line'} ${lines}`;
+              const label = (
+                <>
+                  <FileCode2 size={14} aria-hidden="true" />
+                  <span>{comment.filePath}</span>
+                  <code>
+                    {side} L{lines}
+                  </code>
+                  {onInspect && <ArrowUpRight size={13} aria-hidden="true" />}
+                </>
+              );
+              return (
+                <div key={comment.id} className="review-submit-comment" data-selected={selected === comment.id}>
+                  {onInspect ? (
+                    <button
+                      type="button"
+                      className="review-submit-line"
+                      data-review-draft={comment.id}
+                      aria-label={`Show in Changes · ${location}`}
+                      title={location}
+                      disabled={submitting}
+                      onClick={() => onInspect(comment)}
+                    >
+                      {label}
+                    </button>
+                  ) : (
+                    <div className="review-submit-line" title={location}>
+                      {label}
+                    </div>
+                  )}
+                  {comment.codeSnippet && (
+                    <pre className="review-submit-snippet">
+                      <code>{comment.codeSnippet}</code>
+                    </pre>
+                  )}
+                  {onEditComment && onRemoveComment ? (
+                    <ChangesDraftComment
+                      comment={comment}
+                      contextLabel={location}
+                      compactActions
+                      onEdit={onEditComment}
+                      onRemove={onRemoveComment}
+                      disabled={submitting}
+                      onBusyChange={onDraftBusyChange}
+                      suggestionTarget={draftSuggestionTarget(comment)}
+                    />
+                  ) : (
+                    <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        )}
+        {error && (
+          // The review was rolled back everywhere it showed. The text and comments stay here for Retry.
+          <div className="review-submit-error write-failure" role="alert">
+            <p>
+              <strong>{failureTitle('submit-review')}</strong> <span className="write-failure-detail">{error}</span>
+            </p>
+            {lastEvent.current && (
+              <div className="write-failure-actions">
+                <button
+                  type="button"
+                  disabled={!canSubmit}
+                  onClick={() => lastEvent.current && void handleSubmit(lastEvent.current)}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <DialogFooter className="review-submit-footer">
+        <span className="review-submit-hint" role="status">
+          {submitting
+            ? 'Posting to GitHub…'
+            : draftsBusy
+              ? 'Finish editing to submit.'
+              : comments.length
+                ? commentCount
+                : ''}
+        </span>
+        <div>
+          <Button variant="outline" size="sm" onClick={handleClose} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={() => void handleSubmit(decision)} disabled={!canSubmit}>
+            {submitting ? 'Submitting…' : 'Submit review'}
+          </Button>
+        </div>
+      </DialogFooter>
+    </>
+  );
+
+  // Outside interactions belong to the diff. Keep the drawer and its draft
+  // mounted until explicitly dismissed, even when focus moves to a code line.
+  return (
+    <Dialog open={open} onOpenChange={handleClose} modal={!docked}>
+      {docked ? (
+        <DialogPrimitive.Content
+          className="review-submit-dialog review-drawer"
+          ref={panel}
+          onInteractOutside={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener.current instanceof HTMLElement && opener.current.isConnected)
+              opener.current.focus({ preventScroll: true });
+          }}
+        >
+          {content}
+        </DialogPrimitive.Content>
+      ) : (
+        <DialogContent className="review-submit-dialog review-standalone" showCloseButton={!submitting}>
+          {content}
+        </DialogContent>
+      )}
     </Dialog>
   );
 }

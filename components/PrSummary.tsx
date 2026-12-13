@@ -1,5 +1,6 @@
 import { hasVisibleNavigationOverlay, SCROLL_INTENT } from '../lib/workspace-navigation';
 import { registerSettled } from '../lib/test-settled';
+import { ReviewDrawerProvider, ReviewWorkspace } from './ReviewDrawer';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
 import { PrDetails } from './PrDetails';
@@ -891,6 +892,10 @@ function PrSummaryContent({
         {/* Kept tabs can retain their portals while suspended. Detach the old target on every tab switch. */}
         {stacked && (tab === 'changes' || tab === 'explanation') && <div key={tab} className="stack-review-slot" ref={setStackSlot} />}
         </div>
+        <ReviewWorkspace onInspect={(file) => {
+          setInitialFile(file);
+          onTabChange('changes');
+        }}>
         <div className="pr-header-notes" ref={setNotes} />
         {/* The header's Drafts and Review PR open here on every other section; Summary shows them in its body. */}
         {!signedOut && !stacked && tab !== 'summary' && tab !== 'changes' && tab !== 'conflicts' && <div className="pr-header-review-panel">{summaryReview.panel}</div>}
@@ -1061,6 +1066,7 @@ function PrSummaryContent({
             />}
           </div>
         </KeptTab>
+        </ReviewWorkspace>
       </main>
     </Tabs.Root>
     </MoveNavigation.Provider>
@@ -1295,5 +1301,11 @@ function scheduleEviction(
 }
 
 export function PrSummary(props: ComponentProps<typeof PrSummaryContent>) {
-  return <ReviewBreadcrumbProvider><PrSummaryContent {...props} /></ReviewBreadcrumbProvider>;
+  return (
+    <ReviewBreadcrumbProvider>
+      <ReviewDrawerProvider key={props.account}>
+        <PrSummaryContent {...props} />
+      </ReviewDrawerProvider>
+    </ReviewBreadcrumbProvider>
+  );
 }

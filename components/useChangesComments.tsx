@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { useSuggestionKey } from '../lib/use-suggestion-draft';
-import { markSessionFinished } from '../lib/session-store';
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import type { PrChanges } from '../lib/pr-changes';
 import type { GitHubReviewThread as Thread } from '../lib/review-threads';
@@ -11,8 +10,9 @@ import { ReviewDraftBoundary, useSessionDraft, useSessionDraftId, writeSessionDr
 import { optimisticWrite } from '../lib/write-failures';
 import { GitHubReviewThread } from './GitHubReviewThread';
 import { ChangesCommentComposer } from './ChangesCommentComposer';
+import { CommentMarkdown } from './CommentMarkdown';
 import { ChangesDraftComment } from './ChangesDraftComment';
-import { SubmitReviewDialog } from './SubmitReviewDialog';
+import { ReviewDrawerContext, ReviewSubmission, type ReviewRequest } from './ReviewDrawer';
 import { Button } from './ui/button';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { applySuggestions, draftSuggestionTarget, hasSuggestion, parseSuggestions, type SuggestionSource } from '../lib/suggestions';
@@ -99,13 +99,11 @@ export function useChangesComments({
   const agentBrief = useAgentBrief(brief?.subjectId ?? '');
   const [composer, setComposer] = useSessionDraft<ComposerLocation | null>(`changes-composer:${account}:${activeKey}`, null);
   const composerId = useSessionDraftId(`changes-composer:${account}:${activeKey}`);
-  const [reviewOpen, setReviewOpen] = useState(false),
-    [draftsOpen, setDraftsOpen] = useState(false),
-    [error, setError] = useState('');
-  const [target, setTarget] = useState<PrChanges>();
-  const submitting = useRef(false);
-  // Drafts in a review being submitted. Main already shows them as sending threads, so they leave the diff at once.
-  const [submittingIds, setSubmittingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const drawer = useContext(ReviewDrawerContext);
+  const [standalone, setStandalone] = useState<ReviewRequest>();
+  const [draftsOpen, setDraftsOpen] = useState(false);
+  const [error, setError] = useState('');
+  const reviewing = drawer?.request?.target.url === url && drawer.request.account === account;
   const writable = enabled && !!account && snapshot?.metadata.state === 'open' && !snapshot.metadata.merged;
   const current = (d: ChangesReviewDraft) =>
     d.headSha === snapshot?.metadata.headSha &&
@@ -249,7 +247,7 @@ export function useChangesComments({
     return a.metadata;
   };
   inline.forEach((t) => t.line !== null && location(t.line, t.diffSide).threads.push(t));
-  drafts.filter((d) => current(d) && d.filePath === path && !submittingIds.has(d.id)).forEach((d) => location(d.line, d.side).drafts.push(d));
+  drafts.filter((d) => current(d) && d.filePath === path).forEach((d) => location(d.line, d.side).drafts.push(d));
   if (brief)
     agentBrief.comments
       .filter((c) => briefAppliesTo(c, brief.pin))
@@ -312,9 +310,20 @@ export function useChangesComments({
     <>
       {metadata.threads.map(renderThread)}
       {metadata.drafts.map((d) => (
-        <div className="changes-pending-comment" key={d.id}>
-          <span>Pending review · Only you can see this</span>
-          <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} {...draftActions(d)} />
+        <div className="changes-pending-comment" key={d.id} data-review-selected={reviewing && drawer.selected === d.id}>
+          <span>
+            Pending review · Only you can see this
+            {reviewing && (
+              <button type="button" className="changes-brief-link" onClick={() => drawer.returnToReview(d.id)}>
+                View in review
+              </button>
+            )}
+          </span>
+          {reviewing ? (
+            <CommentMarkdown suggestion={draftSuggestionTarget(d)}>{d.body}</CommentMarkdown>
+          ) : (
+            <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} {...draftActions(d)} />
+          )}
         </div>
       ))}
       {metadata.brief.map((c) => (
@@ -434,22 +443,23 @@ export function useChangesComments({
       )}
     </>
   );
-  // Keep submission bound to the captured PR even if the file/stack selection changes.
-  const targetDrafts = target && target.url === url ? drafts : [];
+  function openReview() {
+    if (stale.length) {
+      setDraftsOpen(true);
+      return;
+    }
+    if (!writable || !snapshot) {
+      setError('Connect GitHub and open a current, open PR to submit a review.');
+      return;
+    }
+    setDraftsOpen(false);
+    const request = { account, target: { url, metadata: snapshot.metadata }, refresh, onSubmitted };
+    if (drawer) drawer.open(request);
+    else setStandalone(request);
+  }
   return {
     ready: !!account || !!authError,
-    openReview: () => {
-      if (stale.length) {
-        setDraftsOpen(true);
-        return;
-      }
-      if (!writable) {
-        setError('Connect GitHub and open a current, open PR to submit a review.');
-        return;
-      }
-      setTarget(snapshot);
-      setReviewOpen(true);
-    },
+    openReview,
     feedback: error ? (
       <p className="changes-notice" role="alert">
         {error}
@@ -465,13 +475,8 @@ export function useChangesComments({
         : !writable
           ? 'Connect GitHub and open a current, open PR to submit a review.'
           : undefined,
-      toggleDrafts: () => setDraftsOpen((open) => !open),
-      openReview: () => {
-        if (stale.length) setDraftsOpen(true);
-        if (stale.length || !writable) return;
-        setTarget(snapshot);
-        setReviewOpen(true);
-      },
+      toggleDrafts: () => reviewing ? drawer.returnToReview(drafts[0]?.id) : setDraftsOpen((open) => !open),
+      openReview,
     },
     annotations,
     renderAnnotation,
@@ -486,16 +491,13 @@ export function useChangesComments({
     composer,
     controls: (
       <>
-        <Button variant="outline" size="sm" disabled={!account || !snapshot} onClick={() => setDraftsOpen((v) => !v)}>
+        <Button variant="outline" size="sm" disabled={!account || !snapshot} onClick={() => reviewing ? drawer.returnToReview(drafts[0]?.id) : setDraftsOpen((v) => !v)}>
           Drafts{drafts.length ? ` (${drafts.length})` : ''}
         </Button>
         <Button
           size="sm"
           disabled={!writable || !!stale.length}
-          onClick={() => {
-            setTarget(snapshot);
-            setReviewOpen(true);
-          }}
+          onClick={openReview}
         >
           <WorkbenchIcon name="review" />
           <span>
@@ -520,7 +522,7 @@ export function useChangesComments({
             {onOpenChanges && <button onClick={() => onOpenChanges(stale[0].filePath)}>Open Changes to reposition</button>}
           </p>
         )}
-        {draftsOpen && (
+        {draftsOpen && !reviewing && (
           <section className="changes-drafts" aria-label="Pending review comments">
             <header>
               <h3>Pending review · PR #{url.split('/').pop()}</h3>
@@ -543,70 +545,8 @@ export function useChangesComments({
             ))}
           </section>
         )}
-        {reviewOpen && target && target.url === url && (
-          <ReviewDraftBoundary value={`pending-review:${account}:${url}`}>
-            <SubmitReviewDialog
-              key={`${url}:${target.metadata.headSha}:${target.metadata.baseSha}`}
-              open
-              onOpenChange={setReviewOpen}
-              comments={targetDrafts}
-              onEditComment={edit}
-              onRemoveComment={id => change(list => list.filter(d => d.id !== id))}
-              prUrl={url}
-              prTitle={target.metadata.title}
-              headSha={target.metadata.headSha}
-              isOwnPr={snapshot?.metadata.author === account}
-              onSubmit={async (event, body) => {
-                if (submitting.current) throw new Error('Review submission is already in progress.');
-                submitting.current = true;
-                try {
-                  if (
-                    targetDrafts.some(
-                      (d) =>
-                        d.headSha !== target.metadata.headSha ||
-                        d.baseSha !== target.metadata.baseSha ||
-                        d.baseBranch !== target.metadata.baseBranch
-                    )
-                  )
-                    throw new Error('Remove drafts from earlier versions before submitting.');
-                  const ids = new Set(targetDrafts.map((d) => d.id));
-                  setSubmittingIds(ids);
-                  const result = await window.electronAPI.submitReview({
-                    prUrl: url,
-                    headSha: target.metadata.headSha,
-                    baseSha: target.metadata.baseSha,
-                    baseBranch: target.metadata.baseBranch,
-                    event,
-                    body,
-                    comments: targetDrafts.map((d) => ({
-                      path: d.filePath,
-                      line: d.line,
-                      startLine: d.startLine,
-                      side: d.side,
-                      body: d.body,
-                    })),
-                  });
-                  // Once GitHub succeeds, a refresh failure must never offer a duplicate submission.
-                  try {
-                    await change((list) => list.filter((d) => !ids.has(d.id)));
-                  } catch {
-                    setError(
-                      'Review posted. Could not remove the local drafts; remove them before starting another review.'
-                    );
-                  }
-                  // A review submitted on a PR the guided session opened: the session offers the next PR (#596).
-                  // Before the caller's callback, so a callback that throws cannot keep the bar from saying so.
-                  markSessionFinished(url);
-                  onSubmitted?.(url, event);
-                  void refresh(url);
-                  return result;
-                } finally {
-                  submitting.current = false;
-                  setSubmittingIds(new Set());
-                }
-              }}
-            />
-          </ReviewDraftBoundary>
+        {standalone && standalone.target.url === url && (
+          <ReviewSubmission request={standalone} onClose={() => setStandalone(undefined)} />
         )}
       </>
     ),
