@@ -186,7 +186,10 @@ const review: ReviewGuide = {
         },
       ],
       explainer: { ...explainer },
-      reviewChecks: [{ text: 'Does cancellation release the slot before the next producer waits?', filePath: prefix + 'src/command-queue.ts', startLine: 6 }],
+      reviewChecks: [{
+        text: 'Does cancellation release the slot before the next producer waits?',
+        ...(new URLSearchParams(location.search).has('linked-check') ? { filePath: prefix + 'src/command-queue.ts', startLine: 6 } : {}),
+      }],
     },
     {
       ...slide,

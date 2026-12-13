@@ -50,7 +50,7 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   try {
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&linked-check`);
     await waitForWorkbenchQueue(win.webContents);
     await js(
       `window.starts=0;window.loads=0;const start=window.electronAPI.startReview,load=window.electronAPI.loadReview;window.electronAPI.startReview=(...a)=>{window.starts++;return start(...a)};window.electronAPI.loadReview=(...a)=>{window.loads++;return load(...a)};window.notifyQueue=()=>window.dispatchEvent(new CustomEvent('fixture-workbench-change'));window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
@@ -543,6 +543,8 @@ void app.whenReady().then(async () => {
     await click('Save draft');
     await click('Explanation');
     await wait("document.querySelector('.pending-comment-block')?.textContent.includes('cancellation throws')");
+    assert.equal(await js("document.querySelectorAll('.stack-review-slot .explanation-submission').length"), 1);
+    assert.equal(await js("[...document.querySelectorAll('.stack-review-slot button')].filter(b=>b.textContent.includes('Review PR #')).length"), 1);
     // Feedback in either view targets the same PR, not the stack's first member.
     await js(
       `(async()=>{await window.selectOption('[aria-label="PR for review submission"]',window.savedReview.snapshot.subject.members[1].url);})()`

@@ -3600,6 +3600,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 
 /* The review trail shares the title row. Keep its three targets fixed as the active tab and file change. */
 .review-breadcrumbs[data-compact] { flex:none; width:92px; }
+.review-breadcrumbs[data-compact] .breadcrumb-measure { display:none; }
 .review-breadcrumbs[data-compact] > [data-slot=breadcrumb-list] { gap:0; }
 .review-breadcrumbs[data-compact] [data-slot=breadcrumb-separator] { display:none; }
 .review-breadcrumbs[data-compact] [data-slot=breadcrumb-item] { flex:none; max-width:none; }
@@ -7471,7 +7472,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
    review status on the right; they drop under the title when the header is short of room, and the title truncates
    last. Row 2 is the tabs with every action right-aligned. Actions that do not fit go to ⋯, Merge and Review last. */
 .pr-overview-heading { container:review-heading / inline-size; padding:9px var(--pr-frame-inset) 5px; }
-.pr-heading-row { display:grid; grid-template-columns:minmax(0,1fr) fit-content(52%) auto; align-items:center; gap:4px 12px; min-width:0; }
+.pr-heading-row { display:grid; grid-template-columns:minmax(0,1fr) fit-content(54%) auto; align-items:center; gap:4px 12px; min-width:0; }
 .pr-heading-row .pr-title-with-star { flex:0 1 auto; min-width:0; max-width:100%; align-items:center; gap:2px; }
 .pr-heading-row h1 { display:flex; align-items:center; gap:8px; min-width:0; margin-right:4px; font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; color:var(--strong); }
 .pr-heading-row .pr-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -7544,6 +7545,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
   background:var(--primary); color:var(--primary-foreground); border-color:transparent;
   border-left:1px solid color-mix(in srgb,var(--primary-foreground) 25%,transparent); border-radius:0 5px 5px 0;
 }
+.stack-review-slot .review-submit-target .selection-trigger >svg { color:inherit; }
 .stack-review-slot .review-submit-target .selection-value { display:none; }
 .stack-review-slot .explanation-submission > button:has(+ .review-submit-target) { border-radius:5px 0 0 5px; }
 .stack-review-slot [data-variant=outline]:not(:hover), .pr-header-actions [data-collapse-at="2"]:not(:hover) {

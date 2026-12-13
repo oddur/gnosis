@@ -246,7 +246,7 @@ function CheckSource({ path, line, label, open, children }: { path: string; line
         onFocus={(event) => show(event.currentTarget)}
         onBlur={clear}
         onClick={open}
-    >
+      >
         <CornerDownRight size={13} aria-hidden="true" />
         {label} · L{line}
       </button>
@@ -349,7 +349,12 @@ function renderReviewChecks(
     const path = check?.filePath;
     const todo = (
       <CheckTodo storageKey={key} checked={checkedChecks.has(key)} onToggle={onToggleCheck}>
-        {children}
+        {check ? (
+          <span className="cursor-pointer" onClick={(event) => {
+            event.preventDefault(); // Following the source must not toggle the enclosing checkbox.
+            onCheckClick(check);
+          }}>{children}</span>
+        ) : children}
       </CheckTodo>
     );
     if (!path || !check?.startLine) return todo;

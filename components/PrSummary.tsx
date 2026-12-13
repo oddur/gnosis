@@ -888,7 +888,8 @@ function PrSummaryContent({
           {conflictsOpen && <Tabs.Trigger value="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
         </Tabs.List>
         {headerActions}
-        {stacked && <div className="stack-review-slot" ref={setStackSlot} />}
+        {/* Kept tabs can retain their portals while suspended. Detach the old target on every tab switch. */}
+        {stacked && (tab === 'changes' || tab === 'explanation') && <div key={tab} className="stack-review-slot" ref={setStackSlot} />}
         </div>
         <div className="pr-header-notes" ref={setNotes} />
         {/* The header's Drafts and Review PR open here on every other section; Summary shows them in its body. */}

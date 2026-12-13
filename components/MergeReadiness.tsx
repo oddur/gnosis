@@ -96,7 +96,9 @@ function ReadinessChipPopover({ readiness, label, Icon, sourced = false, open: c
       <Popover.Trigger asChild>
         <button type="button" className={`merge-readiness-badge merge-readiness-chip is-${readiness.tone}`} aria-label={`${label}${sourced ? ', as GitHub reports it' : ''}. Merge readiness details`}>
           <Icon size={14} aria-hidden="true" />
-          <span>{label}</span>
+          {label === 'All open PRs meet merge requirements' ? (
+            <span><span className="sr-only">{label}</span><span aria-hidden="true">Requirements met</span></span>
+          ) : <span>{label}</span>}
           {sourced && !label.includes('GitHub') && <span className="merge-readiness-source" aria-hidden="true">GitHub</span>}
           {!!readiness.blockedCount && <span className="merge-readiness-blocked">{readiness.blockedCount} blocked</span>}
           <ChevronDown size={12} aria-hidden="true" className="merge-readiness-chevron" />
