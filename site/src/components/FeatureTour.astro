@@ -17,6 +17,22 @@ interface Feature {
 }
 const features: Feature[] = [
   {
+    id: 'triage',
+    label: 'Triage',
+    title: 'Start with what needs you',
+    description:
+      'Gnosis watches your review requests and your own PRs. The Overview says what changed and what to do next. Triage then takes you through that work, one PR at a time. Each card shows the checks, what is new since you last looked, and what blocks the merge.',
+    details: [
+      'One key does the next action, such as Merge, Approve or Reply',
+      'A notification for each event. It never writes to GitHub.',
+      'A menu bar panel on macOS',
+      'The Open in Gnosis browser extension for GitHub PR pages',
+    ],
+    image: 'triage',
+    alt: 'Triage in Gnosis. On the left, a list of steps grouped as Next up, Ready to merge, To fix and To decide. On the right, a card for the selected PR, Stream build logs to the dashboard, with its briefing, its checks, what is new since you last looked, what blocks the merge, and the buttons Deep review, Approve and Request changes.',
+    caption: 'Triage: the steps on the left, and a card with the next action for the selected PR.',
+  },
+  {
     id: 'changes',
     label: 'Changes',
     title: 'Work through the changes with one key',
@@ -105,8 +121,8 @@ const features: Feature[] = [
       <h2 id="features-title">Review the code</h2>
       <div>
         <p>
-          Read the changes, follow the discussion, and see what blocks a merge. These are screenshots of the app with a
-          sample repository.
+          Start from what needs you, read the changes, follow the discussion, and see what blocks a merge. These are
+          screenshots of the app with a sample repository.
         </p>
       </div>
     </div>
@@ -159,6 +175,11 @@ const features: Feature[] = [
         )}
       </section>
     ))}
+    <p class="feature-more">
+      <strong>Also in the app:</strong> chat about selected code or a section of an explanation, GitHub comments and
+      reviews beside the code, search with <kbd>⌘ K</kbd>, and a token usage report in Settings › Usage.
+      <a href="/docs/">Read the docs</a>
+    </p>
   </div>
 </section>
 

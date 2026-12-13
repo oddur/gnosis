@@ -269,7 +269,10 @@ function cheatsheetShortcuts(repoDir, report) {
       let form;
       if ((form = /^'([^']*)'\s*,/.exec(rest))) keys = form[1];
       else if (
-        (form = /^(?:window\.electronAPI\.platform\s*===\s*'darwin'|isMac\(\)|mac(?:\(\))?)\s*\?\s*'([^']*)'\s*:\s*'[^']*'\s*,/.exec(rest))
+        (form =
+          /^(?:window\.electronAPI\.platform\s*===\s*'darwin'|isMac\(\)|mac(?:\(\))?)\s*\?\s*'([^']*)'\s*:\s*'[^']*'\s*,/.exec(
+            rest
+          ))
       )
         keys = form[1];
       else if ((form = /^DIFF_LAYOUT_KEYS\.(\w+)\s*,/.exec(rest))) keys = layoutKeys[form[1]];

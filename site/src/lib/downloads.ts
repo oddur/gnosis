@@ -60,7 +60,3 @@ export async function getDownloads() {
 }
 
 export const brewCommand = 'brew tap oddur/gnosis && brew install --cask gnosis';
-
-/** The release that the "New in …" band on the homepage describes (components/Highlights.astro). */
-export const highlightsVersion = '0.43';
-export const highlightsNotes = 'https://github.com/oddur/gnosis/releases/tag/v0.43.0';

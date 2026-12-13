@@ -7,6 +7,10 @@
  * picks the 1080p file for wide screens and adds the large Play button over the poster. It turns the native controls
  * on at the first Play, so that they do not cover the captions on the poster. The video never starts by
  * itself.
+ *
+ * The chapter list beside the video becomes a list of buttons that play the video from each chapter's start, and the
+ * chapter that plays gets aria-current. The start times are where the "1 Catch up / 2 Understand / 3 Unblock" stepper
+ * in the video changes (found from the frames of the source video with ffmpeg). Change them when the video changes.
  */
 import Icon from './Icon.astro';
 
@@ -17,17 +21,21 @@ const files = [
   { href: large, label: '1080p (MP4, 13 MB)' },
   { href: small, label: '720p (MP4, 6 MB)' },
 ];
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const chapters = [
   {
     title: 'Catch up',
+    start: 0,
     text: 'The Overview says who waits on you and what happened since yesterday. Triage sorts the PRs into Next up, Ready to merge, To fix and To decide. A small update since you approved shows its size. Press A to approve it.',
   },
   {
     title: 'Understand',
+    start: 29.5,
     text: 'Two ways to review. Changes splits each file into its functions and matches moved code, so only real edits stand out. The explanation starts with the Brief, then puts prose beside each part of the code. After a push, both show only the lines that changed since you last looked.',
   },
   {
     title: 'Unblock',
+    start: 75.75,
     text: 'The Checks tab shows why CI is red. A PR that is approved and green merges from Triage with Enter. At the end, Triage counts what you merged, reviewed, replied to and skipped.',
   },
 ];
@@ -82,12 +90,15 @@ const chapters = [
       </p>
     </div>
     <div class="tour-summary">
-      <ol class="tour-chapters" aria-label="What the tour shows">
+      <ol class="tour-chapters" aria-label="Chapters of the tour">
         {chapters.map((chapter, index) => (
-          <li>
+          <li data-chapter-start={chapter.start}>
             <h3>
-              <span aria-hidden="true">{index + 1}</span>
-              {chapter.title}
+              <span class="tour-chapter-number" aria-hidden="true">
+                {index + 1}
+              </span>
+              <span class="tour-chapter-title">{chapter.title}</span>
+              <span class="tour-chapter-time">{clock(chapter.start)}</span>
             </h3>
             <p>{chapter.text}</p>
           </li>
