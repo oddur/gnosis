@@ -4035,6 +4035,8 @@ button.review-submit-line:hover span { text-decoration:underline; text-underline
 .review-submit-comment .changes-comment-buttons[data-compact=true] { position:absolute; top:9px; right:calc(var(--review-pad) - 5px); display:flex; margin:0; gap:1px; }
 .review-submit-comment .changes-comment-buttons[data-compact=true] button { width:27px; height:26px; padding:0; color:var(--muted-foreground); }
 .review-submit-comment .changes-comment-buttons[data-compact=true] button:hover { color:var(--foreground); }
+/* The diff may use a dark syntax theme in a light workbench, or the reverse. */
+.changes-pending-comment[data-review-selected] { color:var(--foreground); background:var(--card); }
 .changes-pending-comment[data-review-selected] > .github-comment-body { padding:5px 12px 9px; font-size:var(--type-control); }
 .changes-pending-comment[data-review-selected=true] { background:var(--accent); outline:1px solid var(--ring); outline-offset:-1px; }
 .review-submit-notice { display:flex; gap:8px; font-size:var(--type-control); line-height:1.5; color:var(--color-warning); }

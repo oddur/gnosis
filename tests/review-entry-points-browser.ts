@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { contrastRatio } from '../lib/code-contrast';
 import { menuAction } from './entry-menu-helpers';
 
 void app.whenReady().then(async () => {
@@ -117,6 +118,16 @@ void app.whenReady().then(async () => {
         return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === link;
       })()`);
     };
+    // The app theme and the diff theme can be different. Read the rendered
+    // comment itself so a foreground inherited from the diff cannot slip through.
+    const checkDraftContrast = async () => {
+      const colors = await js<[string, string]>(`(() => {
+        const draft = document.querySelector('.changes-pending-comment[data-review-selected=true]');
+        const hex = color => '#' + color.match(/[0-9]+/g).slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+        return [hex(getComputedStyle(draft.querySelector('.github-comment-body p')).color), hex(getComputedStyle(draft).backgroundColor)];
+      })()`);
+      assert.ok(contrastRatio(...colors) >= 4.5, 'The highlighted inline draft remains readable against its selection');
+    };
     const draftLink = ".review-submit-line[data-review-draft=shared-review-draft]";
     await js(`document.querySelector('${draftLink}').click()`);
     await waitForDraftInCode();
@@ -126,8 +137,10 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link').click()");
     await wait(`document.activeElement?.matches('${draftLink}')`);
     await waitForDraftInCode();
+    await checkDraftContrast();
     await capture('drawer-changes-light');
     await js("document.documentElement.classList.add('dark')");
+    await checkDraftContrast();
     await capture('drawer-changes-dark');
     await narrow(640, 740);
     await wait("document.querySelector('.pr-review-split')?.dataset.review==='compact'");
