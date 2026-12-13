@@ -22,19 +22,38 @@ export function useOnboarding(
   const [error, setError] = useState('');
   const writes = useRef<Promise<unknown>>(Promise.resolve());
   const ready = !!prefs;
-  const latest = useRef({ prefs, views, open });
-  latest.current = { prefs, views, open };
+  const latest = useRef({ prefs, views, open, login });
+  latest.current = { prefs, views, open, login };
+  // The saved setup for one account, read once. Starting setup waits for it, so a paused setup is never
+  // replaced by a fresh one; a failed read is forgotten so the next start retries it.
+  const loading = useRef<{ login: string | null; promise: Promise<OnboardingState> } | null>(null);
+  function loadSaved(): Promise<OnboardingState> {
+    const account = latest.current.login;
+    if (loading.current?.login === account) return loading.current.promise;
+    const promise = window.electronAPI.loadOnboarding().then((saved) => {
+      saved = { ...saved, draft: saved.draft ? normalizeSetup(saved.draft) : undefined };
+      if (latest.current.login === account) {
+        current.current = saved;
+        setState(saved);
+        setLoadedFor(account);
+      }
+      return saved;
+    });
+    const entry = { login: account, promise };
+    loading.current = entry;
+    promise.catch(() => {
+      if (loading.current === entry) loading.current = null;
+    });
+    return promise;
+  }
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    void window.electronAPI
-      .loadOnboarding()
-      .then((saved) => {
+    void loadSaved()
+      .then(() => {
         if (!alive || latest.current.open) return;
-        saved = { ...saved, draft: saved.draft ? normalizeSetup(saved.draft) : undefined };
-        current.current = saved;
-        setState(saved);
-        setLoadedFor(login);
+        // The setup as it stands now: a cached load may predate a Finish later.
+        const saved = current.current;
         const preferences = latest.current.prefs;
         // A new installation starts in the workbench. Resume an interrupted wizard only
         // when the user has already started it and hasn't chosen Finish later.
@@ -62,13 +81,11 @@ export function useOnboarding(
       setError('Could not save setup progress. Keep this window open and retry.')
     );
   };
-  const start = () => {
-    if (!prefs) return;
-    setTourOpen(false);
-    setOfferTour(false);
-    setError('');
+  const begin = () => {
+    const preferences = latest.current.prefs;
+    if (!preferences) return;
     const saved = current.current;
-    const fresh = initialSetup(prefs, views);
+    const fresh = initialSetup(preferences, latest.current.views);
     const draft =
       !saved.completed && saved.draft
         ? saved.draft
@@ -82,6 +99,25 @@ export function useOnboarding(
       setError('Could not save setup progress. Try again.')
     );
     setOpen(true);
+  };
+  const start = () => {
+    if (!prefs) return;
+    setTourOpen(false);
+    setOfferTour(false);
+    setError('');
+    // Before the saved setup has loaded, current.current is empty: wait for it, and never write over
+    // the saved setup when it can't be read.
+    if (loadedFor === login) {
+      begin();
+      return;
+    }
+    const account = login;
+    void loadSaved().then(
+      () => {
+        if (latest.current.login === account) begin();
+      },
+      () => setError('Could not load setup progress. Run setup again to retry.')
+    );
   };
   const pause = async () => {
     if (saving) return;

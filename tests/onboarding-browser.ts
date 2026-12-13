@@ -80,6 +80,17 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.github-auth-dialog')");
     await click('Back to conversation');
     await wait("!!document.querySelector('.pr-summary-content[data-state=active]')");
+    // Explanation reads the diff from GitHub too: signed out, it asks for sign-in instead of offering Generate.
+    await js("document.querySelector('.pr-overview-tabs [data-tour=explanation]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))");
+    await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button')");
+    assert.equal(await js("!!document.querySelector('.pr-changes-tab[data-state=active] :is(.explanation-setup-body, .explanation-setup-footer)')"), false);
+    await js("document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button').click()");
+    await wait("!!document.querySelector('.github-auth-dialog')");
+    await click('Close');
+    await wait("!document.querySelector('.github-auth-dialog')");
+    assert.equal(await js('window.generationCalls + window.statusCalls'), 0);
+    await js("document.querySelector('.pr-changes-tab[data-state=active] .explanation-empty-actions button:last-child').click()");
+    await wait("!!document.querySelector('.pr-summary-content[data-state=active]')");
     await click('AI setup');
     await wait("!!document.querySelector('#ai-setup-title')");
     await js("document.querySelector('[data-slot=dialog-close]').click()");

@@ -754,7 +754,7 @@ function PrSummaryContent({
   const signInForCode = (
     <div className="explanation-empty">
       <h2>Sign in to inspect this PR</h2>
-      <p>Gnosis uses your GitHub account to load changed files, commits and checks. The public description is available without signing in.</p>
+      <p>Gnosis uses your GitHub account to load changed files, commits and checks, and to explain the PR. The public description is available without signing in.</p>
       <div className="explanation-empty-actions">
         <Button onClick={onGitHubAuth}>Sign in to GitHub</Button>
         <Button variant="outline" onClick={() => onTabChange('summary')}>Back to conversation</Button>
@@ -965,7 +965,8 @@ function PrSummaryContent({
           )}
         </KeptTab>
         <Tabs.Content value="explanation" className="pr-changes-tab" forceMount>
-          <PrExplanation
+          {/* An explanation reads the diff from GitHub: signed out, ask for sign-in before Generate can fail. */}
+          {signedOut ? signInForCode : <PrExplanation
             item={item}
             entries={explanations}
             destination={explanationJump ?? explanationDestination}
@@ -995,7 +996,7 @@ function PrSummaryContent({
               });
               onTabChange('changes');
             }}
-          />
+          />}
         </Tabs.Content>
         <KeptTab value="summary" tab={tab} visited={visited} arrival={arrival('summary')} className="pr-summary-content conversation-page" ref={page} onScroll={remember}>
           {/* The Conversation page (#418): the briefing and merge readiness, then the PR's timeline beside its details.
