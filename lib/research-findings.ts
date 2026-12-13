@@ -1,6 +1,7 @@
 import type { Effort } from './effort';
 import { findingRefs, splitSentences } from './explanation-grounding';
 import type { ModelId, Provider } from './models';
+import { QUOTE_MAX_CHARACTERS, QUOTE_MIN_CHARACTERS, quotedIn } from './web-text';
 
 /**
  * Research findings (docs: research design Q3): the claim ledger a per-topic researcher returns, and the citation check
@@ -8,6 +9,8 @@ import type { ModelId, Provider } from './models';
  * - The researcher's JSON is parsed strictly: unknown fields are dropped, a malformed finding is rejected whole.
  * - Every citation is checked against the file at its commit: the file must exist there, the lines must be in range.
  *   A finding with any bad citation is dropped. A fact with no citation becomes an open question.
+ * - A web citation (an external question's answer) names a page the run fetched and quotes a passage of it: the page
+ *   must be one this call read, and the passage must be in its text. Otherwise the finding is dropped.
  * - The checked findings' cited lines become grounding material (lib/explanation-grounding.ts `findings`).
  *
  * The clone and the tools that read it come from elsewhere (the research tools). This module only sees them through
@@ -29,6 +32,12 @@ export interface FindingCitation {
   endLine: number;
 }
 
+/** A web page a finding cites: its address, as `web_fetch` read it, and a passage of its text. */
+export interface WebCitation {
+  url: string;
+  quote: string;
+}
+
 export interface Finding {
   /** `F1`, `F2`, …: unique in an explanation once checked (`renumberFindings`). */
   id: string;
@@ -38,6 +47,8 @@ export interface Finding {
   claim: string;
   kind: FindingKind;
   citations: FindingCitation[];
+  /** Web pages it cites, for an external question. Absent when it cites none. */
+  web?: WebCitation[];
   /** How the researcher established it. */
   checked: string;
   /** The 1-based number of the open question it answers, in the call's list (the findings cache keys on it). */
@@ -69,6 +80,24 @@ export interface RawFindings {
   revs?: { repo: string; rev: string }[];
   /** Symbols the `references` tool looked up callers for, for the verification note. */
   callersChecked?: string[];
+  /** What the call's web lookups did, when it had them: the pages read (web citations are checked against them). */
+  web?: {
+    pages: readonly WebPage[];
+    searches: number;
+    /** Queries and addresses the public-names check refused, and the first one's reason. */
+    refused: number;
+    /** Each refusal's reason, in order. */
+    refusals?: string[];
+  };
+  /** Why a call with an external question had no web lookups: the provider cannot run checked ones. */
+  webSkipped?: string;
+}
+
+/** A page a research call read: the address asked for, where it was read after redirects, and its text. */
+export interface WebPage {
+  url: string;
+  finalUrl: string;
+  text: string;
 }
 
 /** The PR a research run is pinned to. */
@@ -117,6 +146,8 @@ export interface ResearchRunOptions {
   model?: ResearchModel;
   /** When the whole research step must end (ms since the epoch): a call's time budget stays inside it. */
   deadline?: number;
+  /** The call has an external question: it may look things up on the web, when its provider can. */
+  web?: boolean;
 }
 
 /** Runs one per-topic researcher with the research tools. Injected: the research tools provide it. */
@@ -145,6 +176,7 @@ export class ResearchOutputError extends Error {
 
 export const MAX_FINDINGS_PER_TOPIC = 12;
 export const MAX_CITATIONS_PER_FINDING = 6;
+export const MAX_WEB_CITATIONS_PER_FINDING = 3;
 /** The longest cited range, in lines: a citation is evidence for one claim, not a whole file. */
 export const MAX_CITED_LINES = 200;
 const MAX_CLAIM = 400;
@@ -174,6 +206,20 @@ function parseCitation(value: unknown): FindingCitation | undefined {
   return { repo, path, rev: rev.toLowerCase(), startLine: start, endLine: end };
 }
 
+function parseWebCitation(value: unknown): WebCitation | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { url, quote } = value as Record<string, unknown>;
+  if (typeof url !== 'string' || url.length > 2000 || typeof quote !== 'string') return undefined;
+  try {
+    if (new URL(url).protocol !== 'https:') return undefined;
+  } catch {
+    return undefined;
+  }
+  const passage = quote.replace(/\s+/g, ' ').trim();
+  if (passage.length < QUOTE_MIN_CHARACTERS || passage.length > QUOTE_MAX_CHARACTERS) return undefined;
+  return { url, quote: passage };
+}
+
 /** One finding, strictly: undefined when any field is malformed. */
 function parseFinding(value: unknown, topicId: string): Finding | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
@@ -197,9 +243,27 @@ function parseFinding(value: unknown, topicId: string): Finding | undefined {
     if (!citation) return undefined;
     citations.push(citation);
   }
+  if (f.web !== undefined && !Array.isArray(f.web)) return undefined;
+  const rawWeb = (f.web as unknown[] | undefined) ?? [];
+  if (rawWeb.length > MAX_WEB_CITATIONS_PER_FINDING) return undefined;
+  const web: WebCitation[] = [];
+  for (const item of rawWeb) {
+    const citation = parseWebCitation(item);
+    if (!citation) return undefined;
+    web.push(citation);
+  }
   // Optional: which open question it answers. Anything but a small positive integer is left out, not rejected.
   const question = Number.isSafeInteger(f.question) && (f.question as number) >= 1 && (f.question as number) <= 99 ? (f.question as number) : undefined;
-  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked, ...(question ? { question } : {}) };
+  return {
+    id: f.id,
+    topicId,
+    claim,
+    kind: f.kind as FindingKind,
+    citations,
+    ...(web.length ? { web } : {}),
+    checked,
+    ...(question ? { question } : {}),
+  };
 }
 
 /** The JSON value of a researcher's answer: the text as JSON, or inside one ```json fence. Nothing is repaired. */
@@ -253,6 +317,8 @@ export interface FindingSource {
   id: string;
   kind: FindingKind;
   path?: string;
+  /** A web citation's page: `text` is its quoted passage. */
+  url?: string;
   text: string;
 }
 
@@ -283,7 +349,20 @@ export interface CitationCheckOptions {
   pr: Pick<ResearchPr, 'repo' | 'baseSha' | 'headSha'>;
   /** Commits of other repositories the tools returned. */
   revs?: readonly { repo: string; rev: string }[];
+  /** Pages the call read: a web citation must quote one of them. Without them, every web citation is bad. */
+  webPages?: readonly WebPage[];
 }
+
+/** An address as the web check compares it: parsed, without its fragment. */
+const pageKey = (url: string) => {
+  try {
+    const parsed = new URL(url);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+};
 
 /** Two commit ids name the same commit: equal, or one a prefix (7+ characters) of the other. */
 const sameRev = (a: string, b: string) => {
@@ -353,6 +432,15 @@ export async function checkFindings(
     return { text: lines.slice(citation.startLine - 1, citation.endLine).join('\n') };
   };
 
+  /** A web citation's problem, or undefined when its page was read and holds the passage. */
+  const badWeb = (citation: WebCitation): string | undefined => {
+    const key = pageKey(citation.url);
+    const pages = (options.webPages ?? []).filter((page) => pageKey(page.url) === key || pageKey(page.finalUrl) === key);
+    if (!pages.length) return `${citation.url}: not a page this research call read`;
+    if (!pages.some((page) => quotedIn(citation.quote, page.text))) return `${citation.url}: the quoted passage is not on the page`;
+    return undefined;
+  };
+
   const counts: FindingCounts = { kept: 0, dropped: 0, downgraded: 0 };
   const kept: Finding[] = [];
   const sources: FindingSource[] = [];
@@ -361,11 +449,15 @@ export async function checkFindings(
   const copies = findings.map((finding) => ({
     ...finding,
     citations: finding.citations.map((citation) => ({ ...citation })),
+    ...(finding.web ? { web: finding.web.map((citation) => ({ ...citation })) } : {}),
   }));
   const results = await Promise.all(copies.map((finding) => Promise.all(finding.citations.map(cited))));
   copies.forEach((finding, index) => {
     const checked = results[index];
-    const bad = checked.flatMap((result) => ('bad' in result ? [result.bad] : []));
+    const bad = [
+      ...checked.flatMap((result) => ('bad' in result ? [result.bad] : [])),
+      ...(finding.web ?? []).flatMap((citation) => badWeb(citation) ?? []),
+    ];
     if (bad.length) {
       counts.dropped++;
       verdicts.push({ id: finding.id, outcome: 'dropped', reason: bad.join('; ') });
@@ -373,7 +465,7 @@ export async function checkFindings(
     }
     const texts = checked.map((result) => ('text' in result ? result.text : ''));
     let kind = finding.kind;
-    if (kind === 'fact' && !finding.citations.length) {
+    if (kind === 'fact' && !finding.citations.length && !finding.web?.length) {
       kind = 'open-question';
       counts.downgraded++;
       verdicts.push({
@@ -385,10 +477,11 @@ export async function checkFindings(
     counts.kept++;
     const out = { ...finding, kind };
     kept.push(out);
-    if (!out.citations.length) sources.push({ id: out.id, kind, text: '' });
+    if (!out.citations.length && !out.web?.length) sources.push({ id: out.id, kind, text: '' });
     out.citations.forEach((citation, at) =>
       sources.push({ id: out.id, kind, path: citation.path, text: texts[at] ?? '' })
     );
+    for (const citation of out.web ?? []) sources.push({ id: out.id, kind, url: citation.url, text: citation.quote });
   });
   return { findings: kept, counts, sources, verdicts };
 }
@@ -420,13 +513,14 @@ export function renumberFindings(
 // ── Saved findings, for the reader ─────────────────────────────────────────
 
 /** A finding as saved with the explanation: what a citation chip needs. Open questions are saved as open points. */
-export type SavedFinding = Pick<Finding, 'id' | 'kind' | 'claim' | 'citations'>;
+export type SavedFinding = Pick<Finding, 'id' | 'kind' | 'claim' | 'citations' | 'web'>;
 
 export const savedFinding = (finding: Finding): SavedFinding => ({
   id: finding.id,
   kind: finding.kind,
   claim: finding.claim,
   citations: finding.citations.map((citation) => ({ ...citation })),
+  ...(finding.web?.length ? { web: finding.web.map((citation) => ({ ...citation })) } : {}),
 });
 
 /** Saved findings, checked when read: anything malformed is left out (fail closed). */

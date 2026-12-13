@@ -85,3 +85,36 @@ export function ResearchSettings({
     </>
   );
 }
+
+/**
+ * Settings › Review: "Web search and context (Claude only)", the single-pass writer's tools (src/main.ts). It applies
+ * only when sections are written in one pass. With "Write sections in parallel" on, the switch is off and disabled:
+ * then research looks things up on the web itself, for external questions only, with every query checked.
+ */
+export function SinglePassWebSetting({
+  enabled,
+  parallel,
+  onChange,
+}: {
+  enabled: boolean;
+  parallel: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <SettingRow
+      label="Web search and context (Claude only)"
+      description={
+        parallel
+          ? 'Applies only when sections are written in one pass. Sections are written in parallel, so “Research before writing” does the web lookups: only for questions about libraries, APIs, CVEs or specs, and each search is checked for names from your code before it is sent.'
+          : 'Applies only when sections are written in one pass, as now. Lets Claude search the web and read GitHub while it writes. More thorough, but slower.'
+      }
+    >
+      <Toggle
+        checked={!parallel && enabled}
+        disabled={parallel}
+        ariaLabel="Web search and context"
+        onChange={() => onChange(!enabled)}
+      />
+    </SettingRow>
+  );
+}

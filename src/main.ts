@@ -287,9 +287,9 @@ import { createCommandApprovals, createOpenInEditor, createProgramResolver, laun
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createResearchRepos } from './research-repo';
-import { createResearchService } from './research-service';
+import { createResearchService, webLookupSupport } from './research-service';
 import { createResearchRunner } from './research-runner';
-import { RESEARCH_MCP_FLAG } from './research-mcp-start';
+import { RESEARCH_HOOK_FLAG, RESEARCH_MCP_FLAG } from './research-mcp-start';
 import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
 import { createTerminalService } from './terminal-service';
@@ -4404,6 +4404,8 @@ async function runExplanationGeneration(
     const researchWanted = researchMode(prefs.researchBeforeWriting) === 'automatic';
     const researchPinned = !worktree && !!prData.baseRepo && !!prData.baseSha && !!prData.headSha;
     const researchOn = prefs.parallelReview && researchWanted && researchPinned;
+    // Web lookups for external questions are on with research, on a provider whose searches Gnosis can check.
+    const researchWeb = webLookupSupport(provider);
     let research: ResearchOutcome | undefined;
     const researchSkip: ResearchSummary['skipped'] = !researchWanted
       ? undefined
@@ -4469,7 +4471,8 @@ async function runExplanationGeneration(
         version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
-        diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}), ...(crossFileOn ? { crossFile: 1, impact: impactSection } : {}),
+        // research 2: the planner marks external questions. web: those questions get web lookups on this provider.
+        diagrams: diagramsMode, ...(researchOn ? { research: 2, ...(researchWeb.available ? { web: 1 } : {}) } : {}), ...(crossFileOn ? { crossFile: 1, impact: impactSection } : {}),
         // An update's planner also sees the kept sections, and places its topics among them.
         ...(update?.push ? { kept: update.kept.map((slide) => [slide.stableId, slide.title]) } : {}),
       }, focus));
@@ -4592,6 +4595,7 @@ async function runExplanationGeneration(
               };
             }),
             ...(crossFileOn ? { crossFile: { impact } } : {}),
+            web: researchWeb,
             pr: {
               repo: prData.baseRepo ?? '',
               baseSha: prData.baseSha,
@@ -6541,7 +6545,11 @@ const research = createResearchService({
   github: () => getGitHubClient(getResolvedToken() ?? ''),
   references: (file, text, symbol) =>
     conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
-  server: () => ({ command: process.execPath, args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG] }),
+  server: () => ({
+    command: process.execPath,
+    args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG],
+    hookArgs: app.isPackaged ? [RESEARCH_HOOK_FLAG] : [app.getAppPath(), RESEARCH_HOOK_FLAG],
+  }),
 });
 // Checked findings kept across PRs and regenerations (lib/research-cache.ts), in one file in the app's data folder.
 // Settings › Research clones › Clear empties it with the clones.

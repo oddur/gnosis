@@ -107,3 +107,35 @@ void test('the clones row shows their size, and Clear empties them', async () =>
   await run(() => root.unmount());
   assert.equal(settings.cloneSize(300 * 1024 * 1024), '300.0MB');
 });
+
+async function mountWeb(props: { enabled: boolean; parallel: boolean; changes: boolean[] }) {
+  document.body.innerHTML = '';
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const { SinglePassWebSetting } = settings;
+  await run(() =>
+    root.render(
+      <SinglePassWebSetting enabled={props.enabled} parallel={props.parallel} onChange={(next) => props.changes.push(next)} />
+    )
+  );
+  return root;
+}
+const webToggle = () => document.querySelector<HTMLButtonElement>('[role=switch][aria-label="Web search and context"]');
+
+void test('the single-pass web setting applies only to one-pass writing; with parallel sections research does the web', async () => {
+  const changes: boolean[] = [];
+  const single = await mountWeb({ enabled: true, parallel: false, changes });
+  assert.equal(webToggle()?.getAttribute('aria-checked'), 'true');
+  assert.equal(webToggle()?.disabled, false);
+  assert.match(document.body.textContent, /one pass/);
+  await run(() => webToggle()?.click());
+  assert.deepEqual(changes, [false]);
+  await run(() => single.unmount());
+
+  const parallel = await mountWeb({ enabled: true, parallel: true, changes });
+  assert.equal(webToggle()?.getAttribute('aria-checked'), 'false');
+  assert.equal(webToggle()?.disabled, true);
+  assert.match(document.body.textContent, /Research before writing/);
+  await run(() => parallel.unmount());
+});

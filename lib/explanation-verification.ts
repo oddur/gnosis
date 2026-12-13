@@ -13,6 +13,9 @@ export interface ExcerptCounts {
  * did from its counts (lib/research-pipeline.ts), or why it was skipped.
  */
 
+/** Distinct refusal reasons a research summary keeps for Activity. */
+export const WEB_REFUSAL_REASONS = 20;
+
 /** What research did, from its counts. */
 export interface ResearchSummary {
   /** Topics researched to the end (their findings were checked). */
@@ -32,6 +35,13 @@ export interface ResearchSummary {
   calls?: number;
   /** Topics whose research call failed or was unavailable, partly answered ones included. */
   failed?: number;
+  /**
+   * What web lookups did, for external questions: searches the check allowed, pages read, and queries or addresses it
+   * refused, with each distinct reason (at most WEB_REFUSAL_REASONS). Absent when no call had web lookups.
+   */
+  web?: { searches: number; pages: number; refused: number; refusals?: string[] };
+  /** Why external questions were researched without the web: the provider cannot run checked web lookups. */
+  webSkipped?: string;
   /**
    * Why research did not run, or stopped early. `tiny` and `docs-only` are the PR-size rule
    * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
@@ -136,6 +146,11 @@ export function researchText(r: ResearchSummary, { stops = true }: { stops?: boo
     `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
   ];
   if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
+  if (r.web)
+    parts.push(
+      `web lookups for external questions: ${r.web.searches} ${r.web.searches === 1 ? 'search' : 'searches'}, ${plural(r.web.pages, 'page')} read${r.web.refused ? `, ${r.web.refused} refused by the public-names check` : ''}`
+    );
+  if (r.webSkipped) parts.push(`no web lookups (${r.webSkipped})`);
   if (r.failed && stops)
     parts.push(
       `research ${r.skipped === 'unavailable' ? 'was unavailable' : 'failed'} for ${plural(r.failed, 'topic')}`
@@ -244,6 +259,27 @@ function readResearch(value: unknown): ResearchSummary | undefined {
     ...(count(r.reused) ? { reused: count(r.reused) } : {}),
     ...(count(r.calls) ? { calls: count(r.calls) } : {}),
     ...(count(r.failed) ? { failed: count(r.failed) } : {}),
+    ...(readWeb(r.web) ? { web: readWeb(r.web) } : {}),
+    ...(typeof r.webSkipped === 'string' && r.webSkipped.length <= 200 ? { webSkipped: r.webSkipped } : {}),
     ...(typeof r.skipped === 'string' && SKIP_REASONS.has(r.skipped) ? { skipped: r.skipped } : {}),
+  };
+}
+
+function readWeb(value: unknown): ResearchSummary['web'] {
+  if (!value || typeof value !== 'object') return undefined;
+  const w = value as Record<string, unknown>;
+  const count = (n: unknown) => (typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined);
+  const searches = count(w.searches);
+  const pages = count(w.pages);
+  const refused = count(w.refused);
+  if (searches === undefined || pages === undefined || refused === undefined) return undefined;
+  const refusals = (Array.isArray(w.refusals) ? w.refusals : [])
+    .filter((reason): reason is string => typeof reason === 'string' && reason.length <= 300)
+    .slice(0, WEB_REFUSAL_REASONS);
+  return {
+    searches,
+    pages,
+    refused,
+    ...(refusals.length ? { refusals } : {}),
   };
 }

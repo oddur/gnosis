@@ -7,7 +7,7 @@ import {
   type CachedTopicAnswer,
   type FindingsCache,
 } from './research-cache';
-import { noteCallers, type ResearchSummary } from './explanation-verification';
+import { noteCallers, WEB_REFUSAL_REASONS, type ResearchSummary } from './explanation-verification';
 import { capOpenPoint, MAX_OPEN_POINTS } from './open-points';
 import {
   checkFindings,
@@ -25,7 +25,7 @@ import {
 } from './research-findings';
 import { topicImpactSection, type ImpactLookups, type ImpactMap } from './impact-map';
 import { researcherMessage, researcherMessageAll, researcherSystem } from './research-prompt';
-import type { QuestionCoverage, TypedQuestion } from './research-questions';
+import { isExternalQuestion, type QuestionCoverage, type TypedQuestion } from './research-questions';
 
 /**
  * The research step (research design Q2, Q5), between planning and writing, behind the "Research before writing"
@@ -248,8 +248,20 @@ export interface ResearchRequest {
    * the impact map in its researcher's message, and what research covered per question (`coverage`).
    */
   crossFile?: { impact?: ImpactMap };
+  /**
+   * Web lookups (lib/research-web-filter.ts): a call with an external question gets them when the provider can run
+   * checked ones. When it cannot, `reason` says why, for Activity and the verification note. Absent: no web lookups.
+   */
+  web?: { available: true } | { available: false; reason: string };
   onEvent?: (event: ResearchEvent) => void;
 }
+
+/**
+ * A question as the findings cache keys it: an external question researched with web lookups gets its own key, so an
+ * answer found without the web is not reused for a run that has it, and the other way round.
+ */
+export const cacheQuestion = (question: string, web: boolean) =>
+  web && isExternalQuestion(question) ? `${question} (web)` : question;
 
 export interface ResearchOutcome {
   /** Checked facts and author claims per topic id, ids unique across the explanation. */
@@ -298,6 +310,16 @@ const SKIPPED_NOTE: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   local: 'Needs a PR; local changes are written without research',
 };
 
+/** "web: 2 searches, 3 pages, 1 refused (“x” names something in this repository)". */
+function webActivity(web: NonNullable<ResearchSummary['web']>): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  // Every reason, so a reader can see what the public-names check refused and why.
+  const refused = web.refused
+    ? `, ${web.refused} refused by the public-names check${web.refusals?.length ? `: ${web.refusals.join('; ')}` : ''}`
+    : '';
+  return `web: ${web.searches} ${web.searches === 1 ? 'search' : 'searches'}, ${plural(web.pages, 'page')}${refused}`;
+}
+
 export function researchActivityNote(summary: ResearchSummary, running = false): string {
   if (!running && summary.skipped && !summary.topics) return SKIPPED_NOTE[summary.skipped];
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -312,6 +334,8 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
     !running && plural(summary.kept, 'finding'),
     !running && summary.dropped > 0 && `${summary.dropped} dropped`,
     !running && summary.failed && `${summary.failed} failed`,
+    !running && summary.web && webActivity(summary.web),
+    !running && summary.webSkipped && `no web lookups: ${summary.webSkipped}`,
     summary.skipped === 'timeout' && 'stopped at 2 min',
   ]
     .filter(Boolean)
@@ -397,6 +421,9 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   let downgraded = 0;
   let unavailable = 0;
   let failed = 0;
+  const webOn = request.web?.available === true;
+  const web = { searches: 0, pages: 0, refused: 0, refusals: new Set<string>(), used: false };
+  let webSkipped: string | undefined;
   const progress = () =>
     request.onEvent?.({
       type: 'progress',
@@ -424,11 +451,18 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     // cache; the budget and the topic's part of the impact map go in the message.
     const impactOf = (t: ResearchTopicInput) => (crossFile ? topicImpactSection(crossFile.impact, t.files) : '');
     const extra = crossFile ? { lookups: maxLookups } : undefined;
+    // Web lookups only for a call that asks an external question, and only when the provider can run checked ones.
+    const external = questions.some(isExternalQuestion);
+    const withWeb = external && webOn;
+    if (external && request.web && !request.web.available) webSkipped ??= request.web.reason;
     const raw = await deps.runResearch(topic, questions, {
       pr: request.pr,
       signal: stop,
       maxLookups,
-      systemPrompt: crossFile ? researcherSystem(undefined, { typed: true }) : researcherSystem(maxLookups),
+      ...(withWeb ? { web: true } : {}),
+      systemPrompt: crossFile
+        ? researcherSystem(undefined, { typed: true, web: withWeb })
+        : researcherSystem(maxLookups, { web: withWeb }),
       content: one
         ? researcherMessage(topic, questions, request.pr, { ...extra, impact: impactOf(job.topics[0].topic) })
         : researcherMessageAll(
@@ -444,6 +478,15 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     for (const item of asked) cover(item.topicId, item.index, 'open');
     calls++;
     lookups += Number.isSafeInteger(raw.lookups) && raw.lookups > 0 ? raw.lookups : 0;
+    if (raw.web) {
+      web.used = true;
+      web.searches += raw.web.searches;
+      web.pages += raw.web.pages.length;
+      web.refused += raw.web.refused;
+      for (const reason of raw.web.refusals ?? [])
+        if (web.refusals.size < WEB_REFUSAL_REASONS) web.refusals.add(reason.slice(0, 300));
+    }
+    if (raw.webSkipped) webSkipped ??= raw.webSkipped;
     callers.push(...noteCallers(raw.callersChecked));
     // The cap is per real topic, applied below: a combined call may return up to the cap for each of its topics.
     const parsed = parseFindings(raw.output, topic.id, Infinity);
@@ -463,7 +506,12 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       capped++;
       return false;
     });
-    const checked = await checkFindings(kept, { readAtRev: deps.readAtRev, pr: request.pr, revs: raw.revs });
+    const checked = await checkFindings(kept, {
+      readAtRev: deps.readAtRev,
+      pr: request.pr,
+      revs: raw.revs,
+      ...(raw.web ? { webPages: raw.web.pages } : {}),
+    });
     if (stopped()) return;
     // A checked fact or author claim answers its question; its id is set once the step numbers the findings.
     if (coverage)
@@ -495,7 +543,13 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     }
     if (cacheContext)
       writes.push(
-        recordAnswers(cacheContext, asked, checked.findings, unsure).catch((error: unknown) => {
+        recordAnswers(
+          cacheContext,
+          // The same key the step reads with: a call that fell back without the web is found next time.
+          asked.map((item) => ({ ...item, question: cacheQuestion(item.question, webOn) })),
+          checked.findings,
+          unsure
+        ).catch((error: unknown) => {
           console.warn(`[research] Could not cache findings: ${error instanceof Error ? error.message : 'failed'}`);
         })
       );
@@ -509,7 +563,11 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       try {
         const answers = await cachedAnswers(
           cacheContext,
-          topics.map((topic) => ({ id: topic.id, files: topic.files, questions: topic.openQuestions ?? [] }))
+          topics.map((topic) => ({
+            id: topic.id,
+            files: topic.files,
+            questions: (topic.openQuestions ?? []).map((question) => cacheQuestion(question, webOn)),
+          }))
         );
         if (stopped()) return;
         for (const [id, answer] of answers) reused.set(id, answer);
@@ -607,6 +665,14 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   }
   if (answeredWhole.size) outcome.summary.reused = done.filter(({ topic }) => answeredWhole.has(topic.id)).length;
   if (calls) outcome.summary.calls = calls;
+  if (web.used)
+    outcome.summary.web = {
+      searches: web.searches,
+      pages: web.pages,
+      refused: web.refused,
+      ...(web.refusals.size ? { refusals: [...web.refusals] } : {}),
+    };
+  if (webSkipped) outcome.summary.webSkipped = webSkipped;
   // Topics whose call never finished: the limit stopped them. A topic partly answered from the cache still counts.
   const asked = jobs.reduce((sum, job) => sum + job.topics.length, 0);
   const timedOut = asked - results.size - unavailable - failed > 0;

@@ -15,7 +15,8 @@ import type { SyntaxDefinition, SyntaxReference } from '../lib/syntax-scope';
 import { FILE_BYTE_LIMIT, type ResearchBudget, type ResearchToolName } from '../lib/research-tools-types';
 import type { Provider } from '../lib/models';
 import type { ResearchRepos } from './research-repo';
-import type { ResearchCallDetail, ResearchService } from './research-service';
+import { webLookupSupport, type ResearchCallDetail, type ResearchService } from './research-service';
+import { CLAUDE_WEB_SEARCH, webSearchQuery } from '../lib/research-mcp-server';
 
 /**
  * The research step's two injected functions (lib/research-pipeline.ts `ResearchDeps`), built on the research service
@@ -72,17 +73,31 @@ export interface ResearchToolCall {
   error?: string;
 }
 
-/** The research budget for one call: its tool uses, result bytes and the time left before the step's deadline. */
+/**
+ * A web call's pages and searches, scaled with its lookups (the research tier): 3 pages for a small PR's call or a
+ * routine topic, up to 6 for a large risky one; 2 or 3 searches.
+ */
+export function webCaps(lookups: number): { webPages: number; webSearches: number } {
+  const webPages = Math.min(6, Math.max(3, Math.round(lookups / 4)));
+  return { webPages, webSearches: webPages >= 5 ? 3 : 2 };
+}
+
+/**
+ * The research budget for one call: its tool uses, result bytes and the time left before the step's deadline, and
+ * its web pages and searches when it has web lookups.
+ */
 export function researchCallBudget(
-  options: Pick<ResearchRunOptions, 'maxLookups' | 'deadline'>,
+  options: Pick<ResearchRunOptions, 'maxLookups' | 'deadline'> & { web?: boolean },
   now: number
 ): ResearchBudget {
   const left =
     options.deadline === undefined ? RESEARCH_CALL_WALL_MS : options.deadline - now - RESEARCH_WRITE_MARGIN_MS;
+  const toolUses = Math.max(1, Math.floor(options.maxLookups));
   return {
-    toolUses: Math.max(1, Math.floor(options.maxLookups)),
+    toolUses,
     resultBytes: RESEARCH_RESULT_BYTES,
     wallMs: Math.max(MIN_WALL_MS, Math.min(RESEARCH_CALL_WALL_MS, left)),
+    ...(options.web ? webCaps(toolUses) : {}),
   };
 }
 
@@ -100,14 +115,15 @@ export function resultRevs(result: unknown, found: { repo: string; rev: string }
   return found;
 }
 
+const WEB_FLAGS_UNKNOWN = 'This CLI version cannot run checked web searches.';
+
 /** Whether a provider error says research cannot run with this CLI: it is missing, or it does not know the flags. */
 function unavailableReason(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : String(error);
   if (/CLI not found/i.test(message)) return message.slice(0, 200);
-  if (
-    /unknown|unexpected|unrecognized|not supported|invalid option/i.test(message) &&
-    /mcp|--tools|allowedTools|-c\b/i.test(message)
-  )
+  const unknownFlag = /unknown|unexpected|unrecognized|not supported|invalid option/i.test(message);
+  if (unknownFlag && /--settings|permission-prompts/i.test(message)) return WEB_FLAGS_UNKNOWN;
+  if (unknownFlag && /mcp|--tools|allowedTools|-c\b/i.test(message))
     return 'This CLI version cannot use the research tools.';
   return undefined;
 }
@@ -139,7 +155,12 @@ export function createResearchRunner(
   /** Other repositories' commits the tools returned, by `repo\0rev`. */
   const otherRevs = new Map<string, { repo: string; rev: string }>();
 
-  const runResearch: RunResearch = async (topic, _questions, options) => {
+  /** One researcher call, with web lookups or without. */
+  const runOnce = async (
+    topic: Parameters<RunResearch>[0],
+    options: Parameters<RunResearch>[2],
+    web: boolean
+  ): Promise<RawFindings> => {
     const { pr, signal } = options;
     signal.throwIfAborted();
     if (!options.model) throw new ResearchUnavailableError('No model is selected for research.');
@@ -160,9 +181,10 @@ export function createResearchRunner(
         touchedPaths: pr.touchedPaths?.length ? pr.touchedPaths : topic.files,
       },
       // Read once the clone is ready: preparing it must not eat into the researcher's time.
-      budget: () => researchCallBudget(options, now()),
+      budget: () => researchCallBudget({ ...options, web }, now()),
       provider: options.model.provider,
       signal,
+      ...(web ? { web: { message: options.content, ...(pr.description ? { description: pr.description } : {}) } } : {}),
       ...(deps.onToolCall
         ? {
             onCall: (tool: ResearchToolName, outcome: ResearchToolCall['outcome'], detail: ResearchCallDetail) => {
@@ -184,6 +206,8 @@ export function createResearchRunner(
       throw new ResearchUnavailableError(run.reason);
     }
     remember(pins, `${pr.repo.toLowerCase()}\0${baseSha}\0${headSha}`, { repo: pr.repo, baseSha, headSha }, PIN_LIMIT);
+    // Every WebSearch the stream shows, and whether it returned a result: each must be a query the check allowed.
+    const searches = new Map<string, { query: string | undefined; ran: boolean }>();
     try {
       let output: string;
       try {
@@ -197,12 +221,35 @@ export function createResearchRunner(
           isolated: true,
           researchTools: run.tools,
           signal,
+          onToolCall: (call) => {
+            if (call.name === CLAUDE_WEB_SEARCH && call.id)
+              // A search with any input beside its query has no allowed query: if it ran, the backstop catches it.
+              searches.set(call.id, { query: webSearchQuery(call.input), ran: false });
+          },
+          onToolResult: (result) => {
+            const search = searches.get(result.id);
+            if (!search || result.isError) return;
+            search.ran = true;
+            // A checked search's results are where web_fetch may go next.
+            if (search.query !== undefined && run.web()?.searches.includes(search.query)) run.searchResults(result.output);
+          },
         });
       } catch (error) {
         signal.throwIfAborted();
         const reason = unavailableReason(error);
         if (reason) throw new ResearchUnavailableError(reason);
         throw error;
+      }
+      const log = run.web();
+      // The backstop: a search that ran without the check allowing its query means the hook did not hold. The call's
+      // answer is thrown away, so nothing it found reaches the explanation.
+      const allowed = log?.searches ?? [];
+      const unchecked = [...searches.values()].filter(
+        (search) => search.ran && (search.query === undefined || !allowed.includes(search.query))
+      );
+      if (unchecked.length) {
+        console.warn(`[research] ${topic.id}: ${unchecked.length} web searches ran without Gnosis's check.`);
+        throw new Error('A web search ran without Gnosis’s check, so this call’s findings were discarded');
       }
       const found = [...revs.values()];
       for (const rev of found)
@@ -213,10 +260,38 @@ export function createResearchRunner(
         lookups: run.used().toolUses,
         revs: found,
         callersChecked: [...callers],
+        ...(log
+          ? {
+              web: {
+                pages: log.pages,
+                searches: log.searches.length,
+                refused: log.refused.length,
+                ...(log.refused.length ? { refusals: [...log.refused] } : {}),
+              },
+            }
+          : {}),
       };
       return raw;
     } finally {
       await run.dispose();
+    }
+  };
+
+  const runResearch: RunResearch = async (topic, _questions, options) => {
+    // Web lookups only for a call with an external question, and only on a provider whose searches Gnosis checks.
+    if (!options.web || !options.model) return runOnce(topic, options, false);
+    const support = webLookupSupport(options.model.provider);
+    if (!support.available) return { ...(await runOnce(topic, options, false)), webSkipped: support.reason };
+    try {
+      return await runOnce(topic, options, true);
+    } catch (error) {
+      // A CLI too old for the web run's flags fails before any model call: research goes on without the web.
+      if (!(error instanceof ResearchUnavailableError) || options.signal.aborted) throw error;
+      if (error.message !== WEB_FLAGS_UNKNOWN) throw error;
+      return {
+        ...(await runOnce(topic, options, false)),
+        webSkipped: 'this Claude version cannot run checked web searches',
+      };
     }
   };
 

@@ -5,8 +5,10 @@
  */
 import { app } from 'electron';
 import { startSingleInstance } from './single-instance';
-import { RESEARCH_MCP_FLAG, startResearchMcpMode } from './research-mcp-start';
+import { RESEARCH_HOOK_FLAG, RESEARCH_MCP_FLAG, startResearchMcpMode } from './research-mcp-start';
 
 export const instance = process.argv.includes(RESEARCH_MCP_FLAG)
   ? startResearchMcpMode(app)
-  : startSingleInstance(app, { env: process.env, argv: process.argv, execPath: process.execPath });
+  : process.argv.includes(RESEARCH_HOOK_FLAG)
+    ? startResearchMcpMode(app, 'hook')
+    : startSingleInstance(app, { env: process.env, argv: process.argv, execPath: process.execPath });

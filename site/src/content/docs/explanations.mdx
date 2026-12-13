@@ -61,7 +61,15 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 - the PR's comments and reviews, and related issues and PRs
 - on a private repository: issues and files from other repositories of the same owner, and from repositories that the PR discussion names
 
-**Web search and context.** <Setting name="Web search and context (Claude only)" section="Review" /> applies only when <Setting name="Write sections in parallel" section="Review" /> is off. Parallel writing is on by default. When the setting applies, Claude can search the web. Claude can also read GitHub with your GitHub token: files, code search, issues, PR comments and reviews, and commits. This includes every repository that your token can read.
+**Web lookups in research.** Research uses the web only for a question about something outside the repository: a library, an API, a CVE, a spec, or the behavior of a framework. Other questions use only your code and GitHub.
+
+- Claude searches the web with its own search tool. Gnosis reads each web page itself, only over https, and only from public hosts.
+- Gnosis reads a page only if it came from the search results of the same research request, or if it is on a known documentation, standards or package site.
+- A search query or a web address can contain only public names: package names, versions, public API names and error strings. Before a query goes out, Gnosis checks it in code. Gnosis refuses a query that contains a file path, code, a name that comes from your repository, or data that looks encoded, such as long hex or digit strings. Activity shows how many queries and addresses the check refused, and the reason for each.
+- Each web finding cites its page and quotes a passage from it. Gnosis checks that the passage is on the page that it read. If the passage is not on the page, Gnosis drops the finding.
+- Codex gets no web lookups, because Gnosis cannot check the queries of Codex before they go out. Activity and the verification note tell you this.
+
+**Web search and context.** <Setting name="Web search and context (Claude only)" section="Review" /> applies only when <Setting name="Write sections in parallel" section="Review" /> is off. Parallel writing is on by default. Then the setting is disabled, and research does the web lookups. When the setting applies, Claude can search the web. Claude can also read GitHub with your GitHub token: files, code search, issues, PR comments and reviews, and commits. This includes every repository that your token can read.
 
 Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
 

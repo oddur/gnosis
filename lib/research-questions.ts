@@ -25,7 +25,20 @@ export interface TypedQuestion {
   target: string;
   /** The question in the planner's words: its default for the kind when the planner gave none. */
   question: string;
+  /**
+   * About something outside the repository: a library, an API, a CVE, a spec or a framework's behaviour. Only such a
+   * question's research call may look things up on the web (lib/research-web-filter.ts).
+   */
+  external?: boolean;
 }
+
+/** The marker an external question's text starts with: what research reads to give its call web lookups. */
+export const EXTERNAL_MARKER = '[external]';
+/** Whether a question's text is marked external. */
+export const isExternalQuestion = (text: string) => text.trimStart().toLowerCase().startsWith(EXTERNAL_MARKER);
+/** A question's text without its external marker. */
+const unmarked = (text: string) =>
+  isExternalQuestion(text) ? text.trimStart().slice(EXTERNAL_MARKER.length).trim() : text;
 
 /** What each kind asks, as one short question: the default wording, and what the planner's list says. */
 export const QUESTION_KIND_ASKS: Record<ResearchQuestionKind, string> = {
@@ -73,17 +86,27 @@ export function normalizeTypedQuestions(value: unknown): TypedQuestion[] | undef
   for (const raw of value) {
     let question: TypedQuestion | undefined;
     if (typeof raw === 'string') {
-      const text = oneLine(raw);
-      if (text && text.length <= MAX_QUESTION) question = { kind: 'other', target: '', question: text };
+      const text = oneLine(unmarked(raw));
+      if (text && text.length <= MAX_QUESTION)
+        question = {
+          kind: 'other',
+          target: '',
+          question: text,
+          ...(isExternalQuestion(raw) ? { external: true } : {}),
+        };
     } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const item = raw as Record<string, unknown>;
       const kind = typeof item.kind === 'string' ? item.kind.trim().toLowerCase() : '';
       const target = typeof item.target === 'string' ? oneLine(item.target).replace(/^`|`$/g, '') : '';
-      const asked = typeof item.question === 'string' ? oneLine(item.question) : '';
+      const asked = typeof item.question === 'string' ? oneLine(unmarked(item.question)) : '';
+      // Only a literal true marks a question external: anything else reads as internal (no web).
+      const external =
+        item.external === true || (typeof item.question === 'string' && isExternalQuestion(item.question));
       if (asked.length > MAX_QUESTION || target.length > MAX_TARGET) continue;
       if (isResearchQuestionKind(kind)) {
         if (target) question = { kind, target, question: asked || QUESTION_KIND_ASKS[kind] };
       } else if (kind === 'other' && asked) question = { kind: 'other', target, question: asked };
+      if (question && external) question.external = true;
     }
     if (!question) continue;
     const key =
@@ -101,23 +124,34 @@ export function normalizeTypedQuestions(value: unknown): TypedQuestion[] | undef
  * `[callers-contract] orderTotal: Do its callers … ?`. An `other` question is its own text.
  */
 export function questionText(question: TypedQuestion): string {
-  if (question.kind === 'other')
-    return question.target ? `${question.question} (about ${question.target})` : question.question;
-  return `[${question.kind}] ${question.target}: ${question.question}`;
+  const text =
+    question.kind === 'other'
+      ? question.target
+        ? `${question.question} (about ${question.target})`
+        : question.question
+      : `[${question.kind}] ${question.target}: ${question.question}`;
+  return question.external ? `${EXTERNAL_MARKER} ${text}` : text;
 }
+
+/**
+ * The planner's rule for external questions, in both question directives: what counts as external, and that the
+ * question names public things only, since its words may become a web search.
+ */
+export const PLANNER_EXTERNAL_RULE = `Mark a question external when the answer is outside this repository: how a library or framework behaves, an API's contract, a CVE, a spec. Only external questions get web lookups. Write an external question with public names only (package names, versions, public API names, error strings), never code, file paths or this repository's own names.`;
 
 /** The planner's directive for typed questions (cross-file research on), in place of the free-form one. */
 export const PLANNER_TYPED_QUESTIONS_DIRECTIVE = `OPEN QUESTIONS per topic: at most 3, only for what the diff alone cannot answer and a reviewer needs. Each has a "kind" from this list, a "target" (the symbol or path it is about, as the diff or <impact_map> names it), and an optional short "question":
 ${RESEARCH_QUESTION_KINDS.map((kind) => `- "${kind}": ${QUESTION_KIND_ASKS[kind]}`).join('\n')}
 - "other": anything else; then "question" is required. Use it only when no kind fits.
+Set "external": true on a question about something outside the repository. ${PLANNER_EXTERNAL_RULE}
 Prefer a kind the <impact_map> points to: callers outside the diff (callers-contract), implementers (callers-contract), readers of a changed key (config-readers), uses of a removed symbol (removed-dependents), no test found (tested). Do not ask about style, naming, or anything the diff already shows. Return [] when the diff answers it: most topics need none, and each question costs research.`;
 
 /** The planner schema's field for typed open questions. */
-export const TYPED_QUESTIONS_SCHEMA_FIELD = `      "openQuestions": [{ "kind": ${[...RESEARCH_QUESTION_KINDS, 'other'].map((kind) => `"${kind}"`).join(' | ')}, "target": string, "question": string }]`;
+export const TYPED_QUESTIONS_SCHEMA_FIELD = `      "openQuestions": [{ "kind": ${[...RESEARCH_QUESTION_KINDS, 'other'].map((kind) => `"${kind}"`).join(' | ')}, "target": string, "question": string, "external": boolean }]`;
 
 /** The researcher's recipes, one line per kind: the system prompt's QUESTION KINDS section. */
 export function questionRecipesSection(): string {
-  return `QUESTION KINDS: each open question starts with its kind in brackets and its target. Follow the kind's recipe, then go on to the next question:
+  return `QUESTION KINDS: each open question starts with its kind in brackets and its target (an external one with ${EXTERNAL_MARKER} first). Follow the kind's recipe, then go on to the next question:
 ${[...RESEARCH_QUESTION_KINDS, 'other' as const].map((kind) => `- ${kind}: ${QUESTION_RECIPES[kind]}`).join('\n')}`;
 }
 
