@@ -2,6 +2,7 @@ import dns from 'node:dns';
 import https from 'node:https';
 import net from 'node:net';
 import type { IncomingMessage } from 'node:http';
+import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { ResearchToolError } from '../lib/research-tools';
 import {
@@ -133,36 +134,50 @@ async function open(url: URL, deps: WebFetchDeps, signal: AbortSignal): Promise<
   });
 }
 
-/** The body, decompressed, up to `limit` bytes: `truncated` when there was more. */
-async function body(response: IncomingMessage, limit: number): Promise<{ bytes: Buffer; truncated: boolean }> {
+/**
+ * The body, decompressed, up to `limit` bytes: `truncated` when there was more. The response and its decompressor run
+ * in one pipeline with the read's signal, so a timeout or a failure on either side rejects the read and destroys both.
+ */
+async function body(
+  response: IncomingMessage,
+  limit: number,
+  signal: AbortSignal
+): Promise<{ bytes: Buffer; truncated: boolean }> {
   const encoding = (response.headers['content-encoding'] ?? '').toLowerCase().trim();
-  const stream =
+  const decompress =
     encoding === 'gzip' || encoding === 'x-gzip'
-      ? response.pipe(zlib.createGunzip())
+      ? zlib.createGunzip()
       : encoding === 'deflate'
-        ? response.pipe(zlib.createInflate())
+        ? zlib.createInflate()
         : encoding === 'br'
-          ? response.pipe(zlib.createBrotliDecompress())
-          : encoding === '' || encoding === 'identity'
-            ? response
-            : fail(`The page uses an encoding Gnosis does not read (${encoding.slice(0, 40)}).`);
+          ? zlib.createBrotliDecompress()
+          : undefined;
+  if (!decompress && encoding !== '' && encoding !== 'identity') {
+    response.destroy();
+    return fail(`The page uses an encoding Gnosis does not read (${encoding.slice(0, 40)}).`);
+  }
   const chunks: Buffer[] = [];
   let size = 0;
-  try {
-    for await (const chunk of stream as AsyncIterable<Buffer>) {
+  let truncated = false;
+  const collect = async (source: AsyncIterable<Buffer>) => {
+    for await (const chunk of source) {
       const room = limit - size;
       chunks.push(chunk.subarray(0, room));
       size += Math.min(chunk.length, room);
-      if (chunk.length >= room) {
-        response.destroy();
-        return { bytes: Buffer.concat(chunks), truncated: true };
+      if (chunk.length > room) {
+        truncated = true;
+        return;
       }
     }
+  };
+  try {
+    if (decompress) await pipeline(response, decompress, collect, { signal });
+    else await pipeline(response, collect, { signal });
   } catch (error) {
-    if (size > 0) return { bytes: Buffer.concat(chunks), truncated: true };
-    throw error;
+    // Stopping early at the limit closes the streams before they end: that is the limit, not a failure.
+    if (!truncated || signal.aborted) throw error;
   }
-  return { bytes: Buffer.concat(chunks), truncated: false };
+  return { bytes: Buffer.concat(chunks), truncated };
 }
 
 function decode(bytes: Buffer, contentType: string): string {
@@ -207,7 +222,7 @@ export async function fetchWebPage(
         response.resume();
         return fail(`The page is ${type || 'of no stated type'}, not text.`);
       }
-      const read = await body(response, WEB_BYTE_LIMIT);
+      const read = await body(response, WEB_BYTE_LIMIT, signal);
       const raw = decode(read.bytes, contentType);
       const page = /html|xml/i.test(type) ? htmlText(raw) : { title: '', text: tidy(raw) };
       const truncated = read.truncated || page.text.length > WEB_TEXT_LIMIT;

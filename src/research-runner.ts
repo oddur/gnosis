@@ -16,7 +16,7 @@ import { FILE_BYTE_LIMIT, type ResearchBudget, type ResearchToolName } from '../
 import type { Provider } from '../lib/models';
 import type { ResearchRepos } from './research-repo';
 import { webLookupSupport, type ResearchCallDetail, type ResearchService } from './research-service';
-import { CLAUDE_WEB_SEARCH } from '../lib/research-mcp-server';
+import { CLAUDE_WEB_SEARCH, webSearchQuery } from '../lib/research-mcp-server';
 
 /**
  * The research step's two injected functions (lib/research-pipeline.ts `ResearchDeps`), built on the research service
@@ -207,7 +207,7 @@ export function createResearchRunner(
     }
     remember(pins, `${pr.repo.toLowerCase()}\0${baseSha}\0${headSha}`, { repo: pr.repo, baseSha, headSha }, PIN_LIMIT);
     // Every WebSearch the stream shows, and whether it returned a result: each must be a query the check allowed.
-    const searches = new Map<string, { query: string; ran: boolean }>();
+    const searches = new Map<string, { query: string | undefined; ran: boolean }>();
     try {
       let output: string;
       try {
@@ -223,7 +223,8 @@ export function createResearchRunner(
           signal,
           onToolCall: (call) => {
             if (call.name === CLAUDE_WEB_SEARCH && call.id)
-              searches.set(call.id, { query: typeof call.input?.query === 'string' ? call.input.query : '', ran: false });
+              // A search with any input beside its query has no allowed query: if it ran, the backstop catches it.
+              searches.set(call.id, { query: webSearchQuery(call.input), ran: false });
           },
           onToolResult: (result) => {
             const search = searches.get(result.id);
@@ -240,7 +241,9 @@ export function createResearchRunner(
       // The backstop: a search that ran without the check allowing its query means the hook did not hold. The call's
       // answer is thrown away, so nothing it found reaches the explanation.
       const allowed = log?.searches ?? [];
-      const unchecked = [...searches.values()].filter((search) => search.ran && !allowed.includes(search.query));
+      const unchecked = [...searches.values()].filter(
+        (search) => search.ran && (search.query === undefined || !allowed.includes(search.query))
+      );
       if (unchecked.length) {
         console.warn(`[research] ${topic.id}: ${unchecked.length} web searches ran without Gnosis's check.`);
         throw new Error('A web search ran without Gnosis’s check, so this call’s findings were discarded');

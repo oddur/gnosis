@@ -543,7 +543,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       writes.push(
         recordAnswers(
           cacheContext,
-          asked.map((item) => ({ ...item, question: cacheQuestion(item.question, webOn) })),
+          // Keyed by whether this call really had web lookups, not by whether the step allowed them.
+          asked.map((item) => ({ ...item, question: cacheQuestion(item.question, !!raw.web && !raw.webSkipped) })),
           checked.findings,
           unsure
         ).catch((error: unknown) => {

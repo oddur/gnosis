@@ -44,6 +44,8 @@ export interface WebFilterInput {
   dependencies: readonly string[];
   /** Built-in names that are public whatever the repository: modules, globals, errno codes. */
   builtins?: readonly string[];
+  /** Built-in module names (`fs`, `node:fs`): a name imported from one of them is public, like a dependency's. */
+  builtinModules?: readonly string[];
 }
 
 export const WEB_QUERY_CHARACTERS = 200;
@@ -75,7 +77,7 @@ const COMMON_FOLDERS = new Set(
   )
 );
 const VERSION_OR_ID =
-  /^(?:v?\d+(?:\.\d+)*(?:[-+][\w.]+)?|\d+(?:st|nd|rd|th|s|x|k|m|ms|kb|mb|gb)?|cve-\d{4}-\d{4,}|ghsa(?:-[0-9a-z]{4}){3}|rfc\d{1,5}|es20\d\d|es\d|utf-?8|utf-?16|x86|x64|arm64|i18n|l10n|a11y|e2e|h2|h3|http2|http3|ipv4|ipv6|oauth2|sha\d+|md5|base64|ec2|s3)$/i;
+  /^(?:v?\d+(?:\.\d+)*(?:[-+](?:(?:alpha|beta|rc|next|canary|dev|pre|preview)(?:\.?\d+)?|\d+))?|\d+(?:st|nd|rd|th|s|x|k|m|ms|kb|mb|gb)?|cve-\d{4}-\d{4,}|ghsa(?:-[0-9a-z]{4}){3}|rfc\d{1,5}|es20\d\d|es\d|utf-?8|utf-?16|x86|x64|arm64|i18n|l10n|a11y|e2e|h2|h3|http2|http3|ipv4|ipv6|oauth2|sha\d+|md5|base64|ec2|s3)$/i;
 /** A plain word: letters only, lower case, capitalized or all capitals. Anything else is identifier-shaped. */
 const PLAIN = /^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+)$/;
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
@@ -120,7 +122,13 @@ export interface WebFilter {
 export function createWebFilter(input: WebFilterInput): WebFilter {
   /** Public names, lower case. */
   const publicNames = new Set<string>([...ALWAYS_PUBLIC]);
-  const dependencies = new Set(input.dependencies.map(lower));
+  /**
+   * Whole module names whose imports are public API: full dependency names and built-in modules. Never a dependency's
+   * words, so `types/billing` or `date` does not count because `@types/node` or `date-fns` does.
+   */
+  const modules = new Set(
+    [...input.dependencies, ...(input.builtinModules ?? [])].map((name) => lower(name).replace(/^node:/, ''))
+  );
   for (const name of [...input.dependencies, ...(input.builtins ?? [])]) {
     publicNames.add(lower(name));
     for (const word of nameWords(name)) publicNames.add(word);
@@ -168,7 +176,7 @@ export function createWebFilter(input: WebFilterInput): WebFilter {
     // Names imported from a dependency or a built-in module are that module's public API. A local alias is not.
     const imported = (module: string, list: string) => {
       const from = lower(packageOf(module));
-      if (!from || !(dependencies.has(from) || publicNames.has(from))) return;
+      if (!from || !modules.has(from)) return;
       for (const item of list.replace(/[{}*]/g, ' ').split(',')) {
         const name = item
           .trim()

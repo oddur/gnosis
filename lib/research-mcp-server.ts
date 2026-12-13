@@ -300,6 +300,17 @@ export function hookDecision(allow: boolean, reason: string) {
   };
 }
 
+/**
+ * A WebSearch call's query, when its input is exactly `{query}`. Any other key (`allowed_domains`, `blocked_domains`,
+ * or one a later Claude adds) would go out unchecked, so such a call has no query Gnosis allows.
+ */
+export function webSearchQuery(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const keys = Object.keys(input);
+  const query = (input as { query?: unknown }).query;
+  return keys.length === 1 && keys[0] === 'query' && typeof query === 'string' ? query : undefined;
+}
+
 /** The tool Claude's web search runs as. */
 export const CLAUDE_WEB_SEARCH = 'WebSearch';
 
@@ -324,20 +335,20 @@ export async function runResearchSearchHook(options: {
     text += typeof chunk === 'string' ? chunk : (chunk as Buffer).toString('utf8');
     if (text.length > 64 * 1024) return write(false, 'The search request is too large.');
   }
-  let call: { tool_name?: unknown; tool_input?: { query?: unknown } };
+  let call: { tool_name?: unknown; tool_input?: unknown };
   try {
     call = JSON.parse(text) as typeof call;
   } catch {
     return write(false, 'Gnosis could not read the search request.');
   }
-  if (call.tool_name !== CLAUDE_WEB_SEARCH || typeof call.tool_input?.query !== 'string')
-    return write(false, 'Gnosis allows only web searches with a query here.');
+  const query = call.tool_name === CLAUDE_WEB_SEARCH ? webSearchQuery(call.tool_input) : undefined;
+  if (query === undefined) return write(false, 'Gnosis allows only web searches with a query and nothing else here.');
   const address = options.env[RESEARCH_ENV.socket];
   const token = options.env[RESEARCH_ENV.token];
   if (!address || !token) return write(false, 'Gnosis cannot check this search, so it is refused.');
   const channel = connectResearchChannel(address, token);
   try {
-    await channel.call('web_search', { query: call.tool_input.query });
+    await channel.call('web_search', { query });
     await write(true, 'Gnosis checked the query: public names only.');
   } catch (error) {
     await write(false, error instanceof Error ? error.message : 'Gnosis refused the search.');

@@ -386,16 +386,18 @@ export function createResearchService(deps: ResearchServiceDeps) {
       await fs.chmod(directory, 0o700);
       const code = createResearchTools({ spec, git: clone.git, prefetch: clone.prefetch, references: deps.references });
       const github = createResearchGitHub({ client: deps.github, spec });
-      const asked = typeof options.budget === 'function' ? options.budget() : options.budget;
+      const budgetNow = () => (typeof options.budget === 'function' ? options.budget() : options.budget);
       // Web lookups need the hook that checks each search: without it, or without the message, the run has none.
-      const webOn = hasWebBudget(asked) && !!options.web && !!deps.server().hookArgs;
-      const budget: ResearchBudget = webOn
-        ? asked
-        : { toolUses: asked.toolUses, resultBytes: asked.resultBytes, wallMs: asked.wallMs };
+      const webOn = hasWebBudget(budgetNow()) && !!options.web && !!deps.server().hookArgs;
       const web =
         webOn && options.web
           ? await webTools({ spec, git: clone.git, deps, ...options.web, signal: options.signal })
           : undefined;
+      // Read after the manifests are read for the web filter: preparing must not eat into the researcher's time.
+      const asked = budgetNow();
+      const budget: ResearchBudget = webOn
+        ? asked
+        : { toolUses: asked.toolUses, resultBytes: asked.resultBytes, wallMs: asked.wallMs };
       const noWeb = () => Promise.reject(new ResearchToolError('This run has no web lookups.'));
       const tools: Record<ResearchToolName, (input: unknown) => Promise<unknown>> = {
         ...code,
@@ -471,7 +473,8 @@ export function resultPaths(result: unknown, found: string[] = [], depth = 0): s
   for (const [key, value] of Object.entries(result as Record<string, unknown>)) {
     const named = key === 'path' || key === 'scope' || key === 'unchecked';
     if (named && typeof value === 'string') found.push(value);
-    else if (named && Array.isArray(value)) found.push(...value.filter((item): item is string => typeof item === 'string'));
+    else if (named && Array.isArray(value))
+      found.push(...value.filter((item): item is string => typeof item === 'string'));
     else if (value && typeof value === 'object') resultPaths(value, found, depth + 1);
   }
   return found;
@@ -488,6 +491,8 @@ export function builtinPublicNames(): string[] {
 }
 
 const MANIFEST_BYTES = 256 * 1024;
+/** Refused queries and addresses a call may make at no cost; after them, its web lookups are closed. */
+export const WEB_REFUSAL_LIMIT = 3;
 
 /** The dependency names the PR's manifests list at its base and head, read from the clone. */
 export async function readManifestDependencies(git: ResearchGit, spec: ResearchRunSpec): Promise<string[]> {
@@ -534,17 +539,29 @@ async function webTools(options: {
     touchedPaths: options.spec.touchedPaths,
     dependencies,
     builtins: builtinPublicNames(),
+    builtinModules,
   });
   filter.read(options.message);
   if (options.description) filter.read(options.description, { verbatim: true });
   const log: ResearchWebLog = { pages: [], searches: [], refused: [] };
-  /** A refusal the researcher reads, logged for Activity. */
+  /**
+   * A refusal the researcher reads, logged for Activity. The first WEB_REFUSAL_LIMIT cost nothing (no lookup, no
+   * search or page), so a query that names the repository does not use up the quota; past them, web lookups are
+   * closed for the call, so a model cannot loop on refused queries.
+   */
   const refusal = (what: string, reason: string) => {
     log.refused.push(reason);
     return new ResearchToolError(
-      `Refused: ${reason}. ${what} may carry public names only (package names, versions, public API names, error strings), never code, file paths or names from this repository.`
+      `Refused: ${reason}. ${what} may carry public names only (package names, versions, public API names, error strings), never code, file paths or names from this repository.`,
+      { uncharged: true }
     );
   };
+  const closed = () =>
+    log.refused.length >= WEB_REFUSAL_LIMIT
+      ? new ResearchToolError(
+          `Web lookups are closed for this call: ${WEB_REFUSAL_LIMIT} queries or addresses were refused. Answer from the code.`
+        )
+      : undefined;
   const fetchPage =
     options.deps.fetchPage ?? ((url: string, signal?: AbortSignal) => fetchWebPage(url, options.deps.web, signal));
   return {
@@ -553,6 +570,8 @@ async function webTools(options: {
     async fetch(input) {
       const url = (input as { url?: unknown } | null)?.url;
       if (typeof url !== 'string') throw new ResearchToolError('web_fetch needs a url.');
+      const stop = closed();
+      if (stop) throw stop;
       const verdict = filter.checkUrl(url);
       if (!verdict.ok) throw refusal('An address', verdict.reason);
       const page = await fetchPage(url, options.signal);
@@ -562,6 +581,8 @@ async function webTools(options: {
     search(input) {
       const query = (input as { query?: unknown } | null)?.query;
       if (typeof query !== 'string') return Promise.reject(new ResearchToolError('A search needs a query.'));
+      const stop = closed();
+      if (stop) return Promise.reject(stop);
       const verdict = filter.checkQuery(query);
       if (!verdict.ok) return Promise.reject(refusal('A search query', verdict.reason));
       log.searches.push(query);

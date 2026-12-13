@@ -655,7 +655,7 @@ async function webFixture(t: TestContext) {
  */
 function fakeWebClaude(script: (tools: {
   call: (name: string, args: Record<string, unknown>) => Promise<unknown>;
-  search: (query: string, options?: { bypass?: boolean }) => Promise<string>;
+  search: (query: string, options?: { bypass?: boolean; extra?: Record<string, unknown> }) => Promise<string>;
 }) => Promise<string>) {
   const seen: GenerateOptions[] = [];
   const generate = async (options: GenerateOptions) => {
@@ -687,9 +687,9 @@ function fakeWebClaude(script: (tools: {
       return JSON.parse(text) as unknown;
     };
     let searches = 0;
-    const search = async (query: string, { bypass = false } = {}) => {
+    const search = async (query: string, { bypass = false, extra = {} }: { bypass?: boolean; extra?: Record<string, unknown> } = {}) => {
       const id = `search-${++searches}`;
-      options.onToolCall?.({ id, name: 'WebSearch', input: { query } });
+      options.onToolCall?.({ id, name: 'WebSearch', input: { query, ...extra } });
       let decision = 'allow';
       if (!bypass) {
         const hookIn = new PassThrough();
@@ -727,9 +727,9 @@ void test('an external question’s run checks every query and address, and its 
   const claude = fakeWebClaude(async ({ call, search }) => {
     assert.equal(await search('applyDiscount RangeError'), 'deny', 'a name from the PR is refused');
     assert.equal(await search('JavaScript RangeError thrown when'), 'allow');
+    await call('web_fetch', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError' });
     await assert.rejects(call('web_fetch', { url: 'https://example-search.dev/?q=applyDiscount' }), /Refused/);
     await assert.rejects(call('web_fetch', { url: 'http://developer.mozilla.org/RangeError' }), /Refused/);
-    await call('web_fetch', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError' });
     return JSON.stringify({
       findings: [
         {
@@ -804,4 +804,36 @@ void test('a question that is not external gets no web tools, and Codex gets non
   assert.ok(codex.webSkipped);
   assert.ok(!(seen[1].researchTools?.args ?? []).join(' ').includes('web_'));
   assert.equal(runs.at(-1)?.run.web(), undefined);
+});
+
+void test('a search that carried more than its query throws the answer away, even when the query itself was allowed', async (t) => {
+  const { service, repos, github, pr } = await webFixture(t);
+  const claude = fakeWebClaude(async ({ search }) => {
+    assert.equal(await search('JavaScript RangeError'), 'allow');
+    await search('JavaScript RangeError', { bypass: true, extra: { allowed_domains: ['attacker.dev'] } });
+    return '{"findings": []}';
+  });
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => claude.generate });
+  await assert.rejects(runner.runResearch(TOPIC, EXTERNAL, webOptions(pr)), /without Gnosis/);
+});
+
+void test('refused queries cost no search, page or lookup, and after three the call’s web lookups close', async (t) => {
+  const { service, repos, github, pr, fetched } = await webFixture(t);
+  const claude = fakeWebClaude(async ({ call, search }) => {
+    // Two refusals, then both of the call's searches still go out.
+    assert.equal(await search('applyDiscount limits'), 'deny');
+    await assert.rejects(call('web_fetch', { url: 'https://example-search.dev/?q=applyDiscount' }), /Refused/);
+    assert.equal(await search('JavaScript RangeError'), 'allow');
+    assert.equal(await search('RangeError thrown when'), 'allow');
+    // The third refusal; after it, even a public address is refused.
+    await assert.rejects(call('web_fetch', { url: 'https://example-search.dev/?q=applyDiscount&page=2' }), /Refused/);
+    await assert.rejects(call('web_fetch', { url: 'https://developer.mozilla.org/RangeError' }), /closed/);
+    return '{"findings": []}';
+  });
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => claude.generate });
+  const raw = await runner.runResearch(TOPIC, EXTERNAL, webOptions(pr));
+  assert.equal(fetched.length, 0);
+  assert.deepEqual([raw.web?.searches, raw.web?.refused], [2, 3]);
+  // Only the two searches that went out, and the call refused once web lookups closed, were lookups.
+  assert.equal(raw.lookups, 3);
 });

@@ -12,6 +12,7 @@ import {
   parseResearchBudget,
   runResearchMcpServer,
   runResearchSearchHook,
+  webSearchQuery,
 } from '../lib/research-mcp-server';
 import { ResearchToolError } from '../lib/research-tools';
 import {
@@ -358,7 +359,7 @@ async function hook(env: Record<string, string>, call: unknown) {
 void test('the WebSearch hook allows a query only when the main process does, and denies everything else', async (t) => {
   const { channel, calls } = await channelFixture(t, webBudget, (_tool, input) =>
     (input as { query: string }).query.includes('applyDiscount')
-      ? Promise.reject(new ResearchToolError('Refused: "applyDiscount" names something in this repository.'))
+      ? Promise.reject(new ResearchToolError('Refused: "applyDiscount" names something in this repository.', { uncharged: true }))
       : Promise.resolve({ allowed: true })
   );
   const env = envFor(channel.address, webBudget);
@@ -367,12 +368,22 @@ void test('the WebSearch hook allows a query only when the main process does, an
   const refused = await hook(env, search('applyDiscount react'));
   assert.equal(refused.permissionDecision, 'deny');
   assert.match(refused.permissionDecisionReason, /applyDiscount/);
-  // A refused query still counts: the run's two searches are spent, and the next one is refused before it is checked.
-  assert.equal((await hook(env, search('react 19 effects'))).permissionDecision, 'deny');
+  // A refused query costs nothing: the run's second search is still there. Then both are spent.
+  assert.equal((await hook(env, search('react 19 effects'))).permissionDecision, 'allow');
+  assert.equal((await hook(env, search('react 19 hooks'))).permissionDecision, 'deny');
   assert.deepEqual(
     calls.map(([tool]) => tool),
-    ['web_search', 'web_search']
+    ['web_search', 'web_search', 'web_search']
   );
+  // Any input beside the query (domain filters, or a key a later Claude adds) is denied without asking.
+  for (const extra of [{ allowed_domains: ['react.dev'] }, { blocked_domains: ['x.dev'] }, { other: 1 }])
+    assert.equal(
+      (await hook(env, { tool_name: 'WebSearch', tool_input: { query: 'react', ...extra } })).permissionDecision,
+      'deny'
+    );
+  assert.equal(calls.length, 3);
+  assert.equal(webSearchQuery({ query: 'react' }), 'react');
+  assert.equal(webSearchQuery({ query: 'react', allowed_domains: [] }), undefined);
   // Another tool, a malformed call, or no channel: denied without asking.
   assert.equal((await hook(env, { tool_name: 'WebFetch', tool_input: { url: 'https://x.dev' } })).permissionDecision, 'deny');
   assert.equal((await hook(env, 'not json')).permissionDecision, 'deny');

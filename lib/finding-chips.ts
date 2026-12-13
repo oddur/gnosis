@@ -132,14 +132,21 @@ export function exportFindingMarkdown(markdown: string, findings: unknown, repos
     const citation = finding.citations.at(0);
     // A public web page links to itself.
     const web = findingWebUrl(finding);
-    if (!citation && web)
-      return `[${label.replace(/[[\]\\]/g, '\\$&')}](${web.replace(/[()\s]/g, encodeURIComponent)})`;
+    if (!citation && web) return `[${label.replace(/[[\]\\]/g, '\\$&')}](${markdownLinkUrl(web)})`;
     // No citation, no label: the export has no claim panel to show it in.
     if (!citation) return undefined;
     if (shown.has(citation.repo.toLowerCase()))
       return `[${label.replace(/[[\]\\]/g, '\\$&')}](${citationUrl(citation, `https://github.com/${citation.repo}/`)})`;
     return codeSpan(label);
   });
+}
+
+/**
+ * An address as a Markdown link target: parentheses and spaces percent-encoded, so neither ends the link early.
+ * `encodeURIComponent` leaves `(` and `)` alone, so they are encoded by hand.
+ */
+export function markdownLinkUrl(url: string): string {
+  return url.replace(/[()\s]/g, (char) => (char === '(' ? '%28' : char === ')' ? '%29' : encodeURIComponent(char)));
 }
 
 /** Text as an inline code span: no Markdown inside it applies. Its fence is longer than any backtick run in it. */

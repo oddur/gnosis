@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { builtinModules } from 'node:module';
 import type https from 'node:https';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import zlib from 'node:zlib';
 import { checkFindings, parseFindings, readSavedFindings, savedFinding, type Finding } from '../lib/research-findings';
-import { findingChipLabel, exportFindingMarkdown } from '../lib/finding-chips';
+import { findingChipLabel, exportFindingMarkdown, markdownLinkUrl } from '../lib/finding-chips';
 import { findingsBlock, normalizeOpenQuestions, PLANNER_OPEN_QUESTIONS_DIRECTIVE } from '../lib/research-prompt';
 import {
   isExternalQuestion,
@@ -42,6 +43,7 @@ function filter() {
     touchedPaths: ['src/billing/loyalty-discount.ts', 'src/components/Invoice.tsx'],
     dependencies: manifestDependencies('package.json', JSON.stringify({ dependencies: { react: '^19.0.0', 'date-fns': '3.0.0' } })),
     builtins: builtinPublicNames(),
+    builtinModules,
   });
   web.read('Topic: loyalty discounts. [external] Does React 19 still run effect cleanup twice in strict mode?');
   web.read(JSON.stringify({ path: 'src/billing/loyalty-discount.ts', text: CODE }), {
@@ -317,4 +319,83 @@ void test('the planner marks external questions, and only a literal marker count
   assert.match(PLANNER_TYPED_QUESTIONS_DIRECTIVE, /external/);
   assert.match(PLANNER_OPEN_QUESTIONS_DIRECTIVE, /\[external\]/);
   assert.equal(normalizeOpenQuestions(['[external] Is CVE-2024-1234 fixed?'])?.every(isExternalQuestion), true);
+});
+
+/** A stubbed `https.get` whose one page streams `first` and then waits: the test ends or fails the stream itself. */
+function openStream(headers: Record<string, string>, first: Buffer) {
+  let response: (PassThrough & { statusCode: number; headers: Record<string, string> }) | undefined;
+  let sent!: () => void;
+  const ready = new Promise<void>((resolve) => (sent = resolve));
+  const get = ((options: https.RequestOptions, callback: (response: unknown) => void) => {
+    const request = new EventEmitter();
+    queueMicrotask(() => {
+      response = Object.assign(new PassThrough(), { statusCode: 200, headers });
+      callback(response);
+      response.write(first, () => sent());
+    });
+    void options;
+    return request;
+  }) as unknown as typeof https.get;
+  return { get, ready, response: () => response };
+}
+
+void test('a compressed page that stops mid-stream rejects the read when the read is aborted or the stream fails', async () => {
+  const html = zlib.gzipSync('<p>' + 'cleanup runs before the next effect. '.repeat(2000) + '</p>');
+  const deps = (get: typeof https.get) => ({ resolve: resolveTo({ 'react.dev': '93.184.216.34' }), get });
+
+  // Aborted: half the gzip body arrived, the rest never comes.
+  const aborted = openStream({ 'content-type': 'text/html', 'content-encoding': 'gzip' }, html.subarray(0, 200));
+  const stop = new AbortController();
+  const read = fetchWebPage('https://react.dev/a', deps(aborted.get), stop.signal);
+  await aborted.ready;
+  stop.abort();
+  await assert.rejects(read);
+  assert.equal(aborted.response()?.destroyed, true);
+
+  // A failure on the response side reaches the read too.
+  const failed = openStream({ 'content-type': 'text/html', 'content-encoding': 'gzip' }, html.subarray(0, 200));
+  const failing = fetchWebPage('https://react.dev/b', deps(failed.get));
+  await failed.ready;
+  failed.response()?.destroy(new Error('connection reset'));
+  await assert.rejects(failing);
+
+  // An encoding Gnosis does not read: refused, and the response is destroyed rather than left open.
+  const odd = openStream({ 'content-type': 'text/html', 'content-encoding': 'zstd' }, Buffer.from('x'));
+  await assert.rejects(fetchWebPage('https://react.dev/c', deps(odd.get)), /encoding/);
+  assert.equal(odd.response()?.destroyed, true);
+});
+
+void test('a version passes only with a version-like suffix; anything else after it is checked as words', () => {
+  const web = filter();
+  for (const query of ['react 1.2.0-beta.3', 'react v19.0.0-rc.1', 'react 18.3.1', 'node 22.4.0+1', 'react 19.0.0-canary'])
+    assert.ok(web.checkQuery(query).ok, query);
+  for (const query of ['react 1-applyLoyaltyDiscount', 'react 2.0+applyLoyaltyDiscount', 'react 3.1-InvoiceLedger'])
+    assert.equal(web.checkQuery(query).ok, false, query);
+});
+
+void test('only a whole dependency or built-in module makes its imports public, never one of its words', () => {
+  const web = createWebFilter({
+    repo: 'acme/app',
+    touchedPaths: [],
+    dependencies: ['@types/node', 'date-fns'],
+    builtinModules: ['fs', 'node:path'],
+  });
+  web.read(
+    "import { formatInvoice } from 'types/billing';\nimport { chargeCard } from 'date';\nimport { addDays } from 'date-fns';\nimport { readFile } from 'node:fs';\nimport { joinSegments } from 'path';",
+    { verbatim: true }
+  );
+  assert.equal(web.checkQuery('formatInvoice').ok, false);
+  assert.equal(web.checkQuery('chargeCard').ok, false);
+  assert.ok(web.checkQuery('date-fns addDays').ok);
+  assert.ok(web.checkQuery('readFile encoding').ok);
+  assert.ok(web.checkQuery('joinSegments').ok, 'a name imported from a built-in module');
+});
+
+void test('a link target encodes parentheses and spaces, so the Markdown link ends where the address does', () => {
+  assert.equal(markdownLinkUrl('https://en.wikipedia.org/wiki/Cache_(computing)'), 'https://en.wikipedia.org/wiki/Cache_%28computing%29');
+  assert.equal(markdownLinkUrl('https://x.dev/a b'), 'https://x.dev/a%20b');
+  const saved = readSavedFindings([
+    savedFinding({ ...webFinding('run your cleanup function before the effect'), web: [{ url: 'https://en.wikipedia.org/wiki/Cache_(computing)', quote: 'run your cleanup function before the effect' }] }),
+  ]);
+  assert.match(exportFindingMarkdown('It does [F1].', saved, []), /\(https:\/\/en\.wikipedia\.org\/wiki\/Cache_%28computing%29\)/);
 });
