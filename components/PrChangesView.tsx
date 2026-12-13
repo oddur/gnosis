@@ -1,3 +1,4 @@
+import { ViewedProgressBar } from './ViewedProgressBar';
 import { SuggestionBatchBar } from './SuggestionApply';
 import { useRenderSpan } from '../lib/perf-spans';
 import { markSessionFinished } from '../lib/session-store';
@@ -571,6 +572,7 @@ export function PrChangesView({
     // The shared test signal, with the reader's own classification (lib/file-kinds.ts).
     test: (e: Entry) => !!kinds.get(e.key)?.test.value,
   };
+  const viewedCount = entries.filter((entry) => progress.isFileViewed(viewKey(entry))).length;
   const collapseCounts = { viewed: collapseTargets(visible, 'viewed', collapseRead).length, tests: collapseTargets(visible, 'tests', collapseRead).length };
   const collapseFiles = (kind: CollapseKind) => {
     const keys = collapseTargets(visible, kind, collapseRead);
@@ -1713,7 +1715,8 @@ export function PrChangesView({
         {!commit && onOpenFeedback && <Button variant="outline" size="sm" onClick={() => onOpenFeedback()}>Address feedback</Button>}
         {(!commit || commit.snapshot) && (
           <span className="changes-progress">
-            {entries.filter((e) => progress.isFileViewed(viewKey(e))).length} / {entries.length} {entries.length === 1 ? 'file' : 'files'} viewed
+            <ViewedProgressBar viewed={viewedCount} total={entries.length} />
+            {viewedCount} / {entries.length} {entries.length === 1 ? 'file' : 'files'} viewed
             {treeSymbols && left > 0 && (
               <span className="changes-progress-left" title="Left to review: changed functions, classes, top-level changes and files without symbols that are not viewed yet">
                 {' '}· {left} left to review

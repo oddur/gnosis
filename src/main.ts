@@ -563,8 +563,8 @@ let quitConfirmed = false;
 const windowSet = createAppWindows(() => BrowserWindow.getAllWindows());
 const appWindows = windowSet.list;
 
-// The workbench --background colours in globals.css, so the window opens in the theme the app paints.
-const WINDOW_BACKGROUND = { light: '#fcfcfd', dark: '#171a20' };
+// The workbench --background colours in tokens.css, so the window opens in the theme the app paints.
+const WINDOW_BACKGROUND = { light: '#fdfdfd', dark: '#1a1a1c' };
 
 function createWindow() {
   mark('create-window');

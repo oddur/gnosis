@@ -2,53 +2,53 @@
 name: Gnosis
 description: A compact review workbench for understanding incoming code.
 colors:
-  primary: "#284eaf"
+  primary: "#2755bb"
   primary-foreground: "#fff"
-  background: "#fcfcfd"
-  foreground: "#242a35"
+  background: "#fdfdfd"
+  foreground: "#28282b"
   card: "#fff"
   popover: "#fff"
-  secondary: "#f0f2f6"
-  muted-foreground: "#626b7b"
-  accent: "#eaf0ff"
-  accent-foreground: "#24469c"
-  border: "#e1e5ec"
-  input: "#d5dbe5"
+  secondary: "#f6f6f7"
+  muted-foreground: "#54545c"
+  accent: "#e4edff"
+  accent-foreground: "#214da9"
+  border: "#dddde0"
+  input: "#cacace"
   ring: "#345fc1"
-  sidebar: "#f4f5f8"
-  destructive: oklch(0.55 0.16 25)
-  success: "#216e39"
-  danger: "#b42336"
-  warning: "#855900"
+  sidebar: "#f3f3f4"
+  destructive: "#a62d3a"
+  success: "#146436"
+  danger: "#a62d3a"
+  warning: "#835311"
   info: "#6941a5"
-  dark-primary: "#a6bfff"
-  dark-primary-foreground: "#15244a"
-  dark-background: "#171a20"
-  dark-foreground: "#e3e7ef"
-  dark-card: "#1d2129"
-  dark-popover: "#222731"
-  dark-secondary: "#242a34"
-  dark-muted-foreground: "#a2adbf"
-  dark-accent: "#273957"
-  dark-accent-foreground: "#c5d7ff"
-  dark-border: "#343b48"
-  dark-input: "#424b5c"
+  dark-primary: "#87afff"
+  dark-primary-foreground: "#091b38"
+  dark-background: "#1a1a1c"
+  dark-foreground: "#e2e2e5"
+  dark-card: "#222225"
+  dark-popover: "#2b2b2e"
+  dark-secondary: "#222225"
+  dark-muted-foreground: "#ababb1"
+  dark-accent: "#24314b"
+  dark-accent-foreground: "#99bcff"
+  dark-border: "#363638"
+  dark-input: "#47474c"
   dark-ring: "#9bb8ff"
-  dark-sidebar: "#1c2028"
-  dark-destructive: oklch(0.66 0.16 25)
-  dark-success: "#85cf99"
-  dark-danger: "#ff9ba5"
-  dark-warning: "#e9c46a"
+  dark-sidebar: "#141416"
+  dark-destructive: "#ff9f9e"
+  dark-success: "#8acfa0"
+  dark-danger: "#ff9f9e"
+  dark-warning: "#e4b77b"
   dark-info: "#c7adf5"
 typography:
-  headline: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 30px, fontWeight: 650, lineHeight: 1.4, letterSpacing: "-0.02em"}
-  title: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 24px, fontWeight: 650, lineHeight: 1.35, letterSpacing: "-0.025em"}
-  title-compact: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 20px, fontWeight: 650, lineHeight: 1.4, letterSpacing: "-0.02em"}
-  body: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 15px, fontWeight: 400, lineHeight: 1.55}
-  prose: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.65}
-  label-row: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 15px, fontWeight: 600, lineHeight: 1.5}
-  label-button: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 14px, fontWeight: 500, lineHeight: 20px}
-  entity-label: {fontFamily: "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: .75rem, fontWeight: 500, lineHeight: 1.4}
+  headline: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 30px, fontWeight: 650, lineHeight: 1.4, letterSpacing: "-0.02em"}
+  title: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 24px, fontWeight: 650, lineHeight: 1.35, letterSpacing: "-0.025em"}
+  title-compact: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 20px, fontWeight: 650, lineHeight: 1.4, letterSpacing: "-0.02em"}
+  body: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 15px, fontWeight: 400, lineHeight: 1.55}
+  prose: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 16px, fontWeight: 400, lineHeight: 1.65}
+  label-row: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 15px, fontWeight: 600, lineHeight: 1.5}
+  label-button: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: 14px, fontWeight: 500, lineHeight: 20px}
+  entity-label: {fontFamily: "'Onest', 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif", fontSize: .75rem, fontWeight: 500, lineHeight: 1.4}
   entity-code: {fontFamily: "'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace", fontSize: .75rem, fontWeight: 500, lineHeight: 1.4}
   mono: {fontFamily: "'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace"}
 rounded:
@@ -91,7 +91,7 @@ components:
 
 Gnosis is a compact, calm desktop workspace for understanding incoming code. Clear hierarchy and restrained controls help reviewers scan quickly and keep context.
 
-The visual system uses cool neutrals, a blue action accent, and subtle surface layers. Light and dark themes receive equal attention. The newspaper aesthetic, editorial mastheads, and oversized margins are rejected.
+The Ink palette uses neutral charcoal and white surfaces. Blue identifies actions, selection, and keyboard focus. Light and dark themes receive equal attention. The newspaper aesthetic, editorial mastheads, and oversized margins are rejected.
 
 **Key Characteristics:**
 
@@ -100,14 +100,14 @@ The visual system uses cool neutrals, a blue action accent, and subtle surface l
 - Subtle layers, visible focus, and explicit status text.
 - Consistent treatment of stacks and standalone PRs.
 
-This document captures the workbench at commit `082617e`. [PRODUCT.md](PRODUCT.md) owns product behavior.
-The final workbench blocks in [globals.css](src/globals.css) override earlier newspaper-era palette declarations.
+[PRODUCT.md](PRODUCT.md) owns product behavior.
+The app and menu bar share [Ink tokens](src/tokens.css).
 The frontmatter records active values; implementations should use the corresponding CSS variables.
 Refresh this file and [.impeccable/design.json](.impeccable/design.json) together when the system changes.
 
 ## Colors
 
-Cool neutrals support a blue action accent and distinct semantic status colors.
+Neutral grays separate the sidebar, canvas, toolbars, and menus. Hover uses a neutral fill. Selection uses blue.
 
 - **Primary — Workbench blue:** `primary` identifies filled actions; `ring` marks focus and interactive details.
 - **Neutral — Canvas, panel, and sidebar:** `background`, `card`, `popover`, and `sidebar` separate workspace layers.
@@ -126,9 +126,9 @@ Status badges use opaque `--status-*-bg` surfaces paired with their semantic ink
 
 | Tone | Ink | Surface | Light ink / surface | Dark ink / surface | Means |
 | --- | --- | --- | --- | --- | --- |
-| success | `--color-success` | `--status-success-bg` | #216e39 / #edf6ef | #85cf99 / #203228 | Passed, approved, ready to merge, open |
-| danger | `--color-danger` | `--status-danger-bg` | #b42336 / #fceef0 | #ff9ba5 / #3b252c | Blocks you or others now: failing checks on your PR, conflicts, changes requested on your PR, closed |
-| warning | `--color-warning` | `--status-warning-bg` | #855900 / #fbf3df | #e9c46a / #352f20 | Waiting: checks running, approval required, update required |
+| success | `--color-success` | `--status-success-bg` | #146436 / #e4f4e8 | #8acfa0 / #1c3025 | Passed, approved, ready to merge, open |
+| danger | `--color-danger` | `--status-danger-bg` | #a62d3a / #fce9e9 | #ff9f9e / #382426 | Blocks you or others now: failing checks on your PR, conflicts, changes requested on your PR, closed |
+| warning | `--color-warning` | `--status-warning-bg` | #835311 / #fbf3df | #e4b77b / #352f20 | Waiting: checks running, approval required, update required |
 | info | `--color-info` | `--status-info-bg` | #6941a5 / #f2edfa | #c7adf5 / #30283f | Merged, done |
 | muted / neutral | `--muted-foreground` | `--secondary` | | | Defaults, unknowns, out-of-date answers, and others' failures in the queue |
 | selection | `--accent-foreground` | `--accent` | | | Selected rows, the current view, navigation |
@@ -151,11 +151,11 @@ Wherever a tint or ring is the only cue, add a `@media (forced-colors: active)` 
 
 ## Typography
 
-Plus Jakarta Sans supplies interface text, headings, and explanations. Display and serif aliases also resolve to this sans-serif family.
+Onest supplies interface text, headings, and explanations. Plus Jakarta Sans covers additional glyphs. Display and serif aliases also resolve to this sans-serif family.
 JetBrains Mono is the default code family; settings offer other code fonts. Default variable fonts are bundled through [src/fonts.css](src/fonts.css). Optional code families load when selected.
 
-- **Headline:** overview and explanation-slide titles use 30px.
-- **Title:** page and queue titles use 24px with 1.35 line-height; inspection headers retain their compact treatment.
+- **Headline:** overview titles use 30px. In the review workspace the PR title uses 19px and each explanation topic uses 22px.
+- **Title:** page titles use 24px and queue titles use 19px with 1.35 line-height; inspection headers retain their compact treatment.
 - **Panel title:** briefing, dialog, chat, and explainer headings use 20px with comfortable multiline leading.
 - **Section title:** application sections use 18px, distinct from 15px row titles and 13px controls.
 - **Body and prose:** interface text uses body; explanations use prose with a usual maximum width of 68ch.
@@ -164,12 +164,12 @@ JetBrains Mono is the default code family; settings offer other code fonts. Defa
 
 Review narratives, PR descriptions, and overview summaries use 16px text. Queue titles, briefing summaries, inline explanations, GitHub comment bodies, and file summaries use 15px; on Summary's timeline, comment bodies read at 16px to match the description (Address Feedback › Type and rhythm). Controls remain 13px and metadata 12px; descriptions of settings use 13px with 1.6 line-height. Review narratives and chat keep bounded reading columns. Author PR descriptions fill their column beside People & branches; the shared page frame bounds the overall width. Queue summaries use at most 75ch.
 Semantic `--type-*` tokens use rem units. Dense controls stay smaller than reading text to fit the laptop workspace. Keep badges in sentence case at 12px or above.
-Shared reading roles use 1.65 line-height. Dark prose uses weight 425, slightly wider tracking, and 1.7 line-height across narratives, PR descriptions, chat, discussions, and inline notes. Use upright, full-contrast text for chat questions and answers; role labels identify the speaker.
+Explanation topics use 1.6 line-height and weight 400 in both themes. Other shared reading roles use 1.65 line-height. Other dark prose uses weight 425, slightly wider tracking, and 1.7 line-height across narratives, PR descriptions, chat, discussions, and inline notes. Use upright, full-contrast text for chat questions and answers; role labels identify the speaker.
 Code uses the selected monospace family. Pierre diffs and Markdown blocks share a 13px size and 20px line-height through rem tokens, so text scaling works in both renderers. Fenced code remains a scrollable block even without a language label. Inline code follows its surrounding prose.
 
 Rendered Markdown shares one heading system across explanations, descriptions, chat, GitHub comments, and Markdown diffs. At a 16px body size, H1–H6 use **28 / 24 / 21 / 19 / 17 / 16px**, weight 650, and 1.3 leading. Heading sizes scale with the reading container; 15px comments retain a proportional hierarchy. Give a new section more space above than below, while consecutive headings stay grouped. Scope author headings to the accessible page outline without flattening their source-level visual hierarchy, even when multiple levels map to H6. Keep authored heading text and nesting intact.
 
-Use 16px full-contrast prose for narrative context and review guidance. Lists have consistent item spacing and a smaller gap around nested lists. Quotes retain readable foreground contrast. First and last content blocks do not add outer space. Tables use 15px text in a 16px reading context; code scrolls within its own block. Preserve the existing bundled font subsets and swap behavior; this pass adds no font assets.
+Use 16px full-contrast prose for narrative context and review guidance. Lists have consistent item spacing and a smaller gap around nested lists. Quotes retain readable foreground contrast. First and last content blocks do not add outer space. Tables use 15px text in a 16px reading context; code scrolls within its own block. Bundle both Onest subsets locally and use font-display swap.
 
 **The chat tier.** Chat questions and answers sit in a 400px side panel beside code, so they use their own compact tier, `--type-chat` (14px). Their line-height is 1.6, or 1.65 in dark. This puts them a step above the 13px composer and the 12px trace, and below the 16px reading prose. Headings stay quiet: H1 16px, H2 15px, and H3–H6 14px. All use weight 650 and 1.35 leading, with 1.3em above and 0.35em below. Weight and space set them apart, not size. Paragraphs and lists use a 0.7em rhythm, and list items a 0.25em gap. Inline code is 0.875em. Fenced code keeps the shared 13px/20px code tier on the reader's code theme, with its language, Copy and Download in a 12px header. A message's first and last blocks add no outer space. Chat Markdown renders with Words (`components/ChatMarkdown.tsx`); the styles live under `.chat-markdown` in globals.css. The panel scrolls once to put a new question at its top, then holds still while the answer streams below.
 
@@ -186,7 +186,7 @@ One quiet 38px title bar row replaces the native title bar, tab strip, and works
 | --- | --- | --- |
 | Workspace sidebar | Part of the frame on queue and subject pages. 232px, collapsible to a 52px icon rail. Queue pages push the content; subject pages (PR, stack, worktree, saved review) start on the rail and expand over the page | At ≤850px, use the rail with an expandable navigation popover on every page |
 | Briefing pane | 360px, maximum 44% | 320px at ≤1100px; maximum 50% at ≤850px; replaces the queue at ≤620px |
-| Explanation reader | One scrolling document; each section pairs prose and code in 2:3 columns with a 32px gap | At ≤850px of reader width, including beside chat, stack prose then code with a 24px gap; no pane tabs |
+| Explanation reader | One scrolling document; each section pairs prose and code in adjustable 34% / 66% columns with a 32px gap | At ≤850px of reader width, including beside chat, stack prose then code with a 24px gap; no pane tabs |
 | Overview | Maximum 1100px; 1.4fr/1fr columns; 32px gap | One column at ≤850px |
 | Settings | Maximum 672px wide and 80dvh high; internal scrolling | Tabs form two columns at ≤620px |
 | Summary | A band (briefing, merge readiness) that scrolls away; the timeline (description first) beside a 300px details column, 28px gap; the timeline's bar and the column stay pinned | At ≤1100px of workspace width, the details become a compact strip above the timeline; the bar wraps |

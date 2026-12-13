@@ -79,16 +79,16 @@ const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan'
 export function terminalTheme(element: Element): TerminalTheme {
   const style = getComputedStyle(element);
   const token = (name: string, fallback: string) => style.getPropertyValue(`--terminal-${name}`).trim() || fallback;
-  const foreground = token('foreground', '#e3e7ef');
+  const foreground = token('foreground', '#e2e2e5');
   const ansi = [
     ...ANSI_NAMES.map((name) => token(name, foreground)),
     ...ANSI_NAMES.map((name) => token(`bright-${name}`, foreground)),
   ];
   return {
-    background: token('background', '#171a20'),
+    background: token('background', '#1a1a1c'),
     foreground,
     cursor: token('cursor', foreground),
-    cursorAccent: token('background', '#171a20'),
+    cursorAccent: token('background', '#1a1a1c'),
     selectionBackground: token('selection', '#345fc180'),
     ansi,
   };

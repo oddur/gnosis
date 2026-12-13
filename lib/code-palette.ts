@@ -3,7 +3,7 @@ import { contrastRatio, mixColor } from './code-contrast';
 /**
  * The code surface's own colours, from the syntax theme the diff renders with, for the parts of Changes that sit in
  * the code rather than around it. A hunk's header is code-tier: a surface lifted from the code's background toward its
- * text and tinted cool, so it separates from the code (and its green and red lines) by lightness and hue, edged with a
+ * text and a neutral gray. It separates from the code and its green and red lines by lightness, edged with a
  * darker line where it meets the code, in the code's type, with kind words such as `fn` and `class` in the theme's
  * keyword colour. The file's header above it is one step further: file header, hunk header and code read as three steps.
  */
@@ -54,8 +54,9 @@ const KEYWORD_SCOPES = ['keyword', 'keyword.control', 'storage.type', 'storage']
 
 /** The header's surface: the code's background this far toward its text, in OKLab… */
 export const HEADER_LIFT = 0.12;
-/** …then this far toward the code focus ring's blue (--code-ring in tokens.css), to part from the code by hue too. */
+/** Then lift toward a neutral gray so low-contrast themes keep distinct steps without a blue cast. */
 export const HEADER_TINT = 0.08;
+const CODE_NEUTRAL = '#bababc'; // --code-neutral in tokens.css
 const CODE_RING = '#9bb8ff';
 /** The code tier's change inks, as --code-added and --code-deleted in tokens.css. */
 const CODE_ADDED = '#85cf99';
@@ -63,7 +64,7 @@ const CODE_DELETED = '#ff9ba5';
 /** The code tier's other status inks, as --code-modified and --code-renamed in tokens.css. */
 const CODE_MODIFIED = '#e9c46a';
 const CODE_RENAMED = '#8fc4ff';
-/** The file header's surface: a step further toward the text and the blue than the hunk header's. */
+/** The file header's surface: a step further toward the text and neutral gray than the hunk header's. */
 export const FILE_LIFT = 0.2;
 export const FILE_TINT = 0.13;
 /** The line under the header: the code's background this far toward black. */
@@ -96,8 +97,8 @@ export function codePalette(theme: PaletteTheme): CodePalette {
       fileModified: CODE_MODIFIED,
       fileRenamed: CODE_RENAMED,
     };
-  const header = mixOklab(mixOklab(background, foreground, HEADER_LIFT), CODE_RING, HEADER_TINT);
-  const file = mixOklab(mixOklab(background, foreground, FILE_LIFT), CODE_RING, FILE_TINT);
+  const header = mixOklab(mixOklab(background, foreground, HEADER_LIFT), CODE_NEUTRAL, HEADER_TINT);
+  const file = mixOklab(mixOklab(background, foreground, FILE_LIFT), CODE_NEUTRAL, FILE_TINT);
   const fileText = readable(foreground, file);
   return {
     background,

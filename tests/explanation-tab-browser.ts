@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_SHARE } from '../lib/explanation-split';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -600,12 +601,12 @@ void app.whenReady().then(async () => {
       ),
       ['separator', 'vertical', 0, true, true]
     );
-    assert.equal(await js(proseFits('0.4')), true, 'The prose fills the default 40% column');
+    assert.equal(await js(proseFits(String(DEFAULT_TEXT_SHARE))), true, 'The prose fills the default column');
     const section = `document.querySelector('[aria-label="Explanation section"]').value`;
     const before = await js<string>(section);
     await pressSplit('ArrowRight', true);
     // Saved 300 ms after the last key; the columns follow at once.
-    await wait(`Number(${savedShare})>0.4`);
+    await wait(`Number(${savedShare})>${DEFAULT_TEXT_SHARE}`);
     const widened = Number(await js<string>(savedShare));
     await wait(proseFits(String(widened)));
     assert.equal(await js<string>(section), before, 'Arrow keys on the separator do not change section');
@@ -618,7 +619,7 @@ void app.whenReady().then(async () => {
     );
     // Enter, like a double-click, resets the split and forgets the saved share.
     await pressSplit('Enter');
-    await wait(`${savedShare}===null&&${proseFits('0.4')}`);
+    await wait(`${savedShare}===null&&${proseFits(String(DEFAULT_TEXT_SHARE))}`);
     await pressSplit('ArrowRight', true);
     await wait(`Number(${savedShare})===${widened}`);
     {

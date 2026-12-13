@@ -130,9 +130,12 @@
     outline: none;
   }
 
-  /* Unified focus ring across every focusable element. The warm
-     amber `--ring` is the brand accent and contrasts cleanly
-     against both the paper and warm-charcoal backgrounds. */
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+
+  /* Keep focus distinct from neutral hover and selected surfaces. */
   button:focus-visible,
   [role='button']:focus-visible,
   a:focus-visible,
@@ -1460,15 +1463,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-frame { display:flex; flex:1; min-height:0; }
 .workbench-stage { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
 .workbench-sidebar-keep { display:contents; }
-.workbench-sidebar { width:190px; flex-shrink:0; padding:24px 10px 12px; background:var(--sidebar); border-right:1px solid var(--border); display:flex; flex-direction:column; gap:4px; }
+.workbench-sidebar { flex-shrink:0; background:var(--sidebar); border-right:1px solid var(--border); display:flex; flex-direction:column; gap:4px; }
 .workbench-nav-heading { padding:0 10px 10px; color:var(--muted-foreground); font-size:var(--type-control); font-weight:600; }
-.workbench-sidebar button { display:flex; align-items:center; gap:9px; padding:9px 10px; border-radius:5px; font-size:var(--type-control); text-align:left; color:var(--muted-foreground); }
-.workbench-sidebar button:hover { background:var(--muted); color:var(--foreground); }
-.workbench-sidebar button.active { background:var(--accent); color:var(--accent-foreground); font-weight:600; }
+.workbench-sidebar button { display:flex; align-items:center; gap:9px; padding:9px 10px; border-radius:var(--radius-control); font-size:var(--type-control); font-weight:480; text-align:left; color:var(--muted-foreground); }
+.workbench-sidebar button:hover { background:var(--hover); color:var(--strong); }
+.workbench-sidebar button.active { background:var(--accent); color:var(--accent-foreground); font-weight:580; }
 .nav-count { margin-left:auto; font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
 .workbench-main { min-width:0; flex:1; display:flex; flex-direction:column; }
-.queue-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:22px 24px 18px; flex-shrink:0; }
-.queue-toolbar h1 { font-size:var(--type-page-title); font-weight:650; letter-spacing:-.025em; line-height:1.35; text-wrap:balance; }
+.queue-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:16px var(--workbench-inset) 12px; flex-shrink:0; }
+.queue-toolbar h1 { color:var(--strong); font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; text-wrap:balance; }
 .queue-toolbar p { margin-top:5px; font-size:var(--type-control); color:var(--muted-foreground); }
 /* The description stays on one line at every width, so the header is the same height in every section, with or
    without the freshness label beside the actions (#341). */
@@ -1478,7 +1481,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-icon { width:30px; height:30px; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; color:var(--muted-foreground); flex-shrink:0; }
 .workbench-icon:hover { background:var(--muted); color:var(--foreground); }
 .workbench-select { background:var(--background); color:var(--foreground); border:1px solid var(--border); border-radius:5px; padding:6px 9px; font-size:var(--type-control); max-width:220px; }
-.queue-filters { display:flex; align-items:center; gap:12px; padding:0 24px 16px; border-bottom:1px solid var(--border); }
+.queue-filters { display:flex; align-items:center; gap:12px; padding:0 var(--workbench-inset) 12px; border-bottom:1px solid var(--border); }
 .queue-search { display:flex; align-items:center; gap:8px; flex:1 1 200px; min-width:160px; max-width:340px; color:var(--muted-foreground); background:var(--card); padding:6px 10px; border:1px solid var(--border); border-radius:5px; }
 .queue-search input { background:transparent; width:100%; min-width:0; font-size:var(--type-control); color:var(--foreground); }
 .queue-search:focus-within { outline:2px solid var(--ring); outline-offset:2px; }
@@ -1487,17 +1490,18 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-content { display:flex; flex:1; min-height:0; overflow:hidden; }
 /* The gutter is kept when the list is short, so row actions and counts stay in one column across views. */
 .queue-list { flex:1; min-width:0; overflow:auto; scrollbar-gutter:stable; }
-.queue-section-title { display:flex; align-items:center; gap:8px; padding:10px 24px; background:var(--muted); font-size:var(--type-caption); font-weight:600; color:var(--muted-foreground); }
-.queue-section-title span { opacity:.85; }
-.queue-item { border-bottom:1px solid var(--border); }
+.queue-section-title { display:flex; align-items:center; gap:8px; padding:8px var(--workbench-inset); background:var(--secondary); font-size:var(--type-control); font-weight:550; }
+.queue-section-title span { color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.queue-item { border-bottom:1px solid var(--divider); }
 .queue-item:hover { background:var(--secondary); }
 .queue-item.is-selected { background:var(--accent); }
+.queue-item.is-selected .queue-title { color:var(--accent-foreground); }
 .queue-selection-check { flex-shrink:0;color:var(--accent-foreground); }
 .queue-title-line > .queue-selection-check { align-self:center; }
 .queue-selection-summary { display:flex;align-items:center;gap:6px;margin-inline-start:auto;color:var(--accent-foreground);font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums; }
 .queue-selection-summary .entry-menu-trigger { opacity:1; }
 .queue-row-main, .queue-row-content { user-select:none; }
-.queue-row { display:flex; gap:8px; padding:13px 20px 13px 14px; align-items:flex-start; }
+.queue-row { display:flex; gap:8px; padding:10px 20px 10px 14px; align-items:flex-start; }
 .queue-disclosure { display:flex; align-items:center; justify-content:center; width:24px; min-height:24px; color:var(--muted-foreground); flex-shrink:0; }
 .queue-disclosure:disabled { opacity:1; cursor:default; }
 .queue-row-main { display:flex; flex-direction:column; gap:6px; text-align:left; flex:1; min-width:0; }
@@ -1565,7 +1569,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-review .review-code { padding:16px; gap:16px; }
 .review-toolbar { display:flex; align-items:center; gap:10px; padding:7px 16px; border-bottom:1px solid var(--border); background:var(--card); min-height:40px; flex-wrap:wrap; }
 .review-toolbar button { display:flex; align-items:center; gap:6px; font-size:var(--type-control); padding:4px 7px; border-radius:4px; }
-.review-toolbar button:hover,.review-toolbar button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
+.review-toolbar button:not(:disabled):hover { background:var(--hover);color:var(--strong); }
+.review-toolbar button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
 /* The explanation's Share button (src/pages/ReviewPage.tsx): an outline button, never folded into the menu. Its label
    hides in a narrow reader, where the icon stays. */
 .explanation-share { display:inline-flex; }
@@ -1580,7 +1585,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .overview-summary { max-width:75ch; font-size:var(--type-prose); line-height:1.7; margin-top:16px; }
 .overview-columns { display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:32px; }
 /* PR overview: readiness first, bounded reading, shared queue navigation. */
-.pr-summary-page { --pr-frame-inset:24px; display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; overflow:hidden; }
+.pr-summary-page { --pr-frame-inset:var(--workbench-inset); display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; overflow:hidden; }
 .pr-summary-toolbar { border-bottom:1px solid var(--border); background:var(--background); flex-shrink:0; z-index:5; }
 .pr-summary-toolbar-inner { padding:4px var(--pr-frame-inset); display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
 .pr-back,.pr-summary-actions,.pr-github-link { display:inline-flex; align-items:center; gap:8px; font-size:var(--type-control); }
@@ -1846,15 +1851,15 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .diff-context-button:focus-visible { outline:2px solid var(--ring); outline-offset:-1px; }
 /* Changes: a gap between hunks reveals 20 lines next to either hunk, or all of it (#299). */
 /* Gap bars and hunk headers (#299, #393, #395) belong to the code, not the chrome around it: a surface raised from the
-   code's background toward its text and tinted cool, so it parts from the code and its green and red lines by lightness
-   and hue, with a darker line where it meets the code; the code's type, with the breadcrumb starting at the code's
+   code's background toward its text and a neutral gray. A darker line separates it from the code.
+   Use the code's type, with the breadcrumb starting at the code's
    text column. ChangesDiff writes the theme's colours as --diff-code-* and --diff-keyword on the bars alone
    (lib/code-palette.ts); the fallbacks, mixed in OKLab as the palette is, hold until the theme resolves. */
 .diff-gap {
-  --diff-header-bg:var(--diff-code-header, color-mix(in oklab, color-mix(in oklab, var(--diff-code-bg, #22272e) 88%, var(--diff-code-fg, #c5ccd6)) 92%, var(--code-ring)));
-  --diff-header-fg:var(--diff-code-fg, #c5ccd6);
+  --diff-header-bg:var(--diff-code-header, color-mix(in oklab, color-mix(in oklab, var(--diff-code-bg, #171719) 88%, var(--diff-code-fg, #e2e2e5)) 92%, var(--code-neutral)));
+  --diff-header-fg:var(--diff-code-fg, #e2e2e5);
   --diff-header-muted:var(--diff-code-muted, color-mix(in oklab, var(--diff-header-fg) 80%, var(--diff-header-bg)));
-  --diff-header-line:var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 55%, #000));
+  --diff-header-line:var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #171719) 55%, #000));
   --diff-header-hover:color-mix(in oklab, var(--diff-header-fg) 12%, var(--diff-header-bg));
   --diff-header-height:calc(var(--leading-code) * 1.75);
   --diff-header-shadow:0 6px 10px -6px rgb(0 0 0 / 55%);
@@ -2015,7 +2020,7 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 @media (forced-colors: active) { .diff-gap[data-here]:not([data-here-part=body]) { outline:2px solid Highlight; outline-offset:-2px; } }
 /* The lines after a file's last hunk: one code line, on the code's background under a hairline, the action at the
    code's text column. */
-.diff-gap[data-trailing] { min-height:var(--leading-code); padding:0 0 var(--diff-hunk-air); background:var(--diff-code-bg, #22272e); border-top:1px solid color-mix(in oklab, var(--diff-header-fg) 16%, var(--diff-code-bg, #22272e)); border-bottom:0; container-type:normal; }
+.diff-gap[data-trailing] { min-height:var(--leading-code); padding:0 0 var(--diff-hunk-air); background:var(--diff-code-bg, #171719); border-top:1px solid color-mix(in oklab, var(--diff-header-fg) 16%, var(--diff-code-bg, #171719)); border-bottom:0; container-type:normal; }
 .diff-gap-trailing { display:flex; align-items:center; gap:1ch; min-width:0; padding-left:var(--diff-code-inset); font-size:var(--type-caption); }
 .diff-gap-trailing .diff-context-button { min-height:20px; padding-block:0; }
 /* The file's last line, not a bar: "36 more lines · Show" stays muted until it is pointed at. */
@@ -2028,7 +2033,7 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
    that shows it. */
 .diff-noise-icon { flex:none; color:var(--diff-header-muted); }
 .diff-noise-label { color:var(--diff-header-fg); }
-.diff-gap[data-noise-bar], .diff-gap[data-noise-file] { border-bottom:1px solid color-mix(in oklab, var(--diff-header-fg) 10%, var(--diff-code-bg, #22272e)); }
+.diff-gap[data-noise-bar], .diff-gap[data-noise-file] { border-bottom:1px solid color-mix(in oklab, var(--diff-header-fg) 10%, var(--diff-code-bg, #171719)); }
 .diff-gap[data-noise-file] { min-height:calc(var(--leading-code) * 1.75); }
 /* Moved symbols (#398): a moved symbol's note, one quiet code line right above it, in the code column of its diff:
    where it came from or went, linked, and how much of it changed. The lines it carried over unchanged are dimmed
@@ -2037,7 +2042,7 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .diff-move-note .diff-gap-trailing { padding-left:0; color:var(--diff-header-muted); }
 /* Notes over a hunk's first row head the hunk's code in one row, outside the diff: on the code's background, each in
    its side's code column. */
-.diff-move-lead { background:var(--diff-code-bg, #22272e); }
+.diff-move-lead { background:var(--diff-code-bg, #171719); }
 .diff-move-lead[data-split] { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); }
 /* Each column's note sits on the row's bottom edge, right above its side's first row, when the other column's wraps. */
 .diff-move-lead[data-split] > div { align-self:end; }
@@ -2090,8 +2095,8 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
    with a Viewed tick per symbol, its parents and what it changes. Collapsed, the symbols that fit show on one line:
    the rest wrap out of sight, so the bar never grows and nothing below it moves. */
 .diff-outline {
-  --outline-bg:var(--diff-code-bg, #22272e);
-  --outline-fg:var(--diff-code-fg, #c5ccd6);
+  --outline-bg:var(--diff-code-bg, #171719);
+  --outline-fg:var(--diff-code-fg, #e2e2e5);
   --outline-muted:var(--diff-code-muted, color-mix(in oklab, var(--outline-fg) 78%, var(--outline-bg)));
   --outline-line:color-mix(in oklab, var(--outline-fg) 16%, var(--outline-bg));
   --outline-hover:color-mix(in oklab, var(--outline-fg) 10%, var(--outline-bg));
@@ -2207,11 +2212,11 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
    pins with the bar and slides under the file header: pinned, the bar sits where it always has (ChangesDiff's jumps
    subtract the border). The gutter keeps the code's size, so the breadcrumb still starts at the code's column. */
 .diff-hunk > .diff-gap[data-hunk-header] {
-  --diff-header-bg:color-mix(in oklab, var(--diff-code-header, color-mix(in oklab, var(--diff-code-bg, #22272e) 88%, var(--diff-code-fg, #c5ccd6))) 60%, var(--diff-code-bg, #22272e));
+  --diff-header-bg:color-mix(in oklab, var(--diff-code-header, color-mix(in oklab, var(--diff-code-bg, #171719) 88%, var(--diff-code-fg, #e2e2e5))) 60%, var(--diff-code-bg, #171719));
   --diff-header-height:calc(var(--leading-code) * 1.5);
   position:sticky; top:calc(var(--diff-file-header-height, 0px) - 1px - var(--diff-hunk-air)); z-index:1;
   min-height:calc(var(--diff-header-height) + var(--diff-hunk-air));
-  border-top:var(--diff-hunk-air) solid var(--diff-code-bg, #22272e);
+  border-top:var(--diff-hunk-air) solid var(--diff-code-bg, #171719);
 }
 .diff-hunk > .diff-gap[data-hunk-header] > :not(.diff-gap-gutter) { font-size:var(--type-caption); }
 /* Pinned, a header shows only where the reader is: expanding from it would move the lines under the reader. The
@@ -2653,7 +2658,7 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 /* Generated explanations are quiet reading notes, separate from GitHub discussions. */
 .inline-explanations-toggle { display:inline-flex; align-items:center; gap:6px; font-size:var(--type-control); color:var(--muted-foreground); cursor:pointer; }
 .inline-explanations-toggle input { accent-color:var(--primary); }
-.inline-code-explanation { padding:10px 14px; border-block:1px solid var(--border); background:var(--accent); color:var(--accent-foreground); font-family:var(--font-sans); font-size:var(--type-body); line-height:var(--leading-prose); white-space:normal; overflow-wrap:anywhere; }
+.inline-code-explanation { padding:10px 14px; border-block:1px solid var(--border); background:color-mix(in srgb,var(--accent) 64%,var(--background)); color:var(--foreground); font-family:var(--font-sans); font-size:var(--type-body); line-height:var(--leading-prose); white-space:normal; overflow-wrap:anywhere; }
 .inline-code-explanation p { margin:0; max-width:var(--measure-prose); }
 .inline-code-explanation code { font-family:var(--font-mono); font-size:.95em; }
 /* Symbol notes (lib/symbol-notes.ts): one compact note right above a changed symbol, in an inline explanation's quiet
@@ -2949,8 +2954,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 
 /* Direct PR inspection shares the review renderer, with independent scrolling panes. */
 .pr-overview-tabs { display:flex;gap:24px;padding:0 var(--pr-frame-inset);width:100%;border-bottom:1px solid var(--border);flex-shrink:0; }
-.pr-overview-tabs button { padding:12px 0 10px;font-size:var(--type-control);color:var(--muted-foreground);border-bottom:2px solid transparent; }
-.pr-overview-tabs button[data-state=active] { color:var(--primary);font-weight:600;border-bottom-color:var(--primary); }
+.pr-overview-tabs button { padding:10px 0;font-weight:490;font-size:var(--type-control);color:var(--muted-foreground);border-bottom:2px solid transparent; }
+.pr-overview-tabs button:hover { color:var(--strong); }
+.pr-overview-tabs button[data-state=active] { color:var(--accent-foreground);font-weight:600;border-bottom-color:currentColor; }
 .pr-overview-tabs button:focus-visible { outline:2px solid var(--ring);outline-offset:-2px;border-radius:var(--radius-sm) var(--radius-sm) 0 0; }
 /* Each label reserves its semibold width, so selecting a tab never moves the tabs after it. */
 .pr-tab-label { display:inline-grid; }
@@ -2984,7 +2990,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-tree-reset { grid-column:3;grid-row:1;justify-self:end;color:var(--muted-foreground); }
 .changes-tree-controls>input { width:100%;border:1px solid var(--input);background:var(--background);padding:6px 8px;border-radius:var(--radius); }
 .changes-tree-controls label,.changes-file-actions label { display:inline-flex;align-items:center;gap:5px; }
-.changes-file-tree { flex:1;min-height:0;color-scheme:light;--trees-theme-sidebar-bg:var(--sidebar);--trees-theme-sidebar-fg:var(--foreground);--trees-theme-git-added-fg:var(--color-success);--trees-theme-git-modified-fg:var(--color-info);--trees-theme-git-deleted-fg:var(--color-danger);--trees-theme-list-active-selection-bg:var(--accent);--trees-theme-list-active-selection-fg:var(--accent-foreground);--trees-theme-list-hover-bg:var(--muted);--trees-theme-focus-ring:var(--ring); }
+.changes-file-tree { flex:1;min-height:0;color-scheme:light;--trees-theme-sidebar-bg:var(--sidebar);--trees-theme-sidebar-fg:var(--foreground);--trees-theme-git-added-fg:var(--color-success);--trees-theme-git-modified-fg:var(--color-info);--trees-theme-git-deleted-fg:var(--color-danger);--trees-theme-list-active-selection-bg:var(--accent);--trees-theme-list-active-selection-fg:var(--accent-foreground);--trees-theme-list-hover-bg:var(--hover);--trees-theme-focus-ring:var(--ring); }
 .changes-resize { width:5px;flex-shrink:0;cursor:col-resize;border-left:1px solid var(--border);touch-action:none; }
 .changes-resize:hover,.changes-resize:focus-visible { background:var(--accent);outline:1px solid var(--ring); }
 .changes-diff-pane { flex:1;min-width:0;display:flex;flex-direction:column; }
@@ -3001,8 +3007,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-source-pr:hover .entity-badge-identity, .changes-source-pr:focus-visible .entity-badge-identity { opacity:1; }
 .changes-file-context .changes-source { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-width:0; }
 .changes-file-header {
-  --file-bg:var(--diff-file-bg, color-mix(in oklab, color-mix(in oklab, var(--diff-code-bg, #22272e) 80%, var(--diff-code-fg, #c5ccd6)) 87%, var(--code-ring)));
-  --file-fg:var(--diff-file-fg, #e3e7ef);
+  --file-bg:var(--diff-file-bg, color-mix(in oklab, color-mix(in oklab, var(--diff-code-bg, #171719) 80%, var(--diff-code-fg, #e2e2e5)) 87%, var(--code-neutral)));
+  --file-fg:var(--diff-file-fg, #e2e2e5);
   --file-muted:var(--diff-file-muted, color-mix(in oklab, var(--file-fg) 82%, var(--file-bg)));
   --file-hover:color-mix(in oklab, var(--file-fg) 13%, var(--file-bg));
   --file-pressed:color-mix(in oklab, var(--file-fg) 20%, var(--file-bg));
@@ -3017,7 +3023,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; flex-shrink:0;
   min-height:44px; padding:6px 10px 6px 14px;
   background:var(--file-bg); color:var(--file-fg);
-  border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 55%, #000));
+  border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #171719) 55%, #000));
 }
 .changes-file-header[data-status=added] { --file-status-ink:var(--color-success); }
 .changes-file-header[data-status=deleted] { --file-status-ink:var(--color-danger); }
@@ -3158,10 +3164,10 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .chat-markdown [data-markdown=img] { max-width:100%;height:auto; }
 .chat-markdown [data-markdown=caret] { color:var(--ring); }
 /* Code is code-tier, as in the diffs: the reader's code theme's surface (lib/code-palette.ts), dark in both app themes. */
-.chat-markdown [data-markdown=code-block] { margin:.85em 0;overflow:hidden;border-radius:5px;background:var(--diff-code-bg, #22272e);color:var(--diff-code-fg, #c5ccd6);border:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 80%, black)); }
-.chat-markdown [data-markdown=code-header] { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 2px 12px;font-family:var(--font-mono);font-size:var(--type-caption);line-height:1.6;color:var(--diff-code-muted, #9da5b4);background:var(--diff-code-header, color-mix(in oklab, var(--diff-code-bg, #22272e) 88%, white));border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 80%, black)); }
+.chat-markdown [data-markdown=code-block] { margin:.85em 0;overflow:hidden;border-radius:5px;background:var(--diff-code-bg, #171719);color:var(--diff-code-fg, #e2e2e5);border:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #171719) 80%, black)); }
+.chat-markdown [data-markdown=code-header] { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 2px 12px;font-family:var(--font-mono);font-size:var(--type-caption);line-height:1.6;color:var(--diff-code-muted, #9da5b4);background:var(--diff-code-header, color-mix(in oklab, var(--diff-code-bg, #171719) 88%, white));border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #171719) 80%, black)); }
 .chat-markdown [data-markdown=code-header] button { padding:2px 6px;border-radius:var(--radius-sm);color:inherit;font:inherit;cursor:pointer; }
-.chat-markdown [data-markdown=code-header] button:hover:not(:disabled) { color:var(--diff-code-fg, #c5ccd6);background:color-mix(in oklab, var(--diff-code-fg, #c5ccd6) 12%, transparent); }
+.chat-markdown [data-markdown=code-header] button:hover:not(:disabled) { color:var(--diff-code-fg, #e2e2e5);background:color-mix(in oklab, var(--diff-code-fg, #e2e2e5) 12%, transparent); }
 .chat-markdown [data-markdown=code-header] button:focus-visible { outline:2px solid var(--code-ring, #9bb8ff);outline-offset:-2px; }
 .chat-markdown [data-markdown=code-block] pre { display:flex;gap:12px;margin:0;padding:10px 12px;max-height:28rem;overflow:auto;font-family:var(--font-mono);font-size:var(--type-code);line-height:var(--leading-code);tab-size:2; }
 .chat-markdown [data-markdown=code-block] pre code { font:inherit;color:inherit;background:none;border:0;padding:0; }
@@ -3564,7 +3570,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .github-sync-status:focus-visible { outline:2px solid var(--ring);outline-offset:-4px; }
 
 /* Searchable selections: Shadcn Base UI behavior, compact workbench controls. */
-.selection-trigger { display:inline-flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; max-width:100%; min-height:32px; padding:6px 9px; border:1px solid var(--input); border-radius:5px; background:var(--background); color:var(--foreground); font-size:var(--type-control); font-weight:400; text-align:left; }
+.selection-trigger { display:inline-flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; max-width:100%; min-height:var(--control-height); padding:5px 9px; border:1px solid var(--input); border-radius:var(--radius-control); background:var(--background); color:var(--foreground); font-size:var(--type-control); font-weight:400; text-align:left; }
 .selection-trigger:hover:not(:disabled),.selection-trigger[data-popup-open] { background:var(--accent); }
 .selection-trigger:disabled { opacity:.5; cursor:not-allowed; }
 .selection-trigger>svg { flex-shrink:0; color:var(--muted-foreground); }
@@ -4231,8 +4237,8 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 
 /* Stack and PR scopes share one compact workspace frame. */
 .pr-workspace-navigation { display:flex; align-items:center; flex-shrink:0; gap:20px; border-bottom:1px solid var(--border); }
-.pr-workspace-navigation .pr-overview-tabs { flex:1; min-width:0; width:auto; border:0; gap:20px; padding-right:0; }
-.stack-scope-bar { display:flex; align-items:center; gap:8px; padding-inline:var(--pr-frame-inset) 20px; border-right:1px solid var(--border); min-width:0; flex-shrink:0; }
+.pr-workspace-navigation .pr-overview-tabs { flex:1; min-width:0; width:auto; border:0; gap:18px; padding-right:0; }
+.stack-scope-bar { display:flex; align-items:center; gap:8px; padding-inline:var(--pr-frame-inset) 16px; border-right:1px solid var(--border); min-width:0; flex-shrink:0; }
 .pr-workspace-navigation:has(.stack-scope-bar) .pr-overview-tabs { padding-left:0; }
 .stack-scope-bar .selection-trigger { width:auto; max-width:240px; font-size:var(--type-control); }
 .stack-scope-bar .stack-back { height:32px; gap:4px; padding-inline:8px; font-size:var(--type-control); color:var(--muted-foreground); }
@@ -5025,9 +5031,14 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .stack-progress-summary > span + span::before { content:"·" / "";margin-inline:8px; }
 .stack-progress-summary .is-attention { color:var(--foreground);font-weight:600; }
 .stack-personal-progress { display:inline-flex;align-items:center;gap:6px; }
-.stack-progress-bar { display:block;flex:none;width:40px;height:4px;border-radius:2px;background:var(--border);overflow:hidden; }
-.stack-progress-bar > span { display:block;height:100%;background:var(--ring); }
-.stack-personal-progress.is-complete .stack-progress-bar > span { background:var(--color-success); }
+.viewed-progress-bar { display:block;flex:none;width:40px;height:4px;border-radius:2px;background:var(--border);overflow:hidden; }
+.viewed-progress-bar > span { display:block;height:100%;background:var(--ring); }
+.changes-progress .viewed-progress-bar, .explanation-file-progress .viewed-progress-bar {
+  display:inline-block; width:52px; margin-right:8px; vertical-align:middle;
+}
+@container changes-toolbar (max-width:1260px) { .changes-progress .viewed-progress-bar { display:none; } }
+@container explanation-reader (max-width:1180px) { .explanation-file-progress .viewed-progress-bar { display:none; } }
+.stack-personal-progress.is-complete .viewed-progress-bar > span { background:var(--color-success); }
 @container (max-width:760px) {
   .stack-columns-header { display:none; }
   .stack-status-table .stack-overview-member { grid-template-columns:20px minmax(0,1fr);column-gap:12px; }
@@ -5985,7 +5996,6 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
    width is declared there too: a custom property substitutes var() where it is declared. Container units stay
    unresolved until a section uses the width, against this reader, so a window resize runs no script. */
 .explanation-split {
-  --explanation-text-share:0.4;
   --explanation-text-available:calc(100cqw - 88px);
   --explanation-text-width:clamp(max(280px, var(--explanation-text-available) * 0.25), var(--explanation-text-available) * var(--explanation-text-share), min(var(--explanation-text-available) * 0.7, var(--explanation-text-available) - 360px));
 }
@@ -6001,17 +6011,17 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-split-handle:hover::after,.explanation-split-handle:active::after { background:var(--ring); }
 .explanation-split-handle:focus-visible::after { background:var(--ring);width:3px; }
 @media (prefers-reduced-motion: reduce) { .explanation-split-handle::after { transition:none; } }
-.explanation-reading-toolbar { display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);flex-shrink:0; }
+.explanation-reading-toolbar { display:flex;align-items:center;gap:8px;padding:7px 16px;border-bottom:1px solid var(--border);flex-shrink:0; }
 .explanation-reading-toolbar > svg { flex-shrink:0;color:var(--muted-foreground); }
 .explanation-reading-toolbar .selection-trigger { max-width:360px;min-width:0; }
 .explanation-file-progress { margin-left:auto;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums; }
 .explanation-document { flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:20px;scrollbar-gutter:stable; }
-.explanation-document > section { padding:28px 24px 0; }
+.explanation-document > section { padding:22px 24px 0; }
 /* The space and the divider between sections belong to the section below, never to the one above. Browser scroll
    anchoring picks the box at the top of the view: in a section's own bottom padding that was the whole section, whose
    top stays put while content inside it grows, so the topic below was pushed away (the reader's top edge falls there
    depending on the window's height; --resize "after a topic jump"). A section's top padding moves with what is above. */
-.explanation-document > section ~ section { padding-top:57px;background:linear-gradient(var(--border),var(--border)) 0 28px / 100% 1px no-repeat; }
+.explanation-document > section ~ section { padding-top:49px;background:linear-gradient(var(--divider),var(--divider)) 0 26px / 100% 1px no-repeat; }
 .explanation-document > section:last-child { padding-bottom:28px; }
 .explanation-document > .explanation-section:last-child { border-bottom:1px solid var(--border); }
 .explanation-document > section:focus { outline:none; }
@@ -6087,7 +6097,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
    reader reaches it, not the estimate (lib/explanation-reading.ts). */
 .explanation-document > :is([data-near],[data-sizing]) { content-visibility:visible; }
 .explanation-document .review-file-group { content-visibility:auto;contain-intrinsic-block-size:auto 480px;overflow-clip-margin:8px; }
-.explanation-document .review-narrative { padding:0;gap:16px; }
+.explanation-document .review-narrative { padding:0;gap:14px; }
 .explanation-document .review-code { padding:0; }
 /* A section without code is one full-width column of prose, kept to a readable 72ch. The document's one separator
    spans every section; such a section sits above it, so the separator never splits prose it does not divide. */
@@ -6098,7 +6108,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document .pending-comment-block { background:var(--card);border-color:var(--border); }
 .explanation-document .pending-comment-block-text { color:var(--card-foreground); }
 
-.explanation-document .slide-title { font-size:var(--type-title-compact,1.5rem);line-height:1.4;letter-spacing:-.02em; }
+.explanation-document .slide-title { font-size:var(--type-topic-title);line-height:1.25;font-weight:610;letter-spacing:-.03em; }
+.explanation-section:not(.explanation-section-collapsed) .slide-title { color:var(--strong); }
+.explanation-section-text { --leading-prose:1.6; --weight-prose:400; --tracking-prose:0; }
 .explanation-section .interactive-explanation-prompt { margin-block:4px;padding-block:12px; }
 .explanation-section .review-narrative > div:last-child > button { width:auto; }
 .explanation-code-link { display:inline-flex;align-items:center;gap:6px;max-width:100%;color:var(--ring);text-align:left;overflow-wrap:anywhere;white-space:normal; }
@@ -6175,10 +6187,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 
 .explanation-reading-toolbar { flex-wrap:wrap; }
 .explanation-reading-toolbar .review-toolbar { flex:1 1 auto;margin:0;padding:0;border:0;min-height:0;background:transparent; }
-.explanation-diff-controls { display:flex;align-items:center;gap:16px;flex-wrap:wrap; }
+.explanation-diff-controls { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
 .explanation-diff-controls .inline-explanations-toggle { white-space:nowrap; }
 .explanation-reading-toolbar .review-submit-target .selection-trigger { max-width:210px; }
-.explanation-section-navigation { display:flex;align-items:center;gap:4px;flex:1 1 280px;min-width:280px;max-width:440px; }
+.explanation-section-navigation { display:flex;align-items:center;gap:4px;flex:1 1 280px;min-width:min(280px,100%);max-width:380px; }
 .explanation-section-navigation > .selection-trigger { flex:1;min-width:0;max-width:320px; }
 .explanation-section-navigation > button:not(.selection-trigger) { flex-shrink:0; }
 .explanation-next-section { white-space:nowrap; }
@@ -6515,7 +6527,16 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 /* ─── PR section toolbars ───────────────────────────────────────
    PR section toolbars (Changes, Commits, Checks, Feedback) share one height and inset, so the content
    below them starts at the same place in each section. Their controls are 32px tall. */
-:is(.changes-toolbar, .checks-toolbar, .feedback-toolbar) { min-height:49px; padding:8px 16px; }
+.changes-toolbar, .checks-toolbar, .feedback-toolbar, .explanation-reading-toolbar {
+  min-height:calc(var(--control-height) + 15px);
+  padding:7px 16px;
+  background:var(--secondary);
+}
+:is(.pr-workspace-navigation, .explanation-reading-toolbar, .changes-toolbar) [data-slot=button][data-size=sm] {
+  height:var(--control-height);
+  border-radius:var(--radius-control);
+}
+.pr-header-actions [data-variant=default] { font-weight:620; }
 /* The Changes toolbar stays one row when its width or the platform's text metrics leave less room
    (Windows at 1280px wrapped it to 89px). Settings menus give way to their icons first, then Update
    changes shortens to Update, then the file tree drops its label, then the viewed count, then Review PR #n shortens to Review. Hidden
@@ -7380,10 +7401,10 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 /* The PR header (#542): two rows. Row 1 is the title with its star, snooze and ⋯, then the PR's facts, readiness and
    review status on the right; they drop under the title when the header is short of room, and the title truncates
    last. Row 2 is the tabs with every action right-aligned. Actions that do not fit go to ⋯, Merge and Review last. */
-.pr-overview-heading { container-type:inline-size; padding:10px var(--pr-frame-inset) 8px; }
+.pr-overview-heading { container-type:inline-size; padding:9px var(--pr-frame-inset) 3px; }
 .pr-heading-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px 20px; min-width:0; }
 .pr-heading-row .pr-title-with-star { flex:0 1 auto; min-width:0; max-width:100%; align-items:center; gap:2px; }
-.pr-heading-row h1 { display:flex; align-items:center; gap:8px; min-width:0; margin-right:4px; font-size:var(--type-panel-title); line-height:1.4; }
+.pr-heading-row h1 { display:flex; align-items:center; gap:8px; min-width:0; margin-right:4px; font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; color:var(--strong); }
 .pr-heading-row .pr-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pr-heading-row .pr-star-button, .pr-heading-row .entry-star-marker { margin-top:0; }
 .pr-heading-meta { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px 12px; margin-left:auto; min-width:0; }
@@ -7419,9 +7440,9 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .readiness-popover-freshness .pr-freshness, .pr-heading-meta .pr-freshness { min-width:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .readiness-popover-link { color:var(--ring); font-size:var(--type-caption); text-decoration:underline; text-underline-offset:3px; justify-self:start; }
 
-.pr-workspace-navigation { flex-wrap:wrap; column-gap:20px; padding-right:var(--pr-frame-inset); }
+.pr-workspace-navigation { flex-wrap:wrap; column-gap:18px; padding-right:var(--pr-frame-inset); }
 .pr-workspace-navigation .pr-overview-tabs { flex:1 0 auto; max-width:100%; }
-.pr-header-actions { display:flex; align-items:center; gap:8px; margin:0 0 0 auto; padding-block:6px; flex-shrink:0; }
+.pr-header-actions { display:flex; align-items:center; gap:8px; margin:0 0 0 auto; padding-block:5px; flex-shrink:0; }
 .pr-header-notes { flex-shrink:0; padding:0 var(--pr-frame-inset); }
 .pr-header-notes:empty { display:none; }
 .pr-header-notes > .pr-action-note, .pr-header-notes > .pr-action-error { margin:6px 0; }

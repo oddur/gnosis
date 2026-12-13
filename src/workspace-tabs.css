@@ -30,9 +30,9 @@
   --app-titlebar-end: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
   /* Empty space after New tab that always moves the window, however many tabs are open. */
   --app-titlebar-drag-zone: 120px;
-  --app-titlebar-icon: color-mix(in srgb, var(--muted-foreground) 85%, transparent);
-  --app-titlebar-hover: color-mix(in srgb, var(--foreground) 7%, transparent);
-  --app-titlebar-active: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --app-titlebar-icon: var(--muted-foreground);
+  --app-titlebar-hover: var(--secondary);
+  --app-titlebar-active: var(--hover);
 }
 :root[data-platform='darwin'] {
   --app-titlebar-start: 80px;
@@ -174,8 +174,8 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
   flex: 0 1 200px;
   max-width: 220px;
   min-width: 140px;
-  height: 26px;
-  border-radius: 6px;
+  height: 28px;
+  border-radius: var(--radius-control);
   color: var(--muted-foreground);
 }
 .workspace-tab:hover {
@@ -184,7 +184,7 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
 }
 .workspace-tab[data-active='true'] {
   background: var(--app-titlebar-active);
-  color: var(--foreground);
+  color: var(--strong);
 }
 .workspace-tab > [role='tab'] {
   display: flex;
@@ -195,7 +195,7 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
   height: 100%;
   padding: 0 2px 0 8px;
   text-align: left;
-  font-size: 12px;
+  font-size: var(--type-control);
   font-weight: 500;
   cursor: default;
 }

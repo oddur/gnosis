@@ -1,3 +1,4 @@
+import { ViewedProgressBar } from './ViewedProgressBar';
 import { useEvidenceDiscussions } from '../lib/use-evidence-discussions';
 
 import { LoadingIndicator } from './LoadingState';
@@ -166,9 +167,7 @@ export function StackOverview({
           const total = snapshot.metadata.changedFileCount ?? snapshot.files.length;
           return (
             <span className={`stack-personal-progress ${total && viewed >= total ? 'is-complete' : ''}`}>
-              <span className="stack-progress-bar" aria-hidden="true">
-                <span style={{ width: `${total ? Math.min(100, (viewed / total) * 100) : 0}%` }} />
-              </span>
+              <ViewedProgressBar viewed={viewed} total={total} />
               {`${viewed}/${total} files viewed${snapshot.filesTruncated ? ' · Partial file list' : ''}`}
             </span>
           );

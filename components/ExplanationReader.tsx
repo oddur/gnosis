@@ -1,3 +1,4 @@
+import { ViewedProgressBar } from './ViewedProgressBar';
 import {
   useCallback,
   useEffect,
@@ -265,6 +266,8 @@ export function ExplanationReader({
     ],
     [review]
   );
+  const viewedCount = files.filter((file) => viewedFiles.has(file)).length;
+  const fileCount = Math.max(files.length, review.totalFilesChanged);
   // Unmounted code reserves its estimated height, so the scrollbar and saved positions stay close to the real page.
   const reserves = useMemo(() => {
     const statuses = new Map(review.changedFiles?.map((file) => [file.filename, file.status]));
@@ -783,8 +786,8 @@ export function ExplanationReader({
           </span>
         )}
         <span className="explanation-file-progress">
-          {files.filter((f) => viewedFiles.has(f)).length.toLocaleString()}/
-          {Math.max(files.length, review.totalFilesChanged).toLocaleString()} files viewed
+          <ViewedProgressBar viewed={viewedCount} total={fileCount} />
+          {viewedCount.toLocaleString()}/{fileCount.toLocaleString()} files viewed
         </span>
         {actions}
       </div>
