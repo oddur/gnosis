@@ -1,5 +1,5 @@
 // Search over the docs (components/docs/DocsSearch.astro). Pagefind's index exists only on the built site.
-// Each result links to the section that matched (Pagefind's first sub-result), not to the top of the page.
+// Each result links to the section with the most matches (Pagefind's sub-results), not to the top of the page.
 // Keys: "/" moves to the search box. ArrowDown and ArrowUp move through the results. Escape clears the search and
 // goes back to the box.
 // Pagefind loads through window.loadPagefind, which the component defines in an inline script: an import() in this
@@ -8,6 +8,14 @@ interface PagefindSubResult {
   url: string;
   title: string;
   excerpt: string;
+  locations?: number[];
+  weighted_locations?: unknown[];
+}
+/** The sub-result (page section) with the most matches. The first one wins a tie. */
+function bestSection(sections: PagefindSubResult[] | undefined): PagefindSubResult | undefined {
+  const count = (section: PagefindSubResult) => section.weighted_locations?.length ?? section.locations?.length ?? 0;
+  if (!sections?.length) return undefined;
+  return sections.reduce((best, section) => (count(section) > count(best) ? section : best));
 }
 interface PagefindResult {
   data: () => Promise<{
@@ -69,8 +77,9 @@ if (root && input && list && status) {
     if (run !== latest) return;
     list.replaceChildren(
       ...pages.map((page) => {
-        // The first sub-result is the section with the best match. A page without headings has none.
-        const hit = page.sub_results?.[0] ?? page;
+        // Pagefind lists the sub-results in page order. Open the section with the most matches; without sub-results,
+        // the page.
+        const hit = bestSection(page.sub_results) ?? page;
         const pageTitle = page.meta.title ?? page.url;
         const item = document.createElement('li');
         const link = document.createElement('a');
@@ -105,6 +114,8 @@ if (root && input && list && status) {
   };
   // Arrow keys move the focus: from the box into the results, between results, and from the first result back up.
   root.addEventListener('keydown', (event) => {
+    // Keys that pick a character in an input method (Japanese, Chinese, Korean) belong to that input method.
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const all = links();
     const at = all.indexOf(document.activeElement as HTMLAnchorElement);
@@ -122,6 +133,7 @@ if (root && input && list && status) {
   });
   // "/" moves to the search box, unless the focus is in a field or the box is not on screen (the phone layout).
   document.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;

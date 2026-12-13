@@ -1,12 +1,15 @@
 ---
 /**
  * "New in 0.43": one compact line in the opening. A plain label, three highlights as short links to the sections
- * that describe them, and the release on the changelog page. Keep it to three highlights: the opening is for one
+ * that describe them, and the release on the changelog page (on GitHub when the
+ * changelog does not have it). Keep it to three highlights: the opening is for one
  * decision. It names the highlights only; the sections below say what they do.
  * For the next release, change highlightsVersion (src/lib/downloads.ts) and the items here.
  */
 import Icon from './Icon.astro';
-import { highlightsNotes, highlightsVersion } from '../lib/downloads';
+import { getHighlightsNotes, highlightsVersion } from '../lib/downloads';
+
+const highlightsNotes = await getHighlightsNotes();
 
 const items = [
   { label: 'The Brief', href: '#brief' },
