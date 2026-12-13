@@ -47,7 +47,20 @@ void app.whenReady().then(async () => {
     if (name === 'tooltip-dark') {
       await js("document.querySelector('.queue-item.is-unread .pr-unread-dot').scrollIntoView({block:'center'})");
       await wait("(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect())");
-      const point = await js<{ x: number; y: number }>("(()=>{const r=document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()");
+      const { point, target, panel, queue } = await js<{
+        point: { x: number; y: number }; target: string; panel?: DOMRect; queue: DOMRect;
+      }>(`(() => {
+        const dot = document.querySelector('.queue-item.is-unread .pr-unread-dot');
+        const r = dot.getBoundingClientRect();
+        const point = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        const hit = document.elementFromPoint(point.x, point.y);
+        return {
+          point, target: hit === dot ? 'unread' : hit?.outerHTML.slice(0, 140),
+          panel: document.querySelector('.briefing-panel')?.getBoundingClientRect().toJSON(),
+          queue: dot.closest('.queue-list').getBoundingClientRect().toJSON(),
+        };
+      })()`);
+      assert.equal(target, 'unread', JSON.stringify({ point, target, panel, queue }));
       win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
       await wait("!!document.querySelector('[role=tooltip]')");
     }
@@ -86,6 +99,7 @@ void app.whenReady().then(async () => {
     await capture('stack-members');
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 760);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('queue-dark');
     await capture('tooltip-dark');
     win.setSize(640, 760);
