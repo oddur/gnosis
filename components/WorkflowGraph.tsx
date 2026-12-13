@@ -1014,7 +1014,8 @@ export function WorkflowGraphView({
       toggles.disconnect();
     };
   }, []);
-  const [flow, setFlow] = useState<ReactFlowInstance<JobNode>>();
+  const [mountedFlow, setMountedFlow] = useState<{ tracing: boolean; instance: ReactFlowInstance<JobNode> }>();
+  const flow = mountedFlow?.tracing === !!graph?.focus ? mountedFlow.instance : undefined;
   const selectedNode = graph?.nodes.find((node) => selectedId && node.jobs.some((job) => job.checkId === selectedId));
   const initialAnchor = useRef<{ key: string; id?: string } | undefined>(undefined);
   if (graph && initialAnchor.current?.key !== graphKey)
@@ -1198,7 +1199,9 @@ export function WorkflowGraphView({
       rerunPending.current = false;
     }
   };
-  const trace = (id: string | undefined) => {
+  const pendingInspector = useRef<string | undefined>(undefined);
+  const trace = (id: string | undefined, inspect = false) => {
+    pendingInspector.current = inspect && !detailOverlay && graph?.focus?.id !== id ? id : undefined;
     if (detailOverlay && detailHost) onRevealContext();
     if (id && !graph?.focus && flow && detailHost && !detailOverlay)
       beforeTrace.current = { key: viewportKey, viewport: flow.getViewport() };
@@ -1208,6 +1211,7 @@ export function WorkflowGraphView({
     setFocused(undefined);
   };
   const openNode = (item: WorkflowGraphNode) => {
+    pendingInspector.current = undefined;
     setNavigationNodeId(undefined);
     if (item.collapsed) {
       if (item.collapsed === 'skipped') setShowSkipped(true);
@@ -1226,6 +1230,19 @@ export function WorkflowGraphView({
   // Node callbacks read the latest handlers, so node data only changes when what the cards show changes.
   const nodeActions = useRef({ openNode, toggle, requestRerun, revealPrerequisite, trace });
   nodeActions.current = { openNode, toggle, requestRerun, revealPrerequisite, trace };
+  // A node's Trace action changes both the topology and the space available to it.
+  // Mount the inspector with the prepared projection, before the browser measures either.
+  useLayoutEffect(() => {
+    const id = pendingInspector.current;
+    if (!id) return;
+    if (!active || detailOverlay || graphError || focusNodeId !== id) {
+      pendingInspector.current = undefined;
+    } else if (graph?.focus?.id === id) {
+      const item = graph.nodes.find((node) => node.id === id);
+      pendingInspector.current = undefined;
+      if (item) nodeActions.current.openNode(item);
+    }
+  }, [graph, focusNodeId, active, detailOverlay, graphError]);
   const nodes = useMemo<JobNode[]>(
     () =>
       displayed.map((item) => {
@@ -1289,8 +1306,8 @@ export function WorkflowGraphView({
                 current.includes(item.id) ? current.filter((id) => id !== item.id) : [...current, item.id]
               ),
             onFocusDependencies: () => {
-              nodeActions.current.trace(item.id);
-              if (!item.expandable && !detailOverlay) nodeActions.current.openNode(item);
+              if (graph?.focus?.id === item.id && !item.expandable && !detailOverlay) nodeActions.current.openNode(item);
+              else nodeActions.current.trace(item.id, !item.expandable);
             },
             onOpen: () => nodeActions.current.openNode(item),
           },
@@ -1696,6 +1713,9 @@ export function WorkflowGraphView({
             ) : graph?.nodes.length ? (
               <ClockActive.Provider value={active}>
                 <ReactFlow<JobNode>
+                  // Trace has different ports and card heights. Its node observers must never
+                  // measure the canvas cards while the flow store adopts the new projection.
+                  key={graph.focus ? 'trace' : 'canvas'}
                   defaultViewport={(() => {
                     const bounds = canvasBounds();
                     return (
@@ -1709,7 +1729,10 @@ export function WorkflowGraphView({
                   edges={edges}
                   nodeTypes={nodeTypes}
                   edgeTypes={edgeTypes}
-                  onInit={setFlow}
+                  onInit={(instance) => {
+                    fitted.current = '';
+                    setMountedFlow({ tracing: !!graph.focus, instance });
+                  }}
                   onMoveEnd={(_event, viewport) => {
                     rememberViewport(currentViewport.current.key, viewport);
                   }}
