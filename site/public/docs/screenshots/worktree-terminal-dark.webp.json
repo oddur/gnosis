@@ -1,0 +1,16 @@
+{
+  "prompt": "Origin: actual Gnosis application captured from commit ee79c14 by scripts/capture-docs-screenshots.mjs, recipe \"worktree-terminal\" in the dark theme, from tests/fixtures/workbench.html?local-work (as tests/open-in-worktree-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. The scene substitutes a terminal whose saved output is a synthetic npm test run, for the real shell the suites start. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-13T16:08:58.194Z",
+  "commit": "ee79c145f3ef286b3fef7e21a91c8e87e93313fd",
+  "recipe": "worktree-terminal",
+  "theme": "dark",
+  "fixture": "tests/fixtures/workbench.html?local-work",
+  "substitutes": "a terminal whose saved output is a synthetic npm test run, for the real shell the suites start",
+  "viewport": {
+    "width": 1600,
+    "height": 960
+  },
+  "deviceScaleFactor": 2,
+  "width": 1600,
+  "source": "synthetic fixture data, actual Gnosis UI"
+}

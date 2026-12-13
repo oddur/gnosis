@@ -1,9 +1,9 @@
 import { changelogReleases, getReleases, releasesUrl, type Release } from './releases';
 
 /**
- * Preview tags. While new features are only in a pre-release, set this to true: the features that the page marks
- * with <PreviewTag /> show a small "Preview" tag, and the download areas show a "Get the preview build" link to the
- * newest pre-release. When those features reach a stable release, set it back to false.
+ * The preview build. While new features are only in a pre-release, set this to true: the download areas show a small
+ * "Preview" tag and a "Get the preview build" link to the newest pre-release. When those features reach a stable
+ * release, set it back to false.
  */
 export const SHOW_PREVIEW = false;
 

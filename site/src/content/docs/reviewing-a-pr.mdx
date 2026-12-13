@@ -15,6 +15,7 @@ A PR in Gnosis has these tabs:
 | **Checks** | Find out why a check failed. |
 | **Explanation** | Read a guided walkthrough. See [Explanations](/docs/explanations/). |
 | **Local notes** | Keep private notes about the PR. |
+| **Worktree** | Run the PR on your computer. This tab shows when the PR is open in a worktree. |
 
 While you resolve merge conflicts, a **Conflicts** tab also shows. See [Resolving conflicts](/docs/resolving-conflicts/).
 
@@ -207,6 +208,24 @@ For a running GitHub Actions job, Gnosis shows the time that is left, for exampl
 - The estimate comes from earlier runs of the same job. A new job, and checks from other services, have no estimate.
 - A job that waits for a runner shows **Queued**, with no estimate.
 - A job that runs much longer than usual shows "taking longer than usual (usually 8 min)". The job can be stuck.
+
+## Try the PR in a worktree
+
+Open in worktree checks out the PR's branch in its own folder, beside your clone. Your clone and your own work do not change. You need a linked clone of the repository, in <Setting name="Worktrees" section="Repositories" />.
+
+1. In the PR header, select **Open in worktree**, or press <Kbd keys="⌘ ⇧ W" />.
+2. Gnosis fetches the branch and makes the worktree. The **Worktree** tab opens.
+3. To run a command, select **Terminal**, or press <Kbd keys="⌃ `" />. The terminal opens in the worktree's folder.
+
+<DocShot
+  name="worktree-terminal"
+  alt="A PR on its Worktree tab. The tab shows the folder of the worktree and the changes in it. Below them, the terminal shows npm test with four passing tests."
+  caption="A PR in its own worktree, with a test run in the terminal."
+/>
+
+The Worktree tab shows the changes in the worktree, also the changes that you did not commit. To use your own terminal app, select **Open in terminal**. When you do not need the worktree, select **Remove worktree…**. Gnosis does not remove a worktree that has work you can lose.
+
+In <Setting name="Worktrees" section="Repositories" />, you can also set files to copy into each new worktree, such as `.env`, and a setup command, such as `npm ci`.
 
 ## Keep private notes for an agent
 

@@ -4,7 +4,6 @@ import StackDemo from '../components/StackDemo.astro';
 import FeatureTour from '../components/FeatureTour.astro';
 import ProductShot from '../components/ProductShot.astro';
 import DownloadChoice from '../components/DownloadChoice.astro';
-import PreviewTag from '../components/PreviewTag.astro';
 import Showcase from '../components/Showcase.astro';
 import Icon from '../components/Icon.astro';
 import TourVideo from '../components/TourVideo.astro';
@@ -13,9 +12,7 @@ import showcase from '../data/showcase.json';
 import { brewCommand, getDownloads } from '../lib/downloads';
 const { stable, downloads, allDownloads } = await getDownloads();
 const file = (platform: string) => downloads.find((download) => download.platform === platform)!;
-const sendsDocs = '/docs/explanations/#what-gnosis-sends';
 const lead = showcase.examples[0];
-const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEweEeBLh6OuAk-hzQSp-GgGNf0Jf0Cc';
 ---
 
 <Base
@@ -91,7 +88,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
 
     <section class="review-section frame" id="explanations" aria-labelledby="review-title">
       <div class="section-intro">
-        <h2 id="review-title">Understand the change</h2>
+        <h2 id="review-title">Know what you’re approving</h2>
         <div>
           <p>
             Ask for an explanation, and Claude Code or Codex writes a guided walkthrough of the PR. It puts the change
@@ -102,44 +99,24 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
       </div>
       <dl class="explain-features">
         <div id="brief">
-          <dt>
-            The Brief <PreviewTag />
-          </dt>
+          <dt>Know what changed and why, on one page</dt>
           <dd>
-            The explanation on one page, for a reader who does not want to read the code: what changed, why, and what it
-            means for users and other teams.
+            The Brief sums up the explanation on one page: what changed, why, and what it means for users and other
+            teams. You can read it before you open the code.
           </dd>
         </div>
         <div id="research">
-          <dt>
-            Research across files <PreviewTag />
-          </dt>
+          <dt>Trust what it tells you</dt>
           <dd>
-            <span class="explain-figure">
-              <strong>69% → 91%</strong> correct answers about code in other files,
-              <a class="inline-link" href={evalLink}>
-                in our tests
-              </a>
-            </span>
-            With research, the model also reads the callers, tests and config that the change affects.
-          </dd>
-        </div>
-        <div id="cant-tell">
-          <dt>
-            Says what it could not check <PreviewTag />
-          </dt>
-          <dd>
-            Can’t tell lines say what the explanation could not find out, for example when research timed out, or when
-            Gnosis removed a claim that the code did not support.
+            Before it writes, the model reads the code around the change, such as the callers and the tests. When it
+            cannot check something, the explanation says so. Then you know what to check yourself.
           </dd>
         </div>
         <div id="tags">
-          <dt>
-            Tags on the code <PreviewTag />
-          </dt>
+          <dt>Know where to look closely</dt>
           <dd>
-            The code that an explanation shows gets tags, such as Fix, Refactor or Tests. A <em>Look closely</em> line
-            counts the Security, Data, API and Concurrency changes, and takes you to them.
+            Gnosis tags each part of the code that the explanation shows. A Look closely line counts the parts that need
+            a careful read, and takes you to them.
           </dd>
         </div>
       </dl>
@@ -155,47 +132,36 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
     <Showcase>
       <div class="share-block" id="share">
         <div class="share-intro">
-          <h3 id="share-title">
-            Share an explanation as a link <PreviewTag />
-          </h3>
+          <h3 id="share-title">Bring your team along</h3>
           <div>
             <p>
-              Send an explanation to a teammate as a link. They read it in a browser, without Gnosis. Or post the link
-              on the PR, where your team already reads.
+              Share an explanation as a link, or post the link on the PR, where your team already reads. They do not
+              need Gnosis to read it.
             </p>
           </div>
         </div>
         <div class="share-layout">
-          <dl class="share-list">
-            <div>
-              <dt>Encrypted on your computer</dt>
-              <dd>
-                Gnosis encrypts the explanation before it uploads it. The key is the part of the link after the
-                <code>#</code>, which browsers do not send to a server. gnosis.to stores only data that it cannot read.
-              </dd>
-            </div>
-            <div>
-              <dt>Expiry and control</dt>
-              <dd>
-                A link expires after 7, 30 or 90 days, or never. To take a link down, delete it in Settings › Shared
-                links.
-              </dd>
-            </div>
-            <div>
-              <dt>Post it on the PR</dt>
-              <dd>
-                An option posts the link as a comment on the PR. Gnosis tells you that anyone who can read the PR can
-                then read the explanation.
-              </dd>
-            </div>
-            <div>
-              <dt>Encrypted HTML export</dt>
-              <dd>
-                Where links are not allowed, export one HTML file that opens offline. You can protect it with a
-                passphrase. Then the title, the file names, the code and the text are all encrypted.
-              </dd>
-            </div>
-          </dl>
+          <div>
+            <dl class="share-list">
+              <div>
+                <dt>They read it in a browser</dt>
+                <dd>A teammate opens the link in any browser. They install nothing.</dd>
+              </div>
+              <div>
+                <dt>Only people with the link can read it</dt>
+                <dd>Gnosis encrypts the explanation on your computer before it uploads it.</dd>
+              </div>
+              <div>
+                <dt>Links expire, or you delete them</dt>
+                <dd>A link expires after 7, 30 or 90 days, or never. You can delete it at any time.</dd>
+              </div>
+            </dl>
+            <p class="share-footnote">
+              <a href="/docs/explanations/#share-an-explanation-as-a-link">
+                How sharing works <Icon name="arrow" size={18} />
+              </a>
+            </p>
+          </div>
           <ProductShot
             name="share-link-dialog"
             class="share-shot"
@@ -205,11 +171,6 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             sizes="(max-width: 900px) calc(100vw - 40px), 440px"
           />
         </div>
-        <p class="share-footnote">
-          <a href="/docs/explanations/#share-an-explanation-as-a-link">
-            How sharing works <Icon name="arrow" size={18} />
-          </a>
-        </p>
       </div>
     </Showcase>
 
@@ -218,41 +179,33 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
     <section class="privacy-section" id="privacy" aria-labelledby="privacy-title">
       <div class="frame">
         <div class="section-intro">
-          <h2 id="privacy-title">Your code, your keys</h2>
+          <h2 id="privacy-title">Your code stays between you, GitHub and your AI tool</h2>
           <div>
             <p>
-              Gnosis runs on your computer and reads GitHub with your own sign-in. It keeps none of your PRs or code on
-              a server, except the encrypted share links that you choose to make.
+              Gnosis runs on your computer and reads GitHub with your own sign-in. No Gnosis server keeps your PRs or
+              your code.
             </p>
           </div>
         </div>
         <dl class="privacy-list">
           <div>
-            <dt>Code goes to Anthropic or OpenAI only for AI features</dt>
+            <dt>Your AI tool gets code only when you ask</dt>
             <dd>
               <p>
-                Claude Code and Codex run on your computer with your login, and the models run at Anthropic or OpenAI.
-                Gnosis sends code to them for the AI features that you start, such as an explanation, a chat question or
-                help with a conflict. Automatic briefings are the one exception, and they are off until you turn them
-                on.
+                Claude Code or Codex sends code to Anthropic or OpenAI only for an AI feature that you start, such as an
+                explanation. Automatic briefings are off until you turn them on.
               </p>
-              <p>
-                An explanation sends the PR’s description and diff, the changed files, the files that they import, and
-                the CLAUDE.md files. With research, the model can also read other code in the repository. Conflict help
-                never sends files that look like secrets.
-              </p>
-              <a href={sendsDocs}>
+              <a href="/docs/explanations/#what-gnosis-sends">
                 What Gnosis sends <Icon name="arrow" size={16} />
               </a>
             </dd>
           </div>
           <div>
-            <dt>Nothing goes to a Gnosis server, except share links</dt>
+            <dt>Share links are encrypted</dt>
             <dd>
               <p>
-                A share link is the one thing that Gnosis uploads, and only when you make one. Gnosis encrypts it on
-                your computer first. The one exception is a preview title, if you turn it on: gnosis.to keeps that title
-                and summary unencrypted.
+                A share link is the only thing that Gnosis uploads to gnosis.to. Gnosis encrypts it on your computer
+                first.
               </p>
               <a href="/docs/explanations/#privacy-of-shared-links">
                 Privacy of shared links <Icon name="arrow" size={16} />
@@ -260,26 +213,20 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
             </dd>
           </div>
           <div>
-            <dt>gnosis.to learns only who you are on GitHub</dt>
+            <dt>gnosis.to knows only who you are on GitHub</dt>
             <dd>
               <p>
-                To make links, you sign in to gnosis.to with GitHub. It reads only your GitHub user ID and login. It
-                gets no access to your repositories or code, and it does not keep the GitHub token.
+                To make links, you sign in to gnosis.to with GitHub. It gets no access to your repositories or code.
               </p>
             </dd>
           </div>
           <div>
-            <dt>Analytics are anonymous, and you can turn them off</dt>
+            <dt>Usage counts are anonymous</dt>
             <dd>
-              <p>
-                The app sends anonymous usage events to Aptabase, such as app starts and the features that you use. They
-                contain no personal data, PRs or code. They are on by default. To stop them, turn off Settings ›
-                Integrations › Anonymous usage analytics.
-              </p>
-              <p>
-                This website counts anonymous page views with Aptabase: the page path and the browser language. It sets
-                no cookies.
-              </p>
+              <p>The app counts which features you use, with no PRs and no code. You can turn this off in Settings.</p>
+              <a href="/docs/settings/#integrations">
+                Anonymous usage analytics <Icon name="arrow" size={16} />
+              </a>
             </dd>
           </div>
         </dl>
@@ -295,9 +242,7 @@ const evalLink = 'https://gnosis.to/e/IqpYBJy7QhAH35ZaMWhY7G#key=POW6L-xmuessEwe
         <div class="direct-download">
           <DownloadChoice large fallback={false} />
           <div class="install-try" id="try">
-            <h3>
-              Try it before you sign in <PreviewTag />
-            </h3>
+            <h3>Try it before you sign in</h3>
             <p>
               The first screen, <strong>Start a review</strong>, needs no GitHub sign-in. Open a public PR, compare two
               local revisions, or look at the example review. Gnosis runs no AI tool for these.

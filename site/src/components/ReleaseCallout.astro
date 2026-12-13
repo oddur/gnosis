@@ -9,9 +9,10 @@ import { getHighlightsNotes, highlightsVersion } from '../lib/downloads';
 
 const highlightsNotes = await getHighlightsNotes();
 
+// The icon and web research have no docs section of their own: they link to the release's changelog entry.
 const items = [
-  { label: 'New app icon', href: `https://github.com/oddur/gnosis/tree/v${highlightsVersion}.0/icon` },
-  { label: 'Web research', href: '/docs/explanations/#what-gnosis-sends' },
+  { label: 'New app icon', href: highlightsNotes },
+  { label: 'Web research', href: highlightsNotes },
   { label: 'Diagram controls', href: '/docs/explanations/#diagrams-and-interactive-explanations' },
 ];
 ---

@@ -157,7 +157,7 @@ components:
 
 **Creative North Star: "Change, unpacked"**
 
-The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Feature names, factual captions, and plain installation instructions carry the content. Cool lavender surfaces, cobalt actions, and Onest type keep the presentation calm and technical.
+The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Headings that say what the reader gets, factual captions, and plain installation instructions carry the content. Cool lavender surfaces, cobalt actions, and Onest type keep the presentation calm and technical.
 
 The product summary sits above a full-width, readable crop of the Brief. The page then says each thing once, in the order a visitor asks: what does it look like in use (the tour), why does it matter, how does it explain a change, what does that look like on real PRs (and how do I share one), what is the review like, where does my code go, and how do I install it. Fine lines explain relationships. Motion shows a mechanism, while text and manual controls preserve its meaning without movement. The header and footer carry the source, docs and license links.
 
@@ -166,7 +166,7 @@ This system covers the website in `site/`. The repository root design files desc
 **Key Characteristics:**
 
 - Cool lavender canvas, cobalt emphasis, and graphite text.
-- Moderate, close-set headings that name features and actions.
+- Moderate, close-set headings that say what the reader gets.
 - A product summary and real application screenshot before interactive examples.
 - Plain privacy statements that match the docs, with links to them.
 - Connected layers that preserve context around the selected contribution.
@@ -232,17 +232,17 @@ Feature titles use the `feature-title` role and become 23px on mobile. Feature d
 
 **The Source Type Rule.** Reserve monospace for code, commands, and file labels.
 
-**The Plain Feature Names Rule.** Name the feature or action directly. Use captions to describe what the screenshot shows.
+**The Outcome Headings Rule.** Each section and feature title says what the reader gets ("After a push, read only what’s new"), in plain words. The text under it names the feature and says how it works. No numbers, internals or test results on the homepage: the docs carry those. Use captions to describe what the screenshot shows.
 
 ## Layout
 
 The shared frame has a maximum width of 1440px and horizontal padding of 56px. The stylesheet uses contextual spacing, not a universal spacing multiplier. Frontmatter records the recurring steps.
 
-The homepage has eight sections, in order: the opening (product copy, then the Brief), Watch the 2-minute tour (the video and its chapters), Don’t merge what you don’t understand (why), Understand the change (four explanation features and the interactive example), See it on real PRs (the showcase, then sharing), Review the code (the feature tour, from Triage to Worktrees, and one line on the rest of the app), Your code, your keys (privacy, on the technical surface), and Install Gnosis (with Try it before you sign in). Each feature is described in one place only. The opening names the release highlights in one line, and links to the sections that describe them.
+The homepage has eight sections, in order: the opening (product copy, then the Brief), Watch the 2-minute tour (the video and its chapters), Don’t merge what you don’t understand (why), Know what you’re approving (three explanation features and the interactive example), See it on real PRs (the showcase, then Bring your team along, on sharing), Get through your review queue (the feature tour, from Triage to Worktrees, and one line on the rest of the app), Your code stays between you, GitHub and your AI tool (privacy, on the technical surface), and Install Gnosis (with Try it before you sign in). Each feature is described in one place only. The opening names the release highlights in one line, and links to the sections that describe them.
 
 The product introduction is one column up to 1100px: the headline (maximum 22ch, so two lines on a laptop), the lead (60ch), the actions, the facts in one line, then the release callout. Wider than 1100px, it uses columns of `minmax(0, 1.05fr) minmax(0, 0.95fr)` with a 64px gap, aligned to the top. The left column holds the headline (maximum 13ch), the facts and the release callout. The right column holds the lead (18px, line height 1.6, 44ch) and the actions. The two columns end at about the same height, so no column is empty. The Brief follows at the full frame width, so its text reads at about the app's own size on a laptop. The Brief starts at y≈508 at 1440×900 and y≈564 at 1024×768, in the first screen. The introduction has 40px top padding and 36px bottom padding.
 
-The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code): two columns on desktop, one line from 761px to 1100px, one column on phones. Under them, the release callout (`src/components/ReleaseCallout.astro`): a plain "New in 0.43" label in muted 13px text (not a pill: it is not a control), then three highlights as short cobalt links that jump to their sections (#brief, #research, #share), then "See what’s new →" to that release on the changelog page (`/changelog/#v0.43.0`). `getHighlightsNotes()` uses the changelog's own GitHub request: when the built changelog does not have that release, the link opens the release on GitHub. It is one flowing line that wraps, never a band, and it only names the highlights. Keep it to three highlights: the opening then has eight things to click (it had eleven). `highlightsVersion` in `src/lib/downloads.ts` names the release and builds the link, so the next release changes that constant and the items. Up to 760px, "See it on a real PR" becomes the full-width primary button and comes first, and the download becomes the secondary style: a phone cannot install Gnosis, but it can read a shared explanation.
+The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code): two columns on desktop, one line from 761px to 1100px, one column on phones. Under them, the release callout (`src/components/ReleaseCallout.astro`): a plain "New in 0.43" label in muted 13px text (not a pill: it is not a control), then three highlights as short cobalt links (a highlight with its own docs section links there; the others link to the release's changelog entry), then "See what’s new →" to that release on the changelog page (`/changelog/#v0.44.0`). `getHighlightsNotes()` uses the changelog's own GitHub request: when the built changelog does not have that release, the link (and each highlight that uses it) opens the release on GitHub. It is one flowing line that wraps, never a band, and it only names the highlights. Keep it to three highlights: the opening then has eight things to click (it had eleven). `highlightsVersion` in `src/lib/downloads.ts` names the release and builds the link, so the next release changes that constant and the items. Up to 760px, "See it on a real PR" becomes the full-width primary button and comes first, and the download becomes the secondary style: a phone cannot install Gnosis, but it can read a shared explanation.
 
 Wide layouts pair explanatory text with evidence. Section introductions use columns of `1fr 0.8fr` with a 70px gap. Open PR content uses `1.12fr 1fr` with a 34px column gap.
 
@@ -325,13 +325,13 @@ The opening Brief image loads eagerly with high fetch priority. It uses the `cro
 
 ### Feature tour
 
-Seven labeled tabs cover Triage, Changes, Conversation, Checks, Conflicts, Stacks and Worktrees. Triage comes first: it holds what the old "Start with what needs you" section said (the Overview and Triage, notifications, the menu bar panel and the Open in Gnosis extension) as one panel with the Triage capture. Each panel pairs a short explanation and a detail list with a real application screenshot. Worktrees has no capture yet, so its frame shows its keys at the same 8:5 size. The description precedes the image, so the reader knows what to inspect.
+Six labeled tabs cover Triage, Changes, Checks, Conflicts, Stacks and Worktrees. Each panel title is an outcome ("See what needs you, and act with one key"). Triage comes first, with notifications, the menu bar panel and the Open in Gnosis extension in its list. Checks holds what blocks the merge and how to fix it, with the failing-check capture (the PR header shows the merge state there too). Each panel pairs a short explanation and a detail list with a real application screenshot; Worktrees uses the `worktree-terminal` capture, a PR on its Worktree tab with a test run in the terminal drawer. The description precedes the image, so the reader knows what to inspect.
 
 Under the panels, one ruled line, "Also in the app", names the smaller features (chat, GitHub comments and reviews, ⌘K search, the token usage report) and links to the docs. It replaces the old "Also included" section.
 
 Tabs use muted text (15px), a transparent bottom border (2px), and the padding in frontmatter. Hover uses cobalt text on the canvas fill. Selection adds a cobalt underline and weight 600. The shared keyboard focus outline remains visible independently of selection.
 
-Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in as many columns of at least 5rem as fit (four on most phones, three at 320px). All seven labels remain visible in the grid.
+Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in as many columns of at least 5rem as fit (four on most phones, three at 320px). All six labels remain visible in the grid.
 
 Without JavaScript, the labels link to stacked sections and every screenshot remains available. Enhancement adds tab and panel semantics, selects one panel, and gives only the selected tab a place in the Tab order. Left and Right wrap through tabs. Home and End select the first and last tabs. Space selects the focused tab. Panels accept keyboard focus.
 
@@ -339,11 +339,11 @@ Feature fragments select the matching panel on initial load and hash changes. Mo
 
 ### Explanations, sharing and privacy
 
-Understand the change uses ruled definition lists: a top rule, an 18px term and 15px muted text, in four columns (two up to 1100px, one on phones). The research term leads with its measured result, 69% → 91%, in 30px cobalt type with tabular numerals, and the link to the test. The interactive example follows under a top rule. The section has no screenshot: the showcase right after it shows real diagrams.
+Know what you’re approving uses a ruled definition list: a top rule, an 18px term and 15px muted text, in three columns (one on phones). The three terms are outcomes: the Brief, research with what it could not check, and the code tags. The interactive example follows under a top rule. The section has no screenshot: the showcase right after it shows real diagrams.
 
-Sharing sits at the end of See it on real PRs, under a top rule: a 24px heading beside a short muted intro, then a two-by-two list beside the cropped Share link dialog.
+Sharing, Bring your team along, sits at the end of See it on real PRs, under a top rule: a 24px heading beside a short muted intro, then three short ruled points in one column beside the cropped Share link dialog (read in a browser, only people with the link, links expire). The details stay in the docs.
 
-Your code, your keys sits on the technical surface with a top rule. Four statements form a two-column list with 20px terms. Each claim matches the docs word for word in meaning, and links to the docs section that explains it.
+Your code stays between you, GitHub and your AI tool sits on the technical surface with a top rule. Four short statements form a two-column list with 20px terms, each one plain line. Each claim matches the docs in meaning, and links to the docs section that explains it when there is one. The full lists (what an explanation sends, analytics events) live in the docs, not here.
 
 ### Tour video
 
@@ -355,7 +355,7 @@ The script also turns each chapter heading into a button ("Play from Catch up 0:
 
 ### Why (cognitive debt)
 
-A short section after the tour video and before Understand the change, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
+A short section after the tour video and before Know what you’re approving, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
 
 ### Showcase
 
@@ -375,7 +375,7 @@ The Homebrew command appears in a white bordered container with selectable sourc
 
 The install section names the action directly. It offers the download for the visitor's system, then "Try it before you sign in" (what the first screen, Start a review, does without a GitHub sign-in or an AI tool) and a link to Getting started, beside every file for every system and the Homebrew commands. Links remain cobalt and underlined.
 
-Preview release tags use small text, a fine border, and modest corners. These tags communicate status and are not interactive filters. On the homepage, `<PreviewTag />` marks features that are only in a pre-release, and the download areas offer "Get the preview build". Both show only while `SHOW_PREVIEW` in `src/lib/downloads.ts` is true. Release failures retain a visible route to GitHub notes and downloads.
+Preview release tags use small text, a fine border, and modest corners. These tags communicate status and are not interactive filters. The homepage marks no features as Preview. The download areas offer "Get the preview build", with the tag, only while `SHOW_PREVIEW` in `src/lib/downloads.ts` is true. Release failures retain a visible route to GitHub notes and downloads.
 
 No website input fields or dialogs exist in this system. The sidecar demonstrates existing components without introducing new field patterns.
 
@@ -402,7 +402,7 @@ Inline components: `<Kbd keys="⌘ K" />` draws key caps in the UI font; `<Setti
 - **Do** keep installation and release fallbacks actionable.
 - **Do** keep feature content accessible without JavaScript.
 - **Do** preserve full screenshots inside the stable feature frame.
-- **Do** use factual feature names, screenshot captions, and setup instructions.
+- **Do** use outcome headings, factual screenshot captions, and setup instructions.
 - **Do** keep source and setup links easy to find, in the header and footer.
 - **Do** pair before/after diagrams with source changes, explicit counts, and stable object identities.
 
