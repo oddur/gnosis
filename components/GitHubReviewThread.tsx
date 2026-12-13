@@ -85,12 +85,14 @@ export function GitHubReviewThread({
   const replySending = useWriteInFlight(`thread-reply:${thread.id}`);
   // Writes show at once: main applies them to the thread before GitHub answers, and rolls them back on failure.
   // Nothing here waits, so the controls stay available; a failure brings the typed text back with Retry.
+  // Only an explicit Reply should take focus. Restoring a saved thread must not redirect a navigation.
+  const [focusReply, setFocusReply] = useState(false);
   const replyForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (!replying || !actionContainer) return;
+    if (!focusReply || !replying || !actionContainer) return;
     const frame = requestAnimationFrame(() => replyForm.current?.scrollIntoView({ block: 'nearest' }));
     return () => cancelAnimationFrame(frame);
-  }, [replying, actionContainer]);
+  }, [focusReply, replying, actionContainer]);
   const inputId = useId();
   const root = useRef<HTMLDetailsElement>(null);
   const [editing, setEditing] = useState<string>();
@@ -174,7 +176,7 @@ export function GitHubReviewThread({
       {editorPr && editorLine && thread.diffSide !== 'LEFT' && (
         <OpenInEditorThreadAction target={{ ...editorPr, path: thread.path, line: editorLine }} large={!!actionContainer} />
       )}
-      {!replying && actionButton('Reply', () => setReplying(true))}
+      {!replying && actionButton('Reply', () => { setFocusReply(true); setReplying(true); })}
       {replying && actionContainer && (
         <>
           <Button size="sm" type="submit" form={`${inputId}-form`} disabled={!draft.trim() || replySending}
@@ -341,7 +343,7 @@ export function GitHubReviewThread({
             maxLength={65536}
             // A reply's suggestion applies to the thread's lines, which its first comment was written on.
             suggestionSource={suggestionSourceOf(thread, thread.comments[0] && threadSuggestionTarget(thread, thread.comments[0]))}
-            autoFocus
+            autoFocus={focusReply}
           />
           {!actionContainer && (
             <div className="github-thread-actions">

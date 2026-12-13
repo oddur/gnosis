@@ -516,7 +516,7 @@ export function PrFeedbackView({
   }
   // Entry: a requested thread or queue reason, else the divider. Once per visit.
   useEffect(() => {
-    if (initialSelection.current || !account || !rows.length) return;
+    if (initialSelection.current || !account || !rowsShown || !rows.length) return;
     if (intent?.startsWith('response')) {
       if (!subject.members.filter((m) => !prUrl || m.url === prUrl).every((m) => discussions.values[m.url]?.feedback)) return;
       initialSelection.current = true;
@@ -548,7 +548,7 @@ export function PrFeedbackView({
     if (activeKey && rows.some((row) => row.key === activeKey)) goTo(activeKey, false);
     // A page restored to where the reader left it stays there.
     else if (divider.current && !scroller?.current?.scrollTop) virtual.scrollToIndex(rows.findIndex((row) => row.key === 'new-since'), { align: 'start' });
-  }, [intent, initialThreadId, rows.length, account, discussions.values, divider.current]);
+  }, [intent, initialThreadId, rowsShown, rows.length, account, discussions.values, divider.current]);
   function markRead(item: FeedbackItem) {
     if (!account || document.visibilityState === 'hidden') return;
     const key = feedbackReadKey(account, item);
@@ -1962,6 +1962,8 @@ function MessageEntry({
 }) {
   const [draft, setDraft] = useSessionDraft(`feedback-reply:${feedbackKey(item)}`, '');
   const [replying, setReplying] = useSessionDraft(`feedback-replying:${feedbackKey(item)}`, false);
+  // A virtual row can remount with a saved draft while a deep link is focusing another discussion.
+  const [focusReply, setFocusReply] = useState(false);
   // A reply from a notification that GitHub refused comes back here as a draft.
   useKeptReplyDraft(
     `feedback:${feedbackKey(item)}`,
@@ -2038,7 +2040,7 @@ function MessageEntry({
           }}
         >
           <label htmlFor={`reply-${item.id}`}>Reply to this feedback</label>
-          <MarkdownCommentEditor id={`reply-${item.id}`} value={draft} onValueChange={setDraft} maxLength={65000} rows={4} autoFocus />
+          <MarkdownCommentEditor id={`reply-${item.id}`} value={draft} onValueChange={setDraft} maxLength={65000} rows={4} autoFocus={focusReply} />
           <p className="feedback-reply-hint">Posts a PR comment with a link to this feedback.</p>
           <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />
           <div className="feedback-reply-actions">
@@ -2057,6 +2059,7 @@ function MessageEntry({
               variant="ghost"
               size="sm"
               onClick={() => {
+                setFocusReply(true);
                 setReplying(true);
                 setSent(false);
               }}
