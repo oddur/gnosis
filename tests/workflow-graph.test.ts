@@ -1564,25 +1564,44 @@ void test('a listed run with no pins is read again when its workflow calls a reu
   });
   const graph = await readWorkflowGraph(h.client, { ...input, expanded: ['call'] });
   assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
-  assert.ok(graph?.nodes.some((n) => n.name === 'Pinned'), 'The graph uses the pin the run reported');
+  assert.ok(
+    graph?.nodes.some((n) => n.name === 'Pinned'),
+    'The graph uses the pin the run reported'
+  );
 });
 
 void test('Trace orders branches before their gate and routes long connections outside job cards', () => {
-  const nodes = ['gate','linux','build','windows','install'].map(id=>({id,name:id,x:0,y:0,jobs:[job(1,id)]}));
-  const edges = [['install','build'],['build','linux'],['build','windows'],['linux','gate'],['windows','gate']].map(([source,target])=>({source,target,id:source+'-'+target}));
-  const graph={nodes,edges};
-  assert.equal(workflowTrace(graph),graph);
-  const trace = workflowTrace(focusWorkflow(nodes,edges,'build'));
-  const byId = new Map(trace.nodes.map(n=>[n.id,n]));
-  for(const edge of trace.edges) {
-    const from = byId.get(edge.source),to=byId.get(edge.target);
+  const nodes = ['gate', 'linux', 'build', 'windows', 'install'].map((id) => ({
+    id,
+    name: id,
+    x: 0,
+    y: 0,
+    jobs: [job(1, id)],
+  }));
+  const edges = [
+    ['install', 'build'],
+    ['build', 'linux'],
+    ['build', 'windows'],
+    ['linux', 'gate'],
+    ['windows', 'gate'],
+  ].map(([source, target]) => ({ source, target, id: source + '-' + target }));
+  const graph = { nodes, edges };
+  assert.equal(workflowTrace(graph), graph);
+  const trace = workflowTrace(focusWorkflow(nodes, edges, 'build'));
+  const byId = new Map(trace.nodes.map((n) => [n.id, n]));
+  for (const edge of trace.edges) {
+    const from = byId.get(edge.source),
+      to = byId.get(edge.target);
     assert.ok(from && to && from.height);
     assert.ok(from.y + from.height < to.y);
-    assert.ok(from.ports?.some(p=>p.id==='source:'+edge.id));
-    assert.ok(to.ports?.some(p=>p.id==='target:'+edge.id));
-    assert.ok(edge.points && edge.points.length>=2);
-    for(const bend of edge.points.slice(1,-1))assert.ok(bend.x<0||bend.x>244);
+    assert.ok(from.ports?.some((p) => p.id === 'source:' + edge.id));
+    assert.ok(to.ports?.some((p) => p.id === 'target:' + edge.id));
+    assert.ok(edge.points && edge.points.length >= 2);
+    for (const bend of edge.points.slice(1, -1)) assert.ok(bend.x < 0 || bend.x > 244);
   }
-  assert.equal(trace.edges.filter(e=>e.points?.length===4).length,2);
-  assert.ok(nodes.every(n=>n.y===0),'the full graph remains untouched');
+  assert.equal(trace.edges.filter((e) => e.points?.length === 4).length, 2);
+  assert.ok(
+    nodes.every((n) => n.y === 0),
+    'the full graph remains untouched'
+  );
 });

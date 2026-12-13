@@ -325,8 +325,7 @@ export function PrChecksView({
   // The graph inspector opens the failed job's evidence. Main joins the existing log prefetch.
   const inspecting = view === 'graph' && graphDetails && !!selectedMember;
   useEffect(() => {
-    if (inspecting && logTarget && detail?.job && !log && !logBusy && !logError && !requested && !stale)
-      void loadLog();
+    if (inspecting && logTarget && detail?.job && !log && !logBusy && !logError && !requested && !stale) void loadLog();
   }, [inspecting, logTarget, detail?.job, log, logBusy, logError, requested, stale]);
   async function rerun(mode: 'all' | 'failed') {
     if (!selected || rerunning) return;
@@ -432,6 +431,7 @@ export function PrChecksView({
                 active={view === 'graph'}
                 toolbarHost={view === 'graph' ? graphToolbar : null}
                 detailHost={view === 'graph' && graphDetails ? detailNavigation : null}
+                detailOverlay={narrow}
                 onRevealContext={closeGraphDetails}
                 onFilterChange={setFilter}
                 subject={subject}
@@ -582,6 +582,7 @@ export function PrChecksView({
                 size="sm"
                 variant="ghost"
                 aria-label="Close job details"
+                title="Close job details (Esc)"
                 onClick={closeGraphDetails}
               >
                 <X size={16} />
@@ -706,11 +707,15 @@ export function PrChecksView({
                     <WorkflowEvidence
                       key={detailKey}
                       detail={detail}
-                      revision={{ url:selected.snapshot.url, headSha:selected.snapshot.headSha, baseSha:selectedMember.baseSha }}
+                      revision={{
+                        url: selected.snapshot.url,
+                        headSha: selected.snapshot.headSha,
+                        baseSha: selectedMember.baseSha,
+                      }}
                       log={log}
                       busy={logBusy}
                       error={logError}
-                      load={()=>void loadLog()}
+                      load={() => void loadLog()}
                       onSource={onSource}
                     />
                   )}

@@ -58,7 +58,11 @@ function LogOutput({ log }: { log: CheckLog }) {
     const needle = query.trim().toLowerCase();
     return needle ? lines.flatMap((line, i) => (line.toLowerCase().includes(needle) ? [i] : [])) : [];
   }, [lines, query]);
-  const current = matches[index];
+  const firstError = useMemo(
+    () => lines.findIndex((line) => /##\[error\]|::error|\bFAIL(?:ED)?\b|\berror(?:\s+\w+)?:/i.test(line)),
+    [lines]
+  );
+  const current = query.trim() ? matches[index] : firstError < 0 ? undefined : firstError;
   const output = useRef<HTMLPreElement>(null);
   useEffect(() => {
     const pre = output.current;
@@ -139,7 +143,7 @@ function LogOutput({ log }: { log: CheckLog }) {
           <>
             {lines.slice(0, current).join('\n')}
             {current > 0 ? '\n' : ''}
-            <mark>{lines[current]}</mark>
+            <mark data-error={!query.trim() || undefined}>{lines[current]}</mark>
             {'\n'}
             {lines.slice(current + 1).join('\n')}
           </>

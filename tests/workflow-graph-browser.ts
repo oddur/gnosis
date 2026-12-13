@@ -90,14 +90,19 @@ void app
       );
       await wait('window.checksFixture.snapshots.size > 0');
       const routes: Record<string, Awaited<ReturnType<typeof layoutWorkflow>>> = {};
+      const traces: Record<string, ReturnType<typeof focusWorkflow>> = {};
       for (const mode of ['collapsed', 'expanded', 'annotations', 'steps']) {
         const graph = await js<WorkflowGraph>(
           `(async()=>{const snapshot=[...window.checksFixture.snapshots.values()][0];return window.electronAPI.getWorkflowGraph({...snapshot,runId:9,expandedSteps:${mode === 'steps' ? "['lint']" : '[]'},expandedAnnotations:${mode === 'annotations' ? "['types']" : '[]'},expanded:${mode === 'expanded' ? "['test']" : '[]'}})})()`
         );
         routes[mode] = await layoutWorkflow(graph.nodes, graph.edges);
+        if (mode === 'expanded' || mode === 'collapsed') {
+          const id = mode === 'expanded' ? 'test/mac' : 'types';
+          traces[id] = focusWorkflow(graph.nodes, graph.edges, id);
+        }
       }
       await js(
-        `(()=>{const routes=${JSON.stringify(routes)},read=window.electronAPI.getWorkflowGraph;window.electronAPI.getWorkflowGraph=async(input,options)=>{const graph=await read(input,options),route=routes[input.expandedSteps?.includes('lint')?'steps':input.expandedAnnotations?.includes('types')?'annotations':input.expanded?.includes('test')?'expanded':'collapsed'];return {...graph,nodes:graph.nodes.map(n=>({...n,...route.nodes.find(r=>r.id===n.id)})),edges:graph.edges.map(e=>({...e,points:route.edges.find(r=>r.id===e.id)?.points}))};};})()`
+        `(()=>{const routes=${JSON.stringify(routes)},traces=${JSON.stringify(traces)},read=window.electronAPI.getWorkflowGraph;window.electronAPI.getWorkflowGraph=async(input,options)=>{const graph=await read(input,options);if(traces[input.focusNodeId])return {...graph,...traces[input.focusNodeId]};const route=routes[input.expandedSteps?.includes('lint')?'steps':input.expandedAnnotations?.includes('types')?'annotations':input.expanded?.includes('test')?'expanded':'collapsed'];return {...graph,nodes:graph.nodes.map(n=>({...n,...route.nodes.find(r=>r.id===n.id)})),edges:graph.edges.map(e=>({...e,points:route.edges.find(r=>r.id===e.id)?.points}))};};})()`
       );
     };
     try {
@@ -282,8 +287,21 @@ void app
       await capture('detail-light');
       await js(`document.querySelector('.evidence-location button').click()`);
       await wait(`!!document.querySelector('[aria-label="Annotated source"] [data-selected]')`);
-      assert.equal(await js(`document.querySelector('.evidence-line[data-selected] i').textContent`),'35');
+      assert.equal(await js(`document.querySelector('.evidence-line[data-selected] i').textContent`), '35');
       await capture('graph-source-light');
+      await js(
+        `document.documentElement.classList.add('dark');document.querySelector('.workflow-trace-toggle').click()`
+      );
+      await wait(
+        `document.querySelectorAll('.workflow-job[data-tracing]').length===3 && !!document.querySelector('.evidence-line[data-selected]')`
+      );
+      await graphSettled();
+      await capture('trace-source-dark');
+      await js(`document.querySelector('.workflow-trace-toggle').click()`);
+      await wait(
+        `document.querySelectorAll('.workflow-job').length===5 && !!document.querySelector('.evidence-line[data-selected]')`
+      );
+      await js(`document.documentElement.classList.remove('dark')`);
       await js('document.querySelector(\'[aria-label="Close job details"]\').click()');
       await click('Collapse Platform tests');
       await wait("document.querySelectorAll('.workflow-job').length===4");
@@ -341,6 +359,16 @@ void app
         '(()=>{const close=document.querySelector(\'[aria-label="Close job details"]\').getBoundingClientRect();return close.height>0&&close.top>0&&close.bottom<innerHeight-34})()'
       );
       await capture('narrow-dark');
+      await js(`document.querySelector('.workflow-trace-toggle').click()`);
+      await wait(
+        `!!document.querySelector('.check-detail[hidden]') && !!document.querySelector('.workflow-graph-view[data-trace]')`
+      );
+      await graphSettled();
+      await capture('trace-narrow-dark');
+      await click('Back to workflow');
+      await wait(`document.querySelectorAll('.workflow-job').length===4`);
+      await js(`document.querySelector('.workflow-job-open[aria-label="TypeScript: Failed"]').click()`);
+      await wait(`!!document.querySelector('.check-detail:not([hidden]) .workflow-issue-navigation')`);
       assert.ok(await js('document.documentElement.scrollWidth <= innerWidth+1'));
       await js(`document.querySelector('.workflow-issue-navigation [aria-label="Next issue"]').focus()`);
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
@@ -635,20 +663,29 @@ void app
         false,
         'Focus excludes sibling branches'
       );
-      await wait(`!!document.querySelector('.workflow-trace-toggle') && !!document.querySelector('.workflow-graph-view[data-trace]')`);
+      await wait(
+        `!!document.querySelector('.workflow-trace-toggle') && !!document.querySelector('.workflow-graph-view[data-trace]')`
+      );
       await graphSettled();
-      assert.ok(await js(`(()=>{
+      assert.ok(
+        await js(`(()=>{
         const rect=id=>document.querySelector('[data-id="'+id+'"] .workflow-job').getBoundingClientRect();
         const build=rect('build-macos'),publish=rect('publish');
         return ['semantic-version','define-release-channel'].every(id=>rect(id).bottom<build.top) &&
           build.bottom<publish.top && Math.abs(build.left-publish.left)<1;
-      })()`),'Trace puts both prerequisites before the build and its dependent after it');
+      })()`),
+        'Trace puts both prerequisites before the build and its dependent after it'
+      );
       await capture('dependencies-focus-dark');
       await js(`document.querySelector('.workflow-trace-toggle').click()`);
-      await wait(`document.querySelectorAll('.workflow-job').length===23 && !!document.querySelector('.workflow-trace-toggle')`);
+      await wait(
+        `document.querySelectorAll('.workflow-job').length===23 && !!document.querySelector('.workflow-trace-toggle')`
+      );
       await js(`document.querySelector('.workflow-trace-toggle').click()`);
-      await wait(`document.querySelectorAll('.workflow-job').length===4 && !!document.querySelector('.workflow-graph-view[data-trace]')`);
-      assert.equal(await js('window.graphNetworkCalls'),0,'Trace uses the prepared graph');
+      await wait(
+        `document.querySelectorAll('.workflow-job').length===4 && !!document.querySelector('.workflow-graph-view[data-trace]')`
+      );
+      assert.equal(await js('window.graphNetworkCalls'), 0, 'Trace uses the prepared graph');
       assert.ok(
         await js(
           `document.querySelector('.workflow-scope-status').textContent.includes('Failed prerequisites outside this view')`
@@ -857,6 +894,13 @@ void app
         `document.body.dataset.rerunCalls==='1' && document.body.textContent.includes('Workflow rerun requested')`
       );
       win.setContentSize(900, 700);
+      await graphSettled();
+      assert.ok(
+        await js(
+          `document.querySelector('.workflow-viewport-actions').getBoundingClientRect().top >= document.querySelector('.workflow-canvas').getBoundingClientRect().bottom`
+        ),
+        'Zoom controls leave the whole canvas interactive'
+      );
       await capture('failure-annotation-compact-dark');
       await wait(`sessionStorage.getItem('fixture-checks-view')==='graph'`);
       for (const expected of ['graph', 'list']) {
@@ -945,7 +989,7 @@ void app
       await js(`document.querySelector('[aria-label="Next issue"]').click()`);
       await wait(`document.querySelector('.check-detail h2')?.textContent.includes('Server: CI / Server lint')`);
       await capture('external-checks-detail-dark');
-      await click('Close');
+      await js(`document.querySelector('[aria-label="Close job details"]').click()`);
       await wait(`document.activeElement?.closest('.workflow-external-check[data-selected]')`);
       await js(
         `[...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Security').click()`

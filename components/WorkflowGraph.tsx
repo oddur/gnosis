@@ -37,7 +37,6 @@ import {
   type EdgeProps,
   Handle,
   Position,
-  Controls,
   MarkerType,
   MiniMap,
   type Node,
@@ -179,7 +178,8 @@ function JobCard({ id, data }: NodeProps<JobNode>) {
     updateNodeInternals(id);
   }, [id, portSignature, updateNodeInternals]);
   const { group, label, Icon } = outcome(item.jobs);
-  const insight = !data.tracing && item.jobs.length === 1 ? workflowFailureInsight(item.jobs[0], data.detail) : undefined;
+  const insight =
+    !data.tracing && item.jobs.length === 1 ? workflowFailureInsight(item.jobs[0], data.detail) : undefined;
   const annotationText = useRef<HTMLDivElement>(null);
   const [annotationOverflow, setAnnotationOverflow] = useState(false);
   useEffect(() => {
@@ -211,23 +211,24 @@ function JobCard({ id, data }: NodeProps<JobNode>) {
         .map(([count, text]) => `${count} ${text}`)
         .join(' · ')
     : undefined;
-  const secondary = data.tracing && job && group === 'attention'
-    ? workflowFailureInsight(job,data.detail)?.step ?? data.detail?.annotations.at(0)?.title
-    : item.stage
-    ? stageCounts && stageCounts !== label
-      ? stageCounts
-      : 'Expand to inspect jobs'
-    : item.unmapped
-      ? 'Dependency mapping unavailable'
-      : data.prerequisite
-        ? `Prerequisite failed: ${data.prerequisite}`
-        : item.jobs.length > 1
-          ? `${item.jobs.length} jobs${item.jobs.some((j) => j.status !== 'completed') ? ` · ${item.jobs.filter((j) => j.status !== 'completed').length} running or queued` : ''}`
-          : active
-            ? active.name
-            : item.group !== item.name
-              ? item.group
-              : undefined;
+  const secondary =
+    data.tracing && job && group === 'attention'
+      ? (workflowFailureInsight(job, data.detail)?.step ?? data.detail?.annotations.at(0)?.title)
+      : item.stage
+        ? stageCounts && stageCounts !== label
+          ? stageCounts
+          : 'Expand to inspect jobs'
+        : item.unmapped
+          ? 'Dependency mapping unavailable'
+          : data.prerequisite
+            ? `Prerequisite failed: ${data.prerequisite}`
+            : item.jobs.length > 1
+              ? `${item.jobs.length} jobs${item.jobs.some((j) => j.status !== 'completed') ? ` · ${item.jobs.filter((j) => j.status !== 'completed').length} running or queued` : ''}`
+              : active
+                ? active.name
+                : item.group !== item.name
+                  ? item.group
+                  : undefined;
   const card = (
     <div
       className="workflow-job"
@@ -264,7 +265,15 @@ function JobCard({ id, data }: NodeProps<JobNode>) {
           key={port.id}
           id={port.id}
           type={port.type}
-          position={port.x === 0 ? Position.Left : port.x === 244 ? Position.Right : port.type === 'source' ? Position.Bottom : Position.Top}
+          position={
+            port.x === 0
+              ? Position.Left
+              : port.x === 244
+                ? Position.Right
+                : port.type === 'source'
+                  ? Position.Bottom
+                  : Position.Top
+          }
           style={port.x === 0 || port.x === 244 ? { top: port.y } : { left: port.x }}
           isConnectable={false}
         />
@@ -334,7 +343,11 @@ function JobCard({ id, data }: NodeProps<JobNode>) {
               Step: {insight.step}
             </strong>
           )}
-          {insight.annotation?.path && <span className="workflow-failure-location" title={insight.annotation.path}>{insight.annotation.path}:{insight.annotation.startLine}</span>}
+          {insight.annotation?.path && (
+            <span className="workflow-failure-location" title={insight.annotation.path}>
+              {insight.annotation.path}:{insight.annotation.startLine}
+            </span>
+          )}
           <div
             className="workflow-annotation-content"
             ref={annotationText}
@@ -498,6 +511,7 @@ export function WorkflowGraphView({
   active = true,
   stateKey,
   detailHost,
+  detailOverlay,
   toolbarHost,
   onRevealContext,
 }: {
@@ -506,6 +520,7 @@ export function WorkflowGraphView({
   active?: boolean;
   stateKey: string;
   detailHost?: HTMLElement | null;
+  detailOverlay: boolean;
   toolbarHost?: HTMLElement | null;
   onRevealContext: () => void;
   onFilterChange: (value: CheckFilter) => void;
@@ -1005,8 +1020,7 @@ export function WorkflowGraphView({
     selectedNode?.id ??
     (graph?.focus ? undefined : initialAnchor.current?.id);
   const anchor = graph?.nodes.find((n) => n.id === anchorId);
-  const viewportGraph =
-    graph && anchor ? { ...graph, focus: { id: anchor.id, name: anchor.name } } : graph;
+  const viewportGraph = graph && anchor ? { ...graph, focus: { id: anchor.id, name: anchor.name } } : graph;
   const topology = graph?.nodes.map((n) => `${n.id}:${n.x}:${n.y}`).join('|');
   const viewportKey = `${graphKey}:${topology}:${graph?.focus?.id ?? ''}`;
   const currentViewport = useRef({ session, key: viewportKey });
@@ -1026,7 +1040,9 @@ export function WorkflowGraphView({
   /** The canvas size the last fit used, as its key spells it. */
   const fittedBounds = useRef('');
   const fittedGraph = useRef('');
-  const beforeTrace = useRef<{key:string; viewport:ReturnType<ReactFlowInstance['getViewport']>} | undefined>(undefined);
+  const beforeTrace = useRef<{ key: string; viewport: ReturnType<ReactFlowInstance['getViewport']> } | undefined>(
+    undefined
+  );
   const canvasBounds = () => {
     const bounds = canvas.current?.getBoundingClientRect();
     const detail = canvas.current?.closest('.checks-panes')?.querySelector<HTMLElement>('.check-detail:not([hidden])');
@@ -1046,11 +1062,15 @@ export function WorkflowGraphView({
     // Use the measured bounds so its later notification cannot fit a second time.
     const key = `${viewportKey}:${bounds.width}x${bounds.height}:${anchorId ?? ''}`;
     if (fitted.current === key) return;
-    const returning = !graph.focus && !focusNodeId && beforeTrace.current?.key === viewportKey && !navigationNodeId
-      ? beforeTrace.current.viewport : undefined;
+    const returning =
+      !graph.focus && !focusNodeId && beforeTrace.current?.key === viewportKey && !navigationNodeId
+        ? beforeTrace.current.viewport
+        : undefined;
     if (!graph.focus && !focusNodeId) beforeTrace.current = undefined;
-    const restore = returning || fittedGraph.current !== graphKey &&
-      (session.viewports?.[viewportKey] ?? (session.viewportKey === viewportKey ? session.viewport : undefined));
+    const restore =
+      returning ||
+      (fittedGraph.current !== graphKey &&
+        (session.viewports?.[viewportKey] ?? (session.viewportKey === viewportKey ? session.viewport : undefined)));
     fitted.current = key;
     fittedBounds.current = `${bounds.width}x${bounds.height}`;
     fittedGraph.current = graphKey;
@@ -1170,7 +1190,9 @@ export function WorkflowGraphView({
     }
   };
   const trace = (id: string | undefined) => {
-    if (id && !graph?.focus && flow) beforeTrace.current = {key: viewportKey,viewport:flow.getViewport()};
+    if (detailOverlay && detailHost) onRevealContext();
+    if (id && !graph?.focus && flow && detailHost && !detailOverlay)
+      beforeTrace.current = { key: viewportKey, viewport: flow.getViewport() };
     setNavigationNodeId(undefined);
     setFocusNodeId(id);
     setHovered(undefined);
@@ -1259,7 +1281,7 @@ export function WorkflowGraphView({
               ),
             onFocusDependencies: () => {
               nodeActions.current.trace(item.id);
-              if (!item.expandable) nodeActions.current.openNode(item);
+              if (!item.expandable && !detailOverlay) nodeActions.current.openNode(item);
             },
             onOpen: () => nodeActions.current.openNode(item),
           },
@@ -1268,6 +1290,7 @@ export function WorkflowGraphView({
     [
       displayed,
       graph?.focus,
+      detailOverlay,
       failureSources,
       outsideFailures,
       related,
@@ -1309,7 +1332,15 @@ export function WorkflowGraphView({
             ? { stroke: 'var(--ring)', strokeWidth: 2, opacity: 1 }
             : { opacity: 0.18 }
           : undefined,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 12, height: 12, color: outcome(byId.get(edge.source)?.jobs ?? []).group === 'attention' ? 'var(--color-danger)' : 'var(--muted-foreground)' },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 12,
+          height: 12,
+          color:
+            outcome(byId.get(edge.source)?.jobs ?? []).group === 'attention'
+              ? 'var(--color-danger)'
+              : 'var(--muted-foreground)',
+        },
         className:
           failureSources.has(edge.target) && outcome(byId.get(edge.source)?.jobs ?? []).group === 'attention'
             ? 'workflow-edge-failed'
@@ -1484,7 +1515,11 @@ export function WorkflowGraphView({
     </>
   );
   return (
-    <section className="workflow-graph-view" data-trace={!!graph?.focus && !external || undefined} aria-label="Workflow dependency graph">
+    <section
+      className="workflow-graph-view"
+      data-trace={(!!graph?.focus && !external) || undefined}
+      aria-label="Workflow dependency graph"
+    >
       {detailHost &&
         external &&
         createPortal(
@@ -1505,7 +1540,9 @@ export function WorkflowGraphView({
         createPortal(
           <WorkflowDetailNavigation
             tracing={!!graph?.focus}
-            onTrace={graph?.focus || selectedNode ? () => trace(graph?.focus ? undefined : selectedNode?.id) : undefined}
+            onTrace={
+              graph?.focus || selectedNode ? () => trace(graph?.focus ? undefined : selectedNode?.id) : undefined
+            }
             count={issues.length}
             position={issues.findIndex((i) => i.job.checkId === selectedId)}
             onMove={(direction) => navigateIssue(true, direction)}
@@ -1622,7 +1659,9 @@ export function WorkflowGraphView({
               <Button variant="ghost" size="sm" onClick={() => trace(undefined)}>
                 Back to workflow
               </Button>
-              <span role="status" title={graph.focus.name}>Trace · {graph.focus.name}</span>
+              <span role="status" title={graph.focus.name}>
+                Trace · {graph.focus.name}
+              </span>
             </div>
           )}
           {!external && graph && !graph.focus && expanded.length > 0 && (
@@ -1637,37 +1676,6 @@ export function WorkflowGraphView({
             </div>
           )}
           <div className="workflow-canvas" ref={canvas}>
-            {!external && !!graph?.nodes.length && (
-              <div className="workflow-viewport-actions" role="group" aria-label="Graph zoom">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  title="Readable size"
-                  aria-label="Readable size"
-                  onClick={() => {
-                    const bounds = canvasBounds();
-                    if (flow && bounds)
-                      void flow.setViewport(
-                        readableWorkflowViewport(viewportGraph ?? graph, bounds.width, bounds.height)
-                      );
-                  }}
-                >
-                  <Focus size={16} />
-                  <span className="sr-only">Readable size</span>
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  title="Fit entire workflow"
-                  aria-label="Fit entire workflow"
-                  onClick={() => void flow?.fitView({ padding: 0.15, minZoom: 0.1, maxZoom: 1 })}
-                >
-                  <Expand size={16} />
-                  <span className="sr-only">Fit entire workflow</span>
-                </Button>
-              </div>
-            )}
-
             {external ? (
               <WorkflowExternalChecks
                 group={external}
@@ -1707,22 +1715,23 @@ export function WorkflowGraphView({
                   aria-label="CI job dependencies"
                 >
                   <Background gap={18} size={1} color="var(--workflow-grid)" />
-                  <Controls showInteractive={false} showFitView={false} />
-                  <MiniMap
-                    pannable
-                    zoomable
-                    ariaLabel="Workflow map. Drag to navigate."
-                    nodeColor={(node) => {
-                      const group = outcome(byId.get(node.id)?.jobs ?? []).group;
-                      return group === 'attention'
-                        ? 'var(--color-danger)'
-                        : group === 'running'
-                          ? 'var(--color-warning)'
-                          : 'var(--muted-foreground)';
-                    }}
-                    maskColor="color-mix(in srgb, var(--background) 75%, transparent)"
-                    style={{ width: 120, height: 72, background: 'var(--card)', border: '1px solid var(--border)' }}
-                  />
+                  {!graph.focus && (
+                    <MiniMap
+                      pannable
+                      zoomable
+                      ariaLabel="Workflow map. Drag to navigate."
+                      nodeColor={(node) => {
+                        const group = outcome(byId.get(node.id)?.jobs ?? []).group;
+                        return group === 'attention'
+                          ? 'var(--color-danger)'
+                          : group === 'running'
+                            ? 'var(--color-warning)'
+                            : 'var(--muted-foreground)';
+                      }}
+                      maskColor="color-mix(in srgb, var(--background) 75%, transparent)"
+                      style={{ width: 120, height: 72, background: 'var(--card)', border: '1px solid var(--border)' }}
+                    />
+                  )}
                 </ReactFlow>
               </ClockActive.Provider>
             ) : (
@@ -1733,6 +1742,54 @@ export function WorkflowGraphView({
               />
             )}
           </div>
+          {!external && !!graph?.nodes.length && (
+            <div className="workflow-viewport-actions" role="group" aria-label="Graph zoom">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Zoom out"
+                title="Zoom out"
+                onClick={() => void flow?.zoomOut()}
+              >
+                <Minus size={15} />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                aria-label="Zoom in"
+                title="Zoom in"
+                onClick={() => void flow?.zoomIn()}
+              >
+                <Plus size={15} />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                title="Readable size"
+                aria-label="Readable size"
+                onClick={() => {
+                  const bounds = canvasBounds();
+                  if (flow && bounds)
+                    void flow.setViewport(
+                      readableWorkflowViewport(viewportGraph ?? graph, bounds.width, bounds.height)
+                    );
+                }}
+              >
+                <Focus size={16} />
+                <span className="sr-only">Readable size</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                title="Fit entire workflow"
+                aria-label="Fit entire workflow"
+                onClick={() => void flow?.fitView({ padding: 0.15, minZoom: 0.1, maxZoom: 1 })}
+              >
+                <Expand size={16} />
+                <span className="sr-only">Fit entire workflow</span>
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </section>
