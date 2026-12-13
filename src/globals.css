@@ -392,27 +392,12 @@
   margin-bottom: 0;
 }
 
-/* Pending review comment block — the user's draft comment as it
-   appears under a diff line. Tinted in the brand claret so it
-   reads as "this is your work, not the diff itself." Both modes
-   tested for AA contrast on the text. */
+/* The code theme can be dark even when the workbench is light. Give drafts an opaque surface. */
 .pending-comment-block {
-  background: oklch(0.4 0.12 15 / 7%);
-  border-color: oklch(0.4 0.12 15 / 30%);
+  background:color-mix(in oklab,var(--card) 95%,var(--ring));
+  border-color:var(--border);
 }
-
-.pending-comment-block-text {
-  color: oklch(0.42 0.13 15);
-}
-
-.dark .pending-comment-block {
-  background: oklch(0.65 0.13 15 / 10%);
-  border-color: oklch(0.65 0.13 15 / 36%);
-}
-
-.dark .pending-comment-block-text {
-  color: oklch(0.78 0.13 15);
-}
+.pending-comment-block-text { color:var(--card-foreground); }
 
 /* Keyboard key — small mono caps on a hairline-bordered chip.
    Used in the shortcut cheatsheet and inline help text. The
@@ -2160,6 +2145,9 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
    "diff only" stays muted. Each change is in its tooltip. */
 .changes-file-header .changes-file-api { color:var(--file-fg); font-weight:500; cursor:default; }
 .changes-file-api-note { color:var(--file-muted); font-weight:400; }
+@container file-header (width < 620px) {
+  .commit-stream-file .changes-file-title > .file-type-icon { display:none; }
+}
 @container file-header (width < 520px) { .changes-file-header .changes-file-api { margin-left:1ch; } }
 /* Summary's Public API row sits under the categories, apart from them: it counts files across categories. */
 .file-categories-api { margin-top:4px; padding-top:4px; border-top:1px solid var(--border); }
@@ -2206,7 +2194,8 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .diff-outline-summary { white-space:nowrap; }
 .diff-outline-quiet { padding-left:26px; color:var(--outline-muted); }
 .diff-outline-chips { display:flex; flex:1 1 auto; flex-wrap:wrap; align-items:center; gap:0 16px; min-width:0; height:var(--leading-code); margin:0; padding:0; overflow:hidden; list-style:none; }
-.diff-outline-chip { display:inline-flex; flex:none; align-items:center; gap:5px; height:var(--leading-code); white-space:nowrap; }
+.diff-outline-chip .diff-outline-go { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.diff-outline-chip { display:inline-flex; max-width:100%; flex:none; align-items:center; gap:5px; height:var(--leading-code); white-space:nowrap; }
 .diff-outline-marker { flex:none; }
 .diff-outline-marker[data-change=added] { color:var(--diff-code-added, var(--code-added)); }
 .diff-outline-marker[data-change=modified] { color:var(--code-modified); }
@@ -3198,6 +3187,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap;
 }
 @container file-header (width < 720px) {
+  .commit-stream-file .changes-file-title { min-width:min(100%,190px); }
   .changes-file-actions { gap:2px; }
   .changes-file-action-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 }
@@ -8126,6 +8116,19 @@ button.schema-row-button:hover { background:var(--accent); }
 .thread-draft { margin-top:6px; font-size:var(--type-control); white-space:pre-wrap; overflow-wrap:anywhere; }
 .thread-draft strong { color:var(--muted-foreground); margin-right:4px; }
 .changes-thread-item .github-thread { margin:4px 0 0; border:0; background:transparent; }
+.changes-thread-item .github-thread[open] .github-thread-author { display:none; }
+:is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread :is(.github-thread-actions, header) button:not([data-slot]) {
+  color:var(--muted-foreground); font-weight:500; text-decoration:none; min-height:24px;
+}
+:is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread .github-thread-actions button[data-reply]:not([data-slot]) {
+  color:var(--ring); font-weight:600;
+}
+:is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread :is(.github-thread-actions, header) button:not([data-slot]):hover {
+  color:var(--strong); text-decoration:underline;
+}
+:is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread article > .github-thread-actions {
+  font-size:var(--type-caption); padding:4px 0 0;
+}
 .changes-thread-item .github-thread > summary { padding-inline:0; font-size:var(--type-caption); }
 .changes-thread-item .github-thread-comments article,.changes-thread-item .github-thread form { padding-inline:0; }
 .changes-thread-item .github-thread-actions { flex-wrap:wrap; padding-inline:0; }

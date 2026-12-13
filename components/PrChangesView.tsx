@@ -1776,11 +1776,11 @@ export function PrChangesView({
         {!commit && !local && (
           <Button ref={threadsButton} variant="ghost" size="sm" title="Threads" aria-label="Threads"
             aria-expanded={threadsOpen} onClick={toggleThreads}>
-            <PanelRight size={15} /><span className="toolbar-label">Threads</span>
+            <PanelRight size={15} /><span className="toolbar-label is-secondary">Threads</span>
           </Button>
         )}
         {!commit && onOpenFeedback && <Button variant="ghost" size="sm" title="Address feedback" aria-label="Address feedback"
-          onClick={() => onOpenFeedback()}><ListChecks size={15} /><span className="toolbar-label">Address feedback</span></Button>}
+          onClick={() => onOpenFeedback()}><ListChecks size={15} /><span className="toolbar-label is-secondary">Address feedback</span></Button>}
         {commit?.tools}
         {!commit && !supplied && !toHeader && (stackSlot ? createPortal(comments.controls, stackSlot) : comments.controls)}
         {!commit && !supplied && entry && (

@@ -161,7 +161,7 @@ export function GitHubReviewThread({
         {label}
       </Button>
     ) : (
-      <button onClick={onClick}>
+      <button data-reply={label === 'Reply' || undefined} onClick={onClick}>
         {label}
       </button>
     );
@@ -211,7 +211,7 @@ export function GitHubReviewThread({
         <ChevronRight className="github-thread-chevron" size={12} aria-hidden="true" />
         <MessageSquare size={14} aria-hidden="true" />
         <span>
-          {first?.author?.login ?? 'GitHub'} · {published}{' '}
+          <span className="github-thread-author">{first?.author?.login ?? 'GitHub'} · </span>{published}{' '}
           {published === 1 ? 'comment' : 'comments'}
           {pendingCount > 0 && ` · ${pendingCount} pending`}
         </span>
