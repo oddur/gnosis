@@ -27,6 +27,11 @@ import {
   GitMerge,
   GitPullRequestClosed,
   History,
+  Inbox,
+  ListTree,
+  PanelRight,
+  ChevronDown,
+  PencilLine,
   MessageSquare,
   RefreshCw,
   Reply,
@@ -66,7 +71,7 @@ import {
   plainCommentText,
   type FeedbackItem,
 } from '../lib/feedback';
-import { BIG_GROUP, GROUP_PREVIEW, INDEX_FILES, botSummary, buildTimeline, commitLines, entryItems, summarizeCommits, threadIndex, type TimelineEntry } from '../lib/feedback-timeline';
+import { BIG_GROUP, GROUP_PREVIEW, INDEX_FILES, botSummary, buildInbox, type InboxEntry, buildTimeline, commitLines, entryItems, summarizeCommits, threadIndex, type TimelineEntry } from '../lib/feedback-timeline';
 import { readReviewState, writeReviewState } from '../lib/renderer-review-state';
 import { replaceDiscussionThread, refreshDiscussion } from '../lib/review-discussion-cache';
 import { useSessionDraft, useSessionDraftId, readSessionDraft, writeSessionDraft, ReviewDraftBoundary } from '../lib/session-drafts';
@@ -250,6 +255,8 @@ export function PrFeedbackView({
   const [filter, setFilter] = useSessionDraft<Filter>(`feedback-filter:${scope}`, 'all');
   const [activeKey, setActiveKey] = useSessionDraft<string | undefined>(`feedback-active:${scope}`, undefined);
   const [expanded, setExpanded] = useSessionDraft<string[]>(`feedback-expanded:${scope}`, []);
+  const [inbox, setInbox] = useState(false);
+  const [details, setDetails] = useState(true);
   const [prUrl, setPrUrl] = useState(initialPrUrl ?? '');
   const [version, rerender] = useState(0);
   const [savingOptions, setSavingOptions] = useState(false);
@@ -321,9 +328,10 @@ export function PrFeedbackView({
   const entries = useMemo(
     () => {
       const keys = new Set(shownKey.split('|'));
-      return buildTimeline(members, scoped.filter((item) => keys.has(feedbackKey(item))), events, { conversationOnly: filter !== 'all' });
+      const items = scoped.filter((item) => keys.has(feedbackKey(item)));
+      return inbox ? buildInbox(items) : buildTimeline(members, items, events, { conversationOnly: filter !== 'all' });
     },
-    [all, events, shownKey, filter, prUrl]
+    [all, events, shownKey, filter, prUrl, inbox]
   );
   const snapshotMissing = subject.members.filter((m) => !discussions.values[m.url]?.feedback);
   const failures = subject.members.filter((m) => discussions.errors[m.url]);
@@ -339,7 +347,11 @@ export function PrFeedbackView({
   }
   // Day markers part the rail by day; a jump of two days or more says how long the conversation paused.
   const dividerKey = divider.current;
+  // The reader mounts just the selected entry. Previews never run the read observer or mount an editor.
+  const selected = entries.find((entry) => entry.key === activeKey) ?? (inbox ? entries[0] : undefined);
+  const focused = inbox ? selected : undefined;
   const rows = useMemo(() => {
+    if (inbox) return focused ? [focused] : [];
     const result: Row[] = [];
     let previous: string | undefined;
     for (const entry of entries) {
@@ -353,10 +365,14 @@ export function PrFeedbackView({
       previous = entry.at;
     }
     return result;
-  }, [entries, dividerKey]);
+  }, [entries, dividerKey, inbox, focused]);
   const newFrom = rows.findIndex((row) => row.type === 'divider');
-  const navigable = rows.filter((row) => !isMarker(row));
-  const activeIndex = navigable.findIndex((row) => row.key === activeKey);
+  const navigable: TimelineEntry[] = entries;
+  const activeIndex = selected ? navigable.indexOf(selected) : -1;
+  // Keep the first Inbox selection stable as new replies arrive or the Unread dwell completes.
+  useEffect(() => {
+    if (inbox && selected && selected.key !== activeKey) setActiveKey(selected.key);
+  }, [inbox, selected?.key, activeKey]);
   const scrollRef = scroller ?? timeline;
   const toolbar = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState({ margin: 0, bar: 0 });
@@ -375,6 +391,7 @@ export function PrFeedbackView({
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(page);
+    if (toolbar.current) observer.observe(toolbar.current);
     if (root.current) observer.observe(root.current);
     return () => {
       observer.disconnect();
@@ -427,10 +444,20 @@ export function PrFeedbackView({
   /** Scroll an entry to the top of the timeline and move the keyboard cursor to it. */
   function goTo(key: string | undefined, focus = true) {
     if (!key) return;
-    const index = rows.findIndex((row) => row.key === key);
+    const index = inbox ? 0 : rows.findIndex((row) => row.key === key);
     if (index < 0) return;
     setActiveKey(key);
     setCompleted(false);
+    if (inbox) {
+      // The old entry may still be mounted until the new selection commits.
+      requestAnimationFrame(() => {
+        const node = timeline.current?.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"]`);
+        if (!node) return;
+        virtual.scrollToIndex(0, { align: 'start' });
+        if (focus && !node.contains(document.activeElement)) node.focus({ preventScroll: true });
+      });
+      return;
+    }
     virtual.scrollToIndex(index, { align: 'start' });
     let frames = 0;
     const settle = () => {
@@ -454,13 +481,13 @@ export function PrFeedbackView({
   function nextUnresolved(from = activeIndex, skip?: FeedbackItem) {
     const order = [...navigable.slice(from + 1), ...navigable.slice(0, Math.max(0, from + 1))];
     return order
-      .flatMap((row) => (isMarker(row) ? [] : entryItems(row)))
+      .flatMap(entryItems)
       .find((item) => needsResponse(item) && (!skip || feedbackKey(item) !== feedbackKey(skip)));
   }
   const latest = useRef({ nextUnresolved, select });
   latest.current = { nextUnresolved, select };
   function resolvedNext(item: FeedbackItem) {
-    const at = navigable.findIndex((row) => !isMarker(row) && entryItems(row).some((i) => feedbackKey(i) === feedbackKey(item)));
+    const at = navigable.findIndex((row) => entryItems(row).some((i) => feedbackKey(i) === feedbackKey(item)));
     const next = latest.current.nextUnresolved(at, item);
     if (next) latest.current.select(next);
     else {
@@ -497,7 +524,7 @@ export function PrFeedbackView({
       if (first) requestAnimationFrame(() => latest.current.select(first));
       return;
     }
-    if (divider.current === undefined) return;
+    if (divider.current === undefined || inbox) return;
     initialSelection.current = true;
     if (activeKey && rows.some((row) => row.key === activeKey)) goTo(activeKey, false);
     // A page restored to where the reader left it stays there.
@@ -611,7 +638,7 @@ export function PrFeedbackView({
         }))
       : [];
   });
-  const activeRow = navigable[activeIndex] as TimelineEntry | undefined;
+  const activeRow = selected;
   /** Keys press the active item's own buttons, so they do exactly what a click does. */
   const press = (label: RegExp) => {
     if (!activeRow) return false;
@@ -993,9 +1020,9 @@ export function PrFeedbackView({
           };
         }
         const thread = chronologicalThread(item.thread);
-        const open = !thread.isResolved || !!thread.sending || expanded.includes(row.key);
+        const open = inbox || !thread.isResolved || !!thread.sending || expanded.includes(row.key);
         const location = `${fileName(thread.path)}${lineOf(item) != null ? `:${lineOf(item)}` : ''}`;
-        const toggleButton = thread.isResolved && (
+        const toggleButton = !inbox && thread.isResolved && (
           <Button variant="ghost" size="sm" className="feedback-resolved-summary" aria-expanded={open} onClick={() => toggle(row.key)}>
             <ChevronRight size={14} aria-hidden="true" className="feedback-chevron" />
             {open ? 'Hide conversation' : 'Show conversation'}
@@ -1095,6 +1122,7 @@ export function PrFeedbackView({
     // The comment shows in the timeline at once: a filter that would hide it gives way to All, and comes back if
     // GitHub refuses the comment, unless the reader chose another filter meanwhile.
     const previous = { filter, responseOnly };
+    if (inbox) setActiveKey(undefined);
     setFilter('all');
     setResponseOnly(false);
     setCompleted(false);
@@ -1109,23 +1137,33 @@ export function PrFeedbackView({
       setWriteError('Comment posted. Could not refresh feedback; your comment was sent.')
     );
   }
+  function changeLayout(next: boolean) {
+    if (inbox === next) return;
+    setInbox(next);
+    setDetails(!next);
+    setCompleted(false);
+    // Keep an individual discussion selected in both directions. Skip event-only rows in Inbox.
+    const item = selected && entryItems(selected)[0];
+    setActiveKey(item && feedbackKey(item));
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    if (!next && item) requestAnimationFrame(() => latest.current.select(item));
+  }
   const filterLabels: Record<Filter, string> = { all: 'All', unresolved: 'Unresolved', unread: 'Unread', mentions: 'Mentions' };
   return (
     <ReviewDraftBoundary value={`feedback:${account}`}>
       <div className="feedback-workspace feedback-timeline-workspace" data-page={scroller ? '' : undefined} ref={root}>
         {band && <div className="conversation-band">{band}</div>}
-        <div className="conversation-grid" data-sidebar={sidebar ? '' : undefined}>
-        <div className="conversation-main">
-        {scroller && (
-          <section className="conversation-description" aria-label="Pull request description">
-            {stack && !prUrl ? (
-              <StackDescriptions members={subject.members} onOpenChanges={onOpenChanges} />
-            ) : (
-              <PrDescription member={subject.members.find((member) => member.url === (prUrl || subject.members[0].url)) ?? subject.members[0]} onOpenChanges={onOpenChanges} stack={stack} />
-            )}
-          </section>
-        )}
+        <div className="conversation-grid" data-sidebar={sidebar && details ? '' : undefined}>
+        <div className="conversation-main" data-inbox={inbox || undefined} style={{ '--conversation-bar': `${layout.bar}px` } as React.CSSProperties}>
         <div className="feedback-toolbar" ref={toolbar} role="toolbar" aria-label="Feedback timeline">
+          <div className="conversation-layout" role="group" aria-label="Conversation layout">
+            <Button variant="ghost" size="sm" aria-pressed={!inbox} aria-label="Timeline" title="Timeline" onClick={() => changeLayout(false)}>
+              <ListTree size={15} /><span>Timeline</span>
+            </Button>
+            <Button variant="ghost" size="sm" aria-pressed={inbox} aria-label="Inbox" title="Inbox" onClick={() => changeLayout(true)}>
+              <Inbox size={15} /><span>Inbox</span>
+            </Button>
+          </div>
           <div className="feedback-filters" role="group" aria-label="Show in the timeline">
             {(['all', 'unresolved', 'unread', 'mentions'] as const).map((value) => (
               <Button
@@ -1136,7 +1174,9 @@ export function PrFeedbackView({
                 onClick={() => {
                   setCompleted(false);
                   setResponseOnly(false);
+                  if (inbox) setActiveKey(undefined);
                   setFilter(value);
+                  if (inbox && scrollRef.current) scrollRef.current.scrollTop = 0;
                 }}
               >
                 {/* A zero reads as nothing to show, not "All 0" beside a timeline of events (#690). */}
@@ -1149,10 +1189,11 @@ export function PrFeedbackView({
               variant="outline"
               size="sm"
               disabled={!counts.unresolved}
+              aria-label="Next unresolved"
               title="Next unresolved thread (n)"
               onClick={() => goNextUnresolved()}
             >
-              Next unresolved
+              <span>Next unresolved</span>
               <ArrowDown size={14} aria-hidden="true" />
             </Button>
             <Button variant="ghost" size="icon-sm" aria-label="Previous item" title="Previous item (k)" disabled={activeIndex === 0 || !navigable.length} onClick={() => move(-1)}>
@@ -1186,11 +1227,12 @@ export function PrFeedbackView({
           <label className="feedback-actions-filter" title="Hide GitHub Actions comments. Conversations with human replies stay visible.">
             <input
               type="checkbox"
+              aria-label="Hide GitHub Actions"
               checked={hideGitHubActions}
               disabled={savingOptions}
               onChange={(event) => void changeActionsFilter(event.target.checked)}
             />
-            Hide GitHub Actions
+            <Bot size={15} aria-hidden="true" /><span>Hide GitHub Actions</span>
           </label>
           {reviewers.length > 0 && (
             <Popover.Root open={requestsOpen} onOpenChange={setRequestsOpen}>
@@ -1254,6 +1296,9 @@ export function PrFeedbackView({
           <Button variant="ghost" size="icon-sm" aria-label="Refresh feedback" title="Refresh feedback" disabled={discussions.busy} onClick={() => void discussions.refresh()}>
             <RefreshCw size={15} className={discussions.busy ? 'animate-spin' : ''} />
           </Button>
+          {sidebar && <Button variant="ghost" size="icon-sm" aria-label="PR details" title="PR details" aria-pressed={details} onClick={() => setDetails(!details)}>
+            <PanelRight size={15} />
+          </Button>}
           <span className={`feedback-sync${!discussions.busy && !failures.length && !showingSaved && !snapshotMissing.length ? ' sr-only' : ''}`} role="status">
             {discussions.busy
               ? 'Refreshing…'
@@ -1264,6 +1309,15 @@ export function PrFeedbackView({
                   : 'Updates automatically'}
           </span>
         </div>
+        {scroller && !inbox && (
+          <section className="conversation-description" aria-label="Pull request description">
+            {stack && !prUrl ? (
+              <StackDescriptions members={subject.members} onOpenChanges={onOpenChanges} />
+            ) : (
+              <PrDescription member={subject.members.find((member) => member.url === (prUrl || subject.members[0].url)) ?? subject.members[0]} onOpenChanges={onOpenChanges} stack={stack} />
+            )}
+          </section>
+        )}
         {account && <SuggestionBatchBar urls={subject.members.map((member) => member.url)} />}
         {optionsError && <div className="feedback-notice" role="alert">{optionsError}</div>}
         {!completed && !counts.unresolved && reviewers.length > 0 && !snapshotMissing.length && !failures.length && (
@@ -1342,11 +1396,16 @@ export function PrFeedbackView({
             </Button>
           </div>
         )}
+        <div className="conversation-reader">
+        {inbox && selected && (
+          <ConversationInbox entries={entries as InboxEntry[]} active={selected.key} stack={stack} isUnread={isUnread} onSelect={goTo} />
+        )}
+        <div className="conversation-discussion">
         <div
           className="feedback-timeline"
           ref={timeline}
           role="feed"
-          aria-label="PR timeline"
+          aria-label={inbox ? 'Selected discussion' : 'PR timeline'}
           aria-busy={discussions.busy || undefined}
           tabIndex={-1}
           data-diff-scroller={scroller ? undefined : ''}
@@ -1362,7 +1421,7 @@ export function PrFeedbackView({
                     index={v.index}
                     start={v.start - layout.margin}
                     row={row}
-                    active={row.key === activeKey}
+                    active={row.key === selected?.key}
                     edge={rows.length === 1 ? 'only' : v.index === 0 ? 'first' : v.index === rows.length - 1 ? 'last' : undefined}
                     tone={newFrom < 0 ? undefined : v.index < newFrom ? 'seen' : 'new'}
                     gap={row.type === 'day' && !!row.gap}
@@ -1376,7 +1435,7 @@ export function PrFeedbackView({
                     <MemoRow
                       row={row}
                       render={renderRow}
-                      state={`${expanded.filter((k) => k === row.key || k.startsWith(`${row.key}:`)).join()}|${isMarker(row) ? '' : entryItems(row).map((i) => `${isUnread(i)}${mentions(i)}`).join()}|${stack}|${version}|${lockedKey}|${row.type === "description" ? `${expanded.includes(`${row.key}:full`)}${row.member.description}${row.member.changedFileCount ?? ""}` : ""}`}
+                      state={`${inbox}|${expanded.filter((k) => k === row.key || k.startsWith(`${row.key}:`)).join()}|${isMarker(row) ? '' : entryItems(row).map((i) => `${isUnread(i)}${mentions(i)}`).join()}|${stack}|${version}|${lockedKey}|${row.type === "description" ? `${expanded.includes(`${row.key}:full`)}${row.member.description}${row.member.changedFileCount ?? ""}` : ""}`}
                     />
                   </TimelineRowShell>
                 );
@@ -1431,10 +1490,67 @@ export function PrFeedbackView({
           onPost={postComment}
         />
         </div>
-        {sidebar && <div className="conversation-side">{sidebar(discussions.values)}</div>}
+        </div>
+        </div>
+        {sidebar && <div hidden={!details} className="conversation-side">{sidebar(discussions.values)}</div>}
         </div>
       </div>
     </ReviewDraftBoundary>
+  );
+}
+
+function ConversationInbox({ entries, active, stack, isUnread, onSelect }: {
+  entries: InboxEntry[];
+  active: string;
+  stack: boolean;
+  isUnread: (item: FeedbackItem) => boolean;
+  onSelect: (key: string) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const scope = useSessionDraftId('');
+  useLayoutEffect(() => {
+    const panel = list.current;
+    const row = panel?.querySelector<HTMLElement>('[aria-current=true]');
+    if (!panel || !row) return;
+    if (row.offsetTop < panel.scrollTop) panel.scrollTop = row.offsetTop;
+    else if (row.offsetTop + row.offsetHeight > panel.scrollTop + panel.clientHeight)
+      panel.scrollTop = row.offsetTop + row.offsetHeight - panel.clientHeight;
+  }, [active, entries]);
+  return (
+    <nav className="conversation-inbox" aria-label="Discussions">
+      <header>Discussions <span>{entries.length}</span><span>Latest activity</span></header>
+      <div className="conversation-inbox-list" ref={list}>
+        {entries.map(({ item, key, at }) => {
+          const thread = item.thread;
+          const login = item.comments[0]?.author?.login ?? 'GitHub';
+          const line = lineOf(item);
+          const draft = readSessionDraft(scope + (thread ? `thread-reply:${thread.id}` : `feedback-reply:${key}`));
+          const location = thread ? fileName(thread.path) + (line != null ? ` · ${line}` : '') : item.kind === 'review' ? 'Review' : 'PR comment';
+          return (
+            <button type="button" key={key} data-discussion={item.id} aria-current={key === active || undefined}
+              onClick={() => onSelect(key)} title={thread?.path}>
+              <span>
+                <strong>{login}</strong>
+                {isUnread(item) && <span className="inbox-unread" role="img" aria-label="Unread" />}
+                <Time at={at} />
+              </span>
+              <span className="inbox-excerpt">{excerpt(item)}</span>
+              <span>
+                {thread ? <FileTypeIcon filePath={thread.path} /> : <MessageSquare size={13} />}
+                <span className="inbox-location">{stack && `#${item.member.number} · `}{location}</span>
+                {typeof draft === 'string' && draft.trim() ? <b>Draft</b> : thread?.isResolved ? <span>Resolved</span> :
+                  thread && item.comments.length > 1 && <span>{item.comments.length - 1} {item.comments.length === 2 ? 'reply' : 'replies'}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <select aria-label="Choose discussion" value={active} onChange={(event) => onSelect(event.target.value)}>
+        {entries.map(({ key, item }) => (
+          <option key={key} value={key}>{stack && `#${item.member.number} · `}{item.comments[0]?.author?.login ?? 'GitHub'} · {excerpt(item)}</option>
+        ))}
+      </select>
+    </nav>
   );
 }
 
@@ -1444,6 +1560,7 @@ export function PrFeedbackView({
  * holds the text, so editing opens the PR there.
  */
 function PrDescription({ member: m, onOpenChanges, stack }: { member: ReviewMember; onOpenChanges?: () => void; stack: boolean }) {
+  const [collapsed, setCollapsed] = useState(false);
   return (
     <div className="conversation-description-pr">
       <header className="conversation-description-header">
@@ -1468,8 +1585,11 @@ function PrDescription({ member: m, onOpenChanges, stack }: { member: ReviewMemb
         <Button variant="ghost" size="sm" className="conversation-description-edit" onClick={() => void window.electronAPI.openExternal(m.url)}>
           Edit on GitHub
         </Button>
+        <Button size="sm" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          {collapsed ? 'Show' : 'Hide'} description <ChevronDown size={13} className={collapsed ? '' : 'rotate-180'} />
+        </Button>
       </header>
-      <div className="feedback-entry-card feedback-description-card">
+      <div hidden={collapsed} className="feedback-entry-card feedback-description-card">
         <div className="feedback-entry-body">
           <section className="pr-description" aria-label={`Author description for PR #${m.number}`}>
             {m.description.trim() ? (
@@ -1967,6 +2087,8 @@ function PrCommentComposer({
   const [draft, setDraft] = useSessionDraft(`pr-comment:${prUrl}`, '');
   // Written by id, so a failure or Retry reaches the draft after the composer left the screen.
   const draftId = useSessionDraftId(`pr-comment:${prUrl}`);
+  const [expanded, setExpanded] = useState(false);
+  const launcher = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const section = useRef<HTMLElement>(null);
   const failureKey = `pr-comment:${prUrl}`;
@@ -1976,10 +2098,21 @@ function PrCommentComposer({
     if (!focusRequest) return;
     // The tab's scroll restore would put the page back where the reader left it: stop it first.
     section.current?.dispatchEvent(new Event(SCROLL_INTENT, { bubbles: true }));
+    if (!blocked && !expanded) {
+      setExpanded(true);
+      return;
+    }
     section.current?.scrollIntoView({ block: 'center' });
     (field.current ?? section.current)?.focus({ preventScroll: true });
     onFocusHandled?.();
-  }, [focusRequest]);
+  }, [focusRequest, blocked, expanded]);
+  useLayoutEffect(() => {
+    if (expanded) field.current?.focus({ preventScroll: true });
+  }, [expanded]);
+  function minimize() {
+    setExpanded(false);
+    requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
+  }
   function send(body = draft): Promise<unknown> {
     if (!body.trim()) return Promise.resolve();
     return optimisticWrite({
@@ -1998,6 +2131,15 @@ function PrCommentComposer({
         <p className="feedback-comment-blocked" data-blocked={blockedReason}>
           {blocked}
         </p>
+      ) : !expanded ? (
+        <>
+          <button type="button" ref={launcher} className="conversation-compose" onClick={() => setExpanded(true)}>
+            <MessageSquare size={15} />
+            <span>{draft.trim() ? `Draft · ${draft}` : `Comment on PR #${prUrl.split('/').pop()}…`}</span>
+            {sending ? 'Sending…' : <PencilLine size={15} />}
+          </button>
+          <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />
+        </>
       ) : (
         <form
           onSubmit={(e) => {
@@ -2022,12 +2164,14 @@ function PrCommentComposer({
                 // Leave the field; the draft stays.
                 e.preventDefault();
                 e.stopPropagation();
-                e.currentTarget.blur();
+                minimize();
               }
             }}
           />
           <WriteFailureNotice failureKey={failureKey} className="feedback-post-error" />
           <div className="feedback-comment-actions">
+            <span>PR #{prUrl.split('/').pop()}</span>
+            <Button type="button" variant="ghost" size="sm" onClick={minimize}>Minimize</Button>
             {sending && (
               <span role="status" className="github-sending">
                 Sending comment…

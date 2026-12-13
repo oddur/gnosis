@@ -1,4 +1,6 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
+import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 app.disableHardwareAcceleration();
@@ -59,7 +61,7 @@ void app.whenReady().then(async () => {
     if (await js('!!document.querySelector(".feedback-timeline")')) await waitSettled(win.webContents, 'feedback-timeline');
   };
   const capture = async (name: string, sizes: [number, number][], prepare?: () => Promise<unknown>) => {
-    if (!shots) return;
+    if (!shots && !screenshotsEnabled()) return;
     for (const [width, height] of sizes) {
       await resize(width, height);
       await prepare?.();
@@ -67,7 +69,14 @@ void app.whenReady().then(async () => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await js('document.fonts.ready');
-        console.log(`FISHOT ${name}-${width}x${height}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
+        const title = `${name}-${width}x${height}-${dark ? 'dark' : 'light'}`;
+        const png = (await win.webContents.capturePage()).toPNG();
+        if (shots) console.log(`FISHOT ${title} ${png.toString('base64')}`);
+        if (screenshotsEnabled()) {
+          const dir = path.resolve('.impeccable/review/conversation');
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, `${title}.png`), png);
+        }
       }
     }
     await js("document.documentElement.classList.remove('dark')");
@@ -155,18 +164,18 @@ void app.whenReady().then(async () => {
       console.log(`FISHOT fold-check ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
     }
     assert.equal(first.type, 'description', 'The timeline opens with the PR-opened event');
-    // The description is its own section above the timeline's bar; the opened event is one line with no body (#418).
-    const description = await js<{ section: boolean; above: boolean; inTimeline: boolean; body: boolean; text: string }>(`(()=>{const d=document.querySelector('.conversation-description .pr-description'),bar=document.querySelector('.feedback-toolbar');
+    // The description is its own section under the timeline's bar; the opened event is one line with no body (#418).
+    const description = await js<{ section: boolean; below: boolean; inTimeline: boolean; body: boolean; text: string }>(`(()=>{const d=document.querySelector('.conversation-description .pr-description'),bar=document.querySelector('.feedback-toolbar');
       const opened=[...document.querySelectorAll('.feedback-entry[data-entry-type=description]')][0];
-      return {section:!!d,above:!!d&&document.querySelector('.conversation-description').getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1,inTimeline:!!document.querySelector('.feedback-timeline .pr-description'),body:!!opened?.querySelector('.timeline-content'),text:opened?.querySelector('.timeline-title')?.textContent??''}})()`);
-    assert.ok(description.section && description.above && !description.inTimeline, `The description is a section above the bar: ${JSON.stringify(description)}`);
+      return {section:!!d,below:!!d&&document.querySelector('.conversation-description').getBoundingClientRect().top>=bar.getBoundingClientRect().bottom-1,inTimeline:!!document.querySelector('.feedback-timeline .pr-description'),body:!!opened?.querySelector('.timeline-content'),text:opened?.querySelector('.timeline-title')?.textContent??''}})()`);
+    assert.ok(description.section && description.below && !description.inTimeline, `The description is a section under the bar: ${JSON.stringify(description)}`);
     assert.ok(!description.body && /opened this PR/.test(description.text), `The opened event is one line: ${JSON.stringify(description)}`);
-    // The description shows whole (#418): the timeline's bar follows straight after it. With a short description
+    // The description shows whole (#418): the discussion follows straight after it. With a short description
     // the first feedback still starts above the fold at 1280×800; a long one pushes the timeline down instead.
     const descriptionHeight = await js<number>("document.querySelector('.conversation-description .feedback-entry-body').getBoundingClientRect().height");
     if (descriptionHeight <= 160)
       assert.ok(first.feedbackTop < first.height - 40, `A short description keeps the first feedback above the fold: ${JSON.stringify(first)}`);
-    const whole = await js<{ clipped: boolean; toggle: boolean; gap: number }>(`(()=>{const body=document.querySelector('.conversation-description .feedback-entry-body');const sec=document.querySelector('.conversation-description');const bar=document.querySelector('.feedback-toolbar');
+    const whole = await js<{ clipped: boolean; toggle: boolean; gap: number }>(`(()=>{const body=document.querySelector('.conversation-description .feedback-entry-body');const sec=document.querySelector('.conversation-description');const bar=document.querySelector('.feedback-timeline');
       return {clipped:body.scrollHeight>body.clientHeight+1,toggle:!!document.querySelector('.feedback-description-toggle'),gap:Math.round(bar.getBoundingClientRect().top-sec.getBoundingClientRect().bottom)}})()`);
     assert.ok(!whole.clipped && !whole.toggle && whole.gap >= 0, `The whole description, then the timeline: ${JSON.stringify(whole)}`);
     assert.match(await js<string>("document.querySelector('.conversation-sidebar').textContent"), /Reviewers.*maya.*Changes requested.*sam.*Review requested/s);
@@ -220,6 +229,31 @@ void app.whenReady().then(async () => {
     assert.ok(strip.position === 'static' && strip.above && !strip.overflow, `The details collapse to a strip at 760px: ${JSON.stringify(strip)} ${wide}`);
     await capture('narrow', [[760, 800]], () => js("document.querySelector('[data-feedback-scroller]').scrollTop=0"));
     await resize(1280, 800);
+    // Both layouts read the same PR. List previews never mount a second thread editor.
+    const mode = (name: string) => `document.querySelector('.conversation-layout [aria-label="${name}"]')`;
+    assert.equal(await js(`${mode('Timeline')}.getAttribute('aria-pressed')`), 'true');
+    await js(`${mode('Inbox')}.click()`);
+    const selected = (id: string) => `!!document.querySelector('[data-discussion="${id}"][aria-current=true]') && !!document.querySelector('.feedback-entry[data-feedback-id="${id}"]')`;
+    await wait(selected('pc1'));
+    await timeline();
+    assert.equal(await js("document.querySelectorAll('.feedback-entry').length"), 1);
+    await js("document.querySelector('.feedback-message-footer button').click()");
+    await wait("!!document.querySelector('.feedback-reply-form textarea')");
+    await js(`(()=>{const e=document.querySelector('.feedback-reply-form textarea');e.value='Only for Sam';e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await js("document.querySelector('[data-discussion=t-1]').click()");
+    await wait(selected('t-1'));
+    await timeline();
+    assert.equal(await js("!!document.querySelector('.feedback-reply-form textarea')"), false);
+    await wait("document.querySelector('[data-discussion=pc1]').textContent.includes('Draft')");
+    await capture('inbox', [[1280, 800], [760, 800]]);
+    await resize(760, 800);
+    await js(`(()=>{const e=document.querySelector('.conversation-inbox select');e.value=e.options[0].value;e.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    await wait(`${selected('pc1')} && document.querySelector('.feedback-reply-form textarea')?.value==='Only for Sam'`);
+    await resize(1280, 800);
+    await capture('inbox-reply', [[1280, 800]]);
+    await js(`${mode('Timeline')}.click()`);
+    await wait(`${mode('Timeline')}.getAttribute('aria-pressed')==='true' && document.querySelector('.feedback-entry[data-feedback-id=pc1] textarea')?.value==='Only for Sam'`);
+    await timeline();
     // An old Feedback link opens Conversation at its thread.
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'pr',pr:{host:'github.com',owner:'klang',repo:'engine',number:Number(window.singleUrl.split('/').pop())},tab:'feedback',threadId:'t-1'}}))`);
     await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.textContent==='Conversation' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");
