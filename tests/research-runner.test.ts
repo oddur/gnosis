@@ -655,7 +655,10 @@ async function webFixture(t: TestContext) {
  */
 function fakeWebClaude(script: (tools: {
   call: (name: string, args: Record<string, unknown>) => Promise<unknown>;
-  search: (query: string, options?: { bypass?: boolean; extra?: Record<string, unknown> }) => Promise<string>;
+  search: (
+    query: string,
+    options?: { bypass?: boolean; extra?: Record<string, unknown>; results?: string }
+  ) => Promise<string>;
 }) => Promise<string>) {
   const seen: GenerateOptions[] = [];
   const generate = async (options: GenerateOptions) => {
@@ -687,7 +690,10 @@ function fakeWebClaude(script: (tools: {
       return JSON.parse(text) as unknown;
     };
     let searches = 0;
-    const search = async (query: string, { bypass = false, extra = {} }: { bypass?: boolean; extra?: Record<string, unknown> } = {}) => {
+    const search = async (
+      query: string,
+      { bypass = false, extra = {}, results = 'results' }: { bypass?: boolean; extra?: Record<string, unknown>; results?: string } = {}
+    ) => {
       const id = `search-${++searches}`;
       options.onToolCall?.({ id, name: 'WebSearch', input: { query, ...extra } });
       let decision = 'allow';
@@ -701,7 +707,7 @@ function fakeWebClaude(script: (tools: {
         decision = (JSON.parse(printed) as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput
           .permissionDecision;
       }
-      options.onToolResult?.({ id, output: decision === 'allow' ? 'results' : 'denied', isError: decision !== 'allow' });
+      options.onToolResult?.({ id, output: decision === 'allow' ? results : 'denied', isError: decision !== 'allow' });
       return decision;
     };
     try {
@@ -836,4 +842,22 @@ void test('refused queries cost no search, page or lookup, and after three the c
   assert.deepEqual([raw.web?.searches, raw.web?.refused], [2, 3]);
   // Only the two searches that went out, and the call refused once web lookups closed, were lookups.
   assert.equal(raw.lookups, 3);
+});
+
+void test('a page outside the known documentation hosts is read only when this call’s own search returned it', async (t) => {
+  const { service, repos, github, pr, fetched } = await webFixture(t);
+  const blog = 'https://some-blog.dev/posts/javascript-rangeerror';
+  const claude = fakeWebClaude(async ({ call, search }) => {
+    // An address from the PR's text, or made up, on a host anyone could run: refused before any search.
+    await assert.rejects(call('web_fetch', { url: blog }), /search results/);
+    assert.equal(await search('JavaScript RangeError', { results: `Links: [{"title":"RangeError","url":"${blog}"}]` }), 'allow');
+    await call('web_fetch', { url: blog });
+    // A known documentation host needs no search.
+    await call('web_fetch', { url: 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError' });
+    return '{"findings": []}';
+  });
+  const runner = createResearchRunner({ service, repos, github: github.client, generate: () => claude.generate });
+  const raw = await runner.runResearch(TOPIC, EXTERNAL, webOptions(pr));
+  assert.deepEqual(fetched, [blog, 'https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/RangeError']);
+  assert.equal(raw.web?.refused, 1);
 });

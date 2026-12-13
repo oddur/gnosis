@@ -638,8 +638,8 @@ void test('only a call with an external question gets web lookups, and its web f
       web: {
         pages: [{ url: WEB_URL, finalUrl: WEB_URL, text: 'In short, a shared cache stores the response until it becomes stale.' }],
         searches: 1,
-        refused: 1,
-        refusal: '"PriceCache" names something in this repository',
+        refused: 2,
+        refusals: ['"PriceCache" names something in this repository', '"warmAll" names something in this repository'],
       },
     });
   };
@@ -662,9 +662,11 @@ void test('only a call with an external question gets web lookups, and its web f
   assert.deepEqual(outcome.summary.web, {
     searches: 1,
     pages: 1,
-    refused: 1,
-    refusal: '"PriceCache" names something in this repository',
+    refused: 2,
+    refusals: ['"PriceCache" names something in this repository', '"warmAll" names something in this repository'],
   });
+  // Activity lists every reason the check gave.
+  assert.match(researchActivityNote(outcome.summary), /PriceCache[\s\S]*warmAll/);
   assert.match(researchActivityNote(outcome.summary), /web/);
   assert.match(researchText(outcome.summary), /web/);
   // Saved and read back, the web counts survive; malformed ones are dropped.

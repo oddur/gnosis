@@ -13,6 +13,9 @@ export interface ExcerptCounts {
  * did from its counts (lib/research-pipeline.ts), or why it was skipped.
  */
 
+/** Distinct refusal reasons a research summary keeps for Activity. */
+export const WEB_REFUSAL_REASONS = 20;
+
 /** What research did, from its counts. */
 export interface ResearchSummary {
   /** Topics researched to the end (their findings were checked). */
@@ -34,9 +37,9 @@ export interface ResearchSummary {
   failed?: number;
   /**
    * What web lookups did, for external questions: searches the check allowed, pages read, and queries or addresses it
-   * refused, with the first refusal's reason. Absent when no call had web lookups.
+   * refused, with each distinct reason (at most WEB_REFUSAL_REASONS). Absent when no call had web lookups.
    */
-  web?: { searches: number; pages: number; refused: number; refusal?: string };
+  web?: { searches: number; pages: number; refused: number; refusals?: string[] };
   /** Why external questions were researched without the web: the provider cannot run checked web lookups. */
   webSkipped?: string;
   /**
@@ -145,7 +148,7 @@ export function researchText(r: ResearchSummary, { stops = true }: { stops?: boo
   if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
   if (r.web)
     parts.push(
-      `web lookups for external questions: ${r.web.searches} ${r.web.searches === 1 ? 'search' : 'searches'}, ${plural(r.web.pages, 'page')} read${r.web.refused ? `, ${r.web.refused} refused for naming this repository's code` : ''}`
+      `web lookups for external questions: ${r.web.searches} ${r.web.searches === 1 ? 'search' : 'searches'}, ${plural(r.web.pages, 'page')} read${r.web.refused ? `, ${r.web.refused} refused by the public-names check` : ''}`
     );
   if (r.webSkipped) parts.push(`no web lookups (${r.webSkipped})`);
   if (r.failed && stops)
@@ -270,10 +273,13 @@ function readWeb(value: unknown): ResearchSummary['web'] {
   const pages = count(w.pages);
   const refused = count(w.refused);
   if (searches === undefined || pages === undefined || refused === undefined) return undefined;
+  const refusals = (Array.isArray(w.refusals) ? w.refusals : [])
+    .filter((reason): reason is string => typeof reason === 'string' && reason.length <= 300)
+    .slice(0, WEB_REFUSAL_REASONS);
   return {
     searches,
     pages,
     refused,
-    ...(typeof w.refusal === 'string' && w.refusal.length <= 300 ? { refusal: w.refusal } : {}),
+    ...(refusals.length ? { refusals } : {}),
   };
 }

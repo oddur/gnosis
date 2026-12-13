@@ -399,3 +399,90 @@ void test('a link target encodes parentheses and spaces, so the Markdown link en
   ]);
   assert.match(exportFindingMarkdown('It does [F1].', saved, []), /\(https:\/\/en\.wikipedia\.org\/wiki\/Cache_%28computing%29\)/);
 });
+
+// ── Review round 2 ──────────────────────────────────────────────────────────
+
+void test('data that looks encoded never goes out: long digit runs, hex, base64, and over-long words', () => {
+  const web = filter();
+  for (const query of [
+    'react a1b2c3d4e5f6a7b8',
+    'react 0123456789',
+    'react 18.1234567',
+    'react dGhpc0lzU2VjcmV0MTIz',
+    `react ${'x'.repeat(40)}`,
+    'react cafe1234beef',
+  ])
+    assert.equal(web.checkQuery(query).ok, false, query);
+  for (const query of ['react 18.3.1', 'CVE-2024-1234567', 'node 22.4.0', 'react facebook issue 123456'])
+    assert.ok(web.checkQuery(query).ok, query);
+  for (const url of [
+    'https://react.dev/a1b2c3d4e5f6a7b8c9d0',
+    `https://react.dev/${'docs/'.repeat(9)}x`,
+    `https://react.dev/${'a'.repeat(30)}/${'b'.repeat(30)}/${'c'.repeat(30)}/${'d'.repeat(30)}/${'e'.repeat(30)}/${'f'.repeat(30)}/${'g'.repeat(30)}`,
+    `https://react.dev/search?q=${'word+'.repeat(25)}`,
+    'https://react.dev/?a=1&b=2&c=3&d=4&e=5',
+  ])
+    assert.equal(web.checkUrl(url).ok, false, url);
+  assert.ok(web.checkUrl('https://react.dev/reference/react/useEffect?view=all').ok);
+});
+
+void test('the owner, the repository and declared names win over any public name; the owner’s packages are not public', () => {
+  const web = createWebFilter({
+    repo: 'acme/react-widgets',
+    touchedPaths: [],
+    dependencies: ['react', 'lodash', '@acme/ledger', 'github.com/acme/tool', 'acme-sdk'],
+    builtinModules: ['fs'],
+  });
+  web.read(
+    "import { debounce, throttle } from 'lodash';\nimport { postCharge } from 'acme-sdk';\nimport { openLedger } from '@acme/ledger';\nexport function throttle() {}",
+    { verbatim: true }
+  );
+  assert.equal(web.checkQuery('react hooks').ok, false, 'a word of the repository’s name, though react is a dependency');
+  assert.equal(web.checkQuery('widgets').ok, false);
+  assert.equal(web.checkQuery('throttle lodash').ok, false, 'declared here, so importing it from lodash does not help');
+  assert.equal(web.checkQuery('postCharge').ok, false, 'imported from the owner’s own package');
+  assert.equal(web.checkQuery('openLedger').ok, false);
+  assert.ok(web.checkQuery('lodash debounce').ok);
+  assert.deepEqual(
+    manifestDependencies(
+      'package.json',
+      JSON.stringify({ dependencies: { 'acme-sdk': '1', '@acme/ledger': '1', lodash: '4' } }),
+      'acme'
+    ),
+    ['lodash']
+  );
+  assert.deepEqual(
+    manifestDependencies('go.mod', 'require (\n\tgithub.com/acme/tool v1.0.0\n\tgithub.com/spf13/cobra v1.8.0\n)\n', 'acme'),
+    ['github.com/spf13/cobra']
+  );
+});
+
+void test('a built-in module counts only by its exact name, a node: prefix or a listed subpath', () => {
+  const web = createWebFilter({
+    repo: 'acme/app',
+    touchedPaths: [],
+    dependencies: [],
+    builtinModules: ['fs', 'fs/promises', 'path'],
+  });
+  web.read(
+    "import { readFile } from 'node:fs/promises';\nimport { statSync } from 'fs';\nimport { loadSecrets } from 'fs/secrets';\nimport { parseEnv } from 'path/../env';",
+    { verbatim: true }
+  );
+  assert.ok(web.checkQuery('readFile statSync').ok);
+  assert.equal(web.checkQuery('loadSecrets').ok, false);
+  assert.equal(web.checkQuery('parseEnv').ok, false);
+});
+
+void test('text extraction is one pass: unclosed tags, comments and scripts end it without rescanning', () => {
+  for (const html of ['<div'.repeat(20_000), '<!--'.repeat(20_000), '<script>'.repeat(20_000), '<title'.repeat(20_000)]) {
+    const counter = { steps: 0 };
+    const page = htmlText(`before ${html}`, counter);
+    assert.equal(page.text, 'before');
+    assert.ok(counter.steps <= 2, `${html.slice(0, 8)}: ${counter.steps} steps`);
+  }
+  const counter = { steps: 0 };
+  const page = htmlText('<b>x</b>'.repeat(5_000), counter);
+  assert.equal(page.text, 'x'.repeat(5_000));
+  assert.ok(counter.steps <= 10_001, `${counter.steps} steps for 10000 tags`);
+  assert.equal(htmlText('a < b and <p>c</p>').text, 'a < b and\nc');
+});

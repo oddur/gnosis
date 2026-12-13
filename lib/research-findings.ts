@@ -86,7 +86,8 @@ export interface RawFindings {
     searches: number;
     /** Queries and addresses the public-names check refused, and the first one's reason. */
     refused: number;
-    refusal?: string;
+    /** Each refusal's reason, in order. */
+    refusals?: string[];
   };
   /** Why a call with an external question had no web lookups: the provider cannot run checked ones. */
   webSkipped?: string;

@@ -32,7 +32,7 @@ export const FINDINGS_OUTPUT_SCHEMA_WEB = FINDINGS_OUTPUT_SCHEMA.replace(
 /** What a researcher with web lookups is told: when it may use them, what a query may carry, and how to cite a page. */
 export const RESEARCHER_WEB_SECTION = `WEB LOOKUPS
 - Only for a question marked ${EXTERNAL_MARKER}: how a library or framework behaves, an API's contract, a CVE, a spec. Answer every other question with the code and GitHub tools only.
-- Search with WebSearch, then read a page with web_fetch. Few lookups: the run allows a handful of searches and pages, and the code still comes first.
+- Search with WebSearch, then read a page with web_fetch: an address from your search results, or a page on a well-known documentation or package site. Few lookups: the run allows a handful of searches and pages, and the code still comes first.
 - A query or address carries public names only: package names, versions, public API names, error strings. Never code, file paths or names from this repository. Gnosis checks each one and refuses any that names the repository; rephrase with public names, or answer from the code.
 - A web fact cites the page in "web": the url you passed to web_fetch and a passage copied exactly from the text it returned (${QUOTE_MIN_CHARACTERS}–${QUOTE_MAX_CHARACTERS} characters). Gnosis checks that the passage is on that page. Search results alone are never a citation.
 - A web page says what a library does; only the code says what this repository does. Keep the two apart in your claims.`;

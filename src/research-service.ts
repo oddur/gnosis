@@ -24,7 +24,15 @@ import {
   type ResearchToolName,
   type WebFetchResult,
 } from '../lib/research-tools-types';
-import { createWebFilter, manifestCandidates, manifestDependencies, type WebFilter } from '../lib/research-web-filter';
+import {
+  createWebFilter,
+  knownDocsHost,
+  manifestCandidates,
+  manifestDependencies,
+  searchResultUrls,
+  urlKey,
+  type WebFilter,
+} from '../lib/research-web-filter';
 import type { SyntaxReference } from '../lib/syntax-scope';
 import { createResearchGitHub } from './research-github';
 import type { ResearchRepos } from './research-repo';
@@ -342,6 +350,11 @@ export interface ResearchRun {
   used: () => { toolUses: number; resultBytes: number; wallMs: number };
   /** Whether this run has web lookups, and what they did. */
   web: () => ResearchWebLog | undefined;
+  /**
+   * A WebSearch result's text, from the provider's stream: its addresses become ones `web_fetch` may read. Any other
+   * address must be on a known documentation or registry host (lib/research-web-filter.ts `KNOWN_DOCS_HOSTS`).
+   */
+  searchResults: (text: string) => void;
   /** Closes the channel, removes the run's files and lets the clone be evicted again. Safe to call twice. */
   dispose: () => Promise<void>;
 }
@@ -437,6 +450,7 @@ export function createResearchService(deps: ResearchServiceDeps) {
           web
             ? { pages: [...web.log.pages], searches: [...web.log.searches], refused: [...web.log.refused] }
             : undefined,
+        searchResults: (text) => web?.searchResults(text),
         dispose: () => {
           disposed ??= cleanup().finally(() => runs.delete(run));
           return disposed;
@@ -529,6 +543,7 @@ async function webTools(options: {
 }): Promise<{
   filter: WebFilter;
   log: ResearchWebLog;
+  searchResults: (text: string) => void;
   fetch: (input: unknown) => Promise<unknown>;
   search: (input: unknown) => Promise<unknown>;
 }> {
@@ -564,9 +579,14 @@ async function webTools(options: {
       : undefined;
   const fetchPage =
     options.deps.fetchPage ?? ((url: string, signal?: AbortSignal) => fetchWebPage(url, options.deps.web, signal));
+  /** Addresses this call's own searches returned: a fetch outside the known hosts must be one of them. */
+  const found = new Set<string>();
   return {
     filter,
     log,
+    searchResults(text) {
+      for (const url of searchResultUrls(text)) if (found.size < 500) found.add(url);
+    },
     async fetch(input) {
       const url = (input as { url?: unknown } | null)?.url;
       if (typeof url !== 'string') throw new ResearchToolError('web_fetch needs a url.');
@@ -574,6 +594,13 @@ async function webTools(options: {
       if (stop) throw stop;
       const verdict = filter.checkUrl(url);
       if (!verdict.ok) throw refusal('An address', verdict.reason);
+      // An address the PR's text or the model made up could point at a server the PR's author reads.
+      const key = urlKey(url);
+      if (!knownDocsHost(new URL(url).hostname) && !(key && found.has(key)))
+        throw refusal(
+          'An address',
+          'the address is not from this call’s search results or a known documentation site; search for it first'
+        );
       const page = await fetchPage(url, options.signal);
       log.pages.push({ url, finalUrl: page.finalUrl, text: page.text });
       return page;

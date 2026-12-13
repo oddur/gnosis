@@ -64,7 +64,8 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 **Web lookups in research.** Research uses the web only for a question about something outside the repository: a library, an API, a CVE, a spec, or the behavior of a framework. Other questions use only your code and GitHub.
 
 - Claude searches the web with its own search tool. Gnosis reads each web page itself, only over https, and only from public hosts.
-- A search query or a web address can contain only public names: package names, versions, public API names and error strings. Before a query goes out, Gnosis checks it in code. Gnosis refuses a query that contains a file path, code, or a name that comes from your repository. Activity shows each refusal and its reason.
+- Gnosis reads a page only if it came from the search results of the same research request, or if it is on a known documentation, standards or package site.
+- A search query or a web address can contain only public names: package names, versions, public API names and error strings. Before a query goes out, Gnosis checks it in code. Gnosis refuses a query that contains a file path, code, a name that comes from your repository, or data that looks encoded, such as long hex or digit strings. Activity shows how many queries and addresses the check refused, and the reason for each.
 - Each web finding cites its page and quotes a passage from it. Gnosis checks that the passage is on the page that it read. If the passage is not on the page, Gnosis drops the finding.
 - Codex gets no web lookups, because Gnosis cannot check the queries of Codex before they go out. Activity and the verification note tell you this.
 

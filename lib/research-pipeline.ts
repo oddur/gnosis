@@ -7,7 +7,7 @@ import {
   type CachedTopicAnswer,
   type FindingsCache,
 } from './research-cache';
-import { noteCallers, type ResearchSummary } from './explanation-verification';
+import { noteCallers, WEB_REFUSAL_REASONS, type ResearchSummary } from './explanation-verification';
 import { capOpenPoint, MAX_OPEN_POINTS } from './open-points';
 import {
   checkFindings,
@@ -313,8 +313,9 @@ const SKIPPED_NOTE: Record<NonNullable<ResearchSummary['skipped']>, string> = {
 /** "web: 2 searches, 3 pages, 1 refused (“x” names something in this repository)". */
 function webActivity(web: NonNullable<ResearchSummary['web']>): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  // Every reason, so a reader can see what the public-names check refused and why.
   const refused = web.refused
-    ? `, ${web.refused} refused${web.refusal ? ` (${web.refusal.slice(0, 120)})` : ''}`
+    ? `, ${web.refused} refused by the public-names check${web.refusals?.length ? `: ${web.refusals.join('; ')}` : ''}`
     : '';
   return `web: ${web.searches} ${web.searches === 1 ? 'search' : 'searches'}, ${plural(web.pages, 'page')}${refused}`;
 }
@@ -421,7 +422,7 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   let unavailable = 0;
   let failed = 0;
   const webOn = request.web?.available === true;
-  const web = { searches: 0, pages: 0, refused: 0, refusal: undefined as string | undefined, used: false };
+  const web = { searches: 0, pages: 0, refused: 0, refusals: new Set<string>(), used: false };
   let webSkipped: string | undefined;
   const progress = () =>
     request.onEvent?.({
@@ -482,7 +483,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       web.searches += raw.web.searches;
       web.pages += raw.web.pages.length;
       web.refused += raw.web.refused;
-      web.refusal ??= raw.web.refusal;
+      for (const reason of raw.web.refusals ?? [])
+        if (web.refusals.size < WEB_REFUSAL_REASONS) web.refusals.add(reason.slice(0, 300));
     }
     if (raw.webSkipped) webSkipped ??= raw.webSkipped;
     callers.push(...noteCallers(raw.callersChecked));
@@ -543,8 +545,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       writes.push(
         recordAnswers(
           cacheContext,
-          // Keyed by whether this call really had web lookups, not by whether the step allowed them.
-          asked.map((item) => ({ ...item, question: cacheQuestion(item.question, !!raw.web && !raw.webSkipped) })),
+          // The same key the step reads with: a call that fell back without the web is found next time.
+          asked.map((item) => ({ ...item, question: cacheQuestion(item.question, webOn) })),
           checked.findings,
           unsure
         ).catch((error: unknown) => {
@@ -668,7 +670,7 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       searches: web.searches,
       pages: web.pages,
       refused: web.refused,
-      ...(web.refusal ? { refusal: web.refusal } : {}),
+      ...(web.refusals.size ? { refusals: [...web.refusals] } : {}),
     };
   if (webSkipped) outcome.summary.webSkipped = webSkipped;
   // Topics whose call never finished: the limit stopped them. A topic partly answered from the cache still counts.

@@ -228,7 +228,10 @@ export function createResearchRunner(
           },
           onToolResult: (result) => {
             const search = searches.get(result.id);
-            if (search && !result.isError) search.ran = true;
+            if (!search || result.isError) return;
+            search.ran = true;
+            // A checked search's results are where web_fetch may go next.
+            if (search.query !== undefined && run.web()?.searches.includes(search.query)) run.searchResults(result.output);
           },
         });
       } catch (error) {
@@ -263,7 +266,7 @@ export function createResearchRunner(
                 pages: log.pages,
                 searches: log.searches.length,
                 refused: log.refused.length,
-                ...(log.refused[0] ? { refusal: log.refused[0] } : {}),
+                ...(log.refused.length ? { refusals: [...log.refused] } : {}),
               },
             }
           : {}),

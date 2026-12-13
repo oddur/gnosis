@@ -10,15 +10,19 @@
  *    extension), unless the whole word is a public dependency name (`@types/node`).
  * 2. Copied text. A run of 6 or more words copied from the repository's text the run read (tool results and the PR
  *    description) is refused: that is quoting the repository, not naming a public thing.
- * 3. Words. Each word is checked against the run's corpus: the researcher's message and every tool result so far,
+ * 3. Encoded data. A word over 32 characters (80 for a compound name), a run of 7 or more digits, a hex-like run of 8
+ *    or more characters, or a base64-like word is refused, and an address has caps on its path, query, segments and
+ *    parameters: a prompt-injected PR cannot hide the repository's data in a fetched address.
+ * 4. Words. Each word is checked against the run's corpus: the researcher's message and every tool result so far,
  *    which is everything the model read about the repository.
  *    - A version, a number, a CVE, GHSA or RFC id passes.
+ *    - The repository's owner and name and their words, the names of the files and folders the corpus shows, and the
+ *      names the corpus declares are refused first: no public name overrides them.
  *    - A public name passes: a dependency named in a manifest (package.json, requirements, pyproject, go.mod, Cargo,
- *      Gemfile, composer), a name the corpus imports from one of them or from a built-in module, a built-in module, a
- *      JavaScript global, an errno or signal name. Workspace, file, link and git dependencies, the manifest's own
- *      name and packages scoped to the repository's owner are not public.
- *    - The repository's owner and name, and the names of the files and folders the corpus shows, are refused.
- *    - A name the corpus declares (`function x`, `class X`, `def x`, `export const x`, …) is refused.
+ *      Gemfile, composer), a name the corpus imports from one of them or from a built-in module (by its exact name or
+ *      a listed subpath), a built-in module, a JavaScript global, an errno or signal name. Workspace, file, link and
+ *      git dependencies, the manifest's own name and the owner's packages (`@owner/…`, `github.com/owner/…`,
+ *      `owner-…`) are not public.
  *    - A word the corpus never contains passes: it cannot come from the repository.
  *    - A plain word (`cleanup`, `Cannot`, `HTTP`) passes when every form of it in the corpus is a plain word too. When
  *      the corpus has it as part of an identifier's spelling (`getUserById` for `getuserbyid`), it is refused.
@@ -77,7 +81,40 @@ const COMMON_FOLDERS = new Set(
   )
 );
 const VERSION_OR_ID =
-  /^(?:v?\d+(?:\.\d+)*(?:[-+](?:(?:alpha|beta|rc|next|canary|dev|pre|preview)(?:\.?\d+)?|\d+))?|\d+(?:st|nd|rd|th|s|x|k|m|ms|kb|mb|gb)?|cve-\d{4}-\d{4,}|ghsa(?:-[0-9a-z]{4}){3}|rfc\d{1,5}|es20\d\d|es\d|utf-?8|utf-?16|x86|x64|arm64|i18n|l10n|a11y|e2e|h2|h3|http2|http3|ipv4|ipv6|oauth2|sha\d+|md5|base64|ec2|s3)$/i;
+  /^(?:v?\d{1,6}(?:\.\d{1,6}){0,3}(?:[-+](?:(?:alpha|beta|rc|next|canary|dev|pre|preview)(?:\.?\d{1,6})?|\d{1,6}))?|\d{1,6}(?:st|nd|rd|th|s|x|k|m|ms|kb|mb|gb)?|cve-\d{4}-\d{4,7}|ghsa(?:-[0-9a-z]{4}){3}|rfc\d{1,5}|es20\d\d|es\d|utf-?8|utf-?16|x86|x64|arm64|i18n|l10n|a11y|e2e|h2|h3|http2|http3|ipv4|ipv6|oauth2|sha\d+|md5|base64|ec2|s3)$/i;
+/** The longest word, and the longest part of a compound word, a query or address may carry. */
+export const WEB_WORD_CHARACTERS = 32;
+const COMPOUND_CHARACTERS = 80;
+/** Address limits: data hidden in a long path or query string cannot go out. */
+export const WEB_PATH_CHARACTERS = 200;
+export const WEB_SEARCH_CHARACTERS = 100;
+export const WEB_PATH_SEGMENTS = 8;
+export const WEB_QUERY_PARAMS = 4;
+
+/**
+ * Why a word looks like encoded data rather than a name: a long run of digits, hex, base64, or simply too long. A
+ * prompt-injected PR could ask the model to smuggle the repository's data out this way, as hex in a fetched address.
+ */
+function encodedProblem(word: string): string | undefined {
+  if (word.length > COMPOUND_CHARACTERS) return `"${word.slice(0, 24)}…" is too long to be a name`;
+  // Base64 and similar: long, mixing upper case, lower case and digits, with no separators a name would have.
+  if (
+    word.length >= 16 &&
+    /^[A-Za-z0-9+/=_-]+$/.test(word) &&
+    /\d/.test(word) &&
+    /[a-z]/.test(word) &&
+    /[A-Z]/.test(word)
+  )
+    return `"${word.slice(0, 24)}" looks like encoded data`;
+  for (const part of word.split(/[^A-Za-z0-9]+/)) {
+    if (part.length > WEB_WORD_CHARACTERS) return `"${part.slice(0, 24)}…" is too long to be a name`;
+    if (/\d{7,}/.test(part) && !/^cve-\d{4}-\d{4,7}$/i.test(word)) return `"${part}" has too long a run of digits`;
+    if (part.length >= 8 && /^[0-9a-f]+$/i.test(part) && /\d/.test(part) && /[a-f]/i.test(part))
+      return `"${part}" looks like hex data`;
+  }
+  return undefined;
+}
+
 /** A plain word: letters only, lower case, capitalized or all capitals. Anything else is identifier-shaped. */
 const PLAIN = /^(?:[a-z]+|[A-Z][a-z]+|[A-Z]+)$/;
 const IDENTIFIER = /[A-Za-z_$][\w$]*/g;
@@ -123,27 +160,28 @@ export function createWebFilter(input: WebFilterInput): WebFilter {
   /** Public names, lower case. */
   const publicNames = new Set<string>([...ALWAYS_PUBLIC]);
   /**
-   * Whole module names whose imports are public API: full dependency names and built-in modules. Never a dependency's
-   * words, so `types/billing` or `date` does not count because `@types/node` or `date-fns` does.
+   * Names that point at this repository, lower case: its owner, its name and their words, the paths and the names the
+   * code declares. Checked before any public name, so nothing public can make one of them pass.
    */
-  const modules = new Set(
-    [...input.dependencies, ...(input.builtinModules ?? [])].map((name) => lower(name).replace(/^node:/, ''))
-  );
-  for (const name of [...input.dependencies, ...(input.builtins ?? [])]) {
-    publicNames.add(lower(name));
-    for (const word of nameWords(name)) publicNames.add(word);
-  }
-  /** Names that point at this repository, lower case. */
   const internal = new Set<string>();
-  const addRepo = (repo: string | undefined) => {
+  const owners = [input.repo, input.headRepo].flatMap((repo) => (repo ? [lower(repo.split('/')[0] ?? '')] : []));
+  for (const repo of [input.repo, input.headRepo])
     for (const part of (repo ?? '').split('/')) {
       if (!part) continue;
       internal.add(lower(part));
-      for (const word of nameWords(part)) if (word.length >= 3 && !publicNames.has(word)) internal.add(word);
+      for (const word of nameWords(part)) if (word.length >= 3) internal.add(word);
     }
-  };
-  addRepo(input.repo);
-  addRepo(input.headRepo);
+  // The owner's own packages are not public, whatever the manifest says.
+  const dependencies = input.dependencies.filter((name) => !ownedBy(name, owners));
+  /** Whole dependency names: a name imported from one of them (or a subpath of it) is its public API. */
+  const dependencyModules = new Set(dependencies.map(lower));
+  /** Built-in modules exactly as Node lists them, subpaths included (`fs/promises`); `node:` is stripped. */
+  const builtinModuleNames = new Set((input.builtinModules ?? []).map((name) => lower(name).replace(/^node:/, '')));
+  for (const name of [...dependencies, ...(input.builtins ?? [])]) {
+    publicNames.add(lower(name));
+    // A dependency's words are public too, unless one is a word of this repository.
+    for (const word of nameWords(name)) if (!internal.has(word)) publicNames.add(word);
+  }
   const addPath = (file: string) => {
     const parts = file.split(/[\\/]/).filter(Boolean);
     parts.forEach((part, index) => {
@@ -175,8 +213,12 @@ export function createWebFilter(input: WebFilterInput): WebFilter {
     }
     // Names imported from a dependency or a built-in module are that module's public API. A local alias is not.
     const imported = (module: string, list: string) => {
-      const from = lower(packageOf(module));
-      if (!from || !modules.has(from)) return;
+      const specifier = lower(module).replace(/^node:/, '');
+      // A built-in module only by its exact name or one of its listed subpaths; a dependency by its whole name, or a
+      // subpath of it that does not climb out.
+      const builtin = builtinModuleNames.has(specifier);
+      const dependency = !specifier.split('/').includes('..') && dependencyModules.has(packageOf(specifier));
+      if (!builtin && !dependency) return;
       for (const item of list.replace(/[{}*]/g, ' ').split(',')) {
         const name = item
           .trim()
@@ -196,8 +238,11 @@ export function createWebFilter(input: WebFilterInput): WebFilter {
   /** Why one word may not go out, or undefined when it may. */
   function wordProblem(word: string): string | undefined {
     const key = lower(word);
-    if (publicNames.has(key) || VERSION_OR_ID.test(word)) return undefined;
+    const encoded = encodedProblem(word);
+    if (encoded) return encoded;
+    // This repository's names first: no public name, dependency or import can make one of them pass.
     if (internal.has(key)) return `"${word}" names something in this repository`;
+    if (publicNames.has(key) || VERSION_OR_ID.test(word)) return undefined;
     // `vue.js`, `chart.js`: a public name with a file extension is still that name.
     const stem = key.replace(/\.[^.]+$/, '');
     if (FILE_NAME.test(word) && stem !== key && publicNames.has(stem)) return undefined;
@@ -249,6 +294,15 @@ export function createWebFilter(input: WebFilterInput): WebFilter {
     if (unsafe) return { ok: false, reason: unsafe };
     const url = new URL(value);
     const host = lower(url.hostname).replace(/\.$/, '');
+    const segments = url.pathname.split('/').filter(Boolean);
+    if (url.pathname.length > WEB_PATH_CHARACTERS)
+      return { ok: false, reason: `An address path has at most ${WEB_PATH_CHARACTERS} characters` };
+    if (url.search.length > WEB_SEARCH_CHARACTERS || url.hash.length > WEB_SEARCH_CHARACTERS)
+      return { ok: false, reason: `An address query has at most ${WEB_SEARCH_CHARACTERS} characters` };
+    if (segments.length > WEB_PATH_SEGMENTS)
+      return { ok: false, reason: `An address has at most ${WEB_PATH_SEGMENTS} path segments` };
+    if ([...url.searchParams.keys()].length > WEB_QUERY_PARAMS)
+      return { ok: false, reason: `An address has at most ${WEB_QUERY_PARAMS} query parameters` };
     const decode = (part: string) => {
       try {
         return decodeURIComponent(part.replace(/\+/g, ' '));
@@ -302,6 +356,67 @@ export function unsafeWebUrl(value: string): string | undefined {
   return undefined;
 }
 
+// ── Where a fetch may go ────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Documentation, standards, registry and advisory hosts a fetch may go to without a search first. Their owners cannot
+ * be a PR's author, so an address there is not a channel out of the machine. A host matches itself and its subdomains.
+ */
+export const KNOWN_DOCS_HOSTS = [
+  'developer.mozilla.org',
+  'nodejs.org',
+  'docs.python.org',
+  'peps.python.org',
+  'pypi.org',
+  'npmjs.com',
+  'pkg.go.dev',
+  'go.dev',
+  'docs.rs',
+  'crates.io',
+  'rubygems.org',
+  'packagist.org',
+  'nvd.nist.gov',
+  'cve.org',
+  'osv.dev',
+  'github.com',
+  'datatracker.ietf.org',
+  'rfc-editor.org',
+  'w3.org',
+  'whatwg.org',
+  'tc39.es',
+  'learn.microsoft.com',
+  'docs.oracle.com',
+  'react.dev',
+  'typescriptlang.org',
+  'electronjs.org',
+] as const;
+
+export const knownDocsHost = (host: string) => {
+  const name = lower(host).replace(/\.$/, '');
+  return KNOWN_DOCS_HOSTS.some((known) => name === known || name.endsWith(`.${known}`));
+};
+
+/** An address as the search-result check compares it: parsed, without its fragment. */
+export function urlKey(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every https address in a search result's text, as `urlKey` writes it. */
+export function searchResultUrls(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/https:\/\/[^\s"'<>()[\]{}\\]+/g)) {
+    const key = urlKey(match[0].replace(/[.,;:!?]+$/, ''));
+    if (key) found.add(key);
+  }
+  return [...found];
+}
+
 // ── Manifests ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Manifest file names whose dependency names are public. */
@@ -316,6 +431,22 @@ export const MANIFEST_FILES = [
   'composer.json',
 ] as const;
 
+/**
+ * Whether a dependency belongs to one of the repository's owners: `@owner/…` on npm, `github.com/owner/…` in Go, or an
+ * unscoped `owner-…` package. Such a package is not public, whatever a manifest says.
+ */
+export function ownedBy(name: string, owners: readonly string[]): boolean {
+  const value = lower(name);
+  return owners.some(
+    (owner) =>
+      !!owner &&
+      (value.startsWith(`@${owner}/`) ||
+        value.startsWith(`github.com/${owner}/`) ||
+        value.startsWith(`${owner}-`) ||
+        value === owner)
+  );
+}
+
 /** A dependency version that points at the repository itself or another private place, never a public registry. */
 const PRIVATE_SPEC = /^(?:workspace:|file:|link:|portal:|git\+|git:|github:|gitlab:|bitbucket:|https?:|ssh:|\.{0,2}\/)/;
 
@@ -326,11 +457,10 @@ const PRIVATE_SPEC = /^(?:workspace:|file:|link:|portal:|git\+|git:|github:|gitl
 export function manifestDependencies(file: string, text: string, owner = ''): string[] {
   const base = file.split('/').pop() ?? file;
   const names: string[] = [];
-  const scoped = owner ? `@${lower(owner)}/` : undefined;
   const add = (name: string, spec = '') => {
     const clean = name.trim();
     if (!clean || clean.length > 214 || PRIVATE_SPEC.test(spec.trim())) return;
-    if (scoped && lower(clean).startsWith(scoped)) return;
+    if (owner && ownedBy(clean, [lower(owner)])) return;
     names.push(clean);
   };
   try {
