@@ -164,6 +164,32 @@ export function conflictCompareRows(model: ConflictModel, proposals?: BlockPropo
 }
 
 /**
+ * A read-only look at each decision in context. Stop at adjacent conflicts, so another unresolved choice never
+ * becomes context. Unchosen proposals and PR fallbacks belong to this preview only, never to the saved draft.
+ */
+export function conflictPreviews(model: ConflictModel, proposals?: BlockProposals) {
+  return model.segments.flatMap((segment, position) => {
+    if (segment.kind !== 'conflict') return [];
+    const { block, index } = segment;
+    const previous = model.segments[position - 1];
+    const next = model.segments[position + 1];
+    const before = previous?.kind === 'text' ? textLines(previous.text).slice(-6) : [];
+    const after = next?.kind === 'text' ? textLines(next.text).slice(0, 6) : [];
+    const choice = model.choices[index];
+    const proposal = model.undoable ? proposals?.[index] : undefined;
+    const text = choice ? pickText(segment, choice, proposals, model.edits) : proposal?.text ?? block.ours;
+    const start = before.length + 1;
+    return [{
+      index,
+      block,
+      preview: choice ? undefined : proposal ? 'proposal' as const : 'pr' as const,
+      contents: before.join('') + text + after.join(''),
+      range: text ? { start, end: start + lineCount(text) - 1 } : undefined,
+    }];
+  });
+}
+
+/**
  * The context lines for a Compare with: both row (#445 item 9): as many as its longer version has, so the row's diff is
  * one hunk with every line of both versions. Pins can't do this: a pin that overlaps a hunk is dropped, and the row
  * cannot expand, so the unchanged lines between two changes would be hidden.

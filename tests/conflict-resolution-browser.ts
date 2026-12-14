@@ -361,6 +361,25 @@ void app.whenReady().then(async () => {
     // P0: the conflict view speaks Gnosis. Versions are labelled; Git's markers and words never show.
     await wait("document.activeElement?.closest('.conflict-block')");
     assert.equal(await activeBlock(), '0', 'Opening focuses the first unresolved conflict, not Close');
+    // The result and both versions share one decision. Returning to the full diff retains the same open blocks.
+    const pair = "document.querySelector('.conflict-result-pair')";
+    await wait(`${pair}?.querySelector('.conflict-preview diffs-container')?.shadowRoot?.querySelector('[data-line]')`);
+    assert.equal(await js(`${pair}.querySelectorAll('.conflict-branches .conflict-side').length`), 2);
+    assert.equal(await js(`${pair}.querySelector('.conflict-preview strong').textContent`), 'PR preview');
+    await js("document.querySelector('.conflict-files-toggle').click()");
+    await wait("!document.querySelector('nav.conflict-files').checkVisibility()");
+    await wait(`${pair}.querySelector('.conflict-preview').getBoundingClientRect().right<=${pair}.querySelector('.conflict-inspector').getBoundingClientRect().left+1`);
+    await js("document.querySelector('.conflict-files-toggle').click()");
+    await wait("document.querySelector('nav.conflict-files').checkVisibility()");
+    await js(`${pair}.querySelector('[data-choice=theirs]').click()`);
+    await wait(`${block(0)}?.dataset.state==='kept' && ${pair}.querySelector('.conflict-preview strong')?.textContent==='Result'`);
+    await wait(`${pair}.querySelector('.conflict-preview diffs-container')?.shadowRoot?.textContent.includes('Math.max')`);
+    await js(`${block(0)}.querySelector('[aria-label^="Undo"]').click()`);
+    await wait(`${block(0)}?.dataset.state==='open' && ${pair}.querySelector('.conflict-preview strong')?.textContent==='PR preview'`);
+    await waitSettled(win.webContents, 'conflict-workspace');
+    await js("document.querySelector('[data-conflict-layout=result]').click()");
+    await wait(`document.querySelector('[data-conflict-layout=diff]') && ${block(0)}?.checkVisibility() && ${block(1)}?.checkVisibility()`);
+    await js(`${block(0)}.focus()`);
     assert.deepEqual(await js(`[...${block(0)}.querySelectorAll('.conflict-side-label')].map(e=>e.textContent)`), [
       'This PR · feature/retry',
       'main',

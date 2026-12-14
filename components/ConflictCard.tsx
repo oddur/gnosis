@@ -129,11 +129,45 @@ function CodeSnippet({ name, text }: { name: string; text: string }) {
   return <File className="conflict-snippet" file={file} options={snippetOptions} />;
 }
 
-function Side({ name, label, text, side }: { name: string; label: string; text: string; side: 'ours' | 'theirs' }) {
+function Side({
+  name,
+  label,
+  text,
+  side,
+  action,
+}: {
+  name: string;
+  label: string;
+  text: string;
+  side: 'ours' | 'theirs';
+  action?: ReactNode;
+}) {
   return (
     <div className="conflict-side" data-side={side}>
-      <h4 className="conflict-side-label">{label}</h4>
+      <h4 className="conflict-side-label">
+        <span>{label}</span>
+        {action}
+      </h4>
       {text ? <CodeSnippet name={name} text={text} /> : <p className="conflict-side-empty">No lines on this side</p>}
+    </div>
+  );
+}
+
+export function ConflictBranches({
+  name,
+  block,
+  labels,
+  keep,
+}: {
+  name: string;
+  block: ConflictBlock;
+  labels: ConflictLabels;
+  keep?: (side: 'ours' | 'theirs') => ReactNode;
+}) {
+  return (
+    <div className="conflict-branches">
+      <Side name={name} side="ours" label={labels.ours} text={block.ours} action={keep?.('ours')} />
+      <Side name={name} side="theirs" label={labels.theirs} text={block.theirs} action={keep?.('theirs')} />
     </div>
   );
 }
@@ -154,6 +188,7 @@ export function ConflictCard({
   proposal,
   verdict,
   note,
+  inspect = false,
   compare = 'pr',
   prSide = 'ours',
   model,
@@ -173,7 +208,9 @@ export function ConflictCard({
   editor?: ReactNode;
   /** This conflict's model request while it has no proposal. */
   model?: ModelCard;
-  /** What the diff around the card compares the result with (#445 item 9): in both, the rows name the sides. */
+  /** Show the two versions with their Keep controls beside the result. */
+  inspect?: boolean;
+  /** What the diff compares the result with. In both, the rows name the sides. */
   compare?: CompareWith;
   /** Which version is the PR's: ours in a merge, theirs in a restack. The legend names it first, in its tint. */
   prSide?: 'ours' | 'theirs';
@@ -251,6 +288,26 @@ export function ConflictCard({
       )}
     </Button>
   );
+  const keep = (value: BlockChoice) => (
+    <Button
+      key={value}
+      size="sm"
+      variant="outline"
+      disabled={disabled}
+      data-choice={value}
+      aria-keyshortcuts={shortcuts ? choiceKeys[value] : undefined}
+      title={value === 'both' ? `${labels.ours} first, then ${labels.theirs}. Check for duplicates.` : undefined}
+      onClick={() => onChoose(value)}
+    >
+      {labels.keep[value]}
+      {shortcuts && (
+        <kbd className="kbd" aria-hidden="true">
+          {choiceKeys[value]}
+        </kbd>
+      )}
+    </Button>
+  );
+  const branches = inspect && <ConflictBranches name={name} block={block} labels={labels} keep={keep} />;
   const actions = (
     <div
       className="conflict-block-actions"
@@ -259,25 +316,9 @@ export function ConflictCard({
       data-leads={useProposal ? 'proposal' : undefined}
     >
       {useProposal}
-      {(['ours', 'theirs', 'both'] as const).map((value) => (
-        <Button
-          key={value}
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          data-choice={value}
-          aria-keyshortcuts={shortcuts ? choiceKeys[value] : undefined}
-          title={value === 'both' ? `${labels.ours} first, then ${labels.theirs}. Check for duplicates.` : undefined}
-          onClick={() => onChoose(value)}
-        >
-          {labels.keep[value]}
-          {shortcuts && (
-            <kbd className="kbd" aria-hidden="true">
-              {choiceKeys[value]}
-            </kbd>
-          )}
-        </Button>
-      ))}
+      {!inspect && keep('ours')}
+      {!inspect && keep('theirs')}
+      {keep('both')}
       {editAction('sm')}
     </div>
   );
@@ -364,13 +405,17 @@ export function ConflictCard({
         </header>
         <ModelIntents proposal={proposal} labels={labels} />
         {writtenNote}
-        <details className="conflict-ancestor">
-          <summary>Both sides</summary>
-          <div className="conflict-sides">
-            <Side name={name} side="ours" label={labels.ours} text={block.ours} />
-            <Side name={name} side="theirs" label={labels.theirs} text={block.theirs} />
-          </div>
-        </details>
+        {inspect ? (
+          branches
+        ) : (
+          <details className="conflict-ancestor">
+            <summary>Both sides</summary>
+            <div className="conflict-sides">
+              <Side name={name} side="ours" label={labels.ours} text={block.ours} />
+              <Side name={name} side="theirs" label={labels.theirs} text={block.theirs} />
+            </div>
+          </details>
+        )}
         {actions}
       </section>
     );
@@ -409,6 +454,7 @@ export function ConflictCard({
           <span>Your edit still has a conflict marker. Remove it, or choose a side.</span>
           {undoEdit}
         </header>
+        {branches}
         {actions}
       </section>
     );
@@ -498,16 +544,23 @@ export function ConflictCard({
       {proposal && (
         <>
           <ModelIntents proposal={proposal} labels={labels} />
-          <div className="conflict-proposal-preview" data-conflict-proposal="">
-            <h4 className="conflict-side-label">{proposalOffer(proposal)}</h4>
-            {proposal.text ? <CodeSnippet name={name} text={proposal.text} /> : <p className="conflict-side-empty">No lines</p>}
-          </div>
+          {!inspect && (
+            <div className="conflict-proposal-preview" data-conflict-proposal="">
+              <h4 className="conflict-side-label">{proposalOffer(proposal)}</h4>
+              {proposal.text ? (
+                <CodeSnippet name={name} text={proposal.text} />
+              ) : (
+                <p className="conflict-side-empty">No lines</p>
+              )}
+            </div>
+          )}
         </>
       )}
+      {branches}
       {/* The diff above shows the two sides, each in its own neutral tint (lib/conflict-sides.ts), the PR's first. In
           both, the rows above name them. Neither is chosen. */}
       <p className="conflict-diff-legend">
-        {compare !== 'both' && (
+        {!inspect && compare !== 'both' && (
           <>
             <span className="conflict-side-label" data-side={prSide} data-tone="pr" style={swatch('pr')}>
               {labels[prSide]}

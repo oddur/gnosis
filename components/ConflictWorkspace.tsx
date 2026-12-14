@@ -17,6 +17,7 @@ import {
   Copy,
   ExternalLink,
   Keyboard,
+  PanelLeft,
   Pencil,
   RotateCcw,
   TriangleAlert,
@@ -662,6 +663,7 @@ export function ConflictWorkspace({
     setSessionState(value);
     reconcileRef.current?.(value, before);
   };
+  const [filesOpen, setFilesOpen] = useState(true);
   const [selected, setSelectedState] = useState('');
   const selectedRef = useRef('');
   const [contents, setContentsState] = useState('');
@@ -2070,6 +2072,7 @@ export function ConflictWorkspace({
     <section
       ref={root}
       className="conflict-workspace"
+      data-files-open={filesOpen}
       data-model-answers={models.handled}
       data-conflict-url={url}
       data-conflict-id={session?.id}
@@ -2093,6 +2096,13 @@ export function ConflictWorkspace({
             )}
           </div>
           <div className="conflict-heading-tools">
+            {editing && (
+              <Button className="conflict-files-toggle" size="icon-sm" variant="ghost"
+                aria-expanded={filesOpen} aria-label={filesOpen ? 'Hide files' : 'Show files'}
+                title={filesOpen ? 'Hide files' : 'Show files'} onClick={() => setFilesOpen(!filesOpen)}>
+                <PanelLeft size={15} aria-hidden="true" />
+              </Button>
+            )}
             {editing && (
               <FilePicker
                 disabled={busy}

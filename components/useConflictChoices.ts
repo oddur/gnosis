@@ -24,7 +24,7 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
  * version's removed lines with them. In Compare with: both, the conflict's group.
  */
 function conflictTop(card: HTMLElement): Element | undefined {
-  const group = card.closest('.conflict-compare-group');
+  const group = card.closest('.conflict-compare-group, .conflict-result-pair');
   if (group) return group;
   const cards = card.closest<HTMLElement>('[data-conflict-rows]');
   const slotted = card.closest('[slot]');
@@ -311,17 +311,17 @@ export function useConflictChoices({
    * edit can't be kept to the conflict. The resolver's lines you left as they were keep their mark; lines you typed
    * never get one.
    */
-  function saveEdit(index: number, typed: string) {
+  function saveEdit(index: number, typed: string, proposalStart?: string) {
     if (disabled || !onEdits) return false;
     const result = editConflict(model, contents, index, typed, proposals, picks);
     const segment = model.segments.find((s) => s.kind === 'conflict' && s.index === index);
     if (!result || segment?.kind !== 'conflict') return false;
     const choice = model.choices[index];
-    const from = choice ? pickText(segment, choice, proposals, model.edits) : '';
+    const from = choice ? pickText(segment, choice, proposals, model.edits) : (proposalStart ?? '');
     const proposal = proposals?.[index];
     const marked =
-      choice === 'proposal' && proposal
-        ? writtenLines(proposal.text, segment.block.ours, segment.block.theirs)
+      (choice === 'proposal' && proposal) || proposalStart !== undefined
+        ? writtenLines(from, segment.block.ours, segment.block.theirs)
         : choice === 'edit'
           ? (model.edits?.[index]?.written ?? [])
           : [];
