@@ -1,5 +1,5 @@
-import { DockTabs, ReviewDockProvider, useDockAction, useRequiredDock, useReviewDock } from './ReviewDock';
-import { ListTree, X } from 'lucide-react';
+import { DockClose, DockTabs, ReviewDockProvider, useDockAction, useRequiredDock, useReviewDock } from './ReviewDock';
+import { ListTree } from 'lucide-react';
 import { useLiveExplanation } from './useLiveExplanation';
 import { LoadingState } from './LoadingState';
 import { WorkspaceIcon } from './WorkspaceIcon';
@@ -695,9 +695,7 @@ function ExplanationWorkspace({
             >
               <div className="explanation-progress-heading">
                 <DockTabs current="progress" fallback={<h2>Generation progress</h2>} />
-                <Button ref={panelClose} variant="ghost" size="sm" aria-label="Close progress" onClick={() => toggleProgress(false)}>
-                  <X size={15} />
-                </Button>
+                <DockClose ref={panelClose} aria-label="Close progress" onClick={() => toggleProgress(false)} />
               </div>
               <ExplanationBuild compact task={buildTask} subject={subject} actions={rowActions} notice={unavailableNotice}>
                 <Button variant="ghost" size="sm" onClick={onShowActivity}>View activity</Button>

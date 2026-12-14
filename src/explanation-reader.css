@@ -79,7 +79,7 @@
   background: var(--sidebar);
   border-bottom: 1px solid var(--divider);
 }
-.snapshot-brand { font-size: 16px; font-weight: 600; letter-spacing: -.03em; color: var(--strong); }
+.snapshot-brand { font-size: var(--type-prose); font-weight: 600; letter-spacing: -.03em; color: var(--strong); }
 .snapshot-brand::before {
   content: '';
   width: 26px;
@@ -438,7 +438,7 @@
 .snapshot-moved-notice {
   margin: 0 0 12px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: var(--type-caption);
   color: var(--muted-foreground);
   background: var(--muted);
   border-radius: var(--radius-md);

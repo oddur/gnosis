@@ -21,7 +21,7 @@
   max-width:32%;
   margin:0;
   color:var(--strong);
-  font-size:17px;
+  font-size:var(--type-section-title);
   letter-spacing:-.025em;
   font-weight:600;
 }

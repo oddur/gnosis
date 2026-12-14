@@ -22,7 +22,7 @@
   display:flex;
   align-items:center;
   gap:9px;
-  font-size:var(--type-title-compact,18px);
+  font-size:var(--type-section-title);
   letter-spacing:-.02em;
 }
 .explanation-setup-dialog [data-slot=dialog-title] svg { color:var(--primary); }

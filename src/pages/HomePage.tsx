@@ -2884,21 +2884,40 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           )}
           {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen || triageOpen ? 'hidden' : 'visible'}><>
           {!newWorkspace && <div className="queue-toolbar queue-list-toolbar">
-            <div>
-              <div className="queue-heading">
-                <h1>
-                  {section === 'saved'
-                    ? 'Saved reviews'
-                    : activeQueueView
-                      ? activeQueueView.name
-                      : QUEUE_VIEW_IDS.includes(section)
-                        ? 'Review queue'
-                        : section === 'stacks'
-                          ? 'Stacks'
-                          : 'Starred'}
-                </h1>
-                <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
+            <div className="queue-heading">
+              <h1>
+                {section === 'saved'
+                  ? 'Saved reviews'
+                  : activeQueueView
+                    ? activeQueueView.name
+                    : QUEUE_VIEW_IDS.includes(section)
+                      ? 'Review queue'
+                      : section === 'stacks'
+                        ? 'Stacks'
+                        : 'Starred'}
+              </h1>
+              <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
+              <div className="queue-list-actions">
+                {section === 'saved' ? <Button size="sm" variant="outline" onClick={importReview}>
+                  <Upload size={15} /> Import review
+                </Button> : <>
+                  <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
+                  <button
+                    className="workbench-icon"
+                    aria-label="Refresh queue"
+                    title="Update the queue from GitHub. Follow progress in Activity."
+                    disabled={refreshing}
+                    onClick={() => void refresh(true)}
+                  >
+                    <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+                  </button>
+                  {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={showPrField}>
+                    <Plus size={14} /><span>Open PR<span className="sr-only"> by URL</span></span>
+                  </Button>}
+                </>}
               </div>
+            </div>
+            <div className="queue-view-row">
               {section === 'saved' ? (
                 <div className="queue-views saved-filters" role="group" aria-label="Saved review filters">
                   {savedFilters.map(filter => <button key={filter} type="button" className="queue-view"
@@ -2929,37 +2948,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         ? 'Your review requests. Changed PRs appear under Changed since explanation.'
                         : 'PR content or stack changes since your saved AI explanation.'}
               </p>}
-              {section === 'requested' && !activeQueueView && (
-                <TeamRequestsNote
-                  surface="review-requests"
-                  showsTeamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
-                />
+              {section !== 'saved' && prefs && !loading && (
+                <button type="button" className="queue-briefings-toggle" aria-controls={briefingFilterId}
+                  aria-expanded={briefingFiltersOpen} onClick={() => setBriefingFiltersOpen(value => !value)}>
+                  <BookOpen size={14} /> Briefings <ChevronDown size={12} />
+                </button>
               )}
             </div>
-            <div className="queue-list-actions">
-              {section === 'saved' ? <Button size="sm" variant="outline" onClick={importReview}>
-                <Upload size={15} /> Import review
-              </Button> : <>
-              <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
-              <button
-                className="workbench-icon"
-                aria-label="Refresh queue"
-                title="Update the queue from GitHub. Follow progress in Activity."
-                disabled={refreshing}
-                onClick={() => void refresh(true)}
-              >
-                <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-              </button>
-              {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={showPrField}>
-                <Plus size={14} /><span>Open PR<span className="sr-only"> by URL</span></span>
-              </Button>}
-              </>}
-            </div>
-            {section !== 'saved' && prefs && !loading && (
-              <button type="button" className="queue-briefings-toggle" aria-controls={briefingFilterId}
-                aria-expanded={briefingFiltersOpen} onClick={() => setBriefingFiltersOpen(value => !value)}>
-                <BookOpen size={14} /> Briefings <ChevronDown size={12} />
-              </button>
+            {section === 'requested' && !activeQueueView && (
+              <TeamRequestsNote
+                surface="review-requests"
+                showsTeamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
+              />
             )}
           </div>}
           {error && (

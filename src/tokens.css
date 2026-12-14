@@ -57,6 +57,7 @@
   /* Compact task UI; prose has its own reading size. Relative units preserve text scaling. */
   --type-caption: .75rem;
   --type-control: .8125rem;
+  --type-detail: .875rem;
   --type-body: .9375rem;
   --type-prose: 1rem;
   /* Chat answers and questions: compact reading text for the 400px side panel, a step above controls. */

@@ -1,12 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
-import { ChevronDown, ChevronUp, CircleCheck, CornerDownRight, MessageSquare, Pencil, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, CircleCheck, CornerDownRight, MessageSquare, Pencil } from 'lucide-react';
 import { readReviewDrafts, reviewDraftVersion, subscribeReviewDrafts } from '../lib/changes-review-drafts';
 import { readSessionDraft, useSessionDraft, useSessionDraftId, useSessionScroll } from '../lib/session-drafts';
 import type { PrChanges } from '../lib/pr-changes';
 import type { GitHubReviewThread as Thread } from '../lib/review-threads';
 import type { usePrDiscussions } from '../lib/use-pr-discussions';
 import type { ChangeFileEntry as Entry } from './PrFileInspection';
-import { DockTabs, useDockAction } from './ReviewDock';
+import { DockClose, DockTabs, useDockAction } from './ReviewDock';
 import { draftRows, threadRows, type ThreadRow } from './changes-thread-index';
 
 type Props = {
@@ -91,7 +91,7 @@ export function ChangesThreads(props: Props) {
     <aside ref={panel} className="changes-threads" aria-label="Review threads">
       <header>
         <DockTabs current="threads" fallback={<strong>Threads</strong>} />
-        <button ref={close} className="workbench-icon" aria-label="Close threads" onClick={() => onToggle()}><X size={15} /></button>
+        <DockClose ref={close} aria-label="Close threads" onClick={() => onToggle()} />
       </header>
       <div className="thread-filters">
         <button aria-pressed={!onlyOpen} onClick={() => filter(false)}>All <span>{all.length}</span></button>

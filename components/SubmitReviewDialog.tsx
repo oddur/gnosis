@@ -1,4 +1,4 @@
-import { DockTabs, useReviewDock } from './ReviewDock';
+import { DockClose, DockTabs, useReviewDock } from './ReviewDock';
 import { CommentMarkdown } from './CommentMarkdown';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { CommitBadge } from './EntityBadge';
@@ -14,7 +14,6 @@ import {
   ExternalLink,
   FileCode2,
   MessageSquare,
-  X,
 } from 'lucide-react';
 import { Dialog as DialogPrimitive } from 'radix-ui';
 import { Button } from '@/components/ui/button';
@@ -259,13 +258,8 @@ export function SubmitReviewDialog({
       {docked && <DockTabs current="review" disabled={submitting} />}
       <DialogHeader className="review-submit-header">
         {docked && (
-          <DialogPrimitive.Close
-            className="review-drawer-close"
-            data-slot="dialog-close"
-            disabled={submitting}
-            aria-label="Close"
-          >
-            <X size={16} aria-hidden="true" />
+          <DialogPrimitive.Close asChild disabled={submitting}>
+            <DockClose className="review-drawer-close" data-slot="dialog-close" aria-label="Close" />
           </DialogPrimitive.Close>
         )}
         <DialogTitle>{target ? `Review PR #${target[3]}` : 'Submit review'}</DialogTitle>

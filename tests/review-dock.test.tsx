@@ -4,7 +4,8 @@ import { JSDOM } from 'jsdom';
 import { act, Activity } from 'react';
 import { createRoot } from 'react-dom/client';
 import { writeSessionDraft } from '../lib/session-drafts';
-import { DockTabs, ReviewDockProvider, useDockAction, useDockReader, useReviewDock } from '../components/ReviewDock';
+import { Dialog } from 'radix-ui';
+import { DockClose, DockTabs, ReviewDockProvider, useDockAction, useDockReader, useReviewDock } from '../components/ReviewDock';
 
 void test('the dock follows the active reader, preserves its position and locks during submission', async (t) => {
   const dom = new JSDOM('<main></main>');
@@ -78,4 +79,34 @@ void test('the dock follows the active reader, preserves its position and locks 
   assert.equal(document.querySelector('main')?.textContent, 'Review only');
   await act(async () => dock.select(null));
   assert.equal(document.querySelector('main')?.textContent, '');
+});
+
+void test('the dock close target accepts focus and respects the submission lock', async (t) => {
+  const dom = new JSDOM('<main></main>');
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const root = createRoot(document.querySelector('main')!);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    dom.window.close();
+  });
+  const changes: boolean[] = [];
+  const close = { current: null as HTMLButtonElement | null };
+  const render = (submitting: boolean) => act(async () => {
+    root.render(
+      <Dialog.Root open onOpenChange={open => changes.push(open)}>
+        <Dialog.Close asChild disabled={submitting}>
+          <DockClose ref={close} aria-label="Close" />
+        </Dialog.Close>
+      </Dialog.Root>
+    );
+  });
+  await render(true);
+  assert.ok(close.current?.disabled);
+  close.current.click();
+  assert.deepEqual(changes, []);
+  await render(false);
+  close.current.focus();
+  assert.equal(document.activeElement, close.current);
+  await act(async () => close.current?.click());
+  assert.deepEqual(changes, [false]);
 });

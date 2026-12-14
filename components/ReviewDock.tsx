@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { readSessionDraft } from '../lib/session-drafts';
-import { ListChecks, MessageCircle, MessagesSquare, MessageSquare } from 'lucide-react';
+import { ListChecks, MessageCircle, MessagesSquare, MessageSquare, X } from 'lucide-react';
 
 type Panel = 'chat' | 'threads' | 'progress' | 'review';
 type Details = { count?: number; blocked?: string; draftId?: string };
@@ -68,6 +68,15 @@ export function useDockAction(key: Panel, enabled: boolean, run: () => void, { c
   useLayoutEffect(() => {
     if (enabled && register) return register(key, { run: () => latest.current(), count, blocked, draftId });
   }, [register, key, enabled, count, blocked, draftId]);
+}
+
+// Keep the same target when switching panels. Radix passes its ref and dismissal handler through asChild.
+export function DockClose({ className = '', ...props }: ComponentProps<'button'> & { 'aria-label': string }) {
+  return (
+    <button type="button" className={`review-dock-close ${className}`} {...props}>
+      <X size={16} aria-hidden="true" />
+    </button>
+  );
 }
 
 const options = [

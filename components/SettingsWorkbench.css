@@ -13,7 +13,7 @@
 .settings-results h3, .settings-results button, .settings-preview h3, .settings-summary div, .settings-sample-meta {
   display: flex; align-items: center; gap: 9px;
 }
-.settings-nav h1 { margin: 0 8px 14px; font-size: 16px; font-weight: 600; letter-spacing: -.025em; }
+.settings-nav h1 { margin: 0 8px 14px; font-size: var(--type-prose); font-weight: 600; letter-spacing: -.025em; }
 .settings-find {
   flex: none; height: 32px; border: 1px solid var(--input); border-radius: var(--radius-control);
   margin: 0 4px; padding: 0 8px; color: var(--muted-foreground);
@@ -48,13 +48,13 @@
 .settings-main .settings-repositories { overflow: hidden; padding-bottom: 6px; }
 .settings-main .repository-panel-heading h2 { display: none; }
 .settings-main .settings-panel:has(#app-theme) { gap: 16px; }
-.settings-main :is(.settings-group h2,h3), .settings-preview h3 { font-size: 14px; font-weight: 600; letter-spacing: -.012em; }
+.settings-main :is(.settings-group h2,h3), .settings-preview h3 { font-size: var(--type-detail); font-weight: 600; letter-spacing: -.012em; }
 .settings-main .settings-description { line-height: 1.52; }
 .settings-main .settings-row { align-items: center; }
 .settings-main .settings-row + .settings-row { border-top: 1px solid var(--divider); padding-top: 14px; }
 .settings-main .settings-panel:has(#app-theme) > .settings-field {
   display: grid; grid-template-columns: minmax(0,1fr) minmax(0,44%); align-items: center; gap: 4px 12px;
-  font-size: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--divider);
+  font-size: var(--type-detail); padding-bottom: 14px; border-bottom: 1px solid var(--divider);
 }
 .settings-main .settings-field > span.text-xs { grid-column: 1 / -1; color: var(--muted-foreground); font-weight: 400; }
 .settings-main .settings-field > .selection-trigger { min-width: 0; max-width: 100%; }

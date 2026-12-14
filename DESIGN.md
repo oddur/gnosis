@@ -155,11 +155,11 @@ Onest supplies interface text, headings, and explanations. Plus Jakarta Sans cov
 JetBrains Mono is the default code family; settings offer other code fonts. Default variable fonts are bundled through [src/fonts.css](src/fonts.css). Optional code families load when selected.
 
 - **Headline:** overview titles use 30px. In the review workspace the PR title uses 19px and each explanation topic uses 22px.
-- **Title:** page titles use 24px and queue titles use 19px with 1.35 line-height; inspection headers retain their compact treatment.
+- **Title** — Triage, Overview and the queue destinations share a 19px title with 1.35 line height and a 24px desktop inset. Standalone pages use 24px titles. Inspection headers stay compact.
 - **Panel title:** briefing, dialog, chat, and explainer headings use 20px with comfortable multiline leading.
 - **Section title:** application sections use 18px, distinct from 15px row titles and 13px controls.
 - **Body and prose:** interface text uses body; explanations use prose with a usual maximum width of 68ch.
-- **Labels:** queue titles use label-row. Metadata uses 12px; compact controls use 13px.
+- **Labels** — Use 12px for metadata, 13px for compact controls and 14px for details such as setting names and check summaries.
 - **Code:** preserve selectable monospace text. Code themes are independent of the interface theme.
 
 Review narratives, PR descriptions, and overview summaries use 16px text. Queue titles, briefing summaries, inline explanations, GitHub comment bodies, and file summaries use 15px; on Summary's timeline, comment bodies read at 16px to match the description (Address Feedback › Type and rhythm). Controls remain 13px and metadata 12px; descriptions of settings use 13px with 1.6 line-height. Review narratives and chat keep bounded reading columns. Author PR descriptions fill their column beside People & branches; the shared page frame bounds the overall width. Queue summaries use at most 75ch.
