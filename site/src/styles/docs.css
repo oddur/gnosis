@@ -14,7 +14,9 @@
   top: 24px;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
-  padding: 2px 4px 2px 2px;
+  padding: 12px;
+  background: var(--sidebar);
+  border-radius: 8px;
 }
 .docs-home {
   display: block;
@@ -28,6 +30,8 @@
   color: var(--blue);
 }
 .docs-home[aria-current='page'] {
+  border-radius: 6px;
+  background: var(--selected);
   color: var(--blue);
 }
 .docs-nav-list {
@@ -47,12 +51,10 @@
   color: var(--ink);
 }
 .docs-nav-list a:hover {
-  background: #dce7ff;
+  background: var(--hover);
   color: var(--blue);
 }
 .docs-nav-list a[aria-current='page'] {
-  /* The current page: a full tint with an even ring, never a bar on one side (DESIGN.md, No side-stripe indicators). */
-  border-color: color-mix(in srgb, var(--blue) 30%, transparent);
   background: var(--selected);
   color: var(--blue);
   font-weight: 600;
@@ -69,7 +71,7 @@
   width: 100%;
   min-height: 40px;
   padding: 8px 36px 8px 12px;
-  border: 1px solid #aebddc;
+  border: 1px solid var(--input);
   border-radius: 6px;
   background: var(--paper);
   color: var(--ink);
@@ -80,7 +82,7 @@
   color: var(--muted);
 }
 .docs-search input:focus-visible {
-  outline: 3px solid #3865df;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 .docs-search-key {
@@ -91,7 +93,7 @@
   place-items: center;
   min-width: 20px;
   height: 20px;
-  border: 1px solid #c3cde0;
+  border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--muted);
   font-family: inherit;
@@ -128,10 +130,10 @@
 }
 .docs-search-results a:hover,
 .docs-search-results a:focus-visible {
-  background: #edf2ff;
+  background: var(--hover);
 }
 .docs-search-results a:focus-visible {
-  outline: 2px solid #3865df;
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .docs-search-results strong {
@@ -405,7 +407,7 @@
   text-align: center;
   color: var(--ink);
   background: var(--paper);
-  border: 1px solid #aebddc;
+  border: 1px solid var(--input);
   border-bottom-width: 2px;
   border-radius: 5px;
 }
@@ -429,7 +431,7 @@
   white-space: nowrap;
   color: var(--blue);
   background: var(--paper);
-  border: 1px solid #99aad0;
+  border: 1px solid var(--input);
   border-radius: 4px;
   vertical-align: 2px;
 }
@@ -461,9 +463,6 @@
   background: var(--frame-bg);
   border: 1px solid var(--frame-border);
   border-radius: 10px;
-  box-shadow:
-    0 1px 2px rgb(30 37 55 / 0.06),
-    0 14px 32px -14px rgb(30 37 55 / 0.3);
 }
 .doc-shot[data-theme='dark'] .doc-window {
   --frame-bg: #1e1e21;

@@ -2,7 +2,7 @@
 /**
  * A real capture of the app, with a caption and an Enlarge link to the full image.
  *
- * `name` is a docs capture (scripts/docs-screenshots.json): the light theme files
+ * `name` is a docs capture (scripts/docs-screenshots.json): light and dark files such as
  * public/docs/screenshots/<name>-light.webp (1600w) and <name>-light-small.webp (960w), made by the Docs screenshots
  * workflow from the browser-test fixtures. The image size comes from the file.
  *
@@ -45,6 +45,11 @@ const {
 } = Astro.props;
 const full = `/docs/screenshots/${name}-light.webp`;
 const small = `/docs/screenshots/${name}-light-small.webp`;
+const darkFull = `/docs/screenshots/${name}-dark.webp`;
+const darkSmall = `/docs/screenshots/${name}-dark-small.webp`;
+for (const path of [small, darkFull, darkSmall]) {
+  if (!existsSync(join(process.cwd(), 'public', path))) throw new Error(`Missing product screenshot: ${path}`);
+}
 const file = join(process.cwd(), 'public', full);
 if (!existsSync(file)) throw new Error(`ProductShot "${name}": public${full} does not exist.`);
 const size = webpSize(readFileSync(file));
@@ -74,18 +79,32 @@ const style = crop ? [...cropVars(crop), ...(narrowCrop ? cropVars(narrowCrop, '
 ---
 
 <figure class:list={['product-shot', className, { 'is-cropped': crop, 'has-narrow-crop': narrowCrop }]} style={style}>
-  <a href={full} target="_blank" rel="noopener" aria-label={`Enlarge screenshot: ${caption} (opens a new tab)`}>
-    <img
-      src={full}
-      srcset={`${small} 960w, ${full} ${size.width}w`}
-      sizes={sourceSizes}
-      alt={alt}
-      width={size.width}
-      height={size.height}
-      loading={loading}
-      fetchpriority={fetchpriority}
-      decoding="async"
-    />
+  <a
+    href={full}
+    data-light={full}
+    data-dark={darkFull}
+    target="_blank"
+    rel="noopener"
+    aria-label={`Enlarge screenshot: ${caption} (opens a new tab)`}
+  >
+    <picture>
+      <source
+        media="(prefers-color-scheme: dark)"
+        srcset={`${darkSmall} 960w, ${darkFull} ${size.width}w`}
+        sizes={sourceSizes}
+      />
+      <img
+        src={full}
+        srcset={`${small} 960w, ${full} ${size.width}w`}
+        sizes={sourceSizes}
+        alt={alt}
+        width={size.width}
+        height={size.height}
+        loading={loading}
+        fetchpriority={fetchpriority}
+        decoding="async"
+      />
+    </picture>
     <span class="enlarge">
       <Icon name="expand" size={17} /> Enlarge
     </span>
@@ -95,3 +114,15 @@ const style = crop ? [...cropVars(crop), ...(narrowCrop ? cropVars(narrowCrop, '
     <span>Actual app · sample repository</span>
   </figcaption>
 </figure>
+
+<script>
+  // Keep the full-size destination in sync with the responsive image, including lazy tour panels.
+  const scheme = matchMedia('(prefers-color-scheme: dark)');
+  function syncLinks() {
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('.product-shot > a[data-dark]')) {
+      link.href = (scheme.matches ? link.dataset.dark : link.dataset.light)!;
+    }
+  }
+  syncLinks();
+  scheme.addEventListener('change', syncLinks);
+</script>

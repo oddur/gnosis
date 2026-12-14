@@ -6,7 +6,10 @@ const onDocs = Astro.url.pathname.startsWith('/docs');
 
 <header class="site-header frame">
   <a class="wordmark" href="/" aria-label="Gnosis home">
-    <img src="/gnosis.svg" width="118" height="29" alt="Gnosis" />
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="/gnosis-dark.svg" />
+      <img src="/gnosis.svg" width="118" height="29" alt="Gnosis" />
+    </picture>
   </a>
   <nav aria-label="Main navigation">
     <a href="/#features">Review</a>
