@@ -430,7 +430,14 @@ export function PrFileInspection({
   useEffect(() => {
     if (collapsed) return;
     let cancelled = false;
-    setLoadedFile((previous) => (previous?.key === contentKey ? previous : undefined));
+    // A prepared comparison can open entirely from cache, skipping the read below.
+    // Retain its mounted files just like a cold read, even if the shared cache evicts them.
+    setLoadedFile((previous) => {
+      if (commit && contents && (previous?.key !== contentKey || previous.data !== contents)) {
+        return { key: contentKey, data: contents };
+      }
+      return previous?.key === contentKey ? previous : undefined;
+    });
     setRange(null);
     setFileError('');
     // A patch preview shows the change at once; gaps load the after side when the reader reveals one (#299).
