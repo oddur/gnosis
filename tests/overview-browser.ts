@@ -577,6 +577,18 @@ void app.whenReady().then(async () => {
     await js('window.fixtureOverview.restore()');
     await wait(`document.querySelectorAll('${section('next')} .morning-row').length === 5`);
 
+    step = 'inspect-row';
+    const reply = row(`next|answer|${url('klang/engine', 312)}`);
+    const beforePreview = await tabCount();
+    await js(`document.querySelector('${reply}').dispatchEvent(new MouseEvent('click',{bubbles:true,detail:1}))`);
+    await wait(`document.querySelector('${P} [data-inspected-pr]')?.dataset.inspectedPr === '${url('klang/engine', 312)}'`);
+    assert.equal(await tabCount(), beforePreview, 'a pointer click previews in place');
+    await click(`${P} [aria-label="Close inspector"]`);
+    await wait(`document.querySelector('${P} [aria-label="Toggle PR inspector"]')?.getAttribute('aria-expanded') === 'false'`);
+    assert.equal(await focusedRow(), `next|answer|${url('klang/engine', 312)}`);
+    await click(`${P} [aria-label="Toggle PR inspector"]`);
+    await wait(`!!document.querySelector('${P} [data-inspected-pr]')`);
+
     step = 'open-row';
     const tabs = await tabCount();
     await js(`document.querySelector('${row(`next|answer|${url('klang/engine', 312)}`)}').click()`);
@@ -710,10 +722,14 @@ void app.whenReady().then(async () => {
     await unhover();
     await resize(1920, 1080);
     {
-      // Wide: the page keeps its reading width and centres; the toolbar shares its edges.
-      const wide = await js<{ left: number; right: number; width: number; title: number; first: number }>(`(()=>{const b=document.querySelector('${P} .overview-body').getBoundingClientRect();const m=document.querySelector('${P} .morning-section').getBoundingClientRect();const t=document.querySelector('${P} .overview h1').getBoundingClientRect();return {left:Math.round(m.left-b.left),right:Math.round(b.right-m.right),width:Math.round(m.width),title:Math.round(t.left),first:Math.round(m.left)}})()`);
-      softOk(wide.width <= 1140 && Math.abs(wide.left - wide.right) <= 24, `centred at 1920: ${JSON.stringify(wide)}`);
-      softOk(Math.abs(wide.title - wide.first) <= 4, `the title lines up with the sections: ${JSON.stringify(wide)}`);
+      // Wide: the list fills the left pane and the selected PR stays alongside it.
+      await wait(`!!document.querySelector('${P} .overview-inspector')`);
+      const wide = await js<boolean>(`(()=>{
+        const list=document.querySelector('${P} .overview-body').getBoundingClientRect();
+        const preview=document.querySelector('${P} .overview-inspector').getBoundingClientRect();
+        return list.width>preview.width && preview.width>0 && list.right<=preview.left+1 && Math.abs(list.top-preview.top)<1;
+      })()`);
+      softOk(wide, 'the inspector sits beside the list at 1920');
     }
     await stacked('1920');
     await uncut('1920');

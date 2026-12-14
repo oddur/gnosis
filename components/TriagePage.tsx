@@ -251,18 +251,18 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
   );
 }
 
-/** True while `element` is narrower than `STRIP_WIDTH`, measured while `active`. */
-export function useNarrow(element: RefObject<HTMLElement | null>, active: boolean) {
+/** True while `element` is narrower than the threshold, measured while `active`. */
+export function useNarrow(element: RefObject<HTMLElement | null>, active: boolean, threshold = STRIP_WIDTH) {
   const [narrow, setNarrow] = useState(false);
   useLayoutEffect(() => {
     const node = element.current;
     if (!node || !active) return;
-    const measure = () => setNarrow(node.getBoundingClientRect().width < STRIP_WIDTH);
+    const measure = () => setNarrow(node.getBoundingClientRect().width < threshold);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [element, active]);
+  }, [element, active, threshold]);
   return narrow;
 }
 
