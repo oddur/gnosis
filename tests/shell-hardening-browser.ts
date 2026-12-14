@@ -182,7 +182,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.global-command-results').textContent.includes('Dependency security update')");
     await capture('search-dark');
     await fill('> run slow');
-    await wait("document.querySelector('.global-command-preview h2')?.textContent==='Run slow action'");
+    await wait("document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')?.textContent.includes('Run slow action')");
+    assert.equal(await js("!!document.querySelector('.global-command-preview')"), false, 'Commands stay compact');
     await js(
       "(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Run action'));b.click();b.click()})()"
     );
