@@ -3670,6 +3670,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 }
 @container (max-width:240px) {
   .queue-meta .github-author .entity-badge-value { display:none; }
+  /* In a narrow briefing split, yield repository text before clipping the avatar or unread marker. */
+  .queue-meta .queue-meta-separator { display:none; }
+  .queue-metadata-line .queue-meta > .entity-badge[data-entity-kind=repository] { min-width:0; }
 }
 .pr-review-statuses { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px 6px; min-width:0; }
 .pr-review-status { display:inline-flex; align-items:center; gap:6px; min-width:0; max-width:100%; padding:3px 7px; border-radius:4px; font-size:var(--type-caption); font-weight:650; line-height:20px; color:var(--muted-foreground); background:color-mix(in srgb, currentColor 9%, var(--background)); font-variant-numeric:tabular-nums; }
