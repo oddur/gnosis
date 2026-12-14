@@ -4,6 +4,7 @@ import { ReviewDrawerProvider, ReviewWorkspace, useDockReview } from './ReviewDr
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
 import { PrDetails } from './PrDetails';
+import { explanationAccess } from '../lib/explanation-access';
 import { PrFeedbackView } from './PrFeedbackView';
 import { ConversationSidebar } from './ConversationSidebar';
 import { PrReadiness } from './PrReadiness';
@@ -754,10 +755,12 @@ function PrSummaryContent({
     setInitialFile(symbolLinkFile(target));
     onTabChange('changes');
   }, [onTabChange]);
+  // An explanation reads the diff from GitHub: signed out, saved explanations stay readable and Generate asks for sign-in.
+  const explanation = explanationAccess({ signedOut, saved: explanations.length > 0 || !!item.review, onGenerate, onSignIn: onGitHubAuth });
   const signInForCode = (
     <div className="explanation-empty">
       <h2>Sign in to inspect this PR</h2>
-      <p>Gnosis uses your GitHub account to load changed files, commits and checks. The public description is available without signing in.</p>
+      <p>Gnosis uses your GitHub account to load changed files, commits and checks, and to explain the PR. The public description is available without signing in.</p>
       <div className="explanation-empty-actions">
         <Button onClick={onGitHubAuth}>Sign in to GitHub</Button>
         <Button variant="outline" onClick={() => onTabChange('summary')}>Back to conversation</Button>
@@ -777,7 +780,7 @@ function PrSummaryContent({
     >
       <main className={`pr-summary-page ${stacked ? 'is-stack' : ''} ${tab !== 'summary' ? 'showing-changes' : ''} ${tab === 'conflicts' ? 'is-resolving' : ''}`}>
         <TriageBar urls={item.subject.members.map((member) => member.url)} onLeave={onQueue ?? onBack} />
-        <PrEntryActions {...generationActions?.(item.subject.members)} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
+        <PrEntryActions {...(signedOut ? undefined : generationActions?.(item.subject.members))} onReview={onReview} reviewDisabled={!account} members={item.subject.members} edges={item.subject.edges} starredUrls={starredUrls}
           busy={starBusy || muteBusy || statusRefreshing} onStarChange={onStarChange} onMute={onMute} extra={menuExtra} trailing={stacked ? undefined : lifecycleActions}
           conflictState={conflictStateFrom([...signals, ...item.subject.members.map((m) => statuses[m.url]?.signals)])}
           onRefresh={signedOut ? undefined : () => { onRetryStatus(); setActionsRefresh((n) => n + 1); }}>{actions => <header className="pr-overview-heading">
@@ -977,7 +980,7 @@ function PrSummaryContent({
         </KeptTab>
         <Tabs.Content value="explanation" className="pr-changes-tab" forceMount>
           <StackReviewSlot.Provider value={stacked && tab === "explanation" ? stackSlot : null}>
-          <PrExplanation
+          {explanation.view === 'sign-in' ? signInForCode : <PrExplanation
             item={item}
             entries={explanations}
             destination={explanationJump ?? explanationDestination}
@@ -985,8 +988,8 @@ function PrSummaryContent({
             preferences={preferences}
             starting={starting}
             error={error}
-            onGenerate={onGenerate}
-            inlineSetup={inlineSetup}
+            onGenerate={explanation.onGenerate}
+            inlineSetup={explanation.setup ? inlineSetup : undefined}
             onAiSetup={onAiSetup}
             onGitHubAuth={onGitHubAuth}
             onShowActivity={onShowActivity}
@@ -1007,7 +1010,7 @@ function PrSummaryContent({
               });
               onTabChange('changes');
             }}
-          />
+          />}
           </StackReviewSlot.Provider>
         </Tabs.Content>
         <KeptTab value="summary" tab={tab} visited={visited} arrival={arrival('summary')} className="pr-summary-content conversation-page" ref={page} onScroll={remember}>

@@ -2153,7 +2153,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       (exact ? matchesExplanation(entry, exact.subject) : entry.prUrl === members[0]?.url));
     return {
       onGenerateExplanation: () => start(members[0].url, exact?.subject, undefined, !exact && members.length === 1),
-      explanationDisabled: !prefs || !members.length || pendingStarts.has(requestKey) || explanationRunning,
+      // An explanation reads the PR from GitHub, as a briefing does: every menu that offers them needs a sign-in.
+      explanationDisabled: !auth?.authenticated || !prefs || !members.length || pendingStarts.has(requestKey) || explanationRunning,
       onGenerateBriefing: async () => {
         if (!briefingItem) return;
         await window.electronAPI.workbenchBriefing(briefingItem.subject.id);
