@@ -885,6 +885,9 @@ void app.whenReady().then(async () => {
       };
       window.dispatchEvent(new CustomEvent('gnosis-resolve-conflicts',{detail:s.url}));
     })()`);
+    // Open the same full diff a reviewer reaches from the default result and branch excerpts.
+    await wait("!!document.querySelector('.conflict-results .changes-file-header [data-conflict-layout=result]')");
+    await js("document.querySelector('[data-conflict-layout=result]').click()");
     const conflictDiff = '.conflict-workspace .conflict-compare-diff[data-compare=pr]';
     await wait(`!!document.querySelector(${JSON.stringify(conflictDiff)})&&window.headers(document.querySelector(${JSON.stringify(conflictDiff)})).filter(h=>h.crumbs).length>=1`, 500);
     assert.equal(await js(`!!document.querySelector(${JSON.stringify(conflictDiff)}+' .changes-file-header')`), true, 'The Conflicts view uses the code-tier file header');

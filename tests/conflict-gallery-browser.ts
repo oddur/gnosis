@@ -494,6 +494,10 @@ void app.whenReady().then(async () => {
      * Decide card is on screen, Decide says nothing is chosen, and no mode loses a conflict. Ends on PR.
      */
     async function compareShots(id: string, result: Result) {
+      if (await js<boolean>("!!document.querySelector('[data-conflict-layout=result]')")) {
+        await js("document.querySelector('[data-conflict-layout=result]').click()");
+        await until("!!document.querySelector('.conflict-compare')", 'the full conflict diff');
+      }
       if (!(await js<boolean>("!!document.querySelector('.conflict-compare')"))) {
         result.notes.push('No Compare with switch on the opened file (a whole-file proposal or no conflicts).');
         return;
