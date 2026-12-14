@@ -1902,7 +1902,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 @keyframes task-glyph-turn { to { transform:rotate(1turn); } }
 
 /* An explanation build: what is done, what is running, and which topic failed and why. */
-.explanation-generating { align-items:stretch; justify-content:flex-start; overflow:auto; padding:min(8vh,56px) 24px 32px; }
 .explanation-build { width:100%; max-width:640px; margin:0 auto; }
 .explanation-build-header { display:flex; align-items:center; gap:10px; padding-bottom:12px; margin-bottom:8px; border-bottom:1px solid var(--border); }
 .explanation-build-header h2 { flex:1; min-width:0; font-size:var(--type-body); line-height:1.45; font-weight:600; overflow-wrap:anywhere; }
@@ -1910,13 +1909,52 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .explanation-build-elapsed { flex-shrink:0; color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
 .explanation-build-rows > .task-row > .task-row-line { min-height:32px; }
 .explanation-build-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:18px; padding-top:14px; border-top:1px solid var(--border); }
+.explanation-build-hint { margin:12px 0 16px;color:var(--muted-foreground);font-size:var(--type-control);line-height:1.55; }
 .explanation-build-notice { margin:4px 0 8px; padding:6px 10px; border-radius:5px; background:var(--status-warning-bg); color:var(--color-warning); font-size:var(--type-caption); }
 .explanation-build-error { color:var(--color-danger); font-size:var(--type-caption); }
-.explanation-build-inline { flex-shrink:0; max-height:min(45vh,420px); overflow:auto; padding:14px var(--pr-frame-inset) 16px; border-bottom:1px solid var(--border); background:var(--sidebar); }
-.explanation-build-inline .explanation-build { max-width:720px; margin:0; }
-.draft-topic-title { font-size:1.25rem; line-height:1.4; font-weight:650; letter-spacing:-.02em; color:var(--muted-foreground); }
-.draft-topic-status { margin-top:14px; padding:14px 16px; border:1px dashed var(--input); border-radius:8px; color:var(--muted-foreground); font-size:var(--type-body); line-height:1.55; }
-.draft-topic-status button { margin-left:6px; color:var(--primary); font-weight:500; text-decoration:underline; text-underline-offset:3px; }
+/* The live reader stays mounted through draft updates and completion. Progress takes space
+   alongside it on wide windows and overlays only the document on compact ones. */
+.explanation-live-layout { position:relative;display:flex;flex:1;min-width:0;min-height:0;container:live-reader / inline-size; }
+.explanation-live-layout > .workbench-review { min-width:0; }
+.pr-explanation-workspace .explanation-live-bar {
+  min-height:42px;padding:5px var(--pr-frame-inset);gap:4px 8px;background:var(--secondary);
+  font-size:var(--type-caption);color:var(--muted-foreground);
+}
+.explanation-live-bar button[aria-expanded=true] { color:var(--accent-foreground);background:var(--accent); }
+.explanation-live-status,.explanation-live-status [role=status] { display:flex;align-items:center;gap:4px 10px; }
+.explanation-live-status { flex:1 1 235px;min-width:0;font-variant-numeric:tabular-nums; }
+.explanation-live-status [role=status] { flex-wrap:wrap;min-width:0;overflow-wrap:anywhere; }
+.explanation-live-status strong { font-weight:550;color:var(--foreground); }
+.explanation-live-status .explanation-build-elapsed { font-family:var(--font-mono); }
+.explanation-live-bar .explanation-build-error { flex-basis:100%;overflow-wrap:anywhere; }
+.explanation-build-inline {
+  flex:0 0 clamp(300px,26%,370px);min-height:0;overflow:auto;overscroll-behavior:contain;
+  padding:0 16px 16px;border-inline-start:1px solid var(--border);background:var(--sidebar);
+}
+.explanation-progress-heading {
+  position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;
+  background:var(--sidebar);padding:12px 0 8px;font-size:var(--type-control);font-weight:600;
+}
+.explanation-build-inline .task-row-line { font-size:var(--type-caption);gap:7px; }
+.explanation-build-inline .task-row-meta { max-width:42%; }
+.explanation-build-inline .task-subrows { padding-inline-start:10px; }
+.explanation-build-inline .task-row-action { background:transparent;border-color:transparent; }
+.explanation-build-inline .explanation-build-actions { padding-top:9px;margin-top:12px; }
+@container live-reader (max-width:900px) {
+  .explanation-build-inline {
+    position:absolute;inset:0 0 0 auto;width:min(345px,100%);z-index:12;
+    box-shadow:-8px 0 24px rgb(0 0 0 / .12);
+  }
+}
+.explanation-document .explanation-section:has(.draft-topic) { display:block;padding-block:16px;contain-intrinsic-block-size:auto 62px; }
+.draft-topic { display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap;color:var(--muted-foreground); }
+.draft-topic-title { font-size:var(--type-control);font-weight:550;line-height:1.55; }
+.draft-topic-status { font-size:var(--type-caption);line-height:1.55; }
+.draft-topic-status button { margin-left:8px;color:var(--primary);font-weight:500; }
+.draft-topic-status button:hover { text-decoration:underline;text-underline-offset:3px; }
+.draft-topic[data-draft-status=writing] .draft-topic-title { color:var(--foreground); }
+.draft-topic[data-draft-status=failed] .draft-topic-status { color:var(--color-warning); }
+
 
 /* Activity: a panel below the title bar capsule. Borders and tonal layers, no shadow. */
 /* Drawers enter like a sheet: a quick move from their edge that settles without bounce (Vaul's curve, desktop timing). */
@@ -3759,7 +3797,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .pr-explanation-workspace .workbench-review { flex:1; min-height:0; height:auto; padding-bottom:0; }
 .explanation-status { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:8px var(--pr-frame-inset); border-bottom:1px solid var(--border); font-size:var(--type-caption); flex-shrink:0; }
 .explanation-status > span { flex:1; min-width:200px; }
-.explanation-generating { display:flex;flex:1;min-height:260px;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:32px 24px; }
+.explanation-generating { display:flex;flex:1;min-height:0;flex-direction:column;overflow:auto;padding:min(6vh,48px) 24px 32px; }
 .explanation-generating .loading-state { min-height:0;padding:0; }
 /* Content sections start 16px below the tabs, like Summary and Local notes. */
 .explanation-empty { padding:16px var(--pr-frame-inset); max-width:720px; }

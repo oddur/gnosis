@@ -24,7 +24,7 @@ import { findReviewBlock, findReviewLine, openReviewLine } from '../../component
 import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
-import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef, useImperativeHandle, type Ref } from 'react';
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
 import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
@@ -130,6 +130,9 @@ interface Props {
   versions?: { list: { id: string; number: number; savedAt: string }[]; current: string; onSelect: (id: string) => void };
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
+  draftStopped?: boolean;
+  /** Capture the current section or code line before the progress panel changes the reader width. */
+  preserveReader?: Ref<() => void>;
   /**
    * "Since you read" (lib/since-read.ts, components/PrExplanation.tsx): what changed since the version the reader
    * last opened, and how many commits ago that was. Absent without one.
@@ -211,8 +214,10 @@ function ReviewPageContent({
   regenerateBlocked,
   versions,
   onShowDraftProgress,
+  draftStopped,
+  preserveReader,
   sinceRead,
-  initialSlideId,
+  initialSlideId: requestedSlide,
   commandDestination,
   exploreInitially,
   onShowActivity,
@@ -231,6 +236,9 @@ function ReviewPageContent({
   const appliedReview = useRef(initialReview);
   useEffect(() => {
     if (appliedReview.current !== initialReview) {
+      // An earlier topic can finish while a later one is on screen. Take the anchor before
+      // replacing its placeholder, including the final swap from draft to saved explanation.
+      if (appliedReview.current.draft && active) reader.current?.preservePosition();
       appliedReview.current = initialReview;
       setReview(initialReview);
     }
@@ -244,10 +252,23 @@ function ReviewPageContent({
   // Viewed by parts (#564): with Focused sections, a section's checkbox marks only its part of a file.
   const viewedParts = useViewedParts(review, viewedFiles, setFileViewed);
   const reader = useRef<ExplanationReaderHandle>(null);
+  useImperativeHandle(preserveReader, () => () => reader.current?.preservePosition(), []);
   const reviewRoot = useRef<HTMLDivElement>(null);
   const [inlineExplanationNotice, setInlineExplanationNotice] = useState('');
   const readingSection = useRef(0);
   const positionId = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
+  // Land on the first readable topic once. Later arrivals, even earlier in the plan, never
+  // become a new navigation command. A returning reader already has a position to restore.
+  const [draftStart] = useState(() => {
+    if (!initialReview.draft || commandDestination) return undefined;
+    try {
+      if (readReviewState(explanationPositionKey(positionId, 'reading'))) return undefined;
+    } catch {
+      // The reading position is optional.
+    }
+    return initialReview.slides.find((slide) => !slide.draftStatus)?.id;
+  });
+  const initialSlideId = requestedSlide ?? draftStart;
   const [currentSlide, setCurrentSlide] = useState(() => {
     try {
       const saved = readReviewState(explanationPositionKey(positionId, 'inspected'));
@@ -256,7 +277,7 @@ function ReviewPageContent({
     } catch {
       /* Older reviews use their previous topic position. */
     }
-    if (initialSlideId) return initialReview.slides.find((s) => s.id === initialSlideId)?.slideNumber ?? 1;
+    if (initialSlideId) return Math.max(1, initialReview.slides.findIndex((s) => s.id === initialSlideId) + 1);
     try {
       const saved = Number(
         localStorage.getItem(`gnosis-position:${subjectForReview(initialReview)}:${initialReview.reviewId}`) ?? 0
@@ -1137,12 +1158,9 @@ function ReviewPageContent({
     if (!active || !target || target.reviewId !== review.reviewId || consumedCommand === commandDestination.nonce)
       return;
     setConsumedCommand(commandDestination.nonce);
-    const index =
-      target.slideId === 'overview'
-        ? 0
-        : target.slideId
-          ? review.slides.find((s) => s.id === target.slideId)?.slideNumber
-          : undefined;
+    // A partial update can start at slide-8, but its first new topic is still first in the draft.
+    const match = target.slideId ? review.slides.findIndex((s) => s.id === target.slideId) : -1;
+    const index = target.slideId === 'overview' ? 0 : match >= 0 ? match + 1 : undefined;
     if (index !== undefined) {
       setCurrentSlide(Math.max(1, index));
       handleJumpTo(index);
@@ -1592,7 +1610,7 @@ function ReviewPageContent({
             onChangeShape={review.draft || regenerating ? undefined : () => onReReview(review.prUrl, review.reviewId, 'shape')}
             renderSection={(slide, index) =>
               slide.draftStatus ? (
-                <DraftTopic slide={slide} onShowProgress={onShowDraftProgress} />
+                <DraftTopic slide={slide} stopped={draftStopped} onShowProgress={onShowDraftProgress} />
               ) : (
               <SlideView
                 {...sharedSlideProps}
@@ -1746,7 +1764,7 @@ export function ReviewPage(props: Props) {
 }
 
 /** A topic that is still being written, shown in place so the reader keeps its order. */
-function DraftTopic({ slide, onShowProgress }: { slide: Slide; onShowProgress?: () => void }) {
+function DraftTopic({ slide, stopped, onShowProgress }: { slide: Slide; stopped?: boolean; onShowProgress?: () => void }) {
   return (
     <div className="draft-topic" data-draft-status={slide.draftStatus}>
       <h2 className="draft-topic-title">{slide.title}</h2>
@@ -1754,7 +1772,7 @@ function DraftTopic({ slide, onShowProgress }: { slide: Slide; onShowProgress?: 
         {slide.draftStatus === 'failed' ? (
           // The error itself is shown once, on the topic's row in the progress.
           <>
-            This topic wasn’t written.
+            {stopped ? 'Generation stopped before this topic was ready.' : 'This topic wasn’t written.'}
             {onShowProgress && (
               <button type="button" onClick={onShowProgress}>
                 See progress

@@ -141,9 +141,38 @@ export function explanationAnnouncement(task: ActivityTask) {
   return current ? (runningPhrases[current.id] ?? current.title) : task.detail;
 }
 
+// Keep the clock local to the status line. It should never re-render the reader or announce each second.
+export function LiveBuildStatus({
+  task, loading, unavailable, readingDraft, ready, total,
+}: {
+  task: ActivityTask;
+  loading: boolean;
+  unavailable: boolean;
+  readingDraft: boolean;
+  ready: number;
+  total: number;
+}) {
+  const elapsed = useElapsed(task);
+  const label = unavailable ? 'Progress unavailable' : loading ? 'Generating explanation…' : explanationAnnouncement(task);
+  const failures = task.steps?.find((step) => step.id === 'topics')?.subtasks?.filter((topic) => topic.status === 'failed').length;
+  return (
+    <div className="explanation-live-status">
+      <TaskStatusGlyph status={unavailable ? 'warning' : taskRowStatus(task)} />
+      <span role="status" aria-atomic="true">
+        {readingDraft && <span>Draft</span>}
+        <strong>{label}</strong>
+        {!!total && <span>{ready} of {total} ready</span>}
+        {!!failures && <span className="task-row-meta-failed">{failures} failed</span>}
+      </span>
+      {elapsed && <span className="explanation-build-elapsed" title="Elapsed time">{elapsed}</span>}
+    </div>
+  );
+}
+
 /** The Explanation tab's build view: header with elapsed time, then the stages. */
 export function ExplanationBuild({
   task,
+  compact = false,
   subject,
   actions,
   notice,
@@ -151,11 +180,12 @@ export function ExplanationBuild({
 }: {
   task: ActivityTask;
   subject: string;
+  compact?: boolean;
   actions: ExplanationRowActions;
   notice?: React.ReactNode;
   children?: React.ReactNode;
 }) {
-  const elapsed = useElapsed(task);
+  const elapsed = useElapsed(compact ? undefined : task);
   const titleId = useId();
   const rows = useMemo(() => explanationRows(task, actions), [task, actions]);
   const status = taskRowStatus(task);
@@ -169,7 +199,7 @@ export function ExplanationBuild({
           : 'Explaining';
   return (
     <section className="explanation-build" aria-labelledby={titleId} data-status={task.status}>
-      <header className="explanation-build-header">
+      <header className={compact ? 'sr-only' : 'explanation-build-header'}>
         <TaskStatusGlyph status={status} />
         <h2 id={titleId}>
           <span>{verb}</span> <span className="explanation-build-subject">{subject}</span>
@@ -180,9 +210,11 @@ export function ExplanationBuild({
           </span>
         )}
       </header>
-      <p className="sr-only" role="status" aria-atomic="true">
-        {explanationAnnouncement(task)}
-      </p>
+      {!compact && (
+        <p className="sr-only" role="status" aria-atomic="true">
+          {explanationAnnouncement(task)}
+        </p>
+      )}
       {notice}
       <TaskRows rows={rows} label="Explanation steps" className="explanation-build-rows" />
       {children && <div className="explanation-build-actions">{children}</div>}

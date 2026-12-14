@@ -114,6 +114,9 @@ void app.whenReady().then(async () => {
       window.originalListActivity=window.electronAPI.listActivity;
       window.originalActivityListener=window.electronAPI.onActivityChanged;
       window.originalLoadReview=window.electronAPI.loadReview;
+      window.originalLoadDraft=window.electronAPI.loadDraftReview;
+      // The progress stream can arrive before a draft is available. Keep the stages readable.
+      window.electronAPI.loadDraftReview=async()=>null;
       window.generationListeners=new Set();
       window.electronAPI.onActivityChanged=callback=>{window.generationListeners.add(callback);return ()=>window.generationListeners.delete(callback)};
       window.progressModel=await import('/lib/explanation-progress.ts');
@@ -271,20 +274,25 @@ void app.whenReady().then(async () => {
       window.emit();
     })()`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows .task-row[data-status=failed]').length===1 && !document.querySelector('.explanation-build[data-status=failed]')");
-    // Read early: a finished topic opens in the reader; unwritten topics are placeholders.
+    // Read early: the first available topic opens automatically. The rest keep their place.
     await js(`(async()=>{
       const base=await window.originalLoadReview('workbench-review');
       window.draftReads=0;
-      window.draftReview=()=>({...structuredClone(base),reviewId:'first-generation',draft:{completed:2,total:3},slides:[
+      window.draftReview=()=>({...structuredClone(base),reviewId:'first-generation',draft:{completed:1,total:3},slides:[
         {...structuredClone(base.slides[0]),id:'slide-1',slideNumber:1,title:'Retry scheduling moves to the consumer'},
         {id:'slide-2',slideNumber:2,title:'Delivery counts no longer burn on transient errors',slideType:'feature',narrative:'',reviewFocus:null,diffHunks:[],contextSnippets:[],affectedFiles:[],dependsOn:[],draftStatus:'writing'},
         {id:'slide-3',slideNumber:3,title:'Metrics and alerts',slideType:'feature',narrative:'',reviewFocus:null,diffHunks:[],contextSnippets:[],affectedFiles:[],dependsOn:[],draftStatus:'failed',draftError:'Anthropic API: overloaded (529).'}]});
       window.electronAPI.loadDraftReview=async id=>{window.draftReads++;return id==='first-generation'?window.draftReview():null};
+      window.emit({type:'plan',topics:window.draftReview().slides.map(({id,title})=>({id,title}))},
+        {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'writing'},
+        {type:'topic',id:'slide-3',status:'failed',error:'Anthropic API: overloaded (529).'});
       window.electronAPI.loadReview=async id=>id==='first-generation'?{...structuredClone(base),reviewId:'first-generation'}:window.originalLoadReview(id);
     })()`);
-    await click('Read Retry scheduling moves to the consumer');
     await wait("!!document.querySelector('.explanation-reader') && document.querySelectorAll('.draft-topic').length===2");
-    assert.match(await js<string>("document.querySelector('.explanation-status').textContent"), /Reading early/);
+    assert.match(await js<string>("document.querySelector('.explanation-status').textContent"), /Draft/);
+    assert.match(await js<string>("document.querySelector('.explanation-live-status').textContent"), /1 of 3 ready/);
+    assert.equal(await js("document.querySelector('.explanation-build-inline')"), null);
+    await js("document.querySelector('.explanation-reader').dataset.kept='yes'");
     // The error shows once, on its progress row; the reader keeps a quiet placeholder.
     assert.match(
       await js<string>("document.querySelector('.draft-topic[data-draft-status=failed]').textContent"),
@@ -295,14 +303,28 @@ void app.whenReady().then(async () => {
     await click('See progress');
     await wait("!!document.querySelector('.explanation-build-inline .task-row')");
     await capture('read-early-progress');
-    await click('Hide progress');
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress'");
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+    await wait("!document.querySelector('.explanation-build-inline') && document.activeElement?.getAttribute('aria-expanded')==='false'");
+    await click('Show progress');
+    await click('Read Retry scheduling moves to the consumer');
+    await wait("!document.querySelector('.explanation-build-inline')");
     // The next finished topic refreshes the draft in place.
     const reads = await js<number>('window.draftReads');
-    await js("window.emit({type:'topic',id:'slide-3',status:'done'})");
-    await wait(`window.draftReads>${reads}`);
+    await js(`(()=>{
+      const earlier=window.draftReview;
+      window.draftReview=()=>{
+        const draft=earlier();
+        draft.slides[2]={...structuredClone(draft.slides[0]),id:'slide-3',slideNumber:3,title:'Metrics and alerts'};
+        draft.draft.completed=2;
+        return draft;
+      };
+      window.emit({type:'topic',id:'slide-3',status:'done'});
+    })()`);
+    await wait(`window.draftReads>${reads} && document.querySelectorAll('.draft-topic').length===1`);
+    assert.equal(await js("document.querySelector('.explanation-reader')?.dataset.kept"), 'yes');
     // Completion swaps the saved explanation in, keeping the reader mounted.
     await js(`(async()=>{
-      document.querySelector('.explanation-reader').dataset.kept='yes';
       window.emit({type:'finish',status:'completed'});
       window.generationTask.status='completed';
       const q=await window.electronAPI.workbenchQueue();
@@ -317,7 +339,7 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("!document.querySelector('.explanation-generating')");
     await js(
-      'window.electronAPI.listActivity=window.originalListActivity;window.electronAPI.onActivityChanged=window.originalActivityListener;window.electronAPI.loadReview=window.originalLoadReview;void 0;'
+      'window.electronAPI.listActivity=window.originalListActivity;window.electronAPI.onActivityChanged=window.originalActivityListener;window.electronAPI.loadReview=window.originalLoadReview;window.electronAPI.loadDraftReview=window.originalLoadDraft;void 0;'
     );
     // Existing viewer drafts migrate to the shared per-PR store, with revision and source intact.
     await js(`(async()=>{
