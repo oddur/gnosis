@@ -90,7 +90,7 @@ import { toast } from './ui/toast';
 import { TOP_LEVEL_ID, type ChangedSymbol } from '../lib/symbol-outline';
 import { inTreeOrder } from '../lib/tree-file-order';
 import { ChangesFileResize } from './ChangesFileResize';
-import { patchBounds } from '../lib/chat-citations';
+import { patchBounds, patchExcerpt } from '../lib/chat-citations';
 import type { ChatCitationSource } from './ChatCitation';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { useChangesComments } from './useChangesComments';
@@ -1645,6 +1645,7 @@ export function PrChangesView({
   // Citations in the file conversation resolve to the files of its snapshot, within what their patches show.
   const chatJumpTo = useRef(jumpToLines);
   chatJumpTo.current = jumpToLines;
+  const [sourcePane, setSourcePane] = useState<HTMLDivElement | null>(null);
   const chatSnapshot = chatEntry?.snapshot;
   const chatCitations = useMemo<ChatCitationSource | undefined>(() => {
     if (!chatSnapshot) return undefined;
@@ -1655,9 +1656,12 @@ export function PrChangesView({
         const entry = own.find((e) => e.file.path === path);
         return entry && patchBounds(entry.file);
       },
+      preview: (path, start, end) => patchExcerpt(own.find((e) => e.file.path === path)?.file.patch, start, end),
       open: (cited) => {
         const target = own.find((e) => e.file.path === cited.path);
-        if (target) chatJumpTo.current(target, { line: cited.startLine, endLine: cited.endLine, side: 'after' });
+        if (!target) return;
+        if (window.innerWidth <= 700) setChatOpen(false);
+        chatJumpTo.current(target, { line: cited.startLine, endLine: cited.endLine, side: 'after' });
       },
     };
   }, [entries, chatSnapshot]);
@@ -2119,7 +2123,7 @@ export function PrChangesView({
             }}
           />
         )}
-        <div className="changes-diff-pane">
+        <div className="changes-diff-pane" ref={setSourcePane}>
           {snapshots.length > 0 || commit ? (
             <DiffWorkerPool theme={diffThemeName(prefs.codeTheme)} lineDiffType={appearance.inline}>
             <CommitDiffStream
@@ -2245,6 +2249,7 @@ export function PrChangesView({
         {chatOpen && chatRequest && (
           <PrFileChat
             key={chatEntry ? viewKey(chatEntry) : activeKey}
+            sourcePane={sourcePane}
             request={chatRequest}
             focusRequest={chatFocusRequest}
             preferences={prefs}

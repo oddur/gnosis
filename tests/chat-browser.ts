@@ -643,7 +643,7 @@ void app.whenReady().then(async () => {
     await fill('How does the queue preserve order?');
     await click('Send question');
     await wait('!!document.querySelector(\'[aria-label="Copy answer"]\')');
-    const assertDock = async () => {
+    const assertDock = async (heading = 'Chat') => {
       // The dock slides in from the edge; measure where it settles.
       await js(
         "Promise.all([...document.querySelectorAll('.chat-panel-dock')].flatMap(el=>el.getAnimations()).map(a=>a.finished)).then(()=>true)"
@@ -666,7 +666,7 @@ void app.whenReady().then(async () => {
       );
       assert.equal(
         await js("[...document.querySelectorAll('.chat-panel-header')].find(el=>el.checkVisibility()).textContent"),
-        'Chat'
+        heading
       );
     };
     await assertDock();
@@ -732,7 +732,23 @@ void app.whenReady().then(async () => {
     await wait('!!document.querySelector(\'.changes-chat [aria-label="Copy answer"]\')');
     console.log('Integrated file height:', await transcriptHeight());
     await fullCapture('integrated-file-dark');
-    await assertDock();
+    await assertDock('File chat');
+    // Inspect just the validated citations in one answer, preserving the follow-up and the diff underneath.
+    await js(`window.savedAsk=window.electronAPI.askPrFile;window.electronAPI.askPrFile=async()=>
+      'See [src/worker.ts:36], [worker.ts:36] and [src/new.ts:1-2]. Ignore [src/missing.ts:2].';void 0`);
+    await fill('Where are the new values?');
+    await click('Send question');
+    const sourceButton = "[...document.querySelectorAll('.changes-chat [data-chat-sources]')].at(-1)";
+    await wait(`${sourceButton}?.textContent.includes('2')`);
+    await js('window.electronAPI.askPrFile=window.savedAsk;void 0');
+    await fill('Keep this follow-up');
+    await js(`${sourceButton}.click()`);
+    await wait("document.querySelector('.chat-sources pre')?.textContent.includes('const value35 = 36;')");
+    assert.equal(await js("document.querySelectorAll('.chat-source-list section').length"), 2);
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+    await wait(`!document.querySelector('.chat-sources') && document.activeElement===${sourceButton}`);
+    assert.equal(await js("document.querySelector('#changes-question').value"), 'Keep this follow-up');
+    await fill('');
     // The dock's edge resizes it, by keyboard and by drag; the file surface remembers its width, the topic keeps its own.
     const dock = "document.querySelector('.changes-chat')";
     const handle = `${dock}.querySelector('.chat-panel-resize')`;
@@ -921,7 +937,7 @@ void app.whenReady().then(async () => {
     }
     await viewport(600, 720);
     await fullCapture('integrated-file-small-dark');
-    await assertDock();
+    await assertDock('File chat');
     if (printShots) {
       // Review shots of the chat type tier: a long answer beside Changes at 1440px, dark and light.
       await viewport(1440, 900);
@@ -1003,7 +1019,7 @@ void app.whenReady().then(async () => {
       await js("document.querySelector('.chat-panel-context').textContent.includes('→')"),
       'Commit chat uses the selected comparison'
     );
-    await assertDock();
+    await assertDock('File chat');
     await fullCapture('integrated-commit-dark');
     await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait(

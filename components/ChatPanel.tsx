@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { MessagesSquare, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import {
@@ -105,7 +105,16 @@ export function ChatPanel({
         />
       )}
       <header className="chat-panel-header">
-        <strong>Chat</strong>
+        <strong>
+          {surface === 'file' ? (
+            <>
+              <MessagesSquare size={15} aria-hidden="true" />
+              File chat
+            </>
+          ) : (
+            'Chat'
+          )}
+        </strong>
         <Button
           variant="ghost"
           size="icon-sm"
