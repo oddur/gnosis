@@ -295,11 +295,12 @@ export function PrChangesView({
     return () => narrow.removeEventListener('change', resize);
   }, []);
   const [treeWidth, setTreeWidth] = useState(() => {
+    const defaultWidth = commit ? 320 : 270;
     try {
       const saved = Number(localStorage.getItem('gnosis-changes-tree-width'));
-      return Number.isFinite(saved) && saved > 0 ? Math.max(180, Math.min(500, saved)) : 270;
+      return Number.isFinite(saved) && saved > 0 ? Math.max(180, Math.min(500, saved)) : defaultWidth;
     } catch {
-      return 270;
+      return defaultWidth;
     }
   });
   const [prefs, setPrefs] = useState(preferences),

@@ -215,6 +215,10 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('.local-commits .commit-detail-title h2')?.textContent==='Bound the command queue' && ${commitFiles}.some(f=>f.includes('src/queue.ts'))`);
     assert.equal(await js("document.querySelector('.local-commits .commit-message-body').textContent"), 'Drop new work once 64 commands wait.\n<b>Not markup</b> stays text.');
     await capture('local-commits');
+    // Shift-click can extend the default selection before the first explicit pick. Working changes stay separate.
+    await js("document.querySelectorAll('.local-commits [data-commit-id]')[1].dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}))");
+    await wait(`document.querySelectorAll('.local-commits .commit-entry[data-mark]').length===2 && ${commitFiles}.some(f=>f.includes('src/metrics.ts')) && ${commitFiles}.some(f=>f.includes('src/queue.ts'))`);
+    assert.equal(await js("document.querySelector('.local-commits [data-local-uncommitted]').getAttribute('aria-pressed')"), 'false');
     // Another commit shows its own files.
     await js("Array.from(document.querySelectorAll('.local-commits .commit-row')).find(b=>b.textContent.includes('Measure queue depth')).click()");
     await wait(`document.querySelector('.local-commits .commit-detail-title h2')?.textContent==='Measure queue depth' && ${commitFiles}.some(f=>f.includes('src/metrics.ts')) && !${commitFiles}.some(f=>f.includes('src/queue.ts'))`);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
 import { LoadingIndicator, LoadingState } from './LoadingState';
 import { PrChangesView } from './PrChangesView';
@@ -20,7 +20,7 @@ import type { PrChanges } from '../lib/pr-changes';
 import type { Preferences } from '../lib/types';
 import type { ReviewSubject } from '../lib/workbench';
 import { loadLocalViewed } from '../lib/local-viewed';
-import { timeAgo } from '../lib/utils';
+import { CommitDetails, CommitTimelineHeading, CommitTimelineRow, useCommitList, useCommitRange } from './CommitTimeline';
 
 /** How often the open tab checks whether the worktree moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
@@ -93,10 +93,8 @@ export function LocalCommitsView({
   const [opening, setOpening] = useState('');
   const [comparisonError, setComparisonError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [rangeMode, setRangeMode] = useState(false);
   const [commitsOpen, setCommitsOpen] = useState(true);
   const [filesOpen, setFilesOpen] = useState(true);
-  const anchor = useRef<string | undefined>(undefined);
   const request = useRef(0);
   const baseKey = JSON.stringify(base);
 
@@ -246,41 +244,26 @@ export function LocalCommitsView({
     if (progress.isFileViewed(summary) !== viewed) void progress.markFileViewed(summary, viewed);
   }, [shown, first, chosen.length, progress]);
 
-  function choose(commit: PrCommit, extend: boolean) {
+  const position = useRef<{ scroll?: number }>({});
+  const attachCommitList = useCommitList(position.current);
+  const range = useCommitRange(choice?.kind === 'commits' ? choice.selection : undefined, chosen);
+  function choose(commit: PrCommit, start?: string) {
     if (!list) return;
-    const selection = rangeSelection(list, commit.sha, extend ? anchor.current : undefined);
-    if (!selection) return;
-    setChoice({ kind: 'commits', selection });
-    if (!extend || !anchor.current) anchor.current = commit.sha;
+    const selection = rangeSelection(list, commit.sha, start);
+    if (selection) setChoice({ kind: 'commits', selection });
   }
+  const last = chosen.at(-1);
   const newestFirst = list ? [...list.commits].reverse() : [];
   const more = list ? list.total - list.commits.length : 0;
   const detached = !!list?.head && !list.branch;
   const sidebar = (
     <>
-      <button className="commit-section-toggle" onClick={() => setCommitsOpen((v) => !v)} aria-expanded={commitsOpen}>
-        {commitsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Commits{' '}
-        <span>{list ? list.total : '—'}</span>
-      </button>
+      <CommitTimelineHeading open={commitsOpen} toggle={() => setCommitsOpen((v) => !v)}
+        count={list?.total ?? '—'} canCompare={newestFirst.length > 1} range={range}
+        clear={() => { if (last) choose(last); }} />
       {commitsOpen && (
         <div className="commit-browser" data-files-open={filesOpen}>
-          {list && list.commits.length > 1 && (
-            <div className="commit-range-controls">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={rangeMode}
-                  onChange={(e) => {
-                    setRangeMode(e.target.checked);
-                    anchor.current = undefined;
-                  }}
-                />{' '}
-                Compare a range
-              </label>
-              {rangeMode && <p>Choose the first and last commits. All commits between them are included.</p>}
-            </div>
-          )}
-          <div className="commit-list local-commit-list" aria-label="Commits">
+          <div ref={attachCommitList} className="commit-list local-commit-list" aria-label="Commits">
             {list && (
               <p className="commit-inherited local-commits-since">
                 {detached ? `Detached HEAD at ${short(list.head ?? '')} · ` : ''}
@@ -302,13 +285,10 @@ export function LocalCommitsView({
                   title="Changes since the last commit, untracked files included"
                   onClick={() => {
                     setChoice({ kind: 'uncommitted' });
-                    anchor.current = undefined;
+                    range.reset();
                   }}
                 >
-                  <span className="commit-row-heading">
-                    <span className="commit-view-indicator" aria-hidden="true" />
-                    <span className="commit-row-title">Uncommitted changes</span>
-                  </span>
+                  <span className="commit-row-title">Uncommitted changes</span>
                 </button>
                 <div className="commit-row-meta">
                   <span>
@@ -317,43 +297,21 @@ export function LocalCommitsView({
                 </div>
               </div>
             )}
-            {list &&
-              newestFirst.map((commit) => {
-                const viewed = progress.isFileViewed(commitViewedKey(list.url, commit.sha, commit.parents.at(0) ?? ''));
-                const pressed = choice?.kind === 'commits' && chosen.some((c) => c.sha === commit.sha);
-                const select = (extend: boolean) => choose(commit, extend || (rangeMode && !!anchor.current));
-                return (
-                  <div key={commit.sha} className="commit-entry">
-                    <button
-                      data-commit-id={commit.sha}
-                      className={`commit-row${viewed ? '' : ' is-unviewed'}`}
-                      title={viewed ? 'All files in this commit are viewed' : 'This commit has unviewed files'}
-                      aria-pressed={pressed}
-                      aria-busy={opening !== '' && pressed}
-                      onClick={(e) => select(e.shiftKey)}
-                    >
-                      <span className="commit-row-heading">
-                        <span className="commit-view-indicator" aria-hidden="true">
-                          {!viewed && <span className="pr-unread-dot" />}
-                        </span>
-                        <span className="sr-only">{viewed ? 'Viewed: ' : 'Unviewed: '}</span>
-                        <span className="commit-row-title">{title(commit)}</span>
-                      </span>
-                      <span className="sr-only"> {short(commit.sha)}</span>
-                    </button>
-                    <div
-                      className="commit-row-meta"
-                      onClick={(e) => {
-                        if (!(e.target as HTMLElement).closest('button')) select(e.shiftKey);
-                      }}
-                    >
-                      <span title={commit.author.name}>{commit.author.name}</span>
-                      <CommitBadge sha={commit.sha} />
-                      <time title={commit.committedAt}>{commit.committedAt ? timeAgo(commit.committedAt) : ''}</time>
-                    </div>
-                  </div>
-                );
-              })}
+            {list && (
+              <div className="commit-pr-commits">
+                {newestFirst.map((commit) => (
+                  <CommitTimelineRow
+                    key={commit.sha}
+                    id={commit.sha}
+                    commit={commit}
+                    viewed={progress.isFileViewed(commitViewedKey(list.url, commit.sha, commit.parents.at(0) ?? ''))}
+                    mark={range.marks.get(commit.sha)}
+                    busy={opening !== '' && range.marks.has(commit.sha)}
+                    select={shift => choose(commit, range.start(list.url, commit, shift))}
+                  />
+                ))}
+              </div>
+            )}
             {more > 0 && (
               <p className="commit-inherited local-commits-more">
                 {more.toLocaleString('en-US')} older {more === 1 ? 'commit' : 'commits'} not shown
@@ -379,7 +337,6 @@ export function LocalCommitsView({
       )}
     </>
   );
-  const last = chosen.at(-1);
   const header =
     choice?.kind === 'uncommitted' && list?.uncommitted ? (
       <div className="commit-detail" key="uncommitted">
@@ -399,78 +356,8 @@ export function LocalCommitsView({
         </div>
       </div>
     ) : first && last && choice?.kind === 'commits' ? (
-      <div className="commit-detail" key={key}>
-        <div className="commit-detail-title">
-          <h2>
-            {chosen.length > 1 ? `${chosen.length} commits · ${short(first.sha)} → ${short(last.sha)}` : title(first)}
-          </h2>
-        </div>
-        <div className="commit-messages" aria-label="Commit messages">
-          {chosen.map((c) => {
-            const { title: heading, body } = splitMessage(c.message);
-            return (
-              <article key={c.sha}>
-                {chosen.length > 1 && <h3>{heading || short(c.sha)}</h3>}
-                <div className="commit-detail-meta">
-                  <span>{c.author.name}</span>
-                  <CommitBadge sha={c.sha} />
-                  <time title={c.authoredAt}>{c.authoredAt ? timeAgo(c.authoredAt) : ''}</time>
-                </div>
-                {body && <p className="commit-message-body">{body}</p>}
-              </article>
-            );
-          })}
-        </div>
-        <div className="commit-baseline">
-          {first.parents.length > 1 ? (
-            <label>
-              Compare with{' '}
-              <select
-                aria-label="Compare with parent"
-                value={choice.selection.parentSha ?? first.parents[0]}
-                onChange={(e) =>
-                  setChoice({
-                    kind: 'commits',
-                    selection: {
-                      ...choice.selection,
-                      parentSha: e.target.value === first.parents[0] ? undefined : e.target.value,
-                    },
-                  })
-                }
-              >
-                {first.parents.map((sha, i) => (
-                  <option key={sha} value={sha}>
-                    Parent {i + 1} · {short(sha)}
-                    {i === 0 ? ' (default)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <span>
-            {first.parents.length === 1 ? (
-              <>
-                Parent <CommitBadge sha={first.parents[0]} />{' '}
-              </>
-            ) : first.parents.length ? null : (
-              'Initial commit '
-            )}
-            → <CommitBadge sha={last.sha} />
-          </span>
-        </div>
-        <details className="commit-metadata">
-          <summary>Commit metadata</summary>
-          <p>Viewed progress is for this comparison and does not affect the branch’s Changes.</p>
-          {chosen.map((c) => (
-            <p key={c.sha}>
-              <CommitBadge sha={c.sha} /> · Authored {c.authoredAt || 'date unavailable'}
-              {' · '}Committed by {c.committer || c.author.name} · {c.committedAt || 'date unavailable'}
-              {' · '}
-              {c.parents.length} {c.parents.length === 1 ? 'parent' : 'parents'}
-            </p>
-          ))}
-        </details>
-      </div>
+      <CommitDetails key={key} chosen={chosen} selection={choice.selection} snapshot={shown}
+        onParent={parentSha => setChoice({ kind: 'commits', selection: { ...choice.selection, parentSha } })} />
     ) : null;
   const status =
     error && !list ? (
@@ -552,9 +439,9 @@ export function LocalCommitsView({
             'Select a commit to load its files.'
           ),
           tools: (
-            <Button variant="ghost" size="sm" disabled={loading} onClick={() => void load()}>
+            <Button variant="ghost" size="sm" title="Refresh commits" disabled={loading} onClick={() => void load()}>
               <RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} />
-              {loading ? 'Loading…' : 'Refresh commits'}
+              <span className="toolbar-label is-secondary">{loading ? 'Loading…' : 'Refresh commits'}</span>
             </Button>
           ),
           sidebar,

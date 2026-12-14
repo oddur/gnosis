@@ -3,12 +3,12 @@ import { SubjectIcon } from './SubjectIcon';
 import { watchGitHub } from '../lib/watch-github';
 import { loadInspectionBatch, inspectionFailure, type InspectionFailure } from '../lib/inspection-batch';
 import { InspectionFailureNotice } from './InspectionFailureNotice';
-import { PrBadge, RepositoryBadge, CommitBadge } from './EntityBadge';
+import { CommitDetails, CommitTimelineHeading, CommitTimelineRow, useCommitList, useCommitRange } from './CommitTimeline';
 import { usePrReadVisit } from '../lib/pr-read-context';
 import { useFileProgress } from '../lib/file-view-progress';
 import { changeFileKey } from './PrFileInspection';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import {
   peekComparison,
   readComparison,
@@ -18,7 +18,6 @@ import {
   latestCommitSelection,
 } from '../lib/inspection-cache';
 import { PrChangesView } from './PrChangesView';
-import { GitHubAuthor } from './GitHubAuthor';
 import { Button } from './ui/button';
 import {
   commitSelectionKey,
@@ -32,7 +31,6 @@ import {
 import type { PrChanges } from '../lib/pr-changes';
 import type { Preferences } from '../lib/types';
 import type { ReviewSubject } from '../lib/workbench';
-import { timeAgo } from '../lib/utils';
 import { countRender } from '../lib/render-count';
 
 interface Position {
@@ -47,7 +45,7 @@ function restore(id: string): Position {
     return {};
   }
 }
-const authorName = (commit: PrCommit) => commit.author.login || commit.author.name;
+
 const short = (sha: string) => sha.slice(0, 7);
 export function PrCommitsView({
   subject,
@@ -92,37 +90,13 @@ export function PrCommitsView({
     groupNodes.current.get(url)?.scrollIntoView({ block: 'nearest' });
     groupNodes.current.get(url)?.querySelector<HTMLButtonElement>('.commit-pr-heading')?.focus({ preventScroll: true });
   }
-  const [rangeMode, setRangeMode] = useState(false);
-  const anchor = useRef<{ url: string; sha: string } | undefined>(undefined);
   const [loading, setLoading] = useState(false),
     [loadErrors, setLoadErrors] = useState<InspectionFailure[]>([]),
     [newer, setNewer] = useState(false);
   const [resolved, setResolved] = useState<{ key: string; snapshot: PrChanges }>();
   const [comparisonError, setComparisonError] = useState(''),
     [attempt, setAttempt] = useState(0);
-  const commitListNode = useRef<HTMLDivElement>(null);
-  const focusedCommit = useRef<string | undefined>(undefined);
-  const attachCommitList = useCallback((node: HTMLDivElement | null) => {
-    const previous = commitListNode.current;
-    if (previous && previous !== node) {
-      position.scroll = previous.scrollTop;
-      const active = document.activeElement;
-      focusedCommit.current = active instanceof HTMLElement && previous.contains(active)
-        ? active.dataset.commitId
-        : undefined;
-    }
-    commitListNode.current = node;
-    if (!node) return;
-    // Changing the comparison remounts PrChangesView, including this sidebar.
-    // Restore on the actual DOM attachment, before paint, not only on expand.
-    node.scrollTop = position.scroll ?? 0;
-    if (focusedCommit.current) {
-      const target = Array.from(node.querySelectorAll<HTMLButtonElement>('[data-commit-id]'))
-        .find(button => button.dataset.commitId === focusedCommit.current);
-      target?.focus({ preventScroll: true });
-      focusedCommit.current = undefined;
-    }
-  }, [position]);
+  const attachCommitList = useCommitList(position);
   const [opening, setOpening] = useState<CommitSelection>();
   const failedSelection = useRef<CommitSelection | undefined>(undefined);
   const navigation = useRef(0);
@@ -147,6 +121,7 @@ export function PrCommitsView({
   } catch {
     /* A removed commit is replaced after explicit refresh. */
   }
+  const range = useCommitRange(selection, chosen);
   const key = selection && chosen.length ? commitSelectionKey(selection) : '';
   const snapshot =
     (selection ? peekComparison(selection) : undefined) ?? (resolved?.key === key ? resolved.snapshot : undefined);
@@ -215,8 +190,7 @@ export function PrCommitsView({
     );
     return () => cancel.forEach((stop) => stop());
   }, [snapshot, groups, selection]);
-  function choose(list: PrCommits, commit: PrCommit, extend = false) {
-    const start = extend && anchor.current?.url === list.url ? anchor.current.sha : commit.sha;
+  function choose(list: PrCommits, commit: PrCommit, start = commit.sha) {
     const a = list.commits.findIndex((c) => c.sha === start),
       b = list.commits.findIndex((c) => c.sha === commit.sha);
     openSelection({
@@ -226,7 +200,6 @@ export function PrCommitsView({
       firstSha: list.commits[Math.min(a < 0 ? b : a, b)].sha,
       lastSha: list.commits[Math.max(a, b)].sha,
     });
-    if (!extend || anchor.current?.url !== list.url) anchor.current = { url: list.url, sha: commit.sha };
   }
   const loadController = useRef<AbortController | undefined>(undefined);
   const [pendingMembers, setPendingMembers] = useState<string[]>([]);
@@ -267,6 +240,7 @@ export function PrCommitsView({
               setSelection(refreshed);
             }
           } else {
+            range.reset();
             const latest = latestCommitSelection(previous);
             if (latest) openSelection(latest);
             else { intendedSelection.current = undefined; setSelection(undefined); }
@@ -350,26 +324,12 @@ export function PrCommitsView({
   }, [key, attempt]);
   const sidebar = (
     <>
-      <button className="commit-section-toggle" onClick={() => setCommitsOpen((v) => !v)} aria-expanded={commitsOpen}>
-        {commitsOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />} Commits{' '}
-        <span>{groups.reduce((n, g) => n + g.commits.length, 0)}</span>
-      </button>
+      <CommitTimelineHeading open={commitsOpen} toggle={() => setCommitsOpen((v) => !v)}
+        count={groups.reduce((n, g) => n + g.commits.length, 0)}
+        canCompare={groups.some(g => g.commits.length > 1)}
+        range={range} clear={() => { if (activeList && last) choose(activeList, last); }} />
       {commitsOpen && (
         <div className="commit-browser" data-files-open={filesOpen}>
-          <div className="commit-range-controls">
-            <label>
-              <input
-                type="checkbox"
-                checked={rangeMode}
-                onChange={(e) => {
-                  setRangeMode(e.target.checked);
-                  anchor.current = undefined;
-                }}
-              />{' '}
-              Compare a range
-            </label>
-            {rangeMode && <p>Choose the first and last commits in one PR. All commits between them are included.</p>}
-          </div>
           <div
             className="commit-list"
             ref={attachCommitList}
@@ -431,7 +391,7 @@ export function PrCommitsView({
                         ))}
                       </div>
                     )}
-                    <div className={subject.kind === 'stack' ? 'commit-pr-commits' : undefined}>
+                    <div className="commit-pr-commits">
                       {[...group.commits].reverse().map((commit) => {
                         const savedComparison = group.list ? peekComparison({
                           url: group.member.url, prBaseSha: group.list.metadata.baseSha,
@@ -441,46 +401,23 @@ export function PrCommitsView({
                           ? !savedComparison.filesTruncated && savedComparison.files.every(file => progress.isFileViewed(changeFileKey({ snapshot: savedComparison, file, key: file.path })))
                           : progress.isFileViewed(commitViewedKey(group.member.url, commit.sha, commit.parents.at(0) ?? ''));
                         return (
-                        <div key={commit.sha} className="commit-entry">
-                        <button
-                          data-commit-id={JSON.stringify([group.member.url, commit.sha])}
-                          className={`commit-row${viewed ? '' : ' is-unviewed'}`}
-                          title={viewed ? 'All files in this commit are viewed' : 'This commit has unviewed files'}
-                          aria-busy={opening?.url === group.member.url && opening.lastSha === commit.sha}
-                          onPointerEnter={() => {
-                            hoverCancel.current();
-                            if (group.list) hoverCancel.current = warmCommit(group.list, commit);
-                          }}
-                          onPointerLeave={() => hoverCancel.current()}
-                          onFocus={() => {
-                            hoverCancel.current();
-                            if (group.list) hoverCancel.current = warmCommit(group.list, commit);
-                          }}
-                          onBlur={() => hoverCancel.current()}
-                          aria-pressed={selection?.url === group.member.url && chosen.some((c) => c.sha === commit.sha)}
-                          onClick={(e) =>
-                            group.list && choose(group.list, commit, e.shiftKey || (rangeMode && !!anchor.current))
-                          }
-                        >
-                          <span className="commit-row-heading">
-                            <span className="commit-view-indicator" aria-hidden="true">
-                              {!viewed && <span className="pr-unread-dot" />}
-                            </span>
-                            <span className="sr-only">{viewed ? 'Viewed: ' : 'Unviewed: '}</span>
-                            <span className="commit-row-title">{commit.message.split('\n')[0]}</span>
-                          </span>
-                          <span className="sr-only"> {short(commit.sha)}</span>
-                        </button>
-                          <div className="commit-row-meta" onClick={e => {
-                            if (!(e.target as HTMLElement).closest('button') && group.list) choose(group.list, commit, e.shiftKey || (rangeMode && !!anchor.current));
-                          }}>
-                            {commit.author.login ? <GitHubAuthor login={commit.author.login} /> : <span>{authorName(commit)}</span>}
-                            <CommitBadge sha={commit.sha} repo={group.member.headRepo} />
-                            <time title={commit.committedAt}>
-                              {commit.committedAt ? timeAgo(commit.committedAt) : ''}
-                            </time>
-                          </div>
-                        </div>
+                          <CommitTimelineRow
+                            key={commit.sha}
+                            id={JSON.stringify([group.member.url, commit.sha])}
+                            commit={commit}
+                            repo={group.member.headRepo}
+                            viewed={viewed}
+                            mark={selection?.url === group.member.url ? range.marks.get(commit.sha) : undefined}
+                            busy={opening?.url === group.member.url && opening.lastSha === commit.sha}
+                            warm={() => {
+                              hoverCancel.current();
+                              if (group.list) hoverCancel.current = warmCommit(group.list, commit);
+                            }}
+                            cancel={() => hoverCancel.current()}
+                            select={shift => {
+                              if (group.list) choose(group.list, commit, range.start(group.list.url, commit, shift));
+                            }}
+                          />
                         );
                       })}
                       {!group.commits.length && (
@@ -499,99 +436,9 @@ export function PrCommitsView({
       )}
     </>
   );
-  const header = first && last && (
-    <div className="commit-detail" key={key}>
-      <div className="commit-detail-title">
-        <h2>
-          {chosen.length > 1
-            ? `${chosen.length} commits · ${short(first.sha)} → ${short(last.sha)}`
-            : first.message.split('\n')[0]}
-        </h2>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label="Open comparison on GitHub"
-          onClick={() => {
-            void window.electronAPI.openExternal(
-              chosen.length === 1 && (!selection?.parentSha || selection.parentSha === first.parents[0])
-                ? last.url
-                : `https://github.com/${activeList?.metadata.baseRepo}/compare/${selection?.parentSha ?? first.parents[0]}...${last.sha}`
-            );
-          }}
-        >
-          <ExternalLink size={14} />
-        </Button>
-      </div>
-      <div className="commit-messages" aria-label="Commit messages">
-        {chosen.map((c) => {
-          const [title, ...body] = c.message.split('\n');
-          const description = body.join('\n').trim();
-          return (
-            <article key={c.sha}>
-              {chosen.length > 1 && <h3>{title}</h3>}
-              <div className="commit-detail-meta">
-                {c.author.login ? <GitHubAuthor login={c.author.login} /> : <span>{authorName(c)}</span>}
-                <CommitBadge sha={c.sha} repo={activeList?.metadata.headRepo} />
-                <time title={c.authoredAt}>{c.authoredAt ? timeAgo(c.authoredAt) : ''}</time>
-                {c.verified && <span className="commit-verified">Verified</span>}
-              </div>
-              {description && <p className="commit-message-body">{description}</p>}
-            </article>
-          );
-        })}
-      </div>
-      <div className="commit-baseline">
-        <span>
-          {activeList && <RepositoryBadge repo={activeList.metadata.baseRepo} />} {selection && <PrBadge url={selection.url} title={activeList?.metadata.title} />}
-        </span>
-        {first.parents.length > 1 ? (
-          <label>
-            Compare with{' '}
-            <select
-              aria-label="Compare with parent"
-              value={selection?.parentSha ?? first.parents[0]}
-              onChange={(e) => {
-                if (selection) openSelection({ ...selection, parentSha: e.target.value });
-              }}
-            >
-              {first.parents.map((sha, i) => (
-                <option key={sha} value={sha}>
-                  Parent {i + 1} · {short(sha)}
-                  {i === 0 ? ' (default)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          <span>
-            {first.parents.length ? (
-              <>
-                Parent <CommitBadge sha={first.parents[0]} repo={activeList?.metadata.baseRepo} />
-              </>
-            ) : (
-              'Initial commit'
-            )}{' '}
-            → <CommitBadge sha={last.sha} repo={activeList?.metadata.headRepo} />
-          </span>
-        )}
-        {first.parents.length > 1 && (
-          <span>
-            → <CommitBadge sha={last.sha} repo={activeList?.metadata.headRepo} />
-          </span>
-        )}
-      </div>
-      <details className="commit-metadata">
-        <summary>Commit metadata</summary>
-        <p>Viewed progress is for this comparison and does not affect the full PR.</p>
-        {chosen.map((c) => (
-          <p key={c.sha}>
-            <CommitBadge sha={c.sha} repo={activeList?.metadata.headRepo} /> · Authored {c.authoredAt || 'date unavailable'}
-            {' · '}Committed by {c.committer || c.author.name} · {c.committedAt || 'date unavailable'}
-            {' · '}{c.parents.length} {c.parents.length === 1 ? 'parent' : 'parents'}
-          </p>
-        ))}
-      </details>
-    </div>
+  const header = selection && activeList && first && last && (
+    <CommitDetails key={key} chosen={chosen} selection={selection} list={activeList} snapshot={snapshot}
+      onParent={parentSha => openSelection({ ...selection, parentSha })} />
   );
   const status = comparisonError ? (
     <div className="changes-notice" role="alert">
@@ -648,8 +495,7 @@ export function PrCommitsView({
                       const list = lists.find((list) => list.url === url);
                       const next = list && latestCommitSelection(list);
                       if (next) {
-                        setRangeMode(false);
-                        anchor.current = undefined;
+                        range.reset();
                         openSelection(next);
                       }
                     },
@@ -686,8 +532,7 @@ export function PrCommitsView({
                     ],
                     select: (sha: string) => {
                       if (sha === 'current-range' || !activeList) return;
-                      setRangeMode(false);
-                      anchor.current = undefined;
+                      range.reset();
                       openSelection({
                         url: activeList.url,
                         prBaseSha: activeList.metadata.baseSha,
@@ -710,9 +555,9 @@ export function PrCommitsView({
               {opening && snapshot && (
                 <LoadingIndicator className="changes-progress">Opening {short(opening.lastSha)}…</LoadingIndicator>
               )}
-              <Button variant="ghost" size="sm" disabled={loading} onClick={() => void load(true)}>
+              <Button variant="ghost" size="sm" title="Update commits" disabled={loading} onClick={() => void load(true)}>
                 <RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} />
-                {loading ? 'Loading…' : 'Update commits'}
+                <span className="toolbar-label is-secondary">{loading ? 'Loading…' : 'Update commits'}</span>
               </Button>
             </>
           ),
