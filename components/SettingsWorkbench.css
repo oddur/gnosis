@@ -91,6 +91,7 @@
 }
 .settings-preview { flex: none; width: 39%; min-width: 0; overflow: auto; padding: 25px 22px; background: var(--sidebar); border-left: 1px solid var(--border); }
 .settings-preview h3 { margin-bottom: 18px; }
+.settings-preview h4 { font-size: var(--type-control); font-weight: 500; margin-bottom: 10px; overflow-wrap: anywhere; }
 .settings-preview p { margin: 14px 0 8px; }
 .settings-preview h3 span, .settings-sample-meta span, .settings-summary dt { color: var(--muted-foreground); font-weight: 400; font-size: var(--type-caption); }
 .settings-summary, .settings-code-preview { border: 1px solid var(--border); border-radius: 8px; background: var(--background); overflow: hidden; }

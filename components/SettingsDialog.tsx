@@ -516,7 +516,7 @@ export function SettingsDialog({
       blocked();
       return;
     }
-    if (watchDrafts || retainedDrafts || (pendingRepository && repositoryPreview?.dirty)) {
+    if (watchDrafts || retainedDrafts || repositoryPreview?.dirty) {
       blocked();
       setDiscardDrafts({ close });
       return;
@@ -630,7 +630,7 @@ export function SettingsDialog({
   const draft = section === 'repositories' ? repositoryPreview?.draft : undefined;
   const summary = section === 'queue' || section === 'repositories' ? (
     <>
-      {section === 'repositories' && <h4>{repositoryPreview?.repo ?? 'Global defaults'}</h4>}
+      {section === 'repositories' && <h4 data-dirty={repositoryPreview?.dirty}>{repositoryPreview?.repo ?? 'Global defaults'}</h4>}
       <SettingsSummary rows={[
         ['Automatic briefings', draft?.autoBriefings ?? autoBriefings], ['Overall daily limit', briefingDailyLimit],
         [draft ? 'Repository daily limit' : 'Default per repository', draft?.briefingDailyLimit ?? repositoryDailyLimit],

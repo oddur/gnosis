@@ -38,11 +38,20 @@ export function RepositorySettingsList({
   const root = useRef<HTMLDivElement>(null);
   const scroll = useRef(0);
   const returnTo = useRef('');
-  const drafts = useRef(new Map<string, { value: RepositorySettings; changed: (keyof RepositorySettings)[] }>());
+  type Draft = { value: RepositorySettings; changed: (keyof RepositorySettings)[] };
+  const drafts = useRef(new Map<string, Draft>());
+  const editing = useRef<Draft | undefined>(undefined);
+  // Only Back parks a draft. A final editor effect after Save or Cancel must not recreate it.
+  function backToList() {
+    if (editing.current) drafts.current.set(expanded, editing.current);
+    onDraftCount?.(drafts.current.size);
+    setExpanded('');
+  }
   const matching = repositories.filter((repo) => repo.toLowerCase().includes(query.trim().toLowerCase()));
   function openEditor(repo: string) {
     scroll.current = root.current?.querySelector('.repository-list-rows')?.scrollTop ?? 0;
     returnTo.current = repo;
+    editing.current = drafts.current.get(repo);
     setExpanded(repo);
   }
   useLayoutEffect(() => {
@@ -80,8 +89,7 @@ export function RepositorySettingsList({
       value={drafts.current.get(expanded)?.value ?? (bulk ? {} : (settings[repositoryKey(expanded)] ?? {}))}
       initialChanged={drafts.current.get(expanded)?.changed}
       onDraftChange={(value, changed) => {
-        drafts.current.set(expanded, { value, changed });
-        onDraftCount?.(drafts.current.size);
+        editing.current = { value, changed };
       }}
       defaults={defaults}
       budget={budget}
@@ -99,7 +107,7 @@ export function RepositorySettingsList({
     <div ref={root} className={`repository-settings-list ${focused ? 'repository-list-focused' : ''}`}>
       {focused && expanded ? (
         <div className="repository-settings-focus">
-          <Button type="button" variant="ghost" size="sm" className="repository-back" onClick={() => setExpanded('')}>
+          <Button type="button" variant="ghost" size="sm" className="repository-back" onClick={backToList}>
             <ArrowLeft size={14} /> Back to repositories
           </Button>
           {editor(expanded === 'bulk')}
