@@ -2,16 +2,19 @@ import { GitHubSyncStatus, type GitHubSyncStatusProps } from './GitHubSyncStatus
 import { useIntent } from '../lib/use-predictions';
 import { reviewIntent } from '../lib/navigation-graph';
 import { inspectionData } from '../lib/inspection-cache';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Loader2 } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Cpu, GitPullRequest, Loader2, Pin, PinOff, RotateCcw, X } from 'lucide-react';
 import { isActiveTask, type ActivityAction, type ActivityTask } from '../lib/activity';
 import { activityCapsule, failedTasksLabel, seenKeys } from '../lib/activity-capsule';
-import { TaskRows, TaskStatusGlyph, type TaskRowModel } from './TaskRows';
+import { TaskRows, TaskStatusGlyph } from './TaskRows';
 import { explanationRows, taskRowStatus, useElapsed } from './ExplanationBuild';
 import { PROVIDERS } from '../lib/models';
 import { createActivityCompletionTracker } from '../lib/activity-notifications';
 import { toast } from './ui/toast';
+import { activityFilters, activityLists, activityStatus, type ActivityFilter } from '../lib/activity-inspector';
+import { prRef } from '../lib/deep-link';
+import { timeAgo } from '../lib/utils';
 import { isMac } from '../lib/platform';
 
 const kindLabels = {
@@ -24,7 +27,7 @@ const kindLabels = {
   'pr-action': 'GitHub action',
   schema: 'Schema',
 };
-const completedLabels = {
+const completedLabels: Partial<Record<ActivityTask['kind'], string>> = {
   review: 'Explanation ready',
   briefing: 'Briefing ready',
   exploration: 'Interactive explanation ready',
@@ -45,7 +48,6 @@ function sameTask(a: ActivityTask | undefined, b: ActivityTask | undefined) {
     JSON.stringify(a) === JSON.stringify(b);
 }
 const sameTasks = (a: ActivityTask[], b: ActivityTask[]) => a.length === b.length && a.every((task, index) => sameTask(task, b[index]));
-const order = { running: 0, failed: 1, paused: 2, queued: 3, completed: 4, cancelled: 5 };
 function Progress({ task }: { task: ActivityTask }) {
   const progress = task.progress;
   const percent =
@@ -84,8 +86,8 @@ const isActivityShortcut = (event: KeyboardEvent) =>
 
 /** An explanation's elapsed time, which keeps ticking only while it runs. */
 function Elapsed({ task }: { task: ActivityTask }) {
-  const elapsed = useElapsed(task);
-  return elapsed ? <span className="activity-elapsed">{elapsed}</span> : null;
+  const elapsed = useElapsed(task.status === 'running' && task.startedAt ? task : undefined);
+  return <span className="activity-elapsed">{elapsed ?? timeAgo(task.updatedAt)}</span>;
 }
 
 /**
@@ -96,17 +98,28 @@ function Elapsed({ task }: { task: ActivityTask }) {
 export const ActivityDrawer = memo(function ActivityDrawer({
   syncStatus,
   onOpen,
+  onOpenPr,
   open,
   onOpenChange: setOpen,
   capsuleTarget,
 }: {
   syncStatus?: GitHubSyncStatusProps;
   onOpen: (task: ActivityTask) => Promise<void>;
+  onOpenPr?: (url: string) => Promise<void>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The title bar's trailing cluster; the capsule renders there, before Search. */
   capsuleTarget?: HTMLElement | null;
 }) {
+  const [pinned, setPinned] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1080px)').matches);
+  const docked = pinned && wide;
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 1080px)');
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [remoteTasks, setRemoteTasks] = useState<ActivityTask[]>([]);
   const [preloadTask, setPreloadState] = useState<ActivityTask>();
   const setTasks = useCallback((next: ActivityTask[]) => setRemoteTasks(previous => sameTasks(previous, next) ? previous : next), []);
@@ -225,10 +238,9 @@ export const ActivityDrawer = memo(function ActivityDrawer({
       void refresh();
     }
   }, [open, refresh]);
-  // Opening Activity is seeing its results, which quiets the capsule.
-  useEffect(() => {
-    if (!open) return;
-    const keys = seenKeys(tasks);
+  // A result hidden by a filter should still announce itself in the title bar.
+  const markSeen = useCallback((visible: ActivityTask[]) => {
+    const keys = seenKeys(visible);
     setSeen((previous) => {
       if (keys.every((key) => previous.has(key))) return previous;
       // Keep only keys for tasks still listed, so the set stays small.
@@ -241,10 +253,10 @@ export const ActivityDrawer = memo(function ActivityDrawer({
       }
       return next;
     });
-  }, [open, tasks]);
+  }, [tasks]);
   // A click elsewhere closes the panel, like other popovers in the title bar.
   useEffect(() => {
-    if (!open) return;
+    if (!open || docked) return;
     const outside = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target || panel.current?.contains(target) || trigger.current?.contains(target)) return;
@@ -253,7 +265,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({
     };
     document.addEventListener('pointerdown', outside, true);
     return () => document.removeEventListener('pointerdown', outside, true);
-  }, [open, setOpen]);
+  }, [open, setOpen, docked]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (!isActivityShortcut(event) || event.isComposing) return;
@@ -264,23 +276,27 @@ export const ActivityDrawer = memo(function ActivityDrawer({
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [close, setOpen]);
-  // Resting on "Open review" loads the saved review before the click.
-  const openIntentHandlers = useIntent('activity');
-  async function act(task: ActivityTask, action: ActivityAction | 'open') {
-    if (pendingActions.current.has(task.id)) return;
+  async function act(task: ActivityTask, action: InspectorAction) {
+    if (pendingActions.current.has(task.id)) return false;
     pendingActions.current.add(task.id);
     setPending(new Set(pendingActions.current));
     setError('');
     try {
-      if (action === 'open') {
+      if (action === 'pr') {
+        if (!onOpenPr || !task.prUrl) return false;
+        await onOpenPr(task.prUrl);
+        if (alive.current && !docked) setOpen(false);
+      } else if (action === 'open') {
         await onOpen(task);
-        if (alive.current) close();
+        if (alive.current && !docked) close();
       } else {
         await window.electronAPI.activityAction(task.id, action);
         if (alive.current) await refresh(true);
       }
+      return true;
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : String(e));
+      return false;
     } finally {
       pendingActions.current.delete(task.id);
       if (alive.current) setPending(new Set(pendingActions.current));
@@ -320,122 +336,6 @@ export const ActivityDrawer = memo(function ActivityDrawer({
       .filter(Boolean)
       .join(' · ') || 'No active tasks';
   const capsule = useMemo(() => activityCapsule(tasks, seen), [tasks, seen]);
-  const models = useMemo(
-    () =>
-      new Map(
-        Object.values(PROVIDERS).flatMap((p) => p.models.map((m) => [m.id as string, `${p.label} · ${m.label}`] as const))
-      ),
-    []
-  );
-  const rows = [...tasks]
-    .sort(
-      (a, b) =>
-        Number(a.kind === 'preload') - Number(b.kind === 'preload') ||
-        order[a.status] - order[b.status] ||
-        b.updatedAt.localeCompare(a.updatedAt)
-    )
-    .map((task): TaskRowModel => {
-      const explanation = task.kind === 'review' && (!!task.steps?.length || isActiveTask(task));
-      const steps = explanation
-        ? explanationRows(task, { onRetry: () => void act(task, 'retry'), pending: pending.has(task.id) })
-        : undefined;
-      const stepError = steps?.some((step) => step.error || step.subtasks?.some((topic) => topic.error));
-      const model = task.model && (models.get(task.model) ?? task.model);
-      const status =
-        task.status === 'failed'
-          ? 'Failed'
-          : task.status === 'completed' && task.kind !== 'github' && task.kind !== 'pr-action' && task.kind !== 'preload'
-            ? completedLabels[task.kind]
-            : task.detail;
-      const progress =
-        task.kind !== 'preload' && task.status === 'running' && task.progress && !explanation
-          ? ` · ${task.progress.completed} of ${task.progress.total} ${task.progress.unit ?? 'topics'} complete`
-          : '';
-      return {
-        id: task.id,
-        className: 'activity-task',
-        dataStatus: task.warnings?.length ? 'warning' : task.status,
-        status: taskRowStatus(task),
-        title: (
-          <>
-            <span className="activity-kind">
-              {kindLabels[task.kind]}
-              {model && <span className="activity-model"> · {model}</span>}
-            </span>
-            <h3 title={task.title}>{task.title}</h3>
-          </>
-        ),
-        meta: explanation ? <Elapsed task={task} /> : undefined,
-        error: task.status === 'failed' && !stepError ? task.detail : undefined,
-        subtasks: steps,
-        collapsed: task.status === 'completed' && !!steps,
-        collapsedLabel: steps && `${steps.length} steps`,
-        footer: (
-          <>
-            {!(explanation && task.status === 'running') && (
-              <p className="activity-task-status">
-                {status}
-                {progress}
-              </p>
-            )}
-            {task.usage && !isActiveTask(task) && <p className="activity-task-usage tabular-nums">{task.usage}</p>}
-            {!!task.warnings?.length && (
-              <details className="activity-failure">
-                <summary>What could not be updated</summary>
-                {task.warnings.map((warning) => (
-                  <p key={warning}>{warning}</p>
-                ))}
-              </details>
-            )}
-            {task.kind === 'preload' && task.progress && (
-              <p className="activity-task-status tabular-nums">
-                {task.progress.completed} prepared · {task.progress.total - task.progress.completed} pending
-              </p>
-            )}
-            {((task.status === 'running' && !explanation) || (task.kind === 'preload' && task.status === 'paused')) && (
-              <Progress task={task} />
-            )}
-          </>
-        ),
-        actions: (
-          <span className="activity-actions">
-            {task.canCancel && (
-              <button disabled={pending.has(task.id)} onClick={() => void act(task, 'cancel')}>
-                Cancel
-              </button>
-            )}
-            {task.canRetry && (
-              <button disabled={pending.has(task.id)} onClick={() => void act(task, 'retry')}>
-                Retry
-              </button>
-            )}
-            {task.status === 'completed' &&
-              task.kind !== 'github' &&
-              task.kind !== 'file-chat' &&
-              task.kind !== 'pr-action' &&
-              task.kind !== 'preload' &&
-              task.kind !== 'schema' && (
-                <button disabled={pending.has(task.id)} onClick={() => void act(task, 'open')}
-                  {...openIntentHandlers.handlers(task.reviewId && task.kind !== 'exploration' ? reviewIntent(task.reviewId) : null)}>
-                  {openLabels[task.kind]}
-                </button>
-              )}
-            {pending.has(task.id) && <Loader2 size={12} className="animate-spin" aria-label="Working" />}
-            {!isActiveTask(task) && (
-              <button
-                className="activity-dismiss"
-                disabled={pending.has(task.id)}
-                aria-label={`Dismiss ${task.title}`}
-                title="Dismiss"
-                onClick={() => void act(task, 'dismiss')}
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
-            )}
-          </span>
-        ),
-      };
-    });
   const capsuleLabel = `Activity: ${capsule.label || summary}`;
   return (
     <>
@@ -456,13 +356,13 @@ export const ActivityDrawer = memo(function ActivityDrawer({
             {capsule.running > 0 && (
               <span className="activity-capsule-part" data-tone="running">
                 <TaskStatusGlyph status="running" />
-                {capsule.running} running
+                <span>{capsule.running}<span className="activity-capsule-word"> running</span></span>
               </span>
             )}
             {capsule.queued > 0 && (
               <span className="activity-capsule-part" data-tone={capsule.running ? 'muted' : 'running'}>
-                {!capsule.running && <TaskStatusGlyph status="queued" />}
-                {capsule.queued} queued
+                <TaskStatusGlyph status="queued" />
+                <span>{capsule.queued}<span className="activity-capsule-word"> queued</span></span>
               </span>
             )}
             {capsule.unseenFailed > 0 && (
@@ -478,7 +378,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({
               </span>
             )}
             {capsule.running > 0 && capsule.seenFailed > 0 && !capsule.unseenFailed && (
-              <span className="activity-capsule-part" data-tone="muted">
+              <span className="activity-capsule-part activity-capsule-word" data-tone="muted">
                 {failedTasksLabel(capsule.seenFailed)}
               </span>
             )}
@@ -496,7 +396,21 @@ export const ActivityDrawer = memo(function ActivityDrawer({
           id="activity-drawer"
           className="activity-drawer"
           aria-labelledby={headingId}
+          data-pinned={docked || undefined}
           onKeyDown={(e) => {
+            if (['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {
+              const toggles = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.activity-toggle'));
+              const current = (e.target as Element).closest('.activity-task')?.querySelector<HTMLButtonElement>('.activity-toggle');
+              const index = current ? toggles.indexOf(current) : toggles.findIndex(button => button.ariaExpanded === 'true');
+              const next = index + (e.key === 'j' || e.key === 'ArrowDown' ? 1 : -1);
+              const button = toggles[Math.max(0, Math.min(next, toggles.length - 1))];
+              if (button) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (button.ariaExpanded !== 'true') button.click();
+                button.focus();
+              }
+            }
             if (e.key === 'Escape') {
               e.stopPropagation();
               close();
@@ -505,31 +419,207 @@ export const ActivityDrawer = memo(function ActivityDrawer({
         >
           <header>
             <h2 id={headingId}>Activity</h2>
-            <span className="activity-summary">{summary}</span>
+            <span className="activity-summary sr-only">{summary}</span>
             {failed > 0 && window.electronAPI.clearFailedActivity && (
               <button className="activity-clear" disabled={clearing} onClick={() => void clearFailed()}>
                 Clear failed
+              </button>
+            )}
+            {wide && (
+              <button type="button" className="workbench-icon" aria-label="Pin activity" aria-pressed={pinned}
+                title={pinned ? 'Unpin activity' : 'Pin beside the workspace'} onClick={() => setPinned(value => !value)}>
+                {pinned ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
               </button>
             )}
             <button ref={closeButton} className="workbench-icon" aria-label="Close activity" onClick={close}>
               <X size={15} />
             </button>
           </header>
-          {syncStatus && <GitHubSyncStatus {...syncStatus} />}
           {(error || refreshError) && (
             <p className="activity-error" role="alert">
               {error || refreshError}
             </p>
           )}
-          <div className="activity-list">
-            {!tasks.length ? (
-              <p className="activity-empty">No activity yet. GitHub updates and AI generation appear here.</p>
-            ) : (
-              <TaskRows rows={rows} label="Background tasks" className="activity-rows" />
-            )}
-          </div>
+          <ActivityInspector markSeen={markSeen} tasks={tasks} pending={pending} act={act} canOpenPr={!!onOpenPr} />
+          {syncStatus && <GitHubSyncStatus {...syncStatus} />}
         </section>
       )}
     </>
   );
 });
+
+type InspectorAction = ActivityAction | 'open' | 'pr';
+
+function ActivityInspector({
+  markSeen,
+  tasks,
+  pending,
+  act,
+  canOpenPr,
+}: {
+  markSeen: (visible: ActivityTask[]) => void;
+  tasks: ActivityTask[];
+  pending: Set<string>;
+  act: (task: ActivityTask, action: InspectorAction) => Promise<boolean>;
+  canOpenPr: boolean;
+}) {
+  const [filter, setFilter] = useState<ActivityFilter>('All');
+  // undefined follows the first available task. null means the reader explicitly folded the row.
+  const [selected, setSelected] = useState<string | null>();
+  const lists = useMemo(() => activityLists(tasks), [tasks]);
+  const visible = lists[filter];
+  useEffect(() => markSeen(visible), [markSeen, visible]);
+  const expanded = selected === null ? null : visible.find((task) => task.id === selected)?.id ?? visible[0]?.id;
+  const list = useRef<HTMLDivElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
+  const openIntent = useIntent('activity');
+  const models = useMemo(
+    () => new Map(Object.values(PROVIDERS).flatMap((p) => p.models.map((m) => [m.id as string, `${p.label} · ${m.label}`] as const))),
+    []
+  );
+  // Polling can reorder rows. Keep the open task, including when the initial list arrived asynchronously.
+  useEffect(() => {
+    if (expanded !== selected) setSelected(expanded);
+  }, [expanded, selected]);
+
+  // Folding a tall task above the selection can move the newly opened row out of view.
+  useLayoutEffect(() => {
+    const row = list.current?.querySelector<HTMLElement>('.activity-task[data-expanded]');
+    if (!row || !list.current) return;
+    const target = row.offsetHeight > list.current.clientHeight ? row.querySelector('.activity-toggle') : row;
+    target?.scrollIntoView({ block: 'nearest' });
+  }, [expanded]);
+
+  function choose(next: ActivityFilter) {
+    setFilter(next);
+    setSelected(lists[next][0]?.id);
+    list.current?.scrollTo(0, 0);
+  }
+  async function run(task: ActivityTask, action: InspectorAction) {
+    const ok = await act(task, action);
+    if (!ok) return;
+    if (action === 'retry') {
+      // A retry can replace a failed review with a new task ID. Don't strand it behind Failed.
+      setFilter('All');
+      setSelected(task.id);
+    }
+    if ((action === 'dismiss' || action === 'retry') && document.activeElement === document.body) {
+      filters.current?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+    }
+  }
+
+  return (
+    <>
+      <div className="activity-filters" role="group" aria-label="Filter activity" ref={filters}>
+        {activityFilters.map((name) => (
+          <button key={name} type="button" aria-pressed={filter === name} onClick={() => choose(name)}>
+            {name} <span>{lists[name].length}</span>
+          </button>
+        ))}
+      </div>
+      <div className="activity-list" ref={list}>
+        {!tasks.length ? (
+          <p className="activity-empty">No activity yet. GitHub updates and AI generation appear here.</p>
+        ) : !visible.length ? (
+          <div className="activity-empty">
+            {filter === 'Failed' ? 'No failed tasks.' : filter === 'Active' ? 'No active tasks.' : 'No finished tasks.'}
+            <button type="button" onClick={() => choose('All')}>Show all tasks</button>
+          </div>
+        ) : (
+          <ol className="activity-rows" aria-label="Background tasks">
+            {visible.map((task) => {
+              const open = expanded === task.id;
+              const busy = pending.has(task.id);
+              const active = isActiveTask(task);
+              const pr = task.prUrl && canOpenPr ? prRef(task.prUrl) : undefined;
+              const prefix = pr && `#${pr.number} `;
+              const title = prefix && task.title.startsWith(prefix) ? task.title.slice(prefix.length) : task.title;
+              const model = task.model && (models.get(task.model) ?? task.model);
+              const explanation = task.kind === 'review' && (!!task.steps?.length || active);
+              const retry = () => void run(task, 'retry');
+              const steps = open && explanation ? explanationRows(task, { onRetry: retry, pending: busy }) : undefined;
+              const stepError = steps?.some((step) => step.error || step.subtasks?.some((topic) => topic.error));
+              const failed = task.status === 'failed';
+              const status = failed ? 'failed' : taskRowStatus(task);
+              const result = task.status === 'completed' && (task.kind === 'review' || task.kind === 'exploration' || task.kind === 'briefing')
+                ? openLabels[task.kind] : undefined;
+              const detail = task.status === 'completed' ? completedLabels[task.kind] ?? task.detail : task.detail;
+              return (
+                <li key={task.id} className="activity-task" data-status={status === 'warning' ? status : task.status}
+                  data-task-id={task.id} data-expanded={open || undefined}>
+                  <h3>
+                    <button className="activity-toggle" type="button" title={task.title} aria-expanded={open}
+                      onClick={() => setSelected(open ? null : task.id)}>
+                      <TaskStatusGlyph status={status} />
+                      <span className="activity-name">
+                        <span className="activity-title">{title}</span>
+                        <span className="activity-kind">
+                          {kindLabels[task.kind]}{pr && ` · ${pr.owner}/${pr.repo} #${pr.number}`}
+                        </span>
+                      </span>
+                      <span className="activity-timing">
+                        <span>{activityStatus(task)}</span>
+                        <Elapsed task={task} />
+                      </span>
+                      <ChevronRight className="activity-chevron" size={14} aria-hidden="true" />
+                    </button>
+                  </h3>
+                  {open && (
+                    <div className="activity-inspection">
+                      {steps && <TaskRows rows={steps} className="task-subrows" label="Explanation steps" />}
+                      {failed && !stepError && <p className="activity-task-error">{task.detail}</p>}
+                      {!failed && !(explanation && task.status === 'running') && (
+                        <p className="activity-task-status">{detail}</p>
+                      )}
+                      {task.kind === 'preload' && task.progress && (
+                        <p className="activity-task-status tabular-nums">
+                          {task.progress.completed} prepared · {task.progress.total - task.progress.completed} pending
+                        </p>
+                      )}
+                      {((task.status === 'running' && (!explanation || !!task.progress?.total)) ||
+                        (task.kind === 'preload' && task.status === 'paused')) && <Progress task={task} />}
+                      {!!task.warnings?.length && (
+                        <details className="activity-failure">
+                          <summary>What could not be updated</summary>
+                          {task.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+                        </details>
+                      )}
+                      {model && <span className="activity-model"><Cpu size={14} aria-hidden="true" />{model}</span>}
+                      {task.usage && !active && <p className="activity-task-usage tabular-nums">{task.usage}</p>}
+                      <div className="activity-actions">
+                        {task.canCancel && (
+                          <button disabled={busy} className="activity-cancel" onClick={() => void run(task, 'cancel')}>Cancel</button>
+                        )}
+                        {task.canRetry && (
+                          <button disabled={busy} className="activity-primary" onClick={retry}>
+                            <RotateCcw size={14} aria-hidden="true" />Retry
+                          </button>
+                        )}
+                        {result && (
+                          <button disabled={busy} className="activity-primary" onClick={() => void run(task, 'open')}
+                            {...openIntent.handlers(task.reviewId && task.kind !== 'exploration' ? reviewIntent(task.reviewId) : null)}>
+                            <ArrowUpRight size={14} aria-hidden="true" />{result}
+                          </button>
+                        )}
+                        {pr && (
+                          <button disabled={busy} onClick={() => void run(task, 'pr')}>
+                            <GitPullRequest size={14} aria-hidden="true" />View PR
+                          </button>
+                        )}
+                        {busy && <Loader2 size={12} className="animate-spin" aria-label="Working" />}
+                        {!active && (
+                          <button className="activity-dismiss" disabled={busy} aria-label={`Dismiss ${task.title}`}
+                            onClick={() => void run(task, 'dismiss')}>Dismiss</button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+    </>
+  );
+}

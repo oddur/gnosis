@@ -1857,50 +1857,86 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 /* Activity: a panel below the title bar capsule. Borders and tonal layers, no shadow. */
 /* Drawers enter like a sheet: a quick move from their edge that settles without bounce (Vaul's curve, desktop timing). */
 :root { --drawer-ease:cubic-bezier(.32,.72,0,1); }
-.activity-drawer { position:fixed; z-index:60; top:calc(var(--app-titlebar-height) + 6px); right:10px; width:min(440px,calc(100vw - 24px)); max-height:calc(100dvh - var(--app-titlebar-height) - 24px); display:flex; flex-direction:column; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:8px; overflow:hidden; transform-origin:top right; animation:activity-panel-in 260ms var(--drawer-ease); }
+.activity-drawer {
+  position:fixed; z-index:60; top:calc(var(--app-titlebar-height) + 6px); right:9px;
+  width:min(462px,calc(100vw - 18px)); max-height:calc(100dvh - var(--app-titlebar-height) - 15px);
+  display:flex; flex-direction:column; overflow:hidden; background:var(--background); color:var(--foreground);
+  border:1px solid var(--input); border-radius:10px; transform-origin:top right;
+  animation:activity-panel-in 260ms var(--drawer-ease); font-variant-numeric:tabular-nums;
+}
 @keyframes activity-panel-in { from { opacity:0; transform:translate(10px,-6px) scale(.97); } }
 @keyframes drawer-edge-in { from { opacity:0; transform:translateX(24px); } }
-.activity-drawer header { display:flex; align-items:center; gap:10px; padding:8px 8px 8px 14px; border-bottom:1px solid var(--border); }
-.activity-drawer header h2 { font-size:var(--type-body); font-weight:600; }
-.activity-drawer header>span { flex:1; font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.activity-clear { flex:none; padding:2px 6px; border-radius:4px; font-size:var(--type-caption); font-weight:500; color:var(--ring); }
-.activity-clear:hover { text-decoration:underline; text-underline-offset:3px; }
-.activity-clear:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
-.activity-clear:disabled { opacity:.5; cursor:wait; }
-.activity-list { overflow:auto; overscroll-behavior:contain; }
-.activity-rows > .activity-task { padding:10px 12px 10px 14px; border-bottom:1px solid var(--border); }
-.activity-rows > .activity-task:last-child { border-bottom:0; }
-.activity-task > .task-row-line { align-items:flex-start; }
-.activity-task > .task-row-line > .task-glyph { margin-top:2px; }
-.activity-task > .task-row-line > .task-row-meta { margin-top:1px; }
-.activity-kind { display:block; color:var(--muted-foreground); font-size:var(--type-caption); line-height:1.4; }
-.activity-model { font-weight:400; }
-/* One line: the PR number and as much of the title as fits; the full title is the tooltip and accessible name. */
-.activity-task h3 { margin-top:1px; font-size:var(--type-control); line-height:1.45; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.activity-elapsed { font-variant-numeric:tabular-nums; }
-.activity-task-status { margin:2px 0 0 26px; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); overflow-wrap:anywhere; }
-.activity-task[data-status=running] > .activity-task-status { color:var(--ring); }
-.activity-task[data-status=completed] > .activity-task-status { color:var(--color-success); }
-.activity-task[data-status=warning] > .activity-task-status { color:var(--color-warning); }
-.activity-task[data-status=failed] > .activity-task-status { color:var(--color-danger); }
-/* A finished explanation's token usage: a quiet fact, never a status colour. */
-.activity-task-usage { margin:0 0 0 26px; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
-/* A task's stages sit under its title by indent alone; only topics keep the hairline, as in the Explanation tab. */
-.activity-task > .task-subrows { margin-top:6px; margin-left:0; padding-left:26px; border-left:0; }
-.activity-progress { height:3px; margin:8px 0 0 26px; background:var(--muted); border-radius:2px; overflow:hidden; }
+/* Leave the global tab strip full width. Only the workspace below it yields to the pinned inspector. */
+.workspace-shell:has(~ .activity-drawer[data-pinned]) #main-content { margin-right:440px; }
+.activity-drawer[data-pinned] {
+  top:var(--app-titlebar-height); bottom:0; right:0; width:440px; max-height:none;
+  border-radius:0; border-width:0 0 0 1px; border-color:var(--border);
+}
+.activity-drawer header { display:flex; align-items:center; gap:3px; padding:8px 10px 4px 17px; color:var(--muted-foreground); }
+.activity-drawer header h2 { margin-right:auto; font-size:16px; font-weight:600; color:var(--strong); letter-spacing:-.025em; }
+.activity-drawer button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.activity-drawer button:disabled { opacity:.5; cursor:wait; }
+.activity-drawer header [aria-pressed=true] { color:var(--accent-foreground); }
+.activity-clear { padding:5px 7px; border-radius:5px; font-size:var(--type-caption); }
+.activity-filters { display:flex; gap:clamp(8px,3vw,18px); padding:0 17px; border-bottom:1px solid var(--border); overflow-x:auto; flex:none; }
+.activity-filters button { display:flex; align-items:center; gap:5px; height:36px; border-bottom:2px solid transparent; font-size:var(--type-control); font-weight:500; color:var(--muted-foreground); }
+.activity-filters button span { font-size:var(--type-caption); font-weight:400; }
+.activity-filters button:hover { color:var(--strong); }
+.activity-filters button[aria-pressed=true] { color:var(--accent-foreground); border-color:currentColor; }
+.activity-list { overflow:auto; overscroll-behavior:contain; overflow-anchor:none; flex:1 1 auto; }
+.activity-rows { list-style:none; margin:0; padding:0; }
+.activity-task { border-bottom:1px solid var(--border); }
+.activity-task:last-child { border-bottom:0; }
+.activity-task[data-expanded] { background:var(--card); }
+.activity-toggle {
+  width:100%; display:grid; grid-template-columns:16px minmax(0,1fr) max-content 14px; align-items:center;
+  gap:10px; padding:11px 15px 11px 17px; text-align:left; font-size:var(--type-control); line-height:1.5;
+}
+.activity-toggle:hover, .activity-clear:hover, .activity-actions button:hover:not(:disabled) { background:var(--hover); color:var(--strong); }
+.activity-toggle > .task-glyph { align-self:start; margin-top:2px; }
+.activity-toggle[aria-expanded=true] .activity-chevron { transform:rotate(90deg); }
+.activity-title, .activity-kind { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.activity-title { font-weight:550; color:var(--strong); }
+.activity-kind, .activity-chevron, .activity-timing { font-size:var(--type-caption); color:var(--muted-foreground); font-weight:400; }
+.activity-kind { margin-top:1px; }
+.activity-timing { display:flex; flex-direction:column; align-items:flex-end; white-space:nowrap; }
+.activity-timing > :first-child { font-weight:500; }
+.activity-task[data-status=running] .activity-timing > :first-child { color:var(--accent-foreground); }
+.activity-task[data-status=completed] .activity-timing > :first-child { color:var(--color-success); }
+.activity-task:is([data-status=warning],[data-status=paused]) .activity-timing > :first-child { color:var(--color-warning); }
+.activity-task[data-status=failed] .activity-timing > :first-child { color:var(--color-danger); }
+.activity-inspection {
+  display:flex; flex-direction:column; align-items:stretch; gap:8px; padding:0 18px 13px 43px;
+  color:var(--muted-foreground); font-size:var(--type-caption); line-height:1.5; overflow-wrap:anywhere;
+}
+.activity-inspection > .task-subrows { margin:0; padding:7px 0 0; border-left:0; border-top:1px solid var(--border); }
+.activity-inspection .task-row-line { min-height:24px; font-size:var(--type-caption); gap:8px; }
+.activity-inspection .task-glyph { width:14px; height:14px; }
+.activity-inspection .task-glyph[data-status=done] { color:var(--color-success); background:none; }
+.activity-model { display:flex; gap:7px; align-items:center; }
+.activity-task-error { padding-left:10px; border-left:2px solid var(--color-danger); color:var(--color-danger); white-space:pre-wrap; }
+.activity-progress { height:3px; background:var(--input); border-radius:2px; overflow:hidden; }
 .activity-progress span { display:block; height:100%; background:var(--ring); transition:width 180ms ease-out; }
 .activity-progress.indeterminate span { width:35%; animation:activity-progress 1.5s ease-in-out infinite; }
-.activity-actions { display:flex; align-items:center; gap:12px; font-size:var(--type-caption); }
-.activity-actions button { color:var(--ring); font-weight:500; }
-.activity-actions button:hover { text-decoration:underline; text-underline-offset:3px; }
-.activity-actions button:disabled { opacity:.5; cursor:wait; }
-.activity-actions .activity-dismiss { display:inline-grid; place-items:center; width:22px; height:22px; margin-right:-4px; border-radius:4px; color:var(--muted-foreground); }
-.activity-actions .activity-dismiss:hover { background:var(--secondary); color:var(--foreground); text-decoration:none; }
-.activity-empty, .activity-error { padding:16px; font-size:var(--type-body); line-height:1.6; color:var(--muted-foreground); }
-.activity-error { color:var(--destructive); }
-.activity-failure { margin:6px 0 0 26px; font-size:var(--type-caption); color:var(--muted-foreground); }
-.activity-failure summary { cursor:pointer; }
-.activity-failure p { margin-top:6px; overflow-wrap:anywhere; white-space:pre-wrap; }
+.activity-actions { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.activity-actions:empty { display:none; }
+.activity-actions button { display:inline-flex; align-items:center; gap:5px; min-height:28px; padding:0 8px; border-radius:5px; font-weight:500; }
+.activity-actions .activity-cancel { color:var(--foreground); border:1px solid var(--input); }
+.activity-actions .activity-primary { color:var(--accent-foreground); background:var(--accent); }
+.activity-actions .activity-dismiss { margin-left:auto; }
+.activity-empty, .activity-error { padding:16px; font-size:var(--type-control); line-height:1.6; color:var(--muted-foreground); }
+.activity-empty button { margin-left:8px; color:var(--accent-foreground); }
+.activity-error { max-height:25%; overflow:auto; overflow-wrap:anywhere; color:var(--color-danger); }
+.activity-failure summary { cursor:pointer; color:var(--color-warning); }
+.activity-failure p { margin-top:6px; white-space:pre-wrap; }
+.activity-drawer .github-sync-status { flex:none; gap:7px; border:0; border-top:1px solid var(--border); background:var(--sidebar); font-size:var(--type-caption); padding:10px 17px; }
+.activity-drawer .github-sync-status strong { font-weight:500; }
+@media (max-width:440px) {
+  .activity-toggle { padding-inline:12px; gap:7px; }
+  .activity-inspection { padding-inline:35px 13px; }
+  .activity-filters { padding-inline:12px; }
+  .activity-filters button { font-size:var(--type-caption); gap:4px; }
+}
 @media(prefers-reduced-motion:reduce) {
   .briefing-panel, .chat-panel-dock,
   .task-glyph, .activity-drawer, .activity-capsule, .task-row-toggle svg, .task-row-action { animation:none!important; transition:none!important; }

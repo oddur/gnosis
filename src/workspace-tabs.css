@@ -498,6 +498,9 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
   background: var(--app-titlebar-active);
   color: var(--foreground);
 }
+.app-titlebar .activity-capsule[aria-expanded='true'] {
+  border-color: var(--input);
+}
 .app-titlebar .activity-capsule:focus-visible {
   outline-offset: 1px;
 }
@@ -505,6 +508,9 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+@media (max-width: 720px) {
+  .activity-capsule-word { display: none; }
 }
 .activity-capsule-part[data-tone='running'] {
   color: var(--foreground);

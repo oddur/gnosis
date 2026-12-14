@@ -364,6 +364,7 @@ void test('queued briefings can be cancelled without a model call and retried fr
     s.setBusy(true);
     s.prefs.autoBriefings = true;
     assert.equal(s.service.activity()[0].status, 'queued');
+    assert.equal(s.service.activity()[0].prUrl, 'https://github.com/owner/repo/pull/1');
     s.service.cancel(id);
     s.setBusy(false);
     assert.equal(s.service.activity()[0].status, 'cancelled');

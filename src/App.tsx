@@ -346,8 +346,18 @@ export function App() {
   const controller = () => controllers.current.get(latest.current.active);
   const refreshQueue = useCallback(() => workbenchStore.refresh().catch(() => {}), []);
   const openActivity = useCallback(async (task: ActivityTask) => {
-    await controllers.current.get(latest.current.active)?.openActivity(task);
-  }, []);
+    const active = controllers.current.get(latest.current.active);
+    if (active) return active.openActivity(task);
+    // Settings has no review controller. Leave it intact and open the result in a workspace tab.
+    if (task.kind === 'briefing') {
+      const queue = workbenchStore.getQueue();
+      const subject = [...queue.items, ...(queue.starredItems ?? [])].find(item => item.subject.id === task.subjectId);
+      if (!subject) throw new Error('This briefing is no longer in the queue.');
+      open({ kind: 'home', subject });
+    } else if (task.reviewId) {
+      open({ kind: 'review', reviewId: task.reviewId, slideId: task.slideId, explore: task.kind === 'exploration' });
+    } else throw new Error('This task has no saved review.');
+  }, [open]);
   // "Open Gnosis at this exact place": notification clicks and the tray, through main's ready handshake.
   const openTarget = useCallback(async (target: DeepLinkTarget, subject?: QueueItem) => {
     if (target.kind === 'settings') {
@@ -378,6 +388,13 @@ export function App() {
     if (id !== latest.current.active) activate(id);
     await existing.navigate(route.destination);
   }, [open, change, activate, openSettings]);
+  const openActivityPr = useCallback(async (url: string) => {
+    const pr = prRef(url);
+    if (!pr) throw new Error('This task has no pull request.');
+    const subject = queueItemFor(url, workbenchStore.getQueue()) ? undefined :
+      prMetadataItem(pr, await window.electronAPI.getPrMetadata(url));
+    await openTarget({ kind: 'pr', pr }, subject);
+  }, [openTarget]);
   useNotificationToasts(openTarget);
   const runLinkAction = useCallback((action: LinkAction) => {
     if ('url' in action) void window.electronAPI.openExternal(action.url);
@@ -683,6 +700,7 @@ export function App() {
               open={activityOpen}
               onOpenChange={setActivityOpen}
               onOpen={openActivity}
+              onOpenPr={openActivityPr}
               capsuleTarget={titlebarTrailing}
             />
             <SnoozePickerHost />

@@ -8,6 +8,14 @@ export { describePage, timedJs } from './timed-js';
 /** One poll of a condition answers at once on a live page; a page that does not is gone or stalled. */
 const pollLimitMs = 30_000;
 
+/** Activity exposes actions and steps for one task at a time. */
+export async function inspectActivity(contents: WebContents, id: string): Promise<void> {
+  const row = `document.querySelector(${JSON.stringify(`.activity-task[data-task-id="${id}"]`)})`;
+  await waitFor(contents, `!!${row}`);
+  await timedJs(contents, `${row}.querySelector('.activity-toggle[aria-expanded=false]')?.click()`);
+  await waitFor(contents, `!!${row}?.querySelector('.activity-inspection')`);
+}
+
 /** Dev-page compilation is separate from interaction latency; queue rows are virtualized. */
 export async function waitForWorkbenchQueue(contents: WebContents, expectedItems = 7): Promise<void> {
   const ready = `Boolean(document.querySelector('.queue-item')) && Boolean(window.electronAPI) && window.electronAPI.workbenchQueue().then(queue => queue.items.length === ${expectedItems})`;

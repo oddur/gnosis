@@ -2098,6 +2098,7 @@ export function createWorkbenchService(deps: Deps) {
             kind: 'briefing' as const,
             title: subject.title,
             subjectId: subject.id,
+            ...(subject.kind === 'pr' ? { prUrl: subject.members[0]?.url } : {}),
             model: p.model,
             status,
             detail:

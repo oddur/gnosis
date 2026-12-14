@@ -4059,9 +4059,18 @@ async function runExplanationGeneration(
   const generationAccount = cachedLogin;
   // Activity names the PR by number, so similar titles stay distinct when truncated.
   const prNumber = reviewSnapshot?.subject.kind === 'stack' ? undefined : /\/pull\/(\d+)/.exec(request.prUrl)?.[1];
-  activities.start({id:`review:${reviewId}`,kind:'review',title:prNumber ? `#${prNumber} ${prData.title}` : prData.title,detail:'Preparing review',model,reviewId}, {
-    cancel:()=>activeGenerations.get(reviewId)?.abortController?.abort('User cancelled'),
-    retry:()=>startReview(request),
+  const pr = prNumber ? prRef(request.prUrl) : undefined;
+  activities.start({
+    id: `review:${reviewId}`,
+    kind: 'review',
+    title: prNumber ? `#${prNumber} ${prData.title}` : prData.title,
+    ...(pr ? { prUrl: deepLinkPrUrl(pr) } : {}),
+    detail: 'Preparing review',
+    model,
+    reviewId,
+  }, {
+    cancel: () => activeGenerations.get(reviewId)?.abortController?.abort('User cancelled'),
+    retry: () => startReview(request),
   });
   const {
     prUrl,
@@ -8014,7 +8023,7 @@ const schemaDiff = createSchemaDiffService({
   onModelRead: (stats, request) => {
     const id = `schema:${crypto.randomUUID()}`;
     const files = `${stats.files} ${stats.files === 1 ? 'file' : 'files'}`;
-    activities.start({ id, kind: 'schema', title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
+    activities.start({ id, kind: 'schema', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
     activities.finish(id, 'completed', `${files} read`);
   },
 });
@@ -8165,7 +8174,7 @@ handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraft
     foreground = true;
     taskId = `file-chat:${crypto.randomUUID()}`;
     activities.start(
-      { id: taskId, kind: 'file-chat', title: `Suggest a change · ${file.path}`, detail: 'Drafting a suggestion…', model: request.model },
+      { id: taskId, kind: 'file-chat', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: `Suggest a change · ${file.path}`, detail: 'Drafting a suggestion…', model: request.model },
       { cancel: () => controller.abort() }
     );
     const answer = await providerFor(request.provider, 'file-chat', usageTarget(request.url)).generate({
@@ -8262,7 +8271,7 @@ handleInteractive('ask-pr-file', async (_event, request: FileChatRequest) => {
     foreground = true;
     taskId = `file-chat:${crypto.randomUUID()}`;
     activities.start(
-      { id: taskId, kind: 'file-chat', title: file.path, detail: 'Answering your question…', model: request.model },
+      { id: taskId, kind: 'file-chat', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: file.path, detail: 'Answering your question…', model: request.model },
       { cancel: () => controller.abort() }
     );
     const answer = await providerFor(request.provider, 'file-chat', usageTarget(request.url)).generate({

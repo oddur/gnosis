@@ -118,7 +118,7 @@ void app.whenReady().then(async () => {
       window.electronAPI.onActivityChanged=callback=>{window.generationListeners.add(callback);return ()=>window.generationListeners.delete(callback)};
       window.progressModel=await import('/lib/explanation-progress.ts');
       window.buildState=window.progressModel.initialExplanationProgress();
-      window.generationTask={id:'review:first-generation',kind:'review',title:'#150 Fix reconnect handling after transport shutdown',reviewId:'first-generation',status:'running',detail:'Writing topics',progress:{completed:1,total:3},startedAt:new Date(Date.now()-102000).toISOString(),updatedAt:new Date().toISOString(),canCancel:true,canRetry:false};
+      window.generationTask={id:'review:first-generation',kind:'review',prUrl:'https://github.com/klang/engine/pull/150',title:'#150 Fix reconnect handling after transport shutdown',reviewId:'first-generation',status:'running',detail:'Writing topics',progress:{completed:1,total:3},startedAt:new Date(Date.now()-102000).toISOString(),updatedAt:new Date().toISOString(),canCancel:true,canRetry:false};
       window.emit=(...events)=>{for(const e of events){window.buildState=window.progressModel.reduceExplanationProgress(window.buildState,e);if(e.type==='phase')window.generationTask.detail=e.phase}window.generationTask.steps=window.progressModel.explanationSteps(window.buildState);window.generationTask.updatedAt=new Date().toISOString();window.generationListeners.forEach(f=>f())};
       window.electronAPI.listActivity=async()=>[{...window.generationTask,reviewId:'different-review',detail:'Wrong review',steps:undefined},structuredClone(window.generationTask)];
       const q=await window.electronAPI.workbenchQueue();
@@ -212,11 +212,12 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.activity-drawer .activity-task .task-subrows .task-subrows .task-row[data-status=failed]')");
     assert.match(
       await js<string>("document.querySelector('.activity-drawer .activity-task').textContent"),
-      /Explanation.*#150 Fix reconnect.*Write topics.*2 of 5 · 1 failed/
+      /Fix reconnect.*Explanation · klang\/engine #150.*Write topics.*2 of 5 · 1 failed/
     );
-    // One line with the PR number; the full title is the tooltip.
+    // The PR number moves into the source line. The tooltip keeps the original title.
+    assert.equal(await js("document.querySelector('.activity-drawer .activity-actions')?.textContent.includes('View PR')"), true);
     assert.equal(
-      await js("(()=>{const h=document.querySelector('.activity-drawer .activity-task h3');return h.title===h.textContent&&h.getClientRects().length===1&&getComputedStyle(h).whiteSpace==='nowrap'})()"),
+      await js("(()=>{const h=document.querySelector('.activity-drawer .activity-task .activity-title');return h.closest('button').title==='#150 '+h.textContent&&h.getClientRects().length===1&&getComputedStyle(h).whiteSpace==='nowrap'})()"),
       true
     );
     await capture('activity-open');

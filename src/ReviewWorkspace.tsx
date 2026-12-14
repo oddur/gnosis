@@ -199,7 +199,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setPrefillPrUrl(undefined);
       setPrefillFocus(undefined);
       setDestination((d) => ({ nonce: d.nonce + 1 }));
-      setActivityOpen(false);
       if (target.page === 'home') {
         setHomeRestoration({ location: target.home, nonce: ++restorationNonce.current });
         setReview(null);
@@ -268,7 +267,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setDestination((d) => ({ subjectId: task.subjectId, nonce: d.nonce + 1 }));
       setReview(null);
       setPage('home');
-      setActivityOpen(false);
       return;
     }
     if (!task.reviewId) throw new Error('This task has no saved review.');
@@ -278,7 +276,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       slideId: task.slideId,
       explore: task.kind === 'exploration',
     });
-    setActivityOpen(false);
   }
 
   function handleBack() {
