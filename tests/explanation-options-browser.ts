@@ -65,7 +65,9 @@ void app.whenReady().then(async () => {
     await open();
     await count(3);
     assert.equal(await js("sessionStorage.getItem('attempts')"), null, 'Opening setup must not start a model');
-    assert.equal(await js("!!document.querySelector('.explanation-file-tree')"), false);
+    await wait("!!document.querySelector('.explanation-file-tree')");
+    assert.equal(await js('document.documentElement.dataset.previewed'), undefined);
+    await js("document.querySelector('.explanation-settings details summary').click()");
     // Reduce noise: a segmented control beside the file rules, Conservative by default.
     const noise = "[...document.querySelectorAll('.explanation-noise-switch [role=radio]')]";
     assert.deepEqual(await js(`${noise}.map(b=>b.textContent)`), ['Off', 'Conservative', 'Aggressive']);
@@ -129,13 +131,18 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.explanation-file-rules label')].find(e=>e.textContent.includes('Test files')).querySelector('input').click()"
     );
     await count(2);
-    await js("document.querySelector('.explanation-files-disclosure').click()");
     await click('.md');
     await count(1);
     await input('[aria-label="Find explanation files"]', 'generated');
     await wait('!!document.querySelector(\'[aria-label="Include generated/schema.ts"]\')');
     await js('document.querySelector(\'[aria-label="Include generated/schema.ts"]\').click()');
     await count(2);
+    await press('Preview diff for generated/schema.ts');
+    await wait("document.documentElement.dataset.previewed==='generated/schema.ts' && !!document.querySelector('.explanation-preview-code')");
+    await count(2);
+    await click('Settings');
+    await wait("!!document.querySelector('.explanation-settings')?.checkVisibility()");
+    assert.equal(await js("document.querySelector('.explanation-file-search input').value"), 'generated');
     await input('[aria-label="Find explanation files"]', '');
     await capture('files');
     await click('Exclude all');
@@ -216,13 +223,14 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.documentElement.dataset.loadingSeen'), undefined, 'A saved answer never shows loading');
     assert.equal(await js("!!document.querySelector('.explanation-setup-updated')"), false);
     await js("document.querySelector('input[value=educational]').click()");
-    await js("document.querySelector('.explanation-files-disclosure').click()");
     await js('document.querySelector(\'[aria-label="Include CHANGELOG.md"]\').click()');
     await input('[aria-label="Find explanation files"]', 'src/queue.ts');
     await wait('!!document.querySelector(\'[aria-label="Include src/queue.ts"]\')');
     await js('document.querySelector(\'[aria-label="Include src/queue.ts"]\').click()');
     await input('[aria-label="Find explanation files"]', '');
     await count(1);
+    await press('Preview diff for src/queue.ts');
+    await wait("!!document.querySelector('.explanation-preview-code')");
     await js('window.simulatePush()');
     // Five files now: generated/schema.ts stays filtered and the excluded src/queue.ts stays excluded.
     await wait("document.querySelector('.explanation-files-disclosure')?.textContent.includes('3 of 5 included')");
@@ -230,6 +238,7 @@ void app.whenReady().then(async () => {
       await js("document.querySelector('.explanation-setup-updated')?.textContent"),
       'Updated for the latest push.'
     );
+    assert.equal(await js("!!document.querySelector('.explanation-preview')"), false, 'A push closes the old patch');
     assert.equal(await js("document.querySelector('input[value=educational]').checked"), true, 'The style survives');
     assert.equal(await js('document.documentElement.dataset.loadingSeen'), undefined);
     await capture('updated');

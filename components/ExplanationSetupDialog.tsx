@@ -1,19 +1,34 @@
 import { useProviderStatus } from './useProviderStatus';
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Eye, ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Button } from './ui/button';
 import { LoadingState } from './LoadingState';
 import { SearchableSelect } from './SearchableSelect';
 import { FileTypeIcon } from './FileTypeIcon';
-import { ExplanationPreferencesFields } from './ExplanationPreferencesFields';
+import { DiffStats } from './DiffStats';
+import { ExplanationFileRules, ExplanationPreferencesFields } from './ExplanationPreferencesFields';
 import {
   EXPLANATION_STYLES,
   explanationExclusion,
   explanationModel,
+  explanationPreviewRequest,
   toggleFileOverrides,
   type ExplanationFile,
+  type ExplanationPreviewRequest,
   type ExplanationOptions,
   type ExplanationSetup,
   type ExplanationSetupUpdate,
@@ -24,6 +39,8 @@ import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
 import { shapeChoiceChanges } from '../lib/explanation-shape';
 import { changeSummary, defaultedText, regenerateChanges, setupSubmitLabel } from '../lib/explanation-regenerate';
+
+const ExplanationFilePreview = lazy(() => import('./ExplanationFilePreview'));
 
 /**
  * How the setup opens for an explanation that exists; each reads Regenerate and says what changes
@@ -41,10 +58,12 @@ export type ExplanationStartFocus = ExplanationSetupFocus | 'update';
 function FileCheckbox({
   checked,
   mixed,
+  disabled,
   label,
   onChange,
 }: {
   checked: boolean;
+  disabled?: boolean;
   mixed?: boolean;
   label: string;
   onChange: () => void;
@@ -53,21 +72,28 @@ function FileCheckbox({
   useEffect(() => {
     if (ref.current) ref.current.indeterminate = !!mixed;
   }, [mixed]);
-  return <input ref={ref} type="checkbox" checked={checked} aria-label={label} onChange={onChange} />;
+  return (
+    <input ref={ref} disabled={disabled} type="checkbox" checked={checked} aria-label={label} onChange={onChange} />
+  );
 }
 function FileTree({
   files,
   options,
   onChange,
   query,
+  preview,
+  onPreview,
 }: {
   files: ExplanationFile[];
   options: ExplanationOptions;
   onChange: (options: ExplanationOptions) => void;
   query: string;
+  preview?: ExplanationFile;
+  onPreview?: (file: ExplanationFile) => void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const openByDefault = files.length <= 60;
   const matching = useMemo(
     () => files.filter((file) => file.displayPath.toLowerCase().includes(query.toLowerCase())),
     [files, query]
@@ -94,7 +120,7 @@ function FileTree({
           folder = items.some((f) => f.displayPath !== path),
           id = JSON.stringify([group, path]);
         result.push({ id, label: name, depth, files: items, file: folder ? undefined : items[0] });
-        if (folder && (expanded.has(id) || query)) walk(items, group, path + '/', depth + 1);
+        if (folder && (expanded.has(id) !== openByDefault || query)) walk(items, group, path + '/', depth + 1);
       }
     }
     for (const [group, groupFiles] of groups) {
@@ -102,15 +128,15 @@ function FileTree({
       walk(groupFiles, group, '', 1);
     }
     return result;
-  }, [matching, expanded, query]);
+  }, [matching, expanded, query, openByDefault]);
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll.current,
     estimateSize: () => 34,
     overscan: 10,
   });
-  function toggleFiles(items: ExplanationFile[]) {
-    onChange({ ...options, fileOverrides: toggleFileOverrides(items, options) });
+  function toggleFiles(items: ExplanationFile[], single: boolean) {
+    onChange({ ...options, fileOverrides: toggleFileOverrides(items, options, single) });
   }
   return (
     <div ref={scroll} className="explanation-file-tree" role="group" aria-label="Files to include">
@@ -120,24 +146,29 @@ function FileTree({
         <div style={{ height: virtual.getTotalSize(), position: 'relative' }}>
           {virtual.getVirtualItems().map((item) => {
             const row = rows[item.index],
+              open = !!query || expanded.has(row.id) !== openByDefault,
+              file = row.file,
               included = row.files.filter((f) => !explanationExclusion(f, options)).length;
             return (
               <div
                 className="explanation-file-row"
+                data-previewing={!!file && preview === file}
                 key={row.id}
                 style={{
                   position: 'absolute',
                   top: item.start,
                   height: item.size,
                   width: '100%',
-                  paddingInlineStart: row.depth * 16 + 8,
+                  paddingInlineStart: Math.min(row.depth, 5) * 12 + 4,
                 }}
               >
                 {!row.file && row.depth > 0 ? (
                   <button
                     type="button"
                     className="explanation-folder-toggle"
-                    aria-label={`${expanded.has(row.id) ? 'Collapse' : 'Expand'} ${row.label}`}
+                    disabled={!!query}
+                    aria-expanded={open}
+                    aria-label={`${open ? 'Collapse' : 'Expand'} ${row.label}`}
                     onClick={() =>
                       setExpanded((previous) => {
                         const next = new Set(previous);
@@ -147,23 +178,25 @@ function FileTree({
                       })
                     }
                   >
-                    {expanded.has(row.id) || query ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   </button>
                 ) : (
                   <span className="explanation-folder-spacer" />
                 )}
                 <FileCheckbox
+                  disabled={file?.unreadable}
                   checked={included === row.files.length}
                   mixed={included > 0 && included < row.files.length}
                   label={`Include ${row.file?.displayPath ?? row.label}`}
-                  onChange={() => toggleFiles(row.files)}
+                  onChange={() => toggleFiles(row.files, !!row.file)}
                 />
                 {row.file ? <FileTypeIcon filePath={row.file.displayPath} /> : <Folder size={14} aria-hidden="true" />}
                 <button
                   type="button"
                   className={`explanation-file-name${included ? '' : ' excluded'}`}
+                  disabled={file?.unreadable}
                   title={row.file?.displayPath ?? row.label}
-                  onClick={() => toggleFiles(row.files)}
+                  onClick={() => toggleFiles(row.files, !!row.file)}
                 >
                   {row.label}
                 </button>
@@ -171,23 +204,41 @@ function FileTree({
                   className="explanation-file-reason"
                   title={row.file ? explanationExclusion(row.file, options) : undefined}
                 >
-                  {row.file
-                    ? explanationExclusion(row.file, options)
-                      ? options.fileOverrides[row.file.path] === false
-                        ? 'Excluded'
-                        : row.file.privacy
-                          ? 'Privacy'
-                        : options.fileOverrides[row.file.path] === undefined &&
-                            options.hiddenExtensions.includes(fileExtension(row.file.displayPath))
-                          ? 'Extension'
-                          : options.excludeGenerated && row.file.kinds.generated.value
-                            ? 'Generated'
-                            : 'Test'
-                      : options.fileOverrides[row.file.path] === true
-                        ? 'Included by you'
-                        : ''
-                    : `${included}/${row.files.length}`}
+                  {row.file ? (
+                    explanationExclusion(row.file, options) ? (
+                      options.fileOverrides[row.file.path] === false ? (
+                        'Excluded'
+                      ) : row.file.privacy ? (
+                        'Privacy'
+                      ) : options.fileOverrides[row.file.path] === undefined &&
+                        options.hiddenExtensions.includes(fileExtension(row.file.displayPath)) ? (
+                        'Extension'
+                      ) : options.excludeGenerated && row.file.kinds.generated.value ? (
+                        'Generated'
+                      ) : (
+                        'Test'
+                      )
+                    ) : options.fileOverrides[row.file.path] === true ? (
+                      'Included by you'
+                    ) : (
+                      <DiffStats additions={row.file.additions} deletions={row.file.deletions} />
+                    )
+                  ) : (
+                    `${included}/${row.files.length}`
+                  )}
                 </span>
+                {onPreview && file && !file.privacy && !file.unreadable && (
+                  <button
+                    type="button"
+                    className="explanation-preview-toggle"
+                    aria-label={`Preview diff for ${file.displayPath}`}
+                    aria-pressed={preview === file}
+                    title="Preview diff"
+                    onClick={() => onPreview(file)}
+                  >
+                    <Eye size={14} />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -221,8 +272,8 @@ function PrivacyFiles({
           : `${left.toLocaleString()} of ${flagged.length.toLocaleString()} flagged files left out for privacy`}
       </h3>
       <p className="explanation-setup-note">
-        Files that look like secrets are not sent to the model or read as context. Include one only if it
-        holds nothing private.
+        Files that look like secrets are not sent to the model or read as context. Include one only if it holds nothing
+        private.
       </p>
       <ul>
         {flagged.map((file) => {
@@ -267,7 +318,9 @@ function updatedSetup(entry: SetupEntry, next: ExplanationSetup): SetupEntry {
     ...next,
     options: {
       ...entry.options,
-      fileOverrides: Object.fromEntries(Object.entries(entry.options.fileOverrides).filter(([path]) => paths.has(path))),
+      fileOverrides: Object.fromEntries(
+        Object.entries(entry.options.fileOverrides).filter(([path]) => paths.has(path))
+      ),
     },
     restored: entry.restored,
     written: entry.written,
@@ -317,7 +370,9 @@ export function ExplanationSetupForm({
   // Opened for an existing explanation: Generate reads Regenerate, with a line that says what changes. Local work keeps
   // its Update, which reuses the sections whose code did not change.
   const regenerate = !!focus && requests.length === 1 && !local;
-  const [expanded, setExpanded] = useState(!!local);
+  const previewBack = useRef<HTMLButtonElement>(null);
+  const fileSearch = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<{ file: ExplanationFile; request: ExplanationPreviewRequest }>();
   // Inline, on the empty Explanation tab, the choices fold under Options (#690): one Generate explanation leads, with
   // the repository's defaults. Local work opens them, because choosing the files is the point there.
   const [optionsOpen, setOptionsOpen] = useState(!!local);
@@ -370,7 +425,13 @@ export function ExplanationSetupForm({
         loaded = true;
         // An existing explanation: "Regenerate with different settings…" opens on its own settings.
         const entries: SetupEntry[] = result.map((entry) =>
-          regenerate ? { ...entry, options: (focus === 'settings' && entry.written) || entry.options, before: entry.written ?? entry.options } : entry
+          regenerate
+            ? {
+                ...entry,
+                options: (focus === 'settings' && entry.written) || entry.options,
+                before: entry.written ?? entry.options,
+              }
+            : entry
         );
         result.splice(0, result.length, ...entries);
         setSetups(entries);
@@ -387,6 +448,21 @@ export function ExplanationSetupForm({
     };
   }, [requests, retry]);
   const setup = setups.at(selected);
+  // A revalidation replaces the file objects. Close a stale preview even if the new revision has the same path.
+  const activeFile = preview && setup?.files.includes(preview.file) ? preview.file : undefined;
+  const previewRequest = activeFile && preview?.request;
+  useEffect(() => {
+    if (activeFile) previewBack.current?.focus();
+  }, [activeFile]);
+  function closePreview() {
+    setPreview(undefined);
+    // On narrow layouts the tree is hidden until the preview closes.
+    requestAnimationFrame(() => fileSearch.current?.focus());
+  }
+  function showPreview(file: ExplanationFile) {
+    const request = setup && explanationPreviewRequest(setup, file, requests[selected]?.localWork);
+    if (request) setPreview({ file, request });
+  }
   const options = setup
     ? requests.length > 1 && !useDefaults && common
       ? { ...common, fileOverrides: setup.options.fileOverrides }
@@ -402,13 +478,19 @@ export function ExplanationSetupForm({
       ].sort(),
     [setup, options?.hiddenExtensions]
   );
-  const resolvedOptions = (entry: SetupEntry) =>
-    requests.length > 1 && !useDefaults && common
-      ? { ...common, fileOverrides: entry.options.fileOverrides }
-      : entry.options;
+  const resolvedOptions = useCallback(
+    (entry: SetupEntry) =>
+      requests.length > 1 && !useDefaults && common
+        ? { ...common, fileOverrides: entry.options.fileOverrides }
+        : entry.options,
+    [requests.length, useDefaults, common]
+  );
   function change(value: ExplanationOptions) {
     const shared = requests.length > 1 && !useDefaults;
-    if (options && (value.provider !== options.provider || value.model !== options.model || value.effort !== options.effort))
+    if (
+      options &&
+      (value.provider !== options.provider || value.model !== options.model || value.effort !== options.effort)
+    )
       setModelChosen((previous) => new Set(previous).add(shared ? 'common' : selected));
     if (shared) setCommon(value);
     setSetups((previous) =>
@@ -426,7 +508,8 @@ export function ExplanationSetupForm({
   const shapeOffered = requests.length === 1;
   // A choice that writes the explanation differently from how it was written makes it out of date: Generate reads
   // Regenerate. The same shape, or Detect on a detected explanation, is no change.
-  const shapeChanged = shapeOffered && !!setup?.writtenShape && !!options && shapeChoiceChanges(setup.writtenShape, options.shape);
+  const shapeChanged =
+    shapeOffered && !!setup?.writtenShape && !!options && shapeChoiceChanges(setup.writtenShape, options.shape);
   // "Change" on the shape line: Shape takes focus once the setup shows, after the dialog's own initial focus.
   useEffect(() => {
     if (focus === 'settings' && inline && setup) setOptionsOpen(true);
@@ -459,10 +542,13 @@ export function ExplanationSetupForm({
         await onGenerate({
           ...request,
           // Local work: generation refuses a worktree that moved since these files were listed.
-          ...(request.localWork && entry.localState ? { localWork: { ...request.localWork, state: entry.localState } } : {}),
+          ...(request.localWork && entry.localState
+            ? { localWork: { ...request.localWork, state: entry.localState } }
+            : {}),
           explanationOptions: resolvedOptions(entry),
           rememberExplanationOptions: remember,
-          explanationModelChosen: request.explanationModelChosen || modelChosen.has(requests.length > 1 && !useDefaults ? 'common' : index),
+          explanationModelChosen:
+            request.explanationModelChosen || modelChosen.has(requests.length > 1 && !useDefaults ? 'common' : index),
         });
         started.current.add(index);
         setCompleted(started.current.size);
@@ -477,9 +563,27 @@ export function ExplanationSetupForm({
     else setError(failures.join('\n'));
   }
   // Check the model selected in this form, which can differ from the workspace default.
-  const tool = options && requests.length === 1 ? explanationModel(options, requests[0]).provider : undefined;
+  const selectedModel = options && requests.length === 1 ? explanationModel(options, requests[0]) : undefined;
+  const tool = selectedModel?.provider;
   const { status, retry: retryTool } = useProviderStatus(tool, !!tool);
   const missingTool = tool && status === 'missing';
+  const scope = useMemo(() => {
+    const totals = { included: 0, total: 0, additions: 0, deletions: 0, selected: 0 };
+    for (const entry of setups) {
+      const settings = resolvedOptions(entry);
+      for (const file of entry.files) {
+        totals.total++;
+        if (explanationExclusion(file, settings)) continue;
+        totals.included++;
+        if (entry === setup) {
+          totals.selected++;
+          totals.additions += file.additions;
+          totals.deletions += file.deletions;
+        }
+      }
+    }
+    return totals;
+  }, [setups, setup, resolvedOptions]);
   const footer = (
     <div className="explanation-setup-footer">
       {/* Inline, the page already names the repository. */}
@@ -487,7 +591,10 @@ export function ExplanationSetupForm({
         <span>
           {completed > 0
             ? `${completed} of ${requests.length} started`
-            : setup?.repository.replace(/^local:/, '')}
+            : `${scope.included.toLocaleString()} of ${scope.total.toLocaleString()} files`}
+          {!completed &&
+            selectedModel &&
+            ` · ${modelLabel(selectedModel.provider, selectedModel.model)} · ${effortLabels[selectedModel.effort]}`}
         </span>
       )}
       {onCancel && (
@@ -497,8 +604,12 @@ export function ExplanationSetupForm({
       )}
       {tool && (missingTool || status === 'failed') && (
         <span role="status">
-          {missingTool ? `${PROVIDERS[tool].label} was not found. Install it or select another model.` : 'Could not check the AI tool.'}
-          {' '}<button type="button" className="workbench-help-link" onClick={retryTool}>Check again</button>
+          {missingTool
+            ? `${PROVIDERS[tool].label} was not found. Install it or select another model.`
+            : 'Could not check the AI tool.'}{' '}
+          <button type="button" className="workbench-help-link" onClick={retryTool}>
+            Check again
+          </button>
         </span>
       )}
       <Button disabled={busy || invalid || !!missingTool} onClick={() => void generate()}>
@@ -531,7 +642,7 @@ export function ExplanationSetupForm({
     const { provider, model, effort } = explanationModel(options, requests[selected] ?? requests[0]);
     const name = modelLabel(provider, model);
     const style = EXPLANATION_STYLES.find((value) => value.value === options.style)?.label ?? options.style;
-    const included = setup.files.filter((file) => !explanationExclusion(file, options)).length;
+    const included = scope.selected;
     return `${style} · ${PROVIDERS[provider].label} · ${name}, ${effortLabels[effort].toLowerCase()} effort · ${included.toLocaleString()} of ${setup.files.length.toLocaleString()} files. Runs on your AI tool and shows in Activity; it does not use the daily briefing limit.`;
   })();
   // Inline, the choices sit under one Options disclosure; in the dialog they show as before.
@@ -546,7 +657,7 @@ export function ExplanationSetupForm({
     : {};
   return (
     <>
-      {heading?.(setup?.title)}
+      {heading?.(setup ? `${setup.repository.replace(/^local:/, '')} · ${setup.title}` : undefined)}
       {!setups.length ? (
         error ? (
           <div role="alert">
@@ -564,7 +675,11 @@ export function ExplanationSetupForm({
             <div className="explanation-quick-start" data-explanation-quick-start>
               {footer}
               {summaryLine}
-              {plan && <p className="explanation-setup-plan" data-explanation-plan>{plan}</p>}
+              {plan && (
+                <p className="explanation-setup-plan" data-explanation-plan>
+                  {plan}
+                </p>
+              )}
             </div>
           )}
           <div className="explanation-setup-body">
@@ -583,6 +698,7 @@ export function ExplanationSetupForm({
                   label="Explanation target"
                   value={String(selected)}
                   onValueChange={(value) => {
+                    setPreview(undefined);
                     setSelected(Number(value));
                     setQuery('');
                   }}
@@ -609,136 +725,192 @@ export function ExplanationSetupForm({
                 )}
                 <PrivacyFiles files={setup.files} options={options} onChange={change} />
                 <Options {...optionsProps}>
-                {inline && <summary><ChevronRight size={14} aria-hidden="true" className="explanation-options-chevron" />Options<span>Style, shape, model, files and what to leave out</span></summary>}
-                <fieldset disabled={requests.length > 1 && useDefaults}>
-                  <ExplanationPreferencesFields
-                    value={options}
-                    focusedSections
-                    reviewModel={requests[selected] ?? requests[0]}
-                    onChange={(value) => change({ ...value, fileOverrides: options.fileOverrides, shape: options.shape })}
-                    shape={
-                      shapeOffered
-                        ? {
-                            id: shapeId,
-                            value: options.shape,
-                            onChange: (shape) => {
-                              const next = { ...options };
-                              if (shape) next.shape = shape;
-                              else delete next.shape;
-                              change(next);
-                            },
-                            // Changing it makes the explanation out of date: Generate reads Regenerate.
-                            note: shapeChanged && (
-                              <p role="status" className="explanation-setup-note explanation-shape-outdated">
-                                The explanation was written with another shape. Regenerate to write it with this one.
-                              </p>
-                            ),
+                  {inline && (
+                    <summary>
+                      <ChevronRight size={14} aria-hidden="true" className="explanation-options-chevron" />
+                      Options<span>Style, shape, model, files and what to leave out</span>
+                    </summary>
+                  )}
+                  <div className="explanation-split" data-preview={!!previewRequest}>
+                    <section
+                      className="explanation-settings"
+                      hidden={!!previewRequest}
+                      aria-label="Explanation settings"
+                    >
+                      <fieldset disabled={requests.length > 1 && useDefaults}>
+                        <ExplanationPreferencesFields
+                          split
+                          value={options}
+                          focusedSections
+                          reviewModel={requests[selected] ?? requests[0]}
+                          onChange={(value) =>
+                            change({ ...value, fileOverrides: options.fileOverrides, shape: options.shape })
                           }
-                        : undefined
-                    }
-                  />
-                </fieldset>
-                {requests.length > 1 && !useDefaults && (
-                  <p className="explanation-setup-note">
-                    Style, model and filters apply to all selected explanations. File choices apply to the selected PR or
-                    stack.
-                  </p>
-                )}
-                <button
-                  type="button"
-                  className="explanation-files-disclosure"
-                  aria-expanded={expanded}
-                  onClick={() => setExpanded(!expanded)}
-                >
-                  {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}Choose files{' '}
-                  <span>
-                    {setup.files.filter((file) => !explanationExclusion(file, options)).length.toLocaleString()} of{' '}
-                    {setup.files.length.toLocaleString()} included
-                  </span>
-                </button>
-                {expanded && (
-                  <div className="explanation-file-picker">
-                    <div className="explanation-file-search">
-                      <Search size={15} aria-hidden="true" />
-                      <input
-                        aria-label="Find explanation files"
-                        placeholder="Find a file or folder…"
-                        value={query}
-                        onChange={(event) => setQuery(event.target.value)}
+                          shape={
+                            shapeOffered
+                              ? {
+                                  id: shapeId,
+                                  value: options.shape,
+                                  onChange: (shape) => {
+                                    const next = { ...options };
+                                    if (shape) next.shape = shape;
+                                    else delete next.shape;
+                                    change(next);
+                                  },
+                                  // Changing it makes the explanation out of date: Generate reads Regenerate.
+                                  note: shapeChanged && (
+                                    <p role="status" className="explanation-setup-note explanation-shape-outdated">
+                                      The explanation was written with another shape. Regenerate to write it with this
+                                      one.
+                                    </p>
+                                  ),
+                                }
+                              : undefined
+                          }
+                        />
+                      </fieldset>
+                      {requests.length > 1 && !useDefaults && (
+                        <p className="explanation-setup-note">
+                          Style, model and filters apply to all selected explanations. File choices apply to the
+                          selected PR or stack.
+                        </p>
+                      )}
+                      <label className="explanation-remember">
+                        <input
+                          type="checkbox"
+                          checked={remember}
+                          onChange={(event) => setRemember(event.target.checked)}
+                        />
+                        Remember for {requests.length > 1 ? 'these repositories' : 'this repository'}
+                      </label>
+                      {remember && (
+                        <p className="explanation-setup-note">
+                          Saves the style, model and filters when generation starts. Shape and individual file choices
+                          stay with this explanation.
+                        </p>
+                      )}
+                    </section>
+                    <section className="explanation-file-picker" aria-label="File selection">
+                      <div className="explanation-files-disclosure">
+                        Files
+                        <span>
+                          {scope.selected.toLocaleString()} of {setup.files.length.toLocaleString()} included
+                        </span>
+                        <DiffStats additions={scope.additions} deletions={scope.deletions} />
+                      </div>
+                      <ExplanationFileRules
+                        compact
+                        value={options}
+                        disabled={requests.length > 1 && useDefaults}
+                        onChange={(value) => change({ ...options, ...value })}
                       />
-                    </div>
-                    <div className="explanation-extension-tags" role="group" aria-label="Hide file extensions">
-                      <span>Hide extensions</span>
-                      {extensions.map((extension) => (
+                      <div className="explanation-file-search">
+                        <Search size={15} aria-hidden="true" />
+                        <input
+                          ref={fileSearch}
+                          aria-label="Find explanation files"
+                          placeholder="Find a file or folder…"
+                          value={query}
+                          onChange={(event) => setQuery(event.target.value)}
+                        />
+                      </div>
+                      <div className="explanation-extension-tags" role="group" aria-label="Hide file extensions">
+                        <span>Hide extensions</span>
+                        {extensions.map((extension) => (
+                          <button
+                            type="button"
+                            key={extension}
+                            aria-pressed={options.hiddenExtensions.includes(extension)}
+                            onClick={() =>
+                              change({
+                                ...options,
+                                hiddenExtensions: options.hiddenExtensions.includes(extension)
+                                  ? options.hiddenExtensions.filter((e) => e !== extension)
+                                  : [...options.hiddenExtensions, extension],
+                              })
+                            }
+                          >
+                            {extension || 'No extension'}
+                            {options.hiddenExtensions.includes(extension) && <X size={12} aria-hidden="true" />}
+                          </button>
+                        ))}
+                      </div>
+                      <FileTree
+                        key={selected}
+                        files={setup.files}
+                        options={options}
+                        query={query}
+                        onChange={change}
+                        preview={activeFile}
+                        onPreview={setup.previewSources?.length ? showPreview : undefined}
+                      />
+                      <div className="explanation-file-actions">
                         <button
                           type="button"
-                          key={extension}
-                          aria-pressed={options.hiddenExtensions.includes(extension)}
                           onClick={() =>
                             change({
                               ...options,
-                              hiddenExtensions: options.hiddenExtensions.includes(extension)
-                                ? options.hiddenExtensions.filter((e) => e !== extension)
-                                : [...options.hiddenExtensions, extension],
+                              // Files left out for privacy are included one by one, never in bulk.
+                              fileOverrides: Object.fromEntries(
+                                setup.files.map((file) => [
+                                  file.path,
+                                  file.privacy || file.unreadable ? options.fileOverrides[file.path] : true,
+                                ])
+                              ),
                             })
                           }
                         >
-                          {extension || 'No extension'}
-                          {options.hiddenExtensions.includes(extension) && <X size={12} aria-hidden="true" />}
+                          Include all
                         </button>
-                      ))}
-                    </div>
-                    <div className="explanation-file-actions">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          change({
-                            ...options,
-                            // Files left out for privacy are included one by one, never in bulk.
-                            fileOverrides: Object.fromEntries(
-                              setup.files.map((file) => [file.path, file.privacy ? options.fileOverrides[file.path] : true])
-                            ),
-                          })
-                        }
-                      >
-                        Include all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          change({
-                            ...options,
-                            fileOverrides: Object.fromEntries(setup.files.map((file) => [file.path, false])),
-                          })
-                        }
-                      >
-                        Exclude all
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!Object.keys(options.fileOverrides).length}
-                        onClick={() => change({ ...options, fileOverrides: {} })}
-                      >
-                        Reset file choices
-                      </button>
-                    </div>
-                    <FileTree key={selected} files={setup.files} options={options} query={query} onChange={change} />
-                    <p className="explanation-setup-note">
-                      Explicit file choices override filters. Excluded files may still be consulted as supporting
-                      context{setup.files.some((file) => file.privacy) ? ', except files left out for privacy' : ''}.
-                    </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            change({
+                              ...options,
+                              fileOverrides: Object.fromEntries(setup.files.map((file) => [file.path, false])),
+                            })
+                          }
+                        >
+                          Exclude all
+                        </button>
+                        <button
+                          type="button"
+                          title="Clear manual choices and keep filters"
+                          disabled={!Object.keys(options.fileOverrides).length}
+                          onClick={() => change({ ...options, fileOverrides: {} })}
+                        >
+                          Reset file choices
+                        </button>
+                      </div>
+                      <p className="explanation-setup-note">
+                        Explicit file choices override filters. Excluded files may still be consulted as supporting
+                        context{setup.files.some((file) => file.privacy) ? ', except files left out for privacy' : ''}.
+                      </p>
+                    </section>
+                    {previewRequest && activeFile && (
+                      <section className="explanation-preview" aria-label="Diff preview">
+                        <div className="explanation-preview-bar">
+                          <button type="button" ref={previewBack} onClick={closePreview}>
+                            <ArrowLeft size={14} /> Settings
+                          </button>
+                          <strong title={activeFile.displayPath}>{activeFile.displayPath}</strong>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={!explanationExclusion(activeFile, options)}
+                              onChange={() =>
+                                change({ ...options, fileOverrides: toggleFileOverrides([activeFile], options) })
+                              }
+                            />
+                            Include
+                          </label>
+                        </div>
+                        <Suspense fallback={<p role="status">Loading diff…</p>}>
+                          <ExplanationFilePreview key={activeFile.path} request={previewRequest} />
+                        </Suspense>
+                      </section>
+                    )}
                   </div>
-                )}
-                <label className="explanation-remember">
-                  <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-                  Remember for {requests.length > 1 ? 'these repositories' : 'this repository'}
-                </label>
-                {remember && (
-                  <p className="explanation-setup-note">
-                    Saves the style, model and filters when generation starts. Shape and individual file choices stay
-                    with this explanation.
-                  </p>
-                )}
                 </Options>
                 {invalid && (
                   <p role="status" className="explanation-setup-note">
@@ -799,15 +971,16 @@ export function ExplanationSetupDialog({
           heading={(title) => (
             <DialogHeader>
               <DialogTitle>
+                <BookOpen size={17} aria-hidden="true" />
                 {focus && requests.length === 1 && !local
                   ? 'Regenerate explanation'
                   : local
-                  ? local.update
-                    ? 'Update explanation'
-                    : 'Explain local work'
-                  : requests.length > 1
-                    ? 'Generate explanations'
-                    : 'Generate explanation'}
+                    ? local.update
+                      ? 'Update explanation'
+                      : 'Explain local work'
+                    : requests.length > 1
+                      ? 'Generate explanations'
+                      : 'Generate explanation'}
               </DialogTitle>
               <DialogDescription>{title ?? 'Choose the depth and files for this explanation.'}</DialogDescription>
             </DialogHeader>

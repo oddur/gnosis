@@ -1,4 +1,9 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { buildLocalUrl, LocalGitDiffSource } from '../lib/localGit';
 import assert from 'node:assert/strict';
 import {
   UNCHECKED_REASON,
@@ -107,6 +112,8 @@ void test('a folder checkbox never includes a flagged file, its own checkbox doe
   assert.deepEqual(included, { 'src/a.ts': true, '.env': false, 'x.bin': false }, 'including skips flagged files');
   // With only flagged files left out, the folder checkbox excludes the rest rather than including them.
   assert.deepEqual(toggleFileOverrides(files, options), { 'src/a.ts': false, '.env': false, 'x.bin': false });
+  assert.deepEqual(toggleFileOverrides([files[1]], options, false), { '.env': false }, 'a one-file folder cannot opt in');
+  assert.deepEqual(toggleFileOverrides([files[2]], options), { 'x.bin': false }, 'unreadable cannot be opted in');
   assert.deepEqual(toggleFileOverrides([files[1]], options), { '.env': true }, 'a file’s own checkbox includes it');
 });
 
@@ -226,4 +233,26 @@ void test('kept sections come first and every section is numbered again', () => 
       ['slide-3', 3, 'new'],
     ]
   );
+});
+
+void test('a local preview reads only the literal path at the listed revision', async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'explanation-preview-'));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd });
+  git('init', '-q');
+  git('commit', '-qm', 'base', '--allow-empty');
+  writeFileSync(join(cwd, '[a].ts'), 'first line\n');
+  writeFileSync(join(cwd, 'a.ts'), 'other file\n');
+  git('add', '.');
+  git('commit', '-qm', 'change');
+  const url = buildLocalUrl(cwd, 'HEAD^', 'HEAD');
+  const source = new LocalGitDiffSource(url);
+  const revision = await source.getMetadata();
+  const patch = await source.previewPatch('[a].ts', revision);
+  assert.ok(patch?.includes('+first line'));
+  assert.ok(!patch?.includes('other file'));
+  assert.equal(await source.previewPatch('missing', revision), undefined);
+  git('commit', '-qm', 'move', '--allow-empty');
+  await assert.rejects(new LocalGitDiffSource(url).previewPatch('[a].ts', revision), /comparison changed/i);
 });

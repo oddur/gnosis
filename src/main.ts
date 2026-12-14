@@ -20,6 +20,7 @@ import {
   type ExplanationOptions,
   type ExplanationSetup,
   type ExplanationSetupUpdate,
+  type ExplanationPreviewRequest,
 } from '../lib/explanation-options';
 
 import { explanationFiles as setupFiles, explanationRepository, loadExplanationSetup, type SourceIdentity } from './explanation-setup';
@@ -77,7 +78,7 @@ import { createStackChangesService } from './stack-changes-service';
 import { approximateBytes } from '../lib/byte-cache';
 import type { PreparedInventories } from '../lib/pr-inspection-cache';
 import { createInspectionRequests } from './inspection-requests';
-import { compactInventory } from '../lib/inspection-limits';
+import { compactInventory, FILE_PATCH_BYTES } from '../lib/inspection-limits';
 import { createOnboardingService } from './onboarding-service';
 import type { OnboardingState, SetupDraft } from '../lib/onboarding';
 import type { Provider } from '../lib/models';
@@ -3222,7 +3223,7 @@ ipcMain.handle('local-work-changes', async (_event, request: LocalChangesRequest
  * A worktree's Branch scope for an explanation (docs/local-work.md, item 6): the inventory Changes shows, read again,
  * as the pipeline's source. Only worktrees Local work lists are read. Capped inventories are refused, as for PRs.
  */
-async function worktreeExplanationSource(request: GenerateReviewRequest) {
+async function worktreeExplanationSource(request: Pick<GenerateReviewRequest, 'prUrl' | 'localWork'>) {
   const local = request.localWork;
   const base = validBase(local?.base);
   if (!local || !base) throw new Error('Invalid comparison.');
@@ -3504,6 +3505,42 @@ function savedPrMetadata(client: ReturnType<typeof getGitHubClient>, url: string
     undefined,
   );
 }
+handleInteractive('explanation-file-patch', async (_event, request: ExplanationPreviewRequest) => {
+  const { url, path, baseSha, headSha } = request;
+  let patch: string | undefined;
+  if (isWorktreeUrl(url)) {
+    const { source } = await worktreeExplanationSource({ prUrl: url, localWork: request.localWork });
+    if (source.changes.local.state !== request.localWork?.state)
+      throw new Error('The worktree changed. Reopen Explain to refresh the file list.');
+    if (source.privacy.has(path) || source.unreadable.has(path)) return;
+    patch = source.changes.files.find((file) => file.path === path)?.patch;
+  } else if (isLocalUrl(url)) {
+    const { LocalGitDiffSource } = await import('../lib/localGit');
+    patch = await new LocalGitDiffSource(url).previewPatch(path, { baseSha, headSha });
+  } else {
+    const client = changesClient();
+    const revision = { url, path, baseSha, headSha };
+    const inventory = await prChanges.saved(client, url, revision) ??
+      await prChanges.manifest(client, url, false, { revision });
+    if (inventory.metadata.baseSha !== baseSha || inventory.metadata.headSha !== headSha)
+      throw new Error('The PR changed. Reopen explanation setup to refresh the file list.');
+    const file = inventory.files.find((entry) => entry.path === path);
+    if (!file) return;
+    patch = file.patch;
+    // Changes may have dropped the patch to bound inventory size. Read only the requested file.
+    if (!patch) {
+      const { before, after } = await prChanges.content(client, revision);
+      const text = (side: typeof before) => side.kind === 'absent' ? '' : side.kind === 'text' ? side.content : undefined;
+      const left = text(before), right = text(after);
+      if (left === undefined || right === undefined) return;
+      if (left.length + right.length > FILE_PATCH_BYTES * 4) return;
+      const { createPatch } = await import('diff');
+      patch = createPatch(path, left, right, '', '', { context: 3, timeout: 250 });
+    }
+  }
+  return patch && Buffer.byteLength(patch) <= FILE_PATCH_BYTES ? patch : undefined;
+});
+
 handleInteractive('explanation-setup', async (event, request: GenerateReviewRequest): Promise<ExplanationSetup> => {
   const token = getResolvedToken();
   const client = getGitHubClient(token);

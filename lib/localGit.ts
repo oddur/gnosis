@@ -233,6 +233,22 @@ export class LocalGitDiffSource implements DiffSource {
     return this.metadataPromise;
   }
 
+  /** Resolve the refs once, then use the same immutable range for both the listing and the preview. */
+  async previewPatch(path: string, revision: Pick<PrMetadata, 'baseSha' | 'headSha'>) {
+    const current = await this.resolveRefs();
+    if (current.baseSha !== revision.baseSha || current.headSha !== revision.headSha)
+      throw new Error('The comparison changed. Reopen explanation setup to refresh the file list.');
+    const file = (await this.getChangedFiles()).find((entry) => entry.filename === path);
+    if (!file) return;
+    const { runLocalGit } = await import('./local-work-git');
+    const patch = await runLocalGit(this.cwd, [
+      '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '-M', '-C', await this.threeDotRange(),
+      '--', ...(file.previous_filename ? [file.previous_filename] : []), file.filename,
+    ], { timeout: 30_000 });
+    // A copy whose original also changed can yield two patches. Never show another file's hunks.
+    return patch.includes('\ndiff --git ') ? undefined : patch;
+  }
+
   async getChangedFiles(): Promise<ChangedFile[]> {
     const range = await this.threeDotRange();
     // Diagnostic: log the resolved range so the user can spot a bad base

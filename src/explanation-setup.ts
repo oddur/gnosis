@@ -139,8 +139,18 @@ async function assemble(
   files: ChangedFile[],
   inventories: ReadonlyMap<string, PrChanges>,
   reviewSnapshot?: ReviewSnapshot,
+  revision?: Revision,
 ): Promise<ExplanationSetup> {
+  const members = reviewSnapshot?.subject.members ?? [];
   return {
+    previewSources: source.kind !== 'local' && members.length
+      ? members.map((member) => ({
+          prefix: members.length > 1 ? memberPrefix(member) : '',
+          url: member.url,
+          baseSha: member.baseSha,
+          headSha: member.headSha,
+        }))
+      : revision ? [{ prefix: '', url: request.prUrl, baseSha: revision.baseSha, headSha: revision.headSha }] : [],
     title,
     repository: explanationRepository(source),
     files: await explanationFiles(
@@ -171,7 +181,7 @@ async function build(
     members.length && inventories.every(usable)
       ? members.flatMap((m, i) => changedFiles(inventories[i], members.length > 1 ? memberPrefix(m) : ''))
       : await source.getChangedFiles();
-  return assemble(request, deps, source, prData.title, files, known, reviewSnapshot);
+  return assemble(request, deps, source, prData.title, files, known, reviewSnapshot, prData);
 }
 
 /** The requested scope from saved data only, or undefined when something is missing. */

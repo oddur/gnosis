@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
 import {
   EXPLANATION_STYLES,
   NOISE_LEVELS,
@@ -18,6 +18,7 @@ import { DIAGRAM_MODES, type DiagramsMode } from '../lib/explanation-diagrams';
 export function ExplanationPreferencesFields({
   value,
   onChange,
+  split = false,
   extensions = false,
   focusedSections = false,
   reviewModel,
@@ -31,6 +32,7 @@ export function ExplanationPreferencesFields({
   shape?: { value?: ShapeChoice; onChange: (value: ShapeChoice | undefined) => void; id?: string; note?: ReactNode };
   value: ExplanationPreferences;
   onChange: (value: ExplanationPreferences) => void;
+  split?: boolean;
   extensions?: boolean;
   /** Show the Focused sections choice (#562): in Settings it is the repository's default, in Generate explanation this explanation's. */
   focusedSections?: boolean;
@@ -43,6 +45,8 @@ export function ExplanationPreferencesFields({
   modelDefault?: boolean;
 }) {
   const id = useId();
+  const activeOptions = [value.crossCheck, value.focusedSections].filter(Boolean).length;
+  const Advanced = split ? 'details' : Fragment;
   const extensionsLabel = value.hiddenExtensions.map((extension) => extension || '[none]').join(', ');
   const [extensionText, setExtensionText] = useState(extensionsLabel);
   useEffect(() => setExtensionText(extensionsLabel), [extensionsLabel]);
@@ -65,32 +69,12 @@ export function ExplanationPreferencesFields({
             />
             <span>
               <strong>{style.label}</strong>
-              <small>{style.description}</small>
+              {!split && <small>{style.description}</small>}
             </span>
           </label>
         ))}
+        {split && <small>{EXPLANATION_STYLES.find((style) => style.value === value.style)?.description}</small>}
       </fieldset>
-      {shape && (
-        <div className="explanation-shape-setting">
-          <span id={`${id}-shape`} className="explanation-shape-label">
-            Shape
-          </span>
-          <SearchableSelect
-            id={shape.id}
-            label="Explanation shape"
-            describedBy={`${id}-shape-description`}
-            className="explanation-shape-select"
-            value={shape.value ?? 'detect'}
-            options={SHAPE_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
-            onValueChange={(next) => shape.onChange(next === 'detect' ? undefined : (next as ShapeChoice))}
-          />
-          <small id={`${id}-shape-description`} className="explanation-shape-description">
-            {SHAPE_CHOICES.find((choice) => choice.value === (shape.value ?? 'detect'))?.description} For this
-            explanation only.
-          </small>
-          {shape.note}
-        </div>
-      )}
       {value.style === 'custom' && (
         <label className="explanation-custom-label" htmlFor={`${id}-instructions`}>
           Custom instructions
@@ -137,25 +121,28 @@ export function ExplanationPreferencesFields({
           )}
         </div>
       )}
-      <fieldset className="explanation-file-rules">
-        <legend>Exclude from the explanation</legend>
-        <label>
-          <input
-            type="checkbox"
-            checked={value.excludeGenerated}
-            onChange={(event) => onChange({ ...value, excludeGenerated: event.target.checked })}
+      {shape && (
+        <div className="explanation-shape-setting">
+          <span id={`${id}-shape`} className="explanation-shape-label">
+            Shape
+          </span>
+          <SearchableSelect
+            id={shape.id}
+            label="Explanation shape"
+            describedBy={`${id}-shape-description`}
+            className="explanation-shape-select"
+            value={shape.value ?? 'detect'}
+            options={SHAPE_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+            onValueChange={(next) => shape.onChange(next === 'detect' ? undefined : (next as ShapeChoice))}
           />
-          Generated files
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={value.excludeTests}
-            onChange={(event) => onChange({ ...value, excludeTests: event.target.checked })}
-          />
-          Test files
-        </label>
-      </fieldset>
+          <small id={`${id}-shape-description`} className="explanation-shape-description">
+            {SHAPE_CHOICES.find((choice) => choice.value === (shape.value ?? 'detect'))?.description} For this
+            explanation only.
+          </small>
+          {shape.note}
+        </div>
+      )}
+      {!split && <ExplanationFileRules value={value} onChange={onChange} />}
       <div className="explanation-noise-setting">
         <span id={`${id}-noise`} className="explanation-noise-label">
           Reduce noise
@@ -171,7 +158,12 @@ export function ExplanationPreferencesFields({
               data-level={level.value}
               onClick={() => onChange({ ...value, reduceNoise: level.value })}
               onKeyDown={(event) => {
-                const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+                const step =
+                  event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                    ? 1
+                    : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                      ? -1
+                      : 0;
                 if (!step) return;
                 event.preventDefault();
                 const index = NOISE_LEVELS.findIndex((l) => l.value === value.reduceNoise);
@@ -197,7 +189,8 @@ export function ExplanationPreferencesFields({
         <div className="explanation-diagrams-switch" role="radiogroup" aria-labelledby={`${id}-diagrams`}>
           {DIAGRAM_MODES.map((mode) => {
             const current = value.diagrams ?? 'automatic';
-            const choose = (next: DiagramsMode) => onChange({ ...value, diagrams: next === 'automatic' ? undefined : next });
+            const choose = (next: DiagramsMode) =>
+              onChange({ ...value, diagrams: next === 'automatic' ? undefined : next });
             return (
               <button
                 type="button"
@@ -208,13 +201,20 @@ export function ExplanationPreferencesFields({
                 data-level={mode.value}
                 onClick={() => choose(mode.value)}
                 onKeyDown={(event) => {
-                  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+                  const step =
+                    event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                      ? 1
+                      : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                        ? -1
+                        : 0;
                   if (!step) return;
                   event.preventDefault();
                   const index = DIAGRAM_MODES.findIndex((m) => m.value === current);
                   const next = DIAGRAM_MODES[(index + step + DIAGRAM_MODES.length) % DIAGRAM_MODES.length];
                   choose(next.value);
-                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=radio]')[DIAGRAM_MODES.indexOf(next)]?.focus();
+                  event.currentTarget.parentElement
+                    ?.querySelectorAll<HTMLButtonElement>('[role=radio]')
+                    [DIAGRAM_MODES.indexOf(next)]?.focus();
                 }}
               >
                 {mode.label}
@@ -227,36 +227,39 @@ export function ExplanationPreferencesFields({
           {value.diagrams !== 'off' && ' Each diagram uses a few model calls, within your usage limits.'}
         </small>
       </div>
-      {focusedSections && (
-        <label className="explanation-focused-setting">
+      <Advanced>
+        {split && <summary>Advanced options{activeOptions > 0 && <span> · {activeOptions} on</span>}</summary>}
+        {focusedSections && (
+          <label className="explanation-focused-setting">
+            <input
+              type="checkbox"
+              checked={value.focusedSections}
+              onChange={(event) => onChange({ ...value, focusedSections: event.target.checked })}
+            />
+            <span>
+              <strong>Split large changes by section</strong>
+              <small>
+                Each section shows only the part of a large change it explains, and code no section needs is listed on
+                its own. Changes still shows every line. Works when Write sections in parallel is on in Settings.
+              </small>
+            </span>
+          </label>
+        )}
+        <label className="explanation-cross-check-setting">
           <input
             type="checkbox"
-            checked={value.focusedSections}
-            onChange={(event) => onChange({ ...value, focusedSections: event.target.checked })}
+            checked={!!value.crossCheck}
+            onChange={(event) => onChange({ ...value, crossCheck: event.target.checked || undefined })}
           />
           <span>
-            <strong>Split large changes by section</strong>
+            <strong>Cross-check text against the code</strong>
             <small>
-              Each section shows only the part of a large change it explains, and code no section needs is listed on its
-              own. Changes still shows every line. Works when Write sections in parallel is on in Settings.
+              After the explanation opens, check each section's text against its code and correct clear errors. Uses one
+              extra model call per section, within your usage limits.
             </small>
           </span>
         </label>
-      )}
-      <label className="explanation-cross-check-setting">
-        <input
-          type="checkbox"
-          checked={!!value.crossCheck}
-          onChange={(event) => onChange({ ...value, crossCheck: event.target.checked || undefined })}
-        />
-        <span>
-          <strong>Cross-check text against the code</strong>
-          <small>
-            After the explanation opens, check each section's text against its code and correct clear errors. Uses one
-            extra model call per section, within your usage limits.
-          </small>
-        </span>
-      </label>
+      </Advanced>
       {extensions && (
         <label className="explanation-custom-label" htmlFor={`${id}-extensions`}>
           Hidden extensions
@@ -281,5 +284,39 @@ export function ExplanationPreferencesFields({
         </label>
       )}
     </div>
+  );
+}
+
+export function ExplanationFileRules({
+  value,
+  onChange,
+  disabled,
+  compact,
+}: {
+  value: ExplanationPreferences;
+  onChange: (value: ExplanationPreferences) => void;
+  disabled?: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <fieldset disabled={disabled} className="explanation-file-rules">
+      <legend>{compact ? 'Exclude' : 'Exclude from the explanation'}</legend>
+      <label>
+        <input
+          type="checkbox"
+          checked={value.excludeGenerated}
+          onChange={(event) => onChange({ ...value, excludeGenerated: event.target.checked })}
+        />
+        Generated files
+      </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={value.excludeTests}
+          onChange={(event) => onChange({ ...value, excludeTests: event.target.checked })}
+        />
+        Test files
+      </label>
+    </fieldset>
   );
 }

@@ -312,6 +312,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   generateExplainer: (req: GenerateExplainerRequest): Promise<InteractiveExplainer> =>
     ipcRenderer.invoke('generate-explainer', req),
   cancelExplainer: (req: GenerateExplainerRequest): Promise<void> => ipcRenderer.invoke('cancel-explainer', req),
+  getExplanationPatch: (req: import('../lib/explanation-options').ExplanationPreviewRequest): Promise<string | undefined> =>
+    ipcRenderer.invoke('explanation-file-patch', req),
   getExplanationSetup: (req: GenerateReviewRequest): Promise<import('../lib/explanation-options').ExplanationSetup> =>
     ipcRenderer.invoke('explanation-setup', req),
   onExplanationSetupUpdate: (callback: (update: import('../lib/explanation-options').ExplanationSetupUpdate) => void) => {

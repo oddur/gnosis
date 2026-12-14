@@ -7,6 +7,7 @@
 @import './code-fonts.css';
 /* Colours, type and radius tokens, shared with the menu bar panel. */
 @import './tokens.css';
+@import '../components/ExplanationSetup.css';
 
 /* Tell Tailwind to scan components and lib at the project root */
 @source "../components";
@@ -3788,7 +3789,6 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .explanation-options-chevron { flex:none; align-self:center; color:var(--muted-foreground); transition:transform 120ms ease-out; }
 .explanation-options[open] .explanation-options-chevron { transform:rotate(90deg); }
 @media (prefers-reduced-motion:reduce) { .explanation-options-chevron { transition:none; } }
-@container (max-width:520px) { .explanation-setup-inline .explanation-style-options { grid-template-columns:1fr; gap:4px; } }
 .pr-explanation-workspace .workbench-overview { max-width:none; }
 .pr-explanation-workspace .review-toolbar > select { flex:1; min-width:160px; max-width:300px; }
 .pr-explanation-workspace .review-submit-target select { max-width:210px; min-width:0; }
@@ -7037,8 +7037,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-no-topics { overflow-y:auto; }
 .explanation-status > .loading-indicator { min-width:0; }
 
-/* Explanation setup: scope and depth first, detailed file selection on demand. */
-.explanation-setup-dialog { width:min(760px,calc(100vw - 32px));max-width:760px;max-height:calc(90dvh - 24px);overflow:hidden;display:flex;flex-direction:column;gap:20px; }
+/* Shared form controls. The split layout lives in components/ExplanationSetup.css. */
 .explanation-setup-dialog [data-slot=dialog-header] { flex-shrink:0;text-align:left; }
 .explanation-setup-dialog [data-slot=dialog-description] { overflow-wrap:anywhere; }
 .explanation-setup-pending { min-height:180px; }
@@ -7322,7 +7321,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .repository-explanation-settings { display:grid;gap:12px;border-bottom:1px solid var(--border);padding-block:16px; }
 .repository-explanation-settings h4 { font-size:var(--type-control);font-weight:600; }
 .repository-explanation-settings>p { font-size:var(--type-caption);color:var(--muted-foreground); }
-@media(max-width:620px) { .explanation-setup-dialog{padding:20px;gap:16px;}.explanation-style-options{grid-template-columns:1fr;gap:4px;}.explanation-setup-footer{flex-wrap:wrap;}.explanation-setup-footer>span{flex-basis:100%;}.explanation-file-reason{max-width:88px;overflow:hidden;text-overflow:ellipsis;} }
+@media(max-width:620px) { .explanation-style-options{grid-template-columns:1fr;gap:4px;}.explanation-setup-footer{flex-wrap:wrap;}.explanation-setup-footer>span{flex-basis:100%;}.explanation-file-reason{max-width:88px;overflow:hidden;text-overflow:ellipsis;} }
 
 /* Step cards: the plan for a multi-step PR action, visible before anything runs.
    Shape after Beautiful UI's Approval Card (MIT); quiet surfaces match the title bar. */

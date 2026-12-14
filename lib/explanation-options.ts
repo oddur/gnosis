@@ -87,7 +87,31 @@ export interface ExplanationFile {
   /** Local work: a file Gnosis could not pin when it listed the changes. Always left out, with `privacy` as the reason. */
   unreadable?: boolean;
 }
+type PreviewSource = import('./pr-changes').InspectionRevision & { prefix: string };
+export type ExplanationPreviewRequest = import('./pr-changes').InspectionRevision & {
+  path: string;
+  localWork?: import('./types').GenerateReviewRequest['localWork'];
+};
+
+/** Stack members can change the same path. Resolve by the namespaced path, never by display name. */
+export function explanationPreviewRequest(
+  setup: ExplanationSetup,
+  file: ExplanationFile,
+  localWork?: ExplanationPreviewRequest['localWork'],
+): ExplanationPreviewRequest | undefined {
+  if (file.privacy || file.unreadable || (localWork && !setup.localState)) return;
+  const source = setup.previewSources?.find(({ prefix }) => prefix + file.displayPath === file.path);
+  if (!source) return;
+  const { url, baseSha, headSha } = source;
+  return {
+    url, baseSha, headSha, path: file.displayPath,
+    ...(localWork ? { localWork: { ...localWork, state: setup.localState } } : {}),
+  };
+}
+
 export interface ExplanationSetup {
+  /** Revisions only. Patches are read on demand. */
+  previewSources?: PreviewSource[];
   title: string;
   repository: string;
   files: ExplanationFile[];
@@ -226,12 +250,11 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
   };
 }
 /**
- * A checkbox in Choose files for one file or a folder of files. Including a folder never includes a file left out for
- * privacy or one that can't be read: those are included only by their own checkbox. Excluding a folder excludes all.
+ * Only the file's own checkbox may include a privacy-flagged file. A folder, even with one matching file, is bulk.
+ * Unreadable files stay excluded. Excluding a folder excludes every file inside it.
  */
-export function toggleFileOverrides(items: readonly ExplanationFile[], options: ExplanationOptions): ExplanationOptions['fileOverrides'] {
-  const single = items.length === 1;
-  const guarded = (file: ExplanationFile) => !single && (!!file.privacy || !!file.unreadable);
+export function toggleFileOverrides(items: readonly ExplanationFile[], options: ExplanationOptions, single = items.length === 1): ExplanationOptions['fileOverrides'] {
+  const guarded = (file: ExplanationFile) => !!file.unreadable || (!single && !!file.privacy);
   const include = items.some((file) => !guarded(file) && !!explanationExclusion(file, options));
   const overrides = { ...options.fileOverrides };
   for (const file of items) if (!include || !guarded(file)) overrides[file.path] = include;
