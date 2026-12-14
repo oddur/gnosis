@@ -164,8 +164,10 @@ export function RestackReview({
         file.resolved && !file.unsupported && !(Object.hasOwn(drafts, file.path) && drafts[file.path] !== file.result)
     ) ?? false;
   const stage = pause || plan?.token || '';
-  const nodes = restackNodes(session, reviewed, blockedReady).map(node =>
-    node.replay && !node.replay.sha ? { ...node, title: titleFor(node.url) || node.title } : node);
+  const nodes = restackNodes(session, reviewed, blockedReady).map(node => {
+    if (!node.replay || node.replay.sha || node.url === plan?.blocked?.url) return node;
+    return { ...node, title: titleFor(node.url) || node.title };
+  });
   const initialUrl = plan?.blocked?.url ?? needsReview[0]?.url ?? plan?.branches[0]?.url;
   const selection = choice?.stage === stage ? choice : undefined;
   const current = nodes.find(node => node.url === (selection?.url ?? initialUrl)) ?? nodes[0];
@@ -270,10 +272,10 @@ export function RestackReview({
           </header>
           {plan.blocked && (
             <div className="restack-blocked" hidden={!resolving}>
-              <div className="restack-blocked-lead">
-                <h3>New resolution needed · #{prNumber(plan.blocked.url)}</h3>
+              <details className="restack-blocked-lead" key={pause}>
+                <summary>Why the replay paused</summary>
                 <p>{plan.blocked.reason}</p>
-              </div>
+              </details>
               {plan.blocked.files.map((file) => {
                 const value = drafts[file.path] ?? file.result;
                 const dirty = value !== file.result;
@@ -318,7 +320,7 @@ export function RestackReview({
                 return (
                   <div className="restack-conflict-file" key={file.path}>
                     <h4>
-                      {file.path}{' '}
+                      <span className="restack-file-name">{file.path}</span>{' '}
                       <span
                         className="conflict-file-status"
                         data-stage={

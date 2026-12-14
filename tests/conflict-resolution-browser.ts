@@ -1192,7 +1192,7 @@ void app.whenReady().then(async () => {
           window.conflictCalls.push(req);s.restack={token:'e'.repeat(64),status:'prepared',rootSha:s.commitSha,expected:[{url:s.dependents[0],headSha:'a'.repeat(40),baseSha:'b'.repeat(40),headBranch:'feature/retry-121',baseBranch:'feature/retry'}],branches:[121,122].map((n,i)=>({url:'https://github.com/klang/engine/pull/'+n,title:i?'Make retry metrics observable':'Apply bounded retry delays',repo:'klang/engine',branch:'feature/retry-'+n,baseBranch:i?'feature/retry-121':'feature/retry',baseRepo:'klang/engine',baseSha:'b'.repeat(40),oldSha:'a'.repeat(40),newSha:'f'.repeat(40),commits:2,reused:i?0:1,merged:i?0:2,yours:i?1:0,review:!!i,patch:'',files:window.conflictPreview}))};s.version++;return {session:structuredClone(s)};
         }
         if(req.kind==='restack-save'){window.conflictCalls.push(req);const f=s.restack.blocked.files.find(f=>f.path===req.path);f.result=req.contents;f.resolved=req.resolved;if(f.verdict&&window.restackVerdictKey)f.verdict.key=window.restackVerdictKey(f);s.version++;return {session:structuredClone(s)};}
-        if(req.kind==='restack-continue'){window.conflictCalls.push(req);if(window.failContinue){const m=window.failContinue;window.failContinue=undefined;throw Error(m);}if(window.nextPause){s.restack.blocked=window.nextPause;window.nextPause=undefined;}else{s.restack.status='prepared';s.restack.blocked=undefined;}s.version++;return {session:structuredClone(s)};}
+        if(req.kind==='restack-continue'){window.conflictCalls.push(req);if(window.failContinue){const m=window.failContinue;window.failContinue=undefined;throw Error(m);}if(window.nextPause){s.restack.blocked=window.nextPause;window.nextPause=undefined;}else{s.restack.status='prepared';s.restack.branches=window.preparedBranches;s.restack.blocked=undefined;}s.version++;return {session:structuredClone(s)};}
         if(req.kind==='restack-publish'){window.conflictCalls.push(req);s.restack.status='published';s.version++;return {session:structuredClone(s)};}
         return original(req);
       };
@@ -1268,6 +1268,10 @@ void app.whenReady().then(async () => {
       const {currentCodeIntelligence}=await import('/lib/use-syntax-contents.ts');
       window.restackVerdictKey=f=>verdictKey({...f},disabledLanguages(currentCodeIntelligence()));
       const s=window.conflictFixture;s.restack.status='blocked';
+      // Pause on the first dependent. The next PR has no prepared commit yet.
+      window.preparedBranches=s.restack.branches;
+      s.restack.branches=[];
+      s.restack.expected.push({url:s.dependents[1],headSha:'c'.repeat(40),baseSha:'a'.repeat(40),headBranch:'feature/retry-122',baseBranch:'feature/retry-121'});
       // The pipeline merged the second conflict and checked it; the first needs you.
       const o=s.files[0].original,cut=o.lastIndexOf('<<<<<<<'),merged='export const retries = 4;\\n';
       s.restack.blocked={url:s.dependents[0],title:'Apply bounded retry delays',reason:'The restack is paused on a new conflict. Choose what to keep in each file, mark it reviewed, then continue. No dependent branches have been pushed.',paths:['src/retry.ts'],reused:0,merged:0,yours:0,files:[{...s.files[0],result:o.slice(0,cut)+merged,resolved:false,source:'mergiraf',proposals:[null,{source:'mergiraf',text:merged}],verdict:{key:'',verdict:{merged:true,note:'Structural merge combined both sides, and the result parses.'}}}]};
@@ -1306,6 +1310,9 @@ void app.whenReady().then(async () => {
       ['Parent', 'This PR', 'both']
     );
     assert.equal(await exists('Edit result'), false);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-map-summary').textContent`), /0 of 2 replayed/);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-map-node').textContent`), /Waiting on #121/);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-inspector-heading h3').textContent`), /Apply bounded retry delays/);
     await captureAll('restack-paused');
     // Edit in place in a pause too: the draft takes your text in that conflict, and Undo opens it again.
     await editInline(0, '// replayed by hand\n', paused);
@@ -1321,7 +1328,7 @@ void app.whenReady().then(async () => {
     await js(`${navigator}.querySelector('[data-original]').click()`);
     await wait("!!document.querySelector('.stack-source a')");
     await js(`${navigator}.querySelector('.stack-map-resume').click()`);
-    await wait(`${paused}.checkVisibility() && !!${paused}.querySelector('[data-state=edited]')`);
+    await wait(`${paused}.querySelector('[data-state=edited]')?.checkVisibility()`);
     await js(`${graphToggle}.click()`);
     await wait(`${navigator}.dataset.mode==='workbench'`);
     await captureAll('restack-inline-edited');

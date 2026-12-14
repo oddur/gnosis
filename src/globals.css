@@ -5319,16 +5319,15 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .restack-confirm li { display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--border);font-size:var(--type-caption); }
 .restack-branch { border-top:1px solid var(--border);padding:12px 0; }
 .restack-branch-header { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px; }
-.restack-branch-header > .conflict-disclosure { flex:1 1 24ch;min-width:0;text-align:left; }
 .restack-branch p { margin:8px 0; }
 .restack-revisions { color:var(--muted-foreground); }
 .restack-reviewed { display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:var(--type-control);font-weight:500;cursor:pointer; }
 .restack-reviewed:has(input:checked) { border-color:color-mix(in srgb,var(--color-success) 50%,var(--border));color:var(--color-success); }
 .restack-reviewed input { accent-color:var(--primary);width:auto; }
-.restack-blocked { display:flex;flex-direction:column;gap:12px;padding:4px 0; }
-.restack-blocked h3 { font-weight:600; }
+.restack-blocked { display:flex;flex-direction:column;gap:8px; }
 /* What paused the restack, in one line over the code: its heading, then why. */
-.restack-blocked-lead { display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px; }
+.restack-blocked-lead summary { cursor:pointer; font-size:var(--type-caption); color:var(--muted-foreground); }
+.restack-blocked-lead summary:hover { color:var(--foreground); }
 .restack-blocked-lead p { color:var(--muted-foreground);font-size:var(--type-caption); }
 .restack-conflict-file { display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--border);padding-top:12px; }
 .restack-conflict-file h4 { display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600;overflow-wrap:anywhere; }
@@ -5364,6 +5363,17 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .stack-source { padding-block:12px; }
 .stack-source a { display:inline-flex; align-items:center; gap:6px; margin-top:8px; color:var(--accent-foreground); }
 .stack-map-inspector .restack-blocked-lead { padding-top:6px; }
+.stack-map-inspector .restack-blocked-lead + .restack-conflict-file { padding-top:0; border-top:0; }
+.stack-map-inspector .restack-conflict-file:has(.changes-file-header) .restack-file-name { display:none; }
+/* Share the pause hint row with a lone file's status. The diff header already names the file. */
+@container stack-nav (min-width:550px) {
+  .restack-blocked:not([hidden]):has(> .restack-conflict-file:only-of-type .changes-file-header) {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start;
+  }
+  .stack-map-inspector .restack-blocked > .restack-conflict-file:only-of-type:has(.changes-file-header) { display:contents; }
+  .stack-map-inspector .restack-conflict-file:only-of-type h4 { padding-top:6px; }
+  .stack-map-inspector .restack-conflict-file:only-of-type > :not(h4) { grid-column:1 / -1; min-width:0; }
+}
 .stack-map-inspector .restack-branch { border:0; }
 .stack-map-inspector .restack-branch-header { justify-content:space-between; }
 .stack-map-inspector .restack-instructions { padding-block:8px; border-top:1px solid var(--divider); flex-wrap:wrap; }
@@ -5435,6 +5445,8 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
   [data-mode=workbench] .stack-map-node { padding-inline:6px; gap:3px; }
   .stack-navigator[data-mode=workbench] .stack-map-panes .stack-map-row::before { left:13px; }
   .stack-map-inspector { padding-inline:10px; }
+  .stack-inspector-heading { padding-block:6px; }
+  .stack-map-node .stack-map-state { white-space:normal; overflow-wrap:anywhere; }
   .stack-map-current { display:none; }
 }
 @container stack-nav (max-width:510px) {

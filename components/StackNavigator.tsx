@@ -43,6 +43,15 @@ export function StackNavigator({ nodes, selected, onSelect, children, summary, g
       rail.scrollLeft += rect.left - viewport.left - (viewport.width - rect.width) / 2;
   }, [selected.url, selected.original, graph, collapsed, zoom, inspector]);
   useEffect(() => { if (detail.current) detail.current.scrollTop = 0; }, [selected.url, selected.original]);
+  function fit() {
+    const viewport = list.current;
+    const content = viewport?.firstElementChild;
+    if (!viewport || !content) return;
+    const rect = content.getBoundingClientRect();
+    const scale = Math.min(viewport.clientWidth / rect.width, viewport.clientHeight / rect.height);
+    // Keep labels legible on very long stacks. The selected node scrolls into view after zoom.
+    setZoom(Math.min(1, Math.max(.7, zoom * scale)));
+  }
   function move(event: KeyboardEvent) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const key = event.key;
@@ -87,7 +96,7 @@ export function StackNavigator({ nodes, selected, onSelect, children, summary, g
       </>}
       {graph && <>
         <button type="button" aria-label="Zoom out" disabled={zoom <= 0.7} onClick={() => setZoom(Math.max(.7, zoom - .1))}><Minus size={14} /></button>
-        <button type="button" title="Fit graph" onClick={() => setZoom(1)}>Fit</button>
+        <button type="button" title="Fit graph" onClick={fit}>Fit</button>
         <button type="button" aria-label="Zoom in" disabled={zoom >= 1.5} onClick={() => setZoom(Math.min(1.5, zoom + .1))}><Plus size={14} /></button>
         <button type="button" aria-label="Branch inspector" aria-expanded={inspector} onClick={() => setInspector(!inspector)}><PanelRight size={15} /></button>
       </>}
