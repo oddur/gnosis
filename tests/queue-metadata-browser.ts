@@ -298,8 +298,10 @@ void app.whenReady().then(async () => {
       await density(true);
       if (width !== 1280) await capture(`dense-${width}`);
     }
-    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
+    // By default the fixture clears local storage on every navigation.
+    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview&keep-progress');
     await density(true);
+    await wait("document.querySelector('.queue-theme-switch')?.disabled===false");
     await js("document.querySelector('.queue-row-density').click()");
     await density(false);
     if (!await js("document.documentElement.classList.contains('dark')")) await toggleTheme(true);
