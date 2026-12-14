@@ -8950,22 +8950,46 @@ button.schema-row-button:hover { background:var(--accent); }
 /* Changes can move published threads out of the stream without moving draft anchors. */
 .changes-workspace { container:changes-workspace / inline-size; }
 .changes-threads {
-  width:clamp(318px, 30%, 450px); max-width:100%; min-height:0; flex:none;
-  display:flex; flex-direction:column; background:var(--card); border-left:1px solid var(--border);
+  width:400px; max-width:100%; min-height:0; flex:none; display:flex; flex-direction:column;
+  background:var(--card); border-left:1px solid var(--border); container:threads / inline-size;
 }
-.changes-threads > header {
-  display:flex; align-items:center; gap:7px; padding:0 12px 0 16px; height:44px; flex:none;
+.changes-threads > header, .thread-filters {
+  display:flex; align-items:center; gap:4px; padding:0 10px; min-height:40px; flex:none;
   color:var(--muted-foreground); font-size:var(--type-caption); border-bottom:1px solid var(--border);
 }
 .changes-threads > header strong { font-size:var(--type-control); color:var(--strong); }
-.changes-threads > header [aria-pressed] { margin-left:auto; padding:5px 7px; border-radius:4px; }
-.changes-threads > header [aria-pressed]:hover { color:var(--strong); }
-.changes-threads > header [aria-pressed=true] { color:var(--accent-foreground); background:var(--accent); }
-.changes-threads-list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
-.changes-threads-list > p { padding:14px; color:var(--muted-foreground); font-size:var(--type-control); }
-.changes-threads-list > p button,.changes-thread-item > button { color:var(--ring); font-size:var(--type-caption); }
-.changes-thread-item { padding:12px 14px; border-bottom:1px solid var(--border); }
-.changes-thread-item[data-current=true] { background:var(--background); }
+.changes-threads > header .review-dock-tabs { flex:1; }
+.changes-threads > header .workbench-icon { margin-left:auto; }
+.thread-filters button { display:flex; align-items:center; gap:6px; min-height:28px; padding:4px 7px; border-radius:4px; }
+.thread-filters button span { font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
+.thread-filters button:hover:enabled { color:var(--strong); background:var(--hover); }
+.thread-filters button[aria-pressed=true] { color:var(--strong); background:var(--muted); font-weight:550; }
+.thread-filters button:nth-last-child(2) { margin-left:auto; }
+.thread-index,.changes-threads-list,.thread-notices { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.thread-index { flex:none; max-height:36%; padding:6px; border-bottom:1px solid var(--border); }
+.thread-index button {
+  display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center; gap:3px 6px;
+  width:100%; padding:7px 8px; border-radius:5px; font-size:var(--type-caption); text-align:left;
+}
+.thread-index button:hover { background:var(--hover); }
+.thread-index button[aria-current=true] { color:var(--accent-foreground); background:var(--accent); }
+.thread-index button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.thread-index :is(strong,span,small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.thread-index strong { font-weight:550; }
+.thread-index span { max-width:15ch; }
+.thread-index small { grid-column:2/-1; font-size:inherit; }
+.thread-index button:not([aria-current=true]) :is(svg,span,small) { color:var(--muted-foreground); }
+.thread-notices { flex:none; max-height:22%; border-bottom:1px solid var(--border); }
+.changes-threads-list { flex:1; }
+.changes-threads-list > p,.thread-notices p { padding:12px 14px; color:var(--muted-foreground); font-size:var(--type-control); }
+.changes-threads-list > p button,.thread-notices button,.changes-thread-item > button { color:var(--accent-foreground); font-size:var(--type-caption); }
+.changes-thread-item { padding:10px 16px 16px; }
+@container threads (max-width:320px) {
+  .thread-filters { padding-inline:5px; gap:2px; }
+  .thread-filters button { padding-inline:4px; }
+  .thread-index span { max-width:10ch; }
+  .changes-thread-item { padding-inline:10px; }
+}
 .thread-location { display:flex; align-items:center; gap:6px; width:100%; min-height:24px; font-family:var(--font-mono); white-space:nowrap; }
 .thread-location > span { overflow:hidden; text-overflow:ellipsis; }
 .thread-location:hover > span { text-decoration:underline; text-underline-offset:3px; }
@@ -8993,7 +9017,7 @@ button.schema-row-button:hover { background:var(--accent); }
 :is(.commit-stream-file,.review-file-group,.changes-thread-item) .github-thread .github-comment-body { font-size:var(--type-control); line-height:1.55; }
 :is(.commit-stream-file,.review-file-group) .github-thread { max-width:74ch; margin-inline:clamp(10px,6%,80px) 12px; border-radius:7px; }
 @container changes-workspace (max-width:1000px) {
-  .changes-threads { position:absolute; inset:0 0 0 auto; z-index:5; width:min(390px,100%); box-shadow:-8px 0 24px #0001; }
+  .changes-threads { position:absolute; inset:0 0 0 auto; z-index:5; width:min(400px,100%); box-shadow:-8px 0 24px #0001; }
 }
 
 /* Conversation shares the same controls and editor in the timeline and the one-discussion reader. */

@@ -194,11 +194,14 @@ export function useChangesComments({
   };
   // A docked discussion can belong to a different PR than the active file. Bind every action
   // to the thread's own snapshot, even after scrolling into the next PR in a stack.
-  const renderSourceThread = (thread: Thread, source: PrChanges | undefined) => {
+  const renderSourceThread = (thread: Thread, source: PrChanges | undefined, expanded?: boolean) => {
+    // A combined diff is read-only. The dock links out to the member PR for replies.
+    if (source?.stackComparison) return <GitHubReviewThread thread={thread} expanded={expanded} />;
     const sourceUrl = source?.url ?? '';
     return (
       <ReviewDraftBoundary key={thread.id} value={`feedback:${account}`}>
         <GitHubReviewThread
+          expanded={expanded}
           onOpenFeedback={onOpenFeedback ? () => onOpenFeedback(sourceUrl, thread.id) : undefined}
           thread={thread}
           // Not in a comparison view, which offers no suggestions (its diff is not the PR's), and only where the batch bar

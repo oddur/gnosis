@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { readSessionDraft } from '../lib/session-drafts';
-import { ListChecks, MessageCircle, MessageSquare } from 'lucide-react';
+import { ListChecks, MessageCircle, MessagesSquare, MessageSquare } from 'lucide-react';
 
-type Panel = 'chat' | 'progress' | 'review';
+type Panel = 'chat' | 'threads' | 'progress' | 'review';
 type Details = { count?: number; blocked?: string; draftId?: string };
 type Action = Details & { run: () => void };
 type Actions = Partial<Record<Panel, Action>>;
@@ -72,6 +72,7 @@ export function useDockAction(key: Panel, enabled: boolean, run: () => void, { c
 
 const options = [
   ['chat', 'Chat', MessageCircle],
+  ['threads', 'Threads', MessagesSquare],
   ['progress', 'Progress', ListChecks],
   ['review', 'Review', MessageSquare],
 ] as const;

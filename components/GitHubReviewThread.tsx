@@ -95,7 +95,10 @@ export function GitHubReviewThread({
   }, [focusReply, replying, actionContainer]);
   const inputId = useId();
   const root = useRef<HTMLDetailsElement>(null);
-  const [editing, setEditing] = useState<string>();
+  // The thread can move between an inline diff and the index while an edit is in progress.
+  const [editId, setEditing] = useSessionDraft<string | undefined>(`thread-editing:${thread.id}`, undefined);
+  const editing = onCommentAction && thread.comments.some(c => c.id === editId && c.viewerCanUpdate) ? editId : undefined;
+  const [focusEdit, setFocusEdit] = useState(false);
   const [deleting, setDeleting] = useState<string>();
   const [editBody, setEditBody] = useSessionDraft(`thread-edit:${thread.id}`, '');
   function changeComment(id: string, action: ReviewCommentAction['action']) {
@@ -270,7 +273,7 @@ export function GitHubReviewThread({
                   suggestionSource={suggestionSourceOf(thread, threadSuggestionTarget(thread, comment))}
                   maxLength={65536}
                   rows={3}
-                  autoFocus
+                  autoFocus={focusEdit}
                 />
                 <div className="github-thread-actions">
                   <button disabled={!editBody.trim()}>Save changes</button>
@@ -295,6 +298,7 @@ export function GitHubReviewThread({
                   <button
                    
                     onClick={() => {
+                      setFocusEdit(true);
                       setEditing(comment.id);
                       setEditBody(comment.body);
                       setDeleting(undefined);

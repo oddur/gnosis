@@ -23,6 +23,7 @@ void test('the dock follows the active reader, preserves its position and locks 
       target = file;
       current.select('chat');
     }, { draftId: name });
+    useDockAction('threads', name === 'changes', () => current.select('threads'), { count: 2, draftId: 'reply' });
     useDockAction('progress', name === 'topic', () => current.select('progress'));
     return null;
   }
@@ -55,11 +56,17 @@ void test('the dock follows the active reader, preserves its position and locks 
   assert.equal(dock.panel, 'review');
   assert.deepEqual(anchors, ['topic', 'topic', 'topic']);
   dock.lock(false);
+  assert.equal(button('threads'), null);
   await render('changes');
   assert.equal(button('progress'), null);
   assert.equal(button('chat')?.querySelector('.dock-draft'), null);
+  await click('threads');
+  assert.equal(button('threads')?.getAttribute('aria-pressed'), 'true');
+  assert.equal(button('threads')?.querySelector('span')?.textContent, '2');
+  writeSessionDraft('reply', 'Does this cover cancellation?');
   await render('changes', 'two', 'Sign in');
   await click('chat');
+  assert.ok(button('threads')?.querySelector('.dock-draft'));
   assert.equal(target, 'two');
   assert.equal(anchors.at(-1), 'changes');
   assert.equal(button('review')?.disabled, true);

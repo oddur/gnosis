@@ -97,7 +97,7 @@ import type { ChatCitationSource } from './ChatCitation';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { useChangesComments } from './useChangesComments';
 import { fileConversationId, fileQuestionKey, PrFileChat } from './PrFileChat';
-import { useSessionDraftId } from '../lib/session-drafts';
+import { ReviewDraftBoundary, useSessionDraftId } from '../lib/session-drafts';
 import { keepChatSuggestionFor, offerChatSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { Button } from './ui/button';
 import { changesRevision, type PrChanges } from '../lib/pr-changes';
@@ -327,19 +327,23 @@ export function PrChangesView({
   );
   const progress = useFileProgress();
   const discussion = usePrDiscussions(commit || local ? [] : subject.members.map((member) => member.url));
-  const [showThreads, setShowThreads] = useState(false);
+  const [returnToThreads, setReturnToThreads] = useState(false);
+  const [standaloneThreads, setStandaloneThreads] = useState(false);
   const threadsButton = useRef<HTMLButtonElement>(null);
   const dock = useDockReader(stream);
-  const threadsOpen = showThreads && !commit && !local && dock?.panel !== 'review';
-  const toggleThreads = () => {
-    stream.current?.preservePosition();
-    if (!threadsOpen) {
-      dock?.select(null);
+  const threadsOpen = !commit && !local && (dock ? dock.panel === 'threads' : standaloneThreads);
+  const toggleThreads = (inspecting = false) => {
+    setReturnToThreads(inspecting);
+    if (dock) dock.select(threadsOpen ? null : 'threads');
+    else {
+      stream.current?.preservePosition();
+      setStandaloneThreads(!threadsOpen);
       setChatOpen(false);
-      if (window.innerWidth <= 700) setTreeOpen(false);
-    } else threadsButton.current?.focus({ preventScroll: true });
-    setShowThreads(!threadsOpen);
+    }
+    if (threadsOpen) threadsButton.current?.focus({ preventScroll: true });
+    else if (window.innerWidth <= 700) setTreeOpen(false);
   };
+  const threadsLabel = returnToThreads && !threadsOpen ? 'Return to threads' : 'Threads';
   const [chatRequested, setChatOpen] = useState(false);
   const [selection, setSelection] = useState('');
   const chatOpen = chatRequested && (dock?.panel === undefined || dock.panel === 'chat');
@@ -663,7 +667,8 @@ export function PrChangesView({
   function openFileChat(target: Entry, quote?: string) {
     if (quote !== undefined || !chatEntry || viewKey(chatEntry) !== viewKey(target)) setSelection(quote ?? '');
     setChatEntry(target);
-    setShowThreads(false);
+    setReturnToThreads(false);
+    setStandaloneThreads(false);
     dock?.select('chat');
     setChatOpen(true);
     setChatFocusRequest((request) => request + 1);
@@ -1836,9 +1841,9 @@ export function PrChangesView({
           </>
         )}
         {!commit && !local && (
-          <Button ref={threadsButton} variant="ghost" size="sm" title="Threads" aria-label="Threads"
-            aria-expanded={threadsOpen} onClick={toggleThreads}>
-            <PanelRight size={15} /><span className="toolbar-label is-secondary">Threads</span>
+          <Button ref={threadsButton} variant="ghost" size="sm" title={threadsLabel} aria-label={threadsLabel}
+            aria-expanded={threadsOpen} onClick={() => toggleThreads()}>
+            <PanelRight size={15} /><span className={returnToThreads ? 'toolbar-label' : 'toolbar-label is-secondary'}>{threadsLabel}</span>
           </Button>
         )}
         {!commit && onOpenFeedback && <Button variant="ghost" size="sm" title="Address feedback" aria-label="Address feedback"
@@ -2313,13 +2318,15 @@ export function PrChangesView({
             <p className="changes-empty">{loadErrors.length ? 'Changed files are unavailable. Retry or open the PR on GitHub.' : 'No changed files.'}</p>
           )}
         </div>
-        {threadsOpen && (
-          <ChangesThreads entries={entries} selected={entry?.key} snapshots={snapshots} discussion={discussion}
-            account={comments.account} renderThread={comments.renderSourceThread} onOpenSource={combined?.onOpenSource}
-            onClose={toggleThreads} onJump={(target, side, line, start) => {
-              if (line == null) void select(target.key);
-              else jumpToLines(target, { line: start ?? line, endLine: line, side: side === 'LEFT' ? 'before' : 'after' });
-            }} />
+        {!commit && !local && (threadsOpen || chatOpen || dock?.panel === 'review') && (
+          <ReviewDraftBoundary value={`feedback:${comments.account}`}>
+            <ChangesThreads open={threadsOpen} entries={entries} selected={entry?.key} snapshots={snapshots} discussion={discussion}
+              account={comments.account} renderThread={comments.renderSourceThread} onOpenSource={combined?.onOpenSource}
+              onToggle={toggleThreads} onJump={(target, side, line, start) => {
+                if (line == null) void select(target.key);
+                else jumpToLines(target, { line: start ?? line, endLine: line, side: side === 'LEFT' ? 'before' : 'after' });
+              }} />
+          </ReviewDraftBoundary>
         )}
         {chatRequested && chatRequest && (
           <Activity mode={chatOpen ? 'visible' : 'hidden'}>
