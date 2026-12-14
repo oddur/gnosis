@@ -20,9 +20,11 @@ export function prLabelColors(color?: string): CSSProperties | undefined {
 export function PrLabels({
   members,
   limit,
+  quiet = false,
 }: {
   members: Pick<ReviewMember, 'labels' | 'labelDetails' | 'repo' | 'number'>[];
   limit?: number;
+  quiet?: boolean;
 }) {
   const labels = new Map<string, PrLabel & { sources: string[] }>();
   for (const member of members)
@@ -48,8 +50,9 @@ export function PrLabels({
   return (
     <span className="pr-labels" role="group" aria-label={members.length > 1 ? 'Labels across this stack' : 'PR labels'}>
       {visible.map((label) => (
-        <span key={label.name} className="pr-label" style={prLabelColors(label.color)} title={describe(label)}>
-          {label.name}
+        <span key={label.name} className="pr-label" style={quiet ? undefined : prLabelColors(label.color)} title={describe(label)}>
+          {quiet && <span className="queue-label-dot" aria-hidden="true" style={{ backgroundColor: prLabelColors(label.color)?.backgroundColor }} />}
+          {quiet ? <span className="queue-label-name">{label.name}</span> : label.name}
         </span>
       ))}
       {!!hidden.length && (

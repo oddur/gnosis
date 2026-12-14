@@ -266,6 +266,22 @@ void app.whenReady().then(async () => {
     await capture('compact-light');
     await toggleTheme(true);
     await capture('compact');
+    const density = async (dense: boolean) => {
+      await wait(`document.querySelector('.queue-list')?.dataset.density==='${dense ? 'dense' : 'compact'}' && document.querySelector('.queue-row-density')?.getAttribute('aria-pressed')==='${dense}' && !!document.querySelector('.queue-disclosure')`);
+      await waitSettled(win.webContents, 'queue-list');
+      const heights = await js<number[]>("[...document.querySelectorAll('.queue-row')].map(row=>row.getBoundingClientRect().height)");
+      assert.ok(heights.every(height => dense ? height > 0 && height < 40 : height >= 45 && height < 60), JSON.stringify(heights));
+      assert.ok(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"));
+    };
+    await density(false);
+    await js("document.querySelector('.queue-row-density').click()");
+    await density(true);
+    await capture('dense');
+    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
+    await density(true);
+    await js("document.querySelector('.queue-row-density').click()");
+    await density(false);
+    if (!await js("document.documentElement.classList.contains('dark')")) await toggleTheme(true);
     for (const collapsed of [true, false]) {
       await queueKey('s');
       await wait(`document.querySelector('.workbench-sidebar').dataset.collapsed==='${collapsed}'`);

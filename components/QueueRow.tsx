@@ -1,8 +1,9 @@
 import { memo, useReducer, type ReactNode } from 'react';
-import { AlarmClock, ArrowRight, Check, ChevronDown, ChevronRight, Layers, Loader2, MessageSquare, Square, SquareCheck } from 'lucide-react';
+import { AlarmClock, ArrowRight, BookOpenCheck, ChevronDown, ChevronRight, Layers, Loader2, MessageSquare, Square, SquareCheck } from 'lucide-react';
 import { backLine } from '../lib/snooze';
 import { EntryActions, type EntryActionGroups } from './EntryActions';
 import { PrEntryActions, PrStarMarker } from './PrEntryActions';
+import { PrBadge } from './EntityBadge';
 import { PrLabels } from './PrLabels';
 import { QueueMetadata } from './QueueMetadata';
 import { PrStateIcon } from './PrStateIcon';
@@ -44,6 +45,7 @@ export interface QueueRowActions {
 
 interface Props {
   item: QueueItem;
+  dense: boolean;
   showSummaries: boolean;
   /** The keyboard selection. Part of the row's identity for memoization; `tabStop` derives from it. */
   focused: boolean;
@@ -72,7 +74,7 @@ declare global {
   }
 }
 
-export const QueueRow = memo(function QueueRow({ item, showSummaries, active, multiple, bulk, tabStop, expanded, selectedCount, account, filters, starredUrls, readStates, bulkMenu, actions }: Props) {
+export const QueueRow = memo(function QueueRow({ item, dense, showSummaries, active, multiple, bulk, tabStop, expanded, selectedCount, account, filters, starredUrls, readStates, bulkMenu, actions }: Props) {
   if (window.__countRenders) window.__queueRowRenders = (window.__queueRowRenders ?? 0) + 1;
   const tabs = useWorkspaceNavigation();
   // Menu content reads HomePage state when the menu opens, so render once more on open.
@@ -92,6 +94,20 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
   );
   const reply = s.members.some(m => !snoozed.includes(m.url) && item.responses?.[m.url]?.awaitingReply);
   const back = Object.values(item.back ?? {}).find((value) => !!value);
+  const explanation = item.review?.status === 'generating' ? 'Generating explanation'
+    : item.review?.status === 'completed' ? explanationStateLabel(item.review, opened)
+    : item.briefing?.status === 'generating' ? 'Generating briefing' : null;
+  const labels = <PrLabels members={s.members} limit={3} quiet />;
+  const stackCount = s.kind === 'stack' && <span className="queue-stack-count">{s.members.length} PRs</span>;
+  const context = <>
+    {explanation && <span className="queue-state" title={explanation}>
+      {item.review?.status === 'completed' ? <BookOpenCheck size={14} /> : <Loader2 size={13} className="animate-spin" />}
+      <span className="sr-only">{explanation}</span>
+    </span>}
+    {back && <span className="queue-snooze-back" title={backLine(back)}>
+      <AlarmClock size={13} aria-hidden="true" /><span className="sr-only">{backLine(back)}</span>
+    </span>}
+  </>;
   const selectionCheck = active ? <SquareCheck size={16} className="queue-selection-check" aria-hidden="true" /> : <Square size={16} className="queue-selection-check" aria-hidden="true" />;
   return (
     <div data-attention={item.attention} className={`queue-item ${active ? 'is-selected' : ''} ${item.unreadUrls?.length ? 'is-unread' : ''} ${item.briefing?.status === 'generating' ? 'is-briefing-generating' : ''}`}>
@@ -117,6 +133,7 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
           onClick={event => { if ((event.target as HTMLElement).closest('a,button')) return; actions.select(s.id, event); }}
           onDoubleClick={event => { if (event.shiftKey || event.metaKey || event.ctrlKey || (event.target as HTMLElement).closest('a,button')) return; actions.activate(item); }}>
         <div className="queue-row-heading">
+        {dense && <span className="queue-reference">{stackCount || <PrBadge url={s.members[0].url} number={s.members[0].number} title={s.title} />}</span>}
         <button
           className="queue-row-main"
           ref={(node) => actions.registerButton(s.id, node)}
@@ -150,41 +167,18 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
         >
           <span className="queue-title-line">
             <span className="queue-title" title={s.title}>{s.title}</span>
-            {s.kind === 'stack' && <span className="queue-stack-count">{s.members.length} PRs</span>}
-            <PrLabels members={s.members} limit={3} />
+            {dense ? <>{labels}{context}</> : stackCount}
           </span>
         </button>
         {s.kind !== 'stack' && <LocalPrBadge url={s.members[0].url} />}
         {/* The actions menu ends every row, whether or not the entry shows a status. */}
         {menu}
         </div>
-          <QueueMetadata onChecks={() => actions.openChecks(item)} subject={s} account={account} markers={markers(s.members)} attention={reply ? 'reply' : item.attention}>
-            {(item.review?.status === 'generating' ||
-              item.review?.status === 'completed' ||
-              item.briefing?.status === 'generating') && (
-              <span className={`queue-state ${item.attention === 'updated' ? 'needs-attention' : ''}`}>
-                {item.review?.status === 'generating' ? (
-                  <>
-                    <Loader2 size={13} className="animate-spin" />
-                    Generating explanation
-                  </>
-                ) : item.review?.status === 'completed' ? (
-                  <>
-                    <Check size={13} />
-                    {explanationStateLabel(item.review, opened)}
-                  </>
-                ) : item.briefing?.status === 'generating' ? (
-                  <>
-                    <Loader2 size={13} className="animate-spin" />
-                    Generating briefing
-                  </>
-                ) : null}
-              </span>
-            )}
+          <QueueMetadata dense={dense} onChecks={() => actions.openChecks(item)} subject={s} account={account} markers={markers(s.members)} attention={reply ? 'reply' : item.attention}>
+            {!dense && <>{labels}{context}</>}
+            {s.kind === 'stack' && matching.length < s.members.length && <span className="queue-stack-matches">{matching.length} of {s.members.length} PRs match</span>}
+            {s.kind === 'stack' && snoozed.length > 0 && <span className="queue-stack-matches">{snoozed.length} of {s.members.length} PRs snoozed</span>}
           </QueueMetadata>
-          {s.kind === 'stack' && matching.length < s.members.length && <span className="queue-stack-matches">{matching.length} of {s.members.length} PRs match</span>}
-          {s.kind === 'stack' && snoozed.length > 0 && <span className="queue-stack-matches">{snoozed.length} of {s.members.length} PRs snoozed</span>}
-          {back && <span className="queue-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(back)}</span>}
           {filters.involvement === 'response' && <div className="queue-response-reasons">{s.members.flatMap(member => {
             const response = item.responses?.[member.url];
             if (!response || !needsResponse(response) || !matching.includes(member.url)) return [];
@@ -203,12 +197,17 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
             <PrEntryActions key={m.url} {...actions.memberMenu(m)}>{menu => <div className={`queue-member ${readStates[m.url]?.unread.length && !snoozed.includes(m.url) ? 'is-unread' : ''} ${snoozed.includes(m.url) ? 'is-snoozed' : ''}`}>
               <PrStateIcon pr={m} size={17} className="queue-pr-icon" />
               <div className="queue-member-content">
-                <button className="queue-member-title" onClick={event => actions.openMember(item, m, event)}>
-                  <span className="truncate">{m.title}</span>
-                  <PrLabels members={[m]} />
-                </button>
-                <QueueMetadata onChecks={() => actions.openChecks(focusStackPr(item, m))} subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={account} markers={markers([m])} />
-                {snoozed.includes(m.url) && <span className="queue-member-snoozed"><AlarmClock size={12} aria-hidden="true" />Snoozed</span>}
+                <div className="queue-member-heading">
+                  {dense && <span className="queue-reference"><PrBadge url={m.url} number={m.number} title={m.title} /></span>}
+                  <button className="queue-member-title" onClick={event => actions.openMember(item, m, event)}>
+                    <span className="truncate">{m.title}</span>
+                    {dense && <PrLabels members={[m]} quiet />}
+                  </button>
+                  {snoozed.includes(m.url) && <span className="queue-member-snoozed" title="Snoozed"><AlarmClock size={12} aria-hidden="true" /><span className="sr-only">Snoozed</span></span>}
+                </div>
+                <QueueMetadata dense={dense} onChecks={() => actions.openChecks(focusStackPr(item, m))} subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={account} markers={markers([m])}>
+                  {!dense && <PrLabels members={[m]} quiet />}
+                </QueueMetadata>
               </div>
               <LocalPrBadge url={m.url} />
               {menu}

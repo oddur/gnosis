@@ -88,11 +88,12 @@ const attentionLabels = {
   reply: { icon: Reply, label: 'Needs reply' },
 };
 
-export function QueueMetadata({ subject, account, onChecks, attention, markers, children }: {
+export function QueueMetadata({ dense, subject, account, onChecks, attention, markers, children }: {
   subject: ReviewSubject;
   account: string | null;
   onChecks?: () => void;
   attention?: QueueItem['attention'] | 'reply';
+  dense: boolean;
   markers: ReactNode;
   children?: ReactNode;
 }) {
@@ -119,7 +120,7 @@ export function QueueMetadata({ subject, account, onChecks, attention, markers, 
         <div className="queue-meta">
           <RepositoryBadge repo={member.repo} />
           {!stack && <>
-            <PrBadge url={member.url} number={member.number} title={member.title} />
+            {!dense && <PrBadge url={member.url} number={member.number} title={member.title} />}
             <span className="sr-only"> opened {timeAgo(member.createdAt)} by </span>
           </>}
           {author && <>
@@ -138,7 +139,7 @@ export function QueueMetadata({ subject, account, onChecks, attention, markers, 
               <reason.icon size={14} aria-hidden="true" /><span>{reason.label}</span>
             </span>}
             {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} labelInTitle />}
-            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} labelInTitle />}
+            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} compact />}
             {rest.length > 0 && <span className="sr-only">{lead ? note : `${rest.join(', ')}.`}</span>}
           </span>
           <CheckControl onClick={onChecks}

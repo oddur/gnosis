@@ -769,7 +769,7 @@ void app.whenReady().then(async () => {
     );
     assert.ok(
       await js(
-        "document.querySelector('.queue-title-line .pr-label[title*=\"Something is not working\"]').title.includes('#120')"
+        "document.querySelector('.queue-row .queue-meta .pr-label[title*=\"Something is not working\"]').title.includes('#120')"
       )
     );
     await js(
@@ -781,7 +781,9 @@ void app.whenReady().then(async () => {
         await js(`Array.from(document.querySelectorAll('.pr-label')).every(label => {
         const style = getComputedStyle(label);
         const lum = color => color.match(/[0-9.]+/g).slice(0,3).map(Number).map(c => { c /= 255; return c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4; }).reduce((s,c,i) => s+c*[.2126,.7152,.0722][i],0);
-        const a=lum(style.color), b=lum(style.backgroundColor);
+        let surface=label;
+        while(surface.parentElement && getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)') surface=surface.parentElement;
+        const a=lum(style.color), b=lum(getComputedStyle(surface).backgroundColor);
         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05) >= 4.5;
       })`),
         true

@@ -54,6 +54,7 @@ import { starAction, prEntryActionGroups, type PrGenerationActionsFor } from '..
 import { MutedPrs } from '../../components/MutedPrs';
 import { SnoozedPrs } from '../../components/SnoozedPrs';
 import { runSnooze } from '../../components/SnoozePicker';
+import { backLine } from '../../lib/snooze';
 import { canSnooze, openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
 import { isMutedReview, type MutePrRequest } from '../../lib/muted-prs';
 import { setDiscussionAccount } from '../../lib/review-discussion-cache';
@@ -115,6 +116,8 @@ import {
   Sun,
   Moon,
   AlignLeft,
+  Rows3,
+  Rows4,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -561,6 +564,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const stackMembersId = useId();
   const [briefingFiltersOpen, setBriefingFiltersOpen] = useState(false);
   const briefingFilterId = useId();
+  const [dense, setDense] = useState(() => {
+    try { return localStorage.getItem('gnosis-queue-density') === 'dense'; } catch { return false; }
+  });
+  const toggleDensity = () => {
+    setDense(!dense);
+    try { localStorage.setItem('gnosis-queue-density', dense ? 'compact' : 'dense'); } catch { /* Optional preference. */ }
+  };
   const [showSummaries, setShowSummaries] = useState(() => {
     try { return localStorage.getItem('gnosis-queue-summaries') === 'true'; } catch { return false; }
   });
@@ -1411,6 +1421,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // The merge filter needs status for every candidate PR. Off, candidates are empty and nothing loads or subscribes.
   const mergeCandidates = useMemo(() => mergeFilterCandidates(queueItems, matchFilters, clock, login), [queueItems, matchFilters, clock, login]);
   const { states: mergeStates, phase: mergePhase } = useMergeFilter(auth?.login ?? null, mergeCandidates, filters.merge === 'conflicts');
+  const matchingCount = selectedItem?.subject.kind === 'stack'
+    ? matchingStackMembers(selectedItem, matchFilters, auth?.login, undefined, mergeStates).length : undefined;
   const mergeUnsettled = useMemo(() => countUnsettled(mergeCandidates, mergeStates), [mergeCandidates, mergeStates]);
   const { responseMembers, responseIncomplete } = useMemo(() => {
     const candidates = filters.involvement === 'response' ? queueItems.flatMap(item => item.subject.members
@@ -2198,12 +2210,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const id = item.subject.id, focused = selected === id;
     const active = selection.keys.size ? selection.keys.has(id) : focused;
     const bulk = multiple && active;
-    return <QueueRow key={id} item={item} showSummaries={showSummaries} focused={focused} active={active} multiple={multiple} bulk={bulk}
+    return <QueueRow key={id} item={item} dense={dense} showSummaries={showSummaries} focused={focused} active={active} multiple={multiple} bulk={bulk}
       tabStop={focused || fallbackTabStop === id} expanded={expanded.has(id)} selectedCount={selectedItems.length}
       account={statusAccount} filters={matchFilters} starredUrls={starredUrls} readStates={readStates}
       menuKey={menuKey} bulkMenu={bulk ? bulkMenu : undefined} actions={rowActions} />;
   // Selection keys are compared by content.
-  }, [selected, selectionSignature, showSummaries, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
+  }, [selected, selectionSignature, dense, showSummaries, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
   /** Opens a list: a sidebar entry, or one of the Review queue's views above its rows. */
   const openList = (id: SidebarSection | 'saved') => {
     leaveSubject();
@@ -2932,6 +2944,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             <PrListSortControl value={section === 'saved' ? savedSort : filters.sort} onChange={changeSort} savedReviews={section === 'saved'} disabled={viewBusy} />
             {section !== 'saved' && <QueueGroupControl value={filters.groupBy} onChange={groupBy => updateFilters({ groupBy })} disabled={viewBusy} />}
             {section !== 'saved' && (
+              <button type="button" className="queue-filter-toggle queue-row-density" aria-pressed={dense}
+                aria-label="Dense queue rows" title={dense ? 'Switch to Compact (two lines)' : 'Switch to Dense (one line)'}
+                onClick={toggleDensity}>
+                {dense ? <Rows4 size={15} /> : <Rows3 size={15} />}<span>{dense ? 'Dense' : 'Compact'}</span>
+              </button>
+            )}
+            {section !== 'saved' && (
               <button type="button" className="workbench-icon queue-density" aria-pressed={showSummaries}
                 aria-label="Inline summaries" aria-keyshortcuts="d" title={showSummaries ? 'Hide inline summaries (D)' : 'Show inline summaries (D)'}
                 onClick={toggleSummaries}><AlignLeft size={16} /></button>
@@ -2999,6 +3018,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           <div className="queue-content">
               <section
                 className="queue-list"
+                data-density={section === 'saved' ? undefined : dense ? 'dense' : 'compact'}
                 aria-label="Review queue"
                 ref={attachQueueScroll}
                 onScroll={(event) => {
@@ -3072,6 +3092,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 )
               ) : items.length ? (
                   <VirtualReviewQueue
+                    dense={dense}
                     showSummaries={showSummaries}
                     items={orderedItems}
                     groups={queueLayout.grouping}
@@ -3176,6 +3197,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     {' · '}{[...new Set(selectedItem.subject.members.map(m => m.repo))].join(', ')}
                     {' · '}{[...new Set(selectedItem.subject.members.map(m => m.author))].join(', ')}
                   </div>
+                  {matchingCount !== undefined && matchingCount < selectedItem.subject.members.length && (
+                    <p className="queue-stack-matches">{matchingCount} of {selectedItem.subject.members.length} PRs match</p>
+                  )}
+                  {!!selectedItem.snoozedUrls?.length && <p className="queue-stack-matches">{selectedItem.snoozedUrls.length} of {selectedItem.subject.members.length} PRs snoozed</p>}
+                  {Object.entries(selectedItem.back ?? {}).map(([url, back]) => back && (
+                    <p key={url} className="queue-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(back)}</p>
+                  ))}
                   {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
                     <section className="saved-briefing" aria-label="Saved review summary">
                       <h3>From saved review</h3>

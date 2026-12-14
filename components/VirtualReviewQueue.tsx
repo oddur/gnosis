@@ -51,6 +51,7 @@ function useScrollMargin(scrollElement: HTMLElement | null, container: RefObject
 
 interface Props {
   items: QueueItem[];
+  dense: boolean;
   showSummaries: boolean;
   selected: string | null;
   scrollElement: HTMLElement | null;
@@ -86,7 +87,7 @@ function GroupHeading({ group, onToggle }: { group: QueueGroup; onToggle?: (key:
 }
 
 /** Keep expanded stacks measured and the keyboard selection mounted in large queues. */
-export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, showSummaries, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
+export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, dense, showSummaries, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   // Without groups, one line per entry, as before. Grouped, a heading line before each group's entries.
@@ -130,7 +131,8 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, show
     count: lines.length,
     getScrollElement: () => scrollElement,
     getItemKey: rowKey,
-    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 : showSummaries && lines[index]?.item.briefing?.summary ? 84 : 54,
+    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 :
+      (dense ? 35 : 52) + (showSummaries && lines[index]?.item.briefing?.summary ? 30 : 0),
     overscan: 5,
     enabled: virtual,
     initialOffset,
@@ -152,6 +154,16 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, show
       ])].sort((a, b) => a - b);
     },
   });
+  // A density change invalidates offscreen measurements too. Keep the same entry at the top.
+  const previousDensity = useRef(dense);
+  useLayoutEffect(() => {
+    if (previousDensity.current === dense) return;
+    previousDensity.current = dense;
+    if (!virtual || !scrollElement) return;
+    const anchor = virtualizer.getVirtualItemForOffset(scrollElement.scrollTop);
+    virtualizer.measure();
+    if (anchor && scrollElement.scrollTop > 0) virtualizer.scrollToIndex(anchor.index, { align: 'start' });
+  }, [dense, virtual, scrollElement, virtualizer]);
   useVirtualizerSettled('queue-list', virtualizer, virtual);
   // Whether the pointer rests on the list, from where it moves, not from leave events: when sync replaces the element
   // under the pointer, the browser sends no leave event for the list once the pointer goes. Only a pointer the reader
