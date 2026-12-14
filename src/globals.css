@@ -7190,37 +7190,56 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .morning { display:flex; flex-direction:column; }
 .morning-section { min-width:0; }
 
-/* Triage (lib/triage.ts): the guided session (#596) as its own page. The list of steps beside the selected step's
-   card, on the Overview's left edge. The list is one quiet line per step, grouped under the sidebar's small group
-   headings; the card is one surface, not a stack of cards: hairlines between its parts, the depth suggestion on a
-   quiet band, and the primary action first in the action row. Narrow, the list folds to one line above the card. */
-.triage { flex:1; min-height:0; max-width:calc(var(--overview-content) + 48px); margin:0 auto 0 max(0px, calc((100cqi - var(--overview-content)) / 2 - 24px)); padding:4px 24px 32px; }
-.triage-body { display:grid; grid-template-columns:minmax(280px, min(440px, 38%)) minmax(0, 760px); align-items:start; gap:24px; outline:none; }
-.triage[data-narrow] .triage-body { grid-template-columns:minmax(0, 760px); gap:12px; }
-.triage-card { min-width:0; display:flex; flex-direction:column; gap:16px; }
-/* The list stays in view beside a long card, and scrolls on its own. */
-.triage-list { position:sticky; top:0; display:flex; flex-direction:column; gap:16px; max-height:calc(100vh - 180px); overflow:auto; overscroll-behavior:contain; padding-right:4px; }
-.triage-group-heading { display:flex; align-items:baseline; gap:6px; padding:0 8px 4px; font-size:var(--type-caption); font-weight:500; line-height:1.45; color:var(--muted-foreground); }
-.triage-group-count { margin-left:auto; font-variant-numeric:tabular-nums; }
-.triage-group ul { display:flex; flex-direction:column; gap:1px; }
+/* Triage has three independent regions. Only the list and the selected step's content scroll. */
+.overview[data-triage-page] .overview-body { display:flex; flex-direction:column; padding:0; scrollbar-gutter:auto; }
+.overview[data-triage-page] .overview-toolbar { align-items:center; padding:12px 20px; min-height:58px; }
+.overview[data-triage-page] .overview-toolbar > div:first-child { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 16px; }
+.overview[data-triage-page] .overview-toolbar p.overview-since { margin:0; font-variant-numeric:tabular-nums; }
+.triage-progress { height:1px; flex:none; background:var(--border); }
+.triage-progress > div { height:100%; background:var(--color-success); }
+.triage-tools { display:flex; align-items:center; gap:2px; }
+.triage-tools .workbench-icon:disabled { opacity:.45; }
+.triage-tools [data-triage-help] { margin-right:12px; }
+.triage-popover:is(.triage-shortcuts, .triage-find) { max-height:min(65vh, 480px); overflow:auto; padding:12px; font-size:var(--type-control); box-shadow:0 8px 22px rgb(0 0 0 / .15); }
+.triage-shortcuts { width:min(278px, 90vw); }
+.triage-shortcuts h2 { font-weight:600; margin-bottom:8px; }
+.triage-shortcuts dl > div { display:flex; justify-content:space-between; padding:4px 0; }
+.triage-shortcuts kbd { color:var(--muted-foreground); }
+.triage-find input { position:sticky; top:0; width:100%; background:var(--background); border:1px solid var(--border); padding:6px 8px; border-radius:5px; margin-bottom:8px; }
+.triage-find button { display:flex; flex-direction:column; align-items:stretch; width:100%; text-align:left; padding:6px; border-radius:4px; }
+.triage-find button:hover { background:var(--secondary); }
+.triage-find button > * { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.triage-find small { font-size:var(--type-caption); color:var(--muted-foreground); }
+.triage { flex:1; min-height:0; display:flex; }
+.triage-body { flex:1; display:grid; grid-template-columns:clamp(300px,32%,460px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); outline:none; }
+.triage[data-narrow] .triage-body { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+.triage-card { min-width:0; display:flex; flex-direction:column; overflow:auto; }
+.triage-list { container:triage-list / inline-size; min-width:0; overflow:auto; overscroll-behavior:contain; scroll-padding-top:34px; }
+.triage-body > .triage-list { border-right:1px solid var(--border); }
+.triage-group-heading { display:flex; align-items:baseline; gap:8px; font-size:var(--type-caption); font-weight:500; line-height:1.45; color:var(--foreground); }
+.triage-group > .triage-group-heading { position:sticky; top:0; z-index:1; padding:8px 16px; background:var(--secondary); }
+.triage-group-count { font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
+.triage-row-age { float:right; margin-left:6px; font-variant-numeric:tabular-nums; }
 /* Handled today: its heading is the fold's button, the same caption type as the other headings. */
 .triage-group-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:6px; margin:-2px -4px; padding:2px 4px; border-radius:4px; font:inherit; color:inherit; text-align:left; }
 .triage-group-toggle:hover { color:var(--foreground); background:var(--secondary); }
 .triage-group-chevron { flex:none; transition:transform 120ms ease-out; }
 .triage-group-toggle[aria-expanded=true] .triage-group-chevron { transform:rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .triage-group-chevron { transition:none; } }
-.triage-row { width:100%; display:flex; align-items:flex-start; gap:8px; padding:5px 8px; border-radius:5px; text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
+.triage-row { width:100%; display:flex; align-items:center; gap:10px; min-height:56px; padding:9px 14px; border-bottom:1px solid var(--border); text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
 .triage-row:hover { background:var(--secondary); }
-.triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent); }
-/* Forced colours drop the tint and the ring: an outline keeps the current row marked (DESIGN.md, No side-stripe indicators). */
+.triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); }
+/* Forced colours drop the tint: an outline keeps the current row marked (DESIGN.md, No side-stripe indicators). */
 @media (forced-colors: active) { .triage-row[aria-current=true] { outline:2px solid Highlight; outline-offset:-2px; } }
 .triage-mark { flex:none; width:14px; height:1.4em; display:inline-flex; align-items:center; justify-content:center; color:var(--muted-foreground); }
 /* Two lines: the title, then a quiet "repo #number · kind". */
 .triage-row-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
 .triage-row[data-open] .triage-mark { color:var(--primary); }
-.triage-row[data-outcome=done] .triage-mark { color:var(--color-success); }
+.triage-row[data-open][data-kind=fix] .triage-mark { color:var(--color-danger); }
+.triage-row[data-open]:is([data-kind=reply], [data-kind=changes]) .triage-mark { color:var(--color-info); }
+.triage-row[data-open][data-kind=merge] .triage-mark, .triage-row[data-outcome=done] .triage-mark { color:var(--color-success); }
 .triage-row[data-outcome=parked] .triage-mark { color:var(--color-warning); }
-.triage-row-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.triage-row-title { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* Handled steps step back: their mark says what happened, their title goes quiet. */
 .triage-row:not([data-open]) .triage-row-title { color:var(--muted-foreground); }
 .triage-row[aria-current=true] .triage-row-title { color:inherit; }
@@ -7241,8 +7260,19 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .triage-row[aria-current=true] .triage-badge:is([data-triage-badge=updated], [data-triage-badge=ready]) { background:var(--card); color:var(--card-foreground); }
 .triage-more { margin:4px 0 0 30px; padding:2px 0; font-size:var(--type-caption); color:var(--muted-foreground); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); text-underline-offset:3px; }
 .triage-more:hover { color:var(--foreground); }
-/* Narrow: one line above the card, "3 of 9 · Next up", that opens the list as a popover. */
-.triage-strip { display:flex; }
+@container triage-list (max-width:290px) {
+  .triage-row { padding-inline:8px; gap:8px; }
+  .triage-badge { padding-inline:4px; }
+}
+/* At narrow widths, show adjacent steps and keep the full grouped list in a popover. */
+.triage-strip { display:flex; align-items:center; gap:4px; padding:4px 10px; border-bottom:1px solid var(--border); }
+.triage-neighbor { flex:1; min-width:0; text-align:left; padding:6px 10px; border-radius:5px; font-size:var(--type-control); }
+.triage-neighbor > * { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.triage-neighbor small { font-size:var(--type-caption); color:var(--muted-foreground); }
+.triage-neighbor:hover { background:var(--secondary); }
+.triage-neighbor[aria-current] { background:var(--accent); color:var(--accent-foreground); }
+.triage-neighbor[aria-current] small { color:inherit; }
+@container overview (max-width:620px) { .triage-neighbor:not([aria-current]) { display:none; } }
 .triage-strip-trigger { display:inline-flex; align-items:center; gap:8px; min-height:30px; padding:4px 10px; border:1px solid var(--border); border-radius:6px; background:var(--card); font-size:var(--type-control); color:var(--foreground); }
 .triage-strip-trigger:hover { background:var(--secondary); }
 .triage-strip-position { font-variant-numeric:tabular-nums; }
@@ -7251,7 +7281,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .triage-popover { z-index:50; width:min(420px, calc(100vw - 32px)); padding:8px 4px; border:1px solid var(--border); border-radius:8px; background:var(--popover); color:var(--popover-foreground); }
 .triage-popover .triage-list { position:static; max-height:min(60vh, 480px); }
 /* Nothing left open: the day in plain facts. */
-.triage-done { display:flex; flex-direction:column; gap:16px; padding:16px 20px; border:1px solid var(--border); border-radius:var(--radius-card, 10.4px); background:var(--card); }
+.triage-done { display:flex; flex-direction:column; gap:16px; }
 .triage-done-heading { font-size:var(--type-panel-title); font-weight:650; line-height:1.35; letter-spacing:-0.02em; }
 .triage-done-tally { font-size:var(--type-body); line-height:1.5; color:var(--foreground); }
 .triage-done-group .triage-group-heading { padding-inline:0; }
@@ -7264,29 +7294,60 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 /* Focus inside Triage: a solid 2px ring (≥3:1 on card and page), not the shared Button's faint 3px halo (#596). */
 .triage-body :focus-visible, .session-bar :focus-visible, .triage-popover :focus-visible { outline:2px solid var(--ring); outline-offset:2px; box-shadow:none; }
 .triage-body:focus-visible { outline:none; }
-.guided-step { display:flex; flex-direction:column; border:1px solid var(--border); border-radius:var(--radius-card, 10.4px); background:var(--card); }
-.guided-step > * { padding:16px 20px; }
-.guided-step > * + * { border-top:1px solid var(--border); }
-.guided-step-identity { display:flex; flex-direction:column; gap:6px; padding-bottom:18px; }
-/* The ref line: the PR on the left, its author and size on the right. Both sides shrink, the repository and the
+.guided-step { --inset:max(clamp(16px, 2.5cqi, 36px), calc((100% - 846px) / 2)); flex:1; min-height:0; display:flex; flex-direction:column; }
+.guided-step-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:20px var(--inset) 28px; scroll-padding:16px; }
+.guided-step-scroll > * + * { margin-top:18px; }
+.guided-step-scroll .guided-step-block[data-inline] { flex-direction:row; align-items:center; gap:12px; flex-wrap:wrap; }
+.guided-step-block[data-inline] > ul { flex:1 1 255px; min-width:0; }
+.guided-step[data-kept] > :not(.guided-step-actions), .triage-done { padding:20px var(--inset, 24px); }
+.guided-step[data-kept] { min-height:min-content; }
+.guided-step-identity { display:flex; flex-direction:column; gap:6px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+.guided-briefing summary { cursor:pointer; display:flex; align-items:center; gap:6px; list-style:none; }
+.guided-briefing summary::-webkit-details-marker { display:none; }
+.guided-briefing summary svg:last-child { margin-left:auto; color:var(--muted-foreground); }
+.guided-briefing[open] summary svg:last-child { transform:rotate(180deg); }
+.guided-step-heading > :is(button,span) { margin-left:auto; color:var(--muted-foreground); font-weight:400; }
+.triage-stack h3, .triage-changes h3, .triage-changes button, .triage-stack button { display:flex; align-items:center; gap:8px; }
+.triage-stack button, .triage-preview > button, .triage-paths li { width:100%; padding:6px 10px; text-align:left; font-size:var(--type-control); }
+.triage-stack button { border-radius:5px; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.triage-stack button span:nth-child(3), .triage-preview button span:first-of-type { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--foreground); }
+.triage-stack button[aria-current] { background:var(--accent); color:var(--accent-foreground); }
+.triage-stack button[aria-current] span { color:inherit; }
+.triage-stack button:hover, .triage-preview > button:hover { background:var(--secondary); color:var(--foreground); }
+.triage-changes h3 button:hover { color:var(--foreground); }
+.triage-preview { min-width:0; overflow:hidden; border:1px solid var(--border); border-radius:6px; }
+.triage-preview > button { padding:9px 12px; background:var(--secondary); color:var(--muted-foreground); font-size:var(--type-caption); }
+.triage-preview > button:focus-visible { outline-offset:-2px; }
+.triage-preview .review-file-group { margin:0; border:0; border-radius:0; }
+.triage-paths li { padding-inline:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-family:var(--font-mono); color:var(--muted-foreground); }
+@container overview (max-width:760px) {
+  .overview[data-triage-page] .overview-toolbar { padding:10px 14px; flex-wrap:wrap; gap:4px; }
+  .overview[data-triage-page] .overview-freshness-group { flex-wrap:wrap; flex-shrink:1; }
+}
+@container overview (max-width:560px) {
+  .guided-step-identity .guided-step-facts { flex-wrap:wrap; row-gap:4px; }
+  .guided-step-identity .guided-step-facts li { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+}
+/* The ref line: the PR, its author and size. Both sides shrink, the repository and the
    author truncate first; the icon, the number and the size never shrink, so nothing on the line overlaps. */
 .guided-step-ref { display:flex; align-items:center; gap:12px; min-width:0; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); white-space:nowrap; }
 .guided-step-id { display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; }
 .guided-step-ref .morning-icon { display:inline-flex; }
 .guided-step-repo, .guided-step-author { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .guided-step-number, .guided-step-size { flex:none; font-variant-numeric:tabular-nums; }
-.guided-step-by { display:inline-flex; align-items:center; flex:0 1 auto; min-width:0; margin-left:auto; }
+.guided-step-by { display:inline-flex; align-items:center; flex:0 1 auto; min-width:0; margin-left:-6px; }
+.guided-step-ref .is-avatar { flex:none; margin-left:2px; }
+.guided-step-ref .workbench-icon { margin-left:auto; flex:none; }
 .guided-step-size::before { content:"·"; margin:0 6px; }
 /* Files by kind of work, on their own line: it wraps between kinds, never inside one, the dot ending the line. */
 .guided-step-mix { min-width:0; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .guided-step-mix > span { white-space:nowrap; }
-.guided-step-title { min-width:0; font-size:var(--type-panel-title); font-weight:650; line-height:1.35; letter-spacing:-0.02em; text-wrap:balance; overflow-wrap:anywhere; }
+.guided-step-title { min-width:0; font-size:var(--type-topic-title); font-weight:650; line-height:1.35; letter-spacing:-0.02em; text-wrap:balance; overflow-wrap:anywhere; }
 .guided-step-add { color:var(--color-success); }
 .guided-step-del { color:var(--color-danger); }
 /* What the PR is: the briefing's sentence or the description's start, at the reading size, under the title. */
-.guided-step-about { max-width:62ch; margin-top:2px; font-size:var(--type-body); line-height:1.6; color:var(--foreground); text-wrap:pretty; }
+.guided-step-about { max-width:72ch; overflow-wrap:anywhere; margin-top:6px; font-size:var(--type-body); line-height:1.6; color:var(--foreground); text-wrap:pretty; }
 .guided-step-about:not([data-generated]) { color:var(--muted-foreground); }
-.guided-step-about-label { display:inline-flex; align-items:center; gap:4px; margin-right:8px; padding:0 6px; border-radius:4px; vertical-align:1px; font-size:var(--type-caption); font-weight:500; line-height:1.6; color:var(--accent-foreground); background:var(--accent); }
 /* The facts row: one line of what Gnosis read (checks, wait, reviewers, files); what it hasn't read says so. */
 .guided-step-facts { display:flex; flex-wrap:nowrap; align-items:center; gap:0 8px; min-width:0; margin-top:4px; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .guided-step-facts li { display:inline-flex; align-items:center; gap:4px; flex:none; white-space:nowrap; }
@@ -7299,14 +7360,14 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .guided-step-facts li[data-tone=success] > svg { color:var(--color-success); }
 .guided-step-facts li[data-unknown] { font-style:italic; }
 .guided-step-where { display:block; margin-top:2px; font-family:var(--font-mono); font-size:var(--type-caption); color:var(--muted-foreground); }
-.guided-step-status { display:flex; align-items:center; gap:8px; font-size:var(--type-control); line-height:1.5; }
+.guided-step-status { padding:8px 12px; display:flex; align-items:center; gap:8px; font-size:var(--type-control); line-height:1.5; }
 .guided-step-status[data-tone=success] { color:var(--color-success); background:var(--status-success-bg); }
 .guided-step-status[data-tone=danger] { align-items:flex-start; color:var(--color-danger); background:var(--status-danger-bg); }
 .guided-step-status[data-tone=danger] > svg { margin-top:3px; flex:none; }
 .guided-step-status[data-tone=neutral] { color:var(--muted-foreground); background:var(--secondary); }
 .guided-step-status[data-tone=attention] { color:var(--color-warning); background:var(--status-warning-bg); }
 .guided-step-block { display:flex; flex-direction:column; gap:8px; }
-.guided-step-heading { font-size:var(--type-control); font-weight:600; line-height:1.5; letter-spacing:.01em; color:var(--muted-foreground); }
+.guided-step-heading { font-size:var(--type-control); font-weight:600; line-height:1.5; color:var(--strong); }
 .guided-step-quiet { font-size:var(--type-control); line-height:1.5; color:var(--muted-foreground); }
 .guided-step-digest, .guided-step-blockers { display:flex; flex-direction:column; gap:6px; }
 .guided-step-digest li { display:grid; grid-template-columns:16px 1fr; gap:8px; font-size:var(--type-body); line-height:1.5; max-width:75ch; }
@@ -7336,8 +7397,8 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .guided-step-cause { min-width:0; padding-top:1px; }
 .guided-step-owner { align-self:center; font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; }
 .guided-step-fix { align-self:center; display:inline-flex; }
-/* The last part of the step: why this depth, then the buttons, the primary first and Open full PR always beside it. */
-.guided-step-actions { display:flex; flex-direction:column; gap:12px; background:var(--secondary); border-radius:0 0 var(--radius-card) var(--radius-card); }
+/* Keep the actions in reach as the reader scrolls the details. */
+.guided-step-actions { display:flex; flex-direction:column; gap:8px; margin-top:auto; padding:12px var(--inset); border-top:1px solid var(--border); max-height:50%; overflow:auto; }
 .guided-step-depth { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:var(--type-control); line-height:1.5; color:var(--muted-foreground); }
 .guided-step-depth > svg { flex:none; }
 .guided-step-depth[data-depth=deep] > svg { color:var(--primary); }

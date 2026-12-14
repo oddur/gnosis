@@ -130,7 +130,8 @@ void app.whenReady().then(async () => {
     step = 'list and card';
     await onStep(321);
     assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['merge', 3], ['fix', 1], ['decide', 2]]);
-    assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
+    assert.match(await js<string>(`document.querySelector('${STEP} details[open] .guided-step-about').textContent`), /^Streams each build step/, 'The briefing starts expanded');
+    await wait(`document.querySelector('${STEP} [data-triage-preview] > button span')?.textContent === 'src/build/log-stream.ts'`);
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
     await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
@@ -141,6 +142,24 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '5');
     assert.equal(await js(`!!document.querySelector('${HANDLED}')`), false);
     await capture('triage-list-card');
+
+    step = 'step search and navigation';
+    await js(`document.querySelector('${P} [data-triage-help]').click()`);
+    await wait(`!!document.querySelector('.triage-shortcuts')`);
+    await key('Escape');
+    await wait(`!document.querySelector('.triage-shortcuts')`);
+    await home();
+    await js(`document.querySelector('${P} .triage-tools [aria-label="Find a step"]').click()`);
+    await wait(`document.activeElement?.matches('.triage-find input')`);
+    await type('#324');
+    await wait(`document.querySelectorAll('.triage-find button').length === 1`);
+    await key('Enter');
+    await onStep(324);
+    await home();
+    await js(`document.querySelector('${P} .triage-tools [aria-label="Previous step"]').click()`);
+    await onStep(321);
+    await home();
+    assert.deepEqual(await outcomes(), Array(11).fill(''));
 
     step = 'j and k';
     // j and k move the list, and the card follows; ↓ and ↑ do the same.
@@ -262,6 +281,7 @@ void app.whenReady().then(async () => {
     // the keyboard back to Triage.
     await js(`document.querySelector('${ROWS}[data-triage-row$="|#308"]').click()`);
     await onStep(308);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${STEP} .triage-stack button')].map(b => b.querySelector('span').textContent)`), ['#308', '#309']);
     assert.equal(await js(`!!document.querySelector('${STEP} [data-session-mute]')`), false, 'No Mute on your own PR');
     await home();
     await key('Enter');
@@ -369,6 +389,7 @@ void app.whenReady().then(async () => {
     await capture('triage-narrow-popover');
     await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
     await onStepNarrow(324);
+    await wait(`document.querySelector('${TRIAGE} .triage-neighbor[aria-current=true] small')?.textContent.includes('#324')`);
     // The strip counts what the heading counts: one number of open steps, never a position among every line.
     const strip = await js<string>(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`);
     const summary = await js<string>(`document.querySelector('${P} [data-triage-summary]').textContent`);
@@ -515,7 +536,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js<string[]>(NO_WRAP(ROWS)), [], 'Badges in dark');
     await capture('triage-badges-dark');
     await js("document.documentElement.classList.remove('dark')");
-    // The list's narrowest column (280px, components/TriagePage.tsx's grid): two badges still fit on one line.
+    // Even squeezed to 280px, two badges still fit on one line.
     await js(`document.querySelector('${TRIAGE} [data-triage-list]').style.width = '280px'`);
     await wait(`Math.round(document.querySelector('${TRIAGE} [data-triage-list]').getBoundingClientRect().width) === 280`);
     assert.deepEqual(await js<string[]>(NO_WRAP(ROWS)), [], 'Badges in a 280px list');

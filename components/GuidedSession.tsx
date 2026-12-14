@@ -1,5 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { AlarmClock, ChevronDown, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
+import { Fragment, lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { AlarmClock, ArrowUpRight, FileCode, GitPullRequest, ChevronDown, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
+import { stackDependencyOrder } from '../lib/stack-overview';
+import type { DiffHunk } from '../lib/types';
 import { Button } from './ui/button';
 import { toast } from './ui/toast';
 import { DropdownMenu } from 'radix-ui';
@@ -12,6 +14,8 @@ import type { KeptStep, TriageAct } from '../lib/triage';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { SinceEvent } from '../lib/since-log';
 import type { WaitingReply } from '../lib/use-morning';
+
+const TriageDiff = lazy(() => import('./TriageDiff'));
 
 /** Where a step's button takes the reader: the PR's review, its summary, its conflicts, or GitHub (its checks page). */
 /** `update`: Changes at the first file not viewed since, the nearest Gnosis has to a since-your-review diff. */
@@ -45,6 +49,10 @@ export interface GuidedSessionProps {
   done: ReactNode;
   /** What the depth rules read beyond the step: its paths, its author's association. */
   depthContext: (step: SessionStep) => DepthContext;
+  preview: DiffHunk | undefined;
+  previewPaths: readonly string[] | undefined;
+  stack: readonly SessionStep['member'][];
+  onOpenMember: (url: string) => void;
   /** The PR's changed files by kind of work, "44 impl · 7 tests · 2 build" (lib/file-categories.ts); undefined unread. */
   changeMix?: (step: SessionStep) => readonly string[] | undefined;
   login: string;
@@ -439,238 +447,278 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   const others = digest.lines.filter((line) => line.quote === undefined);
   return (
     <article ref={card} className="guided-step" aria-labelledby={`step-${step.id}-title`} data-session-step={step.id} data-kind={step.kind}>
-      <div className="guided-step-identity">
-        <p className="guided-step-ref">
-          {renderIdentity(step)}
-          <span className="guided-step-by">
-            <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
-            <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
-          </span>
-        </p>
-        {/* Its own line under the ref, wrapping between kinds of work, never inside one: a long mix stays in the card. */}
-        {mix?.length ? (
-          <p className="guided-step-mix" data-session-mix title={`Changed files by kind of work: ${mix.join(' · ')}`}>
-            {/* The dot keeps to the kind before it (a no-break space), so a wrapped line ends with it; copied text reads as one line. */}
-            {mix.map((part, i) => (
-              <Fragment key={part}>
-                <span>{part}</span>
-                {i < mix.length - 1 && '\u00a0· '}
-              </Fragment>
-            ))}
+      <div className="guided-step-scroll">
+        <div className="guided-step-identity">
+          <p className="guided-step-ref">
+            {renderIdentity(step)}
+            <span className="guided-step-by">
+              <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
+              <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
+            </span>
+            <button type="button" className="workbench-icon" aria-label="Open PR summary" title="Open PR · O" onClick={() => full('summary')}>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </button>
           </p>
-        ) : null}
-        <h2 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h2>
-        {summary && (
-          <p className="guided-step-about" data-generated={summary.generated || undefined}>
-            {summary.generated && (
-              <span className="guided-step-about-label" title="From the PR's briefing, written by a model. Check it against the code.">
-                <Bot size={12} aria-hidden="true" />
-                Briefing
-              </span>
-            )}
-            {summary.text}
-          </p>
-        )}
-        <ul className="guided-step-facts" aria-label="Facts" data-session-facts>
-          {facts.map((fact) => (
-            <li key={fact.key} data-fact={fact.key} data-tone={fact.tone} data-unknown={fact.unknown || undefined} title={fact.title}>
-              {fact.key === 'checks' && !fact.unknown && (fact.tone === 'danger' ? <CircleAlert size={12} aria-hidden="true" /> : fact.tone === 'success' ? <CircleCheck size={12} aria-hidden="true" /> : <Clock3 size={12} aria-hidden="true" />)}
-              {fact.text}
-            </li>
-          ))}
-        </ul>
-      </div>
-      {gone && (
-        <p className="guided-step-status" data-tone={setAside(outcome) ? 'neutral' : 'success'} role="status">
-          {outcome === 'snoozed' ? <AlarmClock size={14} aria-hidden="true" /> : outcome === 'muted' ? <VolumeX size={14} aria-hidden="true" /> : <CircleCheck size={14} aria-hidden="true" />}
-          {outcome === 'snoozed' ? 'Snoozed: off your list until the time you picked.' : outcome === 'muted' ? 'Muted: you no longer follow it. Unmute it from Muted PRs.' : (props.note ?? 'Moved on: it left your list.')}
-        </p>
-      )}
-      {park && !gone && (
-        <p className="guided-step-status" data-tone="neutral" role="status" data-session-parked={park.action}>
-          <Hourglass size={14} aria-hidden="true" />
-          {park.action === 'rerun-failed' ? 'Rerun requested.' : 'Branch update requested.'} Triage went on; this PR is open again here when{' '}
-          {park.action === 'rerun-failed' ? 'the checks finish' : 'the new head’s checks finish'}.
-        </p>
-      )}
-      {settled && !park && !gone && (
-        <p className="guided-step-status" data-tone={settled.tone} role="status" data-session-result={settled.outcome}>
-          {settled.tone === 'success' ? <CircleCheck size={14} aria-hidden="true" /> : <CircleAlert size={14} aria-hidden="true" />}
-          {settled.text}
-        </p>
-      )}
-      <div className="guided-step-block">
-        <h3 className="guided-step-heading">{newHeading(digest.lead)}</h3>
-        {others.length === 0 && !waiting ? (
-          <p className="guided-step-quiet">{step.kind === 'rereview' ? 'New commits since your review. Gnosis can’t tell yet what they change.' : 'Nothing new that Gnosis can see.'}</p>
-        ) : (
-          others.length > 0 && (
-            <ul className="guided-step-digest">
-              {others.map((line) => {
-                const Icon = TONE_ICON[line.tone];
-                return (
-                  <li key={line.text} data-tone={line.tone}>
-                    <Icon size={14} aria-hidden="true" />
-                    <span>{line.text}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          )
-        )}
-        {waiting && (
-          <div className="guided-step-thread" data-session-thread>
-            <p className="guided-step-said">
-              <MessageSquare size={14} aria-hidden="true" />
-              <span>
-                <strong>{waiting.author}</strong>{sent ? ' wrote' : ' is waiting on your reply'}
-                <q className="guided-step-quote">{plainText(waiting.text)}</q>
-                {waiting.path && <code className="guided-step-where" data-session-where>{waiting.path}{waiting.line ? `:${waiting.line}` : ''}</code>}
-              </span>
+          <h2 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h2>
+          {/* Its own line under the title, wrapping between kinds of work, never inside one: a long mix stays in the card. */}
+          {mix?.length ? (
+            <p className="guided-step-mix" data-session-mix title={`Changed files by kind of work: ${mix.join(' · ')}`}>
+              {/* The dot keeps to the kind before it (a no-break space), so a wrapped line ends with it; copied text reads as one line. */}
+              {mix.map((part, i) => (
+                <Fragment key={part}>
+                  <span>{part}</span>
+                  {i < mix.length - 1 && '\u00a0· '}
+                </Fragment>
+              ))}
             </p>
-            {sent && (
-              <p className="guided-step-said" data-sent role="status">
-                <CircleCheck size={14} aria-hidden="true" />
-                <span>
-                  <strong>You replied</strong>
-                  {resolveToo ? ' and resolved the thread' : ''}
-                  <q className="guided-step-quote">{sent}</q>
-                </span>
-              </p>
-            )}
-            {replyHere && (
-              <div className="guided-step-compose">
-                <textarea
-                  data-session-primary={!inline || undefined}
-                  aria-label={`Reply to ${waiting.author}`}
-                  placeholder={`Reply to ${waiting.author}…`}
-                  rows={2}
-                  value={replyText}
-                  disabled={busy === 'reply'}
-                  onChange={(event) => setReplyText(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                      event.preventDefault();
-                      sendReply();
-                    } else if (event.key === 'Escape') {
-                      event.preventDefault();
-                      event.currentTarget.closest<HTMLElement>('[data-guided-session]')?.focus();
-                    }
-                  }}
-                />
-                <div className="guided-step-compose-actions">
-                  <Button size="sm" disabled={!replyText.trim() || !!busy} onClick={sendReply}>
-                    {busy === 'reply' ? 'Sending…' : 'Reply'}
-                    <kbd>⌘↵</kbd>
-                  </Button>
-                  {waiting.canResolve && (
-                    <label className="guided-step-check">
-                      <input type="checkbox" checked={resolveToo} onChange={(event) => setResolveToo(event.target.checked)} />
-                      and resolve the thread
-                    </label>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-      {evidence && !gone && (
-        <div className="guided-step-block" data-session-evidence>
-          <h3 className="guided-step-heading">Stuck for over a week</h3>
-          <ul className="guided-step-digest">
-            {evidence.lines.map((text) => (
-              <li key={text} data-tone="neutral">
-                <Clock3 size={14} aria-hidden="true" />
-                <span>{text}</span>
+          ) : null}
+          <ul className="guided-step-facts" aria-label="Facts" data-session-facts>
+            {facts.map((fact) => (
+              <li key={fact.key} data-fact={fact.key} data-tone={fact.tone} data-unknown={fact.unknown || undefined} title={fact.title}>
+                {fact.key === 'checks' && !fact.unknown && (fact.tone === 'danger' ? <CircleAlert size={12} aria-hidden="true" /> : fact.tone === 'success' ? <CircleCheck size={12} aria-hidden="true" /> : <Clock3 size={12} aria-hidden="true" />)}
+                {fact.text}
               </li>
             ))}
           </ul>
         </div>
-      )}
-      {!gone && <div className="guided-step-block">
-        <h3 className="guided-step-heading">{blockers.length ? 'Blocking the merge' : signals?.readiness ? 'Nothing blocks the merge' : 'Merge status'}</h3>
-        {blockers.length > 0 ? (
-          <ul className="guided-step-blockers">
-            {blockers.map((blocker) => {
-              const Icon = BLOCKER_ICON[blocker.action.kind];
-              const owner = OWNER_LABEL[blocker.owner];
-              const action = blockerAction(blocker);
-              return (
-                <li key={blocker.cause} data-blocker={blocker.action.kind}>
-                  <Icon size={14} aria-hidden="true" />
-                  <span className="guided-step-cause">{blocker.cause}</span>
-                  {owner && <span className="guided-step-owner">{owner}</span>}
-                  {action && <span className="guided-step-fix">{action}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          !signals?.readiness && <p className="guided-step-quiet">Not read yet. Gnosis reads it in the background.</p>
+        {summary && (
+          <details className="guided-briefing" open>
+            <summary className="guided-step-heading">
+              {summary.generated ? <><Bot size={13} aria-hidden="true" /> Briefing</> : 'Description'}
+              <ChevronDown size={14} aria-hidden="true" />
+            </summary>
+            <p className="guided-step-about" data-generated={summary.generated || undefined}>{summary.text}</p>
+          </details>
         )}
-      </div>}
-      {approving && !moved && (
-        <div className="guided-step-block guided-step-approve" data-session-approve>
-          <label className="guided-step-heading" htmlFor={`approve-${step.id}`}>{approving === 'changes' ? `Request changes on #${step.member.number}` : `Approve #${step.member.number}`}</label>
-          {unread && approving === 'approve' && <p className="guided-step-quiet" data-session-unread>You haven’t opened this PR yet. Approve only if you’ve read it elsewhere.</p>}
-          <textarea
-            id={`approve-${step.id}`}
-            data-session-primary
-            placeholder={approving === 'changes' ? 'What should change? (required)' : 'Add a comment (optional)'}
-            aria-required={approving === 'changes' || undefined}
-            rows={2}
-            value={note}
-            disabled={!!busy}
-            autoFocus
-            onChange={(event) => setNote(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                sendForm();
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                closeForm();
-              }
-            }}
-          />
-          <div className="guided-step-compose-actions">
-            {approving === 'changes' ? (
-              <Button size="sm" disabled={!!busy || !note.trim()} onClick={sendChanges} data-session-send-changes>
-                <MessageSquareDiff size={14} aria-hidden="true" />
-                {busy === 'changes' ? 'Sending…' : 'Request changes'}
-                <kbd>⌘↵</kbd>
-              </Button>
-            ) : (
-              <Button size="sm" disabled={!!busy} onClick={sendApproval}>
-                <Check size={14} aria-hidden="true" />
-                {busy === 'approve' ? 'Approving…' : 'Approve'}
-                <kbd>⌘↵</kbd>
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" disabled={!!busy} onClick={closeForm}>Cancel</Button>
-          </div>
-        </div>
-      )}
-      {error && (
-        <p className="guided-step-status" data-tone="danger" role="alert">
-          <CircleAlert size={14} aria-hidden="true" />
-          {error}
-        </p>
-      )}
-      <div className="guided-step-actions">
-        {result && busy === undefined && !sent && (
-          <p className="guided-step-done" role="status">
-            <CircleCheck size={14} aria-hidden="true" />
-            {result}
+        {gone && (
+          <p className="guided-step-status" data-tone={setAside(outcome) ? 'neutral' : 'success'} role="status">
+            {outcome === 'snoozed' ? <AlarmClock size={14} aria-hidden="true" /> : outcome === 'muted' ? <VolumeX size={14} aria-hidden="true" /> : <CircleCheck size={14} aria-hidden="true" />}
+            {outcome === 'snoozed' ? 'Snoozed: off your list until the time you picked.' : outcome === 'muted' ? 'Muted: you no longer follow it. Unmute it from Muted PRs.' : (props.note ?? 'Moved on: it left your list.')}
           </p>
         )}
+        {park && !gone && (
+          <p className="guided-step-status" data-tone="neutral" role="status" data-session-parked={park.action}>
+            <Hourglass size={14} aria-hidden="true" />
+            {park.action === 'rerun-failed' ? 'Rerun requested.' : 'Branch update requested.'} Triage went on; this PR is open again here when{' '}
+            {park.action === 'rerun-failed' ? 'the checks finish' : 'the new head’s checks finish'}.
+          </p>
+        )}
+        {settled && !park && !gone && (
+          <p className="guided-step-status" data-tone={settled.tone} role="status" data-session-result={settled.outcome}>
+            {settled.tone === 'success' ? <CircleCheck size={14} aria-hidden="true" /> : <CircleAlert size={14} aria-hidden="true" />}
+            {settled.text}
+          </p>
+        )}
+        <div className="guided-step-block" data-inline={(!waiting && others.length === 1) || undefined}>
+          <h3 className="guided-step-heading">{newHeading(digest.lead)}</h3>
+          {others.length === 0 && !waiting ? (
+            <p className="guided-step-quiet">{step.kind === 'rereview' ? 'New commits since your review. Gnosis can’t tell yet what they change.' : 'Nothing new that Gnosis can see.'}</p>
+          ) : (
+            others.length > 0 && (
+              <ul className="guided-step-digest">
+                {others.map((line) => {
+                  const Icon = TONE_ICON[line.tone];
+                  return (
+                    <li key={line.text} data-tone={line.tone}>
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{line.text}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )
+          )}
+          {waiting && (
+            <div className="guided-step-thread" data-session-thread>
+              <p className="guided-step-said">
+                <MessageSquare size={14} aria-hidden="true" />
+                <span>
+                  <strong>{waiting.author}</strong>{sent ? ' wrote' : ' is waiting on your reply'}
+                  <q className="guided-step-quote">{plainText(waiting.text)}</q>
+                  {waiting.path && <code className="guided-step-where" data-session-where>{waiting.path}{waiting.line ? `:${waiting.line}` : ''}</code>}
+                </span>
+              </p>
+              {sent && (
+                <p className="guided-step-said" data-sent role="status">
+                  <CircleCheck size={14} aria-hidden="true" />
+                  <span>
+                    <strong>You replied</strong>
+                    {resolveToo ? ' and resolved the thread' : ''}
+                    <q className="guided-step-quote">{sent}</q>
+                  </span>
+                </p>
+              )}
+              {replyHere && (
+                <div className="guided-step-compose">
+                  <textarea
+                    data-session-primary={!inline || undefined}
+                    aria-label={`Reply to ${waiting.author}`}
+                    placeholder={`Reply to ${waiting.author}…`}
+                    rows={2}
+                    value={replyText}
+                    disabled={busy === 'reply'}
+                    onChange={(event) => setReplyText(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                        event.preventDefault();
+                        sendReply();
+                      } else if (event.key === 'Escape') {
+                        event.preventDefault();
+                        event.currentTarget.closest<HTMLElement>('[data-guided-session]')?.focus();
+                      }
+                    }}
+                  />
+                  <div className="guided-step-compose-actions">
+                    <Button size="sm" disabled={!replyText.trim() || !!busy} onClick={sendReply}>
+                      {busy === 'reply' ? 'Sending…' : 'Reply'}
+                      <kbd>⌘↵</kbd>
+                    </Button>
+                    {waiting.canResolve && (
+                      <label className="guided-step-check">
+                        <input type="checkbox" checked={resolveToo} onChange={(event) => setResolveToo(event.target.checked)} />
+                        and resolve the thread
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        {evidence && !gone && (
+          <div className="guided-step-block" data-session-evidence>
+            <h3 className="guided-step-heading">Stuck for over a week</h3>
+            <ul className="guided-step-digest">
+              {evidence.lines.map((text) => (
+                <li key={text} data-tone="neutral">
+                  <Clock3 size={14} aria-hidden="true" />
+                  <span>{text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {!gone && <div className="guided-step-block" data-inline={(blockers.length === 1 && blockers[0].action.kind === 'review') || undefined}>
+          <h3 className="guided-step-heading">{blockers.length ? 'Blocking the merge' : signals?.readiness ? 'Nothing blocks the merge' : 'Merge status'}</h3>
+          {blockers.length > 0 ? (
+            <ul className="guided-step-blockers">
+              {blockers.map((blocker) => {
+                const Icon = BLOCKER_ICON[blocker.action.kind];
+                const owner = OWNER_LABEL[blocker.owner];
+                const action = blockerAction(blocker);
+                return (
+                  <li key={blocker.cause} data-blocker={blocker.action.kind}>
+                    <Icon size={14} aria-hidden="true" />
+                    <span className="guided-step-cause">{blocker.cause}</span>
+                    {owner && <span className="guided-step-owner">{owner}</span>}
+                    {action && <span className="guided-step-fix">{action}</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            !signals?.readiness && <p className="guided-step-quiet">Not read yet. Gnosis reads it in the background.</p>
+          )}
+        </div>}
         {!moved && showsDepth(step.kind) && (
           <p className="guided-step-depth" data-depth={depth}>
             {depth === 'deep' ? <ScanSearch size={14} aria-hidden="true" /> : <TextSearch size={14} aria-hidden="true" />}
             <span>
               <strong>{depth === 'deep' ? 'Worth a deep review.' : 'A summary is enough.'}</strong> {suggested.reason}
             </span>
+          </p>
+        )}
+        {!gone && props.stack.length > 1 && (
+          <section className="guided-step-block triage-stack">
+            <h3 className="guided-step-heading">{stackDependencyOrder(step.row.item.subject).linear ? 'Merge order' : 'Stack'}<span>{props.stack.length} PRs</span></h3>
+            <ol>
+              {props.stack.map((member) => (
+                <li key={member.url}>
+                  <button type="button" aria-current={member.url === step.member.url || undefined}
+                    title={`Open #${member.number} · ${member.title}`}
+                    onClick={() => member.url === step.member.url ? full('summary') : props.onOpenMember(member.url)}>
+                    <GitPullRequest size={14} aria-hidden="true" />
+                    <span>#{member.number}</span>
+                    <span>{member.title}</span>
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+        {!gone && (props.preview || props.previewPaths?.length) ? (
+          <section className="guided-step-block triage-changes">
+            <h3 className="guided-step-heading">
+              Changes
+              <button type="button" onClick={() => full('review')} title="Open Changes · D">Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
+            </h3>
+            {props.preview ? (
+              <div className="triage-preview" data-triage-preview>
+                <button type="button" onClick={() => full('review')} title={props.preview.filePath}>
+                  <FileCode size={14} aria-hidden="true" /><span>{props.preview.filePath}</span><span>Excerpt</span>
+                </button>
+                <Suspense fallback={null}><TriageDiff hunk={props.preview} revision={`${step.member.url}@${step.member.baseSha}..${step.member.headSha}`} /></Suspense>
+              </div>
+            ) : (
+              <ul className="triage-paths">{props.previewPaths?.map((path) => <li key={path} title={path}>{path}</li>)}</ul>
+            )}
+          </section>
+        ) : null}
+        {approving && !moved && (
+          <div className="guided-step-block guided-step-approve" data-session-approve>
+            <label className="guided-step-heading" htmlFor={`approve-${step.id}`}>{approving === 'changes' ? `Request changes on #${step.member.number}` : `Approve #${step.member.number}`}</label>
+            {unread && approving === 'approve' && <p className="guided-step-quiet" data-session-unread>You haven’t opened this PR yet. Approve only if you’ve read it elsewhere.</p>}
+            <textarea
+              id={`approve-${step.id}`}
+              data-session-primary
+              placeholder={approving === 'changes' ? 'What should change? (required)' : 'Add a comment (optional)'}
+              aria-required={approving === 'changes' || undefined}
+              rows={2}
+              value={note}
+              disabled={!!busy}
+              autoFocus
+              onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                  event.preventDefault();
+                  sendForm();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  closeForm();
+                }
+              }}
+            />
+            <div className="guided-step-compose-actions">
+              {approving === 'changes' ? (
+                <Button size="sm" disabled={!!busy || !note.trim()} onClick={sendChanges} data-session-send-changes>
+                  <MessageSquareDiff size={14} aria-hidden="true" />
+                  {busy === 'changes' ? 'Sending…' : 'Request changes'}
+                  <kbd>⌘↵</kbd>
+                </Button>
+              ) : (
+                <Button size="sm" disabled={!!busy} onClick={sendApproval}>
+                  <Check size={14} aria-hidden="true" />
+                  {busy === 'approve' ? 'Approving…' : 'Approve'}
+                  <kbd>⌘↵</kbd>
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" disabled={!!busy} onClick={closeForm}>Cancel</Button>
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="guided-step-actions">
+        {error && (
+          <p className="guided-step-status" data-tone="danger" role="alert">
+            <CircleAlert size={14} aria-hidden="true" />
+            {error}
+          </p>
+        )}
+        {result && busy === undefined && !sent && (
+          <p className="guided-step-done" role="status">
+            <CircleCheck size={14} aria-hidden="true" />
+            {result}
           </p>
         )}
         <div className="guided-step-buttons">

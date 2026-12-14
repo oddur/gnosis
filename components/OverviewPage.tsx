@@ -84,7 +84,7 @@ import {
   type PersonGroup,
 } from '../lib/morning';
 import { sinceLabel, sinceLine, sinceSummary } from '../lib/since-log';
-import { overviewInspection, type Inspection, type InspectionChoice } from '../lib/overview-inspector';
+import { overviewMembers, overviewInspection, type Inspection, type InspectionChoice } from '../lib/overview-inspector';
 import { OverviewInspector } from './OverviewInspector';
 import { STARRED_SHOWN, starredLine, starredSection, type StarredAction, type StarredEntry, type StarredLine, type StarredSection } from '../lib/overview-starred';
 import { openSnoozePicker } from '../lib/snooze-picker';
@@ -105,14 +105,16 @@ import { RepositoryIcon } from './RepositoryAppearance';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Button, buttonVariants } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
-import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
+import { TriageTools, TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContext, type Park, type ParkAction, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import { categorizeFiles, categoryParts } from '../lib/file-categories';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { inspectionData } from '../lib/inspection-cache';
+import { triagePreview } from '../lib/triage-preview';
 import type { ChangedFile } from '../lib/types';
 import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters';
+const stepRevision = ({ member }: SessionStep) => `${member.url}@${member.baseSha}..${member.headSha}`;
 /** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
 type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
@@ -439,9 +441,9 @@ export function OverviewPage(props: OverviewPageProps) {
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
   // The files themselves stay, for the card's mix of work ("44 impl · 7 tests"); the depth rules read their paths.
-  // Only what those need: no patches are kept.
-  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, readonly SessionFile[] | null>>>({});
-  const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
+  // Keep at most one short excerpt per revision alongside the paths, never the full patches.
+  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, { paths: SessionFile[]; preview: ReturnType<typeof triagePreview> } | null>>>({});
+  const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? stepRevision(currentStep) : undefined;
   useEffect(() => {
     if (!pathsKey || !currentStep || sessionFiles[pathsKey] !== undefined) return;
     // Optional in test fixtures that mock no file list: then no path rule fires.
@@ -450,7 +452,10 @@ export function OverviewPage(props: OverviewPageProps) {
     void window.electronAPI
       .getPrFiles(currentStep.member.url)
       // Unread paths make no rule fire; the next step that needs them tries again.
-      .then((files): SessionFile[] => files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })))
+      .then((files) => ({
+        paths: files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })),
+        preview: triagePreview(files),
+      }))
       .catch(() => null)
       .then((files) => {
         if (!cancelled) setSessionFiles((value) => ({ ...value, [pathsKey]: files }));
@@ -460,7 +465,7 @@ export function OverviewPage(props: OverviewPageProps) {
     };
   }, [pathsKey]);
   const sessionDepthContext = (step: SessionStep): DepthContext => {
-    const paths = sessionFiles[`${step.member.url}@${step.member.headSha}`]?.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
+    const paths = sessionFiles[stepRevision(step)]?.paths.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
     const association = view.statusOf(step.member)?.authorAssociation;
     return { ...(paths ? { paths } : {}), ...(association ? { authorAssociation: association } : {}) };
   };
@@ -470,11 +475,20 @@ export function OverviewPage(props: OverviewPageProps) {
   // renders nothing here, and work the mix out once per head, file list and file-kinds version.
   const kindsVersion = useFileKindsVersion();
   const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
+  const preview = useMemo(() => {
+    // Other kinds of steps can use the current revision's cached changes without another read.
+    if (!pathsKey) return heldForStep && triagePreview(heldForStep.files);
+    const read = sessionFiles[pathsKey];
+    if (read === undefined) return undefined;
+    if (read?.preview || !heldForStep) return read?.preview;
+    const paths = read && new Set(read.paths.map((file) => file.filename));
+    return triagePreview(paths ? heldForStep.files.filter((file) => paths.has(file.path)) : heldForStep.files);
+  }, [heldForStep, pathsKey, sessionFiles]);
   const mixes = useMemo(() => new Map<string, readonly string[] | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
   const sessionChangeMix = (step: SessionStep): readonly string[] | undefined => {
-    const key = `${step.member.url}@${step.member.headSha}`;
+    const key = stepRevision(step);
     if (mixes.has(key)) return mixes.get(key);
-    const read = sessionFiles[key];
+    const read = sessionFiles[key]?.paths;
     const held = currentChanges(step.member, inspectionData.peekChanges);
     const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
     // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
@@ -932,11 +946,14 @@ export function OverviewPage(props: OverviewPageProps) {
     );
   };
   const sessionIdentity = (step: SessionStep): ReactNode => (
-    <span className="guided-step-id">
-      <PrIcon member={step.member} />
-      <span className="guided-step-repo" title={step.member.repo}>{repositoryLabel(repoNames, step.member.repo)}</span>
-      <span className="guided-step-number">#{step.member.number}</span>
-    </span>
+    <>
+      <span className="guided-step-id">
+        <PrIcon member={step.member} />
+        <span className="guided-step-repo" title={step.member.repo}>{repositoryLabel(repoNames, step.member.repo)}</span>
+        <span className="guided-step-number">#{step.member.number}</span>
+      </span>
+      <GroupIcon group={{ kind: 'person', label: step.member.author }} />
+    </>
   );
   // What the PR is about, under its title: its briefing's summary when one is ready, else the start of its description.
   const sessionAbout = (step: SessionStep): StepAbout | undefined => {
@@ -1015,6 +1032,7 @@ export function OverviewPage(props: OverviewPageProps) {
   const selectedResult = selected ? day?.results[selected.id] : undefined;
   const triageRoot = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(triageRoot, triage && visible && ready);
+  const focusSession = () => triageRoot.current?.querySelector<HTMLElement>('[data-guided-session]')?.focus({ preventScroll: true });
   const body = !authenticated ? (
     <div className="overview-state">
       <p>Connect GitHub to see what needs you across your repositories.</p>
@@ -1050,13 +1068,24 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
-              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps} badgeSource={badgeSource}
+              <TriageList isStack={(id) => liveById.get(id)?.row.item.subject.kind === 'stack'} ageOf={(id) => {
+                const step = liveById.get(id);
+                const since = step?.next?.since ?? step?.decide?.since ?? step?.row.since;
+                return since !== undefined ? waitingLabel(since, now) : undefined;
+              }} entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps} badgeSource={badgeSource}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined}
                 handled={{ total: handledTotal, open: handledOpen, toggle: () => writeDay((value) => showHandled(value, !value.handledOpen)) }} />
             }
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}
             changeMix={sessionChangeMix}
+            preview={preview}
+            previewPaths={pathsKey ? sessionFiles[pathsKey]?.paths.slice(0, 3).map((file) => file.filename) : undefined}
+            stack={currentStep?.row.item.subject.kind === 'stack' ? overviewMembers(currentStep.row.item, closing, excluded) : []}
+            onOpenMember={(url) => {
+              const target = prTarget(url, 'summary');
+              if (currentStep && target) actions.openItem(currentStep.row.item, target);
+            }}
             login={account ?? ''}
             now={now}
             statusOf={view.statusOf}
@@ -1131,9 +1160,11 @@ export function OverviewPage(props: OverviewPageProps) {
       </div>
       )}
       <p className="sr-only" id="overview-keyboard-help">
+        {triage ? 'J and K move between steps. Enter takes the primary action. Press ? for all Triage shortcuts.' : <>
         <kbd>Tab</kbd> moves between sections · <kbd>j</kbd> <kbd>k</kbd> or arrows move within a section · <kbd>←</kbd> focuses its heading · <kbd>Enter</kbd> opens or expands ·{' '}
         <kbd>a</kbd> runs the row's action · <kbd>r</kbd> reminds · <kbd>c</kbd> closes a PR · <kbd>z</kbd> snoozes ·{' '}
         <kbd>Shift</kbd>+<kbd>F10</kbd> opens its menu
+        </>}
       </p>
       <NudgeDialog
         group={nudging}
@@ -1198,8 +1229,14 @@ export function OverviewPage(props: OverviewPageProps) {
   const announcement = useCountAnnouncement(counts, visible && !triage && authenticated && !loading);
   return (
     // The keyboard help is given once, on the region, not on every row.
-    <div className="overview" data-morning={!triage || undefined} ref={root}
+    <div className="overview" data-triage-page={triage || undefined} data-morning={!triage || undefined} ref={root}
       onKeyDown={(event) => {
+        if (triage && ready && event.key === '?' && !event.defaultPrevented && !event.metaKey && !event.altKey && !event.ctrlKey &&
+          !(event.target as Element).closest('input, textarea, [role=dialog], [role=menu], [contenteditable]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          root.current?.querySelector<HTMLButtonElement>('[data-triage-help]')?.click();
+        }
         if (event.key === 'Escape' && !event.defaultPrevented && inspecting && keyboard && root.current?.contains(event.target as Node)) {
           event.stopPropagation();
           dismissInspector();
@@ -1245,6 +1282,11 @@ export function OverviewPage(props: OverviewPageProps) {
           <button className="workbench-icon" aria-label="Refresh overview" title="Read every pull request from GitHub again now. Follow progress in Activity." onClick={refreshNow}>
             <RefreshCw size={16} />
           </button>
+          {triage && ready && (
+            <TriageTools entries={allEntries} onSelect={select} focusSession={focusSession}
+              previous={moveSelection(entries, placed, selected?.id, -1, handledOpen)}
+              next={moveSelection(entries, placed, selected?.id, 1, handledOpen)} selected={selected?.id} />
+          )}
           {!triage && ready && inspection && (
             <button type="button" className="workbench-icon" aria-label="Toggle PR inspector" aria-expanded={inspecting} title={inspecting ? 'Hide PR inspector' : 'Show PR inspector'} onClick={() => setPane(inspecting ? 'closed' : 'open')}>
               <PanelRight size={16} aria-hidden="true" />
@@ -1259,6 +1301,9 @@ export function OverviewPage(props: OverviewPageProps) {
           )}
         </div>
       </div>
+      {triage && ready && <div className="triage-progress" aria-hidden="true">
+        <div style={{ width: `${100 * doneSteps / Math.max(1, doneSteps + openSteps)}%` }} />
+      </div>}
       {error && (
         <div className="workbench-notice error" role="alert">
           <AlertCircle size={16} aria-hidden="true" />

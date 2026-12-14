@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from 'radix-ui';
-import { AlarmClock, Check, ChevronDown, ChevronRight, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
+import { AlarmClock, Check, ChevronDown, ChevronRight, ChevronUp, Circle, CircleAlert, GitMerge, GitPullRequest, Keyboard, Layers, MessageSquare, RefreshCw, Search, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
 import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry } from '../lib/triage';
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 import { triageBadges, type TriageBadgeSource } from '../lib/triage-badges';
@@ -19,6 +19,7 @@ import { useViewedFileCount } from '../lib/file-view-progress';
  */
 export const STRIP_WIDTH = 900;
 const KIND_LABEL: Readonly<Record<StepKind, string>> = { reply: 'Reply', changes: 'Reply', review: 'Review', rereview: 'Re-review', merge: 'Merge', fix: 'Fix', decide: 'Decide' };
+const KIND_ICON: Record<StepKind, LucideIcon> = { reply: MessageSquare, changes: MessageSquare, review: GitPullRequest, rereview: RefreshCw, merge: GitMerge, fix: CircleAlert, decide: Hourglass };
 const MARK: Readonly<Record<StepOutcome, LucideIcon>> = { open: Circle, opened: ExternalLink, done: Check, skipped: SkipForward, snoozed: AlarmClock, muted: VolumeX, parked: Hourglass };
 const SAID: Readonly<Record<StepOutcome, string>> = { open: 'open', opened: 'opened', done: 'moved', skipped: 'skipped', snoozed: 'snoozed', muted: 'muted', parked: 'waiting on checks' };
 
@@ -35,7 +36,87 @@ export interface TriageListProps {
   /** The open steps the page heading and the sidebar badge count (lib/triage.ts, `openCount`). */
   openSteps?: number;
   /** What a step's badges read (lib/triage-badges.ts): none for a step that is not on the page. */
+  isStack?: (id: string) => boolean;
+  ageOf?: (id: string) => string | undefined;
   badgeSource?: (id: string) => TriageBadgeSource | undefined;
+}
+
+const SHORTCUTS = [
+  ['J / K', 'Next / previous step'], ['Enter', 'Primary action'], ['O', 'Open PR'], ['D', 'Deep review'],
+  ['A', 'Approve'], ['X', 'Request changes'], ['R', 'Remind'], ['C', 'Close PR'],
+  ['S', 'Skip'], ['Z', 'Snooze'], ['M', 'Mute'],
+];
+
+interface TriageToolsProps extends Pick<TriageListProps, 'entries' | 'selected' | 'onSelect'> {
+  next: string | undefined;
+  previous: string | undefined;
+  focusSession: () => void;
+}
+
+/** Jump to any step, including folded ones, without changing the order J and K walk. */
+export function TriageTools({ entries, onSelect, selected, previous, next, focusSession }: TriageToolsProps) {
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState('');
+  const matches = finding ? entries.filter(({ kept }) =>
+    `${kept.repo} #${kept.number} ${kept.title} ${kept.author} ${KIND_LABEL[kept.kind]}`.toLowerCase().includes(query.trim().toLowerCase())
+  ) : [];
+  const jump = (id: string) => {
+    onSelect(id);
+    setFinding(false);
+    focusSession();
+  };
+  const restore = (event: Event) => {
+    event.preventDefault();
+    focusSession();
+  };
+  return (
+    <div className="triage-tools">
+      <Popover.Root open={finding} onOpenChange={(open) => { setFinding(open); setQuery(''); }}>
+        <Popover.Trigger asChild>
+          <button type="button" className="workbench-icon" aria-label="Find a step" title="Find a step" disabled={!entries.length}>
+            <Search size={16} aria-hidden="true" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="triage-popover triage-find" aria-label="Find a step" align="end" sideOffset={6} onCloseAutoFocus={restore}>
+            <input type="search" aria-label="Find a step" placeholder="PR, repository or author…" value={query} onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && matches.length && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  jump(matches[0].id);
+                }
+              }} />
+            {matches.map(({ id, kept, group }) => (
+              <button type="button" key={id} onClick={() => jump(id)}>
+                <span>{kept.title}</span>
+                <small>{kept.repo} #{kept.number} · {TRIAGE_GROUP_LABEL[group]}</small>
+              </button>
+            ))}
+            {!matches.length && <p role="status">No matching steps</p>}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <button type="button" data-triage-help className="workbench-icon" aria-label="Triage shortcuts" title="Triage shortcuts · ?">
+            <Keyboard size={16} aria-hidden="true" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content className="triage-popover triage-shortcuts" aria-label="Triage shortcuts" align="end" sideOffset={6} onCloseAutoFocus={restore}>
+            <h2>Triage shortcuts</h2>
+            <dl>{SHORTCUTS.map(([key, label]) => <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>)}</dl>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <button type="button" className="workbench-icon" aria-label="Previous step" title="Previous step · K" disabled={!previous || previous === selected} onClick={() => previous && jump(previous)}>
+        <ChevronUp size={16} aria-hidden="true" />
+      </button>
+      <button type="button" className="workbench-icon" aria-label="Next step" title="Next step · J" disabled={!next || next === selected} onClick={() => next && jump(next)}>
+        <ChevronDown size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 interface TriageRowProps {
@@ -48,6 +129,8 @@ interface TriageRowProps {
   kind: StepKind;
   why: string;
   current: boolean;
+  age: string | undefined;
+  stack: boolean;
   onSelect: (id: string) => void;
   repo: string;
   // The badge source (lib/triage-badges.ts `TriageBadgeSource`), flat, so the row's memo compares values.
@@ -70,7 +153,7 @@ interface TriageRowProps {
 const TriageRow = memo(function TriageRow(props: TriageRowProps) {
   const { id, open, number, title, kind, why, current, onSelect, repo, subject, explanationId, reuseFrom, reuseWritten, explanationCurrent, explanationUnread, url, baseSha, headSha } = props;
   const outcome = props.outcome ?? 'open';
-  const Mark = MARK[outcome];
+  const Mark = outcome !== 'open' ? MARK[outcome] : props.stack ? Layers : KIND_ICON[kind];
   // Only a row with an explanation reads its read record.
   const opened = useOpenedVersion(explanationId && subject ? subject : '');
   const files = useViewedFileCount(url && baseSha && headSha ? { url, baseSha, headSha } : undefined);
@@ -96,6 +179,7 @@ const TriageRow = memo(function TriageRow(props: TriageRowProps) {
         className="triage-row"
         data-triage-row={id}
         data-outcome={props.outcome}
+        data-kind={kind}
         data-open={open || undefined}
         aria-current={current ? 'true' : undefined}
         aria-label={`#${number} ${title}, ${repo}, ${KIND_LABEL[kind]}: ${SAID[outcome]}${said}`}
@@ -103,11 +187,12 @@ const TriageRow = memo(function TriageRow(props: TriageRowProps) {
         onClick={() => onSelect(id)}
       >
         <span className="triage-mark" aria-hidden="true">
-          <Mark size={outcome === 'open' ? 8 : 12} strokeWidth={outcome === 'open' ? 3 : 2.25} />
+          <Mark size={15} />
         </span>
         <span className="triage-row-text">
           <span className="triage-row-title">{title}</span>
           <span className="triage-row-ref">
+            {props.age && <span className="triage-row-age" title="Waiting time">{props.age}</span>}
             <span className="triage-row-repo">{repo}</span> #{number} · <span className="triage-kind">{KIND_LABEL[kind]}</span>
           </span>
           {badges.length > 0 && (
@@ -129,7 +214,7 @@ const TriageRow = memo(function TriageRow(props: TriageRowProps) {
  * Each group's heading counts its rows, so the number is what the reader sees; To decide, folded, says how many of how
  * many ("5 of 9").
  */
-function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, badgeSource }: TriageListProps) {
+function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, badgeSource, ageOf, isStack }: TriageListProps) {
   return (
     <>
       {TRIAGE_GROUPS.map((group) => {
@@ -168,6 +253,8 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, b
                     kind={entry.kept.kind}
                     why={entry.kept.why}
                     current={entry.id === selected}
+                    age={ageOf?.(entry.id)}
+                    stack={isStack?.(entry.id) ?? false}
                     onSelect={onSelect}
                     repo={repoLabel(entry.kept.repo)}
                     subject={source?.subject}
@@ -225,6 +312,7 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
   const at = entries.findIndex((entry) => entry.id === selected);
   const group = at >= 0 ? TRIAGE_GROUP_LABEL[entries[at].group] : 'Done';
   const openSteps = props.openSteps ?? entries.filter((entry) => entry.open).length;
+  const start = Math.max(0, Math.min(at - 1, entries.length - 3));
   const position = openSteps ? `${openSteps} open` : 'Nothing open';
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -236,6 +324,13 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         </Popover.Trigger>
+        {at >= 0 && entries.slice(start, start + 3).map(({ id, kept }) => (
+          <button type="button" className="triage-neighbor" key={id} title={kept.title} aria-current={id === selected || undefined}
+            onClick={() => onSelect(id)}>
+            <span>{kept.title}</span>
+            <small>{props.repoLabel(kept.repo)} #{kept.number} · {KIND_LABEL[kept.kind]}</small>
+          </button>
+        ))}
       </div>
       <Popover.Portal>
         <Popover.Content className="triage-popover" align="start" sideOffset={4} data-triage-popover>
