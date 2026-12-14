@@ -162,7 +162,7 @@ function FileConversation({
         sourcePane &&
         links &&
         createPortal(
-          <ChatSources key={reader.id} sources={reader.sources} citations={links} onBack={closeReader} />,
+          <ChatSources key={reader.id} pane={sourcePane} sources={reader.sources} citations={links} onBack={closeReader} />,
           sourcePane
         )}
       <ChatPanel

@@ -1,5 +1,5 @@
 import { normalizeSetup } from '../lib/onboarding';
-import { captureStill, inspectActivity, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, setViewport, inspectActivity, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -110,6 +110,8 @@ void app.whenReady().then(async () => {
       'The capsule sits in the title bar, just before Search'
     );
     assert.equal(await js("Math.round(document.querySelector('.workspace-shell').getBoundingClientRect().bottom)===innerHeight"), true);
+    // Native Windows runners can clamp the initial window below the width that allows pinning.
+    await setViewport(window, 1280, 800);
     const toolbarY = await js("document.querySelector('.queue-toolbar').getBoundingClientRect().y");
     await js("document.querySelector('.activity-trigger').click()");
     await wait("document.querySelectorAll('.activity-task').length === 6");
@@ -120,6 +122,8 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('#main-content').getBoundingClientRect().right <= document.querySelector('.activity-drawer').getBoundingClientRect().left + 1"));
     await click('Pin activity');
     await wait("!!document.querySelector('.activity-drawer:not([data-pinned])')");
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await laidOut();
     await click('Failed 1');
     await wait("document.querySelectorAll('.activity-task').length===1 && !!document.querySelector('.activity-task[data-status=failed] .activity-inspection')");
     await click('All 6');

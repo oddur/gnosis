@@ -217,6 +217,7 @@ export interface PrLanding {
   threadId?: string;
   check?: string;
   focus?: PrFocus;
+  file?: Pick<ChangesInitialFile, 'url' | 'path'>;
 }
 
 export interface PrReadingPosition {
@@ -435,6 +436,7 @@ function PrSummaryContent({
       setFeedbackJump(n => n + 1);
     }
     if (landing.check) setCheckFocus({ url: item.subject.members[0].url, id: landing.check, nonce: landing.nonce });
+    if (landing.file) setInitialFile(landing.file);
     if (landing.focus === 'unviewed-file') setUnviewedLanding(landing.nonce);
     if (landing.focus === 'merge') setMergeLanding(landing.nonce);
   }, [landing?.nonce]);

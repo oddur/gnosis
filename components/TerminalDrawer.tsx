@@ -482,6 +482,8 @@ function TerminalPane({
       offOutput();
       offExit();
       offInput();
+      Reflect.deleteProperty(element, 'gnosisTerminalText');
+      Reflect.deleteProperty(element, 'gnosisTerminalFont');
       screen.dispose();
       view.current = undefined;
     };

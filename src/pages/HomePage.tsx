@@ -1871,7 +1871,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   };
   useEffect(() => {
     if (!commandDestination || !prefs || loading || handledCommand.current === commandDestination.nonce) return;
-    if (commandDestination.destination.onboarding === 'setup' && !onboarding.ready) return;
+    // Settings opens setup in a new workspace. Desktop steps read the saved outcomes on mount, too.
+    if (commandDestination.destination.onboarding && !onboarding.ready) return;
     handledCommand.current = commandDestination.nonce;
     const target = commandDestination.destination;
     // A PR opens over the Overview when it is showing; a list, view or tool replaces it.
@@ -2083,7 +2084,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !authOpen && !connectionRequired, scope: homeRoot }
   );
   // Triage opens a PR in this tab, at its Summary or Changes, over Triage: Back on its Triage bar comes back to it.
-  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file' | { path: string }) => {
     const item = queueItemFor(url, queue);
     if (!item) return false;
     setWorktree(null);
@@ -2091,7 +2092,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setSelected(item.subject.id);
     setOverviewTab(tab);
     setPrScope(undefined);
-    setLanding(focus ? { nonce: Date.now(), focus, subjectId: item.subject.id } : undefined);
+    setLanding(focus ? {
+      nonce: Date.now(),
+      subjectId: item.subject.id,
+      ...(focus === 'unviewed-file' ? { focus } : { file: { url, path: focus.path } }),
+    } : undefined);
     return true;
   };
   const snoozeMembers = (members: QueueItem['subject']['members']) => {

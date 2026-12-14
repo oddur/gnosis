@@ -91,21 +91,21 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.command-palette input[role=combobox]').hasAttribute('aria-activedescendant')"), false);
     await fill('settings');
     await key('Enter');
-    await wait("!!document.querySelector('.settings-tabs')");
-    assert.equal(await js("document.querySelectorAll('[role=dialog][data-state=open]').length"), 1);
-    await js("document.querySelector('[data-slot=dialog-close]').focus()");
+    await wait("!!document.querySelector('[data-workspace-active=true] .settings-tabs') && !document.querySelector('.command-palette')");
+    assert.equal(await js("document.querySelectorAll('.settings-workbench').length"), 1);
+    await js("document.querySelector('.settings-workbench [data-slot=dialog-close]').focus()");
     await key('r');
     assert.equal(
       await js("document.querySelector('.review-narrative h1,.review-narrative h2')?.textContent"),
       topic,
-      'Dialog keys cannot mark a topic reviewed or advance'
+      'Settings keys cannot mark a topic reviewed or advance'
     );
     if (await js("!!document.querySelector('[role=tooltip]')")) {
       await key('Escape');
       await wait("!document.querySelector('[role=tooltip]')");
     }
     await key('Escape');
-    await wait("!document.querySelector('[role=dialog]')");
+    await wait("!document.querySelector('.settings-workbench') && !!document.querySelector('[data-workspace-active=true] .review-narrative')");
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true}))");
     await wait("!!document.querySelector('.shortcut-dialog')");
     await capture('shortcuts-dark');

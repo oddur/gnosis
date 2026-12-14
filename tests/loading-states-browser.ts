@@ -32,12 +32,12 @@ void app.whenReady().then(async () => {
     );
     // Use the regular Settings entry point.
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
-    await wait(`!!document.querySelector('[role=dialog] .loading-state')`);
+    await wait(`!!document.querySelector('[data-workspace-active=true] .settings-workbench .loading-state') && typeof window.releaseSettings==='function'`);
     await capture('settings-light');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
     await js(`window.releaseSettings()`);
-    await wait(`!document.querySelector('[role=dialog]')`);
+    await wait(`!document.querySelector('.settings-workbench') && !!document.querySelector('[data-workspace-active=true] .queue-list')`);
     await loadWorkbenchPage(win, new URL('/tests/fixtures/loading-states.html', base).href);
     // macOS and Windows CI desktops prefer reduced motion, which removes the animation. Test each preference
     // explicitly instead of inheriting the host's.

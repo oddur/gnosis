@@ -88,16 +88,23 @@ function Excerpt({ source, citations }: { source: FileCitation; citations: ChatC
 
 /** Sits over the mounted diff, preserving its scroll position and the adjacent conversation. */
 export function ChatSources({
+  pane,
   sources,
   citations,
   onBack,
 }: {
+  pane: HTMLElement;
   sources: FileCitation[];
   citations: ChatCitationSource;
   onBack: () => void;
 }) {
   const back = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => back.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    // Don't query the entire diff with :has() as each slice mounts.
+    pane.dataset.showingSources = 'true';
+    back.current?.focus({ preventScroll: true });
+    return () => { delete pane.dataset.showingSources; };
+  }, [pane]);
   return (
     <section
       className="chat-sources"

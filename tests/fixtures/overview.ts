@@ -409,6 +409,7 @@ export function installOverviewFixture(mocks: Record<string, unknown>, items: Qu
         const names = ['src/build/log-stream.ts', 'src/server/events.ts', 'src/dashboard/BuildLog.tsx', 'tests/log-stream.test.ts', 'docs/logs.md'];
         return Promise.resolve(names.slice(0, member?.changedFileCount ?? 3).map((filename, index) => ({
           filename, status: 'modified', additions: 4, deletions: 1, changes: 5,
+          ...(index === 1 && { patch: '@@ -8 +8 @@\n-emit(log);\n+publish(log);' }),
           ...(index === 0 && { patch: '@@ -41,3 +41,6 @@\n function stream(log) {\n-  return log.read();\n+  const stream = log.open();\n+  stream.on("data", publish);\n+  stream.on("close", cleanup);\n+  return stream;\n }' }),
         })));
       },

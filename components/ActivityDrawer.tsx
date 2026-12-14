@@ -90,27 +90,9 @@ function Elapsed({ task }: { task: ActivityTask }) {
   return <span className="activity-elapsed">{elapsed ?? timeAgo(task.updatedAt)}</span>;
 }
 
-/**
- * Background work, shown as a capsule in the title bar while something runs or a result is unseen,
- * and as Task Rows in a panel below it. The panel opens from the capsule, the account menu,
- * ⌘⇧A / Ctrl+Shift+A, and every "View activity" action.
- */
-export const ActivityDrawer = memo(function ActivityDrawer({
-  syncStatus,
-  onOpen,
-  onOpenPr,
-  open,
-  onOpenChange: setOpen,
-  capsuleTarget,
-}: {
-  syncStatus?: GitHubSyncStatusProps;
-  onOpen: (task: ActivityTask) => Promise<void>;
-  onOpenPr?: (url: string) => Promise<void>;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** The title bar's trailing cluster; the capsule renders there, before Search. */
-  capsuleTarget?: HTMLElement | null;
-}) {
+// Keep the workspace inset and drawer mode in sync without a :has() selector
+// on the shell, which can invalidate the whole diff on every DOM insertion.
+export function useActivityDock() {
   const [pinned, setPinned] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1080px)').matches);
   const docked = pinned && wide;
@@ -120,6 +102,33 @@ export const ActivityDrawer = memo(function ActivityDrawer({
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
+  return { pinned, wide, docked, setPinned };
+}
+
+/**
+ * Background work, shown as a capsule in the title bar while something runs or a result is unseen,
+ * and as Task Rows in a panel below it. The panel opens from the capsule, the account menu,
+ * ⌘⇧A / Ctrl+Shift+A, and every "View activity" action.
+ */
+export const ActivityDrawer = memo(function ActivityDrawer({
+  dock,
+  syncStatus,
+  onOpen,
+  onOpenPr,
+  open,
+  onOpenChange: setOpen,
+  capsuleTarget,
+}: {
+  dock: ReturnType<typeof useActivityDock>;
+  syncStatus?: GitHubSyncStatusProps;
+  onOpen: (task: ActivityTask) => Promise<void>;
+  onOpenPr?: (url: string) => Promise<void>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The title bar's trailing cluster; the capsule renders there, before Search. */
+  capsuleTarget?: HTMLElement | null;
+}) {
+  const { pinned, wide, docked, setPinned } = dock;
   const [remoteTasks, setRemoteTasks] = useState<ActivityTask[]>([]);
   const [preloadTask, setPreloadState] = useState<ActivityTask>();
   const setTasks = useCallback((next: ActivityTask[]) => setRemoteTasks(previous => sameTasks(previous, next) ? previous : next), []);

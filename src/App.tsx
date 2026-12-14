@@ -1,7 +1,7 @@
 import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RepositorySettingsProvider } from '../components/RepositorySettingsProvider';
 import { RecentlyViewedContext } from '../components/RecentlyViewed';
-import { ActivityDrawer, ACTIVITY_SHORTCUT } from '../components/ActivityDrawer';
+import { ActivityDrawer, ACTIVITY_SHORTCUT, useActivityDock } from '../components/ActivityDrawer';
 import type { GitHubSyncStatusProps } from '../components/GitHubSyncStatus';
 import { WorkspaceErrorBoundary } from '../components/WorkspaceErrorBoundary';
 import { WorkspaceTabs } from '../components/WorkspaceTabs';
@@ -98,6 +98,7 @@ export function App() {
   const [account, setAccount] = useState<string>();
   const listings = useWorkspaceListings(state.tabs, account);
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
+  const activityDock = useActivityDock();
   const [activityOpen, setActivityOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<GitHubSyncStatusProps>();
   // Queue pages publish on every change they see; only a different status re-renders the drawer.
@@ -625,7 +626,7 @@ export function App() {
                 trailingRef={setTitlebarTrailing}
               />
               <TitlebarRoot leading={titlebarLeading} trailing={titlebarTrailing}>
-              <div id="main-content" tabIndex={-1}>
+              <div id="main-content" data-activity-pinned={activityOpen && activityDock.docked || undefined} tabIndex={-1}>
                 {!account ? (
                   <LoadingState title="Opening workspace…" />
                 ) : (
@@ -696,6 +697,7 @@ export function App() {
               </TitlebarRoot>
             </div>
             <ActivityDrawer
+              dock={activityDock}
               syncStatus={syncStatus}
               open={activityOpen}
               onOpenChange={setActivityOpen}

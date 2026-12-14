@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { AlarmClock, ArrowUpRight, FileCode, GitPullRequest, ChevronDown, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
+import { AlarmClock, ArrowUpRight, FileCode, GitPullRequest, ChevronDown, ChevronLeft, ChevronRight, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
 import { stackDependencyOrder } from '../lib/stack-overview';
-import type { DiffHunk } from '../lib/types';
+import type { TriageFile } from '../lib/triage-preview';
 import { Button } from './ui/button';
 import { toast } from './ui/toast';
 import { DropdownMenu } from 'radix-ui';
@@ -49,8 +49,7 @@ export interface GuidedSessionProps {
   done: ReactNode;
   /** What the depth rules read beyond the step: its paths, its author's association. */
   depthContext: (step: SessionStep) => DepthContext;
-  preview: DiffHunk | undefined;
-  previewPaths: readonly string[] | undefined;
+  previews: readonly TriageFile[];
   stack: readonly SessionStep['member'][];
   onOpenMember: (url: string) => void;
   /** The PR's changed files by kind of work, "44 impl · 7 tests · 2 build" (lib/file-categories.ts); undefined unread. */
@@ -83,7 +82,7 @@ export interface GuidedSessionProps {
   reply: (step: SessionStep, threadId: string, body: string, resolve: boolean) => Promise<void>;
   /** Submit a review from the step: an approval (the body optional), or a request for changes (the body required). */
   approve: (step: SessionStep, body: string, event?: 'APPROVE' | 'REQUEST_CHANGES') => Promise<void>;
-  onOpen: (step: SessionStep, where: SessionOpen) => void;
+  onOpen: (step: SessionStep, where: SessionOpen, path?: string) => void;
   /** Open a kept step's PR, the one Gnosis has only its row of. */
   onOpenKept?: (kept: KeptStep) => void;
   /** j, k, ↑, ↓ (and ← → as aliases): the step before or after in the list. */
@@ -292,6 +291,50 @@ type Busy = 'reply' | 'approve' | 'changes' | undefined;
 /** The review form under the card: an approval with an optional comment, or a request for changes with a required one. */
 type ReviewForm = 'approve' | 'changes';
 
+function TriageChanges({ files, member, onOpen }: {
+  files: readonly TriageFile[];
+  member: SessionStep['member'];
+  onOpen: (path: string) => void;
+}) {
+  const [selected, setSelected] = useState(() => files.find((file) => file.excerpt)?.path ?? files[0].path);
+  const index = Math.max(0, files.findIndex((file) => file.path === selected));
+  const { path, excerpt } = files[index];
+  const move = (delta: number) => setSelected(files[(index + delta + files.length) % files.length].path);
+  const open = () => onOpen(path);
+  return (
+    <section className="guided-step-block triage-changes">
+      <h3 className="guided-step-heading">
+        Changes
+        <button type="button" onClick={open} title={`Open ${path} in Changes`}>Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
+      </h3>
+      <div className="triage-preview" data-triage-preview>
+        <div className="triage-file-bar" onKeyDown={(event) => {
+          if (files.length < 2 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          move(event.key === 'ArrowLeft' ? -1 : 1);
+        }}>
+          <button type="button" className="triage-file-path" onClick={open} title={path}>
+            <FileCode size={14} aria-hidden="true" /><span dir="rtl"><bdi>{path}</bdi></span>
+          </button>
+          {files.length > 1 && (
+            <>
+              <button type="button" className="workbench-icon" aria-label="Previous file" title="Previous file (←)" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
+              <span className="triage-file-count" aria-live="polite" aria-atomic="true">
+                <span className="sr-only">{path}, file </span>{index + 1} of {files.length}
+              </span>
+              <button type="button" className="workbench-icon" aria-label="Next file" title="Next file (→)" onClick={() => move(1)}><ChevronRight size={15} /></button>
+            </>
+          )}
+        </div>
+        {excerpt ? (
+          <Suspense fallback={null}><TriageDiff key={path} hunk={excerpt} revision={`${member.url}@${member.baseSha}..${member.headSha}`} /></Suspense>
+        ) : <p className="triage-no-preview">No inline preview for this file.</p>}
+      </div>
+    </section>
+  );
+}
+
 function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => void; snoozeStep?: (choice?: SnoozeChoice | 'custom') => void; muteStep?: () => void; muting?: boolean; next: () => void }) {
   const { step, gone, outcome, read, park: parkedNow, result: settled, skip, snoozeStep, muteStep, muting, next, login, now, statusOf, since, rereviewLines, replies, depthContext, changeMix, about, renderAction, renderSecondary, renderPrAction, renderIdentity, reply, approve, onOpen, onOutcome } = props;
   const signals = statusOf(step.member);
@@ -333,9 +376,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     backToSession();
   };
   const replyHere = !!waiting?.threadId && !moved && !sent;
-  const full = (where: 'review' | 'summary' | 'update') => {
+  const full = (where: 'review' | 'summary' | 'update', path?: string) => {
     if (!outcome) onOutcome(step.id, 'opened');
-    onOpen(step, where);
+    onOpen(step, where, path);
   };
   const write = async (what: Exclude<Busy, undefined>, run: () => Promise<void>, done: string) => {
     setBusy(what);
@@ -647,24 +690,10 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
             </ol>
           </section>
         )}
-        {!gone && (props.preview || props.previewPaths?.length) ? (
-          <section className="guided-step-block triage-changes">
-            <h3 className="guided-step-heading">
-              Changes
-              <button type="button" onClick={() => full('review')} title="Open Changes · D">Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
-            </h3>
-            {props.preview ? (
-              <div className="triage-preview" data-triage-preview>
-                <button type="button" onClick={() => full('review')} title={props.preview.filePath}>
-                  <FileCode size={14} aria-hidden="true" /><span>{props.preview.filePath}</span><span>Excerpt</span>
-                </button>
-                <Suspense fallback={null}><TriageDiff hunk={props.preview} revision={`${step.member.url}@${step.member.baseSha}..${step.member.headSha}`} /></Suspense>
-              </div>
-            ) : (
-              <ul className="triage-paths">{props.previewPaths?.map((path) => <li key={path} title={path}>{path}</li>)}</ul>
-            )}
-          </section>
-        ) : null}
+        {!gone && props.previews.length > 0 && (
+          <TriageChanges key={`${step.member.url}@${step.member.baseSha}..${step.member.headSha}`}
+            files={props.previews} member={step.member} onOpen={(path) => full('review', path)} />
+        )}
         {approving && !moved && (
           <div className="guided-step-block guided-step-approve" data-session-approve>
             <label className="guided-step-heading" htmlFor={`approve-${step.id}`}>{approving === 'changes' ? `Request changes on #${step.member.number}` : `Approve #${step.member.number}`}</label>

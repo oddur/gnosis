@@ -111,12 +111,18 @@ void app.whenReady().then(async () => {
     const waitForDraftInCode = async () => {
       await wait("!!document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link')");
       await waitDiffLayout(win.webContents);
-      await wait(`(() => {
+      await waitFor(win.webContents, `(() => {
         const link = document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link');
         if (!link || !link.checkVisibility()) return false;
         const rect = link.getBoundingClientRect();
         return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === link;
-      })()`);
+      })()`, {
+        dump: `[...document.querySelectorAll('.changes-pending-comment[data-review-selected=true] .changes-brief-link')].map(link => {
+          const rect = link.getBoundingClientRect();
+          return { rect: rect.toJSON(), visible: link.checkVisibility(), viewport: [innerWidth, innerHeight],
+            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML.slice(0, 200) };
+        })`,
+      });
     };
     // The app theme and the diff theme can be different. Read the rendered
     // comment itself so a foreground inherited from the diff cannot slip through.

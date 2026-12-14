@@ -67,7 +67,7 @@ void app.whenReady().then(async () => {
     catch (error) { return { key, error: String(error), raw: localStorage.getItem(key)?.slice(0, 300) }; }
   }))()`;
   const cdp = win.webContents.debugger;
-  const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
+  const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowLeft: ['ArrowLeft', 37], ArrowRight: ['ArrowRight', 39], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
   const key = async (name: string, modifiers = 0) => {
     if (!cdp.isAttached()) cdp.attach('1.3');
     const [code, vk] = CODES[name] ?? [`Key${name.toUpperCase()}`, name.toUpperCase().charCodeAt(0)];
@@ -131,7 +131,7 @@ void app.whenReady().then(async () => {
     await onStep(321);
     assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['merge', 3], ['fix', 1], ['decide', 2]]);
     assert.match(await js<string>(`document.querySelector('${STEP} details[open] .guided-step-about').textContent`), /^Streams each build step/, 'The briefing starts expanded');
-    await wait(`document.querySelector('${STEP} [data-triage-preview] > button span')?.textContent === 'src/build/log-stream.ts'`);
+    await wait(`document.querySelector('${STEP} [data-triage-preview] .triage-file-path span')?.textContent === 'src/build/log-stream.ts'`);
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
     await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
@@ -141,6 +141,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('${ROWS}[aria-current=true]')?.dataset.open ?? null`), 'true');
     assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '5');
     assert.equal(await js(`!!document.querySelector('${HANDLED}')`), false);
+    assert.equal(await js(`!!document.querySelector('${STEP} [aria-label="Next file"]')`), false);
     await capture('triage-list-card');
 
     step = 'step search and navigation';
@@ -154,6 +155,19 @@ void app.whenReady().then(async () => {
     await type('#324');
     await wait(`document.querySelectorAll('.triage-find button').length === 1`);
     await key('Enter');
+    await onStep(324);
+    step = 'browse files within a single Triage step';
+    const preview = `${STEP} [data-triage-preview]`;
+    const nextFile = `document.querySelector('${preview} [aria-label="Next file"]')`;
+    await wait(`!!${nextFile}`);
+    await js(`${nextFile}.focus();${nextFile}.click()`);
+    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/server/events.ts' && document.querySelector('${preview} .triage-file-count')?.textContent.endsWith('2 of 4') && !!document.querySelector('${preview} .review-file-group')`);
+    await key('ArrowRight');
+    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/dashboard/BuildLog.tsx' && !!document.querySelector('${preview} .triage-no-preview')`);
+    await key('ArrowLeft');
+    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/server/events.ts'`);
+    await js(`document.querySelector('${preview} [aria-label="Previous file"]').click()`);
+    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/build/log-stream.ts'`);
     await onStep(324);
     await home();
     await js(`document.querySelector('${P} .triage-tools [aria-label="Previous step"]').click()`);

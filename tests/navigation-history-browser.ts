@@ -166,6 +166,8 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('Fix reconnect')).focus()");
     await wait("window.recentIntents.some(urls=>urls&&urls.some(u=>u.endsWith('/pull/150')))");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    // Native button activation uses the Return character, unlike the search field's keydown handler.
+    win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("!!document.querySelector('.pr-overview-tabs') && !document.querySelector('.recent-history-menu')");
     assert.equal(await title(), original);

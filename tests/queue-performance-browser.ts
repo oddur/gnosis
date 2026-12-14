@@ -74,15 +74,17 @@ void app.whenReady().then(async () => {
     // Seek using mounted row indices rather than assuming a fixed pixel offset.
     await js(`(async()=>{
       const queue=document.querySelector('.queue-list');
-      queue.scrollTop=500*104;
+      const list=queue.querySelector('[data-queue-total]');
+      const step=()=>list.scrollHeight/Number(list.dataset.queueTotal);
+      queue.scrollTop=500*step();
       for(let attempt=0;attempt<30;attempt++){
         // timing-ok: poll (the seek loop re-checks for the target row)
         await new Promise(resolve=>setTimeout(resolve,50));
         if(document.querySelector('[data-queue-id="synthetic-500"]'))return;
-        const candidates=[...document.querySelectorAll('[data-index]')].filter(el=>Number(el.dataset.index)>0);
+        const candidates=[...list.querySelectorAll('[data-index][data-queue-id]')].filter(el=>Number(el.dataset.index)>0);
         candidates.sort((a,b)=>Math.abs(a.getBoundingClientRect().top-queue.getBoundingClientRect().top)-Math.abs(b.getBoundingClientRect().top-queue.getBoundingClientRect().top));
         const anchor=candidates[0];
-        if(anchor)queue.scrollTop+=(500-Number(anchor.dataset.index))*104;
+        if(anchor)queue.scrollTop+=(500-Number(anchor.dataset.index))*step();
       }
     })()`);
     await wait("!!document.querySelector('[data-queue-id=\"synthetic-500\"]')");

@@ -26,3 +26,26 @@ export function triagePreview(files: readonly PreviewFile[]): DiffHunk | undefin
     return { filePath: 'path' in file ? file.path : file.filename, hunkHeader, content: sample.join('\n'), language: '', renderedHtml: '' };
   }
 }
+
+export interface TriageFile {
+  path: string;
+  excerpt?: DiffHunk;
+}
+
+/** Preserve file order and include files without patches. Never keep the full patch in Triage. */
+export function triageFiles(files: readonly PreviewFile[]): TriageFile[] {
+  return files.map((file) => ({
+    path: 'path' in file ? file.path : file.filename,
+    excerpt: triagePreview([file]),
+  }));
+}
+
+/** Cached Changes can fill gaps, but only for paths in this revision's file list. */
+export function withCachedExcerpts(files: readonly TriageFile[], cached: readonly PreviewFile[]): readonly TriageFile[] {
+  if (!cached.length || files.every((file) => file.excerpt)) return files;
+  const byPath = new Map(cached.map((file) => ['path' in file ? file.path : file.filename, file]));
+  return files.map((file) => {
+    const held = byPath.get(file.path);
+    return file.excerpt || !held ? file : { ...file, excerpt: triagePreview([held]) };
+  });
+}

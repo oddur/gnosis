@@ -1,5 +1,6 @@
 import {
   loadWorkbenchPage,
+  setViewport,
   waitFor,
   waitForWorkbenchQueue,
   waitSettled,
@@ -220,7 +221,8 @@ contextBridge.exposeInMainWorld('terminalFixture',{
   };
   const closeSettings = async () => {
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
-    await wait("!document.querySelector('.settings-dialog')");
+    await wait("!document.querySelector('.settings-dialog') && !!document.querySelector('[data-workspace-active=true] [data-terminal-id][data-attached]')");
+    await waitSettled(win.webContents, 'terminal');
   };
   const shots = path.resolve('.impeccable/review/terminal');
   const capture = async (name: string) => {
@@ -230,6 +232,7 @@ contextBridge.exposeInMainWorld('terminalFixture',{
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?local-work`);
+    await setViewport(win, 1440, 900);
     await waitForWorkbenchQueue(win.webContents);
     const row = `[data-local-worktree=${JSON.stringify(folder)}]`;
     await wait(`!!document.querySelector(${JSON.stringify(row)})`, 'the synthetic worktree in Local work');
@@ -356,25 +359,30 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     await wait("!!document.querySelector('[data-terminal-id][data-attached]')");
     assert.equal(terminals.sessions.running(), 2);
 
-    // Settings › Integrations › Terminal: a size, a line height and a family apply to the open terminal at once, and
-    // are saved.
+    // Settings suspends the terminal workspace. Verify each preference in the same shell after returning.
     await waitFont('JetBrains Mono', 13, 'the second terminal in JetBrains Mono');
     const cell = await js<number>("window.terminalFontState('JetBrains Mono').cellWidth");
+    const shell = await js<string>("document.querySelector('[data-terminal-id][data-attached]').dataset.terminalId");
     await openTerminalSettings();
     await setField('terminal-font-size', '16');
+    await closeSettings();
     await waitFont('JetBrains Mono', 16, 'the open terminal at 16 px');
     assert.ok((await js<number>("window.terminalFontState('JetBrains Mono').cellWidth")) > cell, 'wider cells');
+    await openTerminalSettings();
     await setField('terminal-line-height', '1.5');
+    await closeSettings();
     await wait("window.terminalFontState('JetBrains Mono')?.lineHeight===1.5", 'line height 1.5');
     // Iosevka ships with the app and is narrower (half an em), so its cells differ from JetBrains Mono's.
+    await openTerminalSettings();
     await setField('terminal-font-family', 'Iosevka');
-    await waitFont('Iosevka', 16, 'the open terminal in Iosevka');
     await wait(
       "window.electronAPI.loadPreferences().then(p=>p.terminalFont?.family==='Iosevka'&&p.terminalFont.size===16&&p.terminalFont.lineHeight===1.5)",
       'the terminal font saved'
     );
     await capture('font-settings');
     await closeSettings();
+    await waitFont('Iosevka', 16, 'the open terminal in Iosevka');
+    assert.equal(await js("document.querySelector('[data-terminal-id][data-attached]').dataset.terminalId"), shell);
 
     // ⌘+ / ⌘0 (Control elsewhere) in the terminal change its size and save it.
     const mac = await js<boolean>(
@@ -391,8 +399,8 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     // Back to "Same as code font": the terminal then follows a code font change too.
     await openTerminalSettings();
     await setField('terminal-font-family', '');
-    await waitFont('JetBrains Mono', 13, 'back to the code font');
     await closeSettings();
+    await waitFont('JetBrains Mono', 13, 'back to the code font');
     await js(
       "document.documentElement.style.setProperty('--font-mono',\"'Hack', 'JetBrains Mono', ui-monospace, monospace\")"
     );

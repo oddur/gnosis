@@ -111,7 +111,7 @@ import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContex
 import { categorizeFiles, categoryParts } from '../lib/file-categories';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { inspectionData } from '../lib/inspection-cache';
-import { triagePreview } from '../lib/triage-preview';
+import { triageFiles, withCachedExcerpts, type TriageFile } from '../lib/triage-preview';
 import type { ChangedFile } from '../lib/types';
 import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters';
 const stepRevision = ({ member }: SessionStep) => `${member.url}@${member.baseSha}..${member.headSha}`;
@@ -135,7 +135,7 @@ export interface OverviewPageProps {
   /** Opens Triage: Next up's "Triage · N". */
   onTriage?: () => void;
   /** Opens a PR in this tab at its Summary or Changes, the way Triage opens one. False when it is not in the queue. */
-  onOpenHere?: (url: string, tab: Extract<WorkspaceTab, 'summary' | 'changes'>, focus?: 'unviewed-file') => boolean;
+  onOpenHere?: (url: string, tab: Extract<WorkspaceTab, 'summary' | 'changes'>, focus?: 'unviewed-file' | { path: string }) => boolean;
   login: string | null;
   /** The status store scope, the signed-in account. */
   scope: string | null;
@@ -441,8 +441,8 @@ export function OverviewPage(props: OverviewPageProps) {
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
   // The files themselves stay, for the card's mix of work ("44 impl · 7 tests"); the depth rules read their paths.
-  // Keep at most one short excerpt per revision alongside the paths, never the full patches.
-  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, { paths: SessionFile[]; preview: ReturnType<typeof triagePreview> } | null>>>({});
+  // Each path gets a bounded excerpt. Paging through the files never makes another GitHub request.
+  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, { paths: SessionFile[]; previews: TriageFile[] } | null>>>({});
   const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? stepRevision(currentStep) : undefined;
   useEffect(() => {
     if (!pathsKey || !currentStep || sessionFiles[pathsKey] !== undefined) return;
@@ -454,7 +454,7 @@ export function OverviewPage(props: OverviewPageProps) {
       // Unread paths make no rule fire; the next step that needs them tries again.
       .then((files) => ({
         paths: files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })),
-        preview: triagePreview(files),
+        previews: triageFiles(files),
       }))
       .catch(() => null)
       .then((files) => {
@@ -475,14 +475,12 @@ export function OverviewPage(props: OverviewPageProps) {
   // renders nothing here, and work the mix out once per head, file list and file-kinds version.
   const kindsVersion = useFileKindsVersion();
   const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
-  const preview = useMemo(() => {
-    // Other kinds of steps can use the current revision's cached changes without another read.
-    if (!pathsKey) return heldForStep && triagePreview(heldForStep.files);
-    const read = sessionFiles[pathsKey];
-    if (read === undefined) return undefined;
-    if (read?.preview || !heldForStep) return read?.preview;
-    const paths = read && new Set(read.paths.map((file) => file.filename));
-    return triagePreview(paths ? heldForStep.files.filter((file) => paths.has(file.path)) : heldForStep.files);
+  const previews = useMemo(() => {
+    // Fixes, merges and replies can use the current revision's cached changes without another read.
+    const read = pathsKey ? sessionFiles[pathsKey] : null;
+    if (read === undefined) return [];
+    if (!read) return triageFiles(heldForStep?.files ?? []);
+    return withCachedExcerpts(read.previews, heldForStep?.files ?? []);
   }, [heldForStep, pathsKey, sessionFiles]);
   const mixes = useMemo(() => new Map<string, readonly string[] | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
   const sessionChangeMix = (step: SessionStep): readonly string[] | undefined => {
@@ -992,12 +990,12 @@ export function OverviewPage(props: OverviewPageProps) {
     actions.refresh();
   };
   // Triage opens a PR in this tab, at Summary or Changes; the PR's Triage bar comes back here.
-  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file' | { path: string }) => {
     openedFromTriage(url);
     if (callbacks.current.onOpenHere?.(url, tab, focus)) return true;
     return false;
   };
-  const openFromSession = (step: SessionStep, where: SessionOpen) => {
+  const openFromSession = (step: SessionStep, where: SessionOpen, path?: string) => {
     if (where === 'review' || where === 'summary' || where === 'update') writeDay((value) => (value.read.includes(step.id) ? value : { ...value, read: [...value.read, step.id] }));
     if (where === 'github' || where === 'github-checks') {
       void window.electronAPI.openExternal(where === 'github' ? step.member.url : `${step.member.url}/checks`);
@@ -1007,10 +1005,14 @@ export function OverviewPage(props: OverviewPageProps) {
     // actions are.
     // An update opens Changes at the first file not viewed since: Gnosis has no since-your-review diff of its own.
     const tab = where === 'review' || where === 'update' ? 'changes' : 'summary';
-    if (openHere(step.member.url, tab, where === 'update' ? 'unviewed-file' : undefined)) return;
+    const focus = where === 'update' ? 'unviewed-file' : path ? { path } : undefined;
+    if (openHere(step.member.url, tab, focus)) return;
     const base = prTarget(step.member.url, tab);
-    const target = (base && where === 'update' ? { ...base, focus: 'unviewed-file' as const } : base) ?? step.row.target;
-    actions.open(step.row, target);
+    if (base?.kind === 'pr') {
+      if (focus === 'unviewed-file') base.focus = focus;
+      else if (focus) base.file = focus;
+    }
+    actions.open(step.row, base ?? step.row.target);
   };
   const openKept = (kept: KeptStep) => {
     if (openHere(kept.url, 'summary')) return;
@@ -1079,8 +1081,7 @@ export function OverviewPage(props: OverviewPageProps) {
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}
             changeMix={sessionChangeMix}
-            preview={preview}
-            previewPaths={pathsKey ? sessionFiles[pathsKey]?.paths.slice(0, 3).map((file) => file.filename) : undefined}
+            previews={previews}
             stack={currentStep?.row.item.subject.kind === 'stack' ? overviewMembers(currentStep.row.item, closing, excluded) : []}
             onOpenMember={(url) => {
               const target = prTarget(url, 'summary');

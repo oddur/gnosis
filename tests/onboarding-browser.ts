@@ -142,7 +142,10 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('#ai-setup-title') && !!document.querySelector('.setup-dialog')");
     await click('Finish later');
     await wait("!document.querySelector('.setup-dialog')");
-    await click('Sign in to GitHub');
+    // The previously visited signed-out PR can still have a sign-in button in a hidden workspace.
+    const connect = '[data-workspace-active=true] .getting-started .workbench-connect button';
+    await wait(`document.querySelector('${connect}')?.checkVisibility()`);
+    await js(`document.querySelector('${connect}').click()`);
     await wait("!!document.querySelector('.github-auth-dialog')");
     await click('Sign in through browser');
     await wait("!!document.querySelector('.getting-started-connected')");
