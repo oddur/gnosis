@@ -116,8 +116,8 @@ import {
   Sun,
   Moon,
   AlignLeft,
-  Rows3,
-  Rows4,
+  ChevronsDownUp,
+  ChevronsUpDown,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -2947,7 +2947,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <button type="button" className="queue-filter-toggle queue-row-density" aria-pressed={dense}
                 aria-label="Dense queue rows" title={dense ? 'Switch to Compact (two lines)' : 'Switch to Dense (one line)'}
                 onClick={toggleDensity}>
-                {dense ? <Rows4 size={15} /> : <Rows3 size={15} />}<span>{dense ? 'Dense' : 'Compact'}</span>
+                {dense ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}<span>{dense ? 'Dense' : 'Compact'}</span>
               </button>
             )}
             {section !== 'saved' && (

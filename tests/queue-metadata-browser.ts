@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
   // Screenshots for review, not checks: taken once fonts have loaded and the queue (when there is one) has settled.
   const capture = async (name: string) => {
     await js('document.fonts.ready.then(()=>true)');
-    if (await js('!!document.querySelector(".queue-list")'))
+    if (await js('!!document.querySelector(".queue-list [data-queue-id][data-index]")'))
       await waitSettled(win.webContents, 'queue-list', 5_000).catch((error: unknown) => console.log(`Screenshot ${name} taken before the queue settled: ${String(error)}`));
     if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-queue-metadata-${name}.png`), (await capturePage()).toPNG());
@@ -74,6 +74,21 @@ void app.whenReady().then(async () => {
     /** A box as [left, top, width, height]. */
     type Box = [number, number, number, number];
     type Row = { id: string; top: number; height: number; status: string; cells: Record<string, Box | null> };
+    // Keep the entry under the top edge when the user changes density well into a virtual queue.
+    await js("document.querySelector('.queue-list').scrollTop=900");
+    await wait("document.querySelector('.queue-list').scrollTop>0");
+    await waitSettled(win.webContents, 'queue-list');
+    const firstVisible = `[...document.querySelectorAll('.queue-list [data-queue-id]')].find(row=>row.getBoundingClientRect().bottom>document.querySelector('.queue-list').getBoundingClientRect().top)?.dataset.queueId`;
+    const anchor = await js<string>(firstVisible);
+    assert.ok(anchor);
+    for (const mode of ['dense', 'compact']) {
+      await js("document.querySelector('.queue-row-density').click()");
+      await wait(`document.querySelector('.queue-list').dataset.density==='${mode}'`);
+      await waitSettled(win.webContents, 'queue-list');
+      assert.equal(await js(firstVisible), anchor, `Changing density to ${mode} keeps the top entry`);
+    }
+    await js("document.querySelector('.queue-list').scrollTop=0");
+    await waitSettled(win.webContents, 'queue-list');
     // The metadata line's cells. Sync changes their words, never their place: the status icon is what a pointer
     // aims at, and before the checks and comments cells had fixed widths it moved about 7 px when a count changed.
     const cells = `{line:'.queue-metadata-line',status:'.queue-status-line:not(.is-quiet)',icon:'.queue-status-line:not(.is-quiet) svg',checks:'.queue-checks',comments:'.queue-comments-cell'}`;
@@ -268,15 +283,21 @@ void app.whenReady().then(async () => {
     await capture('compact');
     const density = async (dense: boolean) => {
       await wait(`document.querySelector('.queue-list')?.dataset.density==='${dense ? 'dense' : 'compact'}' && document.querySelector('.queue-row-density')?.getAttribute('aria-pressed')==='${dense}' && !!document.querySelector('.queue-disclosure')`);
-      await waitSettled(win.webContents, 'queue-list');
+      await js('document.fonts.ready.then(()=>true)');
       const heights = await js<number[]>("[...document.querySelectorAll('.queue-row')].map(row=>row.getBoundingClientRect().height)");
-      assert.ok(heights.every(height => dense ? height > 0 && height < 40 : height >= 45 && height < 60), JSON.stringify(heights));
+      assert.ok(heights.length && heights.every(height => dense ? height > 0 && height < 40 : height >= 45 && height < 60), JSON.stringify(heights));
       assert.ok(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"));
     };
     await density(false);
     await js("document.querySelector('.queue-row-density').click()");
     await density(true);
     await capture('dense');
+    for (const width of [1680, 760, 1280]) {
+      win.setSize(width, 800);
+      await wait(`innerWidth===${win.getContentSize()[0]}`);
+      await density(true);
+      if (width !== 1280) await capture(`dense-${width}`);
+    }
     await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
     await density(true);
     await js("document.querySelector('.queue-row-density').click()");
