@@ -2378,6 +2378,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const newWorkspace = emptyStart && !auth?.authenticated;
   const localMode = prefs?.guestMode && !auth?.authenticated;
   const inlineUrl = emptyStart && !localMode;
+  // Only a completed check can establish that there is no work in the unfiltered queue.
+  const emptyQueue = !items.length && section === 'all' && !filterCount && !activeQueueView && !queueFailed && !initializationFailed;
+  const needsRepositories = emptyQueue && auth?.authenticated && !prefs?.watchedRepos.length;
+  const caughtUp = emptyQueue && auth?.authenticated && !needsRepositories && syncStatus === 'idle' && !!syncCheckedAt && !queue.warnings.length;
   const importReview = async () => {
     try {
       const entry = await window.electronAPI.importReview();
@@ -2398,7 +2402,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       }}
     >
       <label className="queue-url-field">
-        GitHub pull request URL
+        {emptyStart ? <Link2 size={16} aria-hidden="true" /> : 'GitHub pull request URL'}
         <input
           ref={urlInput}
           autoFocus={!inlineUrl || !!prefillPrUrl}
@@ -2408,7 +2412,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           aria-describedby={urlError ? 'pr-url-error' : undefined}
           value={url}
           onChange={(e) => { setUrl(e.target.value); setUrlError(''); }}
-          placeholder="https://github.com/owner/repo/pull/123"
+          placeholder={emptyStart ? 'Paste a GitHub pull request URL' : 'https://github.com/owner/repo/pull/123'}
           aria-label="Pull request URL"
         />
       </label>
@@ -3230,6 +3234,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                           ? 'Your GitHub queue is not connected'
                           : section !== 'all'
                             ? 'No PRs in this view'
+                            : needsRepositories ? 'Choose repositories'
+                            : caughtUp ? 'You’re caught up'
                             : 'No pull requests in your queue'}
                   </h2>
                   <p>
@@ -3244,10 +3250,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             : 'Connect GitHub above, or review local changes from the sidebar.'
                           : section !== 'all'
                             ? 'Try the full review queue to see other changes.'
+                            : needsRepositories ? 'Follow a repository to see its open pull requests here. You can also open a PR by URL.'
                             : normalizePrInactivityDays(prefs?.prInactivityDays)
                               ? 'No PRs match your filters and repository inactivity settings. Starred PRs are included. Adjust Settings, or open a PR by URL.'
+                              : caughtUp ? 'No open pull requests match your queue settings. You can check again or open a PR by URL.'
                               : 'Open a pull request by URL, or add repositories to follow in Settings. Dependabot PRs are hidden by default.'}
                   </p>
+                  {needsRepositories && <Button size="sm" onClick={() => openSettings('repositories')}>Choose repositories</Button>}
+                  {caughtUp && <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh(true)}>
+                    <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Check again
+                  </Button>}
                   <Button
                     variant="outline"
                     size="sm"

@@ -322,11 +322,11 @@
     {
       "name": "start-review",
       "page": "getting-started",
-      "title": "Start a review: open a public PR, compare local changes, or look at the example review",
+      "title": "Open a public PR, compare local changes or try a sample review",
       "fixture": "workbench.html?ftue",
       "suite": "tests/onboarding-browser.ts",
-      "ready": "js:!!document.querySelector('.getting-started-actions') && !!document.querySelector('.example-review .example-file') && window.__docs.all('[data-line]').some(window.__docs.visible)",
-      "note": "First launch, signed out: the start screen with the example review."
+      "ready": "js:!!document.querySelector('.getting-started-actions') && document.querySelectorAll('.sample-row').length===4 && !!document.querySelector('.getting-started-guide')",
+      "note": "First launch, signed out, with the read-only sample reviews."
     },
     {
       "name": "share-link-dialog",
