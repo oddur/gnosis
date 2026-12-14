@@ -374,6 +374,23 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${share}.dataset.variant`), 'outline', 'outline, not a second filled action');
     await js(`${share}.click()`);
     await wait("document.querySelector('.share-link-dialog[data-share-state]')?.dataset.shareState==='signed-out'");
+    // Switching destinations keeps a no-code choice and encryption, even before signing in to share.
+    const switchDelivery = (mode: 'file' | 'link') =>
+      js(`document.querySelector('.delivery-dialog[data-state=open] .delivery-modes button:${mode === 'file' ? 'last' : 'first'}-child').click()`);
+    const exportDialog = "document.querySelector('.explanation-export-dialog[data-state=open]')";
+    const noCode = `${exportDialog}?.querySelector('[data-code=none]')`;
+    await switchDelivery('file');
+    await wait(`!!${noCode}`);
+    await js(`${noCode}.click()`);
+    await js(`${exportDialog}.querySelector('[data-encrypt-toggle]').click()`);
+    const protectedFile = `${noCode}?.getAttribute('aria-checked')==='true' && ${exportDialog}.querySelector('[data-encrypt-toggle]').checked`;
+    await wait(protectedFile);
+    await switchDelivery('link');
+    await wait("document.querySelector('.share-link-dialog[data-state=open]')?.dataset.shareState==='signed-out'");
+    await switchDelivery('file');
+    await wait(protectedFile);
+    await switchDelivery('link');
+    await wait("document.querySelector('.share-link-dialog[data-state=open]')?.dataset.shareState==='signed-out'");
     await js("[...document.querySelectorAll('.share-link-dialog button')].find(b=>b.textContent.trim()==='Cancel').click()");
     await wait("!document.querySelector('.share-link-dialog')");
     assert.equal(await js('document.querySelector(\'[aria-label="Previous section"]\').disabled'), true);

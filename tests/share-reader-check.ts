@@ -91,7 +91,7 @@ export async function checkSharedReader(snapshot: ExplanationSnapshot, template:
       'every section renders'
     );
     assert.deepEqual(
-      await inFrame<string[]>(`[...document.querySelectorAll('.snapshot-prose > h2')].slice(${snapshot.overview ? 1 : 0}).map(h=>h.textContent)`),
+      await inFrame<string[]>(`[...document.querySelectorAll('.snapshot-section .snapshot-prose > h2')].map(h=>h.textContent)`),
       snapshot.sections.map((section) => section.title),
       'the sections are the snapshot’s'
     );

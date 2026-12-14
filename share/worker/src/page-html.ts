@@ -32,11 +32,11 @@ export type SourceHash = (text: string) => Promise<string>;
  * is on the shell, outside the frame, so the reader and its key never see it.
  */
 const SHELL_STYLE =
-  'html,body{margin:0;height:100%;background:#fff}body{display:flex;flex-direction:column}' +
+  'html,body{margin:0;height:100%;background:#f3f3f4}body{display:flex;flex-direction:column}' +
   'iframe{display:block;border:0;width:100%;flex:1 1 auto;min-height:0}' +
-  '.made{flex:none;margin:0;padding:6px 16px;border-top:1px solid #e3e6ec;font:12px/1.5 system-ui,sans-serif;text-align:center}' +
-  '.made a{color:#5b6475;text-decoration:none}.made a:hover,.made a:focus-visible{text-decoration:underline}' +
-  '@media (prefers-color-scheme:dark){html,body{background:#111}.made{border-color:#2a2d33}.made a{color:#9aa1ad}}';
+  '.made{flex:none;margin:0;padding:6px 16px;border-top:1px solid #dedee1;font:12px/1.5 system-ui,sans-serif;text-align:center}' +
+  '.made a{color:#606067;text-decoration:none}.made a:hover,.made a:focus-visible{text-decoration:underline}' +
+  '@media (prefers-color-scheme:dark){html,body{background:#141416}.made{border-color:#303034}.made a{color:#aaaab1}}';
 
 /** The shell's footer line (SHELL_STYLE). */
 export const MADE_WITH = 'Explained with Gnosis, a free, open-source desktop app for code review · gnosis.to';

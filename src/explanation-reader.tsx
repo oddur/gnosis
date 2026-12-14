@@ -218,7 +218,7 @@ function startShared(container: HTMLElement) {
       }
       setFragment(readerFragment(context.fragment));
       document.title = `${result.snapshot.meta.title} · Gnosis explanation`;
-      root.render(<ExplanationSnapshotView key={context.version} snapshot={result.snapshot} />);
+      root.render(<ExplanationSnapshotView key={context.version} shared snapshot={result.snapshot} />);
       return result.snapshot.meta.title;
     },
     /** Takes the view down before the content page shows a message in its place. */

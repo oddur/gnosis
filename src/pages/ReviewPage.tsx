@@ -35,6 +35,7 @@ import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation
 import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
 import { EntryActions } from '../../components/EntryActions';
+import type { SnapshotCode } from '../../lib/explanation-snapshot';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
 import { ShareLinkDialog, type ShareLinkActions } from '../../components/ShareLinkDialog';
 import { Button } from '../../components/ui/button';
@@ -321,8 +322,7 @@ function ReviewPageContent({
   const diffAppearance = useDiffAppearance(prefs?.diffAppearance);
   const kindOverrides = useFileKindOverrides();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [delivery, setDelivery] = useState<{ mode: 'link' | 'file'; code?: SnapshotCode }>();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useSessionDraft('explore-open', exploreInitially ?? false);
   const generatingExplainers = useRef(new Set<string>());
@@ -1435,7 +1435,7 @@ function ReviewPageContent({
         // keeps "Share link…" too. In a narrow reader the label hides and the icon stays (a container query). A
         // disabled button gets no pointer events, so the reason sits on its wrapper's tooltip.
         <span className="explanation-share" title={canExport ? 'Share an encrypted link to this explanation' : 'Share is available once the explanation is ready'}>
-          <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setShareOpen(true)}>
+          <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setDelivery({ mode: 'link' })}>
             <Share2 size={14} aria-hidden="true" />
             <span className="explanation-share-label">Share</span>
           </Button>
@@ -1453,8 +1453,8 @@ function ReviewPageContent({
             ...(canExport
               ? [
                   [
-                    { label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) },
-                    { label: 'Share link…', icon: <Link2 size={14} />, run: () => setShareOpen(true) },
+                    { label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setDelivery({ mode: 'file' }) },
+                    { label: 'Share link…', icon: <Link2 size={14} />, run: () => setDelivery({ mode: 'link' }) },
                   ],
                 ]
               : []),
@@ -1719,8 +1719,12 @@ function ReviewPageContent({
 
       {canExport && (
         <>
-          <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} version={exportVersion} actions={exportActions} />
-          <ShareLinkDialog open={active && shareOpen} onOpenChange={setShareOpen} review={review} version={exportVersion} actions={shareActions} />
+          <ExplanationExportDialog open={active && delivery?.mode === 'file'} onOpenChange={open => { if (!open) setDelivery(undefined); }}
+            sessionOpen={active && !!delivery} initialCode={delivery?.code} onSwitch={code => setDelivery({ mode: 'link', code })}
+            review={review} version={exportVersion} actions={exportActions} />
+          <ShareLinkDialog open={active && delivery?.mode === 'link'} onOpenChange={open => { if (!open) setDelivery(undefined); }}
+            sessionOpen={active && !!delivery} initialCode={delivery?.code} onSwitch={code => setDelivery({ mode: 'file', code })}
+            review={review} version={exportVersion} actions={shareActions} />
         </>
       )}
       <ShortcutOverlay open={active && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
