@@ -13,7 +13,7 @@ export type SearchDestination =
       repo?: string;
       viewId?: string;
       settings?: string;
-      onboarding?: 'setup' | 'tour';
+      onboarding?: 'setup' | 'tour' | 'desktop';
       /** Opens the GitHub account dialog. */
       account?: boolean;
       local?: boolean;

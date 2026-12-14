@@ -20,6 +20,7 @@ export function workspaceOpensSubject(initial: WorkspaceTarget): boolean {
     (initial.kind === 'location' && initial.location.page === 'home' && initial.location.home.item)
   );
 }
+export const SETTINGS_TAB_ID = 'settings';
 export interface WorkspaceTabEntry {
   id: string;
   title: string;
@@ -65,6 +66,7 @@ export function initialWorkspaceTabs(tab: WorkspaceTabEntry): WorkspaceTabsState
   return { tabs: [tab], active: tab.id, recent: [tab.id], closed: [] };
 }
 export type WorkspaceTabsAction =
+  | { type: 'settings' }
   | { type: 'status'; id: string; status?: 'opening' | 'error' }
   | { type: 'close-others'; id: string }
   | { type: 'replace'; id: string; tab: WorkspaceTabEntry }
@@ -75,6 +77,15 @@ export type WorkspaceTabsAction =
   | { type: 'reopen' }
   | { type: 'move'; id: string; offset: number };
 export function reduceWorkspaceTabs(state: WorkspaceTabsState, action: WorkspaceTabsAction): WorkspaceTabsState {
+  if (action.type === 'settings') {
+    // A window has one preferences editor. It never replaces a review or restores as a blank queue.
+    if (state.tabs.some(tab => tab.id === SETTINGS_TAB_ID))
+      return reduceWorkspaceTabs(state, { type: 'activate', id: SETTINGS_TAB_ID });
+    return reduceWorkspaceTabs(state, {
+      type: 'open',
+      tab: { id: SETTINGS_TAB_ID, title: 'Settings', label: 'Settings', section: 'settings', detail: '' },
+    });
+  }
   if (action.type === 'replace') {
     if (!state.tabs.some((tab) => tab.id === action.id)) return state;
     return {
@@ -102,7 +113,7 @@ export function reduceWorkspaceTabs(state: WorkspaceTabsState, action: Workspace
       closed: [
         ...state.closed,
         ...state.tabs
-          .filter((tab) => tab !== keep)
+          .filter((tab) => tab !== keep && tab.id !== SETTINGS_TAB_ID)
           .map((tab) => ({
             ...tab,
             status: undefined,
@@ -155,7 +166,7 @@ export function reduceWorkspaceTabs(state: WorkspaceTabsState, action: Workspace
     if (!tab) return state;
     const tabs = state.tabs.filter((t) => t.id !== action.id);
     const recent = state.recent.filter((id) => id !== action.id);
-    const closed = [
+    const closed = tab.id === SETTINGS_TAB_ID ? state.closed : [
       ...state.closed,
       {
         ...tab,
@@ -222,8 +233,10 @@ export interface SavedWorkspaceTabs {
 export function saveWorkspaceTabs(state: WorkspaceTabsState): SavedWorkspaceTabs {
   return {
     version: 1,
-    active: state.active,
-    tabs: state.tabs.map((t) => {
+    active: state.active === SETTINGS_TAB_ID
+      ? state.recent.find(id => id !== SETTINGS_TAB_ID) ?? state.tabs.find(t => t.id !== SETTINGS_TAB_ID)?.id ?? ''
+      : state.active,
+    tabs: state.tabs.filter(t => t.id !== SETTINGS_TAB_ID).map((t) => {
       if (!t.location && t.initial?.kind === 'restore') return t.initial.saved;
       const saved: SavedWorkspaceTab = {
         id: t.id,
@@ -273,7 +286,7 @@ export function restoreWorkspaceTabs(value: unknown, account: string): Workspace
       typeof tab !== 'object' ||
       typeof tab.id !== 'string' ||
       !/^[a-zA-Z0-9-]{1,80}$/.test(tab.id) ||
-      ids.has(tab.id)
+      tab.id === SETTINGS_TAB_ID || ids.has(tab.id)
     )
       return [];
     if (![tab.title, tab.label, tab.detail, tab.section].every((s) => typeof s === 'string' && s.length < 10_000))
@@ -373,6 +386,7 @@ export function sameTabChrome(a: WorkspaceTabsState, b: WorkspaceTabsState): boo
   );
 }
 export function workspaceTabDescription(tab: WorkspaceTabEntry) {
+  if (tab.id === SETTINGS_TAB_ID) return 'Preferences';
   const section =
     (
       {

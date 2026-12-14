@@ -4,6 +4,7 @@ import {
   X,
   Check,
   Inbox,
+  Settings,
   RotateCcw,
   ArrowLeft,
   ArrowRight,
@@ -231,6 +232,8 @@ export const WorkspaceTabs = memo(
                         <LoaderCircle className="workspace-tab-spinner" aria-hidden="true" />
                       ) : tab.status === 'error' ? (
                         <TriangleAlert className="workspace-tab-error" aria-hidden="true" />
+                      ) : tab.section === 'settings' ? (
+                        <Settings size={15} />
                       ) : tab.label === 'Queue' || tab.label === 'View' ? (
                         <Inbox size={15} />
                       ) : (

@@ -1700,6 +1700,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, [summaryItem, savedView, auth?.authenticated, summaryIndex, summaryChoices, orderedItems, storeStatus.saved]);
   usePredictions(neighbourOwner, neighbourPredictions);
   const openSettings = (next: SettingsSection = 'queue') => {
+    if (tabs?.openSettings) {
+      tabs.openSettings(next);
+      return;
+    }
     setSettingsSection(next);
     setSettings(true);
   };
@@ -1799,7 +1803,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return;
     }
     if (target.onboarding) {
-      if (target.onboarding === 'setup') onboarding.start(); else onboarding.startTour();
+      if (target.onboarding === 'setup') onboarding.start();
+      else if (target.onboarding === 'desktop') onboarding.startDesktop();
+      else onboarding.startTour();
       return;
     }
     if (target.account) {

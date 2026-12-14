@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from './ui/button';
 import { RepositoryMark } from './RepositoryAppearance';
-import { RepositorySettingsEditor } from './RepositorySettingsEditor';
+import { RepositorySettingsEditor, type RepositoryPreview } from './RepositorySettingsEditor';
 import {
   repositoryKey,
   normalizeRepositorySettings,
@@ -19,8 +19,12 @@ export function RepositorySettingsList({
   onRemove,
   budget,
   focused = false,
+  onPreview,
+  onDraftCount,
 }: {
   focused?: boolean;
+  onPreview?: (preview?: RepositoryPreview) => void;
+  onDraftCount?: (count: number) => void;
   repositories: string[];
   settings: RepositorySettingsMap;
   defaults: RepositoryDefaults;
@@ -65,16 +69,19 @@ export function RepositorySettingsList({
     }
     onChange(normalizeRepositorySettings(next));
     drafts.current.delete(expanded);
+    onDraftCount?.(drafts.current.size);
     setExpanded('');
   }
   const editor = (bulk: boolean) => (
     <RepositorySettingsEditor
       key={expanded}
+      onPreview={onPreview}
       repo={bulk ? `${active.length} repositories` : expanded}
       value={drafts.current.get(expanded)?.value ?? (bulk ? {} : (settings[repositoryKey(expanded)] ?? {}))}
       initialChanged={drafts.current.get(expanded)?.changed}
       onDraftChange={(value, changed) => {
         drafts.current.set(expanded, { value, changed });
+        onDraftCount?.(drafts.current.size);
       }}
       defaults={defaults}
       budget={budget}
@@ -82,6 +89,7 @@ export function RepositorySettingsList({
       onApply={apply}
       onCancel={() => {
         drafts.current.delete(expanded);
+        onDraftCount?.(drafts.current.size);
         setExpanded('');
       }}
       action={bulk ? 'Apply to selected repositories' : 'Save settings'}

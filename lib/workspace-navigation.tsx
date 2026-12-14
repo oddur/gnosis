@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { WorkspaceTarget } from './workspace-tabs';
 export const WorkspaceNavigation = createContext<{
+  openSettings?: (section?: import('../components/SettingsDialog').SettingsSection) => void;
   open: (target?: WorkspaceTarget, background?: boolean, title?: string) => void;
   /**
    * Opens a place the way a notification click does: the tab already showing the PR, else a new tab. The Overview's

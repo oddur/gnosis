@@ -20,6 +20,7 @@ const fromHome = (home: Pick<HomeLocation, 'savedView' | 'muted' | 'snoozed' | '
 });
 /** Only listing metadata: scroll updates must not recalculate every background filter. */
 export function workspaceListingRequest(tab: WorkspaceTabEntry): WorkspaceListingRequest | undefined {
+  if (tab.section === 'settings') return;
   const request = listingRequest(tab);
   // A home tab that names no list shows what the window chose for it: the Overview or the queue (lib/home-tab.ts).
   if (request && 'destination' in request && tab.homeDefault === 'overview') {

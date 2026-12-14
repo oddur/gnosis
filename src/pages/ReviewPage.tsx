@@ -54,6 +54,7 @@ import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
 import { SlideChatSheet } from '../../components/SlideChatSheet';
+import { useWorkspaceNavigation } from '../../lib/workspace-navigation';
 import { SettingsDialog } from '../../components/SettingsDialog';
 import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
@@ -282,7 +283,9 @@ function ReviewPageContent({
     }
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useSettingsShortcut(() => setSettingsOpen(true), active && !embedded);
+  const workspace = useWorkspaceNavigation();
+  const openSettings = () => workspace?.openSettings ? workspace.openSettings('review') : setSettingsOpen(true);
+  useSettingsShortcut(openSettings, active && !embedded);
   const [currentLogin, setCurrentLogin] = useState<string | null>(null);
   const [freshness, setFreshness] = useState<FreshnessResult | null>(null);
   const [chatOpen, setChatOpen] = useSessionDraft('chat-open', false);
@@ -509,6 +512,7 @@ function ReviewPageContent({
     setChatModel(rememberedChatModel(initialPreferences, 'topic'));
     setDiffLayout(initialPreferences.diffLayout);
   }, [initialPreferences]);
+  const previousCodeTheme = useRef(initialPreferences?.codeTheme);
   useEffect(() => {
     let cancelled = false;
     const writesAtLoad = preferenceWrites.current;
@@ -518,6 +522,12 @@ function ReviewPageContent({
         // Parent preferences seed an instant render, but may predate changes saved
         // in a previous review. Do not let this refresh overwrite a newer edit.
         if (cancelled || writesAtLoad !== preferenceWrites.current) return;
+        if (previousCodeTheme.current && previousCodeTheme.current !== p.codeTheme) {
+          void window.electronAPI.reRenderHunks(review).then(updated => {
+            if (!cancelled) setReview(updated);
+          }).catch(() => toast.add({ type: 'error', title: 'Could not refresh code colors' }));
+        }
+        previousCodeTheme.current = p.codeTheme;
         setPrefs(p);
         setChatModel(rememberedChatModel(p, 'topic'));
         setDiffLayout(p.diffLayout);
@@ -1073,7 +1083,7 @@ function ReviewPageContent({
         label: 'Open settings',
         group: 'Anywhere',
         keywords: 'preferences config theme font',
-        perform: () => setSettingsOpen(true),
+        perform: openSettings,
       },
       {
         id: 'back',
@@ -1483,11 +1493,11 @@ function ReviewPageContent({
           onSearch={() => (commandCenter ? commandCenter.open() : setPaletteOpen(true))}
           onGettingStarted={onNavigateHome && (() => onNavigateHome({ kind: 'home', onboarding: 'setup' }))}
           onWalkthrough={onNavigateHome && (() => onNavigateHome({ kind: 'home', onboarding: 'tour' }))}
-          onSettings={() => setSettingsOpen(true)}
+          onSettings={openSettings}
           account={{
             login: currentLogin,
             onClick: () =>
-              onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : setSettingsOpen(true),
+              onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : openSettings(),
           }}
         />
       )}
@@ -1525,7 +1535,7 @@ function ReviewPageContent({
           </div>
         </div>
       )}
-      {!embedded && <PRSummaryBanner review={review} onOpenSettings={() => setSettingsOpen(true)} />}
+      {!embedded && <PRSummaryBanner review={review} onOpenSettings={openSettings} />}
 
       {!embedded && freshness && <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId, 'update')} />}
 

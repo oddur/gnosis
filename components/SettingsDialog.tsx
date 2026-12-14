@@ -2,7 +2,7 @@ import { LoadingState } from './LoadingState';
 import { applyCodeFont } from '../lib/code-font';
 import { RepositoryMark } from './RepositoryAppearance';
 import { RepositorySettingsList } from './RepositorySettingsList';
-import { RepositorySettingsEditor } from './RepositorySettingsEditor';
+import { RepositorySettingsEditor, type RepositoryPreview } from './RepositorySettingsEditor';
 import { preferencesUpdated } from '../lib/use-repository-settings';
 import { normalizeRepositorySettings, repositoryKey, normalizeBriefingLimit, type RepositorySettingsMap, type BriefingBudget } from '../lib/repository-settings';
 import { ModelEffortSelect, EffortSelect } from './ModelEffortSelect';
@@ -45,7 +45,7 @@ import { terminalAppPreference, terminalRefreshesChanges, type TerminalAppKind }
 import { terminalFontSettings, type TerminalFontSettings } from '../lib/terminal-font';
 import { currentTerminalFont, setTerminalFont } from '../lib/terminal-font-store';
 import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useImperativeHandle, useLayoutEffect } from 'react';
 import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
 import { Tabs } from 'radix-ui';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
@@ -56,9 +56,16 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
 import type { ModelId, Preferences, Provider, RepoSearchResult } from '@/lib/types';
 import { isMac } from '../lib/platform';
 
-export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'sharing' | 'usage' | 'updates' | 'diagnostics';
+import { PanelRight, X } from 'lucide-react';
+import { settingsSections, settingsMatches, type SettingsSection } from '../lib/settings-search';
+import { AppThemeChoices, SettingsNavigation, SettingsPreview, SettingsCodePreview, SettingsResults, SettingsSummary } from './SettingsWorkbench';
+export type { SettingsSection } from '../lib/settings-search';
+export type SettingsCloseGuard = (close: () => void, blocked: () => void) => void;
 
 interface Props {
+  workspaceActive?: boolean;
+  closeGuard?: React.Ref<SettingsCloseGuard>;
+  request?: { section: SettingsSection };
   initialSection?: SettingsSection;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -154,6 +161,7 @@ export function SettingsDialog({
   onShowWalkthrough,
   onDesktopSetup,
   initialSection = 'queue',
+  request, workspaceActive, closeGuard,
 }: Props) {
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheError, setCacheError] = useState('');
@@ -179,20 +187,49 @@ export function SettingsDialog({
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
-  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [section, setSection] = useState<SettingsSection>(request?.section ?? initialSection);
+  const [query, setQuery] = useState('');
+  const [changedOnly, setChangedOnly] = useState(false);
+  const [previewVisible, setPreviewVisible] = useState(true);
+  const [inline, setInline] = useState(() => window.matchMedia('(max-width: 1050px)').matches);
   useEffect(() => {
-    if (open) { setSection(initialSection); setAddingRepository(false); }
-  }, [open, initialSection]);
+    const media = window.matchMedia('(max-width: 1050px)');
+    const update = () => setInline(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const [jumpTo, setJumpTo] = useState<string>();
+  const searching = !!query.trim() || changedOnly;
+  function selectSection(id: SettingsSection, target?: string) {
+    setSection(Object.hasOwn(settingsSections, id) ? id : initialSection);
+    setQuery('');
+    setChangedOnly(false);
+    setJumpTo(target);
+  }
+  useLayoutEffect(() => {
+    if (!jumpTo) return;
+    const panel = document.querySelector<HTMLElement>('.settings-workbench .settings-panel[data-state=active]');
+    const match = panel?.querySelector<HTMLElement>(jumpTo) ?? panel;
+    if (match) {
+      if (!match.matches('input,button,textarea,select,[tabindex]')) match.tabIndex = -1;
+      match.focus({ preventScroll: true });
+      match.scrollIntoView({ block: 'center' });
+    }
+    setJumpTo(undefined);
+  }, [jumpTo]);
+  useLayoutEffect(() => {
+    if (open) selectSection(request?.section ?? initialSection);
+  }, [open, initialSection, request]);
   // File sizes only: main stats the database files, without a worker request.
   useEffect(() => {
-    if (!open || section !== 'integrations') return;
+    if (!open || workspaceActive === false || section !== 'integrations') return;
     let live = true;
     void Promise.resolve()
       .then(() => window.electronAPI.storageSizes())
       .then((sizes) => { if (live) setStorageSizes(sizes); })
       .catch(() => {});
     return () => { live = false; };
-  }, [open, section]);
+  }, [open, workspaceActive, section]);
   const [appTheme, setAppTheme] = useState<ThemeChoice>('system');
   const [diffHighlighter, setDiffHighlighter] = useState<DiffHighlighter>(DIFF_HIGHLIGHTER);
   const [codeTheme, setCodeTheme] = useState<CodeTheme>('aurora-x');
@@ -211,13 +248,17 @@ export function SettingsDialog({
   const [autoBriefings, setAutoBriefings] = useState(false);
   const [repositorySettings, setRepositorySettings] = useState<RepositorySettingsMap>({});
   const [repositoryDailyLimit, setRepositoryDailyLimit] = useState(10);
+  const [repositoryPreview, setRepositoryPreview] = useState<RepositoryPreview>();
+  const [watchDrafts, setWatchDrafts] = useState(0);
+  const [retainedDrafts, setRetainedDrafts] = useState(0);
+  const [discardDrafts, setDiscardDrafts] = useState<{ close: () => void }>();
   const [pendingRepository, setPendingRepository] = useState('');
   useEffect(() => {
     if (pendingRepository) document.querySelector<HTMLElement>('.repository-editor input')?.focus();
   }, [pendingRepository]);
   // The briefing budget comes with the shared queue snapshot, which the store already reads on every change. Reading a
   // snapshot of its own here deserialized the whole queue again on every background sync while Settings was open (#345).
-  const budget: BriefingBudget | undefined = useWorkbenchQueue(open).briefingBudget;
+  const budget: BriefingBudget | undefined = useWorkbenchQueue(open && workspaceActive !== false).briefingBudget;
   const [watchedRepos, setWatchedRepos] = useState<string[]>([]);
   const [watchedRepoInput, setWatchedRepoInput] = useState('');
   const [repoSuggestions, setRepoSuggestions] = useState<RepoSearchResult[]>([]);
@@ -248,7 +289,7 @@ export function SettingsDialog({
   const [preloadUsage, setPreloadUsage] = useState<{ core: PredictedUsage; graphql: PredictedUsage }>();
   // Preloading spend this hour: main's counters, read once and then pushed with each prediction-state change.
   useEffect(() => {
-    if (!open || section !== 'integrations') return;
+    if (!open || workspaceActive === false || section !== 'integrations') return;
     let live = true;
     const apply = (state: { usage?: { core: PredictedUsage; graphql: PredictedUsage } } | undefined) => {
       if (live && state?.usage) setPreloadUsage(state.usage);
@@ -256,7 +297,7 @@ export function SettingsDialog({
     void Promise.resolve().then(() => window.electronAPI.predictionState?.()).then(apply, () => {});
     const unsubscribe = window.electronAPI.onPredictionState?.(apply);
     return () => { live = false; unsubscribe?.(); };
-  }, [open, section]);
+  }, [open, workspaceActive, section]);
   const [briefingDailyLimit, setBriefingDailyLimit] = useState(10);
   const [parallelReview, setParallelReview] = useState(false);
   const [research, setResearch] = useState<ResearchMode>(researchMode(undefined));
@@ -280,6 +321,85 @@ export function SettingsDialog({
   const pendingChanges = useRef<Partial<Preferences>>({});
   const savingRef = useRef(false);
   const lastSaved = useRef<Preferences | null>(null);
+  const baseline = useRef<Preferences | null>(null);
+  const [changed, setChanged] = useState(() => new Set<keyof Preferences>());
+  const [undo, setUndo] = useState<Partial<Preferences>>();
+  const undoing = useRef(false);
+  const afterSave = useRef<{ close: () => void; blocked: () => void } | null>(null);
+
+  function loadFields(prefs: Preferences) {
+    lastSaved.current = prefs;
+    setLoadState('ready');
+    setAppTheme(prefs.theme);
+    setDiffHighlighter(resolveDiffHighlighter(prefs.diffHighlighter, DEFAULT_DIFF_HIGHLIGHTER));
+    setCodeTheme((prefs.codeTheme || 'aurora-x') as CodeTheme);
+    setCodeFont((prefs.codeFont || 'jetbrains-mono') as CodeFont);
+    setEnableTools(prefs.enableTools);
+    setInstructions(prefs.instructions);
+    setProvider(prefs.provider);
+    setModel(prefs.model);
+    setEffort(normalizeEffort(prefs.provider, prefs.model, prefs.effort, prefs.thinking));
+    setSmartImports(prefs.smartImports);
+    setTreeSymbols(prefs.treeSymbols !== false);
+    setAutoViewSymbols(prefs.autoViewSymbols === true);
+    setPeekOnHover(prefs.peekOnHover !== false);
+    setAutoBriefings(prefs.autoBriefings !== false);
+    setIgnoreDependabotPrs(prefs.ignoreDependabotPrs !== false);
+    setPrInactivityDays(normalizePrInactivityDays(prefs.prInactivityDays));
+    setCacheSizeMB(normalizeGitHubCacheMB(prefs.githubCacheSizeMB));
+    setWatchedRepos(prefs.watchedRepos);
+    setRepositorySettings(normalizeRepositorySettings(prefs.repositorySettings));
+    setRepositoryDailyLimit(normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit));
+    setNotifications(prefs.notifications);
+    setNotificationPrefs(normalizeNotificationPreferences(prefs));
+    setTrayEnabled(prefs.trayEnabled);
+    setMenubar(menubarSettings(prefs));
+    setCodeIntelligence(codeIntelligenceSettings(prefs));
+    setEditor(editorPreference(prefs));
+    setTerminalApp(terminalAppPreference(prefs));
+    setTerminalRefresh(terminalRefreshesChanges(prefs));
+    setTerminalFontField(currentTerminalFont());
+    const preloads = preloadSettings(prefs);
+    setPredictNavigation(preloads.predictNavigation);
+    setPreloadAmount(preloads.amount);
+    setPrepareQueue(preloads.prepareQueue);
+    setPreloadBudgetPercent(preloads.budgetPercent);
+    setBriefingDailyLimit(prefs.briefingDailyLimit ?? 10);
+    setParallelReview(prefs.parallelReview);
+    setResearch(researchMode(prefs.researchBeforeWriting));
+    setWriteBrief(prefs.writeBrief !== false);
+    setClaudeContext(prefs.claudeContext);
+    setAnalytics(prefs.analytics);
+    setProactiveReviewOverrides(prefs.proactiveReviewOverrides);
+    setProactiveProvider(prefs.proactiveProvider);
+    setProactiveModel(prefs.proactiveModel);
+    setCodexPath(prefs.codexPath);
+    setProactiveEffort(
+      normalizeEffort(
+        prefs.proactiveReviewOverrides ? prefs.proactiveProvider : prefs.provider,
+        prefs.proactiveReviewOverrides ? prefs.proactiveModel : prefs.model,
+        prefs.proactiveEffort,
+        prefs.proactiveReviewOverrides ? prefs.proactiveThinking : false
+      )
+    );
+    setClaudePath(prefs.claudePath || '');
+  }
+
+  // A workspace tab can stay open while a queue or review changes its defaults.
+  useEffect(() => {
+    if (workspaceActive === undefined || !open) return;
+    const receive = (event: Event) => {
+      const prefs = (event as CustomEvent<Preferences>).detail;
+      if (prefs && lastSaved.current && !savingRef.current && !Object.keys(pendingChanges.current).length) {
+        const previous = lastSaved.current;
+        setUndo(patch => patch && Object.keys(patch).some(k =>
+          JSON.stringify(previous[k as keyof Preferences]) !== JSON.stringify(prefs[k as keyof Preferences])) ? undefined : patch);
+        loadFields(prefs);
+      }
+    };
+    window.addEventListener('gnosis-preferences-changed', receive);
+    return () => window.removeEventListener('gnosis-preferences-changed', receive);
+  }, [open, workspaceActive]);
 
   // Clean up debounce timer on unmount
   useEffect(
@@ -297,61 +417,8 @@ export function SettingsDialog({
       .loadPreferences()
       .then((prefs) => {
         if (!active) return;
-        lastSaved.current = prefs;
-        setLoadState('ready');
-        setAppTheme(prefs.theme);
-        setDiffHighlighter(resolveDiffHighlighter(prefs.diffHighlighter, DEFAULT_DIFF_HIGHLIGHTER));
-        if (prefs.codeTheme) setCodeTheme(prefs.codeTheme as CodeTheme);
-        if (prefs.codeFont) setCodeFont(prefs.codeFont as CodeFont);
-        setEnableTools(prefs.enableTools);
-        setInstructions(prefs.instructions);
-        setProvider(prefs.provider);
-        setModel(prefs.model);
-        setEffort(normalizeEffort(prefs.provider, prefs.model, prefs.effort, prefs.thinking));
-        setSmartImports(prefs.smartImports);
-        setTreeSymbols(prefs.treeSymbols !== false);
-        setAutoViewSymbols(prefs.autoViewSymbols === true);
-        setPeekOnHover(prefs.peekOnHover !== false);
-        setAutoBriefings(prefs.autoBriefings !== false);
-        setIgnoreDependabotPrs(prefs.ignoreDependabotPrs !== false);
-        setPrInactivityDays(normalizePrInactivityDays(prefs.prInactivityDays));
-        setCacheSizeMB(normalizeGitHubCacheMB(prefs.githubCacheSizeMB));
-        setWatchedRepos(prefs.watchedRepos);
-        setRepositorySettings(normalizeRepositorySettings(prefs.repositorySettings));
-        setRepositoryDailyLimit(normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit));
-        setNotifications(prefs.notifications);
-        setNotificationPrefs(normalizeNotificationPreferences(prefs));
-        setTrayEnabled(prefs.trayEnabled);
-        setMenubar(menubarSettings(prefs));
-        setCodeIntelligence(codeIntelligenceSettings(prefs));
-        setEditor(editorPreference(prefs));
-        setTerminalApp(terminalAppPreference(prefs));
-        setTerminalRefresh(terminalRefreshesChanges(prefs));
-        setTerminalFontField(currentTerminalFont());
-        const preloads = preloadSettings(prefs);
-        setPredictNavigation(preloads.predictNavigation);
-        setPreloadAmount(preloads.amount);
-        setPrepareQueue(preloads.prepareQueue);
-        setPreloadBudgetPercent(preloads.budgetPercent);
-        setBriefingDailyLimit(prefs.briefingDailyLimit ?? 10);
-        setParallelReview(prefs.parallelReview);
-        setResearch(researchMode(prefs.researchBeforeWriting));
-        setWriteBrief(prefs.writeBrief !== false);
-        setClaudeContext(prefs.claudeContext);
-        setAnalytics(prefs.analytics);
-        setProactiveReviewOverrides(prefs.proactiveReviewOverrides);
-        setProactiveProvider(prefs.proactiveProvider);
-        setProactiveModel(prefs.proactiveModel);
-        setCodexPath(prefs.codexPath);
-        setProactiveEffort(
-          normalizeEffort(
-            prefs.proactiveReviewOverrides ? prefs.proactiveProvider : prefs.provider,
-            prefs.proactiveReviewOverrides ? prefs.proactiveModel : prefs.model,
-            prefs.proactiveEffort,
-            prefs.proactiveReviewOverrides ? prefs.proactiveThinking : false
-          )
-        );
-        setClaudePath(prefs.claudePath || '');
+        baseline.current ??= prefs;
+        loadFields(prefs);
       })
       .catch(() => {
         if (active) setLoadState('error');
@@ -397,6 +464,27 @@ export function SettingsDialog({
           const next = { ...current, ...patch };
           await window.electronAPI.savePreferences(next);
           lastSaved.current = next;
+          const keys = (Object.keys(patch) as (keyof Preferences)[]).filter(key =>
+            key !== 'repositorySettings' && key !== 'watchedRepos' && JSON.stringify(current[key]) !== JSON.stringify(next[key]));
+          if (keys.length) {
+            setChanged(previous => {
+              const result = new Set(previous);
+              for (const key of keys) {
+                if (JSON.stringify(baseline.current?.[key]) === JSON.stringify(next[key])) result.delete(key);
+                else result.add(key);
+              }
+              return result;
+            });
+            setUndo(undoing.current ? undefined : Object.fromEntries(keys.map(key => [key, current[key]])));
+          }
+          if (undoing.current) {
+            undoing.current = false;
+            loadFields(next);
+            applyTheme(next.theme);
+            applyCodeFont(next.codeFont);
+            setTerminalFont(terminalFontSettings(next));
+            onThemeChange?.(next.codeTheme);
+          }
           preferencesUpdated(next);
           void workbenchStore.refresh().catch(() => {});
         } catch {
@@ -409,6 +497,12 @@ export function SettingsDialog({
     } finally {
       savingRef.current = false;
       setSaving(false);
+      const waiting = afterSave.current;
+      afterSave.current = null;
+      if (waiting) {
+        if (Object.keys(pendingChanges.current).length) waiting.blocked();
+        else waiting.close();
+      }
     }
   }
 
@@ -417,17 +511,60 @@ export function SettingsDialog({
     void flushChanges();
   }
 
-  function handleOpenChange(next: boolean) {
-    if (!next && savingRef.current) return;
-    if (!next && Object.keys(pendingChanges.current).length) {
-      // Escape does not blur text fields before the dialog unmounts. Flush staged text first.
-      void flushChanges().then(() => {
-        if (!savingRef.current && !Object.keys(pendingChanges.current).length) onOpenChange(false);
-      });
+  function beforeClose(close: () => void, blocked: () => void) {
+    if (saveError && !savingRef.current) {
+      blocked();
       return;
     }
-    onOpenChange(next);
+    if (watchDrafts || retainedDrafts || (pendingRepository && repositoryPreview?.dirty)) {
+      blocked();
+      setDiscardDrafts({ close });
+      return;
+    }
+    finishClose(close, blocked);
   }
+
+  function finishClose(close: () => void, blocked: () => void) {
+    if (savingRef.current || Object.keys(pendingChanges.current).length) {
+      // Escape and Cmd-W can arrive before an input blurs.
+      afterSave.current = { close, blocked };
+      void flushChanges();
+    } else close();
+  }
+  useImperativeHandle(closeGuard, () => beforeClose);
+
+  function handleOpenChange(next: boolean) {
+    if (next) onOpenChange(true);
+    else beforeClose(() => onOpenChange(false), () => {});
+  }
+
+  useEffect(() => {
+    if (!workspaceActive || discardDrafts) return;
+    function key(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey ||
+          document.querySelector('[data-slot="combobox-content"],.model-picker-popup,[role="alertdialog"],[aria-modal="true"][role="dialog"],[role="menu"]')) return;
+      if (event.metaKey || event.ctrlKey) {
+        if (event.key === ',') {
+          event.preventDefault();
+          document.getElementById('settings-search')?.focus();
+        }
+        return;
+      }
+      if (event.key === '/' && !(event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]'))) {
+        event.preventDefault();
+        document.getElementById('settings-search')?.focus();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        if (showSuggestions) {
+          document.getElementById('watched-repos')?.focus();
+          setSuggestionsDismissed(true);
+        } else if (searching) selectSection(section);
+        else handleOpenChange(false);
+      }
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  });
 
   function discardChanges() {
     if (savingRef.current) return;
@@ -490,37 +627,45 @@ export function SettingsDialog({
 
   const repositoryDefaults = { prInactivityDays, ignoreDependabotPrs, autoBriefings, briefingDailyLimit, repositoryBriefingDailyLimit: repositoryDailyLimit, repositorySettings, watchedRepos, notificationSettings: notificationPrefs, provider, model, effort };
   const unwatchedSettings = Object.keys(repositorySettings).filter(repo => !watchedRepos.some(watched => repositoryKey(watched) === repo));
-  return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent
-        className="settings-dialog bg-card"
-        showCloseButton={!saving && !saveError}
-        onEscapeKeyDown={(event) => {
-          if (event.target instanceof Element && event.target.closest('[data-slot="combobox-content"]')) {
-            event.preventDefault();
-            return;
-          }
-          // Radix handles Escape in document capture, before a search field's key handler.
-          if (showSuggestions) {
-            event.preventDefault();
-            document.getElementById('watched-repos')?.focus();
-            setSuggestionsDismissed(true);
-          }
-        }}
-        onCloseAutoFocus={(event) => {
-          if (replayingOnboarding.current) {
-            event.preventDefault();
-            replayingOnboarding.current = false;
-            document.getElementById('getting-started-title')?.focus();
-          }
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-          <DialogDescription aria-live="polite">
-            {saving ? 'Saving changes…' : saveError ? 'You have unsaved changes.' : 'Global settings save automatically. Repository edits have a Save button.'}
-          </DialogDescription>
-        </DialogHeader>
+  const draft = section === 'repositories' ? repositoryPreview?.draft : undefined;
+  const summary = section === 'queue' || section === 'repositories' ? (
+    <>
+      {section === 'repositories' && <h4>{repositoryPreview?.repo ?? 'Global defaults'}</h4>}
+      <SettingsSummary rows={[
+        ['Automatic briefings', draft?.autoBriefings ?? autoBriefings], ['Overall daily limit', briefingDailyLimit],
+        [draft ? 'Repository daily limit' : 'Default per repository', draft?.briefingDailyLimit ?? repositoryDailyLimit],
+        ['Dependabot PRs', (draft?.ignoreDependabotPrs ?? ignoreDependabotPrs) ? 'Hidden' : 'Visible'],
+      ]} />
+      <p>{draft && repositoryPreview?.dirty ? 'Includes unsaved overrides. Save to apply them.' : 'Repository overrides take precedence over global defaults.'}</p>
+      <button onClick={() => selectSection(section === 'queue' ? 'repositories' : 'queue')}>
+        {section === 'queue' ? 'Manage overrides' : 'Edit queue defaults'} →
+      </button>
+    </>
+  ) : section === 'review' ? (
+    <SettingsSummary rows={[[ 'Explanation model', model ], ['Parallel sections', parallelReview], ['Brief', writeBrief],
+      ['Changed symbols', treeSymbols], ['Peek on hover', peekOnHover], ['Simplify imports', smartImports]]} />
+  ) : section === 'notifications' ? (
+    <SettingsSummary rows={[[ 'Desktop notifications', notifications ], ['In-app notifications', notificationPrefs.inApp], ['Menu bar icon', trayEnabled]]} />
+  ) : section === 'integrations' ? (
+    <SettingsSummary rows={[[ 'Preload likely pages', predictNavigation ], ['Prepare queue', prepareQueue],
+      ['Hourly GitHub budget', `${preloadBudgetPercent}%`], ['Disk cache', formatBytes(cacheSizeMB * 1024 * 1024)]]} />
+  ) : null;
+  const preview = workspaceActive !== false && !searching && (section === 'appearance' || summary) && (
+    <SettingsPreview section={section}>
+      {section === 'appearance' ? <SettingsCodePreview codeFont={codeFont} codeTheme={codeTheme}/> : summary}
+    </SettingsPreview>
+  );
+  const status = saving ? 'Saving changes…' : saveError ? 'You have unsaved changes.' :
+    section === 'repositories' ? 'Use Save to apply repository changes.' : 'Global settings save automatically.';
+  const content = (
+    <>
+        {discardDrafts && <div role="alert" className="settings-save-error">
+          <p>Discard unsaved repository changes?</p>
+          <div>
+            <button onClick={() => { setDiscardDrafts(undefined); selectSection('repositories'); }}>Keep editing</button>
+            <button onClick={() => { setDiscardDrafts(undefined); finishClose(discardDrafts.close, () => {}); }}>Discard and close</button>
+          </div>
+        </div>}
         {saveError && (
           <div className="settings-save-error" role="alert">
             <p>{saveError}</p>
@@ -545,28 +690,30 @@ export function SettingsDialog({
           <Tabs.Root
             className="settings-tabs"
             orientation={narrowSettings ? 'horizontal' : 'vertical'}
-            value={section}
-            onValueChange={(value) => setSection(value as SettingsSection)}
+            value={searching ? 'results' : section}
+            onValueChange={(value) => selectSection(value as SettingsSection)}
           >
-            <Tabs.List className="settings-sections" aria-label="Settings sections">
-              <Tabs.Trigger value="queue">Queue &amp; briefings</Tabs.Trigger>
-              <Tabs.Trigger value="repositories">Repositories</Tabs.Trigger>
-              <Tabs.Trigger value="review">Review</Tabs.Trigger>
-              <Tabs.Trigger value="appearance">Appearance</Tabs.Trigger>
-              <Tabs.Trigger value="notifications">Notifications</Tabs.Trigger>
-              <Tabs.Trigger value="integrations">Integrations</Tabs.Trigger>
-              <Tabs.Trigger value="sharing">Shared links</Tabs.Trigger>
-              <Tabs.Trigger value="usage">Usage</Tabs.Trigger>
-              <Tabs.Trigger value="updates">Updates</Tabs.Trigger>
-              <Tabs.Trigger value="diagnostics">Diagnostics</Tabs.Trigger>
-            </Tabs.List>
+            <SettingsNavigation query={query} search={setQuery} changed={changedOnly}
+              count={settingsMatches('', changed).reduce((sum, group) => sum + group.rows.length, 0)}
+              toggleChanged={() => { setChangedOnly(!changedOnly); setQuery(''); }} />
+            <div className="settings-main">
+              <header className="settings-heading">
+                <div>
+                  <h2>{searching ? changedOnly ? 'Changed globally' : 'Search results' : settingsSections[section][0]}</h2>
+                  <p>{searching ? changedOnly ? 'Changes made in this tab.' : 'Across all settings' : settingsSections[section][1]}</p>
+                </div>
+                {preview && <button aria-label="Show preview" aria-pressed={previewVisible} title="Toggle preview" onClick={() => setPreviewVisible(v => !v)}><PanelRight size={16}/></button>}
+                {workspaceActive !== undefined && <button data-slot="dialog-close" aria-label="Close settings" onClick={() => handleOpenChange(false)}><X size={17}/></button>}
+              </header>
+              {searching && <SettingsResults query={query.trim()} changed={changedOnly ? changed : undefined} jump={selectSection}/>}
+              {inline && previewVisible && section !== 'appearance' && preview}
             <Tabs.Content forceMount value="repositories" className="settings-panel settings-repositories">
               <div className="repository-panel-heading">
                 <div><h2>Repositories</h2><p className="settings-description">Add repositories to your queue and set their defaults.</p></div>
-                <Button type="button" variant="outline" size="sm" onClick={() => { setAddingRepository(v => !v); requestAnimationFrame(() => document.getElementById('watched-repos')?.focus()); }}>Add repository</Button>
+                <Button type="button" variant="outline" size="sm" disabled={watchDrafts > 0 || retainedDrafts > 0} onClick={() => { setAddingRepository(v => !v); requestAnimationFrame(() => document.getElementById('watched-repos')?.focus()); }}>Add repository</Button>
               </div>
               {pendingRepository ? <div className="repository-settings-focus repository-new-editor">
-                {pendingRepository && <RepositorySettingsEditor key={pendingRepository} repo={pendingRepository}
+                {pendingRepository && <RepositorySettingsEditor key={pendingRepository} repo={pendingRepository} onPreview={setRepositoryPreview}
                   value={repositorySettings[repositoryKey(pendingRepository)] ?? {}} defaults={repositoryDefaults} budget={budget}
                   onCancel={() => setPendingRepository('')} action="Watch repository" onApply={value => {
                     const next = [...watchedRepos, pendingRepository];
@@ -632,12 +779,12 @@ export function SettingsDialog({
                   )}
                 </div>
               </div>}
-                <RepositorySettingsList focused repositories={watchedRepos} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
+                <RepositorySettingsList focused repositories={watchedRepos} onPreview={setRepositoryPreview} onDraftCount={setWatchDrafts} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
                   onChange={settings => { setRepositorySettings(settings); saveField({ repositorySettings: settings }); }}
                   onRemove={repo => { const next = watchedRepos.filter(r => r !== repo); setWatchedRepos(next); saveField({ watchedRepos: next }); }} />
                 {unwatchedSettings.length > 0 && <details className="repository-retained"><summary>Settings for unwatched repositories ({unwatchedSettings.length})</summary>
                   <p className="settings-description">These settings still apply to personal PRs and review requests. Unwatching keeps your configuration.</p>
-                  <RepositorySettingsList focused repositories={unwatchedSettings} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
+                  <RepositorySettingsList focused repositories={unwatchedSettings} onPreview={setRepositoryPreview} onDraftCount={setRetainedDrafts} settings={repositorySettings} defaults={repositoryDefaults} budget={budget}
                     onChange={settings => { setRepositorySettings(settings); saveField({ repositorySettings: settings }); }} />
                 </details>}
               </>}
@@ -940,17 +1087,8 @@ export function SettingsDialog({
               </label>
             </Tabs.Content>
             <Tabs.Content value="appearance" className="settings-panel">
-              <section className="flex flex-col gap-3">
-                <label className="text-sm font-medium text-foreground">Theme</label>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {(['light', 'dark', 'system'] as const).map((t) => (
-                    <Chip key={t} active={appTheme === t} onClick={() => handleSelectAppTheme(t)}>
-                      {t === 'light' ? 'Light' : t === 'dark' ? 'Dark' : 'Match system'}
-                    </Chip>
-                  ))}
-                </div>
-              </section>
-
+              <AppThemeChoices value={appTheme} choose={handleSelectAppTheme}/>
+              <h3>Code</h3>
               <div className="settings-field">
                 <label htmlFor="settings-code-font">Code font</label>
                 <SearchableSelect id="settings-code-font" label="Code font" value={codeFont}
@@ -989,6 +1127,7 @@ export function SettingsDialog({
                     : 'Changes take effect after you quit and reopen Gnosis.'}
                 </span>
               </div>
+              {inline && previewVisible && preview}
               <CodeIntelligenceSettings
                 value={codeIntelligence}
                 onChange={(next) => {
@@ -1279,6 +1418,10 @@ export function SettingsDialog({
                   type="button"
                   onClick={() => {
                     if (savingRef.current || Object.keys(pendingChanges.current).length) return;
+                    if (workspaceActive !== undefined) {
+                      onReplayOnboarding();
+                      return;
+                    }
                     replayingOnboarding.current = true;
                     onReplayOnboarding();
                     onOpenChange(false);
@@ -1315,8 +1458,57 @@ export function SettingsDialog({
             <Tabs.Content value="diagnostics" className="settings-panel">
               <DiagnosticsSettings />
             </Tabs.Content>
+              <footer className="settings-footer">
+                <span role="status">{status}</span>
+                {undo && <button disabled={saving || !!saveError} onClick={() => {
+                  undoing.current = true;
+                  saveField(undo);
+                }}>Undo</button>}
+                <Button variant="outline" size="sm" onClick={() => handleOpenChange(false)}>Done</Button>
+              </footer>
+            </div>
+            {!inline && previewVisible && preview}
           </Tabs.Root>
         )}
+    </>
+  );
+  if (workspaceActive !== undefined) return (
+    <div role={workspaceActive && loadState !== "loading" ? "dialog" : undefined} aria-modal="false" aria-label="Settings" className="settings-dialog settings-workbench">
+      {content}
+    </div>
+  );
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        className="settings-dialog settings-workbench settings-standalone bg-card"
+        showCloseButton={!saving && !saveError}
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-slot="combobox-content"]')) {
+            event.preventDefault();
+            return;
+          }
+          // Radix handles Escape in document capture, before a search field's key handler.
+          if (showSuggestions) {
+            event.preventDefault();
+            document.getElementById('watched-repos')?.focus();
+            setSuggestionsDismissed(true);
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (replayingOnboarding.current) {
+            event.preventDefault();
+            replayingOnboarding.current = false;
+            document.getElementById('getting-started-title')?.focus();
+          }
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Settings</DialogTitle>
+          <DialogDescription aria-live="polite">
+            {saving ? 'Saving changes…' : saveError ? 'You have unsaved changes.' : 'Global settings save automatically. Repository edits have a Save button.'}
+          </DialogDescription>
+        </DialogHeader>
+        {content}
       </DialogContent>
     </Dialog>
   );

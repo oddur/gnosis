@@ -7,6 +7,8 @@ import { subjectIcons, workbenchIcons, workspaceSections } from '../lib/interfac
 import { homeVisit, reviewVisit, type RecentVisit } from '../lib/recently-viewed';
 
 import { useCommandScope, type AppCommand } from '../lib/command-center';
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import type { SettingsSection } from '../components/SettingsDialog';
 import { workspaceOpensSubject } from '../lib/workspace-tabs';
 import type { SearchDestination } from '../lib/command-search';
 import { ReviewDraftBoundary } from '../lib/session-drafts';
@@ -307,7 +309,12 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
     setPage('home');
   }
 
+  const navigation = useWorkspaceNavigation();
   async function navigate(target: SearchDestination, restoring = false) {
+    if (target.kind === 'home' && target.settings && navigation?.openSettings) {
+      navigation.openSettings(target.settings as SettingsSection);
+      return;
+    }
     if (!restoring) {
       setQueueDeferred(false);
       initialAttempt.current++;
