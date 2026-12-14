@@ -214,14 +214,16 @@ void app.whenReady().then(async () => {
     const withoutRevisions = await counts();
     assert.ok(withoutRevisions.snapshots <= 1 && withoutRevisions.reviews === 0 && withoutRevisions.rows === 0,
       'An unchanged push without revisions reads one snapshot and renders nothing: ' + JSON.stringify(withoutRevisions));
-    const changedId = await js<string>("document.querySelector('[data-queue-id] .queue-item').closest('[data-queue-id]').dataset.queueId");
+    const mountedRows = () => js<string[]>("Array.from(document.querySelectorAll('[data-queue-id]'), row => row.dataset.queueId)");
+    const beforeSync = await mountedRows();
+    const changedId = beforeSync[0];
     await js(`(()=>{window.resetCounts();const item=window.syntheticQueue.find(i=>i.subject.id===${JSON.stringify(changedId)});
       item.briefing={key:'fresh',status:'ready',summary:'Fresh briefing from sync',updatedAt:new Date().toISOString()};
       window.dispatchEvent(new Event('fixture-workbench-change'));})()`);
     await wait(`document.querySelector('[data-queue-id=${JSON.stringify(changedId)}]')?.textContent.includes('Fresh briefing from sync')`);
     await settle();
     const oneChanged = await counts();
-    assert.equal(oneChanged.rows, 1, 'Only the changed row renders: ' + JSON.stringify(oneChanged));
+    assert.equal(oneChanged.rows, 1, 'Only the changed row renders: ' + JSON.stringify({ ...oneChanged, beforeSync, afterSync: await mountedRows() }));
     assert.ok(oneChanged.snapshots <= 1 && oneChanged.reviews === 0, 'One changed entry reads one snapshot: ' + JSON.stringify(oneChanged));
     // Opening a PR and returning reveals the same queue: same row node, same scroll, no reload.
     // Rows on screen, by id, with their offset in the list's viewport.

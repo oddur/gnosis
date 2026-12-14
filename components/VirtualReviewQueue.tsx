@@ -145,16 +145,17 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, dens
       ])].sort((a, b) => a - b);
     },
   });
-  // A density change invalidates offscreen measurements too. Keep the same entry at the top.
-  const previousDensity = useRef(dense);
+  // Both controls change offscreen heights. Rebuild estimates now, before the next sync
+  // changes the item keys callback and unexpectedly shifts the visible range.
+  const previousLayout = useRef({ dense, showSummaries });
   useLayoutEffect(() => {
-    if (previousDensity.current === dense) return;
-    previousDensity.current = dense;
+    if (previousLayout.current.dense === dense && previousLayout.current.showSummaries === showSummaries) return;
+    previousLayout.current = { dense, showSummaries };
     if (!virtual || !scrollElement) return;
     const anchor = virtualizer.getVirtualItemForOffset(scrollElement.scrollTop);
     virtualizer.measure();
     if (anchor && scrollElement.scrollTop > 0) virtualizer.scrollToIndex(anchor.index, { align: 'start' });
-  }, [dense, virtual, scrollElement, virtualizer]);
+  }, [dense, showSummaries, virtual, scrollElement, virtualizer]);
   useVirtualizerSettled('queue-list', virtualizer, virtual);
   // Whether the pointer rests on the list, from where it moves, not from leave events: when sync replaces the element
   // under the pointer, the browser sends no leave event for the list once the pointer goes. Only a pointer the reader
