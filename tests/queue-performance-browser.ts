@@ -126,6 +126,9 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'queue-list');
     assert.ok(Math.abs(await js<number>("document.querySelector('.queue-list').scrollTop") - offset) < 2, 'Cache refresh retains scroll position');
     const coldOpen = await openOverview();
+    // Use the queue breadcrumb. Other header controls, including Snooze, precede it.
+    const backToQueue = `document.querySelector('.pr-summary-page .review-breadcrumbs button[title^="Back to "]')`;
+    await wait(`!!${backToQueue}?.checkVisibility()`);
     const returnFrames = await js<Array<{ rows: number; visible: number; loading: boolean }>>(`new Promise(resolve => {
       const frames = [];
       // Returning must use the queue already in memory, even if backend reads stall. Reads started while they stall
@@ -135,7 +138,7 @@ void app.whenReady().then(async () => {
       const originals = methods.map(name => window.electronAPI[name]);
       const stalled = [];
       methods.forEach((name, index) => { window.electronAPI[name] = (...args) => new Promise(resolve => stalled.push(() => resolve(originals[index](...args)))); });
-      document.querySelector('.pr-summary-page button').click();
+      ${backToQueue}.click();
       // timing-ok: measure (samples what each of 12 frames shows)
       function sample() {
         const queue = document.querySelector('.queue-list');
@@ -223,7 +226,7 @@ void app.whenReady().then(async () => {
     await js(`window.keptRow=document.querySelector('[data-queue-id="synthetic-525"] .queue-row-main');window.keptRows=${onScreen};window.resetCounts();`);
     const secondOpen = await openOverview();
     console.log('Open PR to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
-    await js("document.querySelector('.pr-summary-page button').click()");
+    await js(`${backToQueue}.click()`);
     await wait("!document.querySelector('.pr-summary-page')&&!!document.querySelector('.queue-list')?.checkVisibility()");
     // Settled: any read returning started has landed in the counts, and the rows are drawn where they will stay.
     await settle();
@@ -245,7 +248,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-summary-page')");
     // Activity does not hide portaled content; the queue must hide its own popover.
     assert.equal(await js("!!document.querySelector('.queue-filter-popover')?.checkVisibility()"), false, 'A popover from the hidden queue is hidden');
-    await js("document.querySelector('.pr-summary-page button').click()");
+    await js(`${backToQueue}.click()`);
     await wait("!!document.querySelector('.queue-list')?.checkVisibility()");
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await js("document.querySelector('.queue-filter-popover [aria-label=\\'Close filters\\']')?.click()");

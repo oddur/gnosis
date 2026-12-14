@@ -156,6 +156,7 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelectorAll('.triage-find button').length === 1`);
     await key('Enter');
     await onStep(324);
+    await home();
     step = 'browse files within a single Triage step';
     const preview = `${STEP} [data-triage-preview]`;
     const nextFile = `document.querySelector('${preview} [aria-label="Next file"]')`;
@@ -169,7 +170,7 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${preview} [aria-label="Previous file"]').click()`);
     await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/build/log-stream.ts'`);
     await onStep(324);
-    await home();
+    assert.ok(await js(`document.activeElement === ${nextFile}`), 'Paging keeps the keyboard on the file controls');
     await js(`document.querySelector('${P} .triage-tools [aria-label="Previous step"]').click()`);
     await onStep(321);
     await home();
