@@ -2,10 +2,10 @@ import { ViewedProgressBar } from './ViewedProgressBar';
 import { useEvidenceDiscussions } from '../lib/use-evidence-discussions';
 
 import { LoadingIndicator } from './LoadingState';
-import { stackDependencyOrder } from '../lib/stack-overview';
+import { stackDependencyOrder, stackMergeLabel, stackMergeTarget } from '../lib/stack-overview';
 import { BulkCheckRerun } from './BulkCheckRerun';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ArrowRight, CircleAlert, CircleCheck, CircleHelp, CircleMinus, Clock3 } from 'lucide-react';
+import { ArrowRight, CircleAlert, CircleCheck, CircleHelp, CircleMinus, Clock3, Network } from 'lucide-react';
 import { conflictIcon as ConflictIcon } from '../lib/interface-icons';
 import type { QueueItem, ReviewMember } from '../lib/workbench';
 import { type QueueSignals } from '../lib/queue-signals';
@@ -15,6 +15,7 @@ import { fileRevisionKey } from '../lib/pr-changes';
 import { useFileProgress, registerChangeProgress } from '../lib/file-view-progress';
 import { inspectionData } from '../lib/inspection-cache';
 import { MemberReviewStatus } from './PrReviewStatus';
+import { StackNavigator } from './StackNavigator';
 import { StackDependencyChain } from './StackDependencyChain';
 import { stackMemberStatus } from '../lib/stack-member-status';
 import { StackMemberDetails } from './StackMergeDetails';
@@ -36,6 +37,7 @@ export function StackOverview({
   checksBusy,
   matchingUrls,
   onOpen,
+  onChanges,
   onChecks,
   onFeedback,
 }: {
@@ -50,12 +52,15 @@ export function StackOverview({
   checksBusy: boolean;
   matchingUrls?: string[];
   onOpen: (member: ReviewMember) => void;
+  onChanges: (member: ReviewMember) => void;
   onChecks: (member: ReviewMember, id?: string) => void;
   onFeedback: (member: ReviewMember) => void;
 }) {
   const { subject } = item;
   const discussions = useEvidenceDiscussions(subject, account, false);
-  const linear = stackDependencyOrder(subject).linear;
+  const { linear, members } = stackDependencyOrder(subject);
+  const [graph, setGraph] = useState(false);
+  const [inspected, setInspected] = useState<string>();
   const now = useStatusNow();
   const plan = stackMergePlan(subject, signals, checks, now);
   const progress = useFileProgress();
@@ -116,6 +121,43 @@ export function StackOverview({
     },
     { viewed: 0, total: 0 }
   );
+  const renderProgress = (member: ReviewMember) => {
+    const snapshot = manifest(member);
+    if (!snapshot) return <span className="stack-personal-progress">File progress unavailable</span>;
+    const viewed = viewedCount(member);
+    const total = snapshot.metadata.changedFileCount ?? snapshot.files.length;
+    return (
+      <span className={`stack-personal-progress ${total && viewed >= total ? 'is-complete' : ''}`}>
+        <ViewedProgressBar viewed={viewed} total={total} />
+        {`${viewed}/${total} files viewed${snapshot.filesTruncated ? ' · Partial file list' : ''}`}
+      </span>
+    );
+  };
+  const renderDetails = (member: ReviewMember) => (
+    <StackMemberDetails
+      key={`${member.url}:${member.headSha}`}
+      member={member}
+      facts={factsFor(member)}
+      onChecks={() =>
+        onChecks(member, factsFor(member).required[0]?.id ?? factsFor(member).requiredRunning[0]?.id)
+      }
+      onFeedback={() => onFeedback(member)}
+      feedbackCount={discussions.values[member.url]?.threads.filter(thread => !thread.isResolved).length}
+      onRefresh={onRefresh}
+      refreshDisabled={refreshBusy}
+    />
+  );
+  const selected = members.find(member => member.url === inspected)
+    ?? (graph ? members.find(member => factsFor(member).blockers.length > 0) : undefined) ?? next ?? members[0];
+  const nodes = graph ? [...members].reverse().map(member => {
+    const signal = signals.find(value => value.url === member.url && value.headSha === member.headSha);
+    const state = stackMergeLabel(member, signal, now, checking);
+    const target = stackMergeTarget(subject, member, signal, now);
+    return {
+      url: member.url, number: member.number, title: member.title, branch: member.headBranch,
+      head: member.headSha, base: target.branch, status: linear ? state.label : `${state.label} · into ${target.label}`, tone: state.tone,
+    };
+  }) : [];
   return (
     <section className="stack-overview" aria-label="Stack overview">
       <StackConflictPlan subject={subject} signals={signals} account={account} />
@@ -143,6 +185,9 @@ export function StackOverview({
           )}
         </div>
         <div className="stack-overview-actions">
+        <button type="button" className="stack-graph-toggle" aria-pressed={graph} onClick={() => setGraph(!graph)}>
+          <Network size={15} />Graph
+        </button>
         <BulkCheckRerun key={subject.id} members={subject.members} values={checks} onChanged={onRefresh} />
         {next && (
           <Button size="sm" variant="outline" onClick={() => onOpen(next)}>
@@ -152,7 +197,22 @@ export function StackOverview({
         )}
         </div>
       </div>
-      <StackDependencyChain
+      {graph && selected ? (
+        <StackNavigator graphOnly nodes={nodes} linear={linear} selected={{ url: selected.url }}
+          onSelect={choice => setInspected(choice.url)} summary={linear ? 'GitHub branches' : 'Base branches shown per PR'}>
+          <header className="stack-inspector-heading">
+            <h3><span>#{selected.number}</span> {selected.title}</h3>
+            <p>{selected.repo} · {nodes.find(node => node.url === selected.url)?.base} ← {selected.headBranch}</p>
+            {renderProgress(selected)}
+          </header>
+          <div className="stack-inspector-actions">
+            <Button size="sm" variant="outline" onClick={() => onOpen(selected)}>Open PR</Button>
+            <Button size="sm" variant="outline" onClick={() => onChanges(selected)}>Changes</Button>
+            <Button size="sm" variant="outline" onClick={() => onChecks(selected)}>Checks</Button>
+          </div>
+          {renderDetails(selected)}
+        </StackNavigator>
+      ) : <StackDependencyChain
         subject={subject}
         signals={signals}
         now={now}
@@ -160,18 +220,7 @@ export function StackOverview({
         matchingUrls={matchingUrls}
         unreadUrls={item.unreadUrls}
         onOpen={onOpen}
-        renderProgress={(member) => {
-          const snapshot = manifest(member);
-          if (!snapshot) return <span className="stack-personal-progress">File progress unavailable</span>;
-          const viewed = viewedCount(member);
-          const total = snapshot.metadata.changedFileCount ?? snapshot.files.length;
-          return (
-            <span className={`stack-personal-progress ${total && viewed >= total ? 'is-complete' : ''}`}>
-              <ViewedProgressBar viewed={viewed} total={total} />
-              {`${viewed}/${total} files viewed${snapshot.filesTruncated ? ' · Partial file list' : ''}`}
-            </span>
-          );
-        }}
+        renderProgress={renderProgress}
         renderColumns={(member) => {
           const facts = factsFor(member);
           const signal = signals.find((s) => s.url === member.url && s.headSha === member.headSha);
@@ -269,21 +318,8 @@ export function StackOverview({
             </>
           );
         }}
-        renderDetails={(member) => (
-          <StackMemberDetails
-            key={`${member.url}:${member.headSha}`}
-            member={member}
-            facts={factsFor(member)}
-            onChecks={() =>
-              onChecks(member, factsFor(member).required[0]?.id ?? factsFor(member).requiredRunning[0]?.id)
-            }
-            onFeedback={() => onFeedback(member)}
-            feedbackCount={discussions.values[member.url]?.threads.filter(thread => !thread.isResolved).length}
-            onRefresh={onRefresh}
-            refreshDisabled={refreshBusy}
-          />
-        )}
-      />
+        renderDetails={renderDetails}
+      />}
     </section>
   );
 }

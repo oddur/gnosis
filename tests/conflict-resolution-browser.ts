@@ -1208,27 +1208,32 @@ void app.whenReady().then(async () => {
     assert.ok(await exists('Skip'), 'Restacking is optional before it starts');
     await captureAll('restack-plan');
     await click('Prepare restack · 2 PRs');
-    await wait("document.querySelectorAll('.restack-branch').length===2");
-    // #445 item 21: #121's replay had only conflicts the checks merged, so it passes straight through. #122 has one you
-    // resolved, so it stops for its Reviewed tick.
-    assert.equal(
-      await js("document.querySelectorAll('.restack-branch-header .restack-reviewed input').length"),
-      1,
-      'Only the update with a decision of yours has a review control, at its header'
-    );
-    assert.deepEqual(
-      await js(
-        "[...document.querySelectorAll('.restack-branch')].map(b=>[b.getAttribute('aria-label'),b.querySelector('.restack-merged')?.textContent??b.querySelector('.restack-reviewed')?.textContent])"
-      ),
-      [
-        ['PR #121 update', 'Merged and checked · No review needed'],
-        ['PR #122 update', 'Reviewed'],
-      ]
-    );
+    const navigator = "document.querySelector('.restack-review .stack-navigator')";
+    const graphToggle = `${navigator}.querySelector('.stack-map-bar button[aria-pressed]')`;
+    const currentUpdate = "document.querySelector('.restack-branch')?.getAttribute('aria-label')";
+    await wait(`${currentUpdate}==='PR #122 update'`);
+    assert.equal(await js(`${navigator}.dataset.mode`), 'workbench');
+    assert.equal(await js(`${navigator}.querySelectorAll('.stack-map-node').length`), 3);
+    assert.equal(await js("document.querySelectorAll('.restack-branch-header .restack-reviewed input').length"), 1);
+    // Inspect the other replay without marking either update reviewed.
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.querySelectorAll('[data-original]').length===2`);
+    await capture('restack-graph');
+    await js(`${navigator}.querySelector('[data-original]').click()`);
+    await wait("!!document.querySelector('.stack-source a')");
+    await js(`${navigator}.querySelectorAll('[data-plan]')[1].click()`);
+    await wait(`${currentUpdate}==='PR #121 update'`);
+    assert.equal(await js("document.querySelector('.restack-merged').textContent"), 'Merged and checked · No review needed');
+    assert.equal(await js("document.querySelectorAll('.restack-reviewed input').length"), 0);
     assert.match(
       await js<string>("document.querySelector('.restack-branch p')?.textContent ?? ''"),
       /2 conflicts merged and checked/
     );
+    await js(`${navigator}.querySelector('.stack-map-resume').click()`);
+    await wait(`${currentUpdate}==='PR #122 update'`);
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='workbench'`);
+    assert.equal(await js("document.querySelector('.restack-reviewed input').checked"), false);
     assert.equal(await js("document.querySelector('.restack-review [aria-current=step]').dataset.step"), 'review');
     assert.equal(await exists('Skip'), false);
     assert.equal(await calls('restack-publish'), 0);
@@ -1311,6 +1316,14 @@ void app.whenReady().then(async () => {
       1,
       'The Merged conflict keeps its proposal'
     );
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='graph'`);
+    await js(`${navigator}.querySelector('[data-original]').click()`);
+    await wait("!!document.querySelector('.stack-source a')");
+    await js(`${navigator}.querySelector('.stack-map-resume').click()`);
+    await wait(`${paused}.checkVisibility() && !!${paused}.querySelector('[data-state=edited]')`);
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='workbench'`);
     await captureAll('restack-inline-edited');
     await js(`[...${paused}.querySelector('.conflict-block[data-conflict-index="0"]').querySelectorAll('button')].find(b=>['Undo','Decide myself','Remove proposal'].includes(b.textContent.trim())).click()`);
     await wait(`${paused}.querySelector('.conflict-block[data-conflict-index="0"]')?.dataset.state==='open'`);

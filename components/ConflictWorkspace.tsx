@@ -2390,6 +2390,7 @@ export function ConflictWorkspace({
             {!!session.dependents?.length && (
               <RestackReview
                 session={session}
+                titleFor={(url) => findMember(url)?.title}
                 busy={busy}
                 options={options}
                 preferences={preferences}
