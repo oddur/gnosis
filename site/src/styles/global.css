@@ -2,25 +2,25 @@
 @import './fonts.css';
 :root {
   /* Ink roles from the workbench. Link text and filled controls have different foreground pairs. */
-  --canvas: #fdfdfd;
-  --surface: #f6f6f7;
-  --paper: #fff;
-  --sidebar: #f3f3f4;
-  --ink: #28282b;
-  --strong: #131316;
-  --muted: #54545c;
-  --blue: #214da9;
-  --primary: #2755bb;
-  --on-primary: #fff;
-  --selected: #e4edff;
-  --line: #dddde0;
-  --input: #cacace;
-  --hover: #ececee;
-  --focus: #345fc1;
-  --added-bg: #e4f4e8;
-  --added-ink: #146436;
-  --removed-bg: #fce9e9;
-  --removed-ink: #a62d3a;
+  --canvas: light-dark(#fdfdfd, #1a1a1c);
+  --surface: light-dark(#f6f6f7, #222225);
+  --paper: light-dark(#fff, #222225);
+  --sidebar: light-dark(#f3f3f4, #141416);
+  --ink: light-dark(#28282b, #e2e2e5);
+  --strong: light-dark(#131316, #f6f6f7);
+  --muted: light-dark(#54545c, #ababb1);
+  --blue: light-dark(#214da9, #99bcff);
+  --primary: light-dark(#2755bb, #87afff);
+  --on-primary: light-dark(#fff, #091b38);
+  --selected: light-dark(#e4edff, #24314b);
+  --line: light-dark(#dddde0, #363638);
+  --input: light-dark(#cacace, #47474c);
+  --hover: light-dark(#ececee, #2b2b2e);
+  --focus: light-dark(#345fc1, #9bb8ff);
+  --added-bg: light-dark(#e4f4e8, #1c3025);
+  --added-ink: light-dark(#146436, #8acfa0);
+  --removed-bg: light-dark(#fce9e9, #382426);
+  --removed-ink: light-dark(#a62d3a, #ff9f9e);
   --blue-hover: color-mix(in srgb, var(--primary) 88%, var(--strong));
   --radius: 6px;
   font-family: Onest, ui-sans-serif, system-ui, sans-serif;
@@ -29,31 +29,13 @@
   font-synthesis: none;
   scroll-behavior: smooth;
   scroll-padding-top: 24px;
+  color-scheme: light dark;
+}
+:root[data-theme='light'] {
   color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #1a1a1c;
-    --surface: #222225;
-    --paper: #222225;
-    --sidebar: #141416;
-    --ink: #e2e2e5;
-    --strong: #f6f6f7;
-    --muted: #ababb1;
-    --blue: #99bcff;
-    --primary: #87afff;
-    --on-primary: #091b38;
-    --selected: #24314b;
-    --line: #363638;
-    --input: #47474c;
-    --hover: #2b2b2e;
-    --focus: #9bb8ff;
-    --added-bg: #1c3025;
-    --added-ink: #8acfa0;
-    --removed-bg: #382426;
-    --removed-ink: #ff9f9e;
-  }
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 * {
   box-sizing: border-box;
@@ -1124,7 +1106,7 @@ code {
 }
 @media (max-width: 390px) {
   .site-header nav {
-    gap: 10px;
+    gap: 8px;
   }
   .nav-github {
     display: none;

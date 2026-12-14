@@ -114,15 +114,3 @@ const style = crop ? [...cropVars(crop), ...(narrowCrop ? cropVars(narrowCrop, '
     <span>Actual app · sample repository</span>
   </figcaption>
 </figure>
-
-<script>
-  // Keep the full-size destination in sync with the responsive image, including lazy tour panels.
-  const scheme = matchMedia('(prefers-color-scheme: dark)');
-  function syncLinks() {
-    for (const link of document.querySelectorAll<HTMLAnchorElement>('.product-shot > a[data-dark]')) {
-      link.href = (scheme.matches ? link.dataset.dark : link.dataset.light)!;
-    }
-  }
-  syncLinks();
-  scheme.addEventListener('change', syncLinks);
-</script>

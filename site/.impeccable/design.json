@@ -703,13 +703,21 @@
       "description": "Six feature links with selected underline and weight. This snippet shows the enhanced visual state; the source script supplies keyboard selection and panel switching.",
       "html": "<nav class=\"ds-feature-tabs\" aria-label=\"Explore features\" role=\"tablist\"><a href=\"#feature-stacks\" role=\"tab\" aria-selected=\"true\" tabindex=\"0\">Stacks</a><a href=\"#feature-changes\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Diffs &amp; commits</a><a href=\"#feature-markdown\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Markdown</a><a href=\"#feature-chat\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Ask questions</a><a href=\"#feature-checks\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Checks</a><a href=\"#feature-conflicts\" role=\"tab\" aria-selected=\"false\" tabindex=\"-1\">Resolve conflicts</a></nav>",
       "css": ".ds-feature-tabs{display:flex;flex-wrap:wrap;gap:4px 20px;border-bottom:1px solid var(--line,#dddde0);font:400 16px/1.55 Onest,ui-sans-serif,system-ui,sans-serif;}.ds-feature-tabs a{padding:14px 6px;font-size:15px;color:var(--muted,#54545c);border-bottom:2px solid transparent;text-decoration:none;}.ds-feature-tabs a:hover{color:var(--blue,#214da9);background:var(--surface,#f6f6f7);}.ds-feature-tabs a[aria-selected=\"true\"]{color:var(--blue,#214da9);border-bottom-color:var(--blue,#214da9);font-weight:600;}.ds-feature-tabs a:focus-visible{outline:3px solid var(--focus,#345fc1);outline-offset:5px;}@media(max-width:760px){.ds-feature-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;}.ds-feature-tabs a{font-size:12px;text-align:center;padding:12px 2px;min-height:44px;}}"
+    },
+    {
+      "name": "Color theme",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Follow the system theme or choose Light or Dark for the whole site.",
+      "html": "<select class=\"ds-theme\" aria-label=\"Color theme\"><option>System</option><option>Light</option><option>Dark</option></select>",
+      "css": ".ds-theme{font:400 13px Onest,system-ui,sans-serif;height:38px;border:0;border-radius:6px;color:var(--muted,#54545c);background:var(--canvas,#fdfdfd)}.ds-theme:hover{background:var(--hover,#ececee)}.ds-theme:focus-visible{outline:2px solid var(--focus,#345fc1);outline-offset:2px}"
     }
   ],
   "narrative": {
     "northStar": "Change, unpacked",
     "overview": "The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Headings that say what the reader gets, factual captions, and plain installation instructions carry the content. Onest, neutral surfaces and blue actions carry Ink from the app to the site.\n\nThe product summary sits above a full-width, readable crop of the Brief. The page then says each thing once, in the order a visitor asks: what does it look like in use (the tour), why does it matter, how does it explain a change, what does that look like on real PRs (and how do I share one), what is the review like, where does my code go, and how do I install it. Fine lines explain relationships. Motion shows a mechanism, while text and manual controls preserve its meaning without movement. The header and footer carry the source, docs and license links.\n\nThis system covers the website in `site/`. The repository root design files describe the desktop application. The source of visual values is `src/styles/global.css`, with behavior in `src/components/` and `src/scripts/`.",
     "keyCharacteristics": [
-      "Ink surfaces follow the system theme. Blue marks actions, focus and selection.",
+      "Ink surfaces follow the system theme by default. Blue marks actions, focus and selection.",
       "Moderate, close-set headings that say what the reader gets.",
       "A product summary and real application screenshot before interactive examples.",
       "Plain privacy statements that match the docs, with links to them.",

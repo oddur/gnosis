@@ -1,4 +1,5 @@
 ---
+import ThemePicker from './ThemePicker.astro';
 import Icon from './Icon.astro';
 const onChangelog = Astro.url.pathname.startsWith('/changelog');
 const onDocs = Astro.url.pathname.startsWith('/docs');
@@ -28,6 +29,7 @@ const onDocs = Astro.url.pathname.startsWith('/docs');
     <a class="nav-github" href="https://github.com/oddur/gnosis" aria-label="GitHub">
       <Icon name="github" /> <span>GitHub</span>
     </a>
+    <ThemePicker />
     <a href="/#download" class="button button-primary nav-download">
       <Icon name="download" />
       <span>Download</span>

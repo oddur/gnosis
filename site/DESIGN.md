@@ -180,7 +180,7 @@ This system covers the website in `site/`. The repository root design files desc
 
 **Key Characteristics:**
 
-- Ink surfaces follow the system theme. Blue marks actions, focus and selection.
+- Ink surfaces follow the system theme by default. Blue marks actions, focus and selection.
 - Moderate, close-set headings that say what the reader gets.
 - A product summary and real application screenshot before interactive examples.
 - Plain privacy statements that match the docs, with links to them.
@@ -192,7 +192,7 @@ This system covers the website in `site/`. The repository root design files desc
 
 ## Colors
 
-The website maps the [desktop Ink palette](../DESIGN.md) to CSS roles in `src/styles/global.css`. The system preference selects the light or dark set before first paint. The header, footer, docs, search, changelog, interactive demo and download controls share that choice.
+The website maps the [desktop Ink palette](../DESIGN.md) to CSS roles in `src/styles/global.css`. System is the default. The header offers System, Light and Dark. Apply a saved choice before first paint. Returning to System removes the override and follows live OS changes. When storage is unavailable, the picker still works for the open page. The header, footer, docs, search, changelog, interactive demo and download controls share that choice.
 
 ### Primary
 
@@ -287,6 +287,8 @@ Primary hover changes the fill over 150ms. Text links use blue and gain an under
 
 ### Navigation
 
+The theme picker uses a native select with a visible focus ring and a compact icon at narrow widths. A manual Light or Dark choice on an individual docs screenshot stays local to that image. Other screenshots keep following the page.
+
 The header pairs a bold wordmark with Review, Explanations, Privacy, Docs, Changelog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy and Changelog; Review and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint. The GitHub link has `aria-label="GitHub"`, so it keeps its name when only the icon shows.
 
 The opening has no separate row of project links; the header (GitHub, Docs) and the footer (source and license) carry them.
@@ -319,7 +321,7 @@ Each SVG has a changing title and description that report command locations, the
 
 Real application captures provide the product evidence. Each image has descriptive alternative text, a caption, and an explicit sample-repository label. The enlargement link opens the full image in a new tab and names that behavior. Image borders, rounded clipping, and a small enlargement control frame the capture.
 
-Captures come from the docs screenshot pipeline (scripts/docs-screenshots.json at the repository root): the actual app, rendered from the browser-test fixtures with synthetic data, in `public/docs/screenshots/<name>-{light,dark}.webp`. The opening, tour and share images follow the system theme. With JavaScript, the enlargement link follows it too. `ProductShot` reads each image's size from the file. A `crop` shows one readable part of a capture inside a frame with the crop's aspect ratio; Enlarge still opens the whole capture.
+Captures come from the docs screenshot pipeline (scripts/docs-screenshots.json at the repository root): the actual app, rendered from the browser-test fixtures with synthetic data, in `public/docs/screenshots/<name>-{light,dark}.webp`. The opening, tour and share images follow the site theme. With JavaScript, the enlargement link follows it too. `ProductShot` reads each image's size from the file. A `crop` shows one readable part of a capture inside a frame with the crop's aspect ratio; Enlarge still opens the whole capture.
 
 The opening Brief image loads eagerly with high fetch priority. It uses the `crop` of the whole Brief (headline, summary, What changed, sections and Key takeaways) at the full frame width. Up to 700px, `narrowCrop` shows only the What changed column, because the whole Brief would be too small to read on a phone; Enlarge still opens the whole capture. Its responsive sizes follow the frame padding. Other screenshots default to lazy loading and automatic priority. Images retain explicit dimensions, asynchronous decoding, and 960px/1600px source variants.
 

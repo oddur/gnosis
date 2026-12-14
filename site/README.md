@@ -1,6 +1,6 @@
 # gnosis.to
 
-Gnosis's marketing site uses Astro and Tailwind. The opening shows a real Brief below the introduction. The website follows the system theme, including the wordmark, Brief, feature tour and share dialog. The docs also let readers switch a screenshot independently. A feature tour follows. The separate Illustrated explanations section uses a three-PR sample to explain why a missing `await` releases a concurrency slot too early. The example is curated sample data; it makes no GitHub or AI requests. The opening image loads eagerly at high priority; other screenshots load lazily.
+Gnosis's marketing site uses Astro and Tailwind. The opening shows a real Brief below the introduction. The website defaults to the system theme. The header can switch the whole site to Light or Dark, including the wordmark, Brief, feature tour and share dialog. The docs also let readers switch a screenshot independently. A feature tour follows. The separate Illustrated explanations section uses a three-PR sample to explain why a missing `await` releases a concurrency slot too early. The example is curated sample data; it makes no GitHub or AI requests. The opening image loads eagerly at high priority; other screenshots load lazily.
 
 ## Develop and verify
 

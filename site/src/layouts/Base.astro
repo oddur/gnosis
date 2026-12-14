@@ -24,9 +24,16 @@ const ogImageAlt =
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content={description} />
+    <script is:inline>
+      // Apply an explicit choice before CSS paints. Missing or inaccessible storage follows the OS.
+      try {
+        const savedTheme = localStorage.getItem('gnosis-theme');
+        if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+      } catch {}
+    </script>
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1a1a1c" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fdfdfd" />
+    <meta name="theme-color" data-scheme="dark" media="(prefers-color-scheme: dark)" content="#1a1a1c" />
+    <meta name="theme-color" data-scheme="light" media="(prefers-color-scheme: light)" content="#fdfdfd" />
     <link rel="canonical" href={canonical} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
