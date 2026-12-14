@@ -462,7 +462,7 @@ export function ExplanationSetupForm({
           ...(request.localWork && entry.localState ? { localWork: { ...request.localWork, state: entry.localState } } : {}),
           explanationOptions: resolvedOptions(entry),
           rememberExplanationOptions: remember,
-          explanationModelChosen: modelChosen.has(requests.length > 1 && !useDefaults ? 'common' : index),
+          explanationModelChosen: request.explanationModelChosen || modelChosen.has(requests.length > 1 && !useDefaults ? 'common' : index),
         });
         started.current.add(index);
         setCompleted(started.current.size);

@@ -147,17 +147,17 @@ import {
 import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
-import { useProviderStatus } from '../../components/useProviderStatus';
+import { pullRequestLink } from '../../lib/open-review';
 import { GettingStarted } from '../../components/GettingStarted';
 import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
 import { applyCodeFont } from '../../lib/code-font';
 import { initialPreferences } from '../../lib/startup-preferences';
-import { LocalRepoDialog } from '../../components/LocalRepoDialog';
+import { OpenReviewDialog, type ReviewTask } from '../../components/OpenReviewDialog';
 import { UpdateBanner } from '../../components/UpdateBanner';
 import { Button } from '../../components/ui/button';
 import { LazyMarkdown as Markdown } from '../../components/LazyMarkdown';
-import { PROVIDERS } from '../../lib/models';
+import { PROVIDERS, normalizeModelSelection } from '../../lib/models';
 import { explanationModel } from '../../lib/explanation-options';
 import { timeAgo } from '../../lib/utils';
 import { githubFailureMessage } from '../../lib/github-feedback';
@@ -609,8 +609,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     return () => window.removeEventListener(GITHUB_SIGN_IN_EVENT, open);
   }, []);
   const connectionRequired = !!auth && !!prefs && prefs.firstRunSeen && !auth.authenticated && !prefs.guestMode && !onboarding.open;
-  const [localOpen, setLocalOpen] = useState(false);
-  const { status: localProvider, retry: retryLocalProvider } = useProviderStatus(prefs?.provider, localOpen && !settings);
+  const [reviewTask, setReviewTask] = useState<ReviewTask>();
+  const pickerInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
   const [urlError, setUrlError] = useState('');
   const [url, setUrl] = useState(prefillPrUrl ?? '');
@@ -1538,7 +1538,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setShowNarrowPreview(false);
       if (savedHead) setFocusSaved({ id: savedHead.id });
     },
-  }, { scope: homeRoot, enabled: savedView && !hidden && !tool && !subjectOpen && !settings && !localOpen && !authOpen && !onboarding.open && !onboarding.tourOpen });
+  }, { scope: homeRoot, enabled: savedView && !hidden && !tool && !subjectOpen && !settings && !reviewTask && !authOpen && !onboarding.open && !onboarding.tourOpen });
   const sortedItems = useMemo(() => sortQueueItems(items, filters.sort, sortSignals), [items, filters.sort, sortSignals]);
   // Group by: memoized on the sorted list, so a render that changes neither builds nothing.
   const groupViewKey = activeQueueView ? `view:${activeQueueView.id}` : `section:${section}`;
@@ -1811,17 +1811,22 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   };
   const activate = (item: QueueItem) => { if (filters.involvement === 'response') { const member = item.subject.members.find(member => matchingStackMembers(item, matchFilters, auth?.login).includes(member.url) && needsResponse(item.responses?.[member.url])); openResponse(member ? focusStackPr(item, member) : item); } else { setError(''); setFeedbackRequest(undefined); setOpenedItem(item); } };
   const showPrField = () => {
-    setShowUrl(true);
-    urlInput.current?.focus();
+    if (emptyStart) {
+      setShowUrl(true);
+      urlInput.current?.focus();
+    } else {
+      setUrlError('');
+      setReviewTask('pr');
+    }
   };
-  const openPrUrl = async () => {
+  const openPrUrl = async (target = url) => {
     if (openingPr) return;
     setUrlError('');
     setOpeningPr(true);
     try {
-      const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/.exec(url.trim());
-      if (!match) throw new Error('Enter a GitHub PR URL, such as https://github.com/owner/repo/pull/123.');
-      const canonical = `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}`;
+      const link = pullRequestLink(target);
+      if (!link) throw new Error('Enter a GitHub PR URL, such as https://github.com/owner/repo/pull/123.');
+      const { url: canonical, repo, number } = link;
       const cached = workspaceItems.find((item) =>
         item.subject.members.some((m) => m.url.toLowerCase() === canonical.toLowerCase())
       );
@@ -1831,7 +1836,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         setSelected(cached.subject.id);
       } else {
         const meta = await window.electronAPI.getPrMetadata(canonical);
-        const repo = `${match[1]}/${match[2]}`;
         setOpenedItem({
           attention: 'other',
           subject: {
@@ -1844,7 +1848,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             members: [
               {
                 ...meta,
-                number: Number(match[3]),
+                number,
                 repo,
                 headRepo: meta.headRepo ?? repo,
                 baseRepo: meta.baseRepo ?? repo,
@@ -1854,12 +1858,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           },
         });
       }
+      setReviewTask(undefined);
       setShowUrl(false);
       setUrl('');
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setUrlError(message.replace(/^Error invoking remote method 'get-pr-metadata': (?:Error: )?/, ''));
-      urlInput.current?.focus();
+      (pickerInput.current ?? urlInput.current)?.focus();
     } finally {
       setOpeningPr(false);
     }
@@ -1902,7 +1907,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return;
     }
     if (target.local) {
-      setLocalOpen(true);
+      setReviewTask('local');
       return;
     }
     closeSubject();
@@ -2075,7 +2080,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         openTriage();
       },
     },
-    { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !authOpen && !connectionRequired, scope: homeRoot }
+    { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !authOpen && !connectionRequired, scope: homeRoot }
   );
   // Triage opens a PR in this tab, at its Summary or Changes, over Triage: Back on its Triage bar comes back to it.
   const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
@@ -2121,7 +2126,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         if (!(e.target instanceof HTMLElement) || !e.target.closest('.activity-drawer, .activity-capsule')) moveSelection(-1);
       },
     },
-    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
+    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
   );
   const correct = async (action: 'link' | 'unlink', parent = parentUrl, child = childUrl) => {
     setGrouping(true);
@@ -2675,7 +2680,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   aria-label="Review a local diff…"
                   data-tour="local"
                   title="Review a local diff: a git repository and two refs"
-                  onClick={() => setLocalOpen(true)}
+                  onClick={() => setReviewTask('local')}
                 >
                   <FolderGit2 size={16} />
                   <span className="sidebar-label">Review a local diff…</span>
@@ -2746,7 +2751,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         explanationDestination={explanationDestination}
         explanations={visibleHistory.filter(entry => matchesExplanation(entry, summaryItem.subject))}
         onShowActivity={onShowActivity ?? (() => {})}
-        shortcutsEnabled={!explanationSetup && !settings && !localOpen && !authOpen && !connectionRequired && !onboarding.open && !onboarding.tourOpen}
+        shortcutsEnabled={!explanationSetup && !settings && !reviewTask && !authOpen && !connectionRequired && !onboarding.open && !onboarding.tourOpen}
           navigation={{
             index: summaryIndex,
             total: summaryChoices.length,
@@ -2858,7 +2863,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 refreshing={!!storeStatus.saved}
                 visible={(overviewOpen || triageOpen) && !summaryItem}
                 live={!summaryItem && (overviewOpen || triageOpen || !!filters.lane)}
-                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired}
+                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !openedItem && !worktree && !authOpen && !connectionRequired}
                 teamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
                 excluded={mutedUrls}
                 error={error}
@@ -2945,8 +2950,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               >
                 <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
-              {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
-                <Plus size={14} /> Open PR by URL
+              {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={showPrField}>
+                <Plus size={14} /><span>Open PR<span className="sr-only"> by URL</span></span>
               </Button>}
               </>}
             </div>
@@ -2957,7 +2962,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               </button>
             )}
           </div>}
-          {showUrl && !emptyStart && prForm}
           {error && (
             <div className="workbench-notice error" role="alert">
               <AlertCircle size={16} />
@@ -3017,9 +3021,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <SearchableSelect
                 label="Filter repository"
                 repositoryOptions
-                value={repo}
-                onValueChange={setRepo}
-                options={[{ value: 'all', label: 'All repositories' }, ...repos.map(r => ({ value: r, label: r }))]}
+                value={filters.repos?.length ? '' : repo}
+                triggerLabel={filters.repos?.length ? `Repositories · ${filters.repos.length}` : undefined}
+                onValueChange={value => value === 'multiple' ? setReviewTask('repos') : setRepo(value)}
+                options={[{ value: 'all', label: 'All repositories' }, { value: 'multiple', label: 'Choose multiple…' }, ...repos.map(r => ({ value: r, label: r }))]}
               />
             )}
             {section !== 'saved' && (
@@ -3175,7 +3180,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   focusOnMount={showGettingStarted}
                   settingsOpen={settings}
                   localMode={localMode}
-                  prForm={inlineUrl || showUrl ? prForm : null}
+                  prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
                   onSetup={onboarding.ready && !onboarding.state.paused ? onboarding.start : undefined}
                   githubLogin={auth?.authenticated ? auth.login : null}
@@ -3183,7 +3188,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onSettings={() => openSettings('integrations')}
                   onRepositories={() => openSettings('repositories')}
                   onOpenPr={showPrField}
-                  onLocal={() => setLocalOpen(true)}
+                  onLocal={() => setReviewTask('local')}
                   onDismiss={() => void dismissGettingStarted().then(() => {
                     requestAnimationFrame(() => searchInput.current?.focus());
                   })}
@@ -3270,7 +3275,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                       else if (filterCount > 0) {
                         resetFilters();
                       } else if (section !== 'all') resetFilters();
-                      else if (!auth?.authenticated) setLocalOpen(true);
+                      else if (!auth?.authenticated) setReviewTask('local');
                       else openSettings();
                     }}
                   >
@@ -3659,17 +3664,57 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }}
         />
       )}
-      <LocalRepoDialog
-        open={localOpen}
-        onOpenChange={setLocalOpen}
-        providerStatus={localProvider}
-        onSetup={() => openSettings('integrations')}
-        onCheck={retryLocalProvider}
-        onSubmit={(localUrl, localTools) => {
-          setLocalOpen(false);
-          void start(localUrl, undefined, localTools.localTools);
-        }}
-      />
+      {prefs && !hidden && (reviewTask || (showUrl && !emptyStart && !prefillReviewId && !loading)) && (
+        <OpenReviewDialog
+          task={reviewTask ?? 'pr'}
+          onTask={next => {
+            setReviewTask(next);
+            if (!next) { setShowUrl(false); setUrlError(''); setUrl(''); }
+          }}
+          members={queueItems.flatMap(item => item.subject.members)}
+          statuses={statuses}
+          repositories={filters.repos ?? (repo === 'all' ? [] : [repo])}
+          onApply={selectedRepos => {
+            if (viewBusyRef.current) return;
+            leaveSubject();
+            setTool(null);
+            setSavedView(false);
+            const only = selectedRepos.length === 1 ? selectedRepos[0] : undefined;
+            updateFilters(only
+              ? { repo: repos.find(name => name.toLowerCase() === only) ?? only }
+              : { repo: 'all', repos: selectedRepos });
+            setReviewTask(undefined);
+            setShowUrl(false);
+            setUrlError('');
+          }}
+          authenticated={!!auth?.authenticated}
+          onAccount={() => setAuthOpen(true)}
+          inputRef={pickerInput}
+          initialUrl={url}
+          opening={openingPr}
+          error={urlError}
+          clearError={() => setUrlError('')}
+          onOpen={target => { setUrl(target); void openPrUrl(target); }}
+          prefs={prefs}
+          settingsOpen={settings}
+          onSetup={() => openSettings('integrations')}
+          onLocal={(localUrl, tools, provider) => {
+            const request = startRequest(localUrl, undefined, tools);
+            if (!request) return;
+            if (provider) {
+              const savedModel = prefs.localExplanationPreferences?.[localUrl.split('#')[0]];
+              const selection = savedModel?.provider === provider && savedModel.model ? savedModel : prefs;
+              Object.assign(request, normalizeModelSelection(provider, selection.model));
+              request.effort = selection.effort ?? prefs.effort;
+              request.explanationModelChosen = true;
+            }
+            setReviewTask(undefined);
+            setShowUrl(false);
+            setUrlError('');
+            void configureExplanations([request]);
+          }}
+        />
+      )}
     </div>
     </LocalPrLinksRefContext.Provider>
     </LocalPrLinksContext.Provider>

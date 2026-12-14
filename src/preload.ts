@@ -860,21 +860,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     repoPath: string,
     baseRef: string,
     headRef: string
-  ): Promise<
-    | {
-        ok: true;
-        baseSha: string;
-        headSha: string;
-        mergeBase: string | null;
-        changedFileCount: number;
-      }
-    | {
-        ok: false;
-        reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-        message: string;
-        ref?: string;
-      }
-  > => ipcRenderer.invoke('validate-local-repo', repoPath, baseRef, headRef),
+  ): Promise<import('../lib/types').ValidateLocalRepoResult> => ipcRenderer.invoke('validate-local-repo', repoPath, baseRef, headRef),
   platform: process.platform,
   isPackaged: process.env.APP_IS_PACKAGED === '1',
   /** The scheme for links this build produces and accepts: `gnosis`, or `gnosis-dev` in development. */

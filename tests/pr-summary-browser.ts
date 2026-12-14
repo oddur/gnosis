@@ -317,6 +317,14 @@ void app.whenReady().then(async () => {
     await click('Review queue');
     await wait("!!document.querySelector('.queue-list')");
     await click('Open PR by URL');
+    await wait("!!document.querySelector('.open-review .or-row.active')");
+    await js(`document.querySelectorAll('.or-tabs button')[1].click()`);
+    await wait(`!!document.querySelector('.open-review [aria-label="Search repositories"]')`);
+    await js("document.querySelector('.or-row').click()");
+    await wait("!!document.querySelector('.or-tags button')");
+    await js("document.querySelector('.or-tabs button').click()");
+    await wait("!!document.querySelector('.open-review .or-preview h3')");
+    assert.equal(await js('window.metadataReads'), 0, 'Selecting an entry previews the cached PR');
     await js(`(()=>{
       const input = document.querySelector('[aria-label="Pull request URL"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'https://github.com/klang/engine/pull/999');

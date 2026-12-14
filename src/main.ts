@@ -154,7 +154,8 @@ import { chatContextKey, chatFileReason, chatPrivacy, explainedFiles, explanatio
 import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
-import { localClones } from '../lib/local-clone';
+import type { ValidateLocalRepoResult } from '../lib/types';
+import { localClones, parseNumstat } from '../lib/local-clone';
 import type { FileChatRequest, PrFileRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import { suggestionDraftMessage, suggestionDraftProblem } from '../lib/chat-context';
 import { draftedLinesCurrent, parseDraftedSuggestion } from '../lib/suggestions';
@@ -3289,25 +3290,6 @@ ipcMain.handle('pick-repo-dir', async (): Promise<string | null> => {
   return result.filePaths[0];
 });
 
-type ValidateLocalRepoResult =
-  | {
-      ok: true;
-      baseSha: string;
-      headSha: string;
-      /** Merge-base SHA of base & head — the fork point three-dot diff uses. */
-      mergeBase: string | null;
-      /** Changed file count in the three-dot diff. Surfaced so the reviewer
-       *  can spot a runaway diff (stale main, wrong base) before starting. */
-      changedFileCount: number;
-    }
-  | {
-      ok: false;
-      reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-      message: string;
-      /** For 'unknown-ref', which ref failed (the user-supplied string). */
-      ref?: string;
-    };
-
 interface LocalRepoRefs {
   branches: string[];
   tags: string[];
@@ -3445,18 +3427,21 @@ ipcMain.handle(
       const { stdout } = await run(['merge-base', baseSha, headSha]);
       mergeBase = stdout.trim() || null;
     } catch {
-      // No merge-base (disjoint histories) — the three-dot diff would be
-      // effectively "everything." Let the user proceed but report it.
+      // The three-dot diff below reports the Git error for disjoint histories.
     }
-    let changedFileCount = 0;
     try {
-      const { stdout } = await run(['diff', '--name-only', `${baseSha}...${headSha}`]);
-      changedFileCount = stdout.split('\n').filter(Boolean).length;
-    } catch {
-      /* leave at 0; main pipeline will surface the real error */
+      // Read the same three-dot range once. Keep the IPC response bounded even for a stale base.
+      const { stdout } = await run(['diff', '--no-ext-diff', '--no-textconv', '--numstat', '-z', `${baseSha}...${headSha}`]);
+      const stats = parseNumstat(stdout);
+      const files: Extract<ValidateLocalRepoResult, { ok: true }>['files'] = [];
+      for (const [path, counts] of stats) {
+        files.push({ path, ...counts });
+        if (files.length === 8) break;
+      }
+      return { ok: true, baseSha, headSha, mergeBase, changedFileCount: stats.size, files };
+    } catch (error) {
+      return { ok: false, reason: 'other', message: error instanceof Error ? error.message : String(error) };
     }
-
-    return { ok: true, baseSha, headSha, mergeBase, changedFileCount };
   },
 );
 
@@ -3497,7 +3482,12 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
   const written = request.previousReviewId ? savedReview(request.previousReviewId) : undefined;
   const shape = written && written.prUrl === request.prUrl ? { writtenShape: writtenShape(written) } : {};
   // The explanation's own settings (`written`), and the options that follow the repository where it did.
-  return { ...savedExplanationSettings(previous || undefined, explanationDefaults(source)), ...shape };
+  const setup = savedExplanationSettings(previous || undefined, explanationDefaults(source));
+  // An explicit choice in Local diff applies to this review, leaving saved options intact.
+  if (source.kind === 'local' && request.explanationModelChosen) {
+    setup.options = { ...setup.options, ...explanationModel({}, request) };
+  }
+  return { ...setup, ...shape };
 }
 /** Access and freshness checks for a review scope: one fresh read per PR that also serves as its metadata. */
 const reviewSourceDeps = (token: string | null) => ({

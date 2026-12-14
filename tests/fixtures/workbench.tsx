@@ -1345,6 +1345,7 @@ const mocks = {
     return Promise.resolve();
   },
   detectBinaryPath: (name: string) => Promise.resolve('/fixture/' + name),
+  searchPullRequests: () => Promise.resolve([]),
   searchRepos: (query: string) => Promise.resolve([{ fullName: 'klang/engine', description: 'Game engine' }, { fullName: 'klang/tools', description: 'Developer tools' }].filter(repo => repo.fullName.includes(query))),
   getAuthState: () =>
     Promise.resolve({ authenticated: fixtureAuthenticated, login: fixtureAuthenticated ? 'oddur' : null, scopes: fixtureAuthenticated ? fixtureScopes : undefined, tokenKind: fixtureAuthenticated ? fixtureTokenKind : undefined }),

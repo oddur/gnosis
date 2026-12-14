@@ -1,27 +1,18 @@
 import { LoadingIndicator } from './LoadingState';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { FolderOpen, Loader2 } from 'lucide-react';
+import { ArrowLeft, ArrowRightLeft, FileText, FolderGit2, FolderOpen, GitBranch, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import type { Preferences, ValidateLocalRepoResult } from '../lib/types';
+import { PROVIDERS, PROVIDER_IDS, type Provider } from '../lib/models';
+import { useProviderStatus } from './useProviderStatus';
 
 interface Props {
-  supportsTools?: boolean;
-  onSetup?: () => void;
-  providerStatus?: 'checking' | 'ready' | 'missing' | 'failed';
-  onCheck?: () => void;
   open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** Called with a synthetic `local:…#base..head` URL and the tool-mode flag
-   *  on success. `localTools` is true when the reviewer opted in to run
-   *  project-local skills / MCP servers / tests during the review. */
-  onSubmit: (localUrl: string, opts: { localTools: boolean }) => void;
+  onClose: () => void;
+  onSetup: () => void;
+  settingsOpen: boolean;
+  prefs: Preferences;
+  onSubmit: (url: string, tools: boolean, provider?: Provider) => void;
 }
 
 const LAST_REPO_PATH_KEY = 'gnosis-local-repo-last-path';
@@ -48,8 +39,14 @@ function saveLastRepoPath(p: string): void {
   }
 }
 
-export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSubmit, onSetup, providerStatus, onCheck }: Props) {
-  const [repoPath, setRepoPath] = useState('');
+export function LocalReviewForm({ open, onClose, onSubmit, onSetup, settingsOpen, prefs }: Props) {
+  const [repoPath, setRepoPath] = useState(loadLastRepoPath);
+  const [choice, setChoice] = useState<Provider>();
+  const provider =
+    choice ?? prefs.localExplanationPreferences?.[`local:${repoPath.trim()}`]?.provider ?? prefs.provider;
+  const supportsTools = provider === 'claude';
+  const { status: providerStatus, retry: onCheck } = useProviderStatus(provider, open && !settingsOpen);
+  const edited = useRef({ base: false, head: false });
   const [baseRef, setBaseRef] = useState('HEAD~1');
   const [headRef, setHeadRef] = useState('HEAD');
   const [localTools, setLocalTools] = useState(false);
@@ -59,9 +56,14 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
   const submitPending = useRef(false);
   const browsePending = useRef(false);
   const [error, setError] = useState<{ title: string; hint: string; detail?: string } | null>(null);
-  const [refs, setRefs] = useState<{ branches: string[]; tags: string[] }>({ branches: [], tags: [] });
+  const [refs, setRefs] = useState<{
+    branches: string[];
+    tags: string[];
+    defaultBase?: string | null;
+    defaultHead?: string | null;
+  }>({ branches: [], tags: [] });
   const [loadingRefs, setLoadingRefs] = useState(false);
-  const [preview, setPreview] = useState<{ changedFileCount: number; mergeBase: string | null } | null>(null);
+  const [preview, setPreview] = useState<Extract<ValidateLocalRepoResult, { ok: true }> | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
   // Restore the path only. Permission to run project tools belongs to this review.
@@ -73,8 +75,6 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     setBrowsing(false);
     if (!open) return;
     setError(null);
-    const last = loadLastRepoPath();
-    if (last) setRepoPath(last);
     setLocalTools(false);
     return () => {
       session.current++;
@@ -94,11 +94,11 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
         .listRepoRefs(trimmed)
         .then((result) => {
           if (cancelled) return;
-          setRefs({ branches: result.branches, tags: result.tags });
+          setRefs(result);
           const { defaultBase, defaultHead } = result;
           if (submitPending.current) return;
-          if (defaultBase) setBaseRef((current) => (current === 'HEAD~1' || !current ? defaultBase : current));
-          if (defaultHead) setHeadRef((current) => (current === 'HEAD' || !current ? defaultHead : current));
+          if (!edited.current.base) setBaseRef(defaultBase || 'HEAD~1');
+          if (!edited.current.head) setHeadRef(defaultHead || 'HEAD');
         })
         .catch(() => {
           if (!cancelled) setRefs({ branches: [], tags: [] });
@@ -121,19 +121,20 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     const br = baseRef.trim();
     const hr = headRef.trim();
     setPreview(null);
+    setError(null);
     setLoadingPreview(false);
-    if (!open || !rp || !br || !hr || br === hr) return;
+    if (!open || !rp || !br || !hr || br === hr || loadingRefs) return;
     let cancelled = false;
     setLoadingPreview(true);
     const timer = setTimeout(() => {
       window.electronAPI
         .validateLocalRepo(rp, br, hr)
         .then((result) => {
-          if (cancelled) return;
+          if (cancelled || submitPending.current) return;
           if (result.ok) {
-            setPreview({ changedFileCount: result.changedFileCount, mergeBase: result.mergeBase });
+            setPreview(result);
           } else {
-            setPreview(null);
+            setError(explainValidationFailure(result, rp));
           }
         })
         .catch(() => {
@@ -147,17 +148,13 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, repoPath, baseRef, headRef]);
+  }, [open, repoPath, baseRef, headRef, loadingRefs]);
 
-  const handleOpenChange = (next: boolean) => {
-    if (!next) {
-      session.current++;
-      submitPending.current = false;
-      browsePending.current = false;
-      setValidating(false);
-      setBrowsing(false);
-    }
-    onOpenChange(next);
+  const setRange = (base: string, head: string) => {
+    edited.current = { base: true, head: true };
+    setBaseRef(base);
+    setHeadRef(head);
+    setError(null);
   };
 
   const handleBrowse = useCallback(async () => {
@@ -216,9 +213,12 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
           setError(explainValidationFailure(result, rp));
           return;
         }
+        if (result.changedFileCount === 0) {
+          setPreview(result);
+          return;
+        }
         saveLastRepoPath(rp);
-        onSubmit(buildUrl(rp, br, hr), { localTools: supportsTools && localTools });
-        onOpenChange(false);
+        onSubmit(buildUrl(rp, br, hr), supportsTools && localTools, choice);
       } catch (cause) {
         if (current === session.current)
           setError({
@@ -233,7 +233,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
         }
       }
     },
-    [open, repoPath, baseRef, headRef, localTools, supportsTools, onSubmit, onOpenChange]
+    [open, repoPath, baseRef, headRef, localTools, supportsTools, onSubmit, choice]
   );
 
   // One field style for all three (#690): the app's boxed field on the card surface, with the shared focus ring,
@@ -244,22 +244,20 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
   const refOptions = [...new Set([...refs.branches, ...refs.tags])];
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Review a local git diff</DialogTitle>
-          <DialogDescription>
-            Compare branches, tags or commits. For the latest commit, compare <code>HEAD~1</code> with <code>HEAD</code>.
-          </DialogDescription>
-        </DialogHeader>
-
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+    <form className="or-form" hidden={!open} onSubmit={handleSubmit}>
+      <div className="or-body">
+        <div className="or-local">
           {(providerStatus === 'missing' || providerStatus === 'failed') && (
             <p className="text-sm" role="status">
-              {providerStatus === 'failed' ? 'Could not check the default AI tool.' :
-                'Your default AI tool is missing. Preview the file count now and choose a tool in the next step.'}
-              <Button type="button" size="sm" variant="link" onClick={onSetup}>AI setup</Button>
-              <Button type="button" size="sm" variant="link" onClick={onCheck}>Check again</Button>
+              {providerStatus === 'failed'
+                ? 'Could not check the selected AI tool.'
+                : 'This AI tool is missing. Choose another here or in the next step.'}
+              <Button type="button" size="sm" variant="link" onClick={onSetup}>
+                AI setup
+              </Button>
+              <Button type="button" size="sm" variant="link" onClick={onCheck}>
+                Check again
+              </Button>
             </p>
           )}
           <div className="flex flex-col gap-1">
@@ -281,7 +279,6 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 className={inputClass}
                 aria-describedby="local-repo-status"
                 required
-                autoFocus
               />
               <button
                 type="button"
@@ -303,7 +300,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
             ))}
           </datalist>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="or-refs">
             <div className="flex flex-col gap-1">
               <label className="slide-meta text-foreground/70" htmlFor="local-base-ref">
                 Base
@@ -315,6 +312,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 placeholder="HEAD~1"
                 value={baseRef}
                 onChange={(e) => {
+                  edited.current.base = true;
                   setBaseRef(e.target.value);
                   setError(null);
                 }}
@@ -323,6 +321,15 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 required
               />
             </div>
+            <button
+              type="button"
+              className="or-icon"
+              aria-label="Swap base and head"
+              disabled={validating || browsing}
+              onClick={() => setRange(headRef, baseRef)}
+            >
+              <ArrowRightLeft size={15} />
+            </button>
             <div className="flex flex-col gap-1">
               <label className="slide-meta text-foreground/70" htmlFor="local-head-ref">
                 Head
@@ -334,6 +341,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 placeholder="HEAD"
                 value={headRef}
                 onChange={(e) => {
+                  edited.current.head = true;
                   setHeadRef(e.target.value);
                   setError(null);
                 }}
@@ -344,10 +352,19 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
             </div>
           </div>
 
-          {/* Fixed-height status row — reserves space so loading → empty
-              doesn't shift layout. Doubles as the error surface and diff
-              preview. Errors take priority; otherwise show the file count
-              so the user can catch a bad base before kicking off the review. */}
+          <fieldset className="or-shortcuts" disabled={validating || browsing}>
+            <button type="button" onClick={() => setRange('HEAD~1', 'HEAD')}>
+              Last commit
+            </button>
+            <button type="button" onClick={() => setRange(refs.defaultBase ?? 'HEAD~1', refs.defaultHead ?? 'HEAD')}>
+              Current branch
+            </button>
+            {refs.defaultBase && (
+              <button type="button" onClick={() => setRange(refs.defaultBase ?? baseRef, headRef)}>
+                Use {refs.defaultBase}
+              </button>
+            )}
+          </fieldset>
           <div id="local-repo-status" className="min-h-[1.25rem] slide-meta" aria-live="polite">
             {error ? (
               <div className="text-destructive">
@@ -357,6 +374,8 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                   <p className="text-xs font-mono text-muted-foreground break-words mt-1">{error.detail}</p>
                 )}
               </div>
+            ) : baseRef.trim() && baseRef.trim() === headRef.trim() ? (
+              <span>Pick two different commits to compare.</span>
             ) : loadingRefs ? (
               <LoadingIndicator>Reading branches…</LoadingIndicator>
             ) : preview ? (
@@ -366,6 +385,23 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
             ) : null}
           </div>
 
+          <label className="or-provider">
+            AI tool
+            <select
+              value={provider}
+              disabled={validating || browsing}
+              onChange={(e) => {
+                setChoice(e.target.value as Provider);
+                setLocalTools(false);
+              }}
+            >
+              {PROVIDER_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {PROVIDERS[id].label}
+                </option>
+              ))}
+            </select>
+          </label>
           {/* Tool-mode opt-in. Off by default because running project-local
               scripts is a trust boundary — it executes code from whichever
               branch is checked out. */}
@@ -388,29 +424,85 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
               </span>
             </div>
           </label>
-
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={validating || browsing || !repoPath.trim() || !baseRef.trim() || !headRef.trim()}
-              className="gap-2"
-            >
-              {validating ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Validating…
-                </>
-              ) : (
-                'Begin review'
+        </div>
+        <div className="or-preview">
+          <div className="or-scope">
+            <FolderGit2 size={15} />
+            {repoPath.trim().split(/[\\/]/).filter(Boolean).at(-1) || 'Local repository'}
+          </div>
+          <h3>
+            {preview
+              ? `${preview.changedFileCount.toLocaleString()} changed file${preview.changedFileCount === 1 ? '' : 's'}`
+              : 'Compare Git refs'}
+          </h3>
+          <div className="or-branches">
+            <GitBranch size={14} />
+            <code>{baseRef}</code>
+            <ArrowLeft size={13} />
+            <code>{headRef}</code>
+          </div>
+          <dl>
+            <dt>Merge base</dt>
+            <dd>
+              <code>{preview?.mergeBase?.slice(0, 7) ?? '—'}</code>
+            </dd>
+            <dt>AI tool</dt>
+            <dd>{PROVIDERS[provider].label}</dd>
+            <dt>Project tools</dt>
+            <dd>{supportsTools && localTools ? 'Allowed' : 'Off'}</dd>
+          </dl>
+          {preview?.files?.length ? (
+            <>
+              <strong>Changed files</strong>
+              {preview.files.map((file) => (
+                <div key={file.path} className="or-file" title={file.path}>
+                  <FileText size={13} />
+                  <code>{file.path}</code>
+                  <span className="or-stats">
+                    <span>+{file.additions}</span> −{file.deletions}
+                  </span>
+                </div>
+              ))}
+              {preview.changedFileCount > preview.files.length && (
+                <p>
+                  Showing {preview.files.length} of {preview.changedFileCount} files
+                </p>
               )}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            </>
+          ) : (
+            <p>Compare branches, tags or commits. You can choose files and adjust model settings in the next step.</p>
+          )}
+        </div>
+      </div>
+      <footer className="or-footer">
+        <span>Project tools {supportsTools && localTools ? 'enabled' : 'off'}</span>
+        <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={
+            validating ||
+            browsing ||
+            !repoPath.trim() ||
+            !baseRef.trim() ||
+            !headRef.trim() ||
+            baseRef.trim() === headRef.trim() ||
+            preview?.changedFileCount === 0
+          }
+        >
+          {validating ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Validating…
+            </>
+          ) : (
+            'Begin review'
+          )}
+        </Button>
+      </footer>
+    </form>
   );
 }
 

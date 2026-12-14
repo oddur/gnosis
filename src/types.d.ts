@@ -457,21 +457,7 @@ declare global {
         repoPath: string,
         baseRef: string,
         headRef: string,
-      ) => Promise<
-        | {
-            ok: true;
-            baseSha: string;
-            headSha: string;
-            mergeBase: string | null;
-            changedFileCount: number;
-          }
-        | {
-            ok: false;
-            reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-            message: string;
-            ref?: string;
-          }
-      >;
+      ) => Promise<import('../lib/types').ValidateLocalRepoResult>;
       platform: NodeJS.Platform;
       isPackaged: boolean;
       linkScheme?: string;
