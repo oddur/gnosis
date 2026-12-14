@@ -298,6 +298,7 @@ void app.whenReady().then(async () => {
     // Keep the displayed snapshot, but clear the fixture's renderer cache before injecting failure.
     const previousTitle = await js("document.querySelector('.commit-detail-title').textContent");
     await js(`(async()=>{
+      window.openCommitStream=document.querySelector('.pr-commits .commit-diff-stream');
       const {inspectionData}=await import('/lib/inspection-cache.ts');
       const queue=await window.electronAPI.workbenchQueue();
       inspectionData.setTargets(null,[]);
@@ -316,6 +317,10 @@ void app.whenReady().then(async () => {
       await js("document.querySelector('.commit-detail-title').textContent"),
       previousTitle,
       'A failed navigation retains the labelled previous comparison'
+    );
+    assert.ok(
+      await js("window.openCommitStream.isConnected && !!window.openCommitStream.querySelector('.changes-file-header')"),
+      'Eviction and a failed navigation leave the open patch mounted'
     );
     assert.equal(await js("!!document.querySelector('.changes-loading')"), false);
     await capture('error');

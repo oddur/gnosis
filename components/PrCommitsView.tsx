@@ -124,7 +124,7 @@ export function PrCommitsView({
   const range = useCommitRange(selection, chosen);
   const key = selection && chosen.length ? commitSelectionKey(selection) : '';
   const snapshot =
-    (selection ? peekComparison(selection) : undefined) ?? (resolved?.key === key ? resolved.snapshot : undefined);
+    resolved?.key === key ? resolved.snapshot : selection && key ? peekComparison(selection) : undefined;
   const first = chosen.at(0),
     last = chosen.at(-1);
   useEffect(() => {
@@ -309,7 +309,13 @@ export function PrCommitsView({
   }, [queueHeads, lists]);
   useEffect(() => {
     setComparisonError('');
-    if (!key || !selection || peekComparison(selection)) return;
+    if (!key || !selection) return;
+    // Keep the displayed comparison even if preloading evicts it from the shared cache.
+    // A failed navigation must leave both the old header and its patch intact.
+    if (snapshot) {
+      if (resolved?.key !== key) setResolved({ key, snapshot });
+      return;
+    }
     let cancelled = false;
     void readComparison(selection, subject.id)
       .then((value) => {
@@ -440,16 +446,7 @@ export function PrCommitsView({
     <CommitDetails key={key} chosen={chosen} selection={selection} list={activeList} snapshot={snapshot}
       onParent={parentSha => openSelection({ ...selection, parentSha })} />
   );
-  const status = comparisonError ? (
-    <div className="changes-notice" role="alert">
-      {comparisonError}
-      <button
-        onClick={() => (failedSelection.current ? openSelection(failedSelection.current) : setAttempt((n) => n + 1))}
-      >
-        Retry
-      </button>
-    </div>
-  ) : !snapshot ? (
+  const status = comparisonError ? null : !snapshot ? (
     key || opening || loading ? <LoadingState className="commits-loading"
       title={key || opening ? 'Loading this comparison…' : 'Loading commits…'} hint="You can keep browsing." /> :
     <p className="changes-empty">Select a commit to inspect its changes.</p>
@@ -458,6 +455,16 @@ export function PrCommitsView({
   ) : null;
   return (
     <div className="pr-commits">
+      {comparisonError && (
+        <div className="changes-notice" role="alert">
+          {comparisonError}
+          <button
+            onClick={() => (failedSelection.current ? openSelection(failedSelection.current) : setAttempt((n) => n + 1))}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {newer && <div className="changes-notice" role="status">New commits are available. Your current comparison is unchanged.</div>}
       {loading && <div className="changes-notice" role="status">
         <LoadingIndicator announce={false}>Loading commits for {pendingMembers.length} {pendingMembers.length === 1 ? 'PR' : 'PRs'}… Available commits are ready to review.</LoadingIndicator>
