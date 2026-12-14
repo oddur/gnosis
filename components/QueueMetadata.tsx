@@ -88,11 +88,12 @@ const attentionLabels = {
   reply: { icon: Reply, label: 'Needs reply' },
 };
 
-export function QueueMetadata({ subject, account, onChecks, attention, children }: {
+export function QueueMetadata({ subject, account, onChecks, attention, markers, children }: {
   subject: ReviewSubject;
   account: string | null;
   onChecks?: () => void;
   attention?: QueueItem['attention'] | 'reply';
+  markers: ReactNode;
   children?: ReactNode;
 }) {
   const { ref, values, state, stale, checkLabel, checkDescription, groups, readiness, lead, leadLabel, rest, stacked } = useSubjectSignals(subject, account);
@@ -130,6 +131,7 @@ export function QueueMetadata({ subject, account, onChecks, attention, children 
         {/* Signals line up down the list: status, checks, comments. Red is for what blocks you or others now (#690):
             on a row with none of your PRs, a failing check or a blocked merge is the author's to fix, in neutral ink. */}
         <div className="queue-signals" data-severity={own ? 'own' : 'others'}>
+          <span className="queue-markers">{markers}</span>
           {/* Keep the column even when there is no lead. Defaults are only announced to assistive technology. */}
           <span className={`queue-status-line${lead || reason ? '' : ' is-quiet'}`} data-reason={reason ? attention : undefined} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
             {reason && <span className="queue-reason" title={[reason.label, leadLabel, note].filter(Boolean).join(' · ')}>

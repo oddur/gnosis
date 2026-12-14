@@ -1530,7 +1530,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-list { container:queue-list / inline-size; }
 .queue-row, .queue-item .queue-member {
   position:relative; display:flex; align-items:flex-start; gap:8px; padding:6px 12px 5px 20px;
-  --queue-signals-width:396px;
+  --queue-marker-width:27px;
+  --queue-signals-width:calc(396px + var(--queue-marker-width) + 6px);
 }
 .queue-row-content, .queue-member-content { position:relative; }
 .queue-item :is(.queue-row-content,.queue-member-content) { gap:0; }
@@ -1545,7 +1546,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .queue-item .queue-disclosure { height:42px; width:40px; margin-left:-16px; gap:5px; }
 .queue-item .queue-stack-icon { color:var(--accent-foreground); }
 .queue-row-heading .entry-menu-trigger { position:absolute; top:7px; right:0; }
-.queue-row-heading .pr-unread-dot { align-self:center; }
 .queue-item .queue-member { padding-left:54px; border-top:1px solid var(--divider); gap:10px; background:var(--background); }
 .queue-item .queue-member:hover { background:var(--secondary); }
 .queue-item .queue-member::before { content:""; position:absolute; top:0; left:31px; height:26px; width:15px; border:solid var(--border); border-width:0 0 1px 1px; border-radius:0 0 0 5px; }
@@ -3002,6 +3002,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 /* Keep the identity and the right-hand cells on the same baseline when there is no room beside the title. */
 .queue-metadata-line .queue-meta { display:flex; flex:1; gap:6px; }
 .queue-signals { display:flex; align-items:center; gap:6px; font-size:var(--type-caption); flex:none; }
+/* Keep the unread dot aligned with status even when a star appears or a stack expands. */
+.queue-markers { display:grid; grid-template-columns:8px 13px; gap:6px; align-items:center; width:var(--queue-marker-width); }
+.queue-markers .entry-star-marker { grid-column:2; }
 .queue-updated { width:54px; font-variant-numeric:tabular-nums; text-align:right; font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .queue-row .queue-metadata { margin-right:38px; }
 .queue-row .queue-state { display:inline-flex; color:var(--accent-foreground); margin:0; min-width:0; }
@@ -4141,7 +4144,6 @@ button.review-submit-line:hover span { text-decoration:underline; text-underline
 .queue-item .queue-title, .queue-member .queue-member-title { font-weight:500; color:var(--foreground); letter-spacing:-.015em; }
 .queue-item.is-unread .queue-title, .queue-member.is-unread .queue-member-title { font-weight:650; }
 .pr-unread-dot { display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--primary); }
-.queue-row-heading > .pr-unread-dot { margin-top:0; }
 .pr-unread-dot:focus-visible { outline:2px solid var(--ring); outline-offset:4px; }
 
 /* Label filters use the same GitHub badges as PR rows. */

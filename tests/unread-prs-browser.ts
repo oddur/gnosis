@@ -94,12 +94,24 @@ void app.whenReady().then(async () => {
     assert.equal(await js(unread(152)), 1, 'Selection is not a visit');
     await js("document.querySelector('.queue-disclosure').click()");
     assert.equal(await js("document.querySelectorAll('.queue-member.is-unread').length"), 1);
+    const checkUnreadAlignment = async () => {
+      const positions = await js<number[]>(`[...document.querySelectorAll('.queue-list .pr-unread-dot')].map(dot => {
+        const row = dot.closest('.queue-row, .queue-member');
+        const marker = dot.getBoundingClientRect();
+        const status = row.querySelector('.queue-status-line').getBoundingClientRect();
+        return Math.abs(marker.top + marker.height / 2 - status.top - status.height / 2);
+      })`);
+      assert.equal(positions.length, 3, 'Unread PR, stack and expanded member');
+      assert.ok(positions.every(offset => offset <= 1), 'Unread dots align with the status column');
+    };
+    await checkUnreadAlignment();
     await capture('queue-light');
     await js("document.querySelector('.queue-member.is-unread').scrollIntoView({block:'center'})");
     await capture('stack-members');
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 760);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await checkUnreadAlignment();
     await capture('queue-dark');
     assert.ok(await js(`[...document.querySelectorAll('.queue-member')].every(row => {
       const author = row.querySelector('.github-author').getBoundingClientRect();

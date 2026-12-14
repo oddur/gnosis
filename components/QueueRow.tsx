@@ -84,6 +84,12 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
   const merge = useMergeStates(account, s.members, s.kind === 'stack' && filters.merge === 'conflicts');
   const matching = s.kind === 'stack' || filters.involvement === 'response' ? matchingStackMembers(item, filters, account, undefined, merge) : [];
   const snoozed = item.snoozedUrls ?? [];
+  const markers = (members: ReviewMember[]) => (
+    <>
+      <UnreadPrMarker urls={members.filter(member => !snoozed.includes(member.url)).map(member => member.url)} />
+      <PrStarMarker members={members} starredUrls={starredUrls} />
+    </>
+  );
   const reply = s.members.some(m => !snoozed.includes(m.url) && item.responses?.[m.url]?.awaitingReply);
   const back = Object.values(item.back ?? {}).find((value) => !!value);
   const selectionCheck = active ? <SquareCheck size={16} className="queue-selection-check" aria-hidden="true" /> : <Square size={16} className="queue-selection-check" aria-hidden="true" />;
@@ -150,11 +156,9 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
         </button>
         {s.kind !== 'stack' && <LocalPrBadge url={s.members[0].url} />}
         {/* The actions menu ends every row, whether or not the entry shows a status. */}
-        <UnreadPrMarker urls={s.members.filter(member => !snoozed.includes(member.url)).map(member => member.url)} />
-        <PrStarMarker members={s.members} starredUrls={starredUrls} />
         {menu}
         </div>
-          <QueueMetadata onChecks={() => actions.openChecks(item)} subject={s} account={account} attention={reply ? 'reply' : item.attention}>
+          <QueueMetadata onChecks={() => actions.openChecks(item)} subject={s} account={account} markers={markers(s.members)} attention={reply ? 'reply' : item.attention}>
             {(item.review?.status === 'generating' ||
               item.review?.status === 'completed' ||
               item.briefing?.status === 'generating') && (
@@ -203,12 +207,11 @@ export const QueueRow = memo(function QueueRow({ item, showSummaries, active, mu
                   <span className="truncate">{m.title}</span>
                   <PrLabels members={[m]} />
                 </button>
-                <QueueMetadata onChecks={() => actions.openChecks(focusStackPr(item, m))} subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={account} />
+                <QueueMetadata onChecks={() => actions.openChecks(focusStackPr(item, m))} subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={account} markers={markers([m])} />
                 {snoozed.includes(m.url) && <span className="queue-member-snoozed"><AlarmClock size={12} aria-hidden="true" />Snoozed</span>}
               </div>
               <LocalPrBadge url={m.url} />
-              {!snoozed.includes(m.url) && <UnreadPrMarker urls={[m.url]} />}
-              <PrStarMarker members={[m]} starredUrls={starredUrls} />{menu}
+              {menu}
             </div>}</PrEntryActions>
           ))}
         </div>
