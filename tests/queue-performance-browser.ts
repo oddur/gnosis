@@ -175,6 +175,9 @@ void app.whenReady().then(async () => {
     // Sync pushes: unchanged content must cost no rows and no reads; one changed entry costs one row.
     await js(`(()=>{const e=document.querySelector('[aria-label="Search PRs and stacks"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await wait("document.querySelectorAll('.queue-item').length>5");
+    // Inline summaries are opt-in. Show them before measuring a sync that changes only the briefing.
+    await js("document.querySelector('.queue-density[aria-pressed=false]')?.click()");
+    await wait("!!document.querySelector('.queue-density[aria-pressed=true]')");
     await js(`(()=>{
       window.counts={snapshots:0,reviews:0};
       const snapshot=window.electronAPI.workbenchSnapshot;
