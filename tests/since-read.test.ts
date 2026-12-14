@@ -9,6 +9,7 @@ import {
   readSinceReadRecord,
   REMOVALS_SHOWN,
   sectionsNowSeen,
+  unreadTopics,
   withSeen,
   seenOnOpen,
   seenRecorder,
@@ -110,6 +111,20 @@ void test('badges and the sections the strip waits on are the new and rewritten 
   assert.equal(sectionBadge(result, 'x'), 'new');
   assert.equal(sectionBadge(result, 'y'), 'rewritten');
   assert.deepEqual(changedSections(result, ['a', 'x', 'y']), ['x', 'y']);
+});
+
+void test('next unread uses document order, skips the current topic and wraps past viewed changes', () => {
+  const ids = ['kept', 'new', 'viewed', 'rewritten'];
+  const changed = ['new', 'viewed', 'rewritten'];
+  const seen = new Set(['viewed']);
+  assert.deepEqual(unreadTopics(ids, changed, seen, 0), { positions: [2, 4], next: 2 });
+  assert.equal(unreadTopics(ids, changed, seen, 2).next, 4);
+  assert.equal(unreadTopics(ids, changed, seen, 4).next, 2);
+  seen.add('new');
+  assert.equal(unreadTopics(ids, changed, seen, 4).next, 4);
+  seen.add('rewritten');
+  assert.deepEqual(unreadTopics(ids, changed, seen, 4), { positions: [], next: undefined });
+  assert.equal(unreadTopics(ids, [], new Set(), 0).next, undefined);
 });
 
 void test('the strip counts each kind, leaves out zeros, says how many commits ago, and names removed sections', () => {

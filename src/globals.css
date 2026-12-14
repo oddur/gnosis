@@ -6805,13 +6805,44 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .since-read-badge[data-since-read-badge="new"] { background:var(--accent);border-color:var(--ring);color:var(--accent-foreground); }
 .explanation-brief-idea-head .since-read-badge { flex:none; }
 :is(.slide-title,.explanation-outline-title) .since-read-badge { margin-left:4px; }
-/* The strip under section 0's title: what changed since the reader last read, Show only changes, and what was removed. */
-.since-read-strip { display:flex;flex-direction:column;gap:6px;max-width:min(80ch, 100%);margin:4px 0 8px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card);color:var(--card-foreground);font-size:var(--type-control); }
-.since-read-strip-line { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
-.since-read-summary { flex:1;min-width:200px;margin:0;line-height:1.5; }
-.since-read-summary strong { font-weight:600; }
-.since-read-strip button[aria-pressed="true"] { background:var(--accent);border-color:var(--ring);color:var(--accent-foreground); }
-.since-read-removed { margin:0;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+/* Keep update navigation in the reader, leaving the right edge to chat. */
+.since-read-strip {
+  display:flex;align-items:center;gap:6px;flex:none;padding:4px 16px;
+  border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums;
+}
+.since-read-strip [data-slot=button] { height:28px;font-size:var(--type-caption); }
+.since-read-strip .since-read-summary { flex:0 1 auto;min-width:0;margin-right:auto;justify-content:flex-start; }
+.since-read-summary span { overflow:hidden;text-overflow:ellipsis; }
+.since-read-summary span:first-of-type { flex-shrink:0; }
+.since-read-counts { margin-left:6px;color:var(--muted-foreground);font-weight:400; }
+.since-read-summary[data-state=open] svg { transform:rotate(180deg); }
+.since-read-strip button[aria-pressed=true] { background:var(--accent);color:var(--accent-foreground); }
+.since-read-menu {
+  z-index:50;width:min(380px,calc(100vw - 24px));max-height:min(65vh,var(--radix-popover-content-available-height));
+  overflow:auto;overscroll-behavior:contain;padding:5px;background:var(--popover);color:var(--foreground);
+  border:1px solid var(--border);border-radius:8px;font-size:var(--type-control);
+}
+.since-read-menu-heading,.since-read-removed { display:grid;gap:4px;padding:8px 10px;color:var(--muted-foreground);font-size:var(--type-caption); }
+.since-read-menu strong { font-weight:550;color:var(--foreground); }
+.since-read-menu-heading { border-bottom:1px solid var(--border);margin-bottom:4px; }
+.since-read-removed { border-top:1px solid var(--border);margin-top:4px;overflow-wrap:anywhere; }
+.since-read-topic {
+  display:grid;grid-template-columns:14px minmax(0,1fr) auto;align-items:center;gap:8px;width:100%;
+  padding:8px 10px;text-align:left;overflow-wrap:anywhere;border-radius:var(--radius-control);cursor:pointer;
+}
+.since-read-topic:hover { background:var(--hover); }
+.since-read-topic:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
+.since-read-dot { width:7px;height:7px;border-radius:50%;background:var(--primary);justify-self:center; }
+.since-read-topic svg { color:var(--muted-foreground); }
+@container explanation-reader (max-width:660px) {
+  .since-read-strip { padding-inline:8px;gap:3px; }
+  .since-read-counts { display:none; }
+  .since-read-summary span:first-of-type { flex-shrink:1; }
+}
+@container explanation-reader (max-width:420px) {
+  .since-read-strip [data-slot=button] { padding-inline:6px;gap:4px; }
+  .since-read-strip button:not(.since-read-summary) svg { display:none; }
+}
 /* Show only changes: an unchanged section keeps only its heading. */
 .explanation-document > .explanation-section.explanation-section-collapsed { contain-intrinsic-block-size:auto 96px; }
 .explanation-section-collapsed .slide-title { color:var(--muted-foreground); }
@@ -6823,9 +6854,6 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .since-read-unfold:focus-visible, .since-read-fold:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .since-read-fold { display:inline-flex;align-items:center;gap:4px;align-self:flex-start;margin:0 0 4px;padding:2px 4px;border:0;border-radius:var(--radius-sm);background:none;color:var(--muted-foreground);font-size:var(--type-caption);cursor:pointer; }
 .since-read-fold:hover { color:var(--foreground); }
-/* The toolbar says Show only changes is on, from anywhere in the document, with the way out. */
-.explanation-only-changes { display:inline-flex;align-items:center;gap:2px;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption); }
-.explanation-only-changes-all { padding:0 2px;height:auto;font-size:inherit; }
 /* The count line under the section list (components/LookCloselyLine.tsx): each "look closely" tag's hunks, and the way
    to them. Its names are links in the text, tinted as the hunk chips' look-closely tint, never a diff hue. */
 .look-closely-line { margin:10px 0 0; padding:0 8px; font-size:var(--type-caption); line-height:1.6; color:var(--muted-foreground); }

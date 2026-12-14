@@ -55,7 +55,7 @@ import { ExplanationCantTell } from './ExplanationCantTell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
-import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen } from '../lib/since-read';
+import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, unreadTopics } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
 
 interface CodeLink {
@@ -315,7 +315,7 @@ export function ExplanationReader({
     [review, viewedFiles]
   );
   // "Since you read" (lib/since-read.ts): each section's badge by its stable id, and the new and rewritten sections not
-  // viewed yet. The strip clears once there are none; Show only changes then lets go too, so every section shows.
+  // viewed yet. Keep the filter accessible until the reader turns it off.
   const sectionIds = useMemo(() => review.slides.map(sectionStableId), [review.slides]);
   const badges = useMemo(() => sectionIds.map((id) => sectionBadge(sinceRead?.result, id)), [sectionIds, sinceRead?.result]);
   const changed = useMemo(() => (sinceRead ? changedSections(sinceRead.result, sectionIds) : []), [sinceRead?.result, sectionIds]);
@@ -343,7 +343,7 @@ export function ExplanationReader({
   useEffect(() => {
     if (removalsOnly) sinceRead?.markSeen([REMOVALS_SHOWN]);
   }, [removalsOnly]);
-  const unreadChanges = changed.filter((id) => !seen.has(id)).length;
+  const unread = unreadTopics(sectionIds, changed, seen, section);
   // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
   // the strip, with its toggle, stays while it holds.
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -354,6 +354,7 @@ export function ExplanationReader({
   const unfoldedSections = unfolded.id === id ? unfolded.sections : undefined;
   const foldFocus = useRef<string>(undefined);
   const showOnlyChanges = (next: boolean) => {
+    reading.preserve();
     setOnlyChanges(next);
     setUnfolded({ id, sections: new Set() });
   };
@@ -369,12 +370,8 @@ export function ExplanationReader({
     reading.node.current?.querySelector<HTMLElement>(foldFocus.current)?.focus({ preventScroll: true });
     foldFocus.current = undefined;
   }, [unfolded]);
-  // One section is never collapsed: it is all there is.
-  const canCollapse = sinceRead?.result.kind === 'sections' && !single;
+  const canCollapse = sinceRead?.result.kind === 'sections' && !single && changed.length > 0 && sinceRead.result.counts.unchanged > 0;
   const collapseUnchanged = onlyChanges && canCollapse;
-  const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
-    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={showOnlyChanges} canCollapse={canCollapse} />
-  );
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
   const lookClosely = useMemo(
@@ -701,7 +698,6 @@ export function ExplanationReader({
             text={briefText}
             onReadSection={(index) => navigate(index)}
             sectionBadge={(index) => badges[index - 1] && <SinceReadBadge change={badges[index - 1] as 'new' | 'rewritten'} />}
-            afterHeadline={sinceReadStrip || undefined}
             cantTell={cantTell}
             outline={outlineNav}
             context={overviewContext}
@@ -726,7 +722,6 @@ export function ExplanationReader({
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
-          {sinceReadStrip}
           <Markdown className="reading-prose">{summary}</Markdown>
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
@@ -758,7 +753,6 @@ export function ExplanationReader({
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
           collapsed={collapseUnchanged && !badges[i] && !unfoldedSections?.has(i + 1)}
           onFold={collapseUnchanged && !badges[i] ? (open) => fold(i + 1, open) : undefined}
-          lead={single ? sinceReadStrip || undefined : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
@@ -893,30 +887,27 @@ export function ExplanationReader({
             <span className="sr-only">Next section</span><ArrowDown size={16} aria-hidden="true" />
           </Button>
         </nav>
-        {collapseUnchanged && (
-          <span className="explanation-only-changes" data-only-changes="">
-            Only changes
-            <span aria-hidden="true"> · </span>
-            <Button
-              variant="link"
-              size="xs"
-              className="explanation-only-changes-all"
-              onClick={() => {
-                showOnlyChanges(false);
-                // The control goes with the filter: focus moves to the document, which stays.
-                reading.node.current?.focus({ preventScroll: true });
-              }}
-            >
-              Show all
-            </Button>
-          </span>
-        )}
         <span className="explanation-file-progress">
           <ViewedProgressBar viewed={viewedCount} total={fileCount} />
           {viewedCount.toLocaleString()}/{fileCount.toLocaleString()} files viewed
         </span>
         {actions}
       </div>
+      {sinceRead && (unread.positions.length > 0 || removalsOnly || collapseUnchanged) && (
+        <SinceReadStrip
+          view={sinceRead}
+          titles={sectionTitles}
+          badges={badges}
+          unread={unread}
+          onNavigate={navigate}
+          onlyChanges={collapseUnchanged}
+          canCollapse={canCollapse}
+          onOnlyChanges={(next) => {
+            showOnlyChanges(next);
+            if (!next && !unread.positions.length) reading.node.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       <TermContext.Provider value={termSource}>
         <FindingContext.Provider value={findingSource}>
           <div className="explanation-workspace">
@@ -1081,10 +1072,7 @@ function PairedSection({
   reserve,
   collapsed,
   onFold,
-  lead,
 }: {
-  /** Above the narrative: a single-section explanation's "Since you read" strip, as it has no section 0. */
-  lead?: ReactNode;
   /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
   collapsed?: boolean;
   /**
@@ -1176,7 +1164,6 @@ function PairedSection({
       style={hasCode ? { containIntrinsicBlockSize: `auto ${Math.max(900, Math.round(reserve) + 56)}px` } : undefined}
     >
       <div ref={column} className="explanation-column explanation-section-text">
-        {lead}
         {onFold && (
           <button
             type="button"

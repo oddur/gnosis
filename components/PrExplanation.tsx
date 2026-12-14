@@ -405,6 +405,7 @@ export function PrExplanation({
   // "Since you read" (lib/since-read.ts): each version the tab shows is recorded, and compared with the one opened
   // before it. Not for a draft being read early: it is not a saved version.
   const sinceRead = useSinceRead(readingDraft ? undefined : review, item.subject.id, entries, active && visited && !!review);
+  const lastRead = versions?.find((version) => version.id === sinceRead?.baselineId);
   const onlyMember = item.subject.members.length === 1 ? item.subject.members[0] : undefined;
   const commitList =
     sinceRead?.baselineHead && onlyMember
@@ -646,7 +647,13 @@ export function PrExplanation({
               draftStopped={readingDraft && failed}
               sinceRead={
                 !readingDraft && sinceRead && sinceRead.reviewId === shownReview.reviewId
-                  ? { result: sinceRead.result, seenAtOpen: sinceRead.seenAtOpen, markSeen: sinceRead.markSeen, ...(commits ? { commits } : {}) }
+                  ? {
+                      result: sinceRead.result,
+                      seenAtOpen: sinceRead.seenAtOpen,
+                      markSeen: sinceRead.markSeen,
+                      ...(commits ? { commits } : {}),
+                      ...(lastRead ? { lastRead: { number: lastRead.number, open: () => selectVersion(lastRead.id) } } : {}),
+                    }
                   : undefined
               }
               onShowActivity={onShowActivity}

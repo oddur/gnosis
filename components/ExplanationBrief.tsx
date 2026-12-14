@@ -28,15 +28,12 @@ export function ExplanationBriefTop({
   diagrams,
   end,
   sectionBadge,
-  afterHeadline,
   cantTell,
 }: {
   /** The explanation's "Can't tell" items (lib/explanation-cant-tell.ts), after What it means; none shows nothing. */
   cantTell?: readonly string[];
   /** A "What changed" idea's badge for its section: New or Rewritten since the reader last read (lib/since-read.ts). */
   sectionBadge?: (section: number) => ReactNode;
-  /** Under the headline: the tab's "Since you read" strip. */
-  afterHeadline?: ReactNode;
   brief: Brief;
   /** The headline's id: section 0's heading. */
   headingId: string;
@@ -61,7 +58,6 @@ export function ExplanationBriefTop({
         <h2 id={headingId} className="explanation-brief-headline" tabIndex={-1}>
           {brief.headline}
         </h2>
-        {afterHeadline}
         <Markdown className="reading-prose explanation-brief-lede">{text(brief.lede)}</Markdown>
       </header>
       <div className="explanation-introduction-text explanation-brief-body">

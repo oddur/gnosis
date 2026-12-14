@@ -186,6 +186,14 @@ export function changedSections(result: SinceRead, ids: readonly string[]): stri
   return result.kind === 'rewritten' ? [...ids] : ids.filter((id) => sectionBadge(result, id));
 }
 
+/** Reader positions are 1-based. Start after the current topic, wrapping back to earlier unread changes. */
+export function unreadTopics(ids: readonly string[], changed: readonly string[], seen: ReadonlySet<string>, reading: number) {
+  if (!changed.length) return { positions: [], next: undefined };
+  const remaining = new Set(changed.filter((id) => !seen.has(id)));
+  const positions = ids.flatMap((id, i) => remaining.has(id) ? [i + 1] : []);
+  return { positions, next: positions.find((index) => index > reading) ?? positions.at(0) };
+}
+
 /** How many commits came after `from` up to `to`, in the PR's commits (oldest first); undefined when unknown. */
 export function commitsSince(shas: readonly string[], from: string | undefined, to: string | undefined): number | undefined {
   if (!from || !to || from === to) return undefined;

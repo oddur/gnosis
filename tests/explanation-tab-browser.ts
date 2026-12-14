@@ -1395,12 +1395,23 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js(badges('.explanation-document > .explanation-section .explanation-section-text h2.slide-title')), ['', 'new', '', 'rewritten'], 'section headings');
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'outline rows');
     assert.deepEqual(await js(badges('[data-brief-idea]')), ['', 'new', 'rewritten'], 'the Brief’s What changed');
-    assert.ok(await js<boolean>(`!!${strip}.closest('[data-explanation-section="0"]')`), 'the strip is in section 0');
+    assert.ok(await js<boolean>(`!!${strip}.closest('.explanation-reader') && !${strip}.closest('.explanation-document')`), 'updates stay outside the scrolling document');
     const summary = await js<string>(`${strip}.querySelector('.since-read-summary').textContent`);
-    assert.deepEqual(summary.match(/\d+ \w+/g), ['1 new', '1 rewritten', '2 unchanged']);
-    const removed = await js<string>(`${strip}.querySelector('[data-since-read-removed]')?.textContent ?? ''`);
+    assert.deepEqual(summary.match(/\d+ \w+/g), ['1 new', '1 rewritten', '2 unchanged', '1 removed']);
+    const nextUnread = `${strip}.querySelector('[data-since-read-next]')`;
+    assert.equal(await js(`${nextUnread}.dataset.sinceReadNext`), '4', 'the next unread change follows the restored third topic');
+    await js(`${nextUnread}.click()`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`${section}==='4' && ${nextUnread}.dataset.sinceReadNext==='2'`);
+    await js(`${strip}.querySelector('.since-read-summary').click()`);
+    const menu = "document.querySelector('.since-read-menu')";
+    await wait(`!!${menu}`);
+    const removed = await js<string>(`${menu}.querySelector('[data-since-read-removed]')?.textContent ?? ''`);
     assert.match(removed, /^1 section removed/);
     assert.ok(removed.includes('Log queue depth'), removed);
+    await js(`${menu}.querySelector('[data-since-read-topic="2"]').click()`);
+    await wait(`!${menu} && ${section}==='2'`);
+    await waitSettled(win.webContents, 'explanation-navigation');
     // Show only changes: the unchanged sections keep only their headings.
     const collapsed = "[...document.querySelectorAll('.explanation-document > .explanation-section')].map(s=>s.hasAttribute('data-collapsed'))";
     await js(`${strip}.querySelector('[data-since-read-only]').click()`);
@@ -1411,8 +1422,6 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${strip}.getAttribute('role')`), null);
     assert.equal(await js(`!!${strip}.querySelector('[role=status] button')`), false);
     assert.equal(await js(`!!${strip}.querySelector('[role=status]')`), true);
-    // While it is on, the toolbar says so, from anywhere in the document.
-    assert.match(await js<string>("document.querySelector('.explanation-reading-toolbar [data-only-changes]')?.textContent ?? ''"), /Only changes.*Show all/);
     // A folded heading is a disclosure: it opens that section alone, and Hide folds it again, focus staying on the control.
     const foldOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] [data-since-read-fold]')`;
     assert.equal(await js(`${foldOf(3)}.getAttribute('aria-expanded')`), 'false');
@@ -1433,9 +1442,9 @@ void app.whenReady().then(async () => {
     }
     assert.ok(await js<boolean>(`!!${strip}`), 'the strip stays while Show only changes is on');
     assert.equal(await js(`${collapsed}.join()`), 'true,false,true,false', 'the collapse holds while Show only changes is on');
-    // Show all in the toolbar turns it off.
-    await js("document.querySelector('.explanation-reading-toolbar [data-only-changes] button').click()");
-    await wait(`!${strip}&&${collapsed}.every(c=>!c)&&!document.querySelector('[data-only-changes]')`);
+    await wait(`!${nextUnread}`);
+    await js(`${strip}.querySelector('[data-since-read-only]').click()`);
+    await wait(`!${strip}&&${collapsed}.every(c=>!c)`);
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'the badges stay once viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {
