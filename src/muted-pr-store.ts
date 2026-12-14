@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { StateStorage } from './app-data-store';
 import type { ReviewMember } from '../lib/workbench';
-import type { MutedPr, MutedPrSummary, MutePrRequest } from '../lib/muted-prs';
+import { MUTE_BATCH_LIMIT, type MutedPr, type MutedPrSummary, type MutePrRequest } from '../lib/muted-prs';
 import { deepFreeze } from '../lib/deep-freeze';
 
 function validMember(value: unknown): value is ReviewMember {
@@ -82,6 +82,9 @@ export const mutedPrsName = (account: string) =>
  */
 export function createMutedPrStore(storage: StateStorage, now = Date.now) {
   const accounts = new Map<string, MutedIndex>();
+  // The renderer only sees summaries. Keep the removed rows here for the
+  // short-lived undo action, including their original dates and order.
+  const undos = new Map<string, { account: string; removed: SavedMutedPr[] }>();
   const load = (account: string): MutedIndex => {
     const key = account.toLowerCase();
     const cached = accounts.get(key);
@@ -104,23 +107,39 @@ export function createMutedPrStore(storage: StateStorage, now = Date.now) {
     index: (account: string): Pick<MutedIndex, 'urls' | 'rows'> => load(account),
     /** The full saved PR, for restoring it after an unmute. Frozen and shared. */
     member: (account: string, url: string): Readonly<ReviewMember> | undefined => load(account).members.get(url),
-    set(account: string, request: MutePrRequest) {
+    set(account: string, request: MutePrRequest, offerUndo = false) {
       /* eslint-disable @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-unnecessary-boolean-literal-compare -- IPC is an untrusted runtime boundary */
+      if (request.muted === true && 'undo' in request) {
+        const undo = undos.get(request.undo);
+        if (!undo || undo.account !== account.toLowerCase()) throw new Error('This change can no longer be undone.');
+        const current = load(account);
+        if (undo.removed.some(row => current.urls.has(row.member.url))) throw new Error('A PR has already been muted again.');
+        const put = Object.fromEntries(undo.removed.map(row => [row.member.url, row]));
+        storage.patch(mutedPrsName(account), { put, remove: [] });
+        accounts.set(account.toLowerCase(), indexOf([...current.entries, ...undo.removed].sort((a, b) => a.seq - b.seq)));
+        undos.delete(request.undo);
+        return;
+      }
       const valid =
         request.muted === true
           ? Array.isArray(request.members) &&
             request.members.length > 0 &&
-            request.members.length <= 1000 &&
+            request.members.length <= MUTE_BATCH_LIMIT &&
             request.members.every(validMember)
           : request.muted === false &&
             Array.isArray(request.urls) &&
             request.urls.length > 0 &&
-            request.urls.length <= 1000 &&
+            request.urls.length <= MUTE_BATCH_LIMIT &&
             request.urls.every((url) => typeof url === 'string');
       /* eslint-enable @typescript-eslint/no-unnecessary-condition, @typescript-eslint/no-unnecessary-boolean-literal-compare */
       if (!valid) throw new Error('Choose valid GitHub PRs to mute.');
-      const entries = new Map(load(account).entries.map((entry) => [entry.member.url, entry]));
+      const previousIndex = load(account);
+      const entries = new Map(previousIndex.entries.map((entry) => [entry.member.url, entry]));
       let next = Math.max(-1, ...[...entries.values()].map((entry) => entry.seq)) + 1;
+      // Reserve the positions of recently unmuted PRs until their undo expires.
+      for (const undo of undos.values()) {
+        if (undo.account === account.toLowerCase()) next = Math.max(next, ...undo.removed.map(row => row.seq + 1));
+      }
       const put: Record<string, SavedMutedPr> = {};
       const remove: string[] = [];
       if (request.muted)
@@ -139,6 +158,24 @@ export function createMutedPrStore(storage: StateStorage, now = Date.now) {
       if (!Object.keys(put).length && !remove.length) return;
       storage.patch(mutedPrsName(account), { put, remove });
       accounts.set(account.toLowerCase(), indexOf([...entries.values()]));
+      if (request.muted) {
+        // A later mute supersedes the old undo even if the PR is unmuted again.
+        for (const [id, undo] of undos) {
+          if (undo.account === account.toLowerCase() && undo.removed.some(row => row.member.url in put)) undos.delete(id);
+        }
+        return;
+      }
+      if (!offerUndo) return;
+      const removed = previousIndex.entries.filter(row => !entries.has(row.member.url));
+      const token = randomUUID();
+      undos.set(token, { account: account.toLowerCase(), removed });
+      let retained = 0;
+      for (const [id, undo] of [...undos].reverse()) {
+        retained += undo.removed.length;
+        if (retained > MUTE_BATCH_LIMIT) undos.delete(id);
+      }
+      while (undos.size > 20) undos.delete(undos.keys().next().value as string);
+      return token;
     },
   };
 }

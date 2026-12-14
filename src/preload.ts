@@ -291,7 +291,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('workbench-snapshot', withSignals),
   workbenchRenameStack: (id: string, name: string, account?: string): Promise<WorkbenchQueue> =>
     ipcRenderer.invoke('workbench-rename-stack', id, name, account),
-  workbenchMutePrs: (request: MutePrRequest): Promise<WorkbenchQueue> =>
+  workbenchMutePrs: (request: MutePrRequest): Promise<WorkbenchQueue & { unmuteUndo?: string }> =>
     ipcRenderer.invoke('workbench-mute-prs', request),
   workbenchSnoozePrs: (request: SnoozeRequest): Promise<SnoozeResult<WorkbenchQueue>> =>
     ipcRenderer.invoke('workbench-snooze-prs', request),

@@ -51,8 +51,7 @@ import type { Prediction } from '../../lib/navigation-predictor';
 import { openRows } from '../../lib/pr-open-targets';
 import { EntryActions } from '../../components/EntryActions';
 import { starAction, prEntryActionGroups, type PrGenerationActionsFor } from '../../components/PrEntryActions';
-import { MutedPrs } from '../../components/MutedPrs';
-import { SnoozedPrs } from '../../components/SnoozedPrs';
+import { HiddenPrs } from '../../components/HiddenPrs';
 import { runSnooze } from '../../components/SnoozePicker';
 import { backLine } from '../../lib/snooze';
 import { canSnooze, openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
@@ -450,23 +449,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const visibleHistory = useMemo(() => history.filter(entry => !isMutedReview(entry, mutedUrls)), [history, mutedUrls]);
   // Muting saves the full PRs. Unmuting sends URLs; the main process restores the saved PRs.
   // `stay`: the caller keeps the reader where they are (the guided session moves on by itself). True once saved.
-  const changeMutes = async (request: MutePrRequest, { stay = false } = {}): Promise<boolean> => {
+  const changeMutes = async (request: MutePrRequest, { stay = false, undoing = false } = {}): Promise<boolean> => {
     const muted = request.muted;
     if (muteBusyRef.current) return false;
     muteBusyRef.current = true; setMuteBusy(true); setMuteError('');
     const release = workbenchStore.hold();
     try {
-      const next = await enqueueWrite(() => window.electronAPI.workbenchMutePrs(request));
+      const { unmuteUndo, ...next } = await enqueueWrite(() => window.electronAPI.workbenchMutePrs(request));
       // Unmuting changes the saved-review revision, so the store reads saved reviews again.
       workbenchStore.apply(next); setError('');
-      if (muted) {
+      if (muted && 'members' in request) {
         if (!stay) {
           closeSubject(); setSelected(null);
           requestAnimationFrame(() => activeWorkspaceRoot().querySelector<HTMLButtonElement>('[title="Muted PRs"]')?.focus());
         }
         const urls = request.members.map(member => member.url);
         const id = toast.add({ type: 'success', title: urls.length === 1 ? `Muted #${request.members[0].number}` : `Muted ${urls.length} PRs`,
-          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: false, urls }); } } });
+          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: false, urls }, { undoing: true }); } } });
+      } else if (!muted && unmuteUndo && !undoing) {
+        const count = request.urls.length;
+        const id = toast.add({ type: 'success', title: `Unmuted ${count} ${count === 1 ? 'PR' : 'PRs'}`,
+          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: true, undo: unmuteUndo }); } } });
       }
       return true;
     } catch (error) {
@@ -2832,8 +2835,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <main className="workbench-main">
-          {mutedOpen ? <MutedPrs entries={queue.mutedPrs ?? []} busy={muteBusy} error={muteError} onUnmute={members => void changeMutes({ muted: false, urls: members.map(member => member.url) })} />
-            : snoozedOpen ? <SnoozedPrs entries={queue.snoozedPrs ?? []} busy={snoozeBusy} onUnsnooze={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
+          {mutedOpen ? <HiddenPrs key="muted" kind="muted" entries={queue.mutedPrs ?? []} now={clock}
+            busy={muteBusy} error={muteError} onRestore={urls => void changeMutes({ muted: false, urls })} />
+            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" entries={queue.snoozedPrs ?? []} now={clock}
+              busy={snoozeBusy} onRestore={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
           {overviewMounted.current && (
             <Activity mode={overviewOpen || triageOpen ? 'visible' : 'hidden'}>
               <OverviewPage

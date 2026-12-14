@@ -111,7 +111,7 @@ declare global {
       clearFailedActivity?: () => Promise<void>;
       workbenchSnapshot: (withSignals?: boolean) => Promise<WorkbenchQueue>;
       workbenchRenameStack: (id: string, name: string, account?: string) => Promise<WorkbenchQueue>;
-      workbenchMutePrs: (request: MutePrRequest) => Promise<WorkbenchQueue>;
+      workbenchMutePrs: (request: MutePrRequest) => Promise<WorkbenchQueue & { unmuteUndo?: string }>;
       workbenchSnoozePrs: (request: SnoozeRequest) => Promise<SnoozeResult<WorkbenchQueue>>;
       workbenchMarkPrRead: (request: MarkPrReadRequest) => Promise<WorkbenchQueue>;
       onPrReadStateChanged: (callback: () => void) => () => void;

@@ -1455,7 +1455,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-sidebar button.active { background:var(--accent); color:var(--accent-foreground); font-weight:580; }
 .nav-count { margin-left:auto; font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
 .workbench-main { min-width:0; flex:1; display:flex; flex-direction:column; }
-.queue-toolbar, .muted-prs { padding:16px var(--workbench-inset) 12px; }
+.queue-toolbar { padding:16px var(--workbench-inset) 12px; }
 .queue-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0; }
 .queue-toolbar h1, .muted-prs h1 { color:var(--strong); font-size:var(--type-review-title); font-weight:600; letter-spacing:-.025em; line-height:1.35; text-wrap:balance; }
 .queue-toolbar p { margin-top:5px; font-size:var(--type-control); color:var(--muted-foreground); }
@@ -1854,7 +1854,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 @container queue-content (max-width:650px) {
   .briefing-panel { position:absolute; inset:0 0 0 auto; width:min(410px,100%); z-index:4; box-shadow:-12px 0 32px #0001; }
 }
-@media(max-width:850px) { .queue-toolbar, .muted-prs {padding-block:18px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
+@media(max-width:850px) { .queue-toolbar {padding-block:18px;} .model-select{max-width:190px;} .overview-columns{grid-template-columns:1fr;} }
 @media(max-width:620px) { .queue-toolbar p{display:none;} .queue-filters{padding:0 24px 12px;flex-wrap:wrap;} .workbench-overview{padding:16px;} .review-toolbar select{max-width:200px;} }
 
 
@@ -3965,28 +3965,53 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .pr-mute-menu [role="menuitem"] { display: flex; align-items: center; gap: 8px; }
 .pr-mute-menu p { margin: 6px 8px; font-size: 12px; line-height: 1.5; color: var(--muted-foreground); }
 /* Muted PRs is a sidebar destination like the queue views, so its title sits where theirs does. */
-.muted-prs { overflow-y:auto; padding-bottom:24px; }
-.muted-prs header { margin-bottom: 20px; }
-.muted-prs h1 span { font-size: 14px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; margin-left: 6px; }
-.muted-prs header p, .muted-pr-list p { color: var(--muted-foreground); font-size: 13px; line-height: 1.5; margin-top: 6px; }
-.muted-prs header p { max-width: 75ch; }
-.muted-prs .queue-search { margin-bottom: 16px; max-width: 380px; }
-.muted-pr-list { list-style: none; padding: 0; margin: 0; }
-.muted-pr-list li { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--border); }
-.muted-pr-list li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.muted-pr-list strong { font-size: 14px; font-weight: 500; }
-.muted-pr-list button { flex-shrink: 0; }
-.muted-prs-error { color: var(--destructive); font-size: 13px; margin-bottom: 16px; }
-/* Tools › Snoozed shares the Muted PRs page; each row adds when it wakes and three actions. */
-.snoozed-prs-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.snoozed-pr-list strong { display: inline-flex; align-items: baseline; gap: 6px; }
-.snoozed-pr-icon { position: relative; top: 2px; flex-shrink: 0; }
-.snoozed-pr-list .snoozed-pr-wakes { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--foreground); font-size: var(--type-caption); }
-.snoozed-pr-wakes svg { flex-shrink: 0; color: var(--muted-foreground); }
-.snoozed-pr-list li > .snoozed-pr-actions { display: flex; flex: none; gap: 4px; }
-@media (max-width: 640px) {
-  .snoozed-pr-list li { flex-wrap: wrap; }
-  .snoozed-pr-actions { width: 100%; justify-content: flex-end; }
+/* Hidden PRs use the queue's toolbar and sticky headings. Only the rows scroll. */
+.muted-prs { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; container:hidden-prs / inline-size; }
+.muted-prs > header { padding:14px var(--workbench-inset) 0; }
+.hidden-pr-top, .hidden-pr-actions, .hidden-pr-group-by, .hidden-pr-stack { display:flex; align-items:center; gap:6px; }
+.hidden-pr-top { min-height:32px; flex-wrap:wrap; }
+.hidden-pr-top h1 span { color:var(--muted-foreground); font-size:var(--type-body); font-weight:400; margin-left:4px; font-variant-numeric:tabular-nums; }
+.hidden-pr-actions, .hidden-pr-group-by { margin-left:auto; color:var(--muted-foreground); font-size:var(--type-caption); white-space:nowrap; }
+.hidden-pr-help { z-index:70; max-width:min(330px,90vw); padding:12px 14px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--popover); color:var(--foreground); font-size:var(--type-control); line-height:1.55; }
+.muted-prs .queue-views { margin-right:0; }
+.muted-prs-error { color:var(--destructive); font-size:var(--type-control); padding:8px var(--workbench-inset); }
+.hidden-pr-scroll { overflow:auto; flex:1; min-height:0; scroll-padding-top:36px; }
+.muted-pr-list { position:relative; list-style:none; padding:0; margin:0; }
+.hidden-pr-heading { background:var(--secondary); border-bottom:1px solid var(--divider); }
+.hidden-pr-heading .queue-group-toggle { min-height:34px; padding:5px var(--workbench-inset); font-size:var(--type-control); font-weight:550; }
+.hidden-pr-heading .queue-group-toggle span:first-of-type { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hidden-pr-heading .queue-group-toggle svg:not(:first-child) { transform:none; }
+.hidden-pr-row { border-bottom:1px solid var(--divider); }
+.hidden-pr-row:hover { background:var(--hover); }
+.hidden-pr-row[data-selected=true] { background:var(--accent); box-shadow:inset 2px 0 var(--accent-foreground); }
+.hidden-pr-row:has(.hidden-pr-title:focus-visible) { outline:2px solid var(--ring); outline-offset:-2px; }
+.hidden-pr-content { display:flex; gap:9px; align-items:center; min-height:57px; padding:7px 12px 7px var(--workbench-inset); color:var(--muted-foreground); }
+.hidden-pr-content > input { flex:none; width:13px; height:13px; accent-color:var(--accent-foreground); }
+.hidden-pr-content > svg { flex:none; margin:0; }
+.hidden-pr-copy { flex:1; min-width:0; }
+.hidden-pr-title { display:block; width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; color:var(--strong); font-size:var(--type-control); font-weight:520; line-height:1.5; }
+.hidden-pr-copy .queue-meta { flex-wrap:nowrap; white-space:nowrap; overflow:hidden; gap:7px; }
+.hidden-pr-stack { gap:4px; flex:none; }
+.hidden-pr-content time, .hidden-pr-wake, .hidden-pr-restore { flex:none; width:120px; white-space:nowrap; font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
+.hidden-pr-wake, .hidden-pr-restore { display:inline-flex; align-items:center; gap:6px; padding:0 7px; min-height:30px; border-radius:var(--radius-control); }
+.hidden-pr-wake { width:139px; color:var(--foreground); }
+.hidden-pr-wake svg:last-child { margin-left:auto; color:var(--muted-foreground); }
+.hidden-pr-restore { width:102px; justify-content:center; }
+.hidden-pr-row:hover .hidden-pr-restore, .hidden-pr-row:focus-within .hidden-pr-restore { color:var(--accent-foreground); }
+.hidden-pr-content :is(.hidden-pr-wake,.hidden-pr-restore):hover { background:var(--accent); color:var(--accent-foreground); }
+@container hidden-prs (max-width:735px) {
+  .hidden-pr-group-by, .hidden-pr-stack span, .hidden-pr-restore span { display:none; }
+  .muted-prs .queue-list-filters.queue-filters > .selection-trigger { max-width:min(160px,35%); }
+  .muted-prs .queue-list-filters > .workbench-icon { margin-left:auto; }
+  .hidden-pr-restore { width:30px; }
+  .hidden-pr-wake { width:120px; }
+}
+@container hidden-prs (max-width:515px) {
+  .muted-prs .queue-views { gap:12px; }
+  .hidden-pr-content { gap:5px; padding-inline:8px; }
+  .hidden-pr-content time, .hidden-pr-wake { width:auto; padding-inline:2px; }
+  .hidden-pr-wake svg:last-child, .hidden-pr-content time span, .hidden-pr-copy .github-author { display:none; }
+  .hidden-pr-actions { margin-left:0; }
 }
 
 /* A PR back from a snooze says why, until it is read. */
