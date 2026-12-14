@@ -49,7 +49,7 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ArrowDown, ArrowUp, ListChecks, PanelRight, ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Files, ListChecks, MessageSquare, Search, PanelRight, ChevronDown, ChevronRight, FoldVertical, Network, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { lazyComponent } from '../lib/lazy-component';
 import type { DependencyGraphRequest } from '../lib/dependency-graph';
@@ -226,7 +226,7 @@ export function PrChangesView({
    * A worktree's changes (docs/local-work.md): read by the caller, shown as is. No GitHub reads, comments or review;
    * Viewed keys on each file's content (`changeId`).
    */
-  local?: { snapshot: PrChanges };
+  local?: { snapshot: PrChanges; desk?: { single: boolean; toggle: () => void } };
   toolbar?: ReactNode;
   preferredPath?: string;
   onActiveFile?: (path: string) => void;
@@ -237,6 +237,9 @@ export function PrChangesView({
   countRender('PrChangesView');
   // A snapshot the caller supplies: the stack's combined diff or a worktree's changes.
   const supplied = combined ?? local;
+  const desk = local?.desk;
+  const [showFileOptions, setShowFileOptions] = useState(false);
+  const searchFile = useRef<HTMLInputElement>(null);
   const positionId = combined ? `combined:${subject.id}` : local ? `local:${subject.id}` : commit ? commitPositionId(subject.id, commit.snapshot) : subject.id;
   const stream = useRef<CommitDiffStreamHandle>(null);
   // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
@@ -1692,8 +1695,31 @@ export function PrChangesView({
     openedGraphRequests.add(initialFile);
     setGraphOpen(true);
   }, [initialFile, graphRequest]);
-  // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
   const fileIndex = entry ? visible.indexOf(entry) : -1;
+  const totals = useMemo(() => {
+    if (!desk) return;
+    let added = 0, deleted = 0;
+    for (const { file } of entries) {
+      added += file.additions;
+      deleted += file.deletions;
+    }
+    return { added, deleted };
+  }, [entries, !!desk]);
+  const fileOptionsOpen = !desk || showFileOptions;
+  const step = (direction: number) => {
+    const neighbor = visible[fileIndex + direction];
+    if (neighbor) void select(neighbor.key);
+  };
+  const fileShortcut = (event: KeyboardEvent, direction: number) => {
+    const target = event.target;
+    if (!(target instanceof Element) || !(workspace.current?.contains(target) || target.closest('.local-desk-header'))) return false;
+    step(direction);
+  };
+  useKeyboardShortcuts({
+    j: (event) => fileShortcut(event, 1),
+    k: (event) => fileShortcut(event, -1),
+  }, { enabled: !!desk && !!entry, scope: workspace, capture: true });
+  // A node of a changed file opens it here; the latest jump is read through a ref, so the drawing's links stay put.
   const graphJump = useRef(jumpToLines);
   graphJump.current = jumpToLines;
   const graphLinks = useMemo(() => {
@@ -1708,13 +1734,40 @@ export function PrChangesView({
       },
     };
   }, [entries, graphSnapshot]);
+  const fileProgress = (!commit || commit.snapshot) && (
+    <span className="changes-progress">
+      <ViewedProgressBar viewed={viewedCount} total={entries.length} />
+      {viewedCount} / {entries.length} {entries.length === 1 ? 'file' : 'files'} viewed
+      {treeSymbols && left > 0 && (
+        <span className="changes-progress-left" title="Left to review: changed functions, classes, top-level changes and files without symbols that are not viewed yet">
+          {' '}· {left} left to review
+        </span>
+      )}
+      {updated > 0 && (
+        <span className="changes-progress-updated" title="Changed since you viewed them, in an earlier revision">
+          {' '}· {updated} changed
+        </span>
+      )}
+      {incomplete && ' · available files'}
+      {quietNote && (
+        <span
+          className="changes-progress-quiet"
+          data-quiet-files={quietLeft.length}
+          title={`Of the files left to view, ${quietLeft.length} only ${quietLeft.length === 1 ? 'changes' : 'change'} whitespace, formatting or comments that Diff appearance hides. They still count: mark them Viewed when you have looked.`}
+        >
+          {' · '}
+          {quietNote}
+        </span>
+      )}
+    </span>
+  );
   return (
     <MoveNavigation.Provider value={openMove}>
     <section
       ref={workspace}
       className="pr-changes"
       data-diff-layout={layout}
-      aria-label={commit ? 'Commit changes' : 'PR changes'}
+      aria-label={commit ? 'Commit changes' : local ? 'Local changes' : 'PR changes'}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && threadsOpen && !e.defaultPrevented && !(e.target as HTMLElement).closest('textarea, input, [contenteditable=true]')) {
           e.stopPropagation();
@@ -1733,7 +1786,7 @@ export function PrChangesView({
           setTreeOpen((v) => !v);
         }} aria-expanded={treeOpen} title={commit ? 'Commits & files' : 'File tree'}>
           <PanelLeft size={15} />
-          {commit ? (
+          {desk ? <span className="sr-only">File tree</span> : commit ? (
             <span className="toolbar-label is-secondary">Commits &amp; files</span>
           ) : (
             <>
@@ -1744,40 +1797,27 @@ export function PrChangesView({
         {toolbar}
         {!commit && (
           <div className="changes-file-steps">
-            <Button variant="ghost" size="icon-sm" title="Previous file" aria-label="Previous file" disabled={fileIndex <= 0}
-              onClick={() => void select(visible[fileIndex - 1].key)}><ArrowUp size={14} /></Button>
-            <Button variant="ghost" size="icon-sm" title="Next file" aria-label="Next file" disabled={fileIndex < 0 || fileIndex >= visible.length - 1}
-              onClick={() => void select(visible[fileIndex + 1].key)}><ArrowDown size={14} /></Button>
+            <Button variant="ghost" size="icon-sm" title={desk ? "Previous file (K)" : "Previous file"} aria-label="Previous file" disabled={fileIndex <= 0}
+              onClick={() => step(-1)}><ArrowUp size={14} /></Button>
+            <Button variant="ghost" size="icon-sm" title={desk ? "Next file (J)" : "Next file"} aria-label="Next file" disabled={fileIndex < 0 || fileIndex >= visible.length - 1}
+              onClick={() => step(1)}><ArrowDown size={14} /></Button>
           </div>
         )}
-        {(!commit || commit.snapshot) && (
-          <span className="changes-progress">
-            <ViewedProgressBar viewed={viewedCount} total={entries.length} />
-            {viewedCount} / {entries.length} {entries.length === 1 ? 'file' : 'files'} viewed
-            {treeSymbols && left > 0 && (
-              <span className="changes-progress-left" title="Left to review: changed functions, classes, top-level changes and files without symbols that are not viewed yet">
-                {' '}· {left} left to review
-              </span>
-            )}
-            {updated > 0 && (
-              <span className="changes-progress-updated" title="Changed since you viewed them, in an earlier revision">
-                {' '}· {updated} changed
-              </span>
-            )}
-            {incomplete && ' · available files'}
-            {quietNote && (
-              <span
-                className="changes-progress-quiet"
-                data-quiet-files={quietLeft.length}
-                title={`Of the files left to view, ${quietLeft.length} only ${quietLeft.length === 1 ? 'changes' : 'change'} whitespace, formatting or comments that Diff appearance hides. They still count: mark them Viewed when you have looked.`}
-              >
-                {' · '}
-                {quietNote}
-              </span>
-            )}
-          </span>
-        )}
+        {(!desk || !treeOpen) && fileProgress}
         <span className="changes-toolbar-spacer" />
+        {desk && totals && (
+          <>
+            <span className="local-file-totals" title="All listed changes">
+              {entries.length} {entries.length === 1 ? 'file' : 'files'}
+              <span className="local-added">+{totals.added}</span>
+              <span className="local-deleted">−{totals.deleted}</span>
+            </span>
+            <Button variant="ghost" size="icon-sm" aria-label="Continuous diff" aria-pressed={!desk.single}
+              title={desk.single ? 'Show all files in one continuous diff' : 'Show only the selected file'} onClick={desk.toggle}>
+              <Files size={15} />
+            </Button>
+          </>
+        )}
         {!commit && !local && (
           <Button ref={threadsButton} variant="ghost" size="sm" title="Threads" aria-label="Threads"
             aria-expanded={threadsOpen} onClick={toggleThreads}>
@@ -1945,9 +1985,28 @@ export function PrChangesView({
             )}
             {(!commit || commit.filesOpen) && (
               <>
-                <div className="changes-tree-controls">
+                {desk && (
+                  <div className="local-files-heading">
+                    <strong>{query || unviewed ? 'Filtered' : 'Files'}</strong>
+                    {fileProgress}
+                    <Button variant="ghost" size="icon-sm" aria-label="Search files and show tree options"
+                      title="Search files and show tree options" aria-expanded={fileOptionsOpen}
+                      data-filtered={!!query || unviewed || undefined}
+                      onClick={() => {
+                        if (fileOptionsOpen) setShowFileOptions(false);
+                        else {
+                          setShowFileOptions(true);
+                          requestAnimationFrame(() => searchFile.current?.focus());
+                        }
+                      }}>
+                      <Search size={14} />
+                    </Button>
+                  </div>
+                )}
+                <div className="changes-tree-controls" hidden={!fileOptionsOpen}>
                   {!commit && (
                     <input
+                      ref={searchFile}
                       aria-label={incomplete ? "Find available changed files" : "Find changed files"}
                       placeholder={incomplete ? "Find an available file…" : "Find a file…"}
                       value={query}
@@ -2108,6 +2167,11 @@ export function PrChangesView({
                 )}
               </>
             )}
+            {desk && (
+              <div className="local-files-footer" title="Local lines aren’t on GitHub. Open a PR to comment or suggest a change.">
+                <MessageSquare size={13} aria-hidden="true" /> Comments on PRs only
+              </div>
+            )}
           </aside>
         )}
         {treeOpen && (
@@ -2129,6 +2193,7 @@ export function PrChangesView({
             <CommitDiffStream
               ref={stream}
               files={streamFiles}
+              singleFile={desk?.single}
               header={commit?.header}
               selected={entry?.key ?? ''}
               initialPosition={{ key: position.selected || (commit ? '' : entry?.key) || '', offset: position.scroll[activeKey] ?? 0 }}

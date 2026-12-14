@@ -241,6 +241,8 @@ contextBridge.exposeInMainWorld('terminalFixture',{
     );
 
     // Open in terminal: no app is saved in the fixture, so it asks which one, and launches nothing yet.
+    await js(`document.querySelector('[aria-label="Worktree details and actions"]').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))`);
+    await wait("!!document.querySelector('[data-open-terminal-app]')");
     await js("document.querySelector('[data-open-terminal-app]').click()");
     await wait('!!document.querySelector(\'.open-terminal-app-dialog [data-terminal-app="terminal"]\')');
     assert.equal(
@@ -261,6 +263,17 @@ contextBridge.exposeInMainWorld('terminalFixture',{
       'Terminal 1',
     ]);
     await wait("document.activeElement?.classList.contains('xterm-helper-textarea')", 'the shell to take focus');
+
+    // Docking changes the viewport, keeping the attached terminal and its shell.
+    await wait(`!!document.querySelector('[aria-label="Dock terminal right"]')`);
+    await js(`window.firstScreen=document.querySelector('[data-terminal-id]');document.querySelector('[aria-label="Dock terminal right"]').click()`);
+    await wait(`!!document.querySelector('[data-terminal-drawer][data-right] [aria-label="Terminal width"]')`);
+    await js(`document.querySelector('[aria-label="Dock terminal below"]').click()`);
+    await wait(`!!document.querySelector('[data-terminal-drawer] [aria-label="Terminal height"]')`);
+    assert.equal(await js("document.querySelector('[data-terminal-id][data-attached]')===window.firstScreen"), true);
+    assert.equal(terminals.sessions.running(), 1);
+    await waitSettled(win.webContents, 'terminal');
+    await js("window.firstScreen.querySelector('.xterm-helper-textarea').focus()");
 
     // The terminal opened in the code font, loaded before xterm measured it: its cells are JetBrains Mono's width, and
     // the bundled symbols font is loaded for icons. The values go to the log, beside the fallback's width.

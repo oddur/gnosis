@@ -193,6 +193,22 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");
     assert.equal(await js("document.querySelector('.local-base-name').textContent"), 'origin/main');
     assert.equal(await js("!!document.querySelector('.local-base-suggestion')"), true, 'the local parent branch is suggested');
+    // Local Work starts on one file. Viewed & next still covers the full comparison.
+    const deskRows = "document.querySelectorAll('#local-panel-changes .commit-stream-row')";
+    const selectedFile = "document.querySelector('#local-panel-changes .commit-stream-row[data-active=true]')?.dataset.file";
+    await wait(`${deskRows}.length===1 && !!${selectedFile} && !!document.querySelector('#local-panel-changes [data-viewed-next]')`);
+    const firstFile = await js<string>(selectedFile);
+    await click('#local-panel-changes [data-viewed-next]');
+    await wait(`document.querySelector('.local-files-heading .changes-progress')?.textContent==='1 / 3 files viewed' && !!${selectedFile} && ${selectedFile}!==${JSON.stringify(firstFile)}`);
+    const nextFile = await js<string>(selectedFile);
+    await click('[aria-label="Continuous diff"]');
+    await wait(`${deskRows}.length>1 && ${selectedFile}===${JSON.stringify(nextFile)}`);
+    await click('[aria-label="Continuous diff"]');
+    await wait(`${deskRows}.length===1 && ${selectedFile}===${JSON.stringify(nextFile)}`);
+    await click('.local-files-heading button');
+    await wait("document.activeElement===document.querySelector('#local-panel-changes .changes-tree-controls input')");
+    await click('.local-files-heading button');
+    await wait("document.querySelector('#local-panel-changes .changes-tree-controls').hidden");
     await js("Array.from(document.querySelectorAll('.local-workspace .stack-changes-switch button')).find(b=>b.textContent==='Uncommitted').click()");
     await wait("window.fixtureLocalWork.requests.at(-1).scope==='uncommitted'");
     await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 1 file viewed'");
@@ -406,6 +422,9 @@ void app.whenReady().then(async () => {
     // Parenthesized: the checks below call methods on it, which would otherwise bind to the `''` fallback alone.
     const localProgress = "(document.querySelector('.local-workspace .changes-progress')?.textContent ?? '')";
     await diagWait(`${localProgress}.startsWith('0 / 6 files viewed')`);
+    const selectStore = "window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')==='store.ts')?.querySelector('[data-item-section=content]')";
+    await diagWait(`!!${selectStore}`);
+    await js(`${selectStore}.click()`);
     // The worktree's diff has the PR's structure: the outline names removed symbols too, from the old side.
     await diagWait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
     await diagWait("window.treeDecoration('gone')!==''");
@@ -439,9 +458,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("window.treeDecoration('flush')"), '✓', 'an unchanged symbol keeps its tick');
     assert.equal(await js("window.treeDecoration('gone')"), '✓');
     // The diff stream mounts the files near the reading position: open store.ts, as the reader would, to show it.
-    await js(
-      "window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')==='store.ts').querySelector('[data-item-section=content]').click()"
-    );
+    await js(`${selectStore}.click()`);
     await diagWait("[...document.querySelectorAll('.local-workspace .changes-file-header')].some(h=>h.textContent.includes('store.ts'))");
     await diagWait("window.deepAll('[data-since-start]').some(e=>e.dataset.line==='47')");
     assert.ok(await js("[...document.querySelectorAll('.local-workspace .diff-gap-since')].some(e=>e.textContent.includes('Changed since you viewed'))"));
@@ -455,6 +472,9 @@ void app.whenReady().then(async () => {
     await js("window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0");
     await click('.workbench-sidebar [data-local-worktree$="/command-queue"]');
     await wait(`${localProgress}.startsWith('0 / 6 files viewed')`);
+    await wait(`!!${selectStore}`);
+    await js(`${selectStore}.click()`);
+    await wait("[...document.querySelectorAll('.local-workspace .changes-file-header')].some(h=>h.textContent.includes('store.ts'))");
     await js("[...document.querySelectorAll('.local-workspace .changes-file-header')].find(h=>h.textContent.includes('store.ts')).querySelector('input[type=checkbox]').click()");
     await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.kept)");
     await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
