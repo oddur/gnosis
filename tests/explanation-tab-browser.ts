@@ -111,6 +111,7 @@ void app.whenReady().then(async () => {
     await capture('failed-first-generation');
     // Generation shows its stages as Task Rows, built from the same events the main process reduces.
     await js(`(async()=>{
+      window.fill=(selector,value)=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
       window.originalListActivity=window.electronAPI.listActivity;
       window.originalActivityListener=window.electronAPI.onActivityChanged;
       window.originalLoadReview=window.electronAPI.loadReview;
@@ -304,6 +305,16 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.explanation-build-inline .task-row')");
     await capture('read-early-progress');
     await wait("document.activeElement?.getAttribute('aria-label')==='Close progress'");
+    // A question stays with its topic while the live build occupies the same edge.
+    await js("document.querySelector('.explanation-build-inline [data-dock-panel=chat]').click()");
+    await wait("!!document.querySelector('.chat-sheet textarea') && !document.querySelector('.explanation-build-inline')");
+    await js("window.fill('.chat-sheet textarea','Does this retry twice?')");
+    await js("document.querySelector('.chat-sheet [data-dock-panel=progress]').click()");
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress' && !document.querySelector('.chat-sheet') && !!document.querySelector('[data-dock-panel=chat] .dock-draft')");
+    await js("document.querySelector('.explanation-build-inline [data-dock-panel=chat]').click()");
+    await wait("document.querySelector('.chat-sheet textarea')?.value==='Does this retry twice?'");
+    await js("document.querySelector('.chat-sheet [data-dock-panel=progress]').click()");
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress'");
     await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!document.querySelector('.explanation-build-inline') && document.activeElement?.getAttribute('aria-expanded')==='false'");
     await click('Show progress');
@@ -349,7 +360,6 @@ void app.whenReady().then(async () => {
       const read=window.electronAPI.getPrChanges;
       window.electronAPI.getPrChanges=async url=>{const s=await read(url);return url===m.url?{...s,files:[{path:'src/command-queue.ts',status:'modified',additions:6,deletions:1,changeId:'queue-v1',patch:h.hunkHeader+'\\n'+h.content}]}:s};
       await (await import('/lib/inspection-cache.ts')).inspectionData.readChanges(m,true);
-      window.fill=(selector,value)=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
       window.reviewWrites=[];window.electronAPI.submitReview=async r=>{window.reviewWrites.push(r);return {reviewUrl:r.prUrl+'#review',droppedCommentCount:0}};
       window.chatRequests=[];window.electronAPI.onChatProgress=callback=>{window.chatProgress=callback};window.electronAPI.offChatProgress=()=>{window.chatProgress=undefined};
       window.electronAPI.sendSlideChat=request=>{window.chatRequests.push(request);return new Promise((resolve,reject)=>{window.chatFinish=resolve;window.chatFail=reject})};

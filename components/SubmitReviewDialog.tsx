@@ -1,3 +1,4 @@
+import { DockTabs, useReviewDock } from './ReviewDock';
 import { CommentMarkdown } from './CommentMarkdown';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { CommitBadge } from './EntityBadge';
@@ -69,6 +70,7 @@ export function SubmitReviewDialog({
   const destination = target ? `${target[1]}/${target[2]} #${target[3]}` : prUrl;
   const [body, setBody] = useSessionDraft(`submission:${prUrl}:${headSha ?? ''}`, '');
   const [submitting, setSubmitting] = useState(false);
+  const dock = useReviewDock();
   const [error, setError] = useState<string | null>(null);
   const [successUrl, setSuccessUrl] = useState<string | null>(null);
   const [droppedCount, setDroppedCount] = useState(0);
@@ -180,6 +182,7 @@ export function SubmitReviewDialog({
     if (event !== 'COMMENT' && isOwnPr) return;
     if (event !== 'APPROVE' && !comments.length && !body.trim()) return;
     pending.current = true;
+    if (docked) dock?.lock(true);
     setSubmitting(true);
     setError(null);
     try {
@@ -192,6 +195,7 @@ export function SubmitReviewDialog({
       setError(writeErrorDetail(err));
     } finally {
       pending.current = false;
+      if (docked) dock?.lock(false);
       setSubmitting(false);
     }
   }
@@ -252,6 +256,7 @@ export function SubmitReviewDialog({
 
   const content = (
     <>
+      {docked && <DockTabs current="review" disabled={submitting} />}
       <DialogHeader className="review-submit-header">
         {docked && (
           <DialogPrimitive.Close
@@ -503,7 +508,7 @@ export function SubmitReviewDialog({
           onInteractOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (open && !panel.current && opener.current instanceof HTMLElement && opener.current.isConnected)
+            if (open && !panel.current && document.activeElement === document.body && opener.current instanceof HTMLElement && opener.current.isConnected)
               opener.current.focus({ preventScroll: true });
           }}
         >

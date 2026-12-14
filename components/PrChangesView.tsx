@@ -1,3 +1,5 @@
+import { useDockAction, useDockReader } from './ReviewDock';
+import { useDockReview } from './ReviewDrawer';
 import { createPortal } from 'react-dom';
 import { ChangesThreads } from './ChangesThreads';
 import { ViewedProgressBar } from './ViewedProgressBar';
@@ -24,7 +26,7 @@ import { PrFileInspection, changeFileKey as viewKey, type ChangeFileEntry as Ent
 import { useDiffAppearance } from '../lib/use-diff-appearance';
 import { DiffWorkerPool, diffThemeName } from '../lib/diff-worker-pool';
 import { publishDiffLayout, useBeforeDiffLayoutChange, useDiffLayout, useDiffLayoutTarget } from '../lib/use-diff-layout';
-import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Activity, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { StackReviewSlot, PrHeaderReviewContext } from '../lib/pr-header-review';
 import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
 import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
@@ -94,7 +96,8 @@ import { patchBounds, patchExcerpt } from '../lib/chat-citations';
 import type { ChatCitationSource } from './ChatCitation';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { useChangesComments } from './useChangesComments';
-import { PrFileChat } from './PrFileChat';
+import { fileConversationId, fileQuestionKey, PrFileChat } from './PrFileChat';
+import { useSessionDraftId } from '../lib/session-drafts';
 import { keepChatSuggestionFor, offerChatSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { Button } from './ui/button';
 import { changesRevision, type PrChanges } from '../lib/pr-changes';
@@ -326,17 +329,23 @@ export function PrChangesView({
   const discussion = usePrDiscussions(commit || local ? [] : subject.members.map((member) => member.url));
   const [showThreads, setShowThreads] = useState(false);
   const threadsButton = useRef<HTMLButtonElement>(null);
-  const threadsOpen = showThreads && !commit && !local;
+  const dock = useDockReader(stream);
+  const threadsOpen = showThreads && !commit && !local && dock?.panel !== 'review';
   const toggleThreads = () => {
     stream.current?.preservePosition();
     if (!threadsOpen) {
+      dock?.select(null);
       setChatOpen(false);
       if (window.innerWidth <= 700) setTreeOpen(false);
     } else threadsButton.current?.focus({ preventScroll: true });
     setShowThreads(!threadsOpen);
   };
-  const [chatOpen, setChatOpen] = useState(false),
-    [selection, setSelection] = useState('');
+  const [chatRequested, setChatOpen] = useState(false);
+  const [selection, setSelection] = useState('');
+  const chatOpen = chatRequested && (dock?.panel === undefined || dock.panel === 'chat');
+  useEffect(() => {
+    if (dock?.panel === null) setChatOpen(false);
+  }, [dock?.panel]);
   const alive = useRef(true),
     generation = useRef(0);
   const persist = () => {
@@ -651,15 +660,16 @@ export function PrChangesView({
       }),
     [commandCenter, editorScope]
   );
+  function openFileChat(target: Entry, quote?: string) {
+    if (quote !== undefined || !chatEntry || viewKey(chatEntry) !== viewKey(target)) setSelection(quote ?? '');
+    setChatEntry(target);
+    setShowThreads(false);
+    dock?.select('chat');
+    setChatOpen(true);
+    setChatFocusRequest((request) => request + 1);
+  }
   useKeyboardShortcuts({
-    c: () => {
-      if (!entry) return;
-      if (!chatEntry || viewKey(chatEntry) !== viewKey(entry)) setSelection('');
-      setChatEntry(entry);
-      setShowThreads(false);
-      setChatOpen(true);
-      setChatFocusRequest((request) => request + 1);
-    },
+    c: () => { if (entry) openFileChat(entry); },
   }, { enabled: !!entry, capture: true, scope: workspace });
   const awaitingSelection = loading && !!selected && !entries.some(e => e.key === selected);
   const wasAwaiting = useRef(false);
@@ -1634,6 +1644,7 @@ export function PrChangesView({
   headerReview.current = comments.header;
   const { draftCount, draftsDisabled, reviewBlocked } = comments.header;
   const ownReview = !commit && !supplied;
+  useDockReview(ownReview && subject.kind === 'stack', comments.header);
   useEffect(() => {
     if (!toHeader || !ownReview) return;
     toHeader({
@@ -1678,6 +1689,12 @@ export function PrChangesView({
         stackComparison: chatEntry.snapshot.stackComparison?.key,
       }
     : null;
+  // Returning from Review resumes the conversation even if the diff has moved.
+  const resumeEntry = chatRequested ? chatEntry : entry;
+  const questionId = useSessionDraftId(chatRequest ? fileQuestionKey(fileConversationId(chatRequest)) : '');
+  useDockAction('chat', !!resumeEntry, () => {
+    if (resumeEntry) openFileChat(resumeEntry);
+  }, { draftId: chatRequested ? questionId : undefined });
   // The PR's dependency graph (components/DependencyGraphCard.tsx), for one PR's own diff: not a commit, a commit
   // range or a stack's combined diff, whose revisions the graph is not read at.
   const [graphOpen, setGraphOpen] = useState(false);
@@ -2250,14 +2267,7 @@ export function PrChangesView({
                     autoViewSymbols={autoViewSymbols}
                     category={categories.get(e.key)}
                     tagOnly={tagFilterOn ? tagOnly : undefined}
-                    onAsk={(text) => {
-                      setChatEntry(e);
-                      setSelection(text);
-                      setShowThreads(false);
-                      setChatOpen(true);
-                      // Opening or not, the chat takes focus with the selection in its prompt.
-                      setChatFocusRequest((request) => request + 1);
-                    }}
+                    onAsk={(text) => openFileChat(e, text)}
                   />
                 );
               }}
@@ -2311,43 +2321,48 @@ export function PrChangesView({
               else jumpToLines(target, { line: start ?? line, endLine: line, side: side === 'LEFT' ? 'before' : 'after' });
             }} />
         )}
-        {chatOpen && chatRequest && (
-          <PrFileChat
-            key={chatEntry ? viewKey(chatEntry) : activeKey}
-            sourcePane={sourcePane}
-            request={chatRequest}
-            focusRequest={chatFocusRequest}
-            preferences={prefs}
-            selection={selection}
-            onClose={() => setChatOpen(false)}
-            onOpenTraceStep={(step) => {
-              const target = chatEntry && entries.find((e) => e.snapshot === chatEntry.snapshot && (e.file.path === step.path || e.file.previousPath === step.path));
-              if (!target || !step.path) return;
-              jumpToLines(target, { line: step.startLine, endLine: step.endLine, side: step.side });
-            }}
-            citations={chatCitations}
-            onUseSuggestion={(suggestion) => {
-              // The answer is about the revision its conversation is on; at another head its lines may differ.
-              const target = entries.find(
-                (e) =>
-                  !e.snapshot.comparison &&
-                  !e.snapshot.stackComparison &&
-                  e.snapshot.url === chatRequest.url &&
-                  e.file.path === chatRequest.path &&
-                  e.snapshot.metadata.headSha === chatRequest.headSha &&
-                  e.snapshot.metadata.baseSha === chatRequest.baseSha
-              );
-              if (!target) {
-                toast.add({
-                  title: 'Can’t use this as a suggestion',
-                  description: 'The PR changed since this answer, so the suggestion wasn’t inserted. Ask again on the current changes.',
-                });
-                return;
-              }
-              offerChatSuggestion(offerOwner, suggestionKey(viewKey(target)), { ...suggestion, label: 'chat' });
-              jumpToLines(target, { line: suggestion.startLine, endLine: suggestion.line, side: 'after' });
-            }}
-          />
+        {chatRequested && chatRequest && (
+          <Activity mode={chatOpen ? 'visible' : 'hidden'}>
+            <PrFileChat
+              key={chatEntry ? viewKey(chatEntry) : activeKey}
+              sourcePane={sourcePane}
+              request={chatRequest}
+              focusRequest={chatFocusRequest}
+              preferences={prefs}
+              selection={selection}
+              onClose={() => {
+                dock?.select(null);
+                setChatOpen(false);
+              }}
+              onOpenTraceStep={(step) => {
+                const target = chatEntry && entries.find((e) => e.snapshot === chatEntry.snapshot && (e.file.path === step.path || e.file.previousPath === step.path));
+                if (!target || !step.path) return;
+                jumpToLines(target, { line: step.startLine, endLine: step.endLine, side: step.side });
+              }}
+              citations={chatCitations}
+              onUseSuggestion={(suggestion) => {
+                // The answer is about the revision its conversation is on; at another head its lines may differ.
+                const target = entries.find(
+                  (e) =>
+                    !e.snapshot.comparison &&
+                    !e.snapshot.stackComparison &&
+                    e.snapshot.url === chatRequest.url &&
+                    e.file.path === chatRequest.path &&
+                    e.snapshot.metadata.headSha === chatRequest.headSha &&
+                    e.snapshot.metadata.baseSha === chatRequest.baseSha
+                );
+                if (!target) {
+                  toast.add({
+                    title: 'Can’t use this as a suggestion',
+                    description: 'The PR changed since this answer, so the suggestion wasn’t inserted. Ask again on the current changes.',
+                  });
+                  return;
+                }
+                offerChatSuggestion(offerOwner, suggestionKey(viewKey(target)), { ...suggestion, label: 'chat' });
+                jumpToLines(target, { line: suggestion.startLine, endLine: suggestion.line, side: 'after' });
+              }}
+            />
+          </Activity>
         )}
       </div>
     </section>

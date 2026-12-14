@@ -1,3 +1,5 @@
+import { useDockAction, useDockReader } from '../../components/ReviewDock';
+import { useDockReview } from '../../components/ReviewDrawer';
 import { createPortal } from 'react-dom';
 import { StackReviewSlot } from '../../lib/pr-header-review';
 import { settledObserver } from '../../lib/resize-activity';
@@ -23,8 +25,8 @@ import { rememberCommandDestination } from '../../lib/command-recents';
 import { findReviewBlock, findReviewLine, openReviewLine } from '../../components/ReviewDiff';
 import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
-import { useSessionDraft } from '../../lib/session-drafts';
-import { useState, useCallback, useContext, useEffect, useMemo, useRef, useImperativeHandle, type Ref } from 'react';
+import { useSessionDraft, useSessionDraftId } from '../../lib/session-drafts';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
 import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
@@ -54,7 +56,7 @@ import { subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
-import { SlideChatSheet } from '../../components/SlideChatSheet';
+import { SlideChatSheet, topicQuestionKey } from '../../components/SlideChatSheet';
 import { useWorkspaceNavigation } from '../../lib/workspace-navigation';
 import { SettingsDialog } from '../../components/SettingsDialog';
 import { ShortcutOverlay } from '../../components/ShortcutOverlay';
@@ -131,8 +133,6 @@ interface Props {
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
   draftStopped?: boolean;
-  /** Capture the current section or code line before the progress panel changes the reader width. */
-  preserveReader?: Ref<() => void>;
   /**
    * "Since you read" (lib/since-read.ts, components/PrExplanation.tsx): what changed since the version the reader
    * last opened, and how many commits ago that was. Absent without one.
@@ -215,7 +215,6 @@ function ReviewPageContent({
   versions,
   onShowDraftProgress,
   draftStopped,
-  preserveReader,
   sinceRead,
   initialSlideId: requestedSlide,
   commandDestination,
@@ -252,7 +251,7 @@ function ReviewPageContent({
   // Viewed by parts (#564): with Focused sections, a section's checkbox marks only its part of a file.
   const viewedParts = useViewedParts(review, viewedFiles, setFileViewed);
   const reader = useRef<ExplanationReaderHandle>(null);
-  useImperativeHandle(preserveReader, () => () => reader.current?.preservePosition(), []);
+  const dock = useDockReader(reader, active);
   const reviewRoot = useRef<HTMLDivElement>(null);
   const [inlineExplanationNotice, setInlineExplanationNotice] = useState('');
   const readingSection = useRef(0);
@@ -310,12 +309,18 @@ function ReviewPageContent({
   useSettingsShortcut(openSettings, active && !embedded);
   const [currentLogin, setCurrentLogin] = useState<string | null>(null);
   const [freshness, setFreshness] = useState<FreshnessResult | null>(null);
-  const [chatOpen, setChatOpen] = useSessionDraft('chat-open', false);
+  const [chatRequested, setChatOpen] = useSessionDraft('chat-open', false);
+  const chatOpen = chatRequested && (dock?.panel === undefined || dock.panel === 'chat');
+  useEffect(() => {
+    if (dock?.panel === null && chatRequested) setChatOpen(false);
+  }, [dock?.panel, chatRequested, setChatOpen]);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
+  const selectPanel = dock?.select;
   const openChat = useCallback(() => {
+    selectPanel?.('chat');
     setChatOpen(true);
     setChatFocusRequest((request) => request + 1);
-  }, [setChatOpen]);
+  }, [selectPanel, setChatOpen]);
   const [shorter, setShorter] = useSessionDraft('explanation-shorter', false);
   // Like the composer draft, a pending quote belongs to the topic that supplied it.
   const [chatQuotes, setChatQuotes] = useState(() => new Map<string, string>());
@@ -452,6 +457,14 @@ function ReviewPageContent({
       }
     },
   });
+  useDockReview(active && review.snapshot?.subject.kind === 'stack', sharedReview.header);
+  const resumeChat = () => {
+    if (!chatRequested) setCurrentSlide(readingSection.current || 1);
+    setExploreOpen(false);
+    openChat();
+  };
+  const questionId = useSessionDraftId(topicQuestionKey(topicKey(currentSlide)));
+  useDockAction('chat', active && review.slides.length > 0, resumeChat, { draftId: chatRequested ? questionId : undefined });
   useEffect(() => {
     if (showSubmitDialog) {
       sharedReview.openReview();
@@ -620,13 +633,13 @@ function ReviewPageContent({
     void writeReviewState(explanationPositionKey(positionId, 'inspected'), currentSlide).catch(() => {});
   }, [positionId, currentSlide]);
   useEffect(() => {
-    if (chatOpen || exploreOpen) {
+    if (chatRequested || exploreOpen) {
       if (!focusBeforeTool.current) focusBeforeTool.current = document.activeElement as HTMLElement;
     } else {
       focusBeforeTool.current?.focus({ preventScroll: true });
       focusBeforeTool.current = null;
     }
-  }, [chatOpen, exploreOpen]);
+  }, [chatRequested, exploreOpen]);
 
   useEffect(() => {
     // Local reviews have no remote PR to poll or describe — skip both calls.
@@ -1418,13 +1431,7 @@ function ReviewPageContent({
         size="sm"
         className="explanation-ask"
         title="Ask a question (C)"
-        onClick={() => {
-          if (!chatOpen) {
-            setCurrentSlide(readingSection.current || 1);
-            setExploreOpen(false);
-          }
-          openChat();
-        }}
+        onClick={resumeChat}
       >
         <WorkbenchIcon name="chat" /> <span>Ask a question</span>
       </Button>
@@ -1602,7 +1609,7 @@ function ReviewPageContent({
             viewedFiles={viewedFiles}
             onReadingSection={(index) => {
               readingSection.current = index;
-              if (!chatOpen && !exploreOpen) setCurrentSlide(index || 1);
+              if (!chatRequested && !exploreOpen) setCurrentSlide(index || 1);
             }}
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
@@ -1685,7 +1692,10 @@ function ReviewPageContent({
             embedded
             open={chatOpen}
             focusRequest={chatFocusRequest}
-            onOpenChange={setChatOpen}
+            onOpenChange={(open) => {
+              selectPanel?.(open ? 'chat' : null);
+              setChatOpen(open);
+            }}
             slideId={topicKey(currentSlide)}
             slideTitle={review.slides[currentSlide - 1].title}
             reviewFocus={prefs?.reviewSuggestions === false ? null : review.slides[currentSlide - 1].reviewFocus}

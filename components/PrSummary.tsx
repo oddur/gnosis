@@ -1,6 +1,6 @@
 import { hasVisibleNavigationOverlay, SCROLL_INTENT } from '../lib/workspace-navigation';
 import { registerSettled } from '../lib/test-settled';
-import { ReviewDrawerProvider, ReviewWorkspace } from './ReviewDrawer';
+import { ReviewDrawerProvider, ReviewWorkspace, useDockReview } from './ReviewDrawer';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
 import { PrDetails } from './PrDetails';
@@ -684,6 +684,7 @@ function PrSummaryContent({
     : needsResponse(item.responses?.[first.url]) ? { label: 'Reply to feedback', icon: <MessageSquareReply size={14} aria-hidden="true" />, run: () => openFeedback(first.url) }
     : own ? { label: 'Request review…', icon: <UserPlus size={14} aria-hidden="true" />, run: requestReview }
     : { label: 'Review PR', icon: <WorkbenchIcon name="review" />, run: headerReview.openReview, blocked: headerReview.reviewBlocked, count: headerReview.draftCount };
+  useDockReview(!signedOut && !stacked && openPr, headerReview);
   const reviewShortcut = useRef(reviewAction);
   reviewShortcut.current = reviewAction;
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { DockTabs } from './ReviewDock';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { MessagesSquare, X } from 'lucide-react';
 import { Button } from './ui/button';
@@ -105,16 +106,11 @@ export function ChatPanel({
         />
       )}
       <header className="chat-panel-header">
-        <strong>
-          {surface === 'file' ? (
-            <>
-              <MessagesSquare size={15} aria-hidden="true" />
-              File chat
-            </>
-          ) : (
-            'Chat'
-          )}
-        </strong>
+        <DockTabs current="chat" fallback={
+          <strong>
+            {surface === 'file' ? <><MessagesSquare size={15} aria-hidden="true" />File chat</> : 'Chat'}
+          </strong>
+        } />
         <Button
           variant="ghost"
           size="icon-sm"

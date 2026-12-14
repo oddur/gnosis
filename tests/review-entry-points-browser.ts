@@ -138,6 +138,14 @@ void app.whenReady().then(async () => {
     await wait(`document.activeElement?.matches('${draftLink}')`);
     await waitForDraftInCode();
     await checkDraftContrast();
+    await wait("!!document.querySelector('.review-drawer [data-dock-panel=chat]')");
+    await js("document.querySelector('.review-drawer [data-dock-panel=chat]').click()");
+    await wait("!!document.querySelector('.changes-chat textarea') && !document.querySelector('.review-drawer')");
+    await js("document.querySelector('.changes-chat [data-dock-panel=review]').click()");
+    await wait(`document.activeElement?.matches('${draftLink}') && !document.querySelector('.changes-chat')?.checkVisibility()`);
+    assert.equal(await js("document.querySelector('.review-submit-message textarea').value"), 'Please check the retry limit.');
+    assert.equal(await js('window.reviewSubmissions.length'), 1, 'Switching panels does not submit a review');
+    await waitForDraftInCode();
     await capture('drawer-changes-light');
     await js("document.documentElement.classList.add('dark')");
     await checkDraftContrast();

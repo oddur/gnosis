@@ -23,6 +23,12 @@ import type { Preferences } from '../lib/types';
 import type { ChatTraceStep } from '../lib/chat-trace';
 import type { ChatCitationSource } from './ChatCitation';
 
+export function fileConversationId(request: PrFileRequest) {
+  return `${request.stackComparison ? `stack:${request.stackComparison}:` : request.comparison ? 'commit:' : ''}${fileRevisionKey(request.url, request.path, request.baseSha, request.headSha)}`;
+}
+
+export const fileQuestionKey = (conversationId: string) => `file-question:${conversationId}`;
+
 export function PrFileChat(props: {
   sourcePane?: HTMLDivElement | null;
   request: PrFileRequest;
@@ -68,7 +74,7 @@ export function PrFileChat(props: {
       if (origin.current?.isConnected) origin.current.focus({ preventScroll: true });
     });
   };
-  const key = `${request.stackComparison ? `stack:${request.stackComparison}:` : request.comparison ? 'commit:' : ''}${fileRevisionKey(request.url, request.path, request.baseSha, request.headSha)}`;
+  const key = fileConversationId(request);
   // A revision owns its composer and async draft updates, even during file navigation.
   return (
     <FileConversation
@@ -125,7 +131,7 @@ function FileConversation({
       },
     [citations]
   );
-  const [question, setQuestion] = useSessionDraft(`file-question:${conversationId}`, '');
+  const [question, setQuestion] = useSessionDraft(fileQuestionKey(conversationId), '');
   const [dismissedSelection, setDismissedSelection] = useState<string | null>(null);
   // Code selected in an answer's diff replaces the selection from Changes until it is sent or removed.
   const [answerQuote, setAnswerQuote] = useState('');

@@ -664,10 +664,14 @@ void app.whenReady().then(async () => {
         true,
         'Sticky diff headers must not cover chat'
       );
-      assert.equal(
-        await js("[...document.querySelectorAll('.chat-panel-header')].find(el=>el.checkVisibility()).textContent"),
-        heading
-      );
+      const header = await js<{ surface: string; label: string; tabbed: boolean }>(`(()=>{
+        const panel=[...document.querySelectorAll('.chat-panel-dock')].find(el=>el.checkVisibility());
+        const header=panel.querySelector('.chat-panel-header');
+        const tab=header.querySelector('[data-dock-panel=chat][aria-pressed=true]');
+        return {surface:panel.dataset.chatSurface,label:(tab ?? header).textContent,tabbed:!!tab};
+      })()`);
+      assert.equal(header.surface, heading === 'Chat' ? 'topic' : 'file');
+      assert.equal(header.label, header.tabbed ? 'Chat' : heading);
     };
     await assertDock();
     const transcriptHeight = () =>

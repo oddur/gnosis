@@ -1,3 +1,4 @@
+import { DockTabs, ReviewDockProvider, useDockAction, useRequiredDock, useReviewDock } from './ReviewDock';
 import { ListTree, X } from 'lucide-react';
 import { useLiveExplanation } from './useLiveExplanation';
 import { LoadingState } from './LoadingState';
@@ -27,7 +28,13 @@ import { useSinceRead } from '../lib/use-since-read';
 import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
-export function PrExplanation({
+export function PrExplanation(props: Parameters<typeof ExplanationWorkspace>[0]) {
+  const dock = useReviewDock();
+  // Local work has no PR drawer, but topic chat and progress still share an edge.
+  return dock ? <ExplanationWorkspace {...props} /> : <ReviewDockProvider><ExplanationWorkspace {...props} /></ReviewDockProvider>;
+}
+
+function ExplanationWorkspace({
   item,
   entries,
   destination,
@@ -273,21 +280,24 @@ export function PrExplanation({
     },
     [buildTask, taskPending]
   );
-  const [showProgress, setShowProgress] = useState(false);
+  const dock = useRequiredDock();
+  const showProgress = dock.panel === 'progress' && !!buildTask;
   const panelId = useId();
   const panelButton = useRef<HTMLButtonElement>(null);
   const panelClose = useRef<HTMLButtonElement>(null);
-  const keepPlace = useRef<(() => void) | null>(null);
+  const progressFor = useRef<string | undefined>(undefined);
   const toggleProgress = useCallback((open: boolean) => {
-    keepPlace.current?.();
-    setShowProgress(open);
+    progressFor.current = trackedId;
+    dock.select(open ? 'progress' : null);
     if (!open) panelButton.current?.focus({ preventScroll: true });
-  }, []);
+  }, [dock.select, trackedId]);
+  useEffect(() => {
+    if (dock.panel === 'progress' && (!buildTask || progressFor.current !== trackedId)) dock.select(null);
+  }, [dock, buildTask, trackedId]);
   useEffect(() => {
     if (showProgress) panelClose.current?.focus({ preventScroll: true });
   }, [showProgress]);
   useEffect(() => {
-    setShowProgress(false);
     setTaskError('');
   }, [item.review?.id]);
 
@@ -333,6 +343,7 @@ export function PrExplanation({
   const failureMessage = item.review?.error?.trim();
   // A failed first build shows its stages and each error inline, while Activity still has them.
   const failedBuild = failed && !shownReview && !error && !loadError && !!failedTask;
+  useDockAction('progress', active && !!shownReview && !!buildTask && (running || failed), () => toggleProgress(true));
   const newer = !readingDraft && completed && review && completed.id !== review.reviewId;
   const changed = local
     ? // The count is for the newest explanation; an older one selected shows no count.
@@ -642,7 +653,6 @@ export function PrExplanation({
               versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
               regenerating={running}
               regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
-              preserveReader={keepPlace}
               onShowDraftProgress={readingDraft && buildTask ? () => toggleProgress(true) : undefined}
               draftStopped={readingDraft && failed}
               sinceRead={
@@ -684,7 +694,7 @@ export function PrExplanation({
               }}
             >
               <div className="explanation-progress-heading">
-                <h2>Generation progress</h2>
+                <DockTabs current="progress" fallback={<h2>Generation progress</h2>} />
                 <Button ref={panelClose} variant="ghost" size="sm" aria-label="Close progress" onClick={() => toggleProgress(false)}>
                   <X size={15} />
                 </Button>

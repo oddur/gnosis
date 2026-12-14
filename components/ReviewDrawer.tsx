@@ -1,4 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ReviewDockProvider, useDockAction, useRequiredDock, useReviewDock } from './ReviewDock';
+import type { HeaderReview } from '../lib/pr-header-review';
 import { MessageSquare } from 'lucide-react';
 import { useChangesReviewDrafts } from '../lib/changes-review-drafts';
 import { ReviewDraftBoundary } from '../lib/session-drafts';
@@ -28,9 +30,23 @@ interface Drawer {
 
 export const ReviewDrawerContext = createContext<Drawer | null>(null);
 
+// A suspended submission keeps its original PR, even after changing stack members.
+export function useDockReview(enabled: boolean, review: HeaderReview) {
+  const drawer = useContext(ReviewDrawerContext);
+  useDockAction('review', enabled && !!drawer && !drawer.request, review.openReview, {
+    count: review.draftCount,
+    blocked: review.reviewBlocked,
+  });
+}
+
 // The drawer belongs to the PR workspace. A tab can be suspended, or the selected
 // file can belong to a different stack member, without changing the submission.
 export function ReviewDrawerProvider({ children }: { children: ReactNode }) {
+  return <ReviewDockProvider><DrawerState>{children}</DrawerState></ReviewDockProvider>;
+}
+
+function DrawerState({ children }: { children: ReactNode }) {
+  const selectPanel = useRequiredDock().select;
   const [request, setRequest] = useState<ReviewRequest>();
   const [focus, setFocus] = useState<Drawer['focus']>();
   const [selected, select] = useState<string>();
@@ -41,6 +57,7 @@ export function ReviewDrawerProvider({ children }: { children: ReactNode }) {
       selected,
       select,
       open(next) {
+        selectPanel('review');
         if (!request) setRequest(next);
         else {
           if (request.target.url !== next.target.url) {
@@ -52,16 +69,18 @@ export function ReviewDrawerProvider({ children }: { children: ReactNode }) {
         }
       },
       close() {
+        selectPanel(null);
         setRequest(undefined);
         select(undefined);
         setFocus(undefined);
       },
       returnToReview(id) {
+        selectPanel('review');
         if (id) select(id);
         setFocus({ id });
       },
     }),
-    [request, focus, selected]
+    [request, focus, selected, selectPanel]
   );
   return <ReviewDrawerContext.Provider value={drawer}>{children}</ReviewDrawerContext.Provider>;
 }
@@ -75,6 +94,7 @@ export function ReviewWorkspace({
 }) {
   const drawer = useContext(ReviewDrawerContext);
   const request = drawer?.request;
+  const reviewing = useReviewDock()?.panel === 'review' && !!request;
   const frame = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
   const [inspecting, setInspecting] = useState(false);
@@ -92,22 +112,22 @@ export function ReviewWorkspace({
     return () => observer.disconnect();
   }, [request]);
   useLayoutEffect(() => setInspecting(false), [request, drawer?.focus]);
-  const peek = compact && inspecting;
+  const peek = reviewing && compact && inspecting;
   return (
-    <div ref={frame} className="pr-review-split" data-review={request ? (compact ? 'compact' : 'docked') : undefined}>
+    <div ref={frame} className="pr-review-split" data-review={reviewing ? (compact ? 'compact' : 'docked') : undefined}>
       {request && drawer && peek && (
         <button className="review-return" onClick={() => drawer.returnToReview(drawer.selected)}>
           <MessageSquare size={14} /> Return to review · PR #{request.target.url.split('/').pop()}
         </button>
       )}
-      <div className="pr-review-surface" inert={!!request && compact && !peek}>
+      <div className="pr-review-surface" inert={reviewing && compact && !peek}>
         {children}
       </div>
       {request && drawer && (
         <ReviewSubmission
           request={request}
           onClose={drawer.close}
-          open={!peek}
+          open={reviewing && !peek}
           onInspect={(draft) => {
             drawer.select(draft.id);
             if (compact) setInspecting(true);
@@ -145,6 +165,7 @@ export function ReviewSubmission({
     onSubmitted,
   } = request;
   const { drafts, update } = useChangesReviewDrafts(account, url);
+  useDockAction('review', !!drawer, () => drawer?.returnToReview(drawer.selected), { count: drafts.length });
   const { headSha, baseSha, baseBranch } = metadata;
   const stale = drafts.some((d) => d.headSha !== headSha || d.baseSha !== baseSha || d.baseBranch !== baseBranch);
   return (
