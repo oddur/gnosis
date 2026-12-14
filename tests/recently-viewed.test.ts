@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRecentlyViewed, homeVisit } from '../lib/recently-viewed';
+import { createRecentlyViewed, homeVisit, searchRecent } from '../lib/recently-viewed';
 import type { HomeLocation } from '../lib/navigation-history';
 import { DEFAULT_QUEUE_FILTERS } from '../lib/queue-filters';
 const location = (viewId: string, tab: HomeLocation['tab'] = 'summary'): HomeLocation => ({
@@ -85,4 +85,14 @@ void test('Muted PRs names the visit even when it was opened from another list',
   const visit = homeVisit({ ...location('Saved reviews'), savedView: true, muted: true });
   assert.equal(visit.title, 'Muted PRs');
   assert.equal(visit.id, `queue:Muted PRs:${DEFAULT_QUEUE_FILTERS.repo}`);
+});
+
+void test('recent search includes the last workspace tab and saved reviews keep their own identity', () => {
+  const saved = homeVisit({ ...location('First'), savedView: true, viewName: 'Saved reviews' });
+  assert.notEqual(saved.id, homeVisit(location('First')).id);
+  const review = homeVisit({ ...location('Second', 'checks'), item: {
+    attention: 'other', subject: { id: 'batch', title: 'Reuse the response', kind: 'stack', members: [], edges: [], warnings: [] },
+  } });
+  assert.deepEqual(searchRecent([saved, review], '  CHECKS '), [review]);
+  assert.deepEqual(searchRecent([saved, review], 'saved'), [saved]);
 });

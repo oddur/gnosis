@@ -48,6 +48,7 @@ void test('a kept section is unchanged, a fresh one new, and one in a gone secti
     ['y', 'rewritten'],
     ['x', 'new'],
   ]);
+  assert.equal(result.replaces?.get('y'), 'c');
   assert.deepEqual(result.counts, { new: 1, rewritten: 1, unchanged: 2 });
   assert.deepEqual(result.removed, []);
 });

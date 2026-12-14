@@ -288,6 +288,8 @@ void app.whenReady().then(async () => {
     await js('document.querySelector(\'[aria-label="Saved reviews"]\').click()');
     await wait("document.querySelector('.saved-row .queue-row-main')?.textContent==='Local changes'");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await wait("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await wait("!!document.querySelector('.explanation-no-topics')");
     await click('Generate again');
     await wait("!!document.querySelector('.explanation-setup-footer')");

@@ -123,7 +123,7 @@ export type SectionChange = 'new' | 'rewritten' | 'unchanged';
 
 export type SinceRead =
   /** Each section's change by its stable id, and the titles of the baseline's sections that are gone. */
-  | { kind: 'sections'; status: Map<string, SectionChange>; removed: string[]; counts: Record<SectionChange, number> }
+  | { kind: 'sections'; status: Map<string, SectionChange>; replaces?: Map<string, string>; removed: string[]; counts: Record<SectionChange, number> }
   /** A full regenerate between the two versions: every section was written again, none can be called Unchanged. */
   | { kind: 'rewritten' };
 
@@ -150,9 +150,11 @@ export function sinceRead(
   }
   // The baseline's sections that are gone, each taken by at most one section written again.
   const open = baseline.sections.filter((section) => !now.has(section.id));
+  const replaces = new Map<string, string>();
   const take = (section: ReadSection, match: ReadSection | undefined) => {
     if (!match) return;
     open.splice(open.indexOf(match), 1);
+    replaces.set(section.id, match.id);
     status.set(section.id, 'rewritten');
   };
   for (const section of fresh) take(section, open.find((gone) => titleKey(gone.title) === titleKey(section.title)));
@@ -169,7 +171,7 @@ export function sinceRead(
   }
   const counts = { new: 0, rewritten: 0, unchanged: 0 };
   for (const change of status.values()) counts[change]++;
-  return { kind: 'sections', status, removed: open.map((section) => section.title), counts };
+  return { kind: 'sections', status, replaces, removed: open.map((section) => section.title), counts };
 }
 
 /** A section's badge: New and Rewritten have one; Unchanged has none. Every section is rewritten after a regenerate. */

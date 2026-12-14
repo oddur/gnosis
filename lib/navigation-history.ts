@@ -14,6 +14,9 @@ export interface HomeLocation {
   filters: QueueFilters;
   savedView: boolean;
   savedQuery: string;
+  savedFilter?: import('./saved-library').SavedFilter;
+  savedRepo?: string;
+  savedVersion?: string;
   viewId: string | null;
   viewName?: string;
   muted: boolean;

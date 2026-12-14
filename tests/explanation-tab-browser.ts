@@ -1118,6 +1118,8 @@ void app.whenReady().then(async () => {
     );
     await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await waitPage("!!document.querySelector('.explanation-section[data-has-code] .explanation-section-text')");
     await waitPage(
       `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
@@ -1131,6 +1133,8 @@ void app.whenReady().then(async () => {
       await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
       await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
       await js("document.querySelector('.saved-row .queue-row-main').click()");
+      await waitPage("!!document.querySelector('.saved-preview footer button')");
+      await js("document.querySelector('.saved-preview footer button').click()");
       await waitPage("!!document.querySelector('.explanation-reader .explanation-reading-toolbar')");
     };
     const briefState = () =>
@@ -1270,6 +1274,8 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
     await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await waitPage("!!document.querySelector('.explanation-reader .explanation-reading-toolbar')");
     const tagState = () =>
       js<string>(

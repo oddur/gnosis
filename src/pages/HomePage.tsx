@@ -64,7 +64,11 @@ import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
 import type { VirtualItem } from '@tanstack/react-virtual';
-import { VirtualReviewQueue, VirtualSavedReviews, SavedRow, type SavedRowActions } from '../../components/VirtualReviewQueue';
+import { VirtualReviewQueue, VirtualSavedReviews } from '../../components/VirtualReviewQueue';
+import { SavedPreview, SavedRow, type SavedRowActions } from '../../components/SavedReviews';
+import { canRead, groupSavedReviews, matchingSaved, savedFilters, savedLibrary, type SavedFilter } from '../../lib/saved-library';
+import { openedVersion } from '../../lib/use-since-read';
+import { reviewStateVersion, subscribeReviewState } from '../../lib/renderer-review-state';
 import { QueueRow, type QueueRowActions } from '../../components/QueueRow';
 import { useReviewHistory, useWorkbenchQueue, useWorkbenchStatus, workbenchStore } from '../../lib/workbench-store';
 import { registerSettled } from '../../lib/test-settled';
@@ -117,6 +121,7 @@ import {
   Moon,
   AlignLeft,
   ChevronsDownUp,
+  PanelRight,
   ChevronsUpDown,
   ArrowDown,
   ArrowUp,
@@ -183,7 +188,7 @@ interface Props {
    */
   homeDefault?: HomeTab;
   onNavigationChange?: (location: HomeLocation, mutedUrls?: Set<string>) => void;
-  onReviewReady: (review: ReviewGuide) => void;
+  onReviewReady: (review: ReviewGuide, slideId?: string) => void;
   onReviewOriginChange?: (origin: { name: string; reviews: { id: string; title: string }[] }) => void;
   explanationDestination?: ExplanationDestination;
   onShowActivity?: () => void;
@@ -1384,10 +1389,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setShowUrl(false);
     void start(prefillPrUrl, subject, undefined, subject?.scope === 'single', prefillReviewId, prefillFocus);
   }, [prefillReviewId, prefillPrUrl, prefs, loading, visibleHistory]);
-  const open = async (entry: ReviewHistoryEntry) => {
+  const open = async (entry: ReviewHistoryEntry, slideId?: string) => {
     try {
       await window.electronAPI.markReviewRead(entry.id);
-      onReviewReady(await window.electronAPI.loadReview(entry.id));
+      onReviewReady(await window.electronAPI.loadReview(entry.id), slideId);
     } catch (e) {
       setError(String(e));
     }
@@ -1453,16 +1458,84 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const repos = useMemo(() => [
     ...new Set([...queueItems.flatMap((i) => i.subject.members.map((m) => m.repo)), ...(repo === 'all' ? [] : [repo])]),
   ].sort(), [queueItems, repo]);
-  const savedSort = savedSortOverride ?? normalizePrListSort(prefs?.savedReviewSort, true);
+  const savedSort = useMemo(() => savedSortOverride ?? normalizePrListSort(prefs?.savedReviewSort, true),
+    [savedSortOverride, prefs?.savedReviewSort]);
   const statusSort = (savedView ? savedSort : filters.sort).key === 'status';
   const signalMembers = useMemo(() => statusSort
     ? [...queueItems.flatMap(item => item.subject.members), ...(savedView ? visibleHistory.flatMap(entry => entry.snapshot?.subject.members ?? []) : [])]
     : [], [statusSort, queueItems, savedView, visibleHistory]);
   const sortSignals = useCachedQueueSignals(statusAccount, signalMembers, statusSort);
+  const homeRoot = useRef<HTMLDivElement>(null);
+  const [savedFilter, setSavedFilter] = useSessionDraft<SavedFilter>('saved-filter', 'All');
+  const [savedRepo, setSavedRepo] = useSessionDraft('saved-repo', 'all');
+  const [previewEnabled, setPreviewEnabled] = useSessionDraft('saved-preview', true);
+  const [previewId, setPreviewId] = useSessionDraft<string | undefined>('saved-version', undefined);
+  const [focusSaved, setFocusSaved] = useState<{ id: string }>();
+  const [showNarrowPreview, setShowNarrowPreview] = useState(false);
+  const [narrowSaved, setNarrowSaved] = useState(false);
+  useLayoutEffect(() => {
+    const content = savedView && queueScrollElement?.parentElement;
+    if (!content) return;
+    const measure = () => setNarrowSaved(content.clientWidth < 780);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [savedView, queueScrollElement]);
+  const savedGroups = useMemo(() => groupSavedReviews(visibleHistory), [visibleHistory]);
+  const readVersion = useSyncExternalStore(subscribeReviewState, () => savedView ? reviewStateVersion() : 0);
+  const library = useMemo(() => savedLibrary(savedView ? savedGroups : [], savedView ? allItems : [], starredUrls, openedVersion),
+    [savedView, savedGroups, allItems, starredUrls, readVersion]);
+  const savedMatches = useMemo(() => matchingSaved(library.rows, savedFilter, savedRepo, savedQuery),
+    [library, savedFilter, savedRepo, savedQuery]);
+  const savedFiltered = !!savedQuery || savedFilter !== 'All' || savedRepo !== 'all';
   const sortedSaved = useMemo(() => sortSavedReviews(
-    visibleHistory.filter(h => `${h.prTitle} ${h.prUrl}`.toLowerCase().includes(query.toLowerCase())), savedSort, starredUrls, sortSignals),
-  [visibleHistory, query, savedSort, starredUrls, sortSignals]);
+    [...library.rows.values()].filter(group => savedMatches.has(group.head.id)).map(group => group.head), savedSort, starredUrls, sortSignals),
+    [library, savedMatches, savedSort, starredUrls, sortSignals]);
   const saved = useListOrder(sortedSaved, entry => entry.id);
+  const savedHead = saved.find(entry => library.rows.get(entry.id)?.versions.some(v => v.id === previewId)) ?? saved[0];
+  const savedGroup = savedHead && library.rows.get(savedHead.id);
+  const previewEntry = savedGroup?.versions.find(v => v.id === previewId) ?? (savedHead && savedMatches.get(savedHead.id));
+  const selectSaved = (entry: ReviewHistoryEntry) => {
+    if (!previewEnabled && canRead(entry)) { void open(entry); return; }
+    if (!previewEnabled) setPreviewEnabled(true);
+    setPreviewId(entry.id);
+    setShowNarrowPreview(narrowSaved);
+  };
+  const focusSavedRow = (entry?: ReviewHistoryEntry) => {
+    if (!entry) return;
+    setPreviewId(savedMatches.get(entry.id)?.id);
+    setFocusSaved({ id: entry.id });
+  };
+  const moveSaved = (delta: number) => {
+    if (showNarrowPreview && narrowSaved) return false;
+    focusSavedRow(saved[Math.max(0, Math.min(saved.length - 1, saved.indexOf(savedHead) + delta))]);
+  };
+  const resetSaved = () => {
+    setSavedQuery('');
+    setSavedFilter('All');
+    setSavedRepo('all');
+    setPreviewId(undefined);
+    setShowNarrowPreview(false);
+  };
+  useKeyboardShortcuts({
+    '/': () => searchInput.current?.focus(),
+    ArrowDown: () => moveSaved(1), j: () => moveSaved(1),
+    ArrowUp: () => moveSaved(-1), k: () => moveSaved(-1),
+    Enter: event => {
+      if (!previewEntry || (event.target instanceof Element && event.target.closest('button,a') && !event.target.closest('.saved-row .queue-row-main'))) return false;
+      const rowId = event.target instanceof Element ? event.target.closest<HTMLElement>('.saved-row')?.dataset.queueId : undefined;
+      const target = rowId && rowId !== savedHead.id ? savedMatches.get(rowId) : previewEntry;
+      if (!target) return false;
+      if (canRead(target)) void open(target);
+      else selectSaved(target);
+    },
+    Escape: () => {
+      if (!showNarrowPreview || !narrowSaved) return false;
+      setShowNarrowPreview(false);
+      if (savedHead) setFocusSaved({ id: savedHead.id });
+    },
+  }, { scope: homeRoot, enabled: savedView && !hidden && !tool && !subjectOpen && !settings && !localOpen && !authOpen && !onboarding.open && !onboarding.tourOpen });
   const sortedItems = useMemo(() => sortQueueItems(items, filters.sort, sortSignals), [items, filters.sort, sortSignals]);
   // Group by: memoized on the sorted list, so a render that changes neither builds nothing.
   const groupViewKey = activeQueueView ? `view:${activeQueueView.id}` : `section:${section}`;
@@ -1587,7 +1660,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
     [worktree, queue.items, queue.starredItems, queue.stacks]
   );
-  const originSignature = useMemo(() => JSON.stringify({ name: originName, reviews: savedView ? saved.map(entry => ({ id: entry.id, title: entry.prTitle })) : [] }), [originName, savedView, saved]);
+  const originSignature = useMemo(() => JSON.stringify({
+    name: originName,
+    reviews: savedView ? saved.flatMap(head => library.rows.get(head.id)?.versions ?? [])
+      .filter(canRead).map(entry => ({ id: entry.id, title: entry.prTitle })) : [],
+  }), [originName, savedView, saved, library]);
   useEffect(() => { onReviewOriginChange?.(JSON.parse(originSignature) as { name: string; reviews: { id: string; title: string }[] }); }, [originSignature, onReviewOriginChange]);
   const summaryChoices = useMemo(() => savedView
     ? [...new Map(saved.map(entry => [entry.snapshot?.subject.id ?? entry.prUrl,
@@ -1623,7 +1700,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       }
       const version = filterVersion.current;
       setSavedView(next.savedView);
-      setSavedQuery(next.savedQuery);
+      setSavedQuery(next.savedQuery ?? '');
+      setSavedFilter(next.savedFilter && savedFilters.includes(next.savedFilter) ? next.savedFilter : 'All');
+      setSavedRepo(typeof next.savedRepo === 'string' ? next.savedRepo : 'all');
+      setPreviewId(next.savedVersion);
+      setShowNarrowPreview(false);
       setTool(restoredTool(next, homeDefault ?? homeTabPreference()));
       setOpenedItem(next.item);
       setSelected(next.selected);
@@ -1640,6 +1721,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     }
     const location: HomeLocation = {
       account: auth?.login ?? 'local', filters, savedView, savedQuery,
+      ...(savedView ? { savedFilter, savedRepo, savedVersion: previewId } : {}),
       viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, ...(triageOpen ? { triage: true } : {}), item: openedItem,
       tab: overviewTab, selected, scroll: queueScrollOffset.current,
       ...(openedItem && prScope?.subjectId === openedItem.subject.id && prScope.scope !== 'pr' ? { localScope: prScope.scope } : {}),
@@ -1982,7 +2064,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     });
   };
   // g t: Triage, from anywhere on the home page, a PR included.
-  const homeRoot = useRef<HTMLDivElement>(null);
   useKeyboardShortcuts(
     {
       'g t': () => {
@@ -2155,7 +2236,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       await refresh();
     }, item => item.subject.title, 'briefings requested'),
   });
-  const latestSaved = useRef({ open, start, entryActions, tabs, allItems });
+  const latestSaved = useRef({ open, start, entryActions, tabs, selectSaved, changeStars });
   // Rows receive one stable action object. Each call reads this render's state.
   const latest = useRef({ selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs });
   latest.current = { selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs };
@@ -2243,27 +2324,23 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const count = (id: QueueSection) => sectionTotal(id, queue, login ?? '', clock, mergeStates);
     return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks'), other: count('other') };
   }, [queue, clock, login, mergeStates]);
-  latestSaved.current = { open, start, entryActions, tabs, allItems };
+  latestSaved.current = { open, start, entryActions, tabs, selectSaved, changeStars };
   const savedActions = useMemo<SavedRowActions>(() => ({
-    open: entry => void latestSaved.current.open(entry),
+    open: (entry, slideId) => void latestSaved.current.open(entry, slideId),
+    select: entry => latestSaved.current.selectSaved(entry),
+    star: (entry, value) => void latestSaved.current.changeStars(entry.snapshot?.subject.members ?? [], value),
     retry: entry => void latestSaved.current.start(entry.prUrl),
-    // The queue subject the entry belongs to now, as the PR's Explanation tab keys "since you read" (lib/use-since-read.ts).
-    subject: entry => {
-      const id = entry.snapshot?.subject.id;
-      const item = latestSaved.current.allItems.find(one => one.subject.id === id)
-        ?? latestSaved.current.allItems.find(one => one.subject.members.some(member => member.url === entry.prUrl));
-      return item?.subject.id ?? id ?? entry.prUrl;
-    },
     menuGroups: entry => {
       const { tabs: navigation, entryActions: actionsFor } = latestSaved.current;
       return [
-        ...(navigation && entry.status === 'completed' ? [[{ label: 'Open in new tab', dismissBeforeRun: true, icon: <Plus size={15} />, run: () => navigation.open({ kind: 'review', reviewId: entry.id }) }]] : []),
+        ...(canRead(entry) ? [[{ label: 'Open explanation', dismissBeforeRun: true, icon: <BookOpen size={15} />, run: () => latestSaved.current.open(entry) }]] : []),
+        ...(navigation && canRead(entry) ? [[{ label: 'Open in new tab', dismissBeforeRun: true, icon: <Plus size={15} />, run: () => navigation.open({ kind: 'review', reviewId: entry.id }) }]] : []),
         ...prEntryActionGroups(actionsFor(entry.snapshot?.subject.members ?? [])),
         [{ label: 'Export review', icon: <Download size={15} />, disabled: entry.status === 'generating',
           run: () => window.electronAPI.exportReview(entry.id) }],
         [{ label: 'Delete saved review', icon: <Trash2 size={15} />, destructive: true,
           disabled: entry.status === 'generating', run: async () => {
-            if (confirm('Delete this saved review?')) {
+            if (confirm('Delete this saved version? Other versions will stay in Saved reviews.')) {
               await window.electronAPI.deleteReview(entry.id);
               await workbenchStore.refresh({ history: true });
             }
@@ -2271,9 +2348,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       ];
     },
   }), []);
-  const savedRow = useCallback((entry: ReviewHistoryEntry) =>
-    <SavedRow key={entry.id} entry={entry} starredUrls={starredUrls} menuKey={menuKey} actions={savedActions} />,
-  [starredUrls, menuKey, savedActions]);
+  const savedRow = useCallback((entry: ReviewHistoryEntry) => {
+    const group = library.rows.get(entry.id);
+    return group && <SavedRow key={entry.id} entry={savedMatches.get(entry.id) ?? entry} group={group}
+      selected={savedHead === entry} menuKey={menuKey} actions={savedActions} />;
+  }, [library, savedMatches, savedHead, menuKey, savedActions]);
   const changeReadRef = useRef(changeRead);
   changeReadRef.current = changeRead;
   // Every unread marker reads this context; keep its identity until read state changes.
@@ -2514,7 +2593,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     >
                       <I size={16} aria-hidden="true" />
                       <span className="sidebar-label">{label as string}</span>
-                      <NavCount value={id === 'saved' ? visibleHistory.length : sidebarCounts[id as SidebarSection]} />
+                      <NavCount value={id === 'saved' ? savedGroups.length : sidebarCounts[id as SidebarSection]} />
                     </button>
                   </SidebarDestination>
                 );
@@ -2806,9 +2885,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </h1>
                 <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
               </div>
-              {/* The queue's views replace its description; every other list has one, so the filters below start at the
-                  same place in each. */}
-              {!activeQueueView && section !== 'saved' && QUEUE_VIEW_IDS.includes(section) ? (
+              {section === 'saved' ? (
+                <div className="queue-views saved-filters" role="group" aria-label="Saved review filters">
+                  {savedFilters.map(filter => <button key={filter} type="button" className="queue-view"
+                    aria-pressed={savedFilter === filter} onClick={() => {
+                      setSavedFilter(filter);
+                      setPreviewId(undefined);
+                      setShowNarrowPreview(false);
+                    }}>{filter}<span className="queue-view-count">{library.counts[filter]}</span></button>)}
+                </div>
+              ) : !activeQueueView && QUEUE_VIEW_IDS.includes(section) ? (
                 <div className="queue-views" role="group" aria-label="Review queue view">
                   {QUEUE_VIEWS.map((view) => (
                     <button key={view.id} type="button" className="queue-view" aria-pressed={section === view.id} title={view.title}
@@ -2819,9 +2905,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   ))}
                 </div>
               ) : <p>
-                  {section === 'saved'
-                    ? 'Saved AI explanations, ready to resume.'
-                    : section === 'all'
+                  {section === 'all'
                       ? activeQueueView ? 'Your saved filters and sort order.' : 'Requested reviews, updates since your review, and work that blocks others.'
                     : section === 'response' ? 'Your PRs with changes requested or unresolved feedback from others.'
                     : section === 'starred' ? 'Your starred PRs, saved on this computer. Stacks stay together.'
@@ -2839,6 +2923,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </div>
             <div className="queue-list-actions">
+              {section === 'saved' ? <Button size="sm" variant="outline" onClick={importReview}>
+                <Upload size={15} /> Import review
+              </Button> : <>
               <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
               <button
                 className="workbench-icon"
@@ -2852,6 +2939,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
                 <Plus size={14} /> Open PR by URL
               </Button>}
+              </>}
             </div>
             {section !== 'saved' && prefs && !loading && (
               <button type="button" className="queue-briefings-toggle" aria-controls={briefingFilterId}
@@ -2888,6 +2976,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' || e.key === 'Enter') {
                     e.preventDefault();
+                    if (section === 'saved') {
+                      focusSavedRow(saved[0]);
+                      return;
+                    }
                     const first = orderedItems.at(0);
                     if (first) {
                       pendingRowFocus.current = first.subject.id;
@@ -2901,11 +2993,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 }}
                 placeholder={section === 'saved' ? 'Search saved reviews…' : 'Search queue…'}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  if (section === 'saved') { setPreviewId(undefined); setShowNarrowPreview(false); }
+                  setQuery(e.target.value);
+                }}
               />
-              {section !== 'saved' && !query && <kbd aria-hidden="true">/</kbd>}
+              {!query && <kbd aria-hidden="true">/</kbd>}
             </label>
-            {section !== 'saved' && (
+            {section === 'saved' ? (
+              <SearchableSelect label="Filter saved repository" repositoryOptions value={savedRepo}
+                onValueChange={repo => { setSavedRepo(repo); setPreviewId(undefined); setShowNarrowPreview(false); }}
+                options={[{ value: 'all', label: 'All repositories' }, ...library.repositories.map(value => ({ value, label: value }))]} />
+            ) : (
               <SearchableSelect
                 label="Filter repository"
                 repositoryOptions
@@ -2948,6 +3047,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               </Popover.Root>
             )}
             <PrListSortControl value={section === 'saved' ? savedSort : filters.sort} onChange={changeSort} savedReviews={section === 'saved'} disabled={viewBusy} />
+            {section === 'saved' && <button className="workbench-icon queue-density" aria-pressed={narrowSaved ? showNarrowPreview : previewEnabled}
+              aria-label="Saved review preview" title="Toggle saved review preview" onClick={() => {
+                if (narrowSaved) {
+                  setShowNarrowPreview(!showNarrowPreview);
+                  setPreviewEnabled(true);
+                } else setPreviewEnabled(!previewEnabled);
+              }}><PanelRight size={16} /></button>}
             {section !== 'saved' && <QueueGroupControl value={filters.groupBy} onChange={groupBy => updateFilters({ groupBy })} disabled={viewBusy} />}
             {section !== 'saved' && (
               <button type="button" className="queue-filter-toggle queue-row-density" aria-pressed={dense}
@@ -3025,7 +3131,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <section
                 className="queue-list"
                 data-density={section === 'saved' ? undefined : dense ? 'dense' : 'compact'}
-                aria-label="Review queue"
+                aria-label={savedView ? 'Saved reviews' : 'Review queue'}
                 ref={attachQueueScroll}
                 onScroll={(event) => {
                   // Rows passing under a still pointer are not hovers.
@@ -3078,22 +3184,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 <LoadingState title="Loading review queue…" />
               ) : section === 'saved' ? (
                 saved.length ? (
-                  <VirtualSavedReviews entries={saved} scrollElement={queueScrollElement} renderRow={savedRow} />
+                  <VirtualSavedReviews entries={saved} focusRequest={focusSaved} scrollElement={queueScrollElement} renderRow={savedRow} />
                 ) : (
                   <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined}>
                     <WorkbenchIcon name="history" size={24} />
-                    <h2>{query ? 'No matching saved reviews' : 'No saved reviews yet'}</h2>
-                    <p>
-                      {query
-                        ? 'Try another title or clear the search.'
-                        : 'Guided reviews are saved on this computer so you can return to them.'}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={() => (query ? setQuery('') : showPrField())}>
-                      {query ? 'Clear search' : 'Open a pull request'}
+                    <h2>{savedFiltered ? 'No matching saved reviews' : 'No saved reviews yet'}</h2>
+                    <p>{savedFiltered ? 'Try another title or clear the filters.' : 'Guided reviews are saved on this computer so you can return to them.'}</p>
+                    <Button variant="outline" size="sm" onClick={savedFiltered ? resetSaved : showPrField}>
+                      {savedFiltered ? 'Clear filters' : 'Open a pull request'}
                     </Button>
-                    {!query && <Button size="sm" variant="ghost" onClick={importReview}>
-                      <Upload size={15} /> Import review
-                    </Button>}
                   </div>
                 )
               ) : items.length ? (
@@ -3182,6 +3281,17 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </details>
               )}
             </section>
+            {section === 'saved' && previewEnabled && (!narrowSaved || showNarrowPreview) && previewEntry && savedGroup && !loading && !subjectOpen && !hidden && !tool && (
+              <div className="saved-inspector">
+                <SavedPreview key={previewEntry.id} entry={previewEntry} group={savedGroup} actions={savedActions}
+                  choose={entry => setPreviewId(entry.id)}
+                  close={() => {
+                    if (!narrowSaved) setPreviewEnabled(false);
+                    setShowNarrowPreview(false);
+                    setFocusSaved({ id: savedHead.id });
+                  }} />
+              </div>
+            )}
             {selectedItem && items.some((i) => i.subject.id === selected) && section !== 'saved' && (
               <aside className="briefing-panel" aria-label="Change briefing">
                 <div className="briefing-top">

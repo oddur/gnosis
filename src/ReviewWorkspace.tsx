@@ -231,13 +231,13 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
   });
 
   const handleReviewReady = useCallback(
-    (r: ReviewGuide) => {
+    (r: ReviewGuide, slideId?: string) => {
       navigationVersion.current++;
       cancelHistoryLoad();
       setHomeRestoration(undefined);
       setReviewCommand(undefined);
       setHomeCommand(undefined);
-      setDestination((d) => ({ nonce: d.nonce + 1 }));
+      setDestination((d) => ({ nonce: d.nonce + 1, slideId }));
       setPrefillPrUrl(undefined);
       setPrefillFocus(undefined);
       rememberExplanation(r);
@@ -248,7 +248,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       } else {
         setExplanationDestination({
           review: r,
-          command: { destination: { kind: 'review', reviewId: r.reviewId ?? '' }, nonce: Date.now() },
+          command: { destination: { kind: 'review', reviewId: r.reviewId ?? '', slideId }, nonce: Date.now() },
         });
         setPage('home');
       }

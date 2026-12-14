@@ -1,3 +1,5 @@
+import { openedVersion } from './use-since-read';
+import { reviewStateVersion, subscribeReviewState } from './renderer-review-state';
 import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { subscribeTriage, triageCount } from './triage-store';
 import { triageDayStart } from './triage';
@@ -16,6 +18,8 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
   const signature = JSON.stringify(tabs.map((tab) => [tab.id, workspaceListingRequest(tab) ?? null]));
   const requests = useMemo(() => JSON.parse(signature) as [string, WorkspaceListingRequest | null][], [signature]);
   const hasListings = requests.some(([, request]) => request !== null);
+  const updated = requests.some(([, request]) => request && 'kind' in request && request.savedFilter === 'Updated');
+  const readVersion = useSyncExternalStore(subscribeReviewState, () => updated ? reviewStateVersion() : 0);
   const enabled = !!account && hasListings;
   const queue = useWorkbenchQueue(enabled);
   const history = useReviewHistory(enabled);
@@ -39,7 +43,7 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
       if (!request) continue;
       const key = JSON.stringify(request);
       if (!cache.has(key))
-        cache.set(key, countWorkspaceListing(request, queue, history, account, undefined, merge, openSteps));
+        cache.set(key, countWorkspaceListing(request, queue, history, account, undefined, merge, openSteps, openedVersion));
       results[id] = cache.get(key);
     }
     const previous = previousCounts.current;
@@ -53,5 +57,5 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
       return previous;
     previousCounts.current = results;
     return results;
-  }, [requests, queue, history, account, enabled, loaded, merge, openSteps]);
+  }, [requests, queue, history, account, enabled, loaded, merge, openSteps, readVersion]);
 }

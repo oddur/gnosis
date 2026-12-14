@@ -9,6 +9,20 @@ export interface RecentVisit {
   detail: string;
   location: AppLocation;
 }
+export function recentDescription(entry: RecentVisit): string {
+  const home = entry.location.page === 'home' ? entry.location.home : undefined;
+  const tab = home?.item && ({
+    summary: 'Conversation', feedback: 'Conversation', changes: 'Changes', commits: 'Commits', checks: 'Checks',
+    explanation: 'Explanation', brief: 'Local notes', worktree: 'Worktree', conflicts: 'Conflicts',
+  })[home.tab];
+  return [entry.detail, entry.label, tab].filter(Boolean).join(' · ');
+}
+
+export function searchRecent(entries: readonly RecentVisit[], query: string) {
+  const term = query.trim().toLowerCase();
+  return entries.filter(entry => (entry.title + ' ' + recentDescription(entry)).toLowerCase().includes(term));
+}
+
 const limit = 24;
 export const recentStorageKey = (account: string) => `gnosis-recently-viewed:v1:${account}`;
 export function homeVisit(home: HomeLocation): RecentVisit {
@@ -36,7 +50,7 @@ export function homeVisit(home: HomeLocation): RecentVisit {
               ? 'Changed since explanation'
               : 'Review queue';
   const tool = home.muted || !!home.snoozed || !!home.overview || !!home.triage;
-  const view = tool ? null : home.viewId;
+  const view = tool || home.savedView ? null : home.viewId;
   return {
     id: subject
       ? `subject:${subject.id}`
@@ -102,6 +116,9 @@ function sameVisit(a: RecentVisit | undefined, b: RecentVisit) {
     x.selected === y.selected &&
     x.scroll === y.scroll &&
     x.savedQuery === y.savedQuery &&
+    x.savedFilter === y.savedFilter &&
+    x.savedRepo === y.savedRepo &&
+    x.savedVersion === y.savedVersion &&
     x.viewId === y.viewId
   );
 }
