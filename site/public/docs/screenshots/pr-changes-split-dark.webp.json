@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit ffad7ba by scripts/capture-docs-screenshots.mjs, recipe \"pr-changes-split\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/pr-changes-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-12-15T23:10:59.008Z",
-  "commit": "ffad7ba833955bfd8cf6549e9056656592534880",
+  "prompt": "Origin: actual Gnosis application captured from commit aca6d7c by scripts/capture-docs-screenshots.mjs, recipe \"pr-changes-split\" in the dark theme, from tests/fixtures/workbench.html?pr-summary (as tests/pr-changes-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:23:41.783Z",
+  "commit": "aca6d7c4c6c409a7f7be55b9993fd10cd06845b8",
   "recipe": "pr-changes-split",
   "theme": "dark",
   "fixture": "tests/fixtures/workbench.html?pr-summary",

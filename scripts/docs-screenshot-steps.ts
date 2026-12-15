@@ -254,10 +254,16 @@ export const scenes: Record<string, Scene> = {
     await openPr(c);
     await prTab(c, 'Changes');
     await openFile(c, 'worker.ts', 'src/worker.ts');
-    await c.js(`document.activeElement?.blur()`);
-    await c.step('key s');
-    // Selecting the file in the tree does not scroll the stream to it; bring its diff to the top.
-    await c.js(`document.querySelector('.commit-stream-row[data-file="src/worker.ts"]').scrollIntoView({block:'start'})`);
+    // As tests/pr-changes-browser.ts does: bring src/worker.ts to the top of the stream, then d switches to split.
+    const stream = `document.querySelector('.commit-diff-stream')`;
+    const row = `document.querySelector('.commit-stream-row[data-file="src/worker.ts"]')`;
+    await c.js(`(()=>{const s=${stream};s.scrollTop+=${row}.getBoundingClientRect().top-s.getBoundingClientRect().top;})()`);
+    await c.step('wait settled:diff-stream');
+    if ((await c.js<string>(`document.querySelector('.pr-changes').dataset.diffLayout`)) !== 'split')
+      await c.js(`${stream}.dispatchEvent(new KeyboardEvent('keydown',{key:'d',bubbles:true,cancelable:true,composed:true}))`);
+    await c.until(`!!${row}?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-code][data-deletions]')`, 'the split diff of src/worker.ts');
+    await c.js(`(()=>{const s=${stream};s.scrollTop+=${row}.getBoundingClientRect().top-s.getBoundingClientRect().top;})()`);
+    await c.step('wait settled:diff-stream');
   },
 
   async commits(c) {
