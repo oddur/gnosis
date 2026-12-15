@@ -14,7 +14,7 @@ import { parseModelJson } from './json-repair';
 import {
   addMeaningCounts,
   checkProseMeaning,
-  meaningRejection,
+  splitSentences,
   meaningSources,
   meaningTotal,
   type MeaningCounts,
@@ -29,9 +29,10 @@ import { REVIEW_PROSE_DIRECTIVE } from './review-overview';
  * 1. Check each section's prose against the material its writer was given.
  * 2. A section with ungrounded items gets one targeted rewrite call, then is checked again.
  * 3. Sentences that still hold an ungrounded item are removed.
- * Fail closed: when the rewrite call fails, times out or returns something unusable, the sentences are removed. A
- * rewrite that changes meaning (lib/prose-meaning-checks.ts, `narrow`: it may add a condition or weaken a modal, but
- * not drop a condition, flip a negation, strengthen a modal or add a number) is unusable too.
+ * Fail closed: when the rewrite call fails, times out or returns something unusable, the sentences are removed.
+ * Each rewrite also runs the meaning checks (lib/prose-meaning-checks.ts, `narrow`), but here they only report: a
+ * refusal would remove true text with the ungrounded names, so a flagged rewrite is kept, counted by reason
+ * (`meaningFlagged`) and logged to the console for audit. The text check (lib/review-refinement.ts) enforces them.
  * Ungrounded items are never shown as they are. Cancellation still cancels.
  */
 
@@ -57,8 +58,8 @@ export interface GroundingStats {
   removed: number;
   /** Ungrounded items found on the first check. */
   ungrounded: number;
-  /** Rewrites refused because they changed meaning, by reason. Absent when none was. */
-  meaningRefused?: MeaningCounts;
+  /** Rewrites kept that the meaning checks flagged as a possible meaning change, by reason. Absent when none was. */
+  meaningFlagged?: MeaningCounts;
 }
 export const emptyGroundingStats = (): GroundingStats => ({
   checked: 0,
@@ -68,14 +69,14 @@ export const emptyGroundingStats = (): GroundingStats => ({
   ungrounded: 0,
 });
 export function addGroundingStats(a: GroundingStats, b: GroundingStats): GroundingStats {
-  const meaningRefused = addMeaningCounts(a.meaningRefused, b.meaningRefused);
+  const meaningFlagged = addMeaningCounts(a.meaningFlagged, b.meaningFlagged);
   return {
     checked: a.checked + b.checked,
     grounded: a.grounded + b.grounded,
     rewritten: a.rewritten + b.rewritten,
     removed: a.removed + b.removed,
     ungrounded: a.ungrounded + b.ungrounded,
-    ...(meaningRefused ? { meaningRefused } : {}),
+    ...(meaningFlagged ? { meaningFlagged } : {}),
   };
 }
 
@@ -86,8 +87,8 @@ export function groundingActivityNote(stats: GroundingStats): string | undefined
   const parts = [
     stats.removed > 0 && `Removed ${plural(stats.removed, 'claim')} we couldn't trace to the code`,
     stats.rewritten > 0 && `${plural(stats.rewritten, 'section')} corrected from the code`,
-    meaningTotal(stats.meaningRefused) > 0 &&
-      `${plural(meaningTotal(stats.meaningRefused), 'rewrite')} refused for changing the meaning`,
+    meaningTotal(stats.meaningFlagged) > 0 &&
+      `${plural(meaningTotal(stats.meaningFlagged), 'rewrite')} flagged for a possible meaning change`,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'All named code traced';
 }
@@ -100,7 +101,7 @@ These names or values do not appear in the sources you were given. Remove them o
 - Text the PR author wrote is a claim, not evidence: credit it ("The description says…") or leave it out.
 - Research findings: a listed reference like [F3] that names no checked finding, or an open question, goes with its claim. A listed author-claim reference stays only in a sentence that credits the author ("The description says … [F3]"). A listed name that only a finding's lines show needs that finding's id after the claim ([F3]); add no other ids.
 - Keep every \`\`\`excerpt fenced block and every [[term-id]] or [[term-id|shown text]] marker byte-for-byte. You may remove one with its sentence; never add one.
-- When you change a sentence, keep its meaning words: every negation (not, never, no, nothing, none, without, "fails to"), every hedge (may, usually, often, typically, generally, likely, probably, sometimes) and every condition (unless, if, when, by default, only, except). Never make a claim stronger: no modal made stronger ("may" or "should" to "must" or "will", "should not" to "cannot"), no hedge dropped, and no "always", "every", "all", "any" or "guaranteed" added unless the source says it. Narrowing is fine: a weaker modal ("fails" to "may fail"), or an "if", "when" or "unless" the source supports; add "only" or "except" only when the source says it. Add no number the source does not show, and keep each number with its own claim. An edit that breaks this is discarded.
+- When you change a sentence, keep its meaning words: every negation (not, never, no, nothing, none, without, "fails to"), every hedge (may, usually, often, typically, generally, likely, probably, sometimes) and every condition (unless, if, when, by default, only, except). Never make a claim stronger: no modal made stronger ("may" or "should" to "must" or "will", "should not" to "cannot"), no hedge dropped, and no "always", "every", "all", "any" or "guaranteed" added unless the source says it. Narrowing is fine: a weaker modal ("fails" to "may fail"), or an "if", "when" or "unless" the source supports; add "only" or "except" only when the source says it. Add no number the source does not show, and keep each number with its own claim.
 - Keep the Markdown structure valid.
 ${REVIEW_PROSE_DIRECTIVE}
 Apply these style rules only to sentences you change or add; leave every other sentence exactly as it is.
@@ -125,22 +126,24 @@ function rewritableText(text: Rewritable): string {
   return [text.title ? `# ${text.title}` : '', text.narrative, text.details ?? ''].join('\n\n');
 }
 
-/** A rewrite refused because it changed meaning; the caller removes instead, and counts it by reason. */
-class MeaningChanged extends Error {
-  constructor(
-    message: string,
-    readonly issue: MeaningIssue
-  ) {
-    super(message);
-  }
+/** The first sentence that changed on each side, cut short, for a console audit line: never a whole section. */
+function changedExcerpt(before: string, after: string): string {
+  const a = splitSentences(before);
+  const b = splitSentences(after);
+  const short = (text = '') => JSON.stringify(text.length > 120 ? `${text.slice(0, 117)}...` : text);
+  return `${short(a.find((s) => !b.includes(s)))} -> ${short(b.find((s) => !a.includes(s)))}`;
 }
 
-/** One targeted rewrite. Throws when the call fails or the answer is unusable: the caller then removes. */
+/**
+ * One targeted rewrite. Throws when the call fails or the answer is unusable: the caller then removes. The meaning
+ * checks only report (`flag`): the rewrite is kept either way.
+ */
 async function rewriteSection(
   text: Rewritable,
   items: readonly UngroundedItem[],
   source: string,
-  options: GroundingPassOptions
+  options: GroundingPassOptions,
+  flag: (issue: MeaningIssue) => void = () => {}
 ): Promise<Rewritable> {
   const deadline = AbortSignal.timeout(options.timeoutMs ?? 45_000);
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
@@ -181,13 +184,16 @@ async function rewriteSection(
     out.details =
       typeof value.details === 'string' && value.details.length <= 12_000 ? value.details.trim() : text.details;
   keepsFencesAndTerms(text, out);
-  // A rewrite may narrow a claim (add a condition, weaken a modal) or drop whole sentences, never strengthen or negate
-  // one, or bring a number the section and its sources lack. Refused like any unusable answer: the sentences are removed.
-  const problem = checkProseMeaning(rewritableText(text), rewritableText(out), {
-    sources: meaningSources(sent),
-    mode: 'narrow',
-  });
-  if (problem) throw new MeaningChanged(meaningRejection(problem), problem.issue);
+  // The same checks the text check enforces, as a report: a flagged rewrite is kept, as before them.
+  const before = rewritableText(text);
+  const after = rewritableText(out);
+  const problem = checkProseMeaning(before, after, { sources: meaningSources(sent), mode: 'narrow' });
+  if (problem) {
+    flag(problem.issue);
+    console.warn(
+      `[grounding] Rewrite kept, flagged for a possible meaning change (${problem.issue}): ${problem.detail.slice(0, 80)}; ${changedExcerpt(before, after)}`
+    );
+  }
   return out;
 }
 
@@ -358,12 +364,13 @@ async function groundSection<T extends GroundedText>(
   let text = section.draft;
   if (rewritable.length) {
     try {
-      const fixed = await rewriteSection(section.draft, rewritable, sourceText(section.sources), options);
+      const fixed = await rewriteSection(section.draft, rewritable, sourceText(section.sources), options, (issue) => {
+        stats.meaningFlagged = { [issue]: 1 };
+      });
       text = { ...section.draft, ...fixed };
       if (!checkGrounding(rewritableText(text), material).length) stats.rewritten = 1;
     } catch (error) {
       options.signal?.throwIfAborted();
-      if (error instanceof MeaningChanged) stats.meaningRefused = { [error.issue]: 1 };
       console.warn(
         '[grounding] Rewrite unavailable; removing the sentences instead:',
         error instanceof Error ? error.message.slice(0, 180) : 'Unknown failure'

@@ -120,8 +120,8 @@ function groundingText(grounding: GroundingStats, removedIn?: string): string {
       `${plural(grounding.removed, 'claim')} removed that we couldn't trace to the code${removedIn ? ` (from ${removedIn})` : ''}`
     );
   if (grounding.rewritten) parts.push(`${plural(grounding.rewritten, 'section')} corrected from the code`);
-  const refused = meaningTotal(grounding.meaningRefused);
-  if (refused) parts.push(`${plural(refused, 'rewrite')} refused for changing the meaning`);
+  const flagged = meaningTotal(grounding.meaningFlagged);
+  if (flagged) parts.push(`${plural(flagged, 'rewrite')} flagged for a possible meaning change`);
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
 }
 
@@ -226,11 +226,11 @@ export function readVerification(value: unknown): ExplanationVerification | unde
     ungrounded: count(g.ungrounded),
   };
   if (Object.values(grounding).some((n) => n === undefined)) return undefined;
-  // Rewrites refused for changing meaning, by reason (lib/prose-meaning-checks.ts); absent before they existed.
-  const refused = g.meaningRefused && typeof g.meaningRefused === 'object' ? g.meaningRefused : undefined;
-  const meaningRefused = Object.fromEntries(
+  // Grounding rewrites flagged for a possible meaning change, by reason (lib/prose-meaning-checks.ts); absent before.
+  const flaggedCounts = g.meaningFlagged && typeof g.meaningFlagged === 'object' ? g.meaningFlagged : undefined;
+  const meaningFlagged = Object.fromEntries(
     MEANING_ISSUES.flatMap((issue) => {
-      const n = count(refused?.[issue]);
+      const n = count(flaggedCounts?.[issue]);
       return n ? [[issue, n]] : [];
     })
   ) as MeaningCounts;
@@ -246,7 +246,7 @@ export function readVerification(value: unknown): ExplanationVerification | unde
       fileContents: v.context.fileContents === true,
       importedFiles: count(v.context.importedFiles) ?? 0,
     },
-    grounding: { ...(grounding as GroundingStats), ...(meaningTotal(meaningRefused) ? { meaningRefused } : {}) },
+    grounding: { ...(grounding as GroundingStats), ...(meaningTotal(meaningFlagged) ? { meaningFlagged } : {}) },
     ...(excerpts && Object.values(excerpts).every((n) => n !== undefined)
       ? { excerpts: excerpts as ExcerptCounts }
       : {}),
