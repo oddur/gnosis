@@ -5052,12 +5052,19 @@ async function runExplanationGeneration(
       else delete slide.details;
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
+    // A text check past its deadline keeps the sections as written: the check step says so beside the grounding note.
+    let textCheckNote: string | undefined;
+    const checkStepNote = (...notes: (string | undefined)[]) => [textCheckNote, ...notes].filter(Boolean).join(' · ') || undefined;
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
       // The findings (and the impact map) writers relied on are evidence for the edit too: it must not strip them.
       research: findingsBlock([...(research?.findings.values() ?? [])].flat(), [...(research?.sources.values() ?? [])].flat()) + (impactSection ? `\n\n${impactSection}` : ''),
       model, effort, instructions, signal,
       generate: (options) => providerWithin(provider, 'explanation').generate(options),
+      onTimeout: () => {
+        textCheckNote = 'Text check timed out; sections kept as written';
+        explanationBuilds.event(reviewId, { type: 'grounding', note: textCheckNote });
+      },
     });
     // Grounding (lib/explanation-grounding-pass.ts): named code must be in the section's sources (its writer's context,
     // and the source the text edit read). One rewrite for a section that fails, then its unsupported sentences go.
@@ -5087,7 +5094,7 @@ async function runExplanationGeneration(
     let groundingStats = groundedSections.stats;
     // The overview's own removals, apart from the sections': its "Can't tell" item shows only where its text does.
     let overviewGroundingRemoved = 0;
-    const sectionsNote = groundingActivityNote(groundingStats);
+    const sectionsNote = checkStepNote(groundingActivityNote(groundingStats));
     if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
     // Kept sections join after the text check, which reads only the sections written now.
     const written = resolvedSlides.length;
@@ -5141,7 +5148,7 @@ async function runExplanationGeneration(
       finalSummary = groundedOverview.sections[0].narrative;
       groundingStats = addGroundingStats(groundingStats, groundedOverview.stats);
       overviewGroundingRemoved = groundedOverview.stats.removed;
-      const note = groundingActivityNote(groundingStats);
+      const note = checkStepNote(groundingActivityNote(groundingStats));
       if (note) explanationBuilds.event(reviewId, { type: 'grounding', note });
     }
     if (aiResult) aiResult.summary = finalSummary;
@@ -5259,7 +5266,7 @@ async function runExplanationGeneration(
     const excerptCounts = excerptTally.counts();
     const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
     if (excerptNote)
-      explanationBuilds.event(reviewId, { type: 'grounding', note: [groundingActivityNote(groundingStats), excerptNote].filter(Boolean).join(' · ') });
+      explanationBuilds.event(reviewId, { type: 'grounding', note: checkStepNote(groundingActivityNote(groundingStats), excerptNote) ?? excerptNote });
 
     // Diagrams (docs/diagrams.md): the ones still drawing get a grace after the writers (DIAGRAM_GRACE_MS), then stop
     // as not drawn. Each place keeps what was drawn, and a plan for what can still be drawn (On request, a usage
