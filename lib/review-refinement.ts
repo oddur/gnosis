@@ -1,6 +1,14 @@
 import type { IndexedHunk } from './diff-parse';
 import type { GenerateOptions } from './provider';
 import { prioritizeDiff, REVIEW_CONTEXT_BUDGET } from './prompt-budget';
+import {
+  checkProseMeaning,
+  meaningIssueOf,
+  meaningRejection,
+  meaningSources,
+  type MeaningCounts,
+  type MeaningSources,
+} from './prose-meaning-checks';
 import { REVIEW_PROSE_DIRECTIVE } from './review-overview';
 
 interface ExplanationText {
@@ -19,6 +27,7 @@ Apply these style rules only to sentences you change or add; leave every other s
 - Keep the essential causal connection: what changes, how it works, and the boundary that matters. These are questions to answer when relevant, not mandatory headings or a template.
 - Keep one complete, supported explanation of every consequential relationship. When deleting a duplicate elsewhere, preserve the existing occurrence that carries the explanation. Do not rely on another proposed edit to add its replacement. Retain exact bounds, exceptions, and component boundaries that change the reader's interpretation.
 - Cut a sentence only if the reader can still explain the behavior and its limits without it. Tests belong here when their setup or assertion supplies distinct evidence; do not repeat the production rule just to mention its test. Ordinary configuration values and output names need no prose unless they explain a consequence.
+- When you change a sentence, keep its meaning words: every negation (not, never, no, nothing, none, without, "fails to"), every hedge (may, usually, often, typically, generally, likely, probably, sometimes) and every condition (unless, if, when, by default, only, except). Never make a claim stronger: no modal made stronger ("may" or "should" to "must" or "will", "should not" to "cannot"), no hedge dropped, and no "always", "every", "all", "any" or "guaranteed" added unless the source says it. Narrowing is fine: a weaker modal ("fails" to "may fail"), or an "if", "when" or "unless" the source supports; add "only" or "except" only when the source says it. Add no number the source does not show, and keep each number with its own claim. An edit that breaks this is discarded.
 - Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory or shorten to a word count. Keep connected reasoning in paragraphs, and use a list only for parallel items.
 - Do not add routine disclaimers about tests not being run, paths not covered, or behavior at other times. State what a test asserts. Mention a limitation only when the reader would otherwise misunderstand the actual change.
 - Keep every \`\`\`excerpt fenced block byte-for-byte, in its place beside the text it illustrates. You may remove one with its paragraph; never add, edit, or move one.
@@ -69,7 +78,10 @@ function numberSourceEvidence(source: string): string {
     .join('\n');
 }
 
-/** Each chapter edit is atomic; a bad edit cannot discard valid edits to other chapters. */
+/**
+ * Each chapter edit is atomic; a bad edit cannot discard valid edits to other chapters. An edit that changes meaning (a
+ * modal word, a lost condition, a new number: lib/prose-meaning-checks.ts) is rejected too, and the chapter kept.
+ */
 export function applyExplanationEdits<T extends ExplanationText>(
   drafts: T[],
   value: unknown,
@@ -87,6 +99,7 @@ export function applyExplanationEdits<T extends ExplanationText>(
   }
   const normalizedSource = quotedSource(source);
   const sourceLines = source.split('\n');
+  let known: MeaningSources | undefined;
   for (const edit of value.edits as unknown[]) {
     try {
       if (!object(edit) || !Number.isInteger(edit.chapter)) throw Error('Invalid chapter index');
@@ -124,6 +137,11 @@ export function applyExplanationEdits<T extends ExplanationText>(
         if (typeof edit.narrative !== 'string' || !edit.narrative.trim() || edit.narrative.length > 12000)
           throw Error('Invalid edited narrative');
         updated.narrative = edit.narrative.trim();
+        const problem = checkProseMeaning(drafts[index].narrative, updated.narrative, {
+          sources: (known ??= meaningSources(source)),
+          mode: 'narrow',
+        });
+        if (problem) throw Error(meaningRejection(problem));
       }
       result[index] = updated;
     } catch (error) {
@@ -219,11 +237,16 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
       .trim()
       .replace(/^```(?:json)?\s*/, '')
       .replace(/\s*```$/, '');
+    const meaning: MeaningCounts = {};
     const result = applyExplanationEdits(options.drafts, JSON.parse(json) as unknown, source, (chapter, reason) => {
+      const issue = meaningIssueOf(reason);
+      if (issue) meaning[issue] = (meaning[issue] ?? 0) + 1;
       console.warn(`[explanation-edit] Skipped chapter ${chapter === null ? 'unknown' : chapter + 1}: ${reason}`);
     });
+    const kept = Object.entries(meaning).map(([issue, count]) => `${issue} ${count}`);
     console.log(
-      `[explanation-edit] Updated ${result.filter((chapter, i) => chapter !== options.drafts[i]).length} chapter(s)`
+      `[explanation-edit] Updated ${result.filter((chapter, i) => chapter !== options.drafts[i]).length} chapter(s)` +
+        (kept.length ? `; kept the original where an edit changed meaning (${kept.join(', ')})` : '')
     );
     return result;
   } catch (error) {

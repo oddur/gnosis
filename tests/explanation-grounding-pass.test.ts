@@ -86,7 +86,10 @@ void test('a rewrite that still names ungrounded code: those sentences are remov
   assert.equal(result.stats.rewritten, 0);
   assert.equal(result.stats.removed, 2);
   // Each section's own counts, for its "Can't tell" line.
-  assert.deepEqual(result.perSection.map((stats) => stats.removed), [2]);
+  assert.deepEqual(
+    result.perSection.map((stats) => stats.removed),
+    [2]
+  );
 });
 
 void test('fail closed: a failed, timed-out or unusable rewrite removes the sentences', async () => {
@@ -363,4 +366,84 @@ void test('local tool mode counts as web access too; tools and sources are repor
 
 void test('writers are told to mark illustrative values as examples', () => {
   assert.match(REVIEW_PROSE_DIRECTIVE, /illustrative value[^\n]*"for example"/);
+});
+
+void test('a rewrite that narrows a claim with "only" is kept', async () => {
+  const before = { narrative: '`PriceCache` should reuse `inflight` requests and calls `warmAll` on start.' };
+  const narrowed = '`PriceCache` should reuse `inflight` requests only for concurrent reads of one SKU.';
+  // "only" narrows a claim when the source prose says it.
+  const briefed = {
+    ...sources,
+    context: ['<narrative_brief>Only concurrent reads of one SKU share a fetch.</narrative_brief>'],
+  };
+  const { options } = stub([JSON.stringify({ narrative: narrowed })]);
+  const result = await groundExplanationSections([{ draft: before, sources: briefed }], options);
+  assert.equal(result.sections[0].narrative, narrowed);
+  assert.equal(result.stats.rewritten, 1);
+  assert.equal(result.stats.meaningFlagged, undefined);
+  // With no "only" in the sources, the rewrite is still kept, and flagged.
+  const flagged = stub([JSON.stringify({ narrative: narrowed })]);
+  const plain = await groundExplanationSections([{ draft: before, sources }], flagged.options);
+  assert.equal(plain.sections[0].narrative, narrowed);
+  assert.deepEqual(plain.stats.meaningFlagged, { condition: 1 });
+});
+
+void test('grounding only reports the meaning checks: a flagged rewrite is kept and counted, never removed', async (t) => {
+  const before = {
+    narrative:
+      'Concurrent reads of one SKU should share a request. `PriceCache` keeps them in `inflight`. It calls `warmAll`.',
+  };
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const [narrative, reason] of [
+    ['Concurrent reads of one SKU must share a request. `PriceCache` keeps them in `inflight`.', 'modal'],
+    [
+      'Concurrent reads of one SKU should share a request. `PriceCache` keeps them in `inflight` for 90 seconds.',
+      'number',
+    ],
+  ] as const) {
+    warn.mock.resetCalls();
+    const { calls, options } = stub([JSON.stringify({ narrative })]);
+    const result = await groundExplanationSections([{ draft: before, sources }], options);
+    assert.equal(calls.length, 1);
+    assert.equal(result.sections[0].narrative, narrative, 'the rewrite is kept');
+    assert.equal(result.stats.rewritten, 1);
+    assert.equal(result.stats.removed, 0);
+    assert.deepEqual(result.stats.meaningFlagged, { [reason]: 1 });
+    assert.match(groundingActivityNote(result.stats) ?? '', /1 rewrite flagged for a possible meaning change/);
+    assert.doesNotMatch(groundingActivityNote(result.stats) ?? '', /refused/);
+    // One brief console line with the reason and the changed sentence, never the whole section.
+    const lines = warn.mock.calls.map((call) => String(call.arguments[0])).filter((line) => /flagged/.test(line));
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], new RegExp(`\\(${reason}\\)`));
+    assert.ok(lines[0].length < 500);
+    assert.doesNotMatch(lines[0], /It calls/);
+  }
+});
+
+void test('a rewrite that brings back a value only a deleted line shows is kept and flagged', async () => {
+  const diff = `--- src/cache/price-cache.ts (modified) [h1]
+@@ -1,3 +1,3 @@
+-  private ttlMinutes = 10;
++  private ttlMinutes = 5;
+`;
+  const before = { narrative: 'Prices stay cached for 5 minutes. `PriceCache` also calls `warmAll`.' };
+  const { options } = stub([JSON.stringify({ narrative: 'Prices stay cached for 10 minutes.' })]);
+  const result = await groundExplanationSections([{ draft: before, sources: { diff: [diff] } }], options);
+  assert.equal(result.sections[0].narrative, 'Prices stay cached for 10 minutes.');
+  assert.deepEqual(result.stats.meaningFlagged, { number: 1 });
+});
+
+void test('the verification note reads back and shows rewrites flagged for a possible meaning change', () => {
+  const grounding = { checked: 2, grounded: 1, rewritten: 2, removed: 0, ungrounded: 2, meaningFlagged: { modal: 2 } };
+  const read = readVerification({ head: 'abc1234', context: {}, grounding });
+  assert.deepEqual(read?.grounding.meaningFlagged, { modal: 2 });
+  const note = verificationNote({ head: 'abc1234', context: {}, grounding });
+  assert.match(note, /2 rewrites flagged for a possible meaning change/);
+  assert.doesNotMatch(note, /refused/);
+  const old = readVerification({
+    head: 'abc1234',
+    context: {},
+    grounding: { ...grounding, meaningFlagged: { modal: -1 } },
+  });
+  assert.equal(old?.grounding.meaningFlagged, undefined);
 });
