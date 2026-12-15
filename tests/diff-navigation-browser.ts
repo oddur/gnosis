@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
@@ -54,9 +55,9 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(window.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait("!!document.querySelector('.review-image-diff')");
     // Wait for automatic preparation, not a machine-dependent idle delay. A prepared commit needs no IPC: it shows without
     // reading its comparison again and without a loading phase, which is checked once it has settled. The time from the
@@ -144,7 +145,7 @@ void app.whenReady().then(async () => {
       /Introduce the queue/,
       'The latest commit selection wins'
     );
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await js(`(()=>{const manifest=window.electronAPI.getPrChanges,read=window.electronAPI.getPrChangeFile;
       window.unsupportedReads=[];window.openedURLs=[];

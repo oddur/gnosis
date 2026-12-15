@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,11 +49,10 @@ void app.whenReady().then(async () => {
     await js("document.title='Gnosis — dependency graph checks'");
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
-    await press('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')", 'the PR page');
-    await press('Changes');
-    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Changes'", 'the Changes tab');
+    await clickControl(win.webContents, 'changes');
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'the Changes tab');
     const graphButton = "document.querySelector('.changes-toolbar button[aria-label=Dependencies]')";
     await wait(`!!${graphButton}`, 'the Dependencies button');
     await js(`${graphButton}.click()`);
@@ -139,8 +139,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph&theme=light`);
     await waitForWorkbenchQueue(win.webContents);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')", 'Open AI explanation');
-    await press('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')", 'the reader');
     const overview = "document.querySelector('.explanation-introduction')";
     await wait(drawn('dependencies-modules', overview), 'the overview graph');
@@ -159,10 +158,9 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?dependency-graph=hubs&theme=light`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
-    await press('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()==='Explanation')", 'the Explanation tab');
-    await press('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait(drawn('dependencies-modules', overview), 'the overview of the hub fixture');
     const hubs = card('dependencies-modules', overview);
     const hubNodes = await js<string[]>(`[...${hubs}.querySelectorAll('svg g.node .nodeLabel')].map(l=>l.textContent.split(/Added|Removed|Changed|Moved|Old place/)[0].trim())`);

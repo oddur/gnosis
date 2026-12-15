@@ -98,6 +98,7 @@ export function FileEditor({
       className="conflict-file-edit"
       data-conflict-file-editor=""
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();

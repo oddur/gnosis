@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -63,8 +64,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(window.webContents, 'openPr');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-header, .file-filter-hidden')");
   };
   try {
@@ -98,7 +99,7 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelector('.changes-progress')?.textContent.includes('1 / 5')");
     assert.equal(await js("!!document.querySelector('.commit-viewed-complete')"), false);
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row') && !!document.querySelector('.changes-file-header')");
     await wait('window.deepAll(\'[data-item-path="src/worker.ts"]\').length>0');
     assert.equal(
@@ -107,7 +108,7 @@ void app.whenReady().then(async () => {
       'Filters shared across tabs'
     );
     await capture('commits');
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-header')");
     await pop();
     await click('Show hidden files');
@@ -199,13 +200,13 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     // Entirely hidden stack members retain identity and a reveal action.
     await toggle(0);
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded'))");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack');
-    await click('Changes');
+    await clickControl(window.webContents, 'openStack');
+    await clickControl(window.webContents, 'changes');
     await wait("document.querySelector('.file-filter-group')?.textContent.includes('PR #120')");
     assert.match(await js<string>("document.querySelector('.file-filter-group').textContent"), /1 file hidden/);
     await capture('stack');
@@ -245,7 +246,7 @@ void app.whenReady().then(async () => {
     await close();
     await wait("![...document.querySelectorAll('.changes-file-tree')].some(e=>e.getClientRects().length)");
     await capture('extensions-empty');
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row')");
     await wait("document.querySelector('[aria-label=\"Filter files\"]')?.textContent.includes('7 hidden')");
     await pop();
@@ -285,13 +286,13 @@ void app.whenReady().then(async () => {
     await wait("window.electronAPI.loadFileFilters().then(s=>s.hiddenExtensions.includes('.ts'))");
     if (await js("!!document.querySelector('.file-extension-popup')")) await click('Done');
     await close();
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded'))");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack');
-    await click('Commits');
+    await clickControl(window.webContents, 'openStack');
+    await clickControl(window.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row')");
     await pop();
     await click('File extensions');

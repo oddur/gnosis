@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -27,7 +28,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.workbench-connect')");
     await wait("!!document.querySelector('.getting-started-guide')");
     assert.equal(await js("!!document.querySelector('.setup-dialog, .github-auth-dialog')"), false);
-    await wait("document.querySelectorAll('.sample-row').length===4");
+    await wait("document.querySelectorAll('.sample-row').length===5");
     assert.equal(await js("!!document.querySelector('.example-review')"), false, 'sample diffs load on demand');
     await js(`window.generationCalls=0; window.statusCalls=0; window.metadataReads=0;
       const metadata=window.electronAPI.getPrMetadata;
@@ -41,11 +42,47 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.getting-started-setup').open"), false);
     assert.equal(await js("document.querySelector('.workbench-connect').closest('.getting-started') !== null"), true);
     await capture('light');
+    const sampleView = (name: string) => js(`[...document.querySelectorAll('.example-views button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}).click()`);
+    const guideStep = (step: number | 'complete') => wait(`document.querySelector('.sample-guide')?.dataset.step==='${step}'`);
+    await click('Take a guided review');
+    await guideStep(1);
+    await sampleView('Explanation');
+    await guideStep(2);
+    await click('Find commit P');
+    await guideStep(3);
+    const parentNode = "document.querySelector('.stack-sample [data-diagram-id=squash-history] .dg-linked[data-node=P]')";
+    await wait('!!' + parentNode);
+    await js(`${parentNode}.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))`);
+    await wait("document.querySelector('.sample-change .example-file')?.textContent==='lib/stack-ancestry.ts'");
+    await guideStep(4);
+    await click('Back to queue');
+    await wait("document.activeElement?.textContent.trim()==='Resume guided review'");
+    await click('Resume guided review');
+    await guideStep(4);
+    await click('Show inline notes');
+    await guideStep(5);
+    await wait("document.querySelector('.sample-change')?.textContent.includes('Finding the old ID')");
+    await js("document.querySelector('.sample-change .example-file-bar input').click()");
+    await guideStep('complete');
+    await wait("document.querySelector('.sample-changes [role=status]')?.textContent.includes('1 of 7')");
+    await sampleView('Explanation');
+    await wait("document.querySelector('.stack-sample .explanation-file-progress')?.textContent.includes('1/7')");
+    await click('Back to queue');
+    await wait("document.activeElement?.textContent.trim()==='Take a guided review'");
+    await js(`document.querySelector('[data-sample="500"]').click()`);
+    await wait("document.querySelector('.example-file')?.textContent==='retries.ts'");
+    await js("document.querySelector('.example-file-bar input').click()");
+    await wait("document.querySelector('.example-progress')?.textContent.includes('1 of 2 files viewed')");
+    await click('Show test');
+    await wait("document.querySelector('.example-file')?.textContent==='retries.test.ts' && !document.querySelector('.example-file-bar input').checked");
+    await js("document.querySelector('.example-file-bar input').click()");
+    await wait("document.querySelector('.example-progress')?.textContent.includes('Sample complete')");
+    await click('Finish sample');
+    await wait("document.activeElement?.getAttribute('aria-label')==='Pull request URL'");
     await js("document.documentElement.classList.add('dark')");
-    await js("document.querySelector('.sample-row').click()");
+    await js(`document.querySelector('[data-sample="428"]').click()`);
     await wait("document.querySelector('.example-file')?.textContent==='src/dispatch.ts' && !!document.querySelector('.example-review .inline-code-explanation')");
     await js("document.querySelector('.example-file-bar input').click()");
-    const sampleView = (name: string) => js(`[...document.querySelectorAll('.example-views button')].find(b=>b.textContent.trim()===${JSON.stringify(name)}).click()`);
     await sampleView('Overview');
     await wait("!!document.querySelector('.example-content h3') && !document.querySelector('.example-patch')");
     await sampleView('Changes');
@@ -79,6 +116,7 @@ void app.whenReady().then(async () => {
     await paste('not a PR');
     await click('Open this PR');
     await wait("document.activeElement.getAttribute('aria-describedby')==='pr-url-error'");
+    assert.equal(await js("document.querySelector('#pr-url-error').textContent.includes('https://github.com/owner/repo/pull/123')"), true);
     assert.equal(await js('window.metadataReads'), 0);
     await paste('https://github.com/klang/engine/pull/120/files#diff');
     await wait("!document.querySelector('#pr-url-error')");
@@ -112,12 +150,22 @@ void app.whenReady().then(async () => {
     await click('AI setup');
     await wait("!!document.querySelector('#ai-setup-title')");
     await js("document.querySelector('[data-slot=dialog-close]').click()");
+    // Replaying the sample from a real PR leaves its active tab intact.
+    await js(chooseWorkspaceMenuItem('[aria-label="Try a sample review"]'));
+    await wait("document.querySelector('.sample-replay .explanation-file-progress')?.textContent.includes('0/7')");
+    await sampleView('Start guide');
+    await guideStep(1);
+    await wait("document.activeElement?.matches('.sample-guide-actions button:first-child')");
+    await click('Skip guide');
+    await wait("!document.querySelector('.sample-guide') && document.activeElement?.matches('.sample-replay .example-views [aria-pressed=true]')");
+    await js("document.querySelector('.sample-replay [data-slot=dialog-close]').click()");
+    await wait("!document.querySelector('.sample-replay') && document.activeElement?.matches('.workspace-menu-trigger') && !!document.querySelector('.pr-summary-content[data-state=active]')");
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Run setup again');
     await wait("!!document.querySelector('.setup-dialog') && !!document.querySelector('.pr-summary-page')");
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.getting-started')");
     // Expand only the setup needed, and keep each recovery route usable.
     await js("document.querySelector('.getting-started-setup summary').click()");
@@ -140,10 +188,10 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('#ai-setup-title')");
     await click('Run setup again →');
     await wait("!document.querySelector('#ai-setup-title') && !!document.querySelector('.setup-dialog')");
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
     // The previously visited signed-out PR can still have a sign-in button in a hidden workspace.
-    const connect = '[data-workspace-active=true] .getting-started .workbench-connect button';
+    const connect = '[data-workspace-active=true] .getting-started .workbench-connect button:not(.getting-started-guide)';
     await wait(`document.querySelector('${connect}')?.checkVisibility()`);
     await js(`document.querySelector('${connect}').click()`);
     await wait("!!document.querySelector('.github-auth-dialog')");
@@ -173,7 +221,7 @@ void app.whenReady().then(async () => {
       true
     );
     await js(
-      "[...document.querySelectorAll('.workbench-help summary')].find(s=>s.textContent==='Code and explanations').click()"
+      "document.querySelector('.workbench-help [data-help=explanations] summary').click()"
     );
     const unzoomed = await js<number>('innerWidth');
     win.webContents.setZoomFactor(2);

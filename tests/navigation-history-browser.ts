@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { attachWindowHistoryNavigation } from '../src/window-history-navigation';
 import assert from 'node:assert/strict';
@@ -16,10 +17,6 @@ void app.whenReady().then(async () => {
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const wait = (code: string, attempts = 200) =>
     waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, attempts * 50) });
-  const click = (label: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
-    );
   attachWindowHistoryNavigation(win, (direction) => {
     void js(`window.dispatchEvent(new CustomEvent('fixture-history-navigate',{detail:${direction}}))`);
   });
@@ -59,20 +56,20 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')");
     const original = await title();
     await js(
       '(()=>{window.historyFilterWrites=0;const save=window.electronAPI.workbenchSetFilters;window.electronAPI.workbenchSetFilters=(...args)=>{window.historyFilterWrites++;return save(...args)}})()'
     );
-    await click('Changes');
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
-    await click('Commits');
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Commits'");
+    await clickControl(win.webContents, 'changes');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='changes'");
+    await clickControl(win.webContents, 'commits');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='commits'");
     await mouse(3);
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='changes'");
     await mouse(3);
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Conversation'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='summary'");
     await mouse(3);
     await wait("!!document.querySelector('.queue-list')?.checkVisibility()");
     assert.ok(
@@ -80,7 +77,7 @@ void app.whenReady().then(async () => {
       'Queue selection survives Back'
     );
     await mouse(4);
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Conversation'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='summary'");
     assert.equal(await title(), original);
     assert.equal(
       await js('window.historyFilterWrites'),
@@ -97,18 +94,18 @@ void app.whenReady().then(async () => {
     await js(
       "window.dispatchEvent(new KeyboardEvent('keydown',{key:']',code:'BracketRight',metaKey:true,bubbles:true,cancelable:true}))"
     );
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='changes'");
     await js(
       "window.dispatchEvent(new KeyboardEvent('keydown',{key:'[',code:'BracketLeft',metaKey:true,bubbles:true,cancelable:true}))"
     );
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Conversation'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='summary'");
     await mouse(3);
     await wait("!!document.querySelector('.queue-list')?.checkVisibility()");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()"
     );
-    await click('Open PR');
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Conversation'");
+    await clickControl(win.webContents, 'openPr');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='summary'");
     const another = await title();
     assert.notEqual(another, original);
     await mouse(4);
@@ -171,7 +168,7 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("!!document.querySelector('.pr-overview-tabs') && !document.querySelector('.recent-history-menu')");
     assert.equal(await title(), original);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('History view')).click()");
@@ -179,7 +176,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='changes'");
     // After a reload the restored tab may show a PR; the queue only has to exist.
     await reloadWorkbenchPage(win, "document.querySelector('.queue-list')");
     await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");

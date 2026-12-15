@@ -881,18 +881,18 @@ function PrSummaryContent({
         </header>}</PrEntryActions>
         <div className="pr-workspace-navigation" ref={navigationRow}>
         {scopeStack && onScopeChange && <nav className="stack-scope-bar" aria-label="Stack navigation">
-          {parentStack ? <Button variant="ghost" size="sm" className="stack-back" aria-label="Back to stack" onClick={() => changeScope(parentStack.id)}><ChevronLeft size={15} aria-hidden="true" /><SubjectIcon kind="stack" />Stack</Button> : null}
+          {parentStack ? <Button variant="ghost" size="sm" className="stack-back" data-pr-link={first.url} data-pr-stack aria-label="Back to stack" onClick={() => changeScope(parentStack.id)}><ChevronLeft size={15} aria-hidden="true" /><SubjectIcon kind="stack" />Stack</Button> : null}
           <SearchableSelect label="Review scope" value={item.subject.id} triggerLabel={stacked ? 'Whole stack' : `#${first.number} · ${scopeStack.members.findIndex(m => m.url === first.url) + 1} of ${scopeStack.members.length}`} options={stackScopeChoices(scopeStack)} onValueChange={changeScope} popupBoundary="viewport" popupClassName="stack-scope-popup" />
         </nav>}
         <Tabs.List className="pr-overview-tabs" aria-label="PR tabs">
-          <Tabs.Trigger value="summary"><WorkspaceIcon tab="summary" /><PrTabLabel>Conversation</PrTabLabel></Tabs.Trigger>
-          <Tabs.Trigger value="changes" data-tour="changes" {...tabIntentHandlers('changes')}><WorkspaceIcon tab="changes" /><PrTabLabel>Changes</PrTabLabel></Tabs.Trigger>
-          <Tabs.Trigger value="commits" {...tabIntentHandlers('commits')}><WorkspaceIcon tab="commits" /><PrTabLabel>Commits</PrTabLabel></Tabs.Trigger>
-          <Tabs.Trigger value="checks" {...tabIntentHandlers('checks')}><WorkspaceIcon tab="checks" /><PrTabLabel>Checks</PrTabLabel>{checkTotals.attention > 0 && <span className="checks-tab-count" title={`${checkTotals.attention} failing`}>{checkTotals.attention}</span>}</Tabs.Trigger>
-          <Tabs.Trigger value="explanation" data-tour="explanation"><WorkspaceIcon tab="explanation" /><PrTabLabel>Explanation</PrTabLabel></Tabs.Trigger>
-          {worktreeLinked && <Tabs.Trigger value="worktree" data-pr-worktree-tab=""><WorkspaceIcon tab="worktree" /><PrTabLabel>Worktree</PrTabLabel></Tabs.Trigger>}
-          <Tabs.Trigger value="brief"><WorkspaceIcon tab="brief" /><PrTabLabel>Local notes</PrTabLabel>{brief.comments.length > 0 && <span className="brief-tab-count">{brief.comments.length}</span>}</Tabs.Trigger>
-          {conflictsOpen && <Tabs.Trigger value="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
+          <Tabs.Trigger value="summary" data-pr-tab="summary"><WorkspaceIcon tab="summary" /><PrTabLabel>Conversation</PrTabLabel></Tabs.Trigger>
+          <Tabs.Trigger value="changes" data-pr-tab="changes" data-tour="changes" {...tabIntentHandlers('changes')}><WorkspaceIcon tab="changes" /><PrTabLabel>Changes</PrTabLabel></Tabs.Trigger>
+          <Tabs.Trigger value="commits" data-pr-tab="commits" {...tabIntentHandlers('commits')}><WorkspaceIcon tab="commits" /><PrTabLabel>Commits</PrTabLabel></Tabs.Trigger>
+          <Tabs.Trigger value="checks" data-pr-tab="checks" {...tabIntentHandlers('checks')}><WorkspaceIcon tab="checks" /><PrTabLabel>Checks</PrTabLabel>{checkTotals.attention > 0 && <span className="checks-tab-count" title={`${checkTotals.attention} failing`}>{checkTotals.attention}</span>}</Tabs.Trigger>
+          <Tabs.Trigger value="explanation" data-pr-tab="explanation" data-tour="explanation"><WorkspaceIcon tab="explanation" /><PrTabLabel>Explanation</PrTabLabel></Tabs.Trigger>
+          {worktreeLinked && <Tabs.Trigger value="worktree" data-pr-tab="worktree" data-pr-worktree-tab=""><WorkspaceIcon tab="worktree" /><PrTabLabel>Worktree</PrTabLabel></Tabs.Trigger>}
+          <Tabs.Trigger value="brief" data-pr-tab="brief"><WorkspaceIcon tab="brief" /><PrTabLabel>Local notes</PrTabLabel>{brief.comments.length > 0 && <span className="brief-tab-count">{brief.comments.length}</span>}</Tabs.Trigger>
+          {conflictsOpen && <Tabs.Trigger value="conflicts" data-pr-tab="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
         </Tabs.List>
         {headerActions}
         {/* Kept tabs can retain their portals while suspended. Detach the old target on every tab switch. */}

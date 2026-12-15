@@ -1,3 +1,5 @@
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { tabLink } from '../lib/workspace-links';
 import { paletteExcerpt, paletteFilters, paletteSections, type PaletteFilter } from '../lib/command-palette';
 import { sourceForPath } from '../lib/workbench';
 import { loadExplanation } from '../lib/explanation-workspace';
@@ -147,6 +149,7 @@ export function GlobalCommandPalette({
   commands: AppCommand[];
   navigate: (destination: SearchDestination) => Promise<void>;
 }) {
+  const tabs = useWorkspaceNavigation();
   const [query, setQuery] = useState(''),
     [value, setValue] = useState(''),
     [result, setResult] = useState<LocalSearchResponse | null>(null);
@@ -154,8 +157,9 @@ export function GlobalCommandPalette({
   const [pending, setPending] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const link = (target: SearchDestination) => tabLink(busy ? null : tabs, target, onClose);
   const [searchAttempt, setSearchAttempt] = useState(0);
-  const [localSearchFailed, setLocalSearchFailed] = useState(false);
+  const [localSearchError, setLocalSearchError] = useState('');
   const [includeBots, setIncludeBots] = useState(false),
     [expanded, setExpanded] = useState(new Set<string>());
   const [remote, setRemote] = useState<PrSearchResult[] | null>(null),
@@ -224,7 +228,7 @@ export function GlobalCommandPalette({
     if (!open) return;
     const id = ++sequence.current;
     setError('');
-    setLocalSearchFailed(false);
+    setLocalSearchError('');
     if (commandOnly) {
       setPending(false);
       return;
@@ -248,10 +252,9 @@ export function GlobalCommandPalette({
           })
           .catch((e: unknown) => {
             if (id === sequence.current) {
-              setError(e instanceof Error ? e.message : String(e));
+              setLocalSearchError(`Local search failed. ${e instanceof Error ? e.message : String(e)}`);
               setPending(false);
               setResult(null);
-              setLocalSearchFailed(true);
             }
           });
       },
@@ -303,6 +306,7 @@ export function GlobalCommandPalette({
       size="sm"
       variant="outline"
       disabled={busy}
+      {...link({ kind: 'review', reviewId: resumeId })}
       onClick={() => void run(() => navigate({ kind: 'review', reviewId: resumeId }), selected?.document)}
     >
       Resume review
@@ -361,7 +365,7 @@ export function GlobalCommandPalette({
       if (doc) remember(account.current, doc.id);
       onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn’t complete this action. ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       actionPending.current = false;
       setBusy(false);
@@ -388,7 +392,7 @@ export function GlobalCommandPalette({
         }
       }
     } catch (e) {
-      if (id === remoteSequence.current) setError(e instanceof Error ? e.message : String(e));
+      if (id === remoteSequence.current) setError(`GitHub search failed. ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       if (id === remoteSequence.current) {
         remoteInFlight.current = false;
@@ -533,7 +537,7 @@ export function GlobalCommandPalette({
               onPointerMove={() => {
                 selectionTouched.current = true;
               }}
-              aria-busy={pending || busy}
+              aria-busy={pending || remotePending || busy}
             >
               {searching && !pending && result && result.total > counts.All && (
                 <p className="global-command-limit">
@@ -549,6 +553,7 @@ export function GlobalCommandPalette({
                         return (
                           <CommandItem
                             key={doc.id}
+                            {...link(doc.destination)}
                             value={doc.id}
                             title={doc.title}
                             disabled={busy}
@@ -597,7 +602,7 @@ export function GlobalCommandPalette({
                   <LoadingIndicator>Searching this computer…</LoadingIndicator>
                 </CommandItem>
               )}
-              {!pending && !groups.length && !filteredCommands.length && !(showRemote && remote?.length) && (
+              {!pending && !localSearchError && !groups.length && !filteredCommands.length && !(showRemote && (remotePending || remote)) && (
                 <CommandItem disabled value="no-results" className="global-command-empty">
                   <Search size={22} />
                   <strong>
@@ -640,6 +645,7 @@ export function GlobalCommandPalette({
                   {remoteRows?.map((row) => (
                     <CommandItem
                       key={row.url}
+                      {...link({ kind: 'home', url: row.url })}
                       value={`remote:${row.url}`}
                       disabled={busy}
                       onSelect={() => void run(() => navigate({ kind: 'home', url: row.url }))}
@@ -715,6 +721,7 @@ export function GlobalCommandPalette({
                         return (
                           <button
                             key={doc.id}
+                            {...link(doc.destination)}
                             type="button"
                             className="global-command-related"
                             disabled={busy}
@@ -732,7 +739,7 @@ export function GlobalCommandPalette({
                       })}
                     </div>
                     <div className="global-command-preview-actions">
-                      <Button size="sm" disabled={busy} onClick={openSelected}>
+                      <Button size="sm" disabled={busy} {...link(selected.document.destination)} onClick={openSelected}>
                         Open{' '}
                         {selected.document.destination.kind === 'home' ||
                         ['pr', 'stack'].includes(selected.document.kind)
@@ -775,7 +782,7 @@ export function GlobalCommandPalette({
                         title={selectedRemote.title}
                       />
                     </p>
-                    <Button size="sm" disabled={busy} onClick={openSelected}>
+                    <Button size="sm" disabled={busy} {...link({ kind: 'home', url: selectedRemote.url })} onClick={openSelected}>
                       Open PR
                     </Button>
                   </>
@@ -783,20 +790,19 @@ export function GlobalCommandPalette({
               </aside>
             )}
           </div>
-          {error && (
+          {localSearchError && (
             <div className="global-command-error" role="alert">
-              <span>{error}</span>
-              {localSearchFailed && (
-                <button
-                  type="button"
-                  className="ml-3 underline underline-offset-2"
-                  onClick={() => setSearchAttempt((n) => n + 1)}
-                >
-                  Retry local search
-                </button>
-              )}
+              <span>{localSearchError}</span>
+              <button
+                type="button"
+                className="ml-3 underline underline-offset-2"
+                onClick={() => setSearchAttempt((n) => n + 1)}
+              >
+                Retry local search
+              </button>
             </div>
           )}
+          {error && <div className="global-command-error" role="alert">{error}</div>}
           {!commandOnly && !!result?.warnings.length && (
             <details className="global-command-warning">
               <summary>
@@ -836,10 +842,11 @@ export function GlobalCommandPalette({
                 size="sm"
                 variant="ghost"
                 disabled={remotePending || busy}
+                {...(isPrUrl && !remotePending ? link({ kind: 'home', url: term }) : {})}
                 onClick={() => (isPrUrl ? void run(() => navigate({ kind: 'home', url: term })) : void searchGitHub())}
               >
                 {remotePending ? <Loader2 size={13} className="animate-spin" /> : <Globe size={13} />}{' '}
-                {isPrUrl ? 'Open PR URL' : 'Search GitHub…'}
+                {isPrUrl ? 'Open PR URL' : remotePending ? 'Searching GitHub…' : 'Search GitHub…'}
               </Button>
             )}
             {!searching && resume}

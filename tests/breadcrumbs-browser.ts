@@ -1,3 +1,4 @@
+import { clickControl, controls } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -60,9 +61,9 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait('!!document.querySelector(\'[aria-label="Review location"]\')');
-    const rootLabel = () => js<string>("document.querySelector('[data-slot=breadcrumb-list] button').textContent");
+    const rootLabel = () => js<string>(`document.querySelector('${controls.origin}').textContent`);
     assert.equal(await rootLabel(), 'Review queue');
     const rowHeight = await js<number>(
       "document.querySelector('.pr-summary-toolbar-inner').getBoundingClientRect().height"
@@ -106,7 +107,7 @@ void app.whenReady().then(async () => {
     await choose('Commit', 'a'.repeat(40));
     await wait("document.querySelector('.commit-row[aria-pressed=true]')?.textContent.includes('aaaaaaa')");
     await capture('commits-1280');
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait(`document.querySelector('[aria-label="File in comparison"]')?.value===${JSON.stringify(worker)}`);
     // Subject switch retains Changes; returning restores the selected file.
     const standalone = await js<string>(
@@ -145,13 +146,13 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.breadcrumb-overflow-menu')");
     win.setSize(1280, 800);
     await wait('innerWidth>640');
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
     await choose('Explanation section', '2');
     await wait("document.querySelector('[aria-label=\"Explanation section\"]').value==='2'");
     assert.equal(await js('!!document.querySelector(\'.review-toolbar [aria-label="Explanation section"]\')'), false);
     await capture('stack-explanation-1280');
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait('!!document.querySelector(\'[aria-label="File in comparison"]\')');
     assert.equal(
       await js('!!document.querySelector(\'.review-breadcrumbs [aria-label="Explanation section"]\')'),
@@ -160,32 +161,25 @@ void app.whenReady().then(async () => {
     );
     await choose('PR or stack', standalone);
     await wait(`document.querySelector('[aria-label="File in comparison"]')?.value===${JSON.stringify(worker)}`);
-    await click('Review queue');
+    await clickControl(win.webContents, 'origin');
     await wait("!!document.querySelector('.queue-row-main')");
     // Origin names actual built-in view, preserving it on return.
-    await js(
-      "[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Stacks')).click()"
-    );
+    await clickControl(win.webContents, 'stacks');
     await wait("document.querySelectorAll('.queue-item').length===1");
     await js("document.querySelector('.queue-row-main').click()");
-    await click('Open stack');
-    await waitForValue(win.webContents, "document.querySelector('[data-slot=breadcrumb-list] button')?.textContent", 'Stacks');
-    await click('Stacks');
+    await clickControl(win.webContents, 'openStack');
+    await waitForValue(win.webContents, `document.querySelector('${controls.origin}')?.textContent`, 'Stacks');
+    await clickControl(win.webContents, 'origin');
     await wait("!!document.querySelector('.queue-row-main')");
-    assert.equal(
-      await js("document.querySelector('.workbench-sidebar [aria-current=page]')?.textContent.includes('Stacks')"),
-      true
-    );
-    await js(
-      "[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()"
-    );
+    assert.equal(await js(`!!document.querySelector('${controls.stacks}[aria-current=page]')`), true);
+    await clickControl(win.webContents, 'saved');
     await wait("!!document.querySelector('.saved-row')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
     await wait("!!document.querySelector('.saved-preview footer button')");
     await js("document.querySelector('.saved-preview footer button').click()");
     await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
     assert.equal(await rootLabel(), 'Saved reviews');
-    await click('Saved reviews');
+    await clickControl(win.webContents, 'origin');
     await wait("!!document.querySelector('.saved-row')");
     // A local review uses its repository, not invented PR metadata, and returns to Saved reviews.
     await js(`(async()=>{
@@ -210,14 +204,9 @@ void app.whenReady().then(async () => {
     await choose('Saved review', 'local-two');
     await wait("document.querySelector('[aria-label=\"Saved review\"]')?.value==='local-two'");
     await capture('local-review-1280');
-    await click('Saved reviews');
+    await clickControl(win.webContents, 'origin');
     await wait("document.querySelectorAll('.saved-row').length===1 && document.querySelector('.saved-row .queue-meta')?.textContent.includes('2 versions')");
-    assert.equal(
-      await js(
-        "document.querySelector('.workbench-sidebar [aria-current=page]')?.textContent.startsWith('Saved reviews')"
-      ),
-      true
-    );
+    assert.equal(await js(`!!document.querySelector('${controls.saved}[aria-current=page]')`), true);
     assert.equal(await js('window.starts'), 0);
     console.log('Breadcrumb browser checks passed');
     app.exit(0);

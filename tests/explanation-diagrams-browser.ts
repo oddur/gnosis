@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,8 +40,7 @@ void app.whenReady().then(async () => {
   const openExplanation = async () => {
     await waitForWorkbenchQueue(win.webContents);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open AI explanation').click()");
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
   };
   try {

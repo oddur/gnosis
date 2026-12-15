@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { examplePatch, exampleReviews } from '../lib/example-reviews';
+import { sampleFiles, stackGuide } from '../lib/stack-sample';
+import { readExplanationDiagrams, mermaidKindOf } from '../lib/explanation-diagrams';
+import { checkMermaid } from '../lib/mermaid-diagram';
+import { lintDecision } from '../lib/decision-diagram';
+import { examplePatch, exampleReviews, practiceReview } from '../lib/example-reviews';
 import {
   initialSetup,
+  setupPrerequisite,
   normalizeSetup,
   setupViews,
   setupPreferences,
@@ -285,6 +290,7 @@ void test('onboarding applies repository overrides and retains unwatched reposit
 void test('sample reviews have distinct IDs and line notes on the added code in each unified diff', () => {
   assert.equal(new Set(exampleReviews.map(review => review.number)).size, exampleReviews.length);
   for (const review of exampleReviews) {
+    if (!('files' in review)) continue;
     assert.ok(review.files.length > 0);
     for (const file of review.files) {
       const patch = examplePatch(file);
@@ -296,4 +302,75 @@ void test('sample reviews have distinct IDs and line notes on the added code in 
       assert.ok(patch.code.trim());
     }
   }
+});
+
+void test('the quick retry review pairs the zero-retry fix with its regression test', () => {
+  const retry = exampleReviews.find(review => review.number === 500);
+  assert.ok(retry && 'files' in retry);
+  const [fix, regression] = retry.files;
+  assert.match(examplePatch(fix).code, /limit \?\? 3/);
+  assert.match(examplePatch(regression).code, /retries\(0\).*toBe\(0\)/);
+});
+
+void test('the default review covers the whole bundled PR and anchors its notes in the diff', () => {
+  assert.equal(exampleReviews[0], practiceReview);
+  assert.equal(sampleFiles.length, practiceReview.fileCount);
+  assert.equal(stackGuide.headSha, undefined);
+  assert.equal(stackGuide.baseSha, undefined);
+  assert.equal(stackGuide.reviewId, undefined);
+  const files = sampleFiles.map(file => file.metadata);
+  assert.equal(files.reduce((n, file) => n + file.additions, 0), practiceReview.additions);
+  assert.equal(files.reduce((n, file) => n + file.deletions, 0), practiceReview.deletions);
+  assert.deepEqual(stackGuide.slides.flatMap(s => s.affectedFiles).sort(), files.map(f => f.filename).sort());
+  for (const slide of stackGuide.slides) {
+    assert.ok(slide.inlineExplanations?.length && slide.reviewChecks?.length);
+    for (const note of slide.inlineExplanations) {
+      assert.ok(slide.affectedFiles.includes(note.filePath));
+      const file = sampleFiles.find(f => f.metadata.filename === note.filePath);
+      assert.ok(file?.lines.some(row => row.type === 'add' && row.headLineNumber === note.line && row.text === note.code),
+        `${note.filePath}:${note.line}`);
+    }
+    for (const check of slide.reviewChecks) {
+      const file = sampleFiles.find(f => f.metadata.filename === check.filePath);
+      assert.ok(file?.lines.some(row => row.headLineNumber === check.startLine), check.text);
+    }
+  }
+});
+
+void test('the reader accepts all sample diagrams and each linked node leads to a real source line', () => {
+  const diagrams = [
+    ...readExplanationDiagrams({ diagrams: stackGuide.overviewDiagrams }),
+    ...stackGuide.slides.flatMap(slide => readExplanationDiagrams(slide)),
+  ];
+  assert.equal(diagrams.length, practiceReview.diagramCount);
+  for (const drawing of diagrams) {
+    assert.ok(drawing.mermaid && drawing.links?.length);
+    const { outline, issues } = drawing.kind === 'decision'
+      ? lintDecision(drawing.mermaid)
+      : checkMermaid(drawing.mermaid, mermaidKindOf(drawing.kind));
+    assert.deepEqual(issues, [], drawing.id + JSON.stringify(issues));
+    const nodes = outline.kind === 'sequence' ? outline.participants : outline.nodes;
+    for (const link of drawing.links) {
+      assert.ok(nodes.some(node => node.id === link.node), link.node);
+      const file = sampleFiles.find(f => f.metadata.filename === link.filePath);
+      assert.ok(file?.lines.some(row => row.headLineNumber === link.startLine), link.node);
+    }
+  }
+});
+
+void test('checklist jumps respect GitHub, repository selection and the optional AI decision', () => {
+  const draft = initialSetup(prefs);
+  draft.local = false;
+  draft.repositories = [];
+  assert.equal(setupPrerequisite(draft, null, 'filters'), 'github');
+  assert.equal(setupPrerequisite(draft, null, 'github'), undefined);
+  assert.equal(setupPrerequisite(draft, 'reviewer', 'ai'), undefined);
+  draft.goals = ['repositories'];
+  assert.equal(setupPrerequisite(draft, 'reviewer', 'ai'), 'repositories');
+  draft.repositories.push('org/repo');
+  assert.equal(setupPrerequisite(draft, 'reviewer', 'finish'), 'ai');
+  draft.local = true;
+  assert.equal(setupPrerequisite(draft, null, 'ai'), undefined);
+  draft.step = 'ai';
+  assert.equal(setupPrerequisite(draft, null, 'finish'), undefined);
 });

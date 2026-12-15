@@ -29,7 +29,9 @@ The first time Gnosis opens, you can start a review from the **Review queue** wi
 
 - Open a public PR.
 - Compare two revisions in a local Git repository.
-- Open a read-only example under **Sample reviews**. Try **Respect a retry limit of zero** and switch between **Fix** and **Test** to see how the test catches the bug. Select **Back to queue** to return.
+- Select **Take a guided review** to explore [Gnosis PR #591](https://github.com/oddur/gnosis/pull/591). Open **Explanation**, find the parent commit in the diagram and select it. In **Changes**, turn on **Inline notes**, then mark the file **Viewed**.
+
+Use **Back to queue** to pause. **Resume guided review** returns you to the same step. File marks clear when you leave the sample. **Skip guide** keeps the sample open for independent reading. To replay it later, select **Try a sample review** in the Gnosis menu, then **Start guide**. Four shorter examples are available under **Sample reviews**.
 
 <DocShot
   name="start-review"
@@ -80,18 +82,18 @@ Guided setup makes the queue of PRs that need you. It starts only when you ask f
   caption="The first step of the setup asks what your queue must show."
 />
 
-1. On the start screen, select **Set up review queue**. The **Set up Gnosis** dialog opens.
+1. Select **Set up workspace** on the welcome screen or after the guided review. The checklist shows your connected account and installed AI tools. Select a step to revisit it.
 2. Select one or more goals. Each goal makes a saved view in your queue:
-   - **Review PRs assigned to me** makes **Needs my review**.
+   - **Review incoming PRs** creates **Needs my review** for assignments and review requests.
    - **Follow repository work** makes **Repository activity**.
    - **Track my own PRs** makes **My PRs**.
 3. Connect GitHub, or confirm the connected account if you are already signed in. To connect, sign in in your browser, or get a code and enter it on GitHub. You can also use a personal access token. The dialog lists the permissions that the token needs.
 4. Select the repositories to watch. Your own PRs and your review requests show without a repository.
 5. Set the queue filters, for example labels, authors or target branches.
 6. Answer the notification and menu bar questions, or skip them. See [Notifications & menu bar](/docs/notifications-and-menu-bar/).
-7. Choose the model for explanations and for briefings. A briefing is a short AI summary of a PR.
+7. Choose models for explanations and briefings. A briefing is a short AI summary of a PR. Choosing **Set up AI later** turns off automatic briefings for every repository when you apply setup.
 8. On the **Review setup** step, name your views and choose the view that opens first.
-9. Select **Apply setup**.
+9. Select **Apply setup**. If your view has work, Gnosis suggests a review and gives priority to review requests. Open it when you’re ready.
 
 To stop and continue later, select **Finish later**. Gnosis keeps your answers. To continue, select **Resume setup** in the queue.
 

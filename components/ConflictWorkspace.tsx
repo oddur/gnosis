@@ -1792,6 +1792,7 @@ export function ConflictWorkspace({
     return true;
   }
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (event.nativeEvent.isComposing) return;
     // Escape leaves the view, as it closed the dialog. Drafts save first; nothing is pushed.
     if (event.key === 'Escape' && !event.defaultPrevented) {
       const origin = (event.nativeEvent.composedPath()[0] ?? event.target) as HTMLElement;

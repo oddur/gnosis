@@ -146,6 +146,7 @@ void app.whenReady().then(async () => {
     );
     await click('Open commands');
     await wait("document.querySelector('.global-command-error')?.textContent.includes('Retry local search')");
+    assert.equal(await js("document.querySelector('.global-command-results').textContent.includes('Your work will appear here')"), false);
     await js('void (window.electronAPI.commandSearch=window.normalSearch)');
     await click('Retry local search');
     await wait("!document.querySelector('.global-command-error')");
@@ -156,6 +157,8 @@ void app.whenReady().then(async () => {
     );
     await click('Search GitHub…');
     await wait('window.remoteCalls===1');
+    await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='true'");
+    assert.equal(await js("document.querySelector('.global-command-results').textContent.includes('No local matches')"), false);
     await js(
       "document.querySelector('.global-command-dialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"
     );

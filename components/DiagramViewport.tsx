@@ -136,8 +136,9 @@ export function DiagramViewport({
           }
         }}
         onPointerDown={(event) => {
-          if (event.button !== 0 || !event.isPrimary) return;
+          if (event.button !== 0 || !event.isPrimary || drag.current) return;
           const el = event.currentTarget;
+          el.setPointerCapture(event.pointerId);
           drag.current = {
             id: event.pointerId,
             x: event.clientX,
@@ -145,7 +146,6 @@ export function DiagramViewport({
             left: el.scrollLeft,
             top: el.scrollTop,
           };
-          el.setPointerCapture(event.pointerId);
           el.focus({ preventScroll: true });
           setDragging(true);
           event.preventDefault();
@@ -158,7 +158,8 @@ export function DiagramViewport({
         }}
         onPointerUp={(event) => {
           const current = drag.current;
-          const clicked = current && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 5;
+          if (!current || current.id !== event.pointerId) return;
+          const clicked = Math.hypot(event.clientX - current.x, event.clientY - current.y) < 5;
           stopDragging(event.pointerId);
           if (clicked && onEntitySelect) {
             // Pointer capture retargets the event to the viewport; hit-test the actual element.

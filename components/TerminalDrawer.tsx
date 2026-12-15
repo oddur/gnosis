@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Maximize2, Minimize2, PanelBottomClose, PanelBottom, PanelRight, Plus, X } from 'lucide-react';
+import { PanelResizeHandle } from './PanelResizeHandle';
 import { Button } from './ui/button';
 import type { TerminalInfo } from '../lib/terminal-sessions';
 import { TERMINALS_PER_WORKTREE } from '../lib/terminal-sessions';
@@ -156,17 +157,12 @@ export default function TerminalDrawer({
   };
 
   // Keep the preferred dimensions when the workbench temporarily has less space.
-  const drag = useRef<{ start: number; size: number }>(undefined);
   const [bounds, setBounds] = useState<DOMRectReadOnly>();
   const room = right ? bounds?.width : bounds?.height;
   const minimum = right ? DRAWER_MIN_WIDTH : DRAWER_MIN_HEIGHT;
   const maximum = room ? Math.max(minimum, room - (right ? 640 : DRAWER_MIN_HEIGHT)) : size;
   const limit = (value: number) => Math.round(Math.max(minimum, Math.min(maximum, value)));
   const extent = limit(size);
-  const coordinate = (event: { clientX: number; clientY: number }) => right ? event.clientX : event.clientY;
-  useEffect(() => {
-    drag.current = undefined;
-  }, [right]);
   useEffect(() => {
     const parent = drawer.current?.parentElement;
     if (!parent) return;
@@ -192,35 +188,19 @@ export default function TerminalDrawer({
       }}
     >
       {!expanded && (
-        <div
+        <PanelResizeHandle
+          key={right ? 'width' : 'height'}
           className="terminal-drawer-handle"
-          role="separator"
-          aria-orientation={right ? 'vertical' : 'horizontal'}
-          aria-label={right ? 'Terminal width' : 'Terminal height'}
-          aria-valuemin={minimum}
-          aria-valuemax={maximum}
-          aria-valuenow={extent}
-          tabIndex={0}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            drag.current = { start: coordinate(event), size: extent };
-          }}
-          onPointerMove={(event) => {
-            if (drag.current) onSize(limit(drag.current.size + drag.current.start - coordinate(event)), false);
-          }}
-          onPointerUp={(event) => {
-            if (!drag.current) return;
-            onSize(limit(drag.current.size + drag.current.start - coordinate(event)), true);
-            drag.current = undefined;
-          }}
-          onPointerCancel={() => (drag.current = undefined)}
-          onKeyDown={(event) => {
-            const step = event.shiftKey ? 64 : 16;
-            if (event.key === (right ? 'ArrowLeft' : 'ArrowUp')) onSize(limit(extent + step), true);
-            else if (event.key === (right ? 'ArrowRight' : 'ArrowDown')) onSize(limit(extent - step), true);
-            else return;
-            event.preventDefault();
+          edge={right ? 'start' : 'top'}
+          label={right ? 'Terminal width' : 'Terminal height'}
+          min={minimum}
+          max={maximum}
+          size={extent}
+          step={16}
+          largeStep={64}
+          onChange={(value) => onSize(value, false)}
+          onCommit={(value) => {
+            if (drawer.current && !drawer.current.hasAttribute('data-expanded') && drawer.current.hasAttribute('data-right') === right) onSize(value, true);
           }}
         />
       )}

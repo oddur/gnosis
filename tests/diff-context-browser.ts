@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -44,8 +45,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='worker.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
     await wait('window.contextCount()===6');
@@ -58,20 +59,20 @@ void app.whenReady().then(async () => {
     await wait('window.contextCount()===6');
     await setContext(5);
     await wait('window.contextCount()===6');
-    await click('Conversation');
-    await click('Changes');
+    await clickControl(win.webContents, 'conversation');
+    await clickControl(win.webContents, 'changes');
     await wait('window.contextCount()===6');
     assert.deepEqual(await js('window.fileReads.filter(p=>p.endsWith("worker.ts"))'), [], 'More context reads neither side');
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("!!document.querySelector('.changes-file-header')");
     await click('Diff appearance');
     await waitForValue(win.webContents, `${contextField}?.value`, '5');
     await js(
       `document.querySelector('[role=dialog]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
     );
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await click('Diff appearance');

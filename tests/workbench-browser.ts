@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { normalizeSetup } from '../lib/onboarding';
 import { captureStill, setViewport, inspectActivity, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
@@ -165,7 +166,7 @@ void app.whenReady().then(async () => {
 
     await js("document.documentElement.classList.add('dark')");
     await capture('queue-dark');
-    await click('Open AI explanation');
+    await clickControl(window.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await capture('overview-dark');
     assert.ok(await js("document.querySelector('.activity-capsule')?.getAttribute('aria-label')?.includes('2 running')"));
@@ -613,13 +614,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.explanation-setup-inline .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-inline button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait('window.electronAPI.loadPreferences().then(p => p.firstRunSeen)');
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length === 7 && !document.querySelector('.getting-started')");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(window.webContents, 'openExplanation');
     await wait("!!document.querySelector('.workbench-review')");
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await wait("!!document.querySelector('.workbench-help')");
@@ -1009,7 +1010,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open AI explanation');
+    await clickControl(window.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("!!document.querySelector('.review-narrative')");
@@ -1022,7 +1023,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.activity-task [role=progressbar]')"), true);
     await capture('exploration-background');
     await js('document.querySelector(\'[aria-label="Close activity"]\').click()');
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
     await js("document.querySelector('.queue-search input').focus()");
     await js('window.finishExploration()');

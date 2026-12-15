@@ -11,6 +11,7 @@ import { UnreadPrMarker } from './UnreadPrMarker';
 import { LocalPrBadge } from './LocalPrBadge';
 import { awaitingReplyLabel, needsResponse } from '../lib/response-needed';
 import { focusStackPr, matchingStackMembers } from '../lib/stack-workspace';
+import { tabLink } from '../lib/workspace-links';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { useMergeStates } from '../lib/use-queue-signals';
 import type { ResponseIntent } from '../lib/feedback';
@@ -155,11 +156,8 @@ export const QueueRow = memo(function QueueRow({ item, dense, showSummaries, act
               actions.activate(item);
             }
           }}
-          onClick={event => {
-            if (tabs && (event.metaKey || event.ctrlKey) && !event.altKey) { event.preventDefault(); tabs.open({ kind: 'home', subject: item }, !event.shiftKey); return; }
-            actions.select(s.id, event);
-          }}
-          onAuxClick={event => { if (event.button === 1 && tabs) { event.preventDefault(); tabs.open({ kind: 'home', subject: item }, true); } }}
+          {...tabLink(tabs, { kind: 'home', subject: item })}
+          onClick={event => actions.select(s.id, event)}
           onDoubleClick={event => {
             if (event.shiftKey || event.metaKey || event.ctrlKey) return;
             actions.activate(item);
@@ -184,8 +182,8 @@ export const QueueRow = memo(function QueueRow({ item, dense, showSummaries, act
             if (!response || !needsResponse(response) || !matching.includes(member.url)) return [];
             return [<span key={member.url} className="queue-response-pr">
               {s.kind === 'stack' && <span className="queue-response-source"><PrStateIcon pr={member} size={12} />#{member.number}</span>}
-              {response.changesRequested && <button onClick={() => actions.openResponse(focusStackPr(item, member), 'response-review')} aria-label={`Read changes requested on PR #${member.number}: ${member.title}`}><MessageSquare size={14} aria-hidden="true" />Changes requested<ArrowRight size={12} aria-hidden="true" /></button>}
-              {response.awaitingReply > 0 && <button onClick={() => actions.openResponse(focusStackPr(item, member), 'response-threads')} title={`${response.unresolvedThreads} unresolved on GitHub`} aria-label={`Reply to ${response.awaitingReply} ${response.awaitingReply === 1 ? 'thread' : 'threads'} on PR #${member.number}: ${member.title}. ${response.unresolvedThreads} unresolved on GitHub.`}>{awaitingReplyLabel(response.awaitingReply)}<ArrowRight size={12} aria-hidden="true" /></button>}
+              {response.changesRequested && <button data-pr-link={member.url} onClick={() => actions.openResponse(focusStackPr(item, member), 'response-review')} aria-label={`Read changes requested on PR #${member.number}: ${member.title}`}><MessageSquare size={14} aria-hidden="true" />Changes requested<ArrowRight size={12} aria-hidden="true" /></button>}
+              {response.awaitingReply > 0 && <button data-pr-link={member.url} onClick={() => actions.openResponse(focusStackPr(item, member), 'response-threads')} title={`${response.unresolvedThreads} unresolved on GitHub`} aria-label={`Reply to ${response.awaitingReply} ${response.awaitingReply === 1 ? 'thread' : 'threads'} on PR #${member.number}: ${member.title}. ${response.unresolvedThreads} unresolved on GitHub.`}>{awaitingReplyLabel(response.awaitingReply)}<ArrowRight size={12} aria-hidden="true" /></button>}
             </span>];
           })}</div>}
           {showSummaries && item.briefing?.summary && <span className="queue-summary">{item.briefing.summary}</span>}
@@ -199,7 +197,9 @@ export const QueueRow = memo(function QueueRow({ item, dense, showSummaries, act
               <div className="queue-member-content">
                 <div className="queue-member-heading">
                   {dense && <span className="queue-reference"><PrBadge url={m.url} number={m.number} title={m.title} /></span>}
-                  <button className="queue-member-title" onClick={event => actions.openMember(item, m, event)}>
+                  <button className="queue-member-title"
+                    {...tabLink(tabs, () => ({ kind: 'home', subject: focusStackPr(item, m) }))}
+                    onClick={event => actions.openMember(item, m, event)}>
                     <span className="truncate">{m.title}</span>
                     {dense && <PrLabels members={[m]} quiet />}
                   </button>

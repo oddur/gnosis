@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -58,9 +59,9 @@ void app.whenReady().then(async () => {
     if (!(await js("!!document.querySelector('.pr-summary-page')"))) {
       await waitForWorkbenchQueue(win.webContents);
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
     }
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
   };
   try {
@@ -127,13 +128,13 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url);
     await openPr();
     await progress(3);
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row') && !!document.querySelector('.changes-file-tree')");
     await progress(0);
     await context('src/');
     await click('Mark folder as viewed');
     await progress(2);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await progress(3);
     console.log(
       'Folder Viewed checks passed: nested/collapsed folders, keyboard menu, filters/search, unviewed-only, persistence and commit scope.'

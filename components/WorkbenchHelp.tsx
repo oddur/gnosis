@@ -28,27 +28,27 @@ const terms = [
   ],
   [
     'Saved view',
-    'A named set of queue filters, such as your review requests or one author’s recent PRs. Save a view from the filter bar and switch in the sidebar. Views are stored on this computer and share cached GitHub data. Switching views does not refresh GitHub. “Filters changed” means your current filters differ from the saved version; choose Save changes or Restore saved filters.',
+    'Queue filters saved on this computer. Save a view from the filter bar and switch views in the sidebar. Switching uses cached GitHub data. If you see “Filters changed”, choose Save changes or Restore saved filters.',
   ],
   [
     'Briefing',
-    'Short and automatic: a few lines of AI output on what a PR or stack changes and where to look. Briefings run in the background within a daily limit.',
+    'A short AI summary of what changed in a PR or stack and where to look. Automatic briefings run in the background and count toward your daily limit.',
   ],
   [
     'Explanation',
-    'Detailed and on demand: an AI walkthrough in sections, each beside its code. You generate one from the Explanation tab. Starting one does not submit a review to GitHub.',
+    'An AI walkthrough that pairs each section with its code. Starting one does not submit a review to GitHub.',
   ],
   [
     'Conversation',
-    'A PR’s first tab: its briefing, the author’s description, the comments and reviews in order, and the PR’s details.',
+    'The first tab in a PR. Read the briefing, description, comments and reviews here.',
   ],
   [
     'Changed since explanation',
-    'A queue view: PRs whose code or stack changed after their explanation was generated.',
+    'PRs whose code or stack changed after Gnosis generated the explanation.',
   ],
   [
     'Quiet changes',
-    'Changes that keep the code’s meaning: whitespace, formatting, comments and imports. Changes can hide them; Quiet changes in its toolbar says how many lines are hidden.',
+    'Edits to whitespace, formatting, comments or imports. In Changes, press W to hide or show these lines. The toolbar shows how many are hidden.',
   ],
   [
     'Explanation ready',
@@ -56,29 +56,29 @@ const terms = [
   ],
   [
     'Viewed file',
-    'Your file-level progress in Gnosis. Marking Viewed collapses the file to its header; the arrow opens it again. This does not mark the file viewed on GitHub.',
+    'Mark a file Viewed to collapse it. Use the arrow to reopen it. Gnosis tracks this separately from GitHub.',
   ],
   [
     'Inline explanation',
-    'A short AI note on a blue background above a changed function, method or class: what it does and what changed. It is not a GitHub comment. Hide or show these with Inline explanations.',
+    'An AI note beside a change in the diff. Use Inline explanations to show or hide these notes. GitHub comments include the author and replies.',
   ],
   ['Topic reviewed', 'Your reading progress in Gnosis. It does not approve the PR or send feedback to GitHub.'],
   [
     'Daily briefing limit',
     'The number of automatic briefing attempts allowed each day, including retries. AI explanations do not use this allowance.',
   ],
-  ['Topic', 'One part of an AI explanation. Topics follow the explanation of the change, rather than the file order.'],
+  ['Topic', 'A part of an explanation that covers one idea. It can include changes from several files.'],
   [
     'Interactive explanation',
-    'An interactive diagram that explains a concept in a topic. Create interactive explanation generates one. Open interactive explanation reopens the saved result.',
+    'A diagram you can explore inside a topic. Choose Create interactive explanation to generate it or Open interactive explanation to revisit it.',
   ],
   [
     'Activity',
-    'Background work and its progress, at the bottom of the window. Open it to see results, cancel work, or retry a failed task.',
+    'Open Activity from the title bar or account menu to check progress, see results, cancel a task or retry a failed task.',
   ],
   [
     'Saved review',
-    'An explanation stored on this computer. Reopen it to continue; check whether it includes the latest changes.',
+    'An explanation stored on this computer. Check the saved version against the latest changes when you reopen it.',
   ],
   [
     'Source PR',
@@ -90,7 +90,7 @@ const terms = [
   ],
   [
     'Repositories in your queue',
-    'Repositories whose open PRs you add to this queue. This list is a Gnosis setting; it does not change your GitHub watch subscriptions.',
+    'Follow repositories in Gnosis to include their open PRs in your queue. Your GitHub watch settings stay the same.',
   ],
   [
     'AI tool and model',
@@ -186,10 +186,13 @@ export function WorkbenchHelp({
               </button>
             </Popover.Close>
           )}
-          <details className="workbench-help-shortcuts">
+          <details className="workbench-help-shortcuts" data-help="explanations">
             <summary>Code and explanations</summary>
             <p>
-              <strong>Inline explanations</strong> are short notes on a blue background above changed symbols. GitHub comments show their author and replies.
+              <strong>First paragraph only</strong> folds longer topics without running AI again. Use <strong>Show full text</strong> to expand one topic. Code, links and review checks stay visible.
+            </p>
+            <p>
+              <strong>Inline explanations</strong> show AI notes in the diff. GitHub comments show the author and replies.
             </p>
             <p>
               <strong>Diff appearance</strong> controls Unified or Split view and surrounding lines. Expand hidden lines in the diff for more context.
@@ -248,9 +251,7 @@ export function WorkbenchHelp({
               <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each view.
             </p>
             <p>
-              All PR filters must match the same open PR. A matching PR keeps its whole stack visible, including merged
-              PRs. Each stack counts as one queue item. Built-in sidebar counts use cached data before your other
-              filters.
+              One open PR must match all your filters. Its entire stack stays visible, including merged PRs, and counts as one queue item. Built-in sidebar counts use cached data before additional filters apply.
             </p>
             <p>
               <strong>Involving me</strong> includes PRs you authored, are assigned to, or were asked to review. It also
@@ -258,20 +259,18 @@ export function WorkbenchHelp({
               follow the scope selected in Filters.
             </p>
             <p>
-              For example, PR #42 adds an API and PR #43 uses it. #43 builds on #42; reviewing #42 helps the stack move
-              forward. Expand the stack to see its PRs in dependency order, with the base PR first.
+              For example, PR #42 adds an API and PR #43 uses it. #43 depends on #42, so review #42 first. Expand the stack to see its PRs in dependency order, with the base PR first.
             </p>
             <p>
               In the queue, <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change. <kbd>Enter</kbd>{' '}
               opens it and <kbd>/</kbd> searches. Use <kbd>D</kbd> for inline summaries, <kbd>S</kbd> for the sidebar
-              and <kbd>T</kbd> to switch themes. Double-click a change to read its author
-              description. In a PR, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and <kbd>Esc</kbd>
+              and <kbd>T</kbd> to switch themes. Double-click a change to read the author’s description. In a PR, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and <kbd>Esc</kbd>
               returns to it. Generate an explanation for a walkthrough alongside the code.
             </p>
             <p>
               On the Overview and in Triage, <kbd>R</kbd> reminds a reviewer, <kbd>C</kbd> closes a PR after you
               confirm, and <kbd>Z</kbd> snoozes. <kbd>A</kbd> runs the row’s action on the Overview and approves in
-              Triage; it never closes or reminds.
+              Triage. It never closes a PR or sends a reminder.
             </p>
             <p>
               <kbd>{isMac() ? '⌘\\' : 'Ctrl+\\'}</kbd> shows or hides the queue sidebar.

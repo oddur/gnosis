@@ -74,7 +74,7 @@ export function StackNavigator({ nodes, selected, onSelect, children, summary, g
       : node.replay && !node.replay.sha ? Clock3 : GitPullRequest;
     return <button type="button" className="stack-map-node" data-tone={original ? 'muted' : node.tone}
       data-original={original ? '' : undefined} data-plan={!original ? '' : undefined}
-      aria-current={active} onClick={() => choose(node, original)}
+      data-pr-link={node.url} aria-current={active} onClick={() => choose(node, original)}
       title={`#${node.number} ${node.title}\n${node.branch} → ${node.base}${sha ? '\n' + sha : ''}`}>
       {!graph && <Icon size={15} aria-hidden="true" />}
       <span className="stack-map-label"><span>#{node.number}</span> <strong>{node.title}</strong></span>

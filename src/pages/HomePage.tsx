@@ -1,4 +1,5 @@
 import { useRenderSpan } from '../../lib/perf-spans';
+import { tabLink } from '../../lib/workspace-links';
 import { useWorkspaceNavigation, activeWorkspaceRoot } from '../../lib/workspace-navigation';
 import { ExplanationSetupDialog, type ExplanationSetupFocus, type ExplanationStartFocus } from '../../components/ExplanationSetupDialog';
 import type { GenerateReviewRequest } from '../../lib/types';
@@ -148,6 +149,7 @@ import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
 import { pullRequestLink } from '../../lib/open-review';
+import { SampleReviewDialog } from '../../components/SampleReview';
 import { GettingStarted } from '../../components/GettingStarted';
 import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
@@ -592,6 +594,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const [settingsMounted, setSettingsMounted] = useState(false);
   useEffect(() => { if (settings) setSettingsMounted(true); }, [settings]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('queue');
+  const [sampleOpen, setSampleOpen] = useState(false);
   const [showGettingStarted, setShowGettingStarted] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   // "Sign in again" in the merge section opens the GitHub account dialog and starts sign-in there, asking for the new
@@ -1410,7 +1413,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     // Account changes remount the workspace. Carry only the public URL and tab across
     // sign-in so metadata is reloaded under the new account, without copying cached data.
     const resumeUrl = !auth?.authenticated && nextAuth.authenticated
-      ? summaryItem?.subject.members[0]?.url ?? (urlError && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+(?:[/?#].*)?$/.test(url.trim()) ? url.trim() : undefined)
+      ? summaryItem?.subject.members[0]?.url ?? (urlError ? pullRequestLink(url)?.url : undefined)
       : undefined;
     onAccount?.(nextAuth.authenticated ? nextAuth.login ?? 'local' : 'local',
       resumeSetup ? { kind: 'home', onboarding: 'setup' }
@@ -1566,6 +1569,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     [section, activeQueueView?.id, filters, collapsedGroups, groupViewKey, readerStars]);
   const queueLayout = useHeldQueueLayout(sortedItems, queueGrouping, filters.sort.starredFirst, pointerInQueue, orderScope);
   const orderedItems = queueLayout.items;
+  const suggestedReview = onboarding.offerTour && auth?.authenticated && !prefs?.guestMode && !savedView && !queueFailed
+    ? orderedItems.find(item => item.attention === 'requested') ?? orderedItems[0]
+    : undefined;
   const orderedIds = useMemo(() => orderedItems.map(item => item.subject.id), [orderedItems]);
   // Switching to a view reads its first screenful again; resting on one in the sidebar prepares it (#saved-view-sync).
   const shownUrls = useMemo(() => orderedItems.flatMap(item => item.subject.members.map(member => member.url)).slice(0, 15), [orderedItems]);
@@ -1825,7 +1831,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setOpeningPr(true);
     try {
       const link = pullRequestLink(target);
-      if (!link) throw new Error('Enter a GitHub PR URL, such as https://github.com/owner/repo/pull/123.');
+      if (!link) throw new Error('Paste the full GitHub PR URL, for example https://github.com/owner/repo/pull/123');
       const { url: canonical, repo, number } = link;
       const cached = workspaceItems.find((item) =>
         item.subject.members.some((m) => m.url.toLowerCase() === canonical.toLowerCase())
@@ -1890,7 +1896,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       // Links name GitHub's lines: they open the PR scope.
       setPrScope(undefined);
       const open = target.open;
-      setLanding(open && (open.threadId || open.check || open.focus) ? { ...open, subjectId: target.subject.subject.id } : undefined);
+      setLanding(open && (open.threadId || open.check || open.focus || open.file) ? { ...open, subjectId: target.subject.subject.id } : undefined);
       return;
     }
     if (target.onboarding) {
@@ -2383,6 +2389,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     !loading &&
     !!prefs &&
     section === 'all' &&
+    !activeQueueView &&
     filterCount === 0 &&
     (showGettingStarted || (!prefs.firstRunSeen && history.length === 0));
   const emptyStart = gettingStartedVisible && !queueFailed && !items.length;
@@ -2391,8 +2398,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const inlineUrl = emptyStart && !localMode;
   // Only a completed check can establish that there is no work in the unfiltered queue.
   const emptyQueue = !items.length && section === 'all' && !filterCount && !activeQueueView && !queueFailed && !initializationFailed;
-  const needsRepositories = emptyQueue && auth?.authenticated && !prefs?.watchedRepos.length;
-  const caughtUp = emptyQueue && auth?.authenticated && !needsRepositories && syncStatus === 'idle' && !!syncCheckedAt && !queue.warnings.length;
+  const localStart = localMode && emptyQueue && !gettingStartedVisible;
+  const previousExplanation = selectedItem?.review?.status === 'completed' && selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject);
+  const emptyStarred = !queueFailed && section === 'starred' && !queue.starredPrs?.length;
+  const emptyFeedback = filters.involvement === 'response' && !initializationFailed && !emptyStarred && !queueFailed
+    ? (responseIncomplete > 0 || responseUnavailable > 0 ? 'incomplete' : 'complete') : undefined;
+  const inactivityDays = normalizePrInactivityDays(prefs?.prInactivityDays);
+  const checkedEmpty = emptyQueue && auth?.authenticated && syncStatus === 'idle' && !!syncCheckedAt && !queue.warnings.length;
+  const suggestRepositories = emptyQueue && auth?.authenticated && !prefs?.watchedRepos.length;
   const importReview = async () => {
     try {
       const entry = await window.electronAPI.importReview();
@@ -2413,7 +2426,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       }}
     >
       <label className="queue-url-field">
-        {emptyStart ? <Link2 size={16} aria-hidden="true" /> : 'GitHub pull request URL'}
+        {emptyStart ? <Link2 size={16} aria-hidden="true" /> : 'Pull request URL'}
         <input
           ref={urlInput}
           autoFocus={!inlineUrl || !!prefillPrUrl}
@@ -2427,7 +2440,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           aria-label="Pull request URL"
         />
       </label>
-      <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
+      <Button size="sm" disabled={openingPr || !url.trim()} type="submit" data-pr-link={url.trim()}>
         {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
       </Button>
       {!inlineUrl && (
@@ -2444,9 +2457,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       {urlError && (
         <div className="queue-url-error" id="pr-url-error" role="alert">
           {urlError}
-          {!newWorkspace && /GitHub.*(?:access|sign.in)|token|Resource not accessible/i.test(urlError) && (
+          {((!auth?.authenticated && pullRequestLink(url) && /not found|404|private|access|sign.in|token|authentication/i.test(urlError)) ||
+            (auth?.authenticated && /GitHub.*(?:access|sign.in)|token|Resource not accessible/i.test(urlError))) && (
             <button type="button" className="workbench-help-link" onClick={() => setAuthOpen(true)}>
-              Check GitHub access
+              {auth?.authenticated ? 'Check GitHub access' : 'Sign in and retry this PR'}
             </button>
           )}
         </div>
@@ -2457,11 +2471,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     !loading && section !== 'saved' && auth && !auth.authenticated ? (
       <section className="workbench-connect">
         <h2>Connect GitHub</h2>
-        <p>Sign in to load your GitHub review requests. Local reviews work without a GitHub connection.</p>
-        <Button size="sm" onClick={() => setAuthOpen(true)}>
+        <p>{localStart ? 'Sign in when you want to add your GitHub PRs and review requests.'
+          : 'Sign in to load your GitHub review requests. Local reviews work without a GitHub connection.'}</p>
+        <Button size="sm" variant={localStart ? 'outline' : 'default'} onClick={() => setAuthOpen(true)}>
           Sign in to GitHub
         </Button>
-        <p>Use browser sign-in, a sign-in code, or a personal access token.</p>
+        {!localStart && <p>Use browser sign-in, a sign-in code, or a personal access token.</p>}
       </section>
     ) : null;
 
@@ -2557,7 +2572,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               </SidebarDestination>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
                 <button
-                  data-sidebar-destination
+                  data-sidebar-destination="overview"
                   aria-label="Overview"
                   title="Overview: what you can act on now"
                   aria-current={overviewOpen && !worktreeShown ? 'page' : undefined}
@@ -2588,7 +2603,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <SidebarDestination key={id as string} destination={{kind:'home',section:id as Extract<SearchDestination,{kind:'home'}>['section']}}>
                     <button
                       data-sidebar-group-start={id === 'stacks' || undefined}
-                      data-sidebar-destination
+                      data-sidebar-destination={id as string}
                       aria-label={label as string}
                       data-tour={id === 'all' ? 'queue-fallback' : undefined}
                       title={
@@ -2993,6 +3008,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 ref={searchInput}
                 aria-label={section === 'saved' ? 'Search saved reviews' : 'Search PRs and stacks'}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === 'ArrowDown' || e.key === 'Enter') {
                     e.preventDefault();
                     if (section === 'saved') {
@@ -3144,7 +3160,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {section !== 'saved' && (
             <p className="sr-only" id="queue-keyboard-help">
                 <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>d</kbd> toggle summaries · <kbd>/</kbd>{' '}
-                search · Shift-click or Shift+arrows select a range · Command/Control-click titles opens tabs; click row backgrounds to toggle selection · Command/Control+A selects all · Escape clears selection
+                search · Shift-click or Shift+arrows select a range · Command/Control-click a title or PR number to open a tab · Command/Control-click a row background to toggle selection · Command/Control+A selects all · Escape clears selection
             </p>
           )}
           <div className="queue-content">
@@ -3170,8 +3186,31 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 }}
               >
               {onboarding.error && !onboarding.open && <p role="alert" className="setup-error">{onboarding.error}</p>}
-              {onboarding.state.paused && !onboarding.open && !onboarding.state.completed && <div className="setup-resume"><span>Finish setting up your review queue.</span><Button size="sm" variant="outline" onClick={onboarding.start}>Resume setup</Button></div>}
-              {onboarding.offerTour && <div className="setup-resume"><span>Your setup is ready. Take a quick look around.</span><Button size="sm" onClick={onboarding.startTour}>Show walkthrough</Button><Button size="sm" variant="ghost" onClick={() => onboarding.setOfferTour(false)}>Not now</Button></div>}
+              {onboarding.ready && onboarding.state.paused && !onboarding.open && !onboarding.state.completed && (
+                <div className="setup-resume">
+                  <span>{onboarding.state.draft?.local ? 'Local review setup paused.' : 'Review queue setup paused.'}</span>
+                  <Button size="sm" variant="outline" data-setup-action="resume" onClick={onboarding.start}>Resume setup</Button>
+                </div>
+              )}
+              {onboarding.offerTour && (
+                <div className="setup-resume">
+                  {suggestedReview ? <>
+                    <span className="setup-suggestion">Suggested review · {suggestedReview.subject.title}</span>
+                    <Button size="sm" onClick={() => {
+                      onboarding.setOfferTour(false);
+                      setSelected(suggestedReview.subject.id);
+                      setOverviewTab('summary');
+                      activate(suggestedReview);
+                    }}>{suggestedReview.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}</Button>
+                  </> : <span>{localStart ? 'Local setup complete.' : prefs?.guestMode ? 'Choose a repository to compare two revisions.'
+                    : items.length ? 'Open a PR to see its conversation and changes.' : 'Your queue is set up. You can open a PR by URL.'}</span>}
+                  {!localStart && (prefs?.guestMode
+                    ? <Button size="sm" onClick={() => setReviewTask('local')}>Review local changes</Button>
+                    : !items.length && <Button size="sm" onClick={showPrField}>Open a PR</Button>)}
+                  <Button size="sm" variant={prefs?.guestMode || !items.length || suggestedReview ? 'outline' : 'default'} onClick={onboarding.startTour}>Show walkthrough</Button>
+                  <Button size="sm" variant="ghost" onClick={() => onboarding.setOfferTour(false)}>Not now</Button>
+                </div>
+              )}
               {onboarding.offerDesktop && (
                 <div className="setup-resume" role="region" aria-label="Notifications setup">
                   <span>{isMac() ? 'Get notified when a PR needs you, and see what is waiting from the menu bar.' : 'Get notified when a PR needs you.'}</span>
@@ -3179,7 +3218,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <Button size="sm" variant="ghost" onClick={onboarding.dismissDesktopOffer}>Not now</Button>
                 </div>
               )}
-              {!gettingStartedVisible && githubConnection}
+              {!localStart && (!gettingStartedVisible || queueFailed) && githubConnection}
               {gettingStartedVisible && !queueFailed && (
                 <GettingStarted
                   provider={prefs.provider}
@@ -3188,7 +3227,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   localMode={localMode}
                   prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
-                  onSetup={onboarding.ready && !onboarding.state.paused ? onboarding.start : undefined}
+                  onSetup={onboarding.ready ? onboarding.start : undefined}
+                  setupPaused={onboarding.state.paused}
                   githubLogin={auth?.authenticated ? auth.login : null}
                   hasQueueItems={!emptyStart}
                   onSettings={() => openSettings('integrations')}
@@ -3209,7 +3249,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined}>
                     <WorkbenchIcon name="history" size={24} />
                     <h2>{savedFiltered ? 'No matching saved reviews' : 'No saved reviews yet'}</h2>
-                    <p>{savedFiltered ? 'Try another title or clear the filters.' : 'Guided reviews are saved on this computer so you can return to them.'}</p>
+                    <p>{savedFiltered ? 'Clear the search and filters to see all saved reviews.' : 'When you generate an explanation, Gnosis saves the review on this computer.'}</p>
                     <Button variant="outline" size="sm" onClick={savedFiltered ? resetSaved : showPrField}>
                       {savedFiltered ? 'Clear filters' : 'Open a pull request'}
                     </Button>
@@ -3233,46 +3273,47 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     renderRow={row}
                   />
               ) : gettingStartedVisible && !queueFailed ? null : (
-                <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined}>
+                <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined} data-feedback={emptyFeedback}>
                   <Inbox size={24} />
                   <h2>
-                    {initializationFailed ? 'Gnosis could not finish starting' : section === 'starred' && !queue.starredPrs?.length ? 'No starred PRs yet' : queueFailed
+                    {initializationFailed ? 'Gnosis could not finish starting' : emptyStarred ? 'No starred PRs yet' : queueFailed
                       ? 'Queue could not be loaded'
-                      : filters.involvement === 'response' ? (responseIncomplete > 0 || responseUnavailable > 0 ? 'Feedback is not fully checked' : 'No PRs need your response in this view')
+                      : emptyFeedback ? (emptyFeedback === 'incomplete' ? 'Feedback is not fully checked' : 'No PRs need your response in this view')
                       : filters.merge === 'conflicts' && filterCount > 0 ? (mergeUnsettled.computing + mergeUnsettled.unchecked > 0 ? 'Merge state is not fully checked' : 'No PRs with merge conflicts') : filterCount > 0
                         ? 'No PRs match these filters'
                         : !auth?.authenticated
-                          ? 'Your GitHub queue is not connected'
+                          ? localStart ? 'Compare local changes' : 'Your GitHub queue is not connected'
                           : section !== 'all'
                             ? 'No PRs in this view'
-                            : needsRepositories ? 'Choose repositories'
-                            : caughtUp ? 'You’re caught up'
+                            : checkedEmpty ? 'You’re caught up'
                             : 'No pull requests in your queue'}
                   </h2>
                   <p>
-                    {initializationFailed ? 'Your account and settings could not be read. Retry loading them to restore your review queue.' : section === 'starred' && !queue.starredPrs?.length ? 'Star a PR from the review queue or its overview to keep it here and pin it above other PRs.' : queueFailed
-                      ? 'Try loading the queue again. You can still open a PR by URL or a saved review.'
-                      : filters.involvement === 'response' ? (responseIncomplete > 0 || responseUnavailable > 0 ? 'Showing known matches. More may appear when the remaining PRs are checked.' : 'The checked PRs have no changes requested or unresolved feedback from others.')
-                      : filters.merge === 'conflicts' && filterCount > 0 ? (mergeUnsettled.computing + mergeUnsettled.unchecked > 0 ? 'Showing known conflicts. More may appear when GitHub reports the remaining PRs.' : 'GitHub reports no merge conflicts for the PRs that match your other filters.') : filterCount > 0
-                        ? 'Try fewer filters or a wider date range. One open PR must match every filter; its whole stack stays visible.'
+                    {initializationFailed ? 'Retry to load your account, settings and review queue.' : emptyStarred ? 'Star a PR to pin it in your queue and find it here.' : queueFailed
+                      ? 'Retry the queue, open a PR by URL or go to Saved reviews.'
+                      : filters.involvement === 'response' ? (responseUnavailable > 0
+                        ? 'Gnosis couldn’t check feedback on every PR. Refresh the queue to try again.'
+                        : responseIncomplete > 0 ? 'No matches so far. Some PRs still need a feedback check.' : 'The checked PRs have no changes requested or unresolved feedback from others.')
+                      : filters.merge === 'conflicts' && filterCount > 0 ? (mergeUnsettled.computing + mergeUnsettled.unchecked > 0 ? 'No conflicts found so far. Some PRs still need a merge status from GitHub.' : 'GitHub reports no merge conflicts for the PRs that match your other filters.') : filterCount > 0
+                        ? 'Try fewer filters or a wider date range. A stack appears when at least one open PR matches every filter.'
                         : !auth?.authenticated
                           ? prefs?.guestMode
-                            ? 'You are using local mode. Review a repository on this computer.'
+                            ? 'Choose a Git repository on this computer and compare two revisions. Find past explanations in Saved reviews.'
                             : 'Connect GitHub above, or review local changes from the sidebar.'
                           : section !== 'all'
                             ? 'Try the full review queue to see other changes.'
-                            : needsRepositories ? 'Follow a repository to see its open pull requests here. You can also open a PR by URL.'
-                            : normalizePrInactivityDays(prefs?.prInactivityDays)
-                              ? 'No PRs match your filters and repository inactivity settings. Starred PRs are included. Adjust Settings, or open a PR by URL.'
-                              : caughtUp ? 'No open pull requests match your queue settings. You can check again or open a PR by URL.'
+                            : suggestRepositories ? 'Your PRs and review requests appear here automatically. Follow a repository to include its other open PRs.'
+                            : inactivityDays && checkedEmpty
+                              ? `Check the ${inactivityDays}-day inactivity limit in Queue settings and any repository overrides. These limits don’t apply to starred PRs.`
+                              : checkedEmpty ? 'No open pull requests match your queue settings. You can check again or open a PR by URL.'
                               : 'Open a pull request by URL, or add repositories to follow in Settings. Dependabot PRs are hidden by default.'}
                   </p>
-                  {needsRepositories && <Button size="sm" onClick={() => openSettings('repositories')}>Choose repositories</Button>}
-                  {caughtUp && <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh(true)}>
+                  {suggestRepositories && <Button size="sm" onClick={() => openSettings('repositories')}>Choose repositories</Button>}
+                  {checkedEmpty && !suggestRepositories && <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh(true)}>
                     <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Check again
                   </Button>}
                   <Button
-                    variant="outline"
+                    variant={localStart ? 'default' : 'outline'}
                     size="sm"
                     disabled={initializationFailed && initializing}
                     onClick={() => {
@@ -3297,6 +3338,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   </Button>
                 </div>
               )}
+              {localStart && githubConnection}
               {queue.warnings.length > 0 && (
                 <details className="queue-warnings">
                   <summary>
@@ -3471,7 +3513,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             </div>
                           )}
                           {selectedItem.subject.kind === 'stack' && (
-                              <button className="briefing-member-open" title={`Open PR #${m.number}`}
+                              <button className="briefing-member-open" {...tabLink(tabs, () => ({ kind: 'home', subject: focusStackPr(selectedItem, m) }))} title={`Open PR #${m.number}`}
                                 onClick={() => {
                                   setError('');
                                   setOpenedItem(focusStackPr(selectedItem, m));
@@ -3554,13 +3596,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
                 <div className="briefing-actions">
                   {selectedItem.review?.status === 'completed' && (
-                    <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
+                    <Button size="sm" data-open-explanation={previousExplanation ? 'previous' : 'current'}
+                      {...tabLink(tabs, { kind: 'review', reviewId: selectedItem.review.id })}
+                      onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
                       <BookOpen size={14} />
-                      {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
+                      {previousExplanation
                         ? 'Open previous explanation' : 'Open AI explanation'}
                     </Button>
                   )}
-                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} onClick={() => activate(selectedItem)}>
+                  <Button size="sm" data-open-subject={selectedItem.subject.kind} variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} {...tabLink(tabs, { kind: 'home', subject: selectedItem })} onClick={() => activate(selectedItem)}>
                     {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
                     <ArrowRight size={14} />
                   </Button>
@@ -3594,7 +3638,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         desktop={onboarding.state.desktop} onDesktopOutcome={onboarding.desktopOutcome} />}
       {onboarding.desktopOpen && <DesktopSetupDialog platform={rendererPlatform()} state={onboarding.state.desktop}
         onOutcome={onboarding.desktopOutcome} onClose={onboarding.closeDesktop} />}
-      {onboarding.tourOpen && <GuidedTour step={onboarding.state.tourStep ?? 0} stacked={summaryItem?.subject.kind === 'stack'} local={prefs?.guestMode || !auth?.authenticated}
+      {sampleOpen && <SampleReviewDialog onSetup={onboarding.start} onClose={() => setSampleOpen(false)} returnFocus={() => searchInput.current?.focus()} />}
+      {onboarding.tourOpen && <GuidedTour
+        onSample={() => { onboarding.endTour(); setSampleOpen(true); }}
+        step={onboarding.state.tourStep ?? 0} stacked={summaryItem?.subject.kind === 'stack'} local={prefs?.guestMode || !auth?.authenticated}
         onShowMenubar={offerMenubarTourStop({ platform: rendererPlatform(), local: !!prefs?.guestMode || !auth?.authenticated, prefs, desktop: onboarding.state.desktop }) ? () => window.electronAPI.showMenubarPanel() : undefined}
         onStep={onboarding.tourStep} onClose={onboarding.endTour} prepare={step => {
           // The queue steps, and the menu bar stop after them, show the queue.

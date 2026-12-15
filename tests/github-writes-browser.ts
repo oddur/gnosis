@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -19,18 +20,12 @@ void app.whenReady().then(async () => {
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const wait = (code: string, ms = 15_000) => waitFor(win.webContents, code, { timeoutMs: ms });
-  // The button an earlier click shows may render a moment later: wait for it, then click it.
-  const click = async (label: string) => {
-    const find = `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
-    await wait(`!!${find}`);
-    await js(`(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`);
-  };
   const readiness = () => js<string>("document.querySelector('.pr-readiness')?.textContent ?? ''");
   const state = () => js<string>("document.querySelector('.pr-state')?.textContent ?? ''");
   const openRow = async (title: string) => {
     await wait(`[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes(${JSON.stringify(title)}))`);
     await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(title)})).click()`);
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-state') && !!document.querySelector('.pr-readiness')");
   };
   /** The write's first read finished, GitHub has not changed yet, and the follow-up is still running. */

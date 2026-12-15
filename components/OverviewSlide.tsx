@@ -264,7 +264,7 @@ export function OverviewSlide({ review, prStatus, onNavigate }: Props) {
               {review.webSources.map((source, i) => (
                 <li key={i}>
                   <button
-                    onClick={() => window.electronAPI.openExternal(source.url)}
+                    data-pr-link={source.url} onClick={() => window.electronAPI.openExternal(source.url)}
                     className="text-sm text-[var(--ring)] hover:underline truncate max-w-full text-left"
                     title={source.url}
                   >

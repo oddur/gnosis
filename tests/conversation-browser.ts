@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, captureStill, screenshotsEnabled } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,8 +32,6 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timeout: ${code}\n${errors.join('\n')}\n${await js<string>('document.body.innerText.slice(-3000)')}`);
   };
-  const click = (label: string) =>
-    js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   /**
    * Resizes the window (and zooms the page) and waits until the page has the size the window got. The size is read
    * again on every poll: on X11 the window takes it later, and Electron first reports the old one, so a size read once
@@ -215,9 +214,9 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('${CATEGORIES} [data-category=agent] .file-category-toggle').getAttribute('aria-expanded')==='true'`);
     assert.deepEqual(await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-path')].map(e=>e.textContent)`), ['.cursorrules', '.claude/settings.json']);
     await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-file')].find(b=>b.textContent==='.cursorrules').click()`);
-    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
-    await click('Conversation');
-    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Conversation' && !!document.querySelector('${CATEGORIES}')`);
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.dataset.prTab==='changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
+    await clickControl(win.webContents, 'conversation');
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.dataset.prTab==='summary' && !!document.querySelector('${CATEGORIES}')`);
     // The checks block is one link into Checks, in the one checks model (#690); the branch says how far behind its base it is.
     await wait(`!!document.querySelector('${ACTIVE} [data-checks-tally]')`);
     assert.match(await js<string>(`document.querySelector('${ACTIVE} [data-checks-tally]').textContent`), /^\d+ of \d+ passed · \d+ failing/);
@@ -270,9 +269,9 @@ void app.whenReady().then(async () => {
     await timeline();
     // An old Feedback link opens Conversation at its thread.
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'pr',pr:{host:'github.com',owner:'klang',repo:'engine',number:Number(window.singleUrl.split('/').pop())},tab:'feedback',threadId:'t-1'}}))`);
-    await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.textContent==='Conversation' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");
+    await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.dataset.prTab==='summary' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");
     // A stack: its merge plan and PRs above the timeline.
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
     await js("document.querySelector('.queue-item .queue-disclosure').closest('.queue-item').querySelector('.queue-row-main').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait("!!document.querySelector('.workspace-panel[data-workspace-active=true] .conversation-band .stack-overview')");

@@ -1,3 +1,5 @@
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { tabLink } from '../lib/workspace-links';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import {
   ArrowLeft,
@@ -136,6 +138,7 @@ export function OpenReviewDialog(props: Props) {
   const [repoKey, setRepoKey] = useState('');
   const [personal, setPersonal] = useState<PrSearchResult[]>([]);
   const [search, setSearch] = useState<'idle' | 'loading' | 'error'>('idle');
+  const tabs = useWorkspaceNavigation();
   const [retry, setRetry] = useState(0);
   const [visitedLocal, setVisitedLocal] = useState(task === 'local');
   const pr = task === 'pr';
@@ -178,6 +181,7 @@ export function OpenReviewDialog(props: Props) {
   const invalid = /^https?:/i.test(query.trim()) && !link;
   const selected = filtered.find((item) => item.url === activeUrl) ?? filtered[0];
   const current = choices.find((item) => item.key === repoKey) ?? choices[0];
+  const linkProps = (url?: string) => tabLink(opening ? null : tabs, url ? { kind: 'home', url } : undefined, close);
   const target = invalid ? undefined : (link?.url ?? selected?.url);
   const toggle = (key: string) => {
     setRepoKey(key);
@@ -419,6 +423,7 @@ export function OpenReviewDialog(props: Props) {
                         <button
                           type="button"
                           key={item.url}
+                          {...linkProps(item.url)}
                           aria-pressed={item === selected}
                           className={`or-row${item === selected ? ' active' : ''}`}
                           disabled={opening}
@@ -542,7 +547,7 @@ export function OpenReviewDialog(props: Props) {
               <Button type="button" variant="ghost" size="sm" disabled={opening} onClick={close}>
                 Cancel
               </Button>
-              <Button type="submit" size="sm" disabled={pr ? opening || !target : chosen.length > 100}>
+              <Button type="submit" size="sm" {...linkProps(pr ? target : undefined)} disabled={pr ? opening || !target : chosen.length > 100}>
                 {pr ? (opening ? 'Opening…' : 'Open this PR') : 'Apply'}
               </Button>
             </footer>

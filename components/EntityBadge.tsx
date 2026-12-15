@@ -94,6 +94,7 @@ export function EntityBadge({
                   type="button"
                   className={`entity-badge entity-badge-${kind} ${className}`}
                   data-entity-kind={kind}
+                  data-pr-link={kind === 'pr' ? href : undefined}
                   data-copy-state={state}
                   tabIndex={tabIndex}
                   aria-label={`${action}: ${label}`}

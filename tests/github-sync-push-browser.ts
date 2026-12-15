@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -13,13 +14,6 @@ void app.whenReady().then(async () => {
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const wait = (code: string) => waitFor(win.webContents, code);
-  const click = async (label: string) => {
-    const find = `[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||(b.getAttribute('role')==='tab'&&b.textContent.trim().startsWith(${JSON.stringify(label)}))||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
-    await wait(`!!${find}`);
-    await js(
-      `(()=>{const button=${find};if(!button)throw Error('Missing '+${JSON.stringify(label)});button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));button.click()})()`
-    );
-  };
   // Records the page's intervals and long timeouts from its first script on, so the check can run each one as if its
   // period had passed, rather than sleeping through a period and hoping a poll would have fired.
   // A window that has never loaded a page may not answer the debugger until it navigates.
@@ -59,8 +53,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Updated through background sync')).click()"
     );
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("[...window.syncFixture.subscriptions.values()].some(s=>s.kind==='metadata')");
     await js('window.syncFixture.revision()');
@@ -71,7 +65,7 @@ void app.whenReady().then(async () => {
       await js("!!document.querySelector('.changes-file-tree')"),
       'revision notification keeps the current diff open'
     );
-    await click('Checks');
+    await clickControl(win.webContents, 'checks');
     await wait("[...window.syncFixture.subscriptions.values()].some(s=>s.kind==='checks')");
     await js('window.syncFixture.checks()');
     await wait("document.body.textContent.includes('Live check completed')");

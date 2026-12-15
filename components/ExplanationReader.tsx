@@ -82,6 +82,7 @@ export interface ExplanationReaderHandle {
 }
 interface Props {
   ref?: Ref<ExplanationReaderHandle>;
+  readOnlySample?: boolean;
   /** The reader's diff appearance: the count line counts the hunks the code columns draw with it. */
   diffAppearance?: DiffAppearance;
   review: ReviewGuide;
@@ -111,6 +112,7 @@ interface Props {
 }
 export function ExplanationReader({
   ref,
+  readOnlySample,
   review,
   inspected,
   active = true,
@@ -475,8 +477,17 @@ export function ExplanationReader({
         <summary>How to use this explanation</summary>
         <ul>
           <li>Scroll to read each section alongside its code. Use Next section to skip ahead.</li>
-          <li>Mark files Viewed as you inspect them. Progress and comments are shared with Changes.</li>
-          <li>Use Ask a question or press C for help with the current section.</li>
+          {readOnlySample ? (
+            <>
+              <li>Select a linked diagram node to inspect its source in Changes.</li>
+              <li>Mark files Viewed in either tab. Your progress lasts until you leave the sample.</li>
+            </>
+          ) : (
+            <>
+              <li>Mark files Viewed as you inspect them. Progress and comments are shared with Changes.</li>
+              <li>Use Ask a question or press C for help with the current section.</li>
+            </>
+          )}
         </ul>
       </details>
       {!!review.riskRationale.trim() && (
@@ -815,7 +826,8 @@ export function ExplanationReader({
           )}
         </div>
         <p className="explanation-ending-note">
-          Reading and Viewed files track your progress. A review decision is sent only when you submit it.
+          {readOnlySample ? 'This sample is read-only. Viewed marks and checks stay here until you leave.'
+            : 'Reading and Viewed files track your progress. A review decision is sent only when you submit it.'}
         </p>
       </section>
     </div>

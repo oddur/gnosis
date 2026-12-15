@@ -190,7 +190,7 @@ export function StackOverview({
         </button>
         <BulkCheckRerun key={subject.id} members={subject.members} values={checks} onChanged={onRefresh} />
         {next && (
-          <Button size="sm" variant="outline" onClick={() => onOpen(next)}>
+          <Button size="sm" variant="outline" data-pr-link={next.url} onClick={() => onOpen(next)}>
             Continue review
             <ArrowRight size={14} />
           </Button>
@@ -206,9 +206,9 @@ export function StackOverview({
             {renderProgress(selected)}
           </header>
           <div className="stack-inspector-actions">
-            <Button size="sm" variant="outline" onClick={() => onOpen(selected)}>Open PR</Button>
-            <Button size="sm" variant="outline" onClick={() => onChanges(selected)}>Changes</Button>
-            <Button size="sm" variant="outline" onClick={() => onChecks(selected)}>Checks</Button>
+            <Button size="sm" variant="outline" data-pr-link={selected.url} onClick={() => onOpen(selected)}>Open PR</Button>
+            <Button size="sm" variant="outline" data-pr-link={`${selected.url}/files`} onClick={() => onChanges(selected)}>Changes</Button>
+            <Button size="sm" variant="outline" data-pr-link={`${selected.url}/checks`} onClick={() => onChecks(selected)}>Checks</Button>
           </div>
           {renderDetails(selected)}
         </StackNavigator>
@@ -268,7 +268,7 @@ export function StackOverview({
                 <span className="stack-cell-label">Checks</span>
                 <button
                   className={`stack-check-result is-${facts.checksTone} ${healthyChecks ? 'is-quiet' : ''}`}
-                  onClick={() => onChecks(member)}
+                  data-pr-link={`${member.url}/checks`} onClick={() => onChecks(member)}
                   title={checksError || `${facts.checkLabel}. View check results`}
                 >
                   {checksLoading ? (

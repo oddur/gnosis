@@ -110,7 +110,7 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
           className="explanation-split-handle"
           edge="end"
           label="Resize explanation text"
-          width={textWidth(share, available)}
+          size={textWidth(share, available)}
           min={bounds.min}
           max={bounds.max}
           step={SPLIT_STEP}

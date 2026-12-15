@@ -84,9 +84,9 @@ export function StackMemberDetails({
                     }
                   />
                 )}
-                {blocker.key === 'checks' && <button onClick={onChecks}>Inspect required checks</button>}
+                {blocker.key === 'checks' && <button data-pr-link={`${member.url}/checks`} onClick={onChecks}>Inspect required checks</button>}
                 {blocker.key === 'review' && (
-                  <button onClick={onFeedback}>Address feedback{feedbackCount ? ` · ${feedbackCount} unresolved` : ''}</button>
+                  <button data-pr-link={member.url} onClick={onFeedback}>Address feedback{feedbackCount ? ` · ${feedbackCount} unresolved` : ''}</button>
                 )}
                 {blocker.key === 'rules' && (
                   <a href={member.url} target="_blank" rel="noopener noreferrer">
@@ -110,7 +110,7 @@ export function StackMemberDetails({
       {facts.requiredRunning.length > 0 && (
         <p className="stack-inline-wait" data-blocker-key="waiting">
           Waiting for {facts.requiredRunning.length} required {facts.requiredRunning.length === 1 ? 'check' : 'checks'}.
-          <button onClick={onChecks}>View progress</button>
+          <button data-pr-link={`${member.url}/checks`} onClick={onChecks}>View progress</button>
         </p>
       )}
       {!!facts.policy?.queueState && !facts.finished && (
@@ -131,7 +131,7 @@ export function StackMemberDetails({
       )}
       {facts.checksUnconfirmed && (
         <p className="stack-inline-wait" data-blocker-key="check-status">
-          Check requirements are not confirmed. <button onClick={onChecks}>Inspect checks</button>
+          Check requirements are not confirmed. <button data-pr-link={`${member.url}/checks`} onClick={onChecks}>Inspect checks</button>
         </p>
       )}
       <details className="stack-member-disclosure">
@@ -191,7 +191,7 @@ export function StackMemberDetails({
             </p>
           )}
           <div className="stack-remedies">
-            <button aria-label={`View checks for PR #${member.number}`} onClick={onChecks}>
+            <button aria-label={`View checks for PR #${member.number}`} data-pr-link={`${member.url}/checks`} onClick={onChecks}>
               View all checks
             </button>
             <a href={member.url} target="_blank" rel="noopener noreferrer">

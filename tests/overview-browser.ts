@@ -1,3 +1,4 @@
+import { controls } from './workbench-controls';
 /**
  * Overview (#390), the morning page: the briefing and "Since yesterday", Next up (cheapest first, one action each),
  * Waiting on you and Waiting on others (people, blockers, stacks as chains, Remind), and Needs a decision (Close PR,
@@ -160,7 +161,7 @@ void app.whenReady().then(async () => {
       { label: 'no PR preview waiting for its delay', dump: "String(window.__gnosisSettled.settled('pr-preview'))" }
     );
   };
-  const sidebar = (label: string) => `${P} [data-sidebar-destination][aria-label="${label}"]`;
+  const sidebar = (key: 'overview' | 'queue') => `${P} ${controls[key]}`;
   const section = (name: string) => `${P} .morning-section[data-section="${name}"]`;
   const count = (name: string) => js<string>(`document.querySelector('${section(name)} [data-section-count]').textContent`);
   const ids = (name: string) => js<string[]>(`[...document.querySelectorAll('${section(name)} [data-overview-row]')].map(b=>b.dataset.overviewRow)`);
@@ -260,7 +261,6 @@ void app.whenReady().then(async () => {
   const briefing = () => js<string>(`document.querySelector('${P} [data-overview-briefing]')?.textContent ?? ''`);
   const writes = () => js<{ kind: string; url: string; comment?: string }[]>('window.fixtureOverview.writes');
   const tabCount = () => js<number>('document.querySelectorAll(".workspace-tab").length');
-  const activeSection = `document.querySelector('${P} [role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent ?? ''`;
   const noSideways = () => js<boolean>(`(()=>{const b=document.querySelector('${P} .overview-body');return b.scrollWidth <= b.clientWidth + 1})()`);
   const boxes = () => js<[string, number, number, number][]>(`[...document.querySelectorAll('${P} .morning-section')].map(s=>{const r=s.getBoundingClientRect();return [s.dataset.section, Math.round(r.left), Math.round(r.top), Math.round(r.width)]})`);
   // Full width, one above the other: Next up, Waiting on you, Waiting on others, Needs a decision, on one left edge.
@@ -311,7 +311,7 @@ void app.whenReady().then(async () => {
     step = 'default';
     // The Overview opens by default, as the home destination.
     await wait(`!!document.querySelector('${P} .morning [data-overview-row]')`, 600);
-    assert.equal(await js(`document.querySelector('${sidebar('Overview')}')?.getAttribute('aria-current')`), 'page');
+    assert.equal(await js(`document.querySelector('${sidebar('overview')}')?.getAttribute('aria-current')`), 'page');
     assert.equal(await js(`document.querySelector('${P} .overview h1')?.textContent`), 'Overview');
 
     step = 'briefing';
@@ -592,7 +592,7 @@ void app.whenReady().then(async () => {
     step = 'open-row';
     const tabs = await tabCount();
     await js(`document.querySelector('${row(`next|answer|${url('klang/engine', 312)}`)}').click()`);
-    await wait(`${activeSection}.startsWith('Conversation')`, 400);
+    await wait(`!!document.querySelector('${P} ${controls.conversation}[aria-selected=true]')`, 400);
     assert.equal(await tabCount(), tabs + 1);
     await firstTab();
 
@@ -621,7 +621,7 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${P} [data-overview-row-item="others|you"] [data-quick-action]').click()`);
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display === 'none' && document.activeElement?.closest('[data-queue-group]')?.dataset.queueGroup === 'action:fix'`);
     assert.equal(await js(`document.querySelector('${P} [data-queue-group-by]').dataset.queueGroupBy`), 'action');
-    await click(sidebar('Overview'));
+    await click(sidebar('overview'));
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none' && !!document.querySelector('${P} [data-overview-row]')`);
 
     step = 'live-update';
@@ -943,9 +943,9 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('${P} [data-overview-stack="stack:klang/service-payment-bridge#383"]') && document.querySelectorAll('${section('next')} .morning-row').length === 5 && !document.querySelector('${P} [data-overview-check="unknown"]')`);
     await collapseStacks();
     // The last visit sees this day: hide the Overview and show it again.
-    await click(sidebar('Review queue'));
+    await click(sidebar('queue'));
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display === 'none'`);
-    await click(sidebar('Overview'));
+    await click(sidebar('overview'));
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none' && !!document.querySelector('${P} [data-overview-row]')`);
     soft(await briefing(), '7 updated PRs (6 in one stack) are waiting on your review. 10 PRs can merge without review, 14 have failing checks, 4 have conflicts, and 1 needs to move. 7 PRs need a decision.');
     soft((await texts('next')).map((text) => text.split(' | ')[0]), ['#377', '#37286', '#35391', '#36100', '#36999'], 'Next up: the re-reviews, then fixes');
@@ -1040,10 +1040,10 @@ void app.whenReady().then(async () => {
     const tabsBefore = await tabCount();
     const selectedTab = `[...document.querySelectorAll('.workspace-tab')].findIndex(t=>t.querySelector('.workspace-tab-select[aria-selected=true]'))`;
     const overviewTab = await js<number>(selectedTab);
-    await js(`document.querySelector('${sidebar('Review queue')}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true,shiftKey:true}))`);
-    await wait(`document.querySelectorAll('.workspace-tab').length === ${tabsBefore + 1} && ${selectedTab} !== ${overviewTab} && !!document.querySelector('${sidebar('Overview')}')`);
+    await js(`document.querySelector('${sidebar('queue')}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true,shiftKey:true}))`);
+    await wait(`document.querySelectorAll('.workspace-tab').length === ${tabsBefore + 1} && ${selectedTab} !== ${overviewTab} && !!document.querySelector('${sidebar('overview')}')`);
     const queueTab = await js<number>(selectedTab);
-    await click(sidebar('Overview'));
+    await click(sidebar('overview'));
     await wait(`${selectedTab} === ${overviewTab} && !!document.querySelector('${P} .overview [data-overview-row]')`);
     assert.equal(await tabCount(), tabsBefore + 1, 'no second Overview tab');
     await js(`document.querySelectorAll('.workspace-tab')[${queueTab}].querySelector('.workspace-tab-close').click()`);
@@ -1052,17 +1052,17 @@ void app.whenReady().then(async () => {
     step = 'new-tab-queue';
     // One Overview at a time by default: "+" beside the Overview opens the review queue, not a second Overview.
     const overviewShown = `(()=>{const o=document.querySelector('${P} .overview');return !!o && o.getClientRects().length > 0})()`;
-    const overviewCurrent = `(document.querySelector('${sidebar('Overview')}')?.getAttribute('aria-current') === 'page')`;
+    const overviewCurrent = `(document.querySelector('${sidebar('overview')}')?.getAttribute('aria-current') === 'page')`;
     const tabTitles = `[...document.querySelectorAll('.workspace-tab .workspace-tab-title')].map(t=>t.textContent.trim())`;
     const homeTab = await js<number>(selectedTab);
     await js(`document.querySelector('[aria-label="New tab"]').click()`);
-    await wait(`document.querySelectorAll('.workspace-tab').length === ${tabsBefore + 1} && ${selectedTab} === ${tabsBefore} && !!document.querySelector('${sidebar('Review queue')}')`);
-    await wait(`document.querySelector('${sidebar('Review queue')}')?.getAttribute('aria-current') === 'page'`);
+    await wait(`document.querySelectorAll('.workspace-tab').length === ${tabsBefore + 1} && ${selectedTab} === ${tabsBefore} && !!document.querySelector('${sidebar('queue')}')`);
+    await wait(`document.querySelector('${sidebar('queue')}')?.getAttribute('aria-current') === 'page'`);
     assert.equal(await js(overviewShown), false, 'the new tab shows the review queue');
     assert.equal(await js(overviewCurrent), false, 'the sidebar marks the review queue, not the Overview');
     await wait(`${tabTitles}.filter(t=>t==='Overview').length === 1`);
     // The sidebar's Overview goes back to the one Overview tab.
-    await click(sidebar('Overview'));
+    await click(sidebar('overview'));
     await wait(`${selectedTab} === ${homeTab} && ${overviewShown}`);
     assert.equal(await tabCount(), tabsBefore + 1, 'no second Overview tab');
     await js(`document.querySelectorAll('.workspace-tab')[${tabsBefore}].querySelector('.workspace-tab-close').click()`);
@@ -1080,7 +1080,7 @@ void app.whenReady().then(async () => {
     const shows: boolean[] = [];
     for (const index of [0, 2, 1]) {
       await js(`document.querySelectorAll('.workspace-tab-select')[${index}].click()`);
-      await wait(`${selectedTab} === ${index} && !!document.querySelector('${sidebar('Review queue')}') && (${overviewShown} === ${overviewCurrent})`, 600);
+      await wait(`${selectedTab} === ${index} && !!document.querySelector('${sidebar('queue')}') && (${overviewShown} === ${overviewCurrent})`, 600);
       // A late default lands with the queue it follows: read what the tab shows once the newest queue has rendered.
       await waitSettled(win.webContents, 'queue-shown');
       shows[index] = await js<boolean>(overviewShown);
@@ -1092,7 +1092,7 @@ void app.whenReady().then(async () => {
     // From a queue tab, the sidebar's Overview switches to the restored Overview.
     await js(`document.querySelectorAll('.workspace-tab-select')[2].click()`);
     await wait(`${selectedTab} === 2 && !${overviewShown}`);
-    await click(sidebar('Overview'));
+    await click(sidebar('overview'));
     await wait(`${selectedTab} === 1 && ${overviewShown}`);
     assert.equal(await tabCount(), 3, 'the sidebar switches tabs rather than making an Overview');
     settle();

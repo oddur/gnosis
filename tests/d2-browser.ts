@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -57,7 +58,7 @@ void app.whenReady().then(async () => {
       `(()=>{const load=window.electronAPI.loadReview;window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);const diagram=${JSON.stringify(D2_EXAMPLES[0].diagram)};const h=review.slides[0].diffHunks[0];diagram.steps[0].evidence={filePath:h.filePath,startLine:parseInt(h.hunkHeader.split('+')[1])};return {...review,slides:[{...review.slides[0],title:'Architecture with annotations',d2Diagram:diagram,mermaidDiagram:null}]};};})()`
     );
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("!!document.querySelector('.review-narrative .d2-preview svg')");
@@ -81,7 +82,7 @@ void app.whenReady().then(async () => {
       `(()=>{const load=window.electronAPI.loadReview;window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);return {...review,slides:[{...review.slides[0],d2Diagram:undefined,mermaidDiagram:'flowchart LR\\n A[Saved Mermaid] --> B[Still readable]'}]};};})()`
     );
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     // A saved Mermaid diagram shows in the diagram stack above the section's code (components/ExplanationDiagrams.tsx).
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);

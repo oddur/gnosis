@@ -245,3 +245,59 @@ void test('a start made before an A → B → A switch waits for A to load again
   assert.deepEqual(view.saves[0].draft?.repositories, saved.draft?.repositories);
   await view.unmount();
 });
+
+void test('the empty queue offers a sample and local work even when AI is unavailable', async (t) => {
+  const { GettingStarted } = await import('../components/GettingStarted');
+  const host = document.createElement('main');
+  const root = createRoot(host);
+  t.after(() => React.act(() => root.unmount()));
+  Object.assign(dom.window, { electronAPI: { checkCliInstalled: async () => ({ installed: false }) } });
+  const steps: string[] = [];
+  const render = (localMode: boolean, hasQueueItems: boolean) => React.act(async () => {
+    root.render(<GettingStarted provider="claude" localMode={localMode} settingsOpen={false}
+      hasQueueItems={hasQueueItems} prForm={localMode ? null : <input aria-label="Pull request URL" />}
+      onSignIn={() => steps.push('sign in')} onLocal={() => steps.push('local')}
+      onOpenPr={() => steps.push('PR')} onSettings={() => steps.push('settings')}
+      onRepositories={() => steps.push('repositories')} onDismiss={() => steps.push('dismiss')} />);
+  });
+  await render(false, false);
+  assert.match(host.querySelector('summary')!.textContent, /needs setup/);
+  assert.ok(host.querySelector('.getting-started-actions input'));
+  const sample = [...host.querySelectorAll('button')].find(button => button.textContent.includes('Take a guided review'));
+  assert.ok(sample && !sample.disabled);
+  assert.match(host.textContent, /Welcome to Gnosis/);
+  assert.ok(host.querySelector('.sample-list'));
+  assert.equal(host.querySelector('.example-review'), null);
+  assert.deepEqual(steps, []);
+  await render(true, false);
+  const primary = host.querySelector<HTMLButtonElement>('.getting-started-actions > button');
+  assert.ok(primary);
+  primary.click();
+  assert.deepEqual(steps, ['local']);
+  await render(false, true);
+  assert.equal(host.querySelector('.sample-list'), null);
+  assert.match(host.querySelector('h2')!.textContent, /Choose a pull request/);
+});
+
+void test('the sample keeps only a valid step and clears it on skip or completion', async () => {
+  const { savedGuideStep, saveGuideStep } = await import('../lib/sample-guide');
+  const descriptor = Object.getOwnPropertyDescriptor(dom.window, 'localStorage')!;
+  const storage = new JSDOM('', { url: 'https://example.test' });
+  try {
+    assert.equal(savedGuideStep(), 1);
+    saveGuideStep(3); // Storage can be unavailable.
+    Object.defineProperty(dom.window, 'localStorage', { configurable: true, value: storage.window.localStorage });
+    for (const stage of [2, 3, 4, 5] as const) {
+      saveGuideStep(stage);
+      assert.equal(savedGuideStep(), stage);
+    }
+    saveGuideStep('complete');
+    assert.equal(savedGuideStep(), 1);
+    saveGuideStep(4);
+    saveGuideStep(null);
+    assert.equal(storage.window.localStorage.length, 0);
+  } finally {
+    Object.defineProperty(dom.window, 'localStorage', descriptor);
+    storage.window.close();
+  }
+});

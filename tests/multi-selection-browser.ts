@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -242,8 +243,8 @@ void app.whenReady().then(async () => {
       "void (window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].flatMap(e=>e.shadowRoot?window.deepAll(selector,e.shadowRoot):[])].filter(e=>root!==document||e.checkVisibility()))"
     );
     await select('Fix reconnect');
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     const treeRow = (key: string) =>
       `window.deepAll('[role=treeitem]').find(e=>e.dataset.itemPath===${JSON.stringify(key)})`;
@@ -289,7 +290,7 @@ void app.whenReady().then(async () => {
       `${treeRow('src/worker.ts')}.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}))`
     );
     await wait('!document.querySelector(\'[aria-label="Clear file selection"]\')');
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row') && !!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     await wait("document.querySelector('.pr-changes-tab[data-state=active] .changes-progress')?.textContent.includes('0 / 5')");
     await treeClick('src/other.ts');
@@ -297,7 +298,7 @@ void app.whenReady().then(async () => {
     await context(treeRow('src/worker.ts'));
     await click('Mark selected files as viewed');
     await wait("document.querySelector('.pr-changes-tab[data-state=active] .changes-progress')?.textContent.includes('2 / 5')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("document.querySelector('.pr-changes-tab[data-state=active] .changes-progress')?.textContent.includes('2 / 5')");
     console.log(
       'Multi-selection passed: queue ranges/toggles/keyboard, scoped menus, stack-preserving batches, failures, filters, file/folder selection, diff position, and commit progress.'

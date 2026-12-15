@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -271,8 +272,8 @@ void app.whenReady().then(async () => {
 
     // ── Changes: src/scope.ts whole ──
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='scope.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
     const changesRow = '.commit-stream-row[data-file="src/scope.ts"]';
@@ -353,11 +354,11 @@ void app.whenReady().then(async () => {
       (await import('/lib/inspection-cache.ts')).inspectionFiles.clear()})()`);
 
     // ── The topic: the same file, two of its hunks ──
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const topic = '[data-explanation-section="1"] .review-file-group';
@@ -692,8 +693,8 @@ void app.whenReady().then(async () => {
     // The flush marker opens section 5 at the flush change, through the Explanation's section navigation.
     await js(`window.deepAll('[data-explained] button[data-explained-jump]',document.querySelector(${JSON.stringify(markerRow)})).find(b=>b.closest('[data-explained]').dataset.section==='5').click()`);
     await wait(`(()=>{const a=document.activeElement;const g=a?.closest('.review-file-group');
-      return document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Explanation'&&a?.closest('[data-explanation-section]')?.dataset.explanationSection==='5'&&(g?.dataset.filePath??'').endsWith('src/scope.ts')})()`, 500);
-    await click('Explanation');
+      return document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='explanation'&&a?.closest('[data-explanation-section]')?.dataset.explanationSection==='5'&&(g?.dataset.filePath??'').endsWith('src/scope.ts')})()`, 500);
+    await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('[aria-label=\"Explanation section\"]')", 500);
 
     // ── Viewed by parts (#564): scope.ts shows in five sections and has code left out ──
@@ -748,12 +749,12 @@ void app.whenReady().then(async () => {
     // "rest in Changes" opens scope.ts in Changes at its left-out migrate change, and leaves the box as it was.
     await js(`${partBox(4)}.closest('.changes-file-actions').querySelector('button[data-open-outside]').click()`);
     await wait(
-      `document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'&&(()=>{const s=document.querySelector('.commit-diff-stream')?.getBoundingClientRect();const row=document.querySelector('.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])');
+      `document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='changes'&&(()=>{const s=document.querySelector('.commit-diff-stream')?.getBoundingClientRect();const row=document.querySelector('.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])');
         return !!s&&!!row&&window.deepAll('[data-line]',row).some(e=>{const n=Number(e.dataset.line);const r=e.getBoundingClientRect();
           return (e.dataset.lineType==='change-deletion'?n===${migrateOld}:n===${migrateNew})&&r.height>0&&r.top>=s.top&&r.bottom<=s.bottom})})()`,
       500
     );
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('[aria-label=\"Explanation section\"]')", 500);
     await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
     await wait(`!!${partBox(4)}`, 500);
@@ -937,7 +938,7 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const symbolLine = '[data-explanation-section="1"] .section-symbols';
@@ -979,7 +980,7 @@ void app.whenReady().then(async () => {
     };
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const noteTopic = '[data-explanation-section="1"] .review-file-group';
@@ -1009,7 +1010,7 @@ void app.whenReady().then(async () => {
     const outsideButton = `document.querySelector('[data-explanation-section="4"] button[data-hidden-target="outside"]')`;
     await wait(`!!${outsideButton}`, 500);
     await js(`${outsideButton}.click()`);
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'", 500);
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='changes'", 500);
     const noteRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
     const changesNotes = `window.symbolNotes(document.querySelector(${JSON.stringify(noteRow)}))`;
     await wait(`!!document.querySelector(${JSON.stringify(noteRow)})&&${changesNotes}.some(n=>n.name==='Note on resolvePaths')`, 500).catch(notesDump(noteRow));
@@ -1031,7 +1032,7 @@ void app.whenReady().then(async () => {
       return (await import('/tests/fixtures/since-viewed.ts')).installSinceViewedTopic([...new Set(urls)])})()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const sinceTopic = '[data-explanation-section="1"] .review-file-group';
@@ -1063,7 +1064,7 @@ void app.whenReady().then(async () => {
     sent = 0;
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const prose = '[data-explanation-section="1"] .slide-prose';
@@ -1174,7 +1175,7 @@ void app.whenReady().then(async () => {
       await waitForWorkbenchQueue(win.webContents);
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
       await wait("!!document.querySelector('.briefing-panel')");
-      await click('Open AI explanation');
+      await clickControl(win.webContents, 'openExplanation');
       await wait("!!document.querySelector('.explanation-reader [data-explanation-section=\"1\"]')");
     };
     const shapeLine = (root: string) => js<string>(`document.querySelector(${JSON.stringify(root + ' [data-explanation-shape]')})?.textContent??''`);

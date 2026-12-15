@@ -66,7 +66,7 @@ export function StackRail({
       <div className="stack-rail-heading">
         <h2 id={`${id}-title`}>Stack</h2>
         <span className="stack-rail-count">{rail.nodes.length} PRs</span>
-        <button type="button" className="stack-rail-overview" onClick={onStack}>
+        <button type="button" className="stack-rail-overview" data-pr-link={currentUrl} data-pr-stack onClick={onStack}>
           Stack overview
         </button>
       </div>
@@ -83,7 +83,7 @@ export function StackRail({
             <li key={member.url} className="stack-rail-node" data-pr-url={member.url} data-state={node.state} aria-current={node.current ? 'page' : undefined}>
               <button
                 type="button"
-                className="stack-rail-open"
+                className="stack-rail-open" data-pr-link={member.url}
                 aria-label={name}
                 title={`#${member.number} ${member.title}`}
                 onClick={() => {

@@ -702,7 +702,7 @@ export function SettingsDialog({
                   <h2>{searching ? changedOnly ? 'Changed globally' : 'Search results' : settingsSections[section][0]}</h2>
                   <p>{searching ? changedOnly ? 'Changes made in this tab.' : 'Across all settings' : settingsSections[section][1]}</p>
                 </div>
-                {preview && <button aria-label="Show preview" aria-pressed={previewVisible} title="Toggle preview" onClick={() => setPreviewVisible(v => !v)}><PanelRight size={16}/></button>}
+                {preview && <button aria-label="Show preview" aria-pressed={previewVisible} title={previewVisible ? 'Hide preview' : 'Show preview'} onClick={() => setPreviewVisible(v => !v)}><PanelRight size={16}/></button>}
                 {workspaceActive !== undefined && <button data-slot="dialog-close" aria-label="Close settings" onClick={() => handleOpenChange(false)}><X size={17}/></button>}
               </header>
               {searching && <SettingsResults query={query.trim()} changed={changedOnly ? changed : undefined} jump={selectSection}/>}

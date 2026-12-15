@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -24,10 +25,6 @@ void app.whenReady().then(async () => {
     if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
-  const click = (text: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
-    );
   const installClipboard = () =>
     js(
       `(()=>{window.copies=[];window.external=[];window.copyFails=false;Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{if(window.copyFails)throw Error('denied');window.copies.push(text)}});window.electronAPI.openExternal=async url=>{window.external.push(url)}})()`
@@ -74,7 +71,7 @@ void app.whenReady().then(async () => {
     await js(
       "document.documentElement.classList.remove('dark');[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-branches .entity-badge-branch')");
     assert.equal(
       await js("document.querySelectorAll('.pr-description .entity-badge').length"),
@@ -125,7 +122,7 @@ void app.whenReady().then(async () => {
     win.setSize(1280, 800);
     await wait('innerWidth>960');
     await js("document.documentElement.classList.remove('dark')");
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait(
       "document.querySelectorAll('.commit-row').length===3 && !!document.querySelector('.commit-detail-title')"
     );

@@ -688,6 +688,7 @@ export function InlineEdit({
       className="conflict-inline-edit"
       data-conflict-inline-edit={index}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();

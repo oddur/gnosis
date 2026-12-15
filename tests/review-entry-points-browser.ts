@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitDiffLayout, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -76,7 +77,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);
     await js("document.documentElement.classList.remove('dark')");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-disclosure')");
     await menuAction(js, 'Stack actions', 'Review PR #121…');
     await wait("document.querySelector('.review-submit-header')?.textContent.includes('#121')");
@@ -167,7 +168,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.review-submit-message textarea').value"), 'Please check the retry limit.');
     assert.equal(await js('window.reviewSubmissions.length'), 1, 'Inspection does not send the review');
     await capture('compact-return');
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await narrow(520, 740);
     await capture('comments-narrow-dark');
     assert.equal(await js("document.querySelector('.review-submit-footer').getBoundingClientRect().bottom<=innerHeight"), true);
@@ -204,13 +205,13 @@ void app.whenReady().then(async () => {
     await click('Done');
     // No drafts left: Drafts and Review PR show no count.
     await wait("document.querySelector('.pr-header-actions .pr-review-action')?.textContent==='Review PR #120'");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await js(`window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0`);
     await wait("!!window.deepAll('[role=treeitem]').find(e=>e.getAttribute('data-item-path')?.includes('src/new.ts'))");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('data-item-path')?.includes('src/new.ts')).click()");
     await wait("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/new.ts'");
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await js(`(async()=>{
       const {updateReviewDrafts}=await import('/lib/changes-review-drafts.ts');
       const member=(await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.number===121);

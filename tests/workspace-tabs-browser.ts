@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -179,7 +180,7 @@ void app.whenReady().then(async () => {
     const reviewAction = `${root}.querySelector('.pr-header-actions .pr-review-action')`;
     await wait(`!!${reviewAction}`);
     const reviewAt = await js<number>(`${reviewAction}.getBoundingClientRect().right`);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait(`${root}.querySelector('.pr-changes')!==null`);
     await wait(`${root}.querySelectorAll('.pr-header-actions .pr-review-action').length===1`);
     assert.equal(await js(`Math.round(${reviewAction}.getBoundingClientRect().right)`), Math.round(reviewAt), 'Review PR keeps its place');
@@ -199,7 +200,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.querySelectorAll(".activity-capsule").length'), 1, 'one global Activity surface');
     // Browser history belongs to this PR tab; switching to the queue must not
     // make its Back command change the PR tab's position.
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await key('[', { metaKey: true });
     await wait(`${root}.querySelector('.pr-changes')!==null`);
     await js(`document.querySelectorAll('.workspace-tab-select')[0].click()`);
@@ -256,9 +257,28 @@ void app.whenReady().then(async () => {
     await win.loadURL(url + '?pr-summary&workspace-tabs&keep-progress');
     await wait('document.querySelectorAll(".workspace-tab").length===6');
     assert.equal(await js(`document.querySelectorAll('[data-workspace-active=true]').length`), 1);
-    // Two tabs may inspect the same explanation without sharing unfinished input.
     await loadWorkbenchPage(win, url + '?pr-summary');
     await waitForWorkbenchQueue(win.webContents);
+    // Expand a stack and open its member twice. Neither gesture should select the stack or leave the queue.
+    const disclosure = `${root}.querySelector('.queue-disclosure:not(:disabled)')`;
+    await wait(`!!${disclosure}`);
+    const expanded = await js<boolean>(`${disclosure}.getAttribute('aria-expanded')==='true'`);
+    if (!expanded) await js(`${disclosure}.click()`);
+    const memberRow = `${disclosure}.closest('.queue-item').querySelector('.queue-member')`;
+    await wait(`!!${memberRow}?.querySelector('.queue-member-title') && !!${memberRow}?.querySelector('.entity-badge-pr')`);
+    const currentTab = await js<string>(`${root}.id`);
+    const selection = `[...${root}.querySelectorAll('.queue-row-main')].map(b=>b.getAttribute('aria-pressed'))`;
+    const before = await js(selection);
+    for (const selector of ['.queue-member-title', '.entity-badge-pr']) {
+      await js(`${memberRow}.querySelector('${selector}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true}))`);
+      await wait('document.querySelectorAll(".workspace-tab").length===2');
+      assert.equal(await js(`${root}.id`), currentTab);
+      assert.deepEqual(await js(selection), before);
+      await js(`document.querySelectorAll('.workspace-tab-close')[1].click()`);
+      await wait('document.querySelectorAll(".workspace-tab").length===1');
+    }
+    if (!expanded) await js(`${disclosure}.click()`);
+    // Two tabs may inspect the same explanation without sharing unfinished input.
     for (let i = 0; i < 2; i++) {
       await js(
         `${root}.querySelector('.queue-item:has(.queue-disclosure:not(:disabled)) .queue-row-main').dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`
@@ -272,7 +292,7 @@ void app.whenReady().then(async () => {
     for (const index of [1, 2]) {
       await js(`document.querySelectorAll('.workspace-tab-select')[${index}].click()`);
       await wait(`${root}.querySelector('.pr-summary-page')!==null`);
-      await click('Explanation');
+      await clickControl(win.webContents, 'explanation');
       await wait(`${root}.querySelector('.explanation-document')!==null`);
       await js(
         `document.activeElement?.blur();window.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))`

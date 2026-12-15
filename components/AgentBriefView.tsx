@@ -21,7 +21,7 @@ function PrNotesLink({ url, number, onOpen }: { url: string; number: number; onO
   const { comments } = useAgentBrief(url);
   if (!comments.length) return null;
   return (
-    <button onClick={() => onOpen(url)}>
+    <button data-pr-link={url} data-pr-notes onClick={() => onOpen(url)}>
       {comments.length} {comments.length === 1 ? 'note' : 'notes'} in PR #{number}
     </button>
   );
@@ -171,7 +171,7 @@ export function AgentBriefView({
       {parentStack && onOpenScope && (
         <p className="agent-brief-scope-link">
           Stack notes are separate.{' '}
-          <button onClick={() => onOpenScope(parentStack.id)}>
+          <button data-pr-link={subject.members[0]?.url} data-pr-stack data-pr-notes onClick={() => onOpenScope(parentStack.id)}>
             {parentNotes.comments.length
               ? `View ${parentNotes.comments.length} ${parentNotes.comments.length === 1 ? 'note' : 'notes'} saved for the stack`
               : 'Open stack notes'}

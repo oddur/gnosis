@@ -81,7 +81,7 @@ export function ChatPanel({
           className="chat-panel-resize"
           edge="start"
           label="Resize chat"
-          width={width}
+          size={width}
           min={CHAT_PANEL_MIN_WIDTH}
           max={CHAT_PANEL_MAX_WIDTH}
           step={CHAT_PANEL_STEP}

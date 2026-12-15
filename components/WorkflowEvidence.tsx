@@ -86,6 +86,7 @@ function LogOutput({ log }: { log: CheckLog }) {
             setIndex(0);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               move(e.shiftKey ? -1 : 1);

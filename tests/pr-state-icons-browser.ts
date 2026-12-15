@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -33,16 +34,10 @@ void app.whenReady().then(async () => {
     await capture(`${name}-dark`);
     await js("document.documentElement.classList.remove('dark')");
   };
-  const click = async (label: string) => {
-    await wait(`[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`);
-    await js(
-      `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})).click()`
-    );
-  };
-  const openRow = async (title: string, action: string) => {
+  const openRow = async (title: string, action: 'openPr' | 'openStack') => {
     await wait(`[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes(${JSON.stringify(title)}))`);
     await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(title)})).click()`);
-    await click(action);
+    await clickControl(win.webContents, action);
   };
   const rowState = (title: string) =>
     js<string | null>(
@@ -109,7 +104,7 @@ void app.whenReady().then(async () => {
     await both('queue');
 
     // The PR header, its tab and its breadcrumb.
-    await openRow(states.open, 'Open PR');
+    await openRow(states.open, 'openPr');
     await wait("document.querySelector('.pr-overview-heading h1 .pr-state-icon')?.dataset.prState==='open'");
     await wait("document.querySelector('.workspace-tab[data-active=\"true\"] .pr-state-icon')?.dataset.prState==='open'");
     await wait("!!document.querySelector('.review-breadcrumbs [data-slot=breadcrumb-list] .pr-state-icon.is-open')");
@@ -127,14 +122,14 @@ void app.whenReady().then(async () => {
     // The draft PR's header.
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!!document.querySelector('.queue-list') && !document.querySelector('.pr-overview-heading')");
-    await openRow(states.draft, 'Open PR');
+    await openRow(states.draft, 'openPr');
     await wait("document.querySelector('.pr-overview-heading h1 .pr-state-icon')?.dataset.prState==='draft'");
     await wait("document.querySelector('.workspace-tab[data-active=\"true\"] .pr-state-icon')?.dataset.prState==='draft'");
 
     // An open PR with conflicts: the header and its tab show the conflict icon too.
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!!document.querySelector('.queue-list') && !document.querySelector('.pr-overview-heading')");
-    await openRow(states.conflicting, 'Open PR');
+    await openRow(states.conflicting, 'openPr');
     await wait("document.querySelector('.pr-overview-heading h1 .pr-state-icon')?.dataset.prState==='conflicting'");
     await wait("document.querySelector('.workspace-tab[data-active=\"true\"] .pr-state-icon')?.dataset.prState==='conflicting'");
     await both('header-conflicting');
@@ -142,7 +137,7 @@ void app.whenReady().then(async () => {
     // The stack list shows each member's state in its chain node.
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!!document.querySelector('.queue-list') && !document.querySelector('.pr-overview-heading')");
-    await openRow('State fixture stack', 'Open stack');
+    await openRow('State fixture stack', 'openStack');
     await wait("document.querySelectorAll('.stack-chain-node .pr-state-icon').length===3");
     assert.deepEqual(
       await js<string[]>("[...document.querySelectorAll('.stack-chain-node .pr-state-icon')].map(i=>i.dataset.prState).sort()"),

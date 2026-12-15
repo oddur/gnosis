@@ -49,7 +49,7 @@ import { useStatusNow } from '../lib/status-clock';
 import { overviewFreshness, type FreshnessLine, type OverviewFreshness } from '../lib/overview-freshness';
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey } from '../lib/repository-settings';
-import { prTarget, type DeepLinkTarget } from '../lib/deep-link';
+import { githubUrl, prTarget, type DeepLinkTarget } from '../lib/deep-link';
 import { actionIcons, checkSummaryIcons, conflictIcon as ConflictIcon, subjectIcons, waitingIcon as WaitingIcon } from '../lib/interface-icons';
 import { githubAvatarUrl } from '../lib/github-profile';
 import type { CheckView } from '../lib/check-summary';
@@ -88,6 +88,7 @@ import { overviewMembers, overviewInspection, type Inspection, type InspectionCh
 import { OverviewInspector } from './OverviewInspector';
 import { STARRED_SHOWN, starredLine, starredSection, type StarredAction, type StarredEntry, type StarredLine, type StarredSection } from '../lib/overview-starred';
 import { openSnoozePicker } from '../lib/snooze-picker';
+import { postTriageReply } from '../lib/use-triage-composer';
 import { writeErrorDetail } from '../lib/write-failures';
 import { TeamRequestsNote } from './TeamRequestsNote';
 import type { QueueItem, ReviewMember, WorkbenchQueue } from '../lib/workbench';
@@ -979,9 +980,30 @@ export function OverviewPage(props: OverviewPageProps) {
     />
   );
   const sessionReply = async (step: SessionStep, threadId: string, body: string, resolve: boolean) => {
-    await window.electronAPI.reviewThreadAction({ prUrl: step.member.url, threadId, action: 'reply', body });
-    if (resolve) await window.electronAPI.reviewThreadAction({ prUrl: step.member.url, threadId, action: 'resolve' });
+    const target = { prUrl: step.member.url, threadId };
+    const resolved = await postTriageReply(
+      () => window.electronAPI.reviewThreadAction({ ...target, action: 'reply', body }),
+      resolve ? () => window.electronAPI.reviewThreadAction({ ...target, action: 'resolve' }) : undefined,
+      (reason, retry) => {
+        const id = toast.add({
+          type: 'error', timeout: 0,
+          title: `Replied on #${step.member.number}, but couldn’t resolve the thread`,
+          description: writeErrorDetail(reason),
+          actionProps: {
+            children: 'Retry resolve',
+            onClick: () => {
+              toast.close(id);
+              void retry().then((ok) => {
+                if (ok) toast.add({ type: 'success', title: 'Thread resolved' });
+                actions.refresh();
+              });
+            },
+          },
+        });
+      }
+    );
     actions.refresh();
+    return resolved;
   };
   // Approve, or request changes (GitHub requires its comment): the review write the PR page's Submit review uses.
   const sessionApprove = async (step: SessionStep, body: string, event: 'APPROVE' | 'REQUEST_CHANGES' = 'APPROVE') => {
@@ -1105,7 +1127,7 @@ export function OverviewPage(props: OverviewPageProps) {
             onOpen={openFromSession}
             onOpenKept={openKept}
             onMove={moveTriage}
-            onAdvance={advance}
+            onAdvance={(from) => { if (latestSelected.current === from) advance(from); }}
             onOutcome={(id, outcome, act) => mark(id, outcome, act)}
           />
         </div>
@@ -1232,6 +1254,7 @@ export function OverviewPage(props: OverviewPageProps) {
     // The keyboard help is given once, on the region, not on every row.
     <div className="overview" data-triage-page={triage || undefined} data-morning={!triage || undefined} ref={root}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (triage && ready && event.key === '?' && !event.defaultPrevented && !event.metaKey && !event.altKey && !event.ctrlKey &&
           !(event.target as Element).closest('input, textarea, [role=dialog], [role=menu], [contenteditable]')) {
           event.preventDefault();
@@ -1730,6 +1753,8 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       type="button"
       className="morning-title"
       data-overview-row={id}
+      data-pr-link={preview?.url ?? (expanded === undefined ? listed?.[0] : undefined)}
+      data-pr-stack={!preview && listed && listed.length > 1 || undefined}
       tabIndex={tabStop ? 0 : -1}
       aria-describedby={descriptionId}
       aria-expanded={expanded}
@@ -1854,7 +1879,7 @@ const NextRow = memo(
       ) : failing.length ? (
         <RerunFailed members={failing} onChanged={actions.refresh} />
       ) : (
-        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} onClick={() => actions.open(row, target)}>
+        <Button size="xs" variant="outline" {...SHORTCUT} title={`${action} · A`} data-pr-link={githubUrl(target)} data-pr-stack={!single || undefined} onClick={() => actions.open(row, target)}>
           {action}
         </Button>
       );
@@ -1960,7 +1985,7 @@ function LineRow({ id, line, now, depth, tabStop, actions, showRepo, qualify = f
   const quick = line.reason === 'failing' ? (
     <RerunFailed members={[member]} onChanged={actions.refresh} reveal />
   ) : line.reason ? (
-    <Button size="xs" variant="ghost" {...SHORTCUT} data-reveal title={`Open #${member.number} · A`} onClick={() => actions.open(row, line.target)}>
+    <Button size="xs" variant="ghost" {...SHORTCUT} data-reveal title={`Open #${member.number} · A`} data-pr-link={githubUrl(line.target)} onClick={() => actions.open(row, line.target)}>
       Open
     </Button>
   ) : also ? (
@@ -2171,7 +2196,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
   ) : step.action === 'merge' && step.row ? (
     <MergeAction row={step.row} actions={actions} caveats={step.caveats} />
   ) : step.action === 'review' && step.row ? (
-    <Button size="xs" variant="outline" {...SHORTCUT} title={`${reviewVerb(step.row)} first · A`} onClick={() => step.row && actions.open(step.row)}>
+    <Button size="xs" variant="outline" {...SHORTCUT} title={`${reviewVerb(step.row)} first · A`} data-pr-link={step.member.url} onClick={() => step.row && actions.open(step.row)}>
       {reviewVerb(step.row)}
     </Button>
   ) : step.action === 'nudge' && step.reviewer ? (
@@ -2185,7 +2210,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
       </Button>
     )
   ) : (
-    <Button size="xs" variant="ghost" {...SHORTCUT} title={`Open #${step.member.number}, ${step.member.title}${step.caveats?.length ? ` (${step.caveats.join(', ')})` : ''} · A`} onClick={() => actions.open(step.row ?? stack.rows[0], prTarget(step.member.url))}>
+    <Button size="xs" variant="ghost" {...SHORTCUT} title={`Open #${step.member.number}, ${step.member.title}${step.caveats?.length ? ` (${step.caveats.join(', ')})` : ''} · A`} data-pr-link={step.member.url} onClick={() => actions.open(step.row ?? stack.rows[0], prTarget(step.member.url))}>
       Open #{step.member.number}
     </Button>
   );
@@ -2311,7 +2336,7 @@ function StarredQuick({ line, item, actions, reveal = false }: { line: StarredLi
   // An owed line's Review opens the owed review, and says which PR; the line itself opens its own PR.
   const onAction = () => (line.actionRow ? actions.open(line.actionRow, line.actionTarget) : openStarred(line, item, actions));
   return (
-    <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`${words} #${line.actionNumber ?? member.number} · A`} onClick={onAction}>
+    <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`${words} #${line.actionNumber ?? member.number} · A`} data-pr-link={githubUrl(line.actionTarget ?? line.target)} onClick={onAction}>
       {words}
     </Button>
   );

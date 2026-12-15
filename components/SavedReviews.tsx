@@ -9,6 +9,7 @@ import { sectionStableId } from '../lib/section-ids';
 import { explanationUpdateBadge, readSections, reuseChain, sectionBadge, sinceRead, sinceReadStrip } from '../lib/since-read';
 import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { timeAgo } from '../lib/utils';
+import { tabLink } from '../lib/workspace-links';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { EntryActions, type EntryActionGroups } from './EntryActions';
 import { PrBadge } from './EntityBadge';
@@ -67,16 +68,10 @@ export const SavedRow = memo(function SavedRow({ group, entry, selected, actions
       <SavedIcon entry={entry} />
       <div className="queue-row-content">
         <button className="queue-row-main" aria-pressed={selected} title={entry.prTitle}
+          {...tabLink(canRead(entry) ? tabs : null, { kind: 'review', reviewId: entry.id })}
           onClick={e => {
-            if (tabs && canRead(entry) && (e.metaKey || e.ctrlKey)) tabs.open({ kind: 'review', reviewId: entry.id }, !e.shiftKey);
-            else if (e.detail === 2 && canRead(entry)) actions.open(entry);
+            if (e.detail === 2 && canRead(entry)) actions.open(entry);
             else actions.select(entry);
-          }}
-          onAuxClick={e => {
-            if (e.button === 1 && tabs && canRead(entry)) {
-              e.preventDefault();
-              tabs.open({ kind: 'review', reviewId: entry.id }, true);
-            }
           }}>
           <span className="queue-title">{entry.prTitle}</span>
         </button>
@@ -112,6 +107,7 @@ function useGuide(id?: string) {
 function Outline({ entry, group, guide, actions }: {
   entry: ReviewHistoryEntry; group: SavedGroup; guide: ReviewGuide; actions: SavedRowActions;
 }) {
+  const tabs = useWorkspaceNavigation();
   const [compare, setCompare] = useState(false);
   const older = group.versions.slice(group.versions.indexOf(entry) + 1).filter(canRead);
   const lastRead = older.find(v => v.id === group.opened);
@@ -154,7 +150,7 @@ function Outline({ entry, group, guide, actions }: {
       const replaced = changes?.kind === 'sections' ? changes.replaces?.get(id) ?? id : undefined;
       const prior = badge && replaced ? before?.slides.find(s => sectionStableId(s) === replaced) : undefined;
       return <div key={id} className="saved-topic">
-        <button onClick={() => actions.open(entry, slide.id)}>
+        <button {...tabLink(tabs, { kind: 'review', reviewId: entry.id, slideId: slide.id })} onClick={() => actions.open(entry, slide.id)}>
           <code>{String(i + 1).padStart(2, '0')}</code><span>{slide.title}</span>
           {badge && <small>{badge === 'new' ? 'New' : 'Rewritten'}</small>}<ChevronRight size={14} />
         </button>
@@ -213,7 +209,7 @@ export function SavedPreview({ entry, group, actions, close, choose }: {
       </>}
     </div>
     {canRead(entry) && <footer>
-      <Button size="sm" onClick={() => actions.open(entry)}><BookOpen size={15} />Open explanation</Button>
+      <Button size="sm" {...tabLink(tabs, { kind: 'review', reviewId: entry.id })} onClick={() => actions.open(entry)}><BookOpen size={15} />Open explanation</Button>
       {tabs && <button className="workbench-icon" aria-label="Open in new tab" title="Open in new tab"
         onClick={() => tabs.open({ kind: 'review', reviewId: entry.id })}><ArrowUpRight size={16} /></button>}
       <span>↑ ↓ Select &nbsp; ↵ Open</span>

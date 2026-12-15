@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -23,9 +24,9 @@ void app.whenReady().then(async () => {
   };
   /** Leaves for Summary and comes back, once Summary has shown: a round trip, not two clicks in one render. */
   const summaryAndBack = async () => {
-    await click('Conversation');
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent.trim().startsWith('Conversation')");
-    await click('Commits');
+    await clickControl(window.webContents, 'conversation');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.dataset.prTab==='summary'");
+    await clickControl(window.webContents, 'commits');
   };
   /** Clicks the first "Viewed & next" in the stream and waits until its file is viewed or gone. False when none is left. */
   const viewedAndNext = async () => {
@@ -71,11 +72,11 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(window.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.commitReads.length'), 0);
     const initialThreads = await js<number>('window.threadReads');
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait(
       "document.querySelectorAll('.commit-row').length===3 && !!document.querySelector('.changes-file-header')"
     );
@@ -235,7 +236,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.commit-stream-row[data-active=true] button')].find(b=>b.textContent.trim()==='Comment in Changes').click()"
     );
     await wait(
-      "document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent==='Changes' && (document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
+      "document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.dataset.prTab==='changes' && (document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
     );
     assert.equal(
       await js(
@@ -245,7 +246,7 @@ void app.whenReady().then(async () => {
       'Historical Viewed must not mark full-PR files'
     );
     assert.equal(await js('!!document.querySelector(\'[aria-label="Find changed files"]\')'), true);
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait("!!document.querySelector('.commit-detail') && !!document.querySelector('.changes-file-header')");
     // New pushes are announced without replacing an open historical diff.
     await js("window.electronAPI.checkPrChanges=async()=>({headSha:'moved',baseSha:'base-0'});void 0;");
@@ -280,15 +281,14 @@ void app.whenReady().then(async () => {
     await capture('dark');
     await js("document.documentElement.classList.remove('dark')");
     // Stack grouping omits inherited identical SHAs but keeps sibling/unique work.
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded')&&b.checkVisibility())");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack'&&b.checkVisibility())");
-    await click('Open stack');
+    await clickControl(window.webContents, 'openStack');
     await wait("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].some(t=>t.textContent.trim()==='Commits'&&t.checkVisibility())");
-    await click('Commits');
+    await clickControl(window.webContents, 'commits');
     await wait(
       "document.querySelectorAll('.commit-list section').length===3 && !!document.querySelector('.changes-file-header')"
     );

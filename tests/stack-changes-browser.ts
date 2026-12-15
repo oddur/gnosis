@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -48,10 +49,9 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()"
     );
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack')");
-    await click('Open stack');
+    await clickControl(window.webContents, 'openStack');
     await wait("!!document.querySelector('.pr-overview-tabs')");
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     await wait('window.stackRequests.some(r=>r.background)');
     await wait("!!document.querySelector('.commit-stream-row[data-active=true]')");
     const byPrFile = await js<string>("document.querySelector('.commit-stream-row[data-active=true]').dataset.file");

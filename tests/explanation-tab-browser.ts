@@ -1,3 +1,4 @@
+import { clickControl, controls } from './workbench-controls';
 import { DEFAULT_TEXT_SHARE } from '../lib/explanation-split';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
@@ -60,8 +61,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Explanation');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('.explanation-empty')");
     // The setup form shows in the empty tab; loading it never starts a job.
     await wait("!!document.querySelector('.explanation-empty .explanation-setup-inline .explanation-files-disclosure')");
@@ -369,12 +370,11 @@ void app.whenReady().then(async () => {
       window.electronAPI.savePreferences=async prefs=>{/* timing-ok: latency */await new Promise(r=>setTimeout(r,30));if(window.failDiffSave)throw Error('Disk full');return savePreferences(prefs)};
 
     })()`);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait(
-      "document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Explanation' && !!document.querySelector('.explanation-reader')"
+      "document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='explanation' && !!document.querySelector('.explanation-reader')"
     );
     assert.equal(await js("document.querySelectorAll('.pr-overview-switch').length"), 0);
     assert.equal(await js("[...document.querySelectorAll('h1')].filter(h=>h.checkVisibility()).length"), 1);
@@ -573,16 +573,16 @@ void app.whenReady().then(async () => {
     );
     await wait("!document.querySelector('.shortcut-dialog')");
     // Every open view follows the saved layout: Changes opens split, and u switches both back.
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("document.querySelector('.pr-changes')?.dataset.diffLayout==='split'");
     await js('document.activeElement?.blur()');
     await pressKey('u');
     await wait("document.querySelector('.pr-changes').dataset.diffLayout==='unified'");
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='unified')");
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait(`${reviewLayout}==='unified'`);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await js("document.querySelectorAll('.changes-member')[1]?.click()");
     // The tree groups paths by PR. Open the source PR's unique file.
@@ -593,7 +593,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.changes-draft-comment textarea')");
     await js("window.fill('.changes-draft-comment textarea','Release the queue slot even when cancellation throws.')");
     await click('Save draft');
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait("document.querySelector('.pending-comment-block')?.textContent.includes('cancellation throws')");
     assert.equal(await js("document.querySelectorAll('.stack-review-slot .explanation-submission').length"), 1);
     assert.equal(await js("[...document.querySelectorAll('.stack-review-slot button')].filter(b=>b.textContent.includes('Review PR #')).length"), 1);
@@ -857,12 +857,12 @@ void app.whenReady().then(async () => {
     // Let the explicit smooth jump land before testing an unchanged reading position.
     await waitSettled(win.webContents, 'explanation-navigation');
     const readingPosition = await js<number>("document.querySelector('.explanation-document').scrollTop");
-    await click('Conversation');
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Conversation'");
+    await clickControl(win.webContents, 'conversation');
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='summary'");
     const header = await js("document.querySelector('.pr-overview-heading h1').textContent");
     // Hidden walkthrough shortcuts must not consume navigation in another tab.
-    await click('Explanation');
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Explanation'");
+    await clickControl(win.webContents, 'explanation');
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='explanation'");
     assert.equal(await js('document.querySelector(\'[aria-label="Explanation section"]\').value'), topic);
     assert.equal(await js('window.loads'), loads);
     await wait(`Math.abs(document.querySelector('.explanation-document').scrollTop-${readingPosition})<2`);
@@ -899,8 +899,9 @@ void app.whenReady().then(async () => {
     const continuation = `${topicOne}.querySelector('.topic-narrative > p + p')`;
     const toggleText = `${topicOne}.querySelector('.topic-length')`;
     assert.equal(await js(`${continuation}.checkVisibility()`), true, 'Full text is the default');
-    await click('Shorter explanations');
-    await wait(`${toggleText}?.checkVisibility() && !${continuation}.checkVisibility()`);
+    const shorter = `document.querySelector('${controls.shorter}')?.getAttribute('aria-pressed')`;
+    await clickControl(win.webContents, 'shorter');
+    await wait(`${shorter}==='true' && ${toggleText}?.checkVisibility() && !${continuation}.checkVisibility()`);
     assert.equal(await js(`${topicOne}.querySelector('.topic-narrative > p').checkVisibility()
       && ${topicOne}.querySelector('.review-check-source').checkVisibility()
       && ${topicOne}.querySelector('.review-code').checkVisibility()`), true, 'The opening, review check and diff remain visible');
@@ -912,8 +913,8 @@ void app.whenReady().then(async () => {
     await wait(`${continuation}.checkVisibility() && ${toggleText}.getAttribute('aria-expanded')==='true'`);
     await js(`${toggleText}.click()`);
     await wait(`!${continuation}.checkVisibility()`);
-    await click('Shorter explanations');
-    await wait(`${continuation}.checkVisibility() && !${toggleText}`);
+    await clickControl(win.webContents, 'shorter');
+    await wait(`${shorter}==='false' && ${continuation}.checkVisibility() && !${toggleText}`);
 
     // Open a different topic from the one at the top. Switching topics keeps each draft local.
     const askTopic = async (topic: string) => {
@@ -1117,7 +1118,7 @@ void app.whenReady().then(async () => {
       'Old drafts block submission after explicitly opening the new revision'
     );
     assert.equal(await js(`document.querySelector('[aria-label="Explanation section"]').value`), priorTopic);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     // Notification destinations also work for historical PRs outside the queue.
     await js(
       `window.archived=structuredClone(window.savedReview);window.archived.reviewId='archived-review';window.archived.prUrl='https://github.com/klang/engine/pull/999';window.archived.prTitle='Archived standalone explanation';window.archived.snapshot.subject={...window.archived.snapshot.subject,id:window.archived.prUrl,kind:'pr',title:window.archived.prTitle,members:[{...window.archived.snapshot.subject.members[0],url:window.archived.prUrl,number:999,merged:true,state:'closed'}],edges:[]};window.electronAPI.loadReview=async id=>id==='archived-review'?window.archived:window.nextReview;window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'review',reviewId:'archived-review'}}));`
@@ -1146,7 +1147,7 @@ void app.whenReady().then(async () => {
     await capture('no-topics-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await click('Open Changes');
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='changes'");
     // The split is kept on this computer for every PR: after a reload, another PR's explanation opens with it.
     win.setContentSize(1280, 800);
     // keep-progress: without it the fixture clears localStorage on load, and with it the saved split.
@@ -1380,7 +1381,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&reuse-update`);
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
     await waitSettled(win.webContents, 'explanation-navigation');

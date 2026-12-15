@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -75,7 +76,7 @@ void app.whenReady().then(async () => {
       return {...review,slides:[${JSON.stringify(tall)},${JSON.stringify(wide)},'flowchart LR\\n A[broken'].map((chart,index)=>({...first,id:'diagram-topic-'+index,slideNumber:index+1,title:['Deployment conversion and first archive','Command processing pipeline','Invalid diagram fallback'][index],narrative:'Preparation runs while gameplay is online. The deployment then attaches the partitions and restores gameplay after the optional archive.\\n\\nThe diagram shows where the two archive paths rejoin.',mermaidDiagram:chart,explainer:null,explainerIdea:null}))};
     };})()`);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     // A saved diagram shows in the diagram stack above the section's code (components/ExplanationDiagrams.tsx).

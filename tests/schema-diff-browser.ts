@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,14 +25,6 @@ void app.whenReady().then(async () => {
   const dump =
     "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent,files:[...document.querySelectorAll('section[aria-label$=\".sql\"]')].map(s=>s.getAttribute('aria-label')),switches:[...document.querySelectorAll('.schema-view-switch')].map(s=>s.closest('section')?.getAttribute('aria-label')+':'+[...s.querySelectorAll('button')].map(b=>b.textContent+'='+b.getAttribute('aria-pressed')).join(',')),cards:document.querySelectorAll('.schema-table').length,status:[...document.querySelectorAll('.markdown-preview-status')].map(e=>e.textContent),stacks:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
-  /**
-   * Presses a visible button by its text, as a pointer does: mousedown, then click. A Radix tab (the PR's Changes tab)
-   * switches on mousedown, so `click()` alone leaves the page on Conversation.
-   */
-  const press = (label: string) =>
-    js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(b=>b.checkVisibility({visibilityProperty:true})&&b.textContent.trim()===${JSON.stringify(label)});if(!e)throw Error('Missing button '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
-    );
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/schema/build');
   const capture = async (name: string) => {
     if (!screenshotsEnabled()) return settleStill(win);
@@ -68,12 +61,11 @@ void app.whenReady().then(async () => {
 
     // ── Changes ──
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
-    await press('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')", 'the PR page');
-    await press('Changes');
+    await clickControl(win.webContents, 'changes');
     // The PR's own tabs: the workspace tabs above them are role=tab too, and one of those is always selected.
-    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Changes'", 'the Changes tab');
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='changes'", 'the Changes tab');
     // Changes renders only the files near the viewport, and the macOS and Windows runners have a shorter work area than
     // the 1440×900 asked for, so a file further down may not be in the page yet. Open each migration from the file tree,
     // as a reviewer would, so it is rendered on any window. The tree lives in a shadow root.
@@ -129,8 +121,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?schema-diff&theme=light`);
     await waitForWorkbenchQueue(win.webContents);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')", 'Open AI explanation');
-    await press('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')", 'the reader');
     const card = "document.querySelector('[data-explanation-section=\"1\"] [data-diagram-id=schema]')";
     await wait(`!!${card}?.querySelector('.schema-table')`, 'the schema card');

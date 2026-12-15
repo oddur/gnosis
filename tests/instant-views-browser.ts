@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { ROW_INTENT_WAITING } from '../lib/row-intent';
 import { withinPerf } from './perf-budget';
@@ -40,8 +41,6 @@ void app.whenReady().then(async () => {
       text:document.querySelector('[role=tabpanel] main, main')?.innerText.slice(0,1500)})`);
     throw new Error(`Timed out: ${code}\n${JSON.stringify(state)}`);
   };
-  const click = (label: string) =>
-    js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.textContent.trim()===${JSON.stringify(label)}&&e.offsetParent!==null);if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   // Each measurement prints as it is taken, so a build that stalls part-way still reports what it reached.
   const metrics = new Proxy<Record<string, unknown>>({}, {
     set: (target, key, value) => { target[key as string] = value; console.log(`[instant-views] ${String(key)} ${JSON.stringify(value)}`); return true; },
@@ -52,7 +51,7 @@ void app.whenReady().then(async () => {
   const slow = `${base}&keep-progress&slow-start=${SLOW_START}&slow-network=${SLOW_NETWORK}`;
   /** Time to content after `action`, and whether a loading state showed first. Content is `ready`, checked each frame. */
   // Radix tabs switch on mousedown.
-  const tabs = "window.openTab=name=>{const t=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent.trim().startsWith(name)&&t.offsetParent!==null);if(!t)throw Error('Missing tab '+name);t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()};";
+  const tabs = "window.openTab=name=>{const t=[...document.querySelectorAll('[role=tab]')].find(t=>t.dataset.prTab===name&&t.offsetParent!==null);if(!t)throw Error('Missing tab '+name);t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()};";
   const timeTo = (ready: string, action: string) => js<{ ms: number; loading: string[] }>(`${tabs}new Promise(async resolve=>{
     const loading=[];const start=performance.now();
     const seen=()=>{for(const e of document.querySelectorAll('.loading-state,.changes-loading,.commits-loading'))if(e.offsetParent!==null&&!e.closest('.commit-stream-row:not([data-active=true])')){const t=e.textContent.trim().slice(0,60);if(!loading.includes(t))loading.push(t)}};
@@ -115,11 +114,11 @@ void app.whenReady().then(async () => {
 
     // 3. Open a PR, then restart: the last open PR is restored from saved state before the snapshot arrives.
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
     // Its Changes were read once, so main's cache has them for the next launch. Back to Summary, which is restored.
-    await timeTo(changesReady, "window.openTab('Changes')");
-    await timeTo("!!document.querySelector('.pr-description')", "window.openTab('Conversation')");
+    await timeTo(changesReady, "window.openTab('changes')");
+    await timeTo("!!document.querySelector('.pr-description')", "window.openTab('summary')");
     // Restart once the reads for this PR have answered and the open tab is saved.
     await wait('window.__gnosisPredict.idle()', 400).catch(() => {});
     await waitSettled(win.webContents, 'review-state');
@@ -139,12 +138,12 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-description')");
 
     // 4. Feedback opens on its saved discussion while GitHub is slow.
-    const feedback = await timeTo("document.body.innerText.includes('Saved discussion for this PR.')", "window.openTab('Conversation')");
+    const feedback = await timeTo("document.body.innerText.includes('Saved discussion for this PR.')", "window.openTab('summary')");
     metrics.feedbackSavedCopy = feedback;
     check(feedback.ms >= 0 && !feedback.loading.length, 'Feedback shows its saved discussion with no loading state');
 
     // 5. j/k: the next PR is prepared while this one is open, so moving to it on Changes shows the diff at once.
-    const changesTab = await timeTo(changesReady, "window.openTab('Changes')");
+    const changesTab = await timeTo(changesReady, "window.openTab('changes')");
     metrics.restoredPrChangesTab = changesTab;
     await wait(changesReady, 1200);
     // Neighbours are predicted once main has answered; wait until they are wanted and their reads have run.
@@ -166,7 +165,7 @@ void app.whenReady().then(async () => {
     check(kMove.ms >= 0 && withinPerf('instant-views k back Changes', kMove.ms, SWITCH_BUDGET_MS) && !kMove.loading.length, 'k back to the previous PR is instant');
 
     // 6. Hover: resting on a row prepares it once; a quick sweep while scrolling prepares nothing.
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-row-main')");
     const hoverTitle = 'Handle empty batches';
     const row = (title: string) => `[...document.querySelectorAll('[data-queue-id]')].find(r=>r.textContent.includes(${JSON.stringify(title)}))`;
@@ -208,10 +207,10 @@ void app.whenReady().then(async () => {
 
     // 7. Switching to a prepared PR from the queue shows its summary and Changes at once.
     await js(`${row(hoverTitle)}.querySelector('.queue-row-main').click()`);
-    const open = await timeTo("!!document.querySelector('.pr-description')", "[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Open PR').click()");
+    const open = await timeTo("!!document.querySelector('.pr-description')", "document.querySelector('[data-open-subject=pr]').click()");
     metrics.openHoveredPr = open;
     check(open.ms >= 0 && withinPerf('instant-views open hovered PR', open.ms, SWITCH_BUDGET_MS) && !open.loading.length, 'A hovered PR opens with no loading state');
-    const changes = await timeTo(changesReady, "window.openTab('Changes')");
+    const changes = await timeTo(changesReady, "window.openTab('changes')");
     metrics.hoveredPrChanges = changes;
     check(changes.ms >= 0 && !changes.loading.length, 'Changes of a hovered PR opens with no loading state');
 

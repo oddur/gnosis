@@ -183,7 +183,7 @@ export function ReviewBreadcrumbs({ base, scope, compact = false }: { base: Revi
                 <BreadcrumbSeparator />
               </>
             )}
-            <BreadcrumbItem>
+            <BreadcrumbItem data-breadcrumb={crumb.id}>
               {compact && index === 0 ? (
                 <button type="button" onClick={crumb.navigate} title={`Back to ${crumb.label}`}>
                   <ArrowLeft size={15} /><span className="sr-only">{crumb.label}</span>

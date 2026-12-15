@@ -142,7 +142,7 @@ export function QueueMetadata({ dense, subject, account, onChecks, attention, ma
             {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} compact />}
             {rest.length > 0 && <span className="sr-only">{lead ? note : `${rest.join(', ')}.`}</span>}
           </span>
-          <CheckControl onClick={onChecks}
+          <CheckControl onClick={onChecks} data-pr-link={onChecks ? `${member.url}/checks` : undefined} data-pr-stack={stacked || undefined}
             className={`queue-checks is-${state}${stale ? ' is-stale' : ''}`}
             title={checkDescription}
             aria-label={checkDescription}

@@ -1,3 +1,5 @@
+import type { SetupStep } from '../lib/onboarding';
+import { clickControl, controls } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, resizeWindow, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -34,10 +36,8 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const f=document.querySelector(${JSON.stringify(selector)});f.focus();f.select()})()`);
     await win.webContents.insertText(value);
   };
-  const current = (name: string) =>
-    wait(
-      `document.querySelector('.setup-body > fieldset:not([hidden])')?.getAttribute('name')===${JSON.stringify(name)} || document.querySelector('.setup-body > fieldset:not([hidden])')?.textContent.includes(${JSON.stringify(name)})`
-    );
+  const current = (step: SetupStep) =>
+    wait(`document.querySelector('.workspace-setup[data-setup-step=${step}] .setup-body > fieldset[data-active]')?.checkVisibility()`);
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?ftue&ftue-fail`);
     win.webContents.debugger.attach('1.3');
@@ -52,28 +52,24 @@ if(target===window&&key==='electronAPI'&&descriptor&&descriptor.value){const api
 if(k!=='loadOnboarding'||typeof v!=='function')return v;return(...args)=>{const p=v(...args);Promise.resolve(p).then(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{window.onboardingLoads++};c.port2.postMessage(0)},()=>{});return p}}})}}
 return define.call(this,target,key,descriptor)};})()`,
     });
-    await wait("[...document.querySelectorAll('.getting-started button')].some(b=>b.textContent.trim()==='Set up review queue')");
-    await click('Set up review queue');
-    await wait("!!document.querySelector('.setup-dialog')");
+    await clickControl(win.webContents, 'setupStart');
+    await current('goals');
+    await wait("document.activeElement?.matches('.setup-dialog .setup-heading [data-slot=dialog-title]')");
+    await wait("!!document.querySelector('.setup-checklist [data-setup-item=goals][aria-current=step]')");
+    assert.equal(await js("document.querySelector('.setup-checklist button:last-child').disabled"), true);
     await capture('goals-light');
-    await js("[...document.querySelectorAll('.setup-choice')].find(e=>e.textContent.includes('Track my own PRs')).querySelector('input').click()");
-    await js(
-      "[...document.querySelectorAll('.setup-choice')].find(e=>e.textContent.includes('Follow repository work')).querySelector('input').click()"
-    );
-    await click('Next');
-    await current('Connect your GitHub');
-    await click('Connect GitHub', "document.querySelector('.setup-dialog')");
+    await js("document.querySelector('[data-setup-goal=authored] input').click()");
+    await js("document.querySelector('[data-setup-goal=repositories] input').click()");
+    await clickControl(win.webContents, 'setupNext');
+    await current('github');
+    await clickControl(win.webContents, 'setupConnect');
     await click('Sign in through browser');
     await wait(
       "document.querySelector('.setup-connected')?.textContent.includes('oddur') && !document.querySelector('.github-auth-dialog')"
     );
-    // Next is enabled once the connection has landed in the step.
-    await wait(
-      "[...(document.querySelector('.setup-dialog')??document).querySelectorAll('button')].some(b=>b.getClientRects().length&&b.textContent.trim()==='Next'&&!b.disabled)"
-    );
-    await click('Next');
-    await current('Which repositories');
-    await click('Next');
+    await clickControl(win.webContents, 'setupNext');
+    await current('repositories');
+    await clickControl(win.webContents, 'setupNext');
     await wait("document.querySelector('.setup-error')?.textContent.includes('Choose at least')");
     await click('Choose repositories');
     await fill('[aria-label="Search repositories"]', 'klang');
@@ -90,28 +86,32 @@ return define.call(this,target,key,descriptor)};})()`,
     await fill('[aria-label="Repository daily automatic briefings"]', '7');
     await click('blue repository color');
     await click('Save settings');
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
     assert.equal(await js("JSON.parse(sessionStorage.getItem('fixture-onboarding')).draft.repositories.length"), 2);
     assert.equal(await js("JSON.parse(sessionStorage.getItem('fixture-onboarding')).draft.repositorySettings['klang/engine'].briefingDailyLimit"), 7);
-    await reloadWorkbenchPage(win, "document.body.innerText.includes('Resume setup')");
-    await click('Resume setup');
-    await current('Which repositories');
-    await click('Next');
-    await current('Queue filters');
+    await reloadWorkbenchPage(win, `!!document.querySelector('${controls.setupResume}')`);
+    await clickControl(win.webContents, 'setupResume');
+    await current('repositories');
+    await clickControl(win.webContents, 'setupNext');
+    await current('filters');
     await capture('filters-light');
-    await click('Next');
+    await js("document.querySelector('.setup-checklist [data-setup-item=repositories]').click()");
+    await current('repositories');
+    await clickControl(win.webContents, 'setupNext');
+    await current('filters');
+    await clickControl(win.webContents, 'setupNext');
     // Notifications and the menu bar come after GitHub and repositories, and can be skipped.
     const calls = () => js<string[]>('window.fixtureNotificationCalls');
     const desktop = () => js<Record<string, string> | undefined>("JSON.parse(sessionStorage.getItem('fixture-onboarding')).desktop");
-    await current('Get notified when a PR needs you');
+    await current('notifications');
     await capture('notifications-light');
     await click('Set up later');
-    await current('See what needs you');
+    await current('menubar');
     assert.equal((await desktop())?.notifications, 'skipped');
     assert.deepEqual(await calls(), [], 'skipping sends nothing');
-    await click('Back');
-    await current('Get notified when a PR needs you');
+    await clickControl(win.webContents, 'setupBack');
+    await current('notifications');
     await click('Turn on notifications');
     await wait("document.querySelector('.setup-body')?.textContent.includes('Did you see it?')");
     assert.deepEqual(await calls(), ['introduce:true'], 'one click sends exactly one notification');
@@ -131,8 +131,8 @@ return define.call(this,target,key,descriptor)};})()`,
     await click('Yes');
     await wait("document.querySelector('.setup-body')?.textContent.includes('Notifications are on.')");
     assert.equal((await desktop())?.notifications, 'completed');
-    await click('Next');
-    await current('See what needs you');
+    await clickControl(win.webContents, 'setupNext');
+    await current('menubar');
     await capture('menubar-light');
     await click('Show me');
     // The fixture's icon is off: setup offers to turn it on, then opens the panel.
@@ -156,11 +156,11 @@ return define.call(this,target,key,descriptor)};})()`,
     await click('Yes');
     await wait("document.querySelector('.setup-body')?.textContent.includes('The menu bar icon is ready.')");
     assert.equal((await desktop())?.menubar, 'completed');
-    await click('Next');
-    await current('Explanations and briefings');
+    await clickControl(win.webContents, 'setupNext');
+    await current('ai');
     await wait("document.querySelector('.setup-cli')?.textContent.includes('No AI tool')");
     await capture('ai-missing');
-    assert.equal(await js("[...document.querySelectorAll('.setup-actions button')].find(b=>b.textContent==='Next').disabled"), true);
+    assert.equal(await js(`document.querySelector('${controls.setupNext}').disabled`), true);
     assert.equal(await js("!!document.querySelector('[aria-label=\"Explanation model\"]')"), false);
     await js("sessionStorage.setItem('ftue-tools', JSON.stringify({claude:'found'}))");
     await click('Check again');
@@ -193,15 +193,21 @@ return define.call(this,target,key,descriptor)};})()`,
     await js("window.selectEffort('Explanation model', 'xhigh')");
     await js("window.selectEffort('Briefing model', 'medium')");
     await capture('ai-light');
+    const automatic = "document.querySelector('.setup-ai-automation input[type=checkbox]')";
+    const skipAI = `document.querySelector('${controls.setupSkipAI}')`;
+    await js(`${automatic}.click()`);
+    await wait(`document.getElementById(${skipAI}.getAttribute('aria-describedby'))?.textContent.includes('automatic briefings')`);
+    await js(`${automatic}.click()`);
+    await wait(`!${skipAI}.hasAttribute('aria-describedby')`);
     assert.equal(
       await js("document.querySelector('.setup-body > fieldset:not([hidden]) input[type=checkbox]').checked"),
       false
     );
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
-    await reloadWorkbenchPage(win, "document.body.innerText.includes('Resume setup')");
-    await click('Resume setup');
-    await current('Explanations and briefings');
+    await reloadWorkbenchPage(win, `!!document.querySelector('${controls.setupResume}')`);
+    await clickControl(win.webContents, 'setupResume');
+    await current('ai');
     await wait("document.querySelector('.setup-cli')?.textContent.includes('Claude Code and Codex found')");
     assert.match(await js<string>("document.querySelector('[aria-label=\"Explanation model\"]').textContent"), /Opus 5.5/);
     assert.match(await js<string>("document.querySelector('[aria-label=\"Briefing model\"]').textContent"), /GPT-6.1 Terra/);
@@ -216,15 +222,15 @@ return define.call(this,target,key,descriptor)};})()`,
     assert.equal(await js("document.querySelector('.setup-dialog').scrollWidth<=document.querySelector('.setup-dialog').clientWidth"), true);
     await js("document.documentElement.classList.remove('dark')");
     await resizeWindow(win, { width: 1280, height: 850 });
-    await click('Next');
-    await current('Review setup');
+    await clickControl(win.webContents, 'setupNext');
+    await current('finish');
     assert.equal(await js("document.querySelector('.setup-summary').textContent.includes('Explanations: Claude · Opus 5.5') && document.querySelector('.setup-summary').textContent.includes('Briefings: Codex · GPT-6.1 Terra')"), true);
     await capture('preview-light');
     assert.equal(await js("document.querySelector('.setup-body').getBoundingClientRect().bottom <= document.querySelector('.setup-actions').getBoundingClientRect().top"), true, 'preview scrolls above the footer');
-    await click('Apply setup');
+    await clickControl(win.webContents, 'setupApply');
     await wait("document.querySelector('.setup-error')?.textContent.includes('Disk full')");
     await js("sessionStorage.setItem('ftue-retry','true')");
-    await click('Apply setup');
+    await clickControl(win.webContents, 'setupApply');
     await wait("!document.querySelector('.setup-dialog')");
     assert.equal(await js("window.electronAPI.loadPreferences().then(p=>p.model==='claude-opus-5-5' && p.proactiveProvider==='codex' && p.proactiveModel==='gpt-6.1-terra' && p.proactiveReviewOverrides && p.effort==='xhigh' && p.proactiveEffort==='medium')"), true);
     await js("window.selectOption('[aria-label=\"Review model\"]', 'gpt-6.2-sol')");
@@ -365,7 +371,7 @@ return define.call(this,target,key,descriptor)};})()`,
     await wait("!document.querySelector('.setup-dialog-desktop')");
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Run setup again');
-    await current('Choose queue views');
+    await current('goals');
     await js("document.documentElement.classList.add('dark')");
     await resizeWindow(win, { width: 640, height: 700 });
     await capture('goals-narrow-dark');
@@ -377,12 +383,13 @@ return define.call(this,target,key,descriptor)};})()`,
       ),
       true
     );
-    await click('Use local reviews without GitHub');
-    await click('Next');
-    await current('Explanations and briefings');
-    await click('Set up AI later');
-    await current('Review setup');
-    await click('Apply setup');
+    await clickControl(win.webContents, 'setupLocal');
+    await wait(`document.querySelector('${controls.setupLocal}')?.getAttribute('aria-pressed')==='true'`);
+    await clickControl(win.webContents, 'setupNext');
+    await current('ai');
+    await clickControl(win.webContents, 'setupSkipAI');
+    await current('finish');
+    await clickControl(win.webContents, 'setupApply');
     await wait("!document.querySelector('.setup-dialog')");
     assert.equal(
       await js("JSON.parse(sessionStorage.getItem('fixture-views'+location.search)).views.length"),
@@ -395,7 +402,7 @@ return define.call(this,target,key,descriptor)};})()`,
     await wait("[...document.querySelectorAll('[cmdk-item]')].some(e=>e.textContent.includes('Run setup again'))");
     await js("[...document.querySelectorAll('[cmdk-item]')].find(e=>e.textContent.includes('Run setup again')).click()");
     await wait("!!document.querySelector('.setup-dialog')");
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
     await js("sessionStorage.removeItem('ftue-auth')");
     await reloadWorkbenchPage(win, "!!document.querySelector('.workspace-menu-trigger') && !document.querySelector('.setup-dialog')");

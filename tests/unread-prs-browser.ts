@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -37,7 +38,7 @@ void app.whenReady().then(async () => {
     await wait(`[...document.querySelectorAll('.pr-overview-heading')].some(h=>h.checkVisibility())`);
   };
   const back = async () => {
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     // The queue stays mounted behind the PR; wait until it is shown again.
     await wait("!!document.querySelector('.queue-item')?.checkVisibility()");
   };
@@ -136,9 +137,9 @@ void app.whenReady().then(async () => {
     assert.equal(await js(unread(152)), 1, 'Refreshing an open summary does not acknowledge new commits');
     await menuAction(js, 'Actions for PR #152', 'Mark as read');
     await menuAction(js, 'Actions for PR #152', 'Mark as unread');
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row')");
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     assert.ok(await js<number>(unread(152)), 'Manual unread survives switching tabs during this visit');
     await back();
     await open(152);

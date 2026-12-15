@@ -1,3 +1,5 @@
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { tabLink } from '../lib/workspace-links';
 import { GitHubSyncStatus, type GitHubSyncStatusProps } from './GitHubSyncStatus';
 import { useIntent } from '../lib/use-predictions';
 import { reviewIntent } from '../lib/navigation-graph';
@@ -472,6 +474,7 @@ function ActivityInspector({
   act: (task: ActivityTask, action: InspectorAction) => Promise<boolean>;
   canOpenPr: boolean;
 }) {
+  const tabs = useWorkspaceNavigation();
   const [filter, setFilter] = useState<ActivityFilter>('All');
   // undefined follows the first available task. null means the reader explicitly folded the row.
   const [selected, setSelected] = useState<string | null>();
@@ -557,7 +560,7 @@ function ActivityInspector({
                 <li key={task.id} className="activity-task" data-status={status === 'warning' ? status : task.status}
                   data-task-id={task.id} data-expanded={open || undefined}>
                   <h3>
-                    <button className="activity-toggle" type="button" title={task.title} aria-expanded={open}
+                    <button className="activity-toggle" type="button" data-pr-link={pr ? task.prUrl : undefined} title={task.title} aria-expanded={open}
                       onClick={() => setSelected(open ? null : task.id)}>
                       <TaskStatusGlyph status={status} />
                       <span className="activity-name">
@@ -606,12 +609,15 @@ function ActivityInspector({
                         )}
                         {result && (
                           <button disabled={busy} className="activity-primary" onClick={() => void run(task, 'open')}
+                            data-pr-link={task.kind === 'briefing' ? task.prUrl : undefined}
+                            {...tabLink(busy ? null : tabs,
+                              task.reviewId && task.kind !== 'briefing' ? { kind: 'review', reviewId: task.reviewId, slideId: task.slideId, explore: task.kind === 'exploration' } : undefined)}
                             {...openIntent.handlers(task.reviewId && task.kind !== 'exploration' ? reviewIntent(task.reviewId) : null)}>
                             <ArrowUpRight size={14} aria-hidden="true" />{result}
                           </button>
                         )}
                         {pr && (
-                          <button disabled={busy} onClick={() => void run(task, 'pr')}>
+                          <button disabled={busy} data-pr-link={task.prUrl} onClick={() => void run(task, 'pr')}>
                             <GitPullRequest size={14} aria-hidden="true" />View PR
                           </button>
                         )}

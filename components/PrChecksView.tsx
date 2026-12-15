@@ -561,7 +561,7 @@ export function PrChecksView({
                   ))}
                   {snapshot && !checks.length && (
                     <p className="checks-notice">
-                      {snapshot.checks.length ? 'No checks match this filter.' : 'No checks reported for this commit.'}
+                      {snapshot.checks.length ? 'No checks match this filter. Choose All checks to see the full list.' : 'No checks reported for this commit.'}
                     </p>
                   )}
                 </section>
@@ -619,7 +619,7 @@ export function PrChecksView({
             <>
               {stale && (
                 <div className="checks-update" role="status">
-                  <p>These results are from previous commit {selected.snapshot.headSha.slice(0, 7)}.</p>
+                  <p>Showing results for an earlier commit ({selected.snapshot.headSha.slice(0, 7)}).</p>
                   <Button
                     size="sm"
                     variant="outline"

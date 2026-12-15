@@ -1,8 +1,11 @@
 import { Fragment, lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AlarmClock, ArrowUpRight, FileCode, GitPullRequest, ChevronDown, ChevronLeft, ChevronRight, Bot, Check, CircleAlert, CircleCheck, Clock3, ExternalLink, GitBranch, Hourglass, MessageSquare, MessageSquareDiff, MessagesSquare, ScanSearch, ShieldCheck, SkipForward, TextSearch, VolumeX } from 'lucide-react';
+import { useTriageComposer } from '../lib/use-triage-composer';
+import { writeErrorDetail } from '../lib/write-failures';
 import { stackDependencyOrder } from '../lib/stack-overview';
 import type { TriageFile } from '../lib/triage-preview';
 import { Button } from './ui/button';
+import { LoadingIndicator } from './LoadingState';
 import { toast } from './ui/toast';
 import { DropdownMenu } from 'radix-ui';
 import { conflictHeaderLine } from '../lib/conflict-header';
@@ -79,7 +82,7 @@ export interface GuidedSessionProps {
   renderPrAction: (step: SessionStep, kind: 'update-branch' | 'mark-ready') => ReactNode;
   /** The PR's icon and repository label, as the Overview rows draw them. */
   renderIdentity: (step: SessionStep) => ReactNode;
-  reply: (step: SessionStep, threadId: string, body: string, resolve: boolean) => Promise<void>;
+  reply: (step: SessionStep, threadId: string, body: string, resolve: boolean) => Promise<boolean>;
   /** Submit a review from the step: an approval (the body optional), or a request for changes (the body required). */
   approve: (step: SessionStep, body: string, event?: 'APPROVE' | 'REQUEST_CHANGES') => Promise<void>;
   onOpen: (step: SessionStep, where: SessionOpen, path?: string) => void;
@@ -158,6 +161,12 @@ export function GuidedSession(props: GuidedSessionProps) {
   const { step: current, kept, gone, outcome, snooze, mute, onMove, onAdvance, onOutcome, onOpen } = props;
   const root = useRef<HTMLElement>(null);
   const id = current?.id ?? kept?.id;
+  const composer = useTriageComposer(
+    props.login,
+    current?.member.url,
+    current?.member.headSha,
+    current && props.replies[current.member.url]?.threadId
+  );
   useEffect(() => {
     // The card follows the selection, and so does the keyboard, unless something inside the card has it.
     const active = document.activeElement;
@@ -198,7 +207,7 @@ export function GuidedSession(props: GuidedSessionProps) {
       .finally(() => setMuting(false));
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
     // Keys typed into the reply or the approval comment are theirs, as are a menu's or a dialog's the card opened.
     if ((event.target as Element).closest('input, textarea, [role=menu], [role=dialog], [role=listbox]')) return;
     const key = event.key;
@@ -208,7 +217,11 @@ export function GuidedSession(props: GuidedSessionProps) {
     if (key === 'j' || ((key === 'ArrowDown' || key === 'ArrowRight') && onList)) onMove(1);
     else if (key === 'k' || ((key === 'ArrowUp' || key === 'ArrowLeft') && onList)) onMove(-1);
     else if (key.startsWith('Arrow')) return;
-    else if (!current) {
+    // Holding a shortcut must not act on successive PRs after auto-advance.
+    else if (event.repeat) {
+      if (key === 'Enter') event.preventDefault();
+      return;
+    } else if (!current) {
       if (key === 'o' && kept && props.onOpenKept) props.onOpenKept(kept);
       else return;
     } else if (key === 's') skip();
@@ -236,7 +249,17 @@ export function GuidedSession(props: GuidedSessionProps) {
       {props.list}
       <div className="triage-card" data-triage-card>
         {current ? (
-          <StepCard key={current.id} {...props} step={current} skip={skip} snoozeStep={snooze ? snoozeStep : undefined} muteStep={mute ? muteStep : undefined} muting={muting} next={advance} />
+          <StepCard
+            key={JSON.stringify([props.login, current.id, current.member.headSha])}
+            {...props}
+            composer={composer}
+            step={current}
+            skip={skip}
+            snoozeStep={snooze ? snoozeStep : undefined}
+            muteStep={mute ? muteStep : undefined}
+            muting={muting}
+            next={advance}
+          />
         ) : kept ? (
           <KeptCard kept={kept} outcome={outcome} note={props.note} onOpen={props.onOpenKept} />
         ) : (
@@ -267,7 +290,7 @@ function KeptCard({ kept, outcome, note, onOpen }: { kept: KeptStep; outcome: St
       {onOpen && (
         <div className="guided-step-actions">
           <div className="guided-step-buttons">
-            <Button size="sm" variant="outline" onClick={() => onOpen(kept)} title={`Open #${kept.number} · O`}>
+            <Button size="sm" variant="outline" data-pr-link={kept.url} onClick={() => onOpen(kept)} title={`Open #${kept.number} · O`}>
               Open PR
               <kbd>O</kbd>
             </Button>
@@ -287,7 +310,6 @@ function newHeading(lead: string): string {
   return match ? `Since you ${match[1]} ${match[2]}` : lead;
 }
 
-type Busy = 'reply' | 'approve' | 'changes' | undefined;
 /** The review form under the card: an approval with an optional comment, or a request for changes with a required one. */
 type ReviewForm = 'approve' | 'changes';
 
@@ -305,7 +327,7 @@ function TriageChanges({ files, member, onOpen }: {
     <section className="guided-step-block triage-changes">
       <h3 className="guided-step-heading">
         Changes
-        <button type="button" onClick={open} title={`Open ${path} in Changes`}>Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
+        <button type="button" data-pr-link={`${member.url}/files`} data-pr-file={path} onClick={open} title={`Open ${path} in Changes`}>Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
       </h3>
       <div className="triage-preview" data-triage-preview>
         <div className="triage-file-bar" onKeyDown={(event) => {
@@ -314,28 +336,30 @@ function TriageChanges({ files, member, onOpen }: {
           event.preventDefault();
           move(event.key === 'ArrowLeft' ? -1 : 1);
         }}>
-          <button type="button" className="triage-file-path" onClick={open} title={path}>
+          <button type="button" className="triage-file-path" data-pr-link={`${member.url}/files`} data-pr-file={path} onClick={open} title={`Open ${path} in Changes`}>
             <FileCode size={14} aria-hidden="true" /><span dir="rtl"><bdi>{path}</bdi></span>
           </button>
           {files.length > 1 && (
             <>
-              <button type="button" className="workbench-icon" aria-label="Previous file" title="Previous file (←)" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
+              <button type="button" className="workbench-icon" data-file-step="previous" aria-label="Previous file" title="Previous file (←)" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
               <span className="triage-file-count" aria-live="polite" aria-atomic="true">
                 <span className="sr-only">{path}, file </span>{index + 1} of {files.length}
               </span>
-              <button type="button" className="workbench-icon" aria-label="Next file" title="Next file (→)" onClick={() => move(1)}><ChevronRight size={15} /></button>
+              <button type="button" className="workbench-icon" data-file-step="next" aria-label="Next file" title="Next file (→)" onClick={() => move(1)}><ChevronRight size={15} /></button>
             </>
           )}
         </div>
         {excerpt ? (
-          <Suspense fallback={null}><TriageDiff key={path} hunk={excerpt} revision={`${member.url}@${member.baseSha}..${member.headSha}`} /></Suspense>
-        ) : <p className="triage-no-preview">No inline preview for this file.</p>}
+          <Suspense fallback={<LoadingIndicator>Loading file preview…</LoadingIndicator>}>
+            <TriageDiff key={path} hunk={excerpt} revision={`${member.url}@${member.baseSha}..${member.headSha}`} />
+          </Suspense>
+        ) : <p className="triage-no-preview">No preview available. Choose Open Changes to inspect this file.</p>}
       </div>
     </section>
   );
 }
 
-function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => void; snoozeStep?: (choice?: SnoozeChoice | 'custom') => void; muteStep?: () => void; muting?: boolean; next: () => void }) {
+function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useTriageComposer>; step: SessionStep; skip: () => void; snoozeStep?: (choice?: SnoozeChoice | 'custom') => void; muteStep?: () => void; muting?: boolean; next: () => void }) {
   const { step, gone, outcome, read, park: parkedNow, result: settled, skip, snoozeStep, muteStep, muting, next, login, now, statusOf, since, rereviewLines, replies, depthContext, changeMix, about, renderAction, renderSecondary, renderPrAction, renderIdentity, reply, approve, onOpen, onOutcome } = props;
   const signals = statusOf(step.member);
   const lines = rereviewLines[step.member.url];
@@ -354,14 +378,14 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   // A parked step's action runs on GitHub: nothing more to do here until it resolves.
   const park = outcome === 'parked' ? parkedNow : undefined;
   const moved = gone || outcome === 'done' || !!park;
-  const [busy, setBusy] = useState<Busy>();
-  const [error, setError] = useState<string>();
-  const [replyText, setReplyText] = useState('');
-  const [resolveToo, setResolveToo] = useState(false);
+  const { busy, error, draft, edit, submit } = props.composer;
+  const replyText = draft('reply').text ?? '';
+  const resolveToo = !!waiting?.canResolve && !!draft('reply').resolve;
   const [approving, setApproving] = useState<ReviewForm>();
-  const [note, setNote] = useState('');
+  const note = approving ? draft(approving).text ?? '' : '';
   const [result, setResult] = useState<string>();
-  const [sent, setSent] = useState<string>();
+  const [receipt, setReceipt] = useState<{ thread: string; text: string; resolved: boolean }>();
+  const sent = receipt && receipt.thread === waiting?.threadId ? receipt.text : undefined;
   const card = useRef<HTMLElement>(null);
   // After a reply or an approval, the keyboard goes back to Triage, so j and Enter go on at once.
   const backToSession = () => card.current?.closest<HTMLElement>('[data-guided-session]')?.focus({ preventScroll: true });
@@ -380,48 +404,58 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     if (!outcome) onOutcome(step.id, 'opened');
     onOpen(step, where, path);
   };
-  const write = async (what: Exclude<Busy, undefined>, run: () => Promise<void>, done: string) => {
-    setBusy(what);
-    setError(undefined);
-    try {
-      await run();
-      setResult(done);
-      if (what === 'reply') setSent(replyText.trim());
-      onOutcome(step.id, 'done', what === 'reply' ? 'replied' : what === 'changes' ? 'changes' : 'approved');
-      toast.add({ type: 'success', title: done });
-      // Done here means on to the next open step: no extra press. k comes back.
-      requestAnimationFrame(() => {
-        backToSession();
-        next();
-      });
-    } catch (failure) {
-      const message = failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(failure);
-      setError(`${what === 'reply' ? 'The reply was not sent' : what === 'changes' ? 'The request for changes was not sent' : 'The approval was not sent'}: ${message} Your text is kept. Try again, or open the full PR.`);
-    } finally {
-      setBusy(undefined);
-    }
+  const write = async (what: 'reply' | ReviewForm, run: () => Promise<string | undefined>) => {
+    const completed = await submit(what, run, (reason) => {
+      const action = what === 'reply' ? 'reply' : what === 'changes' ? 'request for changes' : 'approval';
+      return `Couldn’t confirm the ${action}. ${writeErrorDetail(reason)} Your text is kept. Check the PR before retrying.`;
+    });
+    if (!completed) return;
+    const done = completed.value;
+    setResult(done);
+    onOutcome(step.id, 'done', what === 'reply' ? 'replied' : what === 'changes' ? 'changes' : 'approved');
+    if (done) toast.add({ type: 'success', title: done });
+    requestAnimationFrame(() => {
+      if (!card.current) return;
+      backToSession();
+      next();
+    });
   };
   const sendReply = () => {
     const threadId = waiting?.threadId;
-    if (!waiting || !threadId || !replyText.trim() || busy) return;
-    void write('reply', () => reply(step, threadId, replyText.trim(), resolveToo), resolveToo ? `Replied to ${waiting.author} and resolved the thread.` : `Replied to ${waiting.author}.`);
+    const text = replyText.trim();
+    if (!waiting || !threadId || !text || busy) return;
+    void write('reply', async () => {
+      const resolved = await reply(step, threadId, text, resolveToo);
+      setReceipt({ thread: threadId, text, resolved });
+      if (resolveToo && !resolved) return undefined;
+      return resolved ? `Replied to ${waiting.author} and resolved the thread.` : `Replied to ${waiting.author}.`;
+    });
   };
   const sendApproval = () => {
     if (busy || !canApprove) return;
-    void write('approve', async () => { await approve(step, note.trim()); setApproved(true); }, `Approved #${step.member.number}.`);
+    void write('approve', async () => {
+      await approve(step, approving === 'approve' ? note.trim() : '');
+      setApproved(true);
+      return `Approved #${step.member.number}.`;
+    });
   };
   // Request changes: the same review write, with the comment GitHub requires.
   const sendChanges = () => {
     if (busy || !canApprove || !note.trim()) return;
-    void write('changes', async () => { await approve(step, note.trim(), 'REQUEST_CHANGES'); setApproved(true); }, `Requested changes on #${step.member.number}.`);
+    void write('changes', async () => {
+      await approve(step, note.trim(), 'REQUEST_CHANGES');
+      setApproved(true);
+      return `Requested changes on #${step.member.number}.`;
+    });
   };
+  const confirmApproval = unread || !!approving || !!draft('approve').text;
   const sendForm = () => (approving === 'changes' ? sendChanges() : sendApproval());
   const inline = renderAction(step);
   // The one primary action: what moves this PR on from here. A waiting reply's box is the primary when there is one;
   // otherwise the step's own action (Merge, Rerun), else the depth Gnosis suggests.
   const openButton = (where: 'summary' | 'review', filled: boolean) => (
-    <Button size="sm" variant={filled ? 'default' : 'outline'} data-session-primary={filled || undefined} onClick={() => full(where)}
-      title={where === 'review' ? `Open #${step.member.number} on Changes, for a full read · D` : `Open #${step.member.number} on Conversation · O`}>
+    <Button size="sm" variant={filled ? 'default' : 'outline'} data-session-primary={filled || undefined} data-pr-link={where === 'review' ? `${step.member.url}/files` : step.member.url} onClick={() => full(where)}
+      title={where === 'review' ? `Review all changes in #${step.member.number} · D` : `Open Conversation for #${step.member.number} · O`}>
       {where === 'review' ? 'Deep review' : 'Open PR'}
       <kbd>{where === 'review' ? 'D' : 'O'}</kbd>
     </Button>
@@ -436,7 +470,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   ) : inline ? (
     <span data-session-primary className="guided-step-primary">{inline}</span>
   ) : update ? (
-    <Button size="sm" data-session-primary data-session-update onClick={() => full('update')}
+    <Button size="sm" data-session-primary data-session-update data-pr-link={`${step.member.url}/files`} data-pr-unviewed onClick={() => full('update')}
       title={`Open #${step.member.number} on Changes at the first file not viewed since your review · ↵`}>
       <ScanSearch size={14} aria-hidden="true" />
       {wholeUpdate(step.member, lines) ? 'Re-review' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
@@ -456,7 +490,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     switch (blocker.action.kind) {
       case 'rerun-failed':
         // A failing fix's Rerun is the step's primary action; elsewhere the checks are one click away.
-        return step.kind === 'fix' ? null : <Button size="xs" variant="outline" onClick={() => full('summary')}>Show checks</Button>;
+        return step.kind === 'fix' ? null : <Button size="xs" variant="outline" data-pr-link={step.member.url} onClick={() => full('summary')}>Show checks</Button>;
       case 'resolve-conflicts':
         return <ResolveConflicts member={step.member} onOpened={() => { if (!outcome) onOutcome(step.id, 'opened'); }} />;
       case 'update-branch':
@@ -464,7 +498,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
       case 'mark-ready':
         return blocker.owner === 'me' ? renderPrAction(step, 'mark-ready') : null;
       case 'show-threads':
-        return replyHere ? null : <Button size="xs" variant="outline" onClick={() => full('summary')}>Show threads</Button>;
+        return replyHere ? null : <Button size="xs" variant="outline" data-pr-link={step.member.url} onClick={() => full('summary')}>Show threads</Button>;
       case 'approve-workflows':
         // Approve and run from Gnosis is #595; until then, GitHub's checks page, where the button is.
         return (
@@ -498,7 +532,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
               <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
               <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
             </span>
-            <button type="button" className="workbench-icon" aria-label="Open PR summary" title="Open PR · O" onClick={() => full('summary')}>
+            <button type="button" className="workbench-icon" aria-label="Open PR summary" title="Open PR · O" data-pr-link={step.member.url} onClick={() => full('summary')}>
               <ArrowUpRight size={16} aria-hidden="true" />
             </button>
           </p>
@@ -586,7 +620,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
                   <CircleCheck size={14} aria-hidden="true" />
                   <span>
                     <strong>You replied</strong>
-                    {resolveToo ? ' and resolved the thread' : ''}
+                    {receipt?.resolved ? ' and resolved the thread' : ''}
                     <q className="guided-step-quote">{sent}</q>
                   </span>
                 </p>
@@ -594,14 +628,16 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
               {replyHere && (
                 <div className="guided-step-compose">
                   <textarea
+                    key={waiting.threadId}
                     data-session-primary={!inline || undefined}
                     aria-label={`Reply to ${waiting.author}`}
                     placeholder={`Reply to ${waiting.author}…`}
                     rows={2}
                     value={replyText}
                     disabled={busy === 'reply'}
-                    onChange={(event) => setReplyText(event.target.value)}
+                    onChange={(event) => edit('reply', { text: event.target.value })}
                     onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.repeat) return;
                       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                         event.preventDefault();
                         sendReply();
@@ -618,7 +654,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
                     </Button>
                     {waiting.canResolve && (
                       <label className="guided-step-check">
-                        <input type="checkbox" checked={resolveToo} onChange={(event) => setResolveToo(event.target.checked)} />
+                        <input type="checkbox" checked={resolveToo} disabled={!!busy} onChange={(event) => edit('reply', { resolve: event.target.checked })} />
                         and resolve the thread
                       </label>
                     )}
@@ -679,7 +715,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
                 <li key={member.url}>
                   <button type="button" aria-current={member.url === step.member.url || undefined}
                     title={`Open #${member.number} · ${member.title}`}
-                    onClick={() => member.url === step.member.url ? full('summary') : props.onOpenMember(member.url)}>
+                    data-pr-link={member.url} onClick={() => member.url === step.member.url ? full('summary') : props.onOpenMember(member.url)}>
                     <GitPullRequest size={14} aria-hidden="true" />
                     <span>#{member.number}</span>
                     <span>{member.title}</span>
@@ -699,6 +735,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
             <label className="guided-step-heading" htmlFor={`approve-${step.id}`}>{approving === 'changes' ? `Request changes on #${step.member.number}` : `Approve #${step.member.number}`}</label>
             {unread && approving === 'approve' && <p className="guided-step-quiet" data-session-unread>You haven’t opened this PR yet. Approve only if you’ve read it elsewhere.</p>}
             <textarea
+              key={approving}
               id={`approve-${step.id}`}
               data-session-primary
               placeholder={approving === 'changes' ? 'What should change? (required)' : 'Add a comment (optional)'}
@@ -707,8 +744,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
               value={note}
               disabled={!!busy}
               autoFocus
-              onChange={(event) => setNote(event.target.value)}
+              onChange={(event) => edit(approving, { text: event.target.value })}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.repeat) return;
                 if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault();
                   sendForm();
@@ -753,17 +791,17 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         <div className="guided-step-buttons">
           {/* Move it: the primary, and at most one more way forward. */}
           {(primary || deepLeads || canApprove || (!moved && secondary)) && (
-            <span className="guided-step-group" data-group="move" role="group" aria-label="Move it">
+            <span className="guided-step-group" data-group="move" role="group" aria-label="Review actions">
               {primary ?? (deepLeads && openButton('review', true))}
               {canApprove && (
                 <>
                   <span className="pr-action-split session-approve-split">
                     <Button size="sm" variant={approvePrimary ? 'default' : 'outline'}
                       data-session-approve-now data-session-primary={approvePrimary || undefined}
-                      disabled={!!busy} onClick={unread ? () => setApproving('approve') : sendApproval}
-                      title={unread ? `Approve #${step.member.number}… You haven’t opened it yet · A` : `Approve #${step.member.number} now · A`}>
+                      disabled={!!busy} onClick={confirmApproval ? () => setApproving('approve') : sendApproval}
+                      title={unread ? `Approve #${step.member.number}… You haven’t opened it yet · A` : confirmApproval ? 'Review approval comment… · A' : `Approve #${step.member.number} now · A`}>
                       <Check size={14} aria-hidden="true" />
-                      {busy === 'approve' ? 'Approving…' : unread ? 'Approve…' : 'Approve'}
+                      {busy === 'approve' ? 'Approving…' : confirmApproval ? 'Approve…' : 'Approve'}
                       <kbd>A</kbd>
                     </Button>
                     <DropdownMenu.Root>
@@ -804,7 +842,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
           )}
           {/* Put off: quieter, after a divider. */}
           {!moved && (
-            <span className="guided-step-group" data-group="later" role="group" aria-label="Put off">
+            <span className="guided-step-group" data-group="later" role="group" aria-label="Snooze, mute or skip">
               {snoozeStep && <SnoozeSplit number={step.member.number} own={own} onSnooze={snoozeStep} />}
               {muteStep && !own && (
                 <Button size="sm" variant="ghost" onClick={muteStep} disabled={muting} title={`Mute #${step.member.number}: stop following it · M`} data-session-mute>
