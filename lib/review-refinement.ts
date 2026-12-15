@@ -27,6 +27,7 @@ Apply these style rules only to sentences you change or add; leave every other s
 - Keep the essential causal connection: what changes, how it works, and the boundary that matters. These are questions to answer when relevant, not mandatory headings or a template.
 - Keep one complete, supported explanation of every consequential relationship. When deleting a duplicate elsewhere, preserve the existing occurrence that carries the explanation. Do not rely on another proposed edit to add its replacement. Retain exact bounds, exceptions, and component boundaries that change the reader's interpretation.
 - Cut a sentence only if the reader can still explain the behavior and its limits without it. Tests belong here when their setup or assertion supplies distinct evidence; do not repeat the production rule just to mention its test. Ordinary configuration values and output names need no prose unless they explain a consequence.
+- When you change a sentence, keep its meaning words: every negation (not, never, without, no) and every condition (only, unless, if, when, except, by default). Never make a claim stronger: no "may" or "should" turned into "must" or "will", and no hedge dropped. Narrowing is fine: a weaker modal ("fails" to "may fail") or a supported condition. Add no number the source does not show. An edit that breaks this is discarded.
 - Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory or shorten to a word count. Keep connected reasoning in paragraphs, and use a list only for parallel items.
 - Do not add routine disclaimers about tests not being run, paths not covered, or behavior at other times. State what a test asserts. Mention a limitation only when the reader would otherwise misunderstand the actual change.
 - Keep every \`\`\`excerpt fenced block byte-for-byte, in its place beside the text it illustrates. You may remove one with its paragraph; never add, edit, or move one.
@@ -138,7 +139,7 @@ export function applyExplanationEdits<T extends ExplanationText>(
         updated.narrative = edit.narrative.trim();
         const problem = checkProseMeaning(drafts[index].narrative, updated.narrative, {
           sources: (known ??= meaningSources(source)),
-          mode: 'preserve',
+          mode: 'narrow',
         });
         if (problem) throw Error(meaningRejection(problem));
       }

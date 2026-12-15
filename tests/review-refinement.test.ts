@@ -321,3 +321,37 @@ void test('an edit that changes meaning keeps the chapter and reports why; delet
   assert.equal(result.narrative, deleted);
   assert.deepEqual(reasons, []);
 });
+
+void test('the edit may narrow a claim but never strengthen or negate one', async () => {
+  const original = {
+    ...draft,
+    narrative: 'The client should keep entries until the session ends. A stale read fails the request.',
+  };
+  const apply = (narrative: string) =>
+    applyExplanationEdits([original], { edits: [{ ...edit, narrative }] }, source)[0].narrative;
+  for (const narrowed of [
+    'The client may keep entries until the session ends. A stale read fails the request.',
+    'The client should keep entries until the session ends. A stale read may fail the request.',
+    'The client should keep entries only until the session ends. A stale read fails the request.',
+  ])
+    assert.equal(apply(narrowed), narrowed);
+  for (const changed of [
+    'The client must keep entries until the session ends. A stale read fails the request.',
+    'The client should not keep entries until the session ends. A stale read fails the request.',
+    'The client should keep entries until the session ends. A stale read never fails the request.',
+  ])
+    assert.equal(apply(changed), original.narrative, changed);
+  // The directive states the rule the check enforces.
+  let prompt = '';
+  await refineExplanationText({
+    drafts: [original],
+    source,
+    model: DEFAULT_CODEX_MODEL,
+    generate: (options) => {
+      prompt = options.systemPrompt;
+      return Promise.resolve('{"edits":[]}');
+    },
+  });
+  assert.match(prompt, /never make a claim stronger/i);
+  assert.match(prompt, /every negation/i);
+});

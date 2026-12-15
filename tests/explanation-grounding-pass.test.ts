@@ -404,3 +404,32 @@ void test('a rewrite that strengthens a modal or adds a number is refused: the s
     assert.match(groundingActivityNote(result.stats) ?? '', /1 rewrite refused/);
   }
 });
+
+void test('a rewrite that brings back a value only a deleted line shows is refused', async () => {
+  const diff = `--- src/cache/price-cache.ts (modified) [h1]
+@@ -1,3 +1,3 @@
+-  private ttlMinutes = 10;
++  private ttlMinutes = 5;
+`;
+  const before = { narrative: 'Prices stay cached for 5 minutes. `PriceCache` also calls `warmAll`.' };
+  const { options } = stub([JSON.stringify({ narrative: 'Prices stay cached for 10 minutes.' })]);
+  const result = await groundExplanationSections([{ draft: before, sources: { diff: [diff] } }], options);
+  assert.equal(result.sections[0].narrative, 'Prices stay cached for 5 minutes.');
+  assert.deepEqual(result.stats.meaningRefused, { number: 1 });
+});
+
+void test('the verification note reads back and shows rewrites refused for changing the meaning', () => {
+  const grounding = { checked: 2, grounded: 1, rewritten: 0, removed: 1, ungrounded: 1, meaningRefused: { modal: 2 } };
+  const read = readVerification({ head: 'abc1234', context: {}, grounding });
+  assert.deepEqual(read?.grounding.meaningRefused, { modal: 2 });
+  assert.match(
+    verificationNote({ head: 'abc1234', context: {}, grounding }),
+    /2 rewrites refused for changing the meaning/
+  );
+  const old = readVerification({
+    head: 'abc1234',
+    context: {},
+    grounding: { ...grounding, meaningRefused: { modal: -1 } },
+  });
+  assert.equal(old?.grounding.meaningRefused, undefined);
+});

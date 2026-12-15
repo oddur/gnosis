@@ -1,13 +1,13 @@
 /**
  * Deterministic meaning checks for model edits of finished explanation prose (the text check in
  * lib/review-refinement.ts and the grounding rewrite in lib/explanation-grounding-pass.ts). Rewording can quietly change
- * what a sentence claims: "should" becomes "must", an "unless" or "by default" goes, a number changes. These checks catch
- * that and fail closed: the caller keeps the original text.
+ * what a sentence claims: "should" becomes "must", an "unless" or "by default" goes, a "not" appears, a number changes.
+ * These checks catch that and fail closed: the caller keeps the original text.
  *
  * Both steps may delete whole sentences, so the checks look only at sentences that were reworded, never at ones removed
  * outright. Alignment (`alignSentences`):
- * 1. Sentences are Markdown lines, list items, headings and table rows, split again at sentence ends. Fenced blocks are
- *    left out: the steps already keep them byte-for-byte.
+ * 1. Sentences are Markdown lines, list items, headings and table rows, split again at sentence ends. Each knows its
+ *    paragraph (a blank-line block) and its place in it. Fenced blocks are left out: the steps keep them byte-for-byte.
  * 2. A sentence that is the same, byte for byte apart from spacing, on both sides is unchanged and set aside.
  * 3. Each remaining edited sentence links to the original sentence or sentences most like it, by shared content words
  *    (stemmed, stop words and the checked words left out; code spans count as words). Similarity is the shared share of
@@ -15,34 +15,43 @@
  *    two shared words (or every word of a one-word sentence) and a similarity of 0.3. Ties link to every tied original.
  * 4. An original sentence not linked yet links to an edited sentence that holds at least 0.6 of its content words: its
  *    content survived, so it was merged or reworded, not removed.
- * 5. Linked sentences form groups (connected components). Each group's edited side is checked against its original
+ * 5. An edited sentence still unlinked, in a paragraph that lost an original sentence, links to the lost one at the same
+ *    place in the paragraph, or the nearest ones: a rewording that shares no words is still a rewording. The paragraph
+ *    is the original one its other sentences came from, else the one at the same index.
+ * 6. Linked sentences form groups (connected components). Each group's edited side is checked against its original
  *    side. An original sentence in no group was removed; an edited sentence in no group is new.
  * Ambiguity resolves towards linking: linked sentences get the strict comparison, and a false link only keeps the
  * original text.
  *
  * The checks, per group:
+ * - Negation (not, never, without, no, and n't): the count never changes, in either mode. "expires" → "does not
+ *   expire" flips the claim.
  * - Modal words (should, must, can, may, will, might, could, would, shall, each with its negated form). `preserve`: the
- *   multiset is unchanged. `narrow` (grounding): the same number with each polarity, and none stronger than the one it
- *   replaces (must, shall, will > should > can, could, may, might, would). Dropping a modal from a kept sentence is a
- *   strengthening ("may fail" → "fails"), so it is refused too.
- * - Condition words (unless, only, if, when, except, "by default", not, never, without): no count falls. One may be
- *   added: that narrows a claim.
- * A new sentence may use a modal or condition word only when the original text or the sources hold it.
- * Across the whole edit: every number (integers, decimals, durations and versions, normalised) must appear in the
- * original text or the sources. Numbers in code spans are left to the grounding check, which traces code values.
+ *   multiset is unchanged. `narrow`: a modal may get weaker, never stronger (an assertion with no modal and must, shall,
+ *   will > should > can, could, may, might, would). A sentence with no modal is an assertion, as strong as "must", so
+ *   adding a weaker modal ("fails" → "may fail") weakens it and passes. Dropping a modal from a kept sentence ("may
+ *   fail" → "fails") strengthens it and is refused.
+ * - Condition words (only, unless, if, when, except, "by default"). `preserve`: every count stays the same. `narrow`:
+ *   one may be added, which narrows the claim, but none may go.
+ * A new sentence may use a modal, condition or negation word only when the original text or the prose of the sources
+ * holds it: findings, context text, and comments or docs in the diff, not code.
+ * Across the whole edit: every number (integers, decimals, signs, durations and versions, normalised) must appear in the
+ * original text, the added or unchanged diff lines, or the findings. Deleted lines hold stale values and do not count.
+ * Numbers in code spans are left to the grounding check, which traces code values.
  */
 
-export type MeaningIssue = 'modal' | 'condition' | 'number';
+export type MeaningIssue = 'modal' | 'condition' | 'negation' | 'number';
 export interface MeaningProblem {
   issue: MeaningIssue;
   /** A short description for logs, such as "should → must". */
   detail: string;
 }
-/** `preserve`: the text check, which must keep meaning. `narrow`: the grounding rewrite, which may narrow a claim. */
+/** `preserve`: the edit must keep meaning exactly. `narrow`: it may narrow a claim (both production steps). */
 export type MeaningMode = 'preserve' | 'narrow';
 
 const MODALS = ['should', 'must', 'can', 'may', 'will', 'might', 'could', 'would', 'shall'] as const;
 const MODAL_SET = new Set<string>(MODALS);
+const ASSERTION = 3;
 const STRENGTH: Record<string, number> = {
   must: 3,
   shall: 3,
@@ -54,12 +63,13 @@ const STRENGTH: Record<string, number> = {
   might: 1,
   would: 1,
 };
-const CONDITION_WORDS = ['unless', 'only', 'if', 'when', 'except', 'not', 'never', 'without'] as const;
+const CONDITION_WORDS = ['unless', 'only', 'if', 'when', 'except'] as const;
 const CONDITIONS = [...CONDITION_WORDS, 'by default'] as const;
 const CONDITION_SET = new Set<string>(CONDITION_WORDS);
+const NEGATIONS = new Set(['not', 'never', 'without', 'no']);
 
 const STOP_WORDS = new Set(
-  'a about after again all also an and any are as at be been before being both but by did do does doing for from had has have having he her here hers him his how i in into is it its itself just me more most my no nor of off on once or other our out over own same she so some such than that the their them then there these they this those through to too under until up very was we were what where which while who whom why with you your yet'.split(
+  'a about after again all also an and any are as at be been before being both but by did do does doing for from had has have having he her here hers him his how i in into is it its itself just me more most my nor of off on once or other our out over own same she so some such than that the their them then there these they this those through to too under until up very was we were what where which while who whom why with you your yet'.split(
     ' '
   )
 );
@@ -71,6 +81,8 @@ interface Sentence {
   prose: string;
   /** Content words for alignment. */
   tokens: Set<string>;
+  paragraph: number;
+  position: number;
 }
 
 const FENCE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[ \t]*$/gm;
@@ -86,6 +98,9 @@ function plainMarkdown(text: string): string {
 }
 const CODE_SPAN = /(`+)([^`]*?)\1/g;
 const withoutCode = (text: string) => text.replace(CODE_SPAN, ' ');
+/** The text of a Markdown section the checks read: no fences, code spans, markers or links. */
+const proseOf = (markdown: string) =>
+  withoutCode(plainMarkdown(markdown.replace(FENCE, '\n').replace(/^\s*\d+[.)]\s+/gm, '')));
 
 function stem(word: string): string {
   for (const suffix of ['ing', 'ed', 'es', 's'])
@@ -95,41 +110,58 @@ function stem(word: string): string {
 
 function contentTokens(line: string): Set<string> {
   const code = [...line.matchAll(CODE_SPAN)].map((match) => match[2].toLowerCase());
-  const words = withoutCode(line)
+  const tokens = withoutCode(line)
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length >= 3 && !STOP_WORDS.has(word) && !MODAL_SET.has(word) && !CONDITION_SET.has(word))
+    .filter(
+      (word) =>
+        word.length >= 3 &&
+        !STOP_WORDS.has(word) &&
+        !MODAL_SET.has(word) &&
+        !CONDITION_SET.has(word) &&
+        !NEGATIONS.has(word)
+    )
     .map(stem);
-  return new Set([...words, ...code.filter(Boolean)]);
+  return new Set([...tokens, ...code.filter(Boolean)]);
 }
 
-/** Markdown lines (headings, list items, table rows, paragraphs), split again at sentence ends. Fenced blocks excluded. */
-export function splitSentences(markdown: string): string[] {
-  const out: string[] = [];
-  for (const raw of markdown.replace(FENCE, '\n').split('\n')) {
+function parseSentences(markdown: string): Sentence[] {
+  const out: Sentence[] = [];
+  let paragraph = 0;
+  let position = 0;
+  for (const raw of markdown.replace(FENCE, '\n\n').split('\n')) {
     const line = raw
       .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)+/, '')
       .replace(/\|/g, ' ')
       .trim();
-    if (!line) continue;
-    for (const part of line.split(/(?<=[.!?][)"'\]*_]*)\s+(?=[A-Z0-9`"'([*_])/))
-      if (/[\p{L}\p{N}]/u.test(part)) out.push(part.trim());
+    if (!line) {
+      if (position) [paragraph, position] = [paragraph + 1, 0];
+      continue;
+    }
+    for (const part of line.split(/(?<=[.!?][)"'\]*_]*)\s+(?=[A-Z0-9`"'([*_])/)) {
+      if (!/[\p{L}\p{N}]/u.test(part)) continue;
+      const plain = plainMarkdown(part.trim());
+      out.push({
+        key: part.replace(/\s+/g, ' ').trim(),
+        prose: withoutCode(plain).toLowerCase(),
+        tokens: contentTokens(plain),
+        paragraph,
+        position: position++,
+      });
+    }
   }
   return out;
 }
 
-function sentence(text: string): Sentence {
-  const plain = plainMarkdown(text);
-  return {
-    key: text.replace(/\s+/g, ' ').trim(),
-    prose: withoutCode(plain).toLowerCase(),
-    tokens: contentTokens(plain),
-  };
+/** Markdown lines (headings, list items, table rows, paragraphs), split again at sentence ends. Fenced blocks excluded. */
+export function splitSentences(markdown: string): string[] {
+  return parseSentences(markdown).map((s) => s.key);
 }
 
 /** Lower-case words with contractions expanded: "can't" and "cannot" read "can not", "shouldn't" reads "should not". */
 function words(prose: string): string[] {
   return prose
+    .replace(/[’‘]/g, "'")
     .replace(/\bcan'?t\b|\bcannot\b/g, 'can not')
     .replace(/\bwon'?t\b/g, 'will not')
     .replace(/\bshan'?t\b/g, 'shall not')
@@ -156,6 +188,8 @@ function conditionCounts(prose: string): Map<string, number> {
   return counts;
 }
 
+const negationWords = (prose: string) => words(prose).filter((word) => NEGATIONS.has(word));
+
 function similarity(a: Set<string>, b: Set<string>): { shared: number; score: number } {
   let shared = 0;
   for (const token of a) if (b.has(token)) shared++;
@@ -169,47 +203,73 @@ export interface SentenceGroup {
 }
 /** Groups of reworded sentences, and the edited sentences that are new. Indices into `splitSentences` output. */
 export function alignSentences(
-  before: string[],
-  after: string[]
+  before: string,
+  after: string
 ): { groups: SentenceGroup[]; added: number[]; removed: number[] } {
-  const a = before.map(sentence);
-  const b = after.map(sentence);
+  return align(parseSentences(before), parseSentences(after));
+}
+
+function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: number[]; removed: number[] } {
   // Unchanged sentences, one for one.
   const unchangedA = new Set<number>();
-  const unchangedB = new Set<number>();
+  const counterpart = new Map<number, number>();
   const byKey = new Map<string, number[]>();
   a.forEach((s, i) => byKey.set(s.key, [...(byKey.get(s.key) ?? []), i]));
   b.forEach((s, j) => {
     const match = byKey.get(s.key)?.shift();
     if (match === undefined) return;
     unchangedA.add(match);
-    unchangedB.add(j);
+    counterpart.set(j, match);
   });
   const openA = a.map((_, i) => i).filter((i) => !unchangedA.has(i));
-  const openB = b.map((_, j) => j).filter((j) => !unchangedB.has(j));
+  const openB = b.map((_, j) => j).filter((j) => !counterpart.has(j));
   const links: [number, number][] = [];
   const linkedA = new Set<number>();
+  const linkedB = new Set<number>();
+  const link = (i: number, j: number) => {
+    links.push([i, j]);
+    linkedA.add(i);
+    linkedB.add(j);
+  };
   for (const j of openB) {
     let best = 0;
     let tied: number[] = [];
     for (const i of openA) {
       const { shared, score } = similarity(a[i].tokens, b[j].tokens);
-      const enough = shared >= Math.min(2, a[i].tokens.size, b[j].tokens.size) && shared > 0 && score >= 0.3;
+      const enough = shared > 0 && shared >= Math.min(2, a[i].tokens.size, b[j].tokens.size) && score >= 0.3;
       if (!enough) continue;
       if (score > best) [best, tied] = [score, [i]];
       else if (score === best) tied.push(i);
     }
-    for (const i of tied) {
-      links.push([i, j]);
-      linkedA.add(i);
-    }
+    for (const i of tied) link(i, j);
   }
   for (const i of openA) {
     if (linkedA.has(i) || !a[i].tokens.size) continue;
     for (const j of openB) {
       const { shared } = similarity(a[i].tokens, b[j].tokens);
-      if (shared >= Math.min(2, a[i].tokens.size) && shared / a[i].tokens.size >= 0.6) links.push([i, j]);
+      if (shared >= Math.min(2, a[i].tokens.size) && shared / a[i].tokens.size >= 0.6) link(i, j);
     }
+  }
+  // Step 5: an unlinked edited sentence in a paragraph that lost an original sentence takes its place.
+  const votes = new Map<number, Map<number, number>>();
+  const vote = (j: number, i: number) => {
+    const tally = votes.get(b[j].paragraph) ?? new Map<number, number>();
+    tally.set(a[i].paragraph, (tally.get(a[i].paragraph) ?? 0) + 1);
+    votes.set(b[j].paragraph, tally);
+  };
+  for (const [j, i] of counterpart) vote(j, i);
+  for (const [i, j] of links) vote(j, i);
+  const lost = openA.filter((i) => !linkedA.has(i));
+  for (const j of openB) {
+    if (linkedB.has(j)) continue;
+    const tally = votes.get(b[j].paragraph);
+    const top = tally ? Math.max(...tally.values()) : 0;
+    const paragraphs = tally ? [...tally].filter(([, count]) => count === top).map(([p]) => p) : [b[j].paragraph];
+    const candidates = lost.filter((i) => paragraphs.includes(a[i].paragraph));
+    if (!candidates.length) continue;
+    const distance = (i: number) => Math.abs(a[i].position - b[j].position);
+    const nearest = Math.min(...candidates.map(distance));
+    for (const i of candidates) if (distance(i) === nearest) link(i, j);
   }
   // Connected components over the links: A indices as i, B indices as a.length + j.
   const parent = new Map<number, number>();
@@ -227,13 +287,12 @@ export function alignSentences(
     if (!g) groups.set(root, (g = { original: [], edited: [] }));
     return g;
   };
-  const inLink = new Set(links.flatMap(([i, j]) => [i, a.length + j]));
-  for (const i of openA) if (inLink.has(i)) group(find(i)).original.push(i);
-  for (const j of openB) if (inLink.has(a.length + j)) group(find(a.length + j)).edited.push(j);
+  for (const i of openA) if (linkedA.has(i)) group(find(i)).original.push(i);
+  for (const j of openB) if (linkedB.has(j)) group(find(a.length + j)).edited.push(j);
   return {
     groups: [...groups.values()],
-    added: openB.filter((j) => !inLink.has(a.length + j)),
-    removed: openA.filter((i) => !inLink.has(i)),
+    added: openB.filter((j) => !linkedB.has(j)),
+    removed: openA.filter((i) => !linkedA.has(i)),
   };
 }
 
@@ -246,57 +305,129 @@ const UNITS: [RegExp, number][] = [
   [/^(?:w|weeks?)$/, 604_800_000],
 ];
 const NUMBER =
-  /(?<![\p{L}\p{N}_.])v?(\d+(?:[_,]\d{3})*(?:\.\d+)*)(?:\s?(ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?|[smhdw]))?(?![\p{L}\p{N}_])/giu;
+  /(?<![\p{L}\p{N}_.])(?:(?<=^|\s|\()([-−]))?(v?)(\d+(?:[_,]\d{3})*(?:\.\d+)*)(?:(\s?)(ms|msecs?|milliseconds?|secs?|seconds?|mins?|minutes?|hrs?|hours?|days?|weeks?|[smhdw]))?(?![\p{L}\p{N}_])/giu;
+const VERSION_WORD = /\b(?:version|node|release|python|go|rust|api)\s*$/i;
 
 function canonical(digits: string): string {
-  const parts = digits.replace(/[_,]/g, '').split('.');
+  const parts = digits.split('.');
   const integer = parts[0].replace(/^0+(?=\d)/, '');
-  if (parts.length > 2) return [integer, ...parts.slice(1)].join('.');
   const fraction = (parts[1] ?? '').replace(/0+$/, '');
   return fraction ? `${integer}.${fraction}` : integer;
 }
 
 interface NumberToken {
+  /** Normalised; a version keeps its raw digits. */
   value: string;
+  /** The digits as written, separators removed. */
+  raw: string;
+  version: boolean;
   /** Milliseconds, for a duration. */
   ms?: string;
+  /** "500s": a duration or a plural, so either reading is known. */
+  plural?: boolean;
 }
 function numbers(text: string): NumberToken[] {
   const out: NumberToken[] = [];
   for (const match of text.matchAll(NUMBER)) {
-    const value = canonical(match[1]);
-    const unit = match[2]?.toLowerCase();
-    const factor =
-      unit && value.split('.').length <= 2 ? UNITS.find(([pattern]) => pattern.test(unit))?.[1] : undefined;
-    out.push(factor ? { value, ms: String(Math.round(Number(value) * factor * 1000) / 1000) } : { value });
+    const sign = match[1] ? '-' : '';
+    const digits = match[3].replace(/[_,]/g, '');
+    const version =
+      match[2] !== '' ||
+      digits.split('.').length > 2 ||
+      VERSION_WORD.test(text.slice(Math.max(0, (match.index ?? 0) - 12), match.index));
+    const raw = sign + digits;
+    const value = version ? raw : sign + canonical(digits);
+    const unit = match[5]?.toLowerCase();
+    const factor = unit && !version ? UNITS.find(([pattern]) => pattern.test(unit))?.[1] : undefined;
+    const token: NumberToken = { value, raw, version };
+    if (factor) {
+      token.ms = String(Math.round(Number(value) * factor * 1000) / 1000);
+      if (unit === 's' && !match[4]) token.plural = true;
+    }
+    out.push(token);
   }
   return out;
 }
 
-/** What the sources hold, read once per edit call: its numbers and words. */
+/** What the sources hold, read once per edit call: the numbers they give, and the words their prose uses. */
 export interface MeaningSources {
   values: Set<string>;
   durations: Set<string>;
-  modals: Set<string>;
-  conditions: Set<string>;
+  /** Modal, condition and negation words their prose uses. */
+  words: Set<string>;
 }
-export function meaningSources(...texts: string[]): MeaningSources {
-  const known: MeaningSources = { values: new Set(), durations: new Set(), modals: new Set(), conditions: new Set() };
-  addKnown(known, texts.join('\n'), true);
-  return known;
-}
-function addKnown(known: MeaningSources, text: string, raw: boolean) {
-  const plain = raw ? text : withoutCode(plainMarkdown(text.replace(FENCE, '\n')));
-  for (const token of numbers(plain)) {
+const emptySources = (): MeaningSources => ({ values: new Set(), durations: new Set(), words: new Set() });
+
+function addNumbers(known: MeaningSources, text: string) {
+  for (const token of numbers(text.replace(/\[S\d+\]/g, ' '))) {
     known.values.add(token.value);
+    if (!token.version) known.values.add(token.raw);
     if (token.ms) {
       known.durations.add(token.ms);
       known.values.add(token.ms);
     }
   }
-  const prose = plain.toLowerCase().replace(/[’‘]/g, "'");
-  for (const modal of modals(prose)) known.modals.add(modal.split(' ')[0]);
-  for (const word of conditionCounts(prose).keys()) known.conditions.add(word);
+}
+function addWords(known: MeaningSources, prose: string) {
+  const lower = prose.toLowerCase();
+  for (const word of words(lower))
+    if (MODAL_SET.has(word) || CONDITION_SET.has(word) || NEGATIONS.has(word)) known.words.add(word);
+  if (/\bby default\b/.test(lower)) known.words.add('by default');
+}
+
+const DOC_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)\b/i;
+/** A code line's comment, or nothing. */
+function commentOf(line: string): string {
+  const whole = /^\s*(?:\/\/+|\/\*+|\*+|#+|--|<!--)\s+(.*)$/.exec(line);
+  if (whole) return whole[1];
+  return /\s(?:\/\/|#)\s+(.*)$/.exec(line)?.[1] ?? '';
+}
+
+/** Diff text: deleted lines, hunk and file headers are skipped; doc files and comments are prose. */
+function addDiff(known: MeaningSources, text: string, numbersToo: boolean) {
+  let doc = false;
+  for (const line of text.split('\n')) {
+    if (/^(?:--- |\+\+\+ |diff --git )/.test(line)) {
+      doc = DOC_FILE.test(line);
+      continue;
+    }
+    if (line.startsWith('@@') || line.startsWith('-')) continue;
+    const content = /^[+ ]/.test(line) ? line.slice(1) : line;
+    if (numbersToo) addNumbers(known, content);
+    addWords(known, doc ? content : commentOf(content));
+  }
+}
+
+/** Code read beside the diff (file contents, a finding's cited lines): only comments are prose. */
+function addCode(known: MeaningSources, text: string) {
+  for (const line of text.split('\n')) addWords(known, commentOf(line));
+}
+
+const TAG = /<([a-z_]+)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+/**
+ * Reads a step's evidence as the model was sent it. Numbers come from added and unchanged diff lines and the findings;
+ * the words a new sentence may use come from prose only: findings, context text, and comments or docs in the diff.
+ * `<file_contents_before>` is stale and skipped. Untagged text is read as diff.
+ */
+export function meaningSources(evidence = ''): MeaningSources {
+  const known = emptySources();
+  const untagged = evidence.replace(TAG, (_, tag: string, body: string) => {
+    if (tag === 'diff_hunks' || tag === 'full_diff') addDiff(known, body, true);
+    else if (tag === 'file_contents_after' || tag === 'neighbor_files') addCode(known, body);
+    else if (tag === 'research_findings' || tag === 'finding') {
+      addNumbers(known, body);
+      // A finding's claim and quoted web passages are prose; its cited lines are code.
+      for (const line of body.split('\n')) {
+        if (/^\s*(?:\[F\d+\]|")/.test(line)) addWords(known, line);
+        else addCode(known, line);
+      }
+      // A finding with no cited path (`--- path`) is a claim: all prose.
+      if (tag === 'finding' && !/^--- /m.test(body)) addWords(known, body);
+    } else if (tag !== 'file_contents_before') addWords(known, body);
+    return '\n';
+  });
+  addDiff(known, untagged, true);
+  return known;
 }
 
 const tally = (list: string[]) => {
@@ -304,17 +435,18 @@ const tally = (list: string[]) => {
   for (const item of list) counts.set(item, (counts.get(item) ?? 0) + 1);
   return counts;
 };
+const show = (before: string[], after: string[]) => `${before.join(', ') || 'none'} → ${after.join(', ') || 'none'}`;
 
 function modalProblem(before: string[], after: string[], mode: MeaningMode): string | undefined {
   if (mode === 'preserve') {
     const a = tally(before);
     const b = tally(after);
     for (const key of new Set([...a.keys(), ...b.keys()]))
-      if ((a.get(key) ?? 0) !== (b.get(key) ?? 0))
-        return `${before.join(', ') || 'none'} → ${after.join(', ') || 'none'}`;
+      if ((a.get(key) ?? 0) !== (b.get(key) ?? 0)) return show(before, after);
     return undefined;
   }
-  // Narrow: per polarity, the same count, and a matching where no modal gets stronger (sorted pairwise comparison).
+  // Narrow, per polarity: none dropped; added ones stand for assertions (strength 3), so the original side is padded
+  // with them; then a matching where no modal gets stronger exists when the sorted strengths compare pairwise.
   for (const negated of [false, true]) {
     const pick = (list: string[]) =>
       list
@@ -323,14 +455,24 @@ function modalProblem(before: string[], after: string[], mode: MeaningMode): str
         .sort((x, y) => y - x);
     const a = pick(before);
     const b = pick(after);
-    if (a.length !== b.length || b.some((strength, index) => strength > a[index]))
-      return `${before.join(', ') || 'none'} → ${after.join(', ') || 'none'}`;
+    if (b.length < a.length) return show(before, after);
+    const padded = [...Array<number>(b.length - a.length).fill(ASSERTION), ...a];
+    if (b.some((strength, index) => strength > padded[index])) return show(before, after);
   }
   return undefined;
 }
 
-function conditionProblem(before: Map<string, number>, after: Map<string, number>): string | undefined {
-  for (const word of CONDITIONS) if ((after.get(word) ?? 0) < (before.get(word) ?? 0)) return `lost "${word}"`;
+function conditionProblem(
+  before: Map<string, number>,
+  after: Map<string, number>,
+  mode: MeaningMode
+): string | undefined {
+  for (const word of CONDITIONS) {
+    const a = before.get(word) ?? 0;
+    const b = after.get(word) ?? 0;
+    if (b < a) return `lost "${word}"`;
+    if (mode === 'preserve' && b > a) return `added "${word}"`;
+  }
   return undefined;
 }
 
@@ -344,39 +486,44 @@ export function checkProseMeaning(
   options: { sources?: MeaningSources; mode?: MeaningMode } = {}
 ): MeaningProblem | undefined {
   const mode = options.mode ?? 'preserve';
-  const known = options.sources ?? meaningSources();
+  const known = options.sources ?? emptySources();
   const original: MeaningSources = {
     values: new Set(known.values),
     durations: new Set(known.durations),
-    modals: new Set(known.modals),
-    conditions: new Set(known.conditions),
+    words: new Set(known.words),
   };
-  addKnown(original, before, false);
-  for (const token of numbers(withoutCode(plainMarkdown(after.replace(FENCE, '\n'))))) {
+  const beforeProse = proseOf(before);
+  addNumbers(original, beforeProse);
+  addWords(original, beforeProse);
+  for (const token of numbers(proseOf(after))) {
     const isKnown = token.ms
-      ? original.durations.has(token.ms) || original.values.has(token.ms)
-      : original.values.has(token.value);
+      ? original.durations.has(token.ms) ||
+        original.values.has(token.ms) ||
+        (!!token.plural && original.values.has(token.value))
+      : original.values.has(token.value) || (!token.version && original.values.has(token.raw));
     if (!isKnown) return { issue: 'number', detail: `new number ${token.value}` };
   }
-  const a = splitSentences(before).map(sentence);
-  const b = splitSentences(after).map(sentence);
-  const { groups, added } = alignSentences(
-    a.map((s) => s.key),
-    b.map((s) => s.key)
-  );
+  const a = parseSentences(before);
+  const b = parseSentences(after);
+  const { groups, added } = align(a, b);
   for (const group of groups) {
     const proseA = group.original.map((i) => a[i].prose).join(' ');
     const proseB = group.edited.map((j) => b[j].prose).join(' ');
+    const negA = negationWords(proseA);
+    const negB = negationWords(proseB);
+    if (negA.length !== negB.length) return { issue: 'negation', detail: show(negA, negB) };
     const modal = modalProblem(modals(proseA), modals(proseB), mode);
     if (modal) return { issue: 'modal', detail: modal };
-    const condition = conditionProblem(conditionCounts(proseA), conditionCounts(proseB));
+    const condition = conditionProblem(conditionCounts(proseA), conditionCounts(proseB), mode);
     if (condition) return { issue: 'condition', detail: condition };
   }
   for (const j of added) {
-    const modal = modals(b[j].prose).find((word) => !original.modals.has(word.split(' ')[0]));
+    const modal = modals(b[j].prose).find((word) => !original.words.has(word.split(' ')[0]));
     if (modal) return { issue: 'modal', detail: `new "${modal}"` };
-    const condition = [...conditionCounts(b[j].prose).keys()].find((word) => !original.conditions.has(word));
+    const condition = [...conditionCounts(b[j].prose).keys()].find((word) => !original.words.has(word));
     if (condition) return { issue: 'condition', detail: `new "${condition}"` };
+    const negation = negationWords(b[j].prose).find((word) => !original.words.has(word));
+    if (negation) return { issue: 'negation', detail: `new "${negation}"` };
   }
   return undefined;
 }
@@ -386,10 +533,11 @@ export function meaningRejection(problem: MeaningProblem): string {
   return `Edit changed meaning (${problem.issue}): ${problem.detail}`;
 }
 export function meaningIssueOf(reason: string): MeaningIssue | undefined {
-  return /^Edit changed meaning \((modal|condition|number)\)/.exec(reason)?.[1] as MeaningIssue | undefined;
+  return /^Edit changed meaning \((modal|condition|negation|number)\)/.exec(reason)?.[1] as MeaningIssue | undefined;
 }
 
 export type MeaningCounts = Partial<Record<MeaningIssue, number>>;
+export const MEANING_ISSUES: readonly MeaningIssue[] = ['modal', 'condition', 'negation', 'number'];
 export function addMeaningCounts(
   a: MeaningCounts | undefined,
   b: MeaningCounts | undefined

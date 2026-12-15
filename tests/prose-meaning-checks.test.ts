@@ -10,6 +10,7 @@ import {
   splitSentences,
 } from '../lib/prose-meaning-checks';
 
+const narrow = { mode: 'narrow' as const };
 const issue = (before: string, after: string, options: Parameters<typeof checkProseMeaning>[2] = {}) =>
   checkProseMeaning(before, after, options)?.issue;
 
@@ -34,7 +35,7 @@ void test('a condition word that goes from a reworded sentence is refused', () =
   assert.equal(issue(ORIGINAL, ORIGINAL.replace(' by default', '')), 'condition');
   assert.equal(
     issue('Old tokens are never refreshed.', 'Old tokens are refreshed later.'),
-    'condition',
+    'negation',
     'a lost "never"'
   );
 });
@@ -73,7 +74,7 @@ void test('splitting a sentence into two while keeping its words passes', () => 
   const before = 'The cache should expire stale entries unless they are pinned, and it must log each eviction.';
   const after = 'The cache should expire stale entries unless they are pinned. It must log each eviction.';
   assert.equal(issue(before, after), undefined);
-  const { groups, added } = alignSentences(splitSentences(before), splitSentences(after));
+  const { groups, added } = alignSentences(before, after);
   assert.deepEqual(groups, [{ original: [0], edited: [0, 1] }]);
   assert.deepEqual(added, []);
   // The split still may not change a modal.
@@ -82,7 +83,6 @@ void test('splitting a sentence into two while keeping its words passes', () => 
 
 void test('narrow mode: a rewrite may add a condition or weaken a modal, never strengthen one', () => {
   const before = 'The importer can skip invalid rows and will report each one.';
-  const narrow = { mode: 'narrow' as const };
   assert.equal(
     issue(before, 'The importer can skip invalid rows only in lenient mode and will report each one.', narrow),
     undefined
@@ -124,4 +124,120 @@ void test('a rejection reason reads back its issue for counting', () => {
   assert.equal(meaningIssueOf('Edit lacks matching source evidence'), undefined);
   assert.deepEqual(addMeaningCounts({ modal: 1 }, { modal: 1, number: 2 }), { modal: 2, number: 2 });
   assert.equal(addMeaningCounts(undefined, undefined), undefined);
+});
+
+void test('a negation that appears or goes is refused in both modes', () => {
+  for (const options of [{}, narrow]) {
+    assert.equal(
+      issue('The cache expires stale entries.', 'The cache does not expire stale entries.', options),
+      'negation'
+    );
+    assert.equal(issue('The client refreshes tokens.', 'The client never refreshes tokens.', options), 'negation');
+    assert.equal(issue('Retries never stop.', 'Retries stop.', options), 'negation');
+    assert.equal(
+      issue("The cache doesn't expire pinned entries.", 'The cache never expires pinned entries.', options),
+      undefined
+    );
+  }
+});
+
+void test('preserve mode keeps every condition count; narrow mode may add one but not drop one', () => {
+  const before = 'The importer skips invalid rows.';
+  const after = 'The importer skips invalid rows only in lenient mode.';
+  assert.equal(issue(before, after), 'condition');
+  assert.equal(issue(before, after, narrow), undefined);
+  assert.equal(issue(after, before, narrow), 'condition');
+});
+
+void test('narrow mode: adding a weaker modal to an assertion passes; dropping one is still refused', () => {
+  assert.equal(issue('The upload fails on a timeout.', 'The upload may fail on a timeout.', narrow), undefined);
+  assert.equal(issue('The upload fails on a timeout.', 'The upload should fail on a timeout.', narrow), undefined);
+  assert.equal(issue('The upload may fail on a timeout.', 'The upload fails on a timeout.', narrow), 'modal');
+  assert.equal(issue('The upload must fail on a timeout.', 'The upload may fail on a timeout.', narrow), undefined);
+});
+
+void test('versions keep their digits', () => {
+  assert.equal(issue('It needs Node 1.10 to build.', 'It needs Node 1.1 to build.', narrow), 'number');
+  assert.equal(
+    issue('The client needs v2.0 of the protocol.', 'The client needs v2 of the protocol.', narrow),
+    'number'
+  );
+  assert.equal(
+    issue('The client needs v2.0 of the protocol.', 'The client needs 2 of the protocol.', narrow),
+    'number'
+  );
+  assert.equal(issue('It needs Node 1.10 to build.', 'Building it needs Node 1.10.', narrow), undefined);
+  assert.equal(
+    issue('The rate is 0.50 per call.', 'Each call costs 0.5.', narrow),
+    undefined,
+    'a decimal is normalised'
+  );
+});
+
+void test('a sign is part of the number', () => {
+  assert.equal(issue('The offset starts at -1.', 'The offset starts at 1.', narrow), 'number');
+  assert.equal(issue('The offset starts at −1.', 'The offset begins at -1.', narrow), undefined);
+});
+
+void test('a plural like "500s" is not only a duration', () => {
+  assert.equal(issue('The proxy returned 500 errors.', 'The proxy returned 500s.', narrow), undefined);
+  assert.equal(issue('The proxy waits 30 seconds.', 'The proxy waits 30s.', narrow), undefined);
+  assert.equal(issue('The proxy waits 30 seconds.', 'The proxy waits 40s.', narrow), 'number');
+});
+
+void test('a rewording that shares no words still gets the strict check', () => {
+  assert.equal(
+    issue('Saving may overwrite the remote copy.', 'A push will clobber whatever sits upstream.', narrow),
+    'modal'
+  );
+  assert.equal(
+    issue(
+      'Saving may overwrite the remote copy.\n\nThe log rotates daily.',
+      'A push will clobber whatever sits upstream.\n\nThe log rotates daily.',
+      narrow
+    ),
+    'modal'
+  );
+});
+
+void test('a new sentence takes its words from prose and comments, never code', () => {
+  const before = 'Uploads retry twice.\n\nThe log rotates daily.';
+  const after = 'Uploads retry twice.\n\nThe log rotates daily. Operators must approve deletes.';
+  const code = '--- src/a.ts (modified) [h1]\n@@ -1 +1 @@\n+  const must = approve();';
+  assert.equal(issue(before, after, { ...narrow, sources: meaningSources(code) }), 'modal');
+  const comment = `${code}\n+  // Operators must approve every delete.`;
+  assert.equal(issue(before, after, { ...narrow, sources: meaningSources(comment) }), undefined);
+  const doc = '--- docs/ops.md (modified) [h2]\n@@ -1 +1 @@\n+Operators must approve deletes.';
+  assert.equal(issue(before, after, { ...narrow, sources: meaningSources(doc) }), undefined);
+  const finding = '<research_findings>\n[F1] fact: operators must approve deletes\n</research_findings>';
+  assert.equal(issue(before, after, { ...narrow, sources: meaningSources(finding) }), undefined);
+});
+
+void test('known numbers come from added and unchanged diff lines and findings, never deleted lines or headers', () => {
+  const diff =
+    '<diff_hunks>\n--- src/cache.ts (modified) [h1]\n@@ -40,7 +40,7 @@\n-const TTL = "5 minutes";\n+const TTL = "10 minutes";\n const LIMIT = 250;\n</diff_hunks>';
+  const sources = meaningSources(diff);
+  const before = 'Entries expire after 10 minutes.';
+  assert.equal(issue(before, 'Entries expire after 5 minutes.', { ...narrow, sources }), 'number');
+  assert.equal(issue(before, 'Entries expire after 10 minutes, up to 250 of them.', { ...narrow, sources }), undefined);
+  assert.equal(issue(before, 'Entries expire after 10 minutes, from line 40.', { ...narrow, sources }), 'number');
+  assert.equal(
+    issue(before, 'Entries expire after 10 minutes, 12 at a time.', { ...narrow, sources: meaningSources('[S12] x') }),
+    'number',
+    'an evidence id is not a number'
+  );
+  assert.equal(
+    issue(before, 'Entries expire after 10 minutes, 12 at a time.', {
+      ...narrow,
+      sources: meaningSources('<research_findings>\n[F1] fact: batches hold 12 entries\n</research_findings>'),
+    }),
+    undefined
+  );
+  assert.equal(
+    issue(before, 'Entries expire after 10 minutes, 12 at a time.', {
+      ...narrow,
+      sources: meaningSources('<file_contents_before>\nconst BATCH = 12;\n</file_contents_before>'),
+    }),
+    'number'
+  );
 });

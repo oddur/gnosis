@@ -1,4 +1,5 @@
 import type { GroundingStats } from './explanation-grounding-pass';
+import { MEANING_ISSUES, meaningTotal, type MeaningCounts } from './prose-meaning-checks';
 
 /** The excerpt check's counts (lib/explanation-excerpt-relevance.ts): trims and drops summed over every pass. */
 export interface ExcerptCounts {
@@ -47,7 +48,16 @@ export interface ResearchSummary {
    * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
    * parallel, so there was no plan to research; `local` means local changes, with no PR commits to research at.
    */
-  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'chore-only' | 'tiny' | 'docs-only' | 'single-pass' | 'local';
+  skipped?:
+    | 'unavailable'
+    | 'timeout'
+    | 'failed'
+    | 'no-questions'
+    | 'chore-only'
+    | 'tiny'
+    | 'docs-only'
+    | 'single-pass'
+    | 'local';
 }
 export interface ExplanationVerification {
   /** The commits read. Absent for a local working tree (`worktree`). */
@@ -106,8 +116,12 @@ function groundingText(grounding: GroundingStats, removedIn?: string): string {
   if (!grounding.checked) return 'Named code was not checked';
   const parts: string[] = [];
   if (grounding.removed)
-    parts.push(`${plural(grounding.removed, 'claim')} removed that we couldn't trace to the code${removedIn ? ` (from ${removedIn})` : ''}`);
+    parts.push(
+      `${plural(grounding.removed, 'claim')} removed that we couldn't trace to the code${removedIn ? ` (from ${removedIn})` : ''}`
+    );
   if (grounding.rewritten) parts.push(`${plural(grounding.rewritten, 'section')} corrected from the code`);
+  const refused = meaningTotal(grounding.meaningRefused);
+  if (refused) parts.push(`${plural(refused, 'rewrite')} refused for changing the meaning`);
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
 }
 
@@ -212,6 +226,14 @@ export function readVerification(value: unknown): ExplanationVerification | unde
     ungrounded: count(g.ungrounded),
   };
   if (Object.values(grounding).some((n) => n === undefined)) return undefined;
+  // Rewrites refused for changing meaning, by reason (lib/prose-meaning-checks.ts); absent before they existed.
+  const refused = g.meaningRefused && typeof g.meaningRefused === 'object' ? g.meaningRefused : undefined;
+  const meaningRefused = Object.fromEntries(
+    MEANING_ISSUES.flatMap((issue) => {
+      const n = count(refused?.[issue]);
+      return n ? [[issue, n]] : [];
+    })
+  ) as MeaningCounts;
   const e = v.excerpts as Partial<ExcerptCounts> | undefined;
   const excerpts = e && { kept: count(e.kept), trimmed: count(e.trimmed), dropped: count(e.dropped) };
   const sha = (s: unknown) => (typeof s === 'string' && /^[0-9a-f]{7,64}$/i.test(s) ? s : undefined);
@@ -224,8 +246,10 @@ export function readVerification(value: unknown): ExplanationVerification | unde
       fileContents: v.context.fileContents === true,
       importedFiles: count(v.context.importedFiles) ?? 0,
     },
-    grounding: grounding as GroundingStats,
-    ...(excerpts && Object.values(excerpts).every((n) => n !== undefined) ? { excerpts: excerpts as ExcerptCounts } : {}),
+    grounding: { ...(grounding as GroundingStats), ...(meaningTotal(meaningRefused) ? { meaningRefused } : {}) },
+    ...(excerpts && Object.values(excerpts).every((n) => n !== undefined)
+      ? { excerpts: excerpts as ExcerptCounts }
+      : {}),
     research: v.research === true,
     ...(readResearch(v.researchRun) ? { researchRun: readResearch(v.researchRun) } : {}),
     ...(v.web === true ? { web: true } : {}),
@@ -237,7 +261,10 @@ export function readVerification(value: unknown): ExplanationVerification | unde
 const SKIP_REASONS = new Set(Object.keys(SKIPPED));
 /** A symbol name as the note shows it: plain identifier characters only, at most five. */
 export const noteCallers = (names: readonly unknown[] | undefined): string[] =>
-  [...new Set((names ?? []).filter((n): n is string => typeof n === 'string' && /^[\w$.:#]{1,80}$/.test(n)))].slice(0, 5);
+  [...new Set((names ?? []).filter((n): n is string => typeof n === 'string' && /^[\w$.:#]{1,80}$/.test(n)))].slice(
+    0,
+    5
+  );
 
 function readResearch(value: unknown): ResearchSummary | undefined {
   if (!value || typeof value !== 'object') return undefined;
