@@ -102,8 +102,8 @@
       "fixture": "workbench.html?pr-summary",
       "suite": "tests/pr-changes-browser.ts",
       "scene": "changesSplit",
-      "ready": "js:document.querySelector('[data-workspace-active=true] .pr-changes')?.dataset.diffLayout==='split' && Math.abs(document.querySelector('.commit-stream-row[data-file=\"src/worker.ts\"]').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)<40",
-      "note": "Open Changes, pick src/worker.ts, scroll it to the top and press d for the split layout."
+      "ready": "js:document.querySelector('[data-workspace-active=true] .pr-changes')?.dataset.diffLayout==='split' && ((r,t)=>r.top>=t.top-1&&r.top<t.top+t.height/2)(document.querySelector('.commit-stream-row[data-file=\"src/worker.ts\"]').getBoundingClientRect(),document.querySelector('.commit-diff-stream').getBoundingClientRect())",
+      "note": "Open Changes, pick src/worker.ts, scroll it into the top half of the stream and press d for the split layout."
     },
     {
       "name": "review-with-v",
