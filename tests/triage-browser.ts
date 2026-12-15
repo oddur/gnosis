@@ -131,7 +131,10 @@ void app.whenReady().then(async () => {
     await onStep(321);
     assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['merge', 3], ['fix', 1], ['decide', 2]]);
     assert.match(await js<string>(`document.querySelector('${STEP} details[open] .guided-step-about').textContent`), /^Streams each build step/, 'The briefing starts expanded');
-    await wait(`document.querySelector('${STEP} [data-triage-preview] .triage-file-path span')?.textContent === 'src/build/log-stream.ts'`);
+    const preview = `${STEP} [data-triage-preview]`;
+    // The tooltip describes the action. The visible label identifies the selected file.
+    const filePath = `document.querySelector('${preview} .triage-file-path span')?.textContent`;
+    await wait(`${filePath} === 'src/build/log-stream.ts'`);
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
     await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
@@ -158,17 +161,16 @@ void app.whenReady().then(async () => {
     await onStep(324);
     await home();
     step = 'browse files within a single Triage step';
-    const preview = `${STEP} [data-triage-preview]`;
     const nextFile = `document.querySelector('${preview} [aria-label="Next file"]')`;
     await wait(`!!${nextFile}`);
     await js(`${nextFile}.focus();${nextFile}.click()`);
-    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/server/events.ts' && document.querySelector('${preview} .triage-file-count')?.textContent.endsWith('2 of 4') && !!document.querySelector('${preview} .review-file-group')`);
+    await wait(`${filePath} === 'src/server/events.ts' && document.querySelector('${preview} .triage-file-count')?.textContent.endsWith('2 of 4') && !!document.querySelector('${preview} .review-file-group')`);
     await key('ArrowRight');
-    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/dashboard/BuildLog.tsx' && !!document.querySelector('${preview} .triage-no-preview')`);
+    await wait(`${filePath} === 'src/dashboard/BuildLog.tsx' && !!document.querySelector('${preview} .triage-no-preview')`);
     await key('ArrowLeft');
-    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/server/events.ts'`);
+    await wait(`${filePath} === 'src/server/events.ts'`);
     await js(`document.querySelector('${preview} [aria-label="Previous file"]').click()`);
-    await wait(`document.querySelector('${preview} .triage-file-path')?.title === 'src/build/log-stream.ts'`);
+    await wait(`${filePath} === 'src/build/log-stream.ts'`);
     await onStep(324);
     assert.ok(await js(`document.activeElement === ${nextFile}`), 'Paging keeps the keyboard on the file controls');
     await js(`document.querySelector('${P} .triage-tools [aria-label="Previous step"]').click()`);
