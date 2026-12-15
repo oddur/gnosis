@@ -403,7 +403,29 @@ function addCode(known: MeaningSources, text: string) {
   for (const line of text.split('\n')) addWords(known, commentOf(line));
 }
 
-const TAG = /<([a-z_]+)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
+/**
+ * Top-level tagged sections in one pass: an opening tag starts a line, and its body runs to the next `</tag>`. Text
+ * outside them, and an opening tag with no close, is untagged. Linear: a tag found unclosed is never searched again.
+ */
+function sections(text: string): { tag?: string; body: string }[] {
+  const out: { tag?: string; body: string }[] = [];
+  const open = /^<([a-z_]+)(?:\s[^>\n]*)?>/gm;
+  const unclosed = new Set<string>();
+  let at = 0;
+  for (let match = open.exec(text); match; match = open.exec(text)) {
+    const tag = match[1];
+    const close = unclosed.has(tag) ? -1 : text.indexOf(`</${tag}>`, open.lastIndex);
+    if (close < 0) {
+      unclosed.add(tag);
+      continue;
+    }
+    out.push({ body: text.slice(at, match.index) }, { tag, body: text.slice(open.lastIndex, close) });
+    at = close + tag.length + 3;
+    open.lastIndex = at;
+  }
+  out.push({ body: text.slice(at) });
+  return out;
+}
 /**
  * Reads a step's evidence as the model was sent it. Numbers come from added and unchanged diff lines and the findings;
  * the words a new sentence may use come from prose only: findings, context text, and comments or docs in the diff.
@@ -411,8 +433,9 @@ const TAG = /<([a-z_]+)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/g;
  */
 export function meaningSources(evidence = ''): MeaningSources {
   const known = emptySources();
-  const untagged = evidence.replace(TAG, (_, tag: string, body: string) => {
-    if (tag === 'diff_hunks' || tag === 'full_diff') addDiff(known, body, true);
+  for (const { tag, body } of sections(evidence)) {
+    if (tag === undefined) addDiff(known, body, true);
+    else if (tag === 'diff_hunks' || tag === 'full_diff') addDiff(known, body, true);
     else if (tag === 'file_contents_after' || tag === 'neighbor_files') addCode(known, body);
     else if (tag === 'research_findings' || tag === 'finding') {
       addNumbers(known, body);
@@ -424,9 +447,7 @@ export function meaningSources(evidence = ''): MeaningSources {
       // A finding with no cited path (`--- path`) is a claim: all prose.
       if (tag === 'finding' && !/^--- /m.test(body)) addWords(known, body);
     } else if (tag !== 'file_contents_before') addWords(known, body);
-    return '\n';
-  });
-  addDiff(known, untagged, true);
+  }
   return known;
 }
 

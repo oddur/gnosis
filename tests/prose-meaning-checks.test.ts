@@ -241,3 +241,25 @@ void test('known numbers come from added and unchanged diff lines and findings, 
     'number'
   );
 });
+
+void test('large inputs stay linear: many unclosed tags and many sentences', () => {
+  // 100k lines that open a tag and never close it: a scan that searched for each close again would read ~10^11
+  // characters and never finish. The bound is the input size, not a clock.
+  const lines = Array.from(
+    { length: 100_000 },
+    (_, i) => `<number>\n+  get(k${i}): Promise<number> { return ${i % 50} }`
+  );
+  const sources = meaningSources(`${lines.join('\n')}\n<diff_hunks>\n+const LIMIT = 9999;\n</diff_hunks>`);
+  assert.ok(sources.values.has('9999'), 'a closed section after them is still read');
+  assert.ok(sources.values.has('49'));
+  const prose = Array.from({ length: 2_000 }, (_, i) => `Worker ${i} should retry upload ${i} when it fails.`);
+  const before = prose.join(' ');
+  assert.equal(checkProseMeaning(before, before, { mode: 'narrow', sources }), undefined);
+  assert.equal(
+    checkProseMeaning(before, prose.slice(0, -1).join(' ') + ' Worker 1999 must retry upload 1999 when it fails.', {
+      mode: 'narrow',
+      sources,
+    })?.issue,
+    'modal'
+  );
+});
