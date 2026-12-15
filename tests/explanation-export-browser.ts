@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, session } from 'electron';
-import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, screenshotsEnabled, settleStill, waitFor } from './workbench-ready';
 import { assertDiffHues, diffHues } from './dependency-graph-hues';
 import { explanationExportHtml, SNAPSHOT_SLOT } from '../lib/explanation-export-html';
 import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
@@ -351,6 +351,9 @@ void app.whenReady().then(async () => {
     const rendered = (theme: 'light' | 'dark') =>
       `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===8&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
 
+    // The reader chooses its pinned layout at mount. The runner can clamp native window sizes.
+    await win.loadURL('about:blank');
+    await setViewport(win, 1440, 900);
     await open(fileUrl);
     // Keys scroll the document from the start: it has focus when nothing else does.
     assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
@@ -639,8 +642,7 @@ void app.whenReady().then(async () => {
     await wait(`!!${snapStack(1)}&&!document.querySelector('.explanation-diagrams[data-collapsed]')`, 'diagrams open on a fresh page');
 
     // A phone: prose first, the diagrams and code folded under each section.
-    win.setSize(390, 844);
-    await wait('innerWidth<=400', 'the window is phone-sized');
+    await setViewport(win, 390, 844);
     await open(fileUrl);
     await wait("document.querySelectorAll('.snapshot-fold').length===4&&[...document.querySelectorAll('.snapshot-fold')].every(f=>!f.open)", 'the code folds');
     await capture('phone');
@@ -655,8 +657,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.snapshot-fold .explanation-diagrams-toggle, .snapshot-fold .explanation-diagrams-show').length"), 0, 'no fold inside a fold');
 
     // Without code: no diffs, the same sections.
-    win.setSize(1440, 900);
-    await wait('innerWidth>=1400');
+    await setViewport(win, 1440, 900);
     await open(noCodeUrl);
     assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
     assert.equal(await js("document.querySelectorAll('[data-snapshot-hunk], [data-snapshot-file]').length"), 0);
@@ -664,8 +665,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-prose').textContent"), /Code left out of this export\./);
 
     // What the tab shows beside the code, at the Windows runner's window size (the checks hold at any size above it).
-    win.setSize(1008, 655);
-    await wait('innerWidth<=1010', 'the window is the Windows runner size');
+    await setViewport(win, 1008, 655);
     await open(`${parityUrl}#s=2`);
     await wait("document.documentElement.dataset.readerSection==='2'", 'section 2 opens');
     // The section picker, as the tab's: the current section's title; a choice goes there, and J and K still step.
@@ -755,8 +755,7 @@ void app.whenReady().then(async () => {
     await js(`${schema}.querySelector('[data-col="worker_id"] button').click()`);
     await wait(marked(2, 'db/migrations/0042_queue_slots.sql', 3), "a row opens its statement's line");
     await capture('leftovers');
-    win.setSize(1440, 900);
-    await wait('innerWidth>=1400');
+    await setViewport(win, 1440, 900);
 
     // Inline explanations, as the tab's diff shows them: the worker's symbol notes head their hunks, with the tab's own
     // note view, and the older line note fills its row's annotation slot. The header's checkbox hides them and closes
