@@ -5,7 +5,7 @@ import { changelogReleases, getReleases, releasesUrl, type Release } from './rel
  * "Preview" tag and a "Get the preview build" link to the newest pre-release. When those features reach a stable
  * release, set it back to false.
  */
-export const SHOW_PREVIEW = false;
+export const SHOW_PREVIEW = true;
 
 export type Platform = 'mac' | 'windows' | 'linux';
 
