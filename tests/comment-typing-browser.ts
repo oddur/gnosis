@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { PERF_ENFORCED, assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
@@ -133,9 +134,9 @@ void app.whenReady().then(async () => {
     const click = (label: string) =>
       js(`(()=>{const b=[...document.querySelectorAll('button')].filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await js(
       `window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0`

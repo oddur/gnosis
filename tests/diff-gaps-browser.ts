@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
@@ -419,8 +420,8 @@ void app.whenReady().then(async () => {
     // Preparation may already have read the gap file's both sides; start with a cold renderer cache.
     await js("(async()=>{(await import('/lib/inspection-cache.ts')).inspectionFiles.clear()})()");
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='huge.ts')");
     await quiet();
 
@@ -659,8 +660,8 @@ void app.whenReady().then(async () => {
       (await import('/lib/use-syntax-contents.ts')).applyCodeIntelligence({enabled:false,disabled:[]})})()`);
     await js("(async()=>{(await import('/lib/inspection-cache.ts')).inspectionFiles.clear()})()");
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     const staleA = "window.row('src/stale-a.ts')",
       staleB = "window.row('src/stale-b.ts')";
     for (const name of ['stale-a.ts', 'stale-b.ts']) {

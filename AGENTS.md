@@ -44,6 +44,7 @@ A fixed wait is too short on a slow CI runner, and the check then fails at rando
 - **Perf is not pass/fail.** Report durations through `assertPerf` or `withinPerf` (below). Where the property is structural, assert the structure: where the work ran, how many renders, the order the worker started its jobs in.
 - **Control concurrency.** A test never races live background work such as sync, polling or prefetch: pause or step it through a test hook, or assert an invariant that holds whatever the timing.
 - **Timeouts only catch hangs,** and print what was waited on and the relevant DOM or model state, so the CI log alone explains the failure.
+- **Identify browser controls by action.** Use `clickControl(win.webContents, 'changes')` from `tests/workbench-controls.ts` for shared workbench controls. Use the same selectors for pointer and keyboard tests. Wait for the resulting state (selected tab, changed count, visible panel). Keep exact checks for fixture data, filenames and intentional copy contracts.
 - **Assert the directive, not the wording.** For prompts and UI copy, check that a directive or label is present or absent, and keep safety negatives (never "Nothing was pushed" after a push). Don't pin whole sentences, exact pixels, colours or the library's own behaviour.
 - **Fix the cause.** A flake that shows a race or a layout shift in the product is fixed in the product. For a failure seen only in CI, add the state dump first, read it from CI, then fix it.
 

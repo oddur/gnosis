@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,7 +50,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("document.querySelector('.review-evidence-summary')?.textContent.includes('different commit')");
     // The Conversation page (#418) reads the discussion for its timeline, so evidence finds it already subscribed.
     assert.equal(
@@ -159,7 +160,7 @@ void app.whenReady().then(async () => {
     await wait('!document.querySelector(\'[aria-label="Refresh GitHub information"]\').disabled');
     assert.equal(await js('window.refreshReads'), 1, 'Manual refresh respects the discussion retry deadline');
     await js("document.querySelector('.review-evidence-row button').click()");
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.startsWith('Checks')");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='checks'");
     await wait("![...window.evidenceSubscriptions.values()].some(v=>v.kind==='discussion')");
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);
     await waitForWorkbenchQueue(win.webContents);
@@ -188,7 +189,7 @@ void app.whenReady().then(async () => {
     await click('Show details');
     await wait("document.querySelectorAll('.review-evidence-details > section').length===3");
     await js("document.querySelector('.review-evidence-row button').click()");
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.startsWith('Checks')");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='checks'");
     assert.equal(errors.length, 0, errors.join('\n'));
     console.log(
       'Review evidence browser checks passed: live updates, lazy discussion sync, revision links, errors, light/dark, narrow layout, navigation.'

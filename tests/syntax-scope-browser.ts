@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { aimDiffLine, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -63,15 +64,6 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
-  // Clicks the visible button with this text or label, once it shows.
-  const click = async (label: string) => {
-    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
-    await wait(`!!${find}`);
-    await js(`(()=>{const e=${find};e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`);
-  };
-  // A PR overview tab the reader chose shows.
-  const tabShown = (label: string) =>
-    wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
   // GNOSIS_SYNTAX_SCOPE_SHOT=1 prints PNGs of the scope file as base64 lines, since Docker keeps no files.
   const shot = async (name: string, selector: string) => {
     if (!process.env.GNOSIS_SYNTAX_SCOPE_SHOT) return;
@@ -206,8 +198,8 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await installSticky();
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='Navmesh.cs')");
     const navmesh = '.commit-stream-row[data-file="src/Navmesh.cs"] [data-hunk-header]';
     const store = '.commit-stream-row[data-file="src/store.rs"] .diff-gap[data-gap]:has(.diff-gap-gutter button):has([data-show-definition])';
@@ -284,8 +276,8 @@ void app.whenReady().then(async () => {
     // ── Pinned mid-hunk, before and after the reader crosses into the second function ──
     await open('pr-summary&syntax-scope&syntax-span');
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='span.ts')");
     await select('span.ts');
     for (const [name, line] of [['pinned-alpha', 30], ['pinned-beta', 100]] as const) {
@@ -339,10 +331,9 @@ void app.whenReady().then(async () => {
         return {version:1,url:tip.url,metadata:{...tip.metadata,baseSha:root.metadata.baseSha,baseBranch:root.metadata.baseBranch},comparisonBase:root.metadata.baseSha,fetchedAt:Date.now(),files,
           stackComparison:{key:'b'.repeat(64),subjectId:subject.id,members:snapshots.map(s=>({metadata:s.metadata,comparisonBase:s.comparisonBase})),fileSources:sources}}};})()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack')");
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await wait("!!document.querySelector('.pr-overview-tabs')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.commit-diff-stream .changes-file-header')", 500);
     await wait("!!document.querySelector('.stack-changes-switch')", 500);
     await js("[...document.querySelectorAll('.stack-changes-switch button')].find(b=>b.textContent.trim()==='Combined').click()");
@@ -391,7 +382,7 @@ void app.whenReady().then(async () => {
         requestAnimationFrame(watch)};requestAnimationFrame(watch);
       void 0;`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     // Queue preparation tries the large files and is refused (blockPrepare); its reads are over before they are forgotten.
     await preparedIdle();
     // About the 90th of 168 files in diff order (api, core, server, Services, tools, web): mid-PR, and C#.
@@ -402,7 +393,7 @@ void app.whenReady().then(async () => {
       (await import('/lib/structure-trace.ts')).clearStructureTraces();
       ${workers ? `(await import('/lib/syntax-scope-client.ts')).setSyntaxWorkerSplit?.(${workers === 2})` : ''}})()`);
     const t0 = await js<number>(`(()=>{window.blockPrepare=false;const t=performance.now();
-      const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()==='Changes'||e.getAttribute('aria-label')==='Changes'));
+      const e=[...document.querySelectorAll('[data-pr-tab=changes]')].find(e=>e.getBoundingClientRect().width);
       e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click();return t})()`);
     // The first large file in the stream is the one the reader sees first.
     await wait(`document.querySelector('.commit-stream-row[data-file^="src/large/"]')`, 500);
@@ -612,10 +603,10 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     // Queue preparation reads both sides of each file in the background; scopes use only what it read.
     await wait(`${JSON.stringify(PATHS)}.every(p=>window.prepared.has(p))`, 500);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='scope.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
     const scope = "window.row('src/scope.ts')";
@@ -987,13 +978,13 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     // Queue preparation is refused these files: it has stopped trying before reads may succeed.
     await preparedIdle();
     await js('window.blockPrepare=false');
     // h003.rs's read waits until released, then times out twice before it succeeds.
     await js("window.holdReads='src/lazy/h003.rs';window.failNext['src/lazy/h003.rs']=2");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='h003.rs')");
     console.log(
       'Reads at open:',
@@ -1245,9 +1236,9 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('.commit-diff-stream').scrollTop+=window.row('src/lazy/panel.ts').querySelector('.diff-gap-scope').closest('.diff-gap').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top-40`);
     await shot('ts-breadcrumb', '.commit-stream-row[data-file="src/lazy/panel.ts"] .diff-gap:has(.diff-gap-scope)');
     // Revisits: back to the overview and into Changes again, and through every file. Nothing is read again.
-    await click('Conversation');
-    await tabShown('Conversation');
-    await click('Changes');
+    await clickControl(win.webContents, 'conversation');
+    await wait("!!document.querySelector('[data-pr-tab=summary][aria-selected=true]')");
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').length>0");
     for (const name of ['h005.rs', 'h011.rs', 'h017.rs', 'h022.rs']) {
       await js(`window.treeClick(${JSON.stringify(name)})`);
@@ -1291,8 +1282,8 @@ void app.whenReady().then(async () => {
     await installSticky();
     await js(`window.symbols=p=>[...(window.stickyRow(p)?.querySelectorAll('.diff-gap-scope:not([data-provisional]) .diff-gap-symbol')??[])].map(e=>[...e.querySelectorAll('.diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '));void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='span.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='span.ts').click()");
     await wait(`window.symbols('src/span.ts').length>=1`);
@@ -1669,10 +1660,9 @@ void app.whenReady().then(async () => {
       void 0;`);
     await installSticky();
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack')");
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await wait("!!document.querySelector('.pr-overview-tabs')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='sticky.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts').click()");
     await wait(`window.symbols('src/sticky.ts').length>=2`);
@@ -1705,7 +1695,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&public-api`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     const apiRow = '[data-file-categories] [data-public-api-row]';
     await wait(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-count')?.textContent==='1'`);
     assert.equal(await js(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-skip').textContent.trim()`), 'Diff only');
@@ -1721,10 +1711,10 @@ void app.whenReady().then(async () => {
       'Changed: Client.Refund()\nChanged: Connect()\nCompared from both versions of the file.',
       'The unexported helper send() is not listed'
     );
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     const explained = "document.querySelector('.explanation-reader .changes-file-api')";
     await wait(`!!${explained}`, 500);
     assert.equal(await js(`${explained}.dataset.publicApi`), 'compared');

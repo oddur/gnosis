@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -53,7 +54,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')");
     assert.match(
       await js<string>("document.querySelector('.pr-merge-detail').textContent"),
@@ -218,13 +219,13 @@ void app.whenReady().then(async () => {
       "/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
     );
     assert.ok((await js<number>('window.forceReads')) >= 4);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait(
       "[...document.querySelectorAll('.queue-item')].find(e=>e.textContent.includes('Fix reconnect'))?.textContent.includes('Update required to merge')"
     );
     await capture('queue');
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await wait("(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Not ready to merge')");
     await js("document.querySelector('.stack-overview-member[data-pr-url$=\"/121\"] .stack-member-title > button:not(.entity-badge)').click()");
     await wait("!!document.querySelector('.pr-merge-detail')?.textContent.includes('Rebase onto queue-0, or merge queue-0')");
@@ -254,7 +255,7 @@ void app.whenReady().then(async () => {
     await capture('stack-review-status-narrow-dark');
     win.setSize(1280, 800);
     await js("document.documentElement.classList.remove('dark')");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("[...document.querySelectorAll('.queue-status-line')].some(e=>e.textContent.includes('Changes requested'))");
     await capture('queue-review-status');
     await js("document.querySelector('.queue-disclosure').click()");

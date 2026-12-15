@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -36,7 +37,7 @@ void app.whenReady().then(async () => {
   // Milliseconds from the click to the first frame that shows the PR page.
   const openOverview = () => js<number>(`new Promise(resolve => {
     const started = performance.now();
-    [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR').click();
+    document.querySelector('[data-open-subject=pr]').click();
     // timing-ok: measure (the first frame that shows the PR page)
     const check = () => document.querySelector('.pr-summary-page') ? resolve(Math.round(performance.now() - started)) : requestAnimationFrame(check);
     check();
@@ -262,11 +263,9 @@ void app.whenReady().then(async () => {
     await js('window.__countRenders=false;window.electronAPI.workbenchQueue=window.originalQueue;document.querySelector(\'.queue-toolbar button[aria-label]\').click()');
     await wait(`!document.querySelector('[data-queue-id^="synthetic-"]')&&!!document.querySelector('.queue-row-main')`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-summary-page')");
-    const tab = (name: string) =>
-      js(`(()=>{const t=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(t=>t.textContent.trim().startsWith(${JSON.stringify(name)}));t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()})()`);
-    await tab('Changes');
+    await clickControl(win.webContents, 'changes');
     // The diff stream is the reading position. A wheel event marks the scroll as the reader's own.
     const scroller = `document.querySelector('.pr-changes .commit-diff-stream')`;
     await wait(`(()=>{const e=${scroller};return !!e&&e.scrollHeight>e.clientHeight+200})()`);
@@ -274,11 +273,11 @@ void app.whenReady().then(async () => {
     await wait('window.keptScroller.scrollTop>0').catch(() => {});
     const changesScroll = await js<number>('window.keptScroller.scrollTop');
     assert.ok(changesScroll > 0, 'The changes pane scrolled');
-    await tab('Checks');
+    await clickControl(win.webContents, 'checks');
     await wait("!!document.querySelector('.pr-changes-tab[data-state=active]')&&!window.keptChanges.checkVisibility()");
     // Hidden content has no layout. Record what Chromium reports, which is why kept tabs restore scroll.
     console.log('Hidden Changes pane scrollTop:', await js<number>('window.keptScroller.scrollTop'));
-    await tab('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait('window.keptChanges.checkVisibility()');
     await wait(`window.keptScroller.scrollTop===${changesScroll}`).catch(() => {});
     assert.equal(await js("document.querySelector('.pr-changes')===window.keptChanges"), true, 'Changes stays mounted across tabs');

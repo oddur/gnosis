@@ -1,3 +1,4 @@
+import { controls } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { PERF_BUDGET_SCALE, PERF_ENFORCED, assertPerf, perfBudget, withinPerf } from './perf-budget';
@@ -308,8 +309,8 @@ void app.whenReady().then(async () => {
     }
   };
 
-  const tab = (label: string) =>
-    `[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(t=>t.textContent.trim().startsWith(${JSON.stringify(label)}))`;
+  const tabSelectors = { Changes: controls.changes, Checks: controls.checks, Conversation: controls.conversation };
+  const tab = (label: keyof typeof tabSelectors) => `document.querySelector('${tabSelectors[label]}')`;
   const deep = `window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0`;
 
   const report = () => {
@@ -1135,11 +1136,11 @@ void app.whenReady().then(async () => {
         await queueSettled('short');
       }
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')");
+      await wait("!!document.querySelector('[data-open-subject=pr]')");
       await still();
       await step(
         'open PR',
-        () => mouse("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR')"),
+        () => mouse("document.querySelector('[data-open-subject=pr]')"),
         "!!document.querySelector('.pr-summary-page')&&!!document.querySelector('.pr-description')"
       );
       // The page has drawn and nothing is still arriving.
@@ -1148,9 +1149,9 @@ void app.whenReady().then(async () => {
     }
 
     // ── Tabs ──────────────────────────────────────────────────────
-    const selected = (label: string) => `${tab(label)}?.getAttribute('aria-selected')==='true'`;
+    const selected = (label: keyof typeof tabSelectors) => `${tab(label)}?.getAttribute('aria-selected')==='true'`;
     for (let round = 0; round < (timingLoops ? 2 : 0); round++)
-      for (const label of ['Changes', 'Checks', 'Conversation']) {
+      for (const label of ['Changes', 'Checks', 'Conversation'] as const) {
         const first = round === 0 && label !== 'Conversation' ? ' (first)' : '';
         await measure(`tab ${label}${first}`, () => mouse(tab(label)), selected(label));
         if (label === 'Changes' && round === 0) {

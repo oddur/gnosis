@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -107,9 +108,8 @@ void app.whenReady().then(async () => {
 
     // ── A reply: sending at once, then the real comment exactly once ──
     await js(`${row}.querySelector('.queue-row-main').click()`);
-    await click('Open PR');
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Conversation')");
-    await click('Conversation');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'conversation');
     await wait('!!document.querySelector(\'[data-feedback-id="t1"]\')');
     await js('document.querySelector(\'[data-feedback-id="t1"]\').click()');
     await wait("document.querySelector('.feedback-entry[data-feedback-id=\"t1\"]')?.textContent.includes('reconnect timer')");
@@ -180,8 +180,8 @@ void app.whenReady().then(async () => {
     );
     await wait('window.pageScrolled');
     assert.equal(await js(inView), false, 'The composer starts out of view');
-    await click('Changes');
-    await wait("document.querySelector('[role=tab][data-state=active]')?.textContent.trim()==='Changes'");
+    await clickControl(win.webContents, 'changes');
+    await wait("!!document.querySelector('[data-pr-tab=changes][data-state=active]')");
     await js('document.activeElement?.blur(); 0');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'k', modifiers: ['meta'] });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'k', modifiers: ['meta'] });
@@ -195,7 +195,7 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
     await wait(
-      `!document.querySelector('.global-command-dialog') && document.querySelector('[role=tab][data-state=active]')?.textContent.trim()==='Conversation' && document.activeElement===${composerText}`
+      `!document.querySelector('.global-command-dialog') && !!document.querySelector('[data-pr-tab=summary][data-state=active]') && document.activeElement===${composerText}`
     );
     // In view, below where the reader left the page: the restore of that offset stopped.
     await wait(`${PAGE}.scrollTop>120 && ${inView}`);

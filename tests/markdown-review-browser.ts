@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow, ipcMain } from 'electron';
@@ -108,9 +109,9 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait(`!!document.querySelector('${target} .markdown-review')`);
     await js(
       `window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='retry.md').click();void 0`
@@ -235,7 +236,7 @@ void app.whenReady().then(async () => {
       "document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='docs/removed.md'"
     );
     await capture('deleted');
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("[...document.querySelectorAll('.commit-stream-row .markdown-review')].some(e=>e.getClientRects().length)");
     await capture('commits');
     assert.ok(
@@ -250,7 +251,7 @@ void app.whenReady().then(async () => {
     win.reload();
     // Workspace restoration keeps this PR open on Commits, including Markdown preferences.
     await wait("!!document.querySelector('.pr-summary-page .commit-stream-row')");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.markdown-review')");
     assert.equal(
       await js("document.querySelector('.markdown-review-toolbar input').checked"),

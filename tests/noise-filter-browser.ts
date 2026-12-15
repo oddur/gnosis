@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -108,8 +109,8 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
   };
   /** Opens a file of the stream from the tree and waits until it has rendered its diff. */
   const openFile = async (path: string) => {
@@ -190,8 +191,8 @@ void app.whenReady().then(async () => {
     await js(threadScript);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
 
     // ── Defaults: whitespace and formatting hidden, comments shown ──
     await openMenu();
@@ -462,11 +463,11 @@ void app.whenReady().then(async () => {
     await openFile(imports);
     await wait(`document.querySelector(${JSON.stringify(row(imports) + ' [data-noise-bar]')})?.getAttribute('data-noise-bar')==='Imports only'`, 500);
     const changesImports = (await hunks(imports)).slice(0, 2);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     const topic = '[data-explanation-section="1"] .review-file-group';

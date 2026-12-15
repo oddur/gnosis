@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -236,7 +237,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await must("!!document.querySelector('.pr-overview-tabs')");
     assert.deepEqual(
       await js(
@@ -301,14 +302,14 @@ void app.whenReady().then(async () => {
     } else failures.push('Changes did not offer Ask about this');
 
     // A stack, which adds the scope picker and opens a saved explanation in the reader.
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await must("!!document.querySelector('.queue-row-main')");
     await js(
       "[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Stacks')).click()"
     );
     await must("document.querySelectorAll('.queue-item').length===1");
     await js("document.querySelector('.queue-row-main').click()");
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await must("!!document.querySelector('.pr-summary-page.is-stack .pr-overview-tabs')");
     for (const [width, height] of [
       [1280, 800],

@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -47,10 +48,6 @@ void app.whenReady().then(async () => {
       throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}`);
     }
   };
-  const click = (label: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
-    );
   // timing-ok: measure
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   let lastFind: Electron.Result | undefined;
@@ -255,7 +252,7 @@ void app.whenReady().then(async () => {
       return {...review,slides,changedFiles,totalFilesChanged:changedFiles.length};
     };})()`);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("document.querySelectorAll('.explanation-section').length===10");
     await readsWhileScrolling();
     await js(`window.selectOption('[aria-label="Explanation section"]','9')`);
@@ -541,14 +538,9 @@ void app.whenReady().then(async () => {
     const before = await js<{ top: number; offset: number }>(
       `(()=>{const c=document.querySelector('.explanation-document');return {top:c.scrollTop,offset:${huge}.getBoundingClientRect().top-c.getBoundingClientRect().top}})()`
     );
-    const tab = (label: string) =>
-      js(
-        // Tabs switch on mousedown, as a pointer press does.
-        `(()=>{const b=[...document.querySelectorAll('.pr-overview-tabs button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
-      );
-    await tab('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await wait("document.querySelector('.explanation-document').clientHeight===0");
-    await tab('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait(`Math.abs(document.querySelector('.explanation-document').scrollTop-${before.top})<2`);
     assert.ok(
       Math.abs(

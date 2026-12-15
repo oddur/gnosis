@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -93,7 +94,7 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const input=document.querySelector('.save-view-popover input');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(input,'Updated work');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await click('Save view');
     await wait("!!document.querySelector('.saved-view-link[aria-label=\"Updated work\"]')");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelector('h1')?.textContent.includes('Review queue')");
     await settle();
 
@@ -115,7 +116,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.viewSync.requests.length'), before.requests + 1, 'One request per switch');
 
     // ── Hover: resting on the view while another is shown prepares its top rows once; leaving cancels. ──
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelector('h1')?.textContent.includes('Review queue')");
     await settle();
     const [x, y] = await center('.saved-view-link[aria-label="Updated work"]');

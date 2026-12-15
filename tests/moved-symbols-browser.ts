@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -47,14 +48,6 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
-  // Clicks the visible button with this text or label, once it shows. What the click opens is read through a wait.
-  const click = async (label: string) => {
-    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
-    await wait(`!!${find}`).catch(() => {});
-    await js(
-      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
-    );
-  };
   /**
    * Every PR the store tracks has matched its moves (or given up on a family), and the stream is still with its rows
    * drawn at their measured heights: what a file shows now is what it will show (lib/test-settled.ts).
@@ -86,8 +79,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
   };
   /** Opens a file of the stream from the tree and waits until it has rendered its diff. */
   const openFile = async (path: string) => {
@@ -382,7 +375,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     assert.equal(await js('!!document.querySelector(".commit-diff-stream")'), false, 'Changes never opened');
@@ -423,7 +416,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     // Summary has shown, and the page's background preparation has started and then finished: a view that tracks moves
     // would have mounted by now. Nothing waits on time.
     await wait("!!document.querySelector('.pr-description')");

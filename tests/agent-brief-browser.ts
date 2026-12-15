@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled, resizeWindow, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,8 +34,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()"
     );
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack'&&b.checkVisibility())");
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await wait("!!document.querySelector('.pr-overview-tabs')?.checkVisibility()");
   };
   const setup = () =>
@@ -245,8 +245,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.agent-brief-scope-link').textContent"), /View 3 notes saved for the stack/);
     for (const width of [1280, 980]) {
       await resizeWindow(win, { width: width, height: 800, content: true });
-      await click('Explanation');
-      await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Explanation'");
+      await clickControl(win.webContents, 'explanation');
+      await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='explanation'");
       const top = await js<number>("document.querySelector('.pr-workspace-navigation').getBoundingClientRect().top");
       await js(`(()=>{const t=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(e=>e.textContent.startsWith('Local notes'));t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()})()`);
       await wait("!!document.querySelector('.agent-brief-empty')");

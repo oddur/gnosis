@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 /**
  * Snooze (#324): snooze from the row menu and with Z, the PR leaves the queue and its counts, Tools › Snoozed,
  * Undo, a wake with its "Back" line, Unsnooze, a snoozed stack member, Mute's Undo, and the menu bar panel.
@@ -127,7 +128,7 @@ void app.whenReady().then(async () => {
 
     step = 'wake';
     // A wake: the PR is back, unread, with its reason.
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===6");
     await js("window.fixtureSnoozeWake('https://github.com/klang/engine/pull/152', { kind: 'review', actor: 'lena' }, 2880)");
     await wait("document.querySelectorAll('.queue-item').length===7 && !!document.querySelector('.queue-snooze-back')");
@@ -147,7 +148,7 @@ void app.whenReady().then(async () => {
     await click('Unsnooze PR #152');
     await wait("document.querySelector('.snoozed-prs h2')?.textContent==='No snoozed PRs'");
     await both('snoozed-empty');
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===7");
 
     step = 'stack';
@@ -165,7 +166,7 @@ void app.whenReady().then(async () => {
     await both('stack-member');
     await click('Snoozed');
     await click('Unsnooze PR #121');
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-member.is-snoozed').length===0");
 
     step = 'mute';

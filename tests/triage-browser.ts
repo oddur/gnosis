@@ -110,7 +110,10 @@ void app.whenReady().then(async () => {
     step = 'nav and badge';
     // Next up stays a preview on the Overview; its button leads to Triage with the open steps of Next up and Quick wins
     // (decisions are counted on their own group only). The sidebar's first Reviews row is Triage, with the same count.
-    await wait(`document.querySelector('${P} [data-triage-start]')?.textContent === 'Triage · 9'`);
+    // Read just the displayed numbers, independent of punctuation, wording and spacing.
+    const counts = (selector: string) =>
+      `(document.querySelector(${JSON.stringify(selector)})?.textContent.match(/[0-9]+/g) ?? []).join(',')`;
+    await wait(`${counts(`${P} [data-triage-start]`)} === '9'`);
     assert.equal(await js(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent`), '9');
     assert.equal(await js(`document.querySelector('${P} .sidebar-group-reviews [data-sidebar-destination]')?.hasAttribute('data-sidebar-triage') ?? null`), true, 'Triage is the first row of Reviews');
     assert.equal(await js(`!!document.querySelector('${P} .morning')`), true, 'The Overview keeps Next up');
@@ -137,14 +140,20 @@ void app.whenReady().then(async () => {
     await wait(`${filePath} === 'src/build/log-stream.ts'`);
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
-    await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
-    assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
+    const mix = `${STEP} [data-session-mix] > span:only-child`;
+    await wait(`${counts(mix)} === '1'`);
+    assert.match(await js<string>(`document.querySelector('${mix}').textContent`), /implementation/i);
+    const facts = `${STEP} [data-session-facts]`;
+    const checks = `${facts} [data-fact=checks][data-tone=success]`;
+    assert.equal(await js(counts(checks)), '10');
+    assert.match(await js<string>(`document.querySelector('${facts} [data-fact=waited]').textContent`), /\d+\s*d/i);
+    assert.match(await js<string>(`document.querySelector('${facts} [data-fact=reviews]').textContent`), /your review requested/i);
     assert.deepEqual(await outcomes(), Array(11).fill(''));
     // The first selection is an open step, and Next up's count is its rows. Nothing is handled yet.
     assert.equal(await js(`document.querySelector('${ROWS}[aria-current=true]')?.dataset.open ?? null`), 'true');
     assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '5');
     assert.equal(await js(`!!document.querySelector('${HANDLED}')`), false);
-    assert.equal(await js(`!!document.querySelector('${STEP} [aria-label="Next file"]')`), false);
+    assert.equal(await js(`!!document.querySelector('${STEP} [data-file-step=next]')`), false);
     await capture('triage-list-card');
 
     step = 'step search and navigation';
@@ -161,15 +170,16 @@ void app.whenReady().then(async () => {
     await onStep(324);
     await home();
     step = 'browse files within a single Triage step';
-    const nextFile = `document.querySelector('${preview} [aria-label="Next file"]')`;
+    const nextFile = `document.querySelector('${preview} [data-file-step=next]')`;
     await wait(`!!${nextFile}`);
     await js(`${nextFile}.focus();${nextFile}.click()`);
-    await wait(`${filePath} === 'src/server/events.ts' && document.querySelector('${preview} .triage-file-count')?.textContent.endsWith('2 of 4') && !!document.querySelector('${preview} .review-file-group')`);
+    const fileCount = counts(`${preview} .triage-file-count`);
+    await wait(`${filePath} === 'src/server/events.ts' && ${fileCount} === '2,4' && !!document.querySelector('${preview} .review-file-group')`);
     await key('ArrowRight');
     await wait(`${filePath} === 'src/dashboard/BuildLog.tsx' && !!document.querySelector('${preview} .triage-no-preview')`);
     await key('ArrowLeft');
     await wait(`${filePath} === 'src/server/events.ts'`);
-    await js(`document.querySelector('${preview} [aria-label="Previous file"]').click()`);
+    await js(`document.querySelector('${preview} [data-file-step=previous]').click()`);
     await wait(`${filePath} === 'src/build/log-stream.ts'`);
     await onStep(324);
     assert.ok(await js(`document.activeElement === ${nextFile}`), 'Paging keeps the keyboard on the file controls');
@@ -228,7 +238,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('${HANDLED} [data-triage-handled-toggle]').getAttribute('aria-expanded')`), 'false');
     await countsMatchRows();
     assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-group=next] .triage-group-count')?.textContent`), '4');
-    await wait(`document.querySelector('${P} [data-triage-summary]')?.textContent === '8 open · 1 done today'`);
+    await wait(`${counts(`${P} [data-triage-summary]`)} === '8,1'`);
 
     step = 're-review';
     // A small update to code you reviewed: Review the update is the primary, with its size, and A approves at once.

@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -89,10 +90,8 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await install();
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
-    await clickButton('Open PR');
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
-    await clickButton('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
   };
   const name = TREE_SYMBOLS_FILE.slice(TREE_SYMBOLS_FILE.lastIndexOf('/') + 1);
@@ -622,10 +621,8 @@ void app.whenReady().then(async () => {
         throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(await js(describe).catch(() => 'unreadable'))}`);
       });
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
-    await clickButton('Open PR');
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
-    await clickButton('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait(`!!window.treeRow(${JSON.stringify(name)})`);
     await js(`window.treeRow(${JSON.stringify(name)}).querySelector('[data-item-section=content]').click()`);
     // The review thread on store.ts: five names link, the ambiguous `start` does not.
@@ -659,7 +656,7 @@ void app.whenReady().then(async () => {
     // The explanation's text: the same links, with Changes now hidden in its tab (its effects cleaned up): what it
     // published stays for the PR view. `added` is in the one section, so it goes there; `flush()` is not, so it opens
     // Changes.
-    await clickButton('Explanation');
+    await clickControl(win.webContents, 'explanation');
     const prose = '.slide-prose';
     await waitLinks(prose, 5);
     const proseCodes = await js<{ text: string; link: string | null; kind: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
@@ -843,7 +840,7 @@ void app.whenReady().then(async () => {
     // The Explanation's diff: its section shows tasks.ts's `start` too. The same underline, and flush, which no section
     // shows, opens Changes.
     await startInTasks();
-    await clickButton('Explanation');
+    await clickControl(win.webContents, 'explanation');
     const code = '.review-code';
     await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
     // Its uses in the section's code are tinted, as in Changes (diff parity).
@@ -858,7 +855,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`window.diffClick(${diffArgs(code, call, 'flush')})`), 'clicked');
     await waitStep(atFlush, 'window.__review.target()');
     await startInTasks();
-    await clickButton('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await goToFlush(code);
 
     // Straight to the Explanation, Changes never opened: links come from every file's patch, not from Changes, so the
@@ -870,10 +867,8 @@ void app.whenReady().then(async () => {
     await js(linkHelpers);
     await js(diffHelpers);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
-    await clickButton('Open PR');
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Explanation')");
-    await clickButton('Explanation');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'explanation');
     await waitLinks(prose, 5);
     assert.equal(await js('!!document.querySelector(".pr-changes")'), false, 'Changes was never opened');
     await hoverReady(code, call, 'flush');

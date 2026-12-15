@@ -577,7 +577,7 @@ void app.whenReady().then(async () => {
     const step = await js<string>("document.querySelector('[aria-label=\"Next change\"]:not(:disabled)') ? 'Next change' : 'Previous change'");
     await js(`document.querySelector('[aria-label="${step}"]').click()`);
     await wait(
-      "!document.querySelector('.conflict-workspace') && document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Conversation'"
+      "!document.querySelector('.conflict-workspace') && document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.dataset.prTab==='summary'"
     );
     assert.equal(await calls('open'), opens, 'No conflict session is prepared for the other PR');
     assert.equal(await js("[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent==='Conflicts')"), false);

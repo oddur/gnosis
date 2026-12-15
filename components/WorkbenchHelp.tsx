@@ -186,7 +186,7 @@ export function WorkbenchHelp({
               </button>
             </Popover.Close>
           )}
-          <details className="workbench-help-shortcuts">
+          <details className="workbench-help-shortcuts" data-help="explanations">
             <summary>Code and explanations</summary>
             <p>
               <strong>First paragraph only</strong> folds longer topics without running AI again. Use <strong>Show full text</strong> to expand one topic. Code, links and review checks stay visible.

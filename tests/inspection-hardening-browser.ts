@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -184,8 +185,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Commits');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'commits');
     await wait(
       "document.querySelectorAll('.commit-row').length===3 && !!document.querySelector('.commit-detail-title')"
     );

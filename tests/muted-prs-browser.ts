@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -56,11 +57,11 @@ void app.whenReady().then(async () => {
     await click('Unmute PR #152');
     await wait("document.querySelector('.muted-prs h2')?.textContent==='No muted PRs'");
     await capture('empty');
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===7");
     assert.ok(await js('!!document.querySelector(\'[aria-label="Actions for PR #152"]\')'));
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Add trace')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-overview-heading')");
     await menu('Actions for PR #152', 'Mute PR');
     await wait(
@@ -70,7 +71,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.muted-pr-list .hidden-pr-row').length===1");
     await click('Unmute PR #152');
     await wait("document.querySelector('.muted-prs h2')?.textContent==='No muted PRs'");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===7 && !!document.querySelector('.queue-disclosure')");
     await js("document.querySelector('.queue-disclosure').click()");
     await wait("!!document.querySelector('[aria-label=\"Actions for PR #121\"]')");

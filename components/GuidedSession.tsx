@@ -341,11 +341,11 @@ function TriageChanges({ files, member, onOpen }: {
           </button>
           {files.length > 1 && (
             <>
-              <button type="button" className="workbench-icon" aria-label="Previous file" title="Previous file (←)" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
+              <button type="button" className="workbench-icon" data-file-step="previous" aria-label="Previous file" title="Previous file (←)" onClick={() => move(-1)}><ChevronLeft size={15} /></button>
               <span className="triage-file-count" aria-live="polite" aria-atomic="true">
                 <span className="sr-only">{path}, file </span>{index + 1} of {files.length}
               </span>
-              <button type="button" className="workbench-icon" aria-label="Next file" title="Next file (→)" onClick={() => move(1)}><ChevronRight size={15} /></button>
+              <button type="button" className="workbench-icon" data-file-step="next" aria-label="Next file" title="Next file (→)" onClick={() => move(1)}><ChevronRight size={15} /></button>
             </>
           )}
         </div>

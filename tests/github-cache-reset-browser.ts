@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -190,7 +191,7 @@ void app.whenReady().then(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
     })()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
     // The PR page declares its predictions when it mounts, and the predictor starts what it allows at once; the
     // navigation's arrival is recorded after that. Once it is recorded, any prediction would have started.
@@ -198,7 +199,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js('window.predicted'), [], 'No prediction runs while the setting is off');
     assert.equal(await js('window.__gnosisPredict.summary().predictions'), 0);
     assert.ok((await js<number>('window.__gnosisPredict.records().length')) > 0, 'Navigation is still measured');
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     const row = "[...document.querySelectorAll('[data-queue-id]')].find(r=>r.textContent.includes('Reduce allocations'))";
     await wait(`!!${row}`);
     // The hover reaches the predictor as an intent; with the setting off, the predictor passes nothing on for it.

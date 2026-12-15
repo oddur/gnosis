@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, resizeWindow, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -68,7 +69,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(window.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-summary-page .pr-description')");
     assert.equal(await js('window.generationCalls.length'), 0, 'Opening a summary never generates AI content');
     assert.equal(await js('window.metadataReads'), 0, 'Queued PR descriptions use shared cached metadata');
@@ -222,7 +223,7 @@ void app.whenReady().then(async () => {
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',bubbles:true}))");
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('Fix reconnect')");
     assert.equal(await js('window.metadataReads'), 0, 'Moving through cached summaries adds no metadata reads');
-    await click('Explanation');
+    await clickControl(window.webContents, 'explanation');
     // The empty tab shows the setup form itself (one less click), not a dialog.
     const form = '.explanation-empty .explanation-setup-inline';
     await wait(`!!document.querySelector('${form} .explanation-files-disclosure')`);
@@ -276,20 +277,20 @@ void app.whenReady().then(async () => {
     const started = await js<{ explanationOptions: { style: string; excludeTests: boolean } }>('window.generationCalls[0]');
     assert.equal(started.explanationOptions.style, 'educational', 'The inline form sends the chosen style');
     assert.equal(started.explanationOptions.excludeTests, true, 'The inline form sends the chosen filters');
-    await click('Conversation');
+    await clickControl(window.webContents, 'conversation');
     assert.equal(await js("!!document.querySelector('.pr-description')"), true, 'Description remains readable while generating');
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()"
     );
-    await click('Open PR');
+    await clickControl(window.webContents, 'openPr');
     assert.match(await js<string>("document.querySelector('.pr-description').textContent"), /No description provided/);
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack');
+    await clickControl(window.webContents, 'openStack');
     await wait("document.querySelectorAll('.stack-overview-member').length === 3");
     assert.equal(await js("document.querySelectorAll('.pr-summary-page .pr-details').length"), 0);
     await capture('pr-summary-stack');
@@ -305,16 +306,16 @@ void app.whenReady().then(async () => {
     await capture('pr-summary-stack-laptop');
     await resizeWindow(window, { width: 1280, height: 800 });
     assert.equal(await js('window.generationCalls.length'), 1, 'Opening a stack or member does not generate a review');
-    await click('Explanation');
+    await clickControl(window.webContents, 'explanation');
     await wait("!!document.querySelector('.explanation-empty')");
     await click('Back to stack');
     await wait("!!document.querySelector('.explanation-reader')");
-    await click('Conversation');
+    await clickControl(window.webContents, 'conversation');
     // A tab's content shows in the render after the click (PrSummary's deferred tab).
     await wait("document.querySelectorAll('.stack-overview-member').length===3");
-    await click('Explanation');
+    await clickControl(window.webContents, 'explanation');
     await wait("!!document.querySelector('.explanation-section')");
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
     await click('Open PR by URL');
     await wait("!!document.querySelector('.open-review .or-row.active')");
@@ -339,7 +340,7 @@ void app.whenReady().then(async () => {
       true,
       'Unqueued PRs do not jump into an unrelated view'
     );
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await js(`(async()=>{
       const q=await window.electronAPI.workbenchQueue(); const item=q.items[0];
       const base=item.subject.members[0];

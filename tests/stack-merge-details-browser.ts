@@ -126,7 +126,7 @@ void app.whenReady().then(async () => {
     await js("Date.now=window.realNow;window.dispatchEvent(new Event('fixture-pr-read-change'));window.dispatchEvent(new Event('focus'));void 0");
     await viewport(1280,850);
     await js(`${row(122)}.querySelector('.stack-check-result').click()`);
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes('Checks') || document.querySelector('[role=tab]:not(.workspace-tab-select)[data-active]')?.textContent.includes('Checks')");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='checks' || document.querySelector('[role=tab]:not(.workspace-tab-select)[data-active]')?.textContent.includes('Checks')");
     assert.ok(await js("document.querySelector('.pr-overview-heading').textContent.includes('Enable adaptive')"));
     await js("(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent==='Conversation');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()");
     await wait("!!document.querySelector('[data-stack-rail]')");

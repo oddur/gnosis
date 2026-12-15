@@ -184,6 +184,7 @@ export function OnboardingSetup({
     >
       <DialogContent
         className="setup-dialog workspace-setup"
+        data-setup-step={active}
         showCloseButton={false}
         onOpenAutoFocus={event => {
           event.preventDefault();
@@ -229,7 +230,7 @@ export function OnboardingSetup({
           <div className="setup-pages">
             <nav className="setup-checklist" aria-label="Workspace setup checklist">
               {checklist.map(({ name, label, detail, done, disabled }) => (
-                <button key={name} type="button" disabled={disabled} aria-current={active === name ? 'step' : undefined}
+                <button key={name} data-setup-item={name} type="button" disabled={disabled} aria-current={active === name ? 'step' : undefined}
                   onClick={() => move(name)}>
                   {done ? <Check size={15} aria-label="Complete" /> : <span aria-hidden="true" />}
                   <span>{label}<small>{detail}</small></span>
@@ -257,6 +258,7 @@ export function OnboardingSetup({
                 {SETUP_GOALS.map((goal) => (
                   <QuestionnaireChoice
                     key={goal.id}
+                    data-setup-goal={goal.id}
                     value={goal.id}
                     checked={!draft.local && draft.goals.includes(goal.id)}
                     onChange={(event) => {
@@ -297,7 +299,7 @@ export function OnboardingSetup({
                     Connected as <strong>{login}</strong>
                   </p>
                 ) : (
-                  <Button type="button" onClick={onConnect}>
+                  <Button type="button" data-setup-action="connect" onClick={onConnect}>
                     <GitHubIcon className="size-4" />
                     Connect GitHub
                   </Button>
@@ -547,6 +549,7 @@ export function OnboardingSetup({
                 type="button"
                 variant="ghost"
                 aria-describedby={automaticEnabled && !draft.local ? skipWarningId : undefined}
+                data-setup-action="skip-ai"
                 onClick={() => patch({ autoBriefings: false, configureAI: false, repositorySettings: Object.fromEntries(Object.entries(draft.repositorySettings ?? {}).map(([repo, settings]) => [repo, settings.autoBriefings === true ? { ...settings, autoBriefings: false } : settings])), step: 'finish' })}
               >
                 Set up AI later
@@ -635,12 +638,12 @@ export function OnboardingSetup({
             </p>
           )}
           <div className="setup-actions">
-            <Button type="button" variant="ghost" onClick={onPause} disabled={saving}>
+            <Button type="button" variant="ghost" data-setup-action="pause" onClick={onPause} disabled={saving}>
               Finish later
             </Button>
             <div>
-              <QuestionnairePrevious disabled={saving}>Back</QuestionnairePrevious>
-              <QuestionnaireNext
+              <QuestionnairePrevious data-setup-action="back" disabled={saving}>Back</QuestionnairePrevious>
+              <QuestionnaireNext data-setup-action="next"
                 disabled={saving || (active === 'ai' && available.length === 0)}
                 onClick={(event) => {
                   event.preventDefault();
@@ -649,7 +652,7 @@ export function OnboardingSetup({
               >
                 Next
               </QuestionnaireNext>
-              <QuestionnaireSubmit
+              <QuestionnaireSubmit data-setup-action="apply"
                 disabled={saving}
                 onClick={(event) => {
                   event.preventDefault();
