@@ -398,14 +398,57 @@ void test('negation is one class: a group keeps its polarity, not its count or i
   for (const [before, after] of refused) assert.equal(issue(before, after, narrow), 'negation', after);
 });
 
-void test("a sentence that took a lost one's place by position alone is checked as new for negation", () => {
-  const before = 'The importer reads the header first.\n\nThe log rotates daily. These hunks do not show the parser.';
-  const after = 'The importer reads the header first.\n\nThe log rotates daily. Tokens get a fresh id each run.';
-  assert.equal(issue(before, after, narrow), undefined);
-  // Still a modal rewording: position links keep the strict modal check.
+void test('review round 1: flips that position links, new sentences and lost clauses hide are refused', () => {
+  // A sentence linked to a lost one by position alone keeps its polarity.
   assert.equal(
-    issue('Saving may overwrite the remote copy.', 'A push will clobber whatever sits upstream.', narrow),
-    'modal'
+    issue('Saving does not overwrite the remote copy.', 'A push will clobber whatever sits upstream.', narrow),
+    'negation'
+  );
+  assert.equal(
+    issue(
+      'The importer reads the header first.\n\nThe log rotates daily. These hunks do not show the parser.',
+      'The importer reads the header first.\n\nThe log rotates daily. The parser never sees a token twice.',
+      narrow
+    ),
+    undefined,
+    'a negated replacement of a negated sentence passes'
+  );
+  // A new sentence's negation word must be in the original or the sources, word for word.
+  assert.equal(
+    issue('The importer locks the table.', 'The importer locks the table. Nothing is held.', {
+      ...narrow,
+      sources: meaningSources('+  // do not touch'),
+    }),
+    'negation'
+  );
+  assert.equal(
+    issue('The importer locks the table.', 'The importer locks the table. It does not retry.', {
+      ...narrow,
+      sources: meaningSources('+  // do not touch'),
+    }),
+    undefined
+  );
+  // Two negated clauses may not become one.
+  assert.equal(
+    issue(
+      'The importer does not retry the row and does not log it.',
+      'The importer does not retry the row and logs it.',
+      narrow
+    ),
+    'negation'
+  );
+  assert.equal(
+    issue('The importer does not retry the row or log it.', 'The importer does not retry the row. It logs it.', narrow),
+    'negation'
+  );
+  assert.equal(
+    issue(
+      'The importer does not retry the row and does not log it.',
+      'The importer neither retries the row nor logs it.',
+      narrow
+    ),
+    undefined,
+    'a known merge'
   );
 });
 
@@ -426,6 +469,22 @@ void test('if, when, whenever, each time and every time are one condition class'
   );
   assert.equal(issue(before, 'The worker then drops the job.', narrow), 'condition', '"then" is not either');
   assert.equal(issue(before, 'The worker drops the job when the lease expires.'), 'condition', 'preserve mode');
+  assert.equal(
+    issue(
+      'The worker drops the job if the lease expires.',
+      'The worker drops the job if the lease expires. Logs rotate when full.'
+    ),
+    'condition',
+    'preserve mode: a new sentence takes its condition word for word'
+  );
+  // "every time" in the sources is not a source for "every".
+  assert.equal(
+    issue('The worker drops the job.', 'The worker drops every job.', {
+      ...narrow,
+      sources: meaningSources('+  // runs every time the lease expires'),
+    }),
+    'hedge'
+  );
   // The class does not cover "only", "unless", "except" or "by default".
   assert.equal(issue('Only admins drop jobs.', 'Admins drop jobs when signed in.', narrow), 'condition');
   assert.equal(issue('Jobs drop unless pinned.', 'Jobs drop when idle.', narrow), 'condition');
@@ -443,6 +502,23 @@ void test('a past "could not" may become an explicit past negation; a plain "cou
   ])
     assert.equal(issue(before, after, narrow), undefined, after);
   assert.equal(issue(before, 'Previously, the importer does not move files into the mirror.', narrow), 'modal');
+  assert.equal(
+    issue(
+      'Previously, the importer did not lock the table, and it could not move files.',
+      'Previously, the importer did not lock the table, and it did not move files.',
+      narrow
+    ),
+    undefined
+  );
+  assert.equal(
+    issue(
+      'Previously, the importer did not lock the table, and it could not move files.',
+      'Previously, the importer did not lock the table, and it does not move files.',
+      narrow
+    ),
+    'modal',
+    'only a new past negation stands for the "could not"'
+  );
   assert.equal(issue(before, 'Previously, the importer moved files into the mirror.', narrow), 'negation');
   assert.equal(
     issue('Previously, the importer could return success.', 'Previously, the importer returned success.', narrow),

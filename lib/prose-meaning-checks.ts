@@ -29,16 +29,19 @@
  *   A group is negated when any of its sentences holds one, and that polarity never changes, in either mode:
  *   "expires" → "does not expire" and "Every entry is cached" → "Nothing is cached" flip the claim. The count and the
  *   words may change: "no" → "without", "not" → "none", and "without A or B" → "does not A. It does not B." keep it.
- *   This check reads only the links of steps 3 and 4: a sentence linked by position alone (step 5) shares no word
- *   with the lost one, so it is checked as a new sentence, and the lost one as removed.
+ *   A group linked by shared words (steps 3 and 4) may not end with fewer negated clauses either: "does not retry and
+ *   does not log" → "does not retry and logs" is refused. Clauses split at commas, "and", "but", "or" and "nor", and a
+ *   clause after "or" or "nor" carries the negation before it, so "neither A nor B" and "without A or B" count two. A
+ *   sentence linked by position alone (step 5) keeps the polarity of the lost sentence it replaces.
  * - Modal words (should, must, can, may, will, might, could, would, shall, each with its negated form, and "need
  *   not"). `preserve`: the multiset is unchanged. `narrow`: a modal may get weaker, never stronger. Plain: an assertion
  *   with no modal and must, shall, will > should > can, could, may, might, would. Negated: an assertion with no modal
  *   and cannot, must not, shall not, will not > should not, could not, would not > may not, might not, need not. A
  *   sentence with no modal is an assertion, as strong as "must", so adding a weaker modal ("fails" → "may fail") passes.
  *   Dropping a modal from a kept sentence ("may fail" → "fails") strengthens it and is refused. One exception: a
- *   "could not" may become an explicit past negation ("did not", "failed to", "was not able to"), because the past
- *   inability already says it did not happen. A plain "could" stays: "could return" → "returned" is stronger.
+ *   "could not" may become a new explicit past negation ("did not", "failed to", "was not able to"), one the original
+ *   did not have, because the past inability already says it did not happen. A plain "could" stays: "could return" →
+ *   "returned" is stronger.
  * - Hedges (usually, often, typically, generally, likely, probably, sometimes; "may" is the modal check's) and
  *   strengtheners (always, every, all, any, guaranteed). `preserve`: every count stays the same. `narrow`: no hedge may go, and a strengthener may be
  *   added only when the source prose uses it.
@@ -49,8 +52,8 @@
  * - Numbers: each number on the edited side matches one on the original side, or appears in the sources on a line that
  *   shares a content word with the group. Swapping two numbers between claims is refused.
  * A new sentence may use a modal, condition, negation or strengthener word only when the original text or the prose of
- * the sources holds it: findings, context text, and comments or docs in the diff, not code. A negation, or a condition
- * of the if-when class, passes when they hold any word of its class.
+ * the sources holds it: findings, context text, and comments or docs in the diff, not code. In narrow mode a condition
+ * of the if-when class passes when they hold any word of that class; a negation needs its own word.
  * Across the whole edit: every number (integers, decimals, signs, durations and versions, normalised) must appear in the
  * original text, the added or unchanged diff lines, the context or the findings. Deleted lines hold stale values and do
  * not count. Numbers in code spans are left to the grounding check, which traces code values.
@@ -259,6 +262,28 @@ const strengthenerWords = (prose: string) =>
   words(prose).filter(
     (word, index, list) => STRENGTHENER_SET.has(word) && !(word === 'every' && list[index + 1] === 'time')
   );
+/**
+ * Negated clauses in one sentence. Clauses split at commas, semicolons, colons, "and" and "but", and at "or" and "nor".
+ * A clause after "or" or "nor" carries the negation before it: "without A or B" and "neither A nor B" are two negated
+ * clauses, as are "does not A. It does not B.", so "does not retry and does not log" → "does not retry and logs" loses
+ * one.
+ */
+function negatedClauses(prose: string): number {
+  let count = 0;
+  for (const sentence of prose.split(/[.!?]+(?=\s|$)/)) {
+    let previous = false;
+    for (const part of sentence
+      .replace(/[,;:]|\b(?:and|but)\b/g, '|')
+      .replace(/\b(?:or|nor)\b/g, '|~')
+      .split('|')) {
+      const negated: boolean = negationWords(part).length > 0 || (part.startsWith('~') && previous);
+      if (negated && /[a-z]/.test(part)) count++;
+      previous = negated;
+    }
+  }
+  return count;
+}
+const total = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
 /** Explicit past negations that a past "could not" may become: "did not", "failed to", "was not able to". */
 const pastNegations = (prose: string) =>
   prose.match(/\b(?:did(?:n't| not)|failed to|(?:was|were)(?:n't| not) able to)\b/g)?.length ?? 0;
@@ -287,9 +312,9 @@ interface Alignment {
   groups: SentenceGroup[];
   added: number[];
   removed: number[];
-  /** The groups over shared-word links only (steps 3 and 4), for the negation check, and the edited sentences in none. */
+  /** The groups over shared-word links only (steps 3 and 4), and the links by position alone (step 5): [i, j]. */
   wordGroups: SentenceGroup[];
-  wordAdded: number[];
+  positionLinks: [number, number][];
 }
 function align(a: Sentence[], b: Sentence[]): Alignment {
   // Unchanged sentences, one for one.
@@ -361,7 +386,7 @@ function align(a: Sentence[], b: Sentence[]): Alignment {
   }
   const all = components(links, a.length, openA, openB);
   const byWords = components(links.slice(0, wordLinks), a.length, openA, openB);
-  return { ...all, wordGroups: byWords.groups, wordAdded: byWords.added };
+  return { ...all, wordGroups: byWords.groups, positionLinks: links.slice(wordLinks) };
 }
 
 /** Connected components over the links: A indices as i, B indices as offset + j. */
@@ -494,16 +519,18 @@ function addNumbers(known: MeaningSources, text: string, withLines = true) {
   }
 }
 function addWords(known: MeaningSources, prose: string) {
-  for (const word of words(prose))
+  const list = words(prose);
+  for (const [index, word] of list.entries())
     if (
-      MODAL_SET.has(word) ||
-      CONDITION_SET.has(word) ||
-      NEGATIONS.has(word) ||
-      HEDGES.has(word) ||
-      STRENGTHENER_SET.has(word)
+      !(word === 'every' && list[index + 1] === 'time') &&
+      (MODAL_SET.has(word) ||
+        CONDITION_SET.has(word) ||
+        NEGATIONS.has(word) ||
+        HEDGES.has(word) ||
+        STRENGTHENER_SET.has(word))
     )
       known.words.add(word);
-  const spaced = words(prose).join(' ');
+  const spaced = list.join(' ');
   for (const phrase of CONDITION_PHRASES) if (new RegExp(`\\b${phrase}\\b`).test(spaced)) known.words.add(phrase);
 }
 
@@ -611,7 +638,7 @@ function modalProblem(before: string[], after: string[], mode: MeaningMode, past
       if ((a.get(key) ?? 0) !== (b.get(key) ?? 0)) return show(before, after);
     return undefined;
   }
-  // Narrow: a "could not" the edit states as a past negation ("did not", "failed to") is no longer a modal.
+  // Narrow: a "could not" the edit states as a new past negation ("did not", "failed to") is no longer a modal.
   let past = pastAfter;
   const kept = before.filter((modal) => !(modal === 'could not' && past > 0 && past--));
   if (kept.length < before.length) return modalProblem(kept, after, mode);
@@ -735,24 +762,29 @@ export function checkProseMeaning(
   }
   const a = parseSentences(before);
   const b = parseSentences(after);
-  const { groups, added, wordGroups, wordAdded } = align(a, b);
-  // Polarity, not counts: each group is negated or not on each side, and that never flips. It reads the groups linked
-  // by shared words only: a sentence that took a lost one's place by position alone shares no word with it, so it
-  // cannot be that claim negated. It is checked as a new sentence instead.
+  const { groups, added, wordGroups, positionLinks } = align(a, b);
+  // Polarity, not counts: each group linked by shared words is negated or not on each side, and that never flips; nor
+  // may it end with fewer negated clauses. A sentence that took a lost one's place by position alone keeps its polarity.
   for (const group of wordGroups) {
-    const negA = negationWords(group.original.map((i) => a[i].prose).join(' '));
-    const negB = negationWords(group.edited.map((j) => b[j].prose).join(' '));
+    const proseA = group.original.map((i) => a[i].prose);
+    const proseB = group.edited.map((j) => b[j].prose);
+    const negA = negationWords(proseA.join(' '));
+    const negB = negationWords(proseB.join(' '));
     if (!negA.length !== !negB.length) return { issue: 'negation', detail: show(negA, negB) };
+    const clausesA = total(proseA.map(negatedClauses));
+    const clausesB = total(proseB.map(negatedClauses));
+    if (clausesB < clausesA) return { issue: 'negation', detail: `negated clauses ${clausesA} → ${clausesB}` };
   }
-  const anyNegation = [...NEGATIONS].some((word) => original.words.has(word));
-  for (const j of wordAdded) {
-    const negation = anyNegation ? undefined : negationWords(b[j].prose)[0];
-    if (negation) return { issue: 'negation', detail: `new "${negation}"` };
+  for (const [i, j] of positionLinks) {
+    const negA = negationWords(a[i].prose);
+    const negB = negationWords(b[j].prose);
+    if (!negA.length !== !negB.length) return { issue: 'negation', detail: show(negA, negB) };
   }
   for (const group of groups) {
     const proseA = group.original.map((i) => a[i].prose).join(' ');
     const proseB = group.edited.map((j) => b[j].prose).join(' ');
-    const modal = modalProblem(modals(proseA), modals(proseB), mode, pastNegations(proseB));
+    const past = Math.max(0, pastNegations(proseB) - pastNegations(proseA));
+    const modal = modalProblem(modals(proseA), modals(proseB), mode, past);
     if (modal) return { issue: 'modal', detail: modal };
     const condition = conditionProblem(conditionCounts(proseA), conditionCounts(proseB), mode, known.words);
     if (condition) return { issue: 'condition', detail: condition };
@@ -768,11 +800,13 @@ export function checkProseMeaning(
   for (const j of added) {
     const modal = modals(b[j].prose).find((word) => !original.words.has(word.split(' ')[0]));
     if (modal) return { issue: 'modal', detail: `new "${modal}"` };
-    const anyWhen = [...WHEN_CLASS].some((word) => original.words.has(word));
+    const anyWhen = mode === 'narrow' && [...WHEN_CLASS].some((word) => original.words.has(word));
     const condition = [...conditionCounts(b[j].prose).keys()].find(
       (word) => !original.words.has(word) && !(WHEN_CLASS.has(word) && anyWhen)
     );
     if (condition) return { issue: 'condition', detail: `new "${condition}"` };
+    const negation = negationWords(b[j].prose).find((word) => !original.words.has(word));
+    if (negation) return { issue: 'negation', detail: `new "${negation}"` };
     const strong = strengthenerWords(b[j].prose).find((word) => !original.words.has(word));
     if (strong) return { issue: 'hedge', detail: `new "${strong}"` };
   }
