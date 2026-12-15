@@ -262,7 +262,11 @@ export const scenes: Record<string, Scene> = {
     if ((await c.js<string>(`document.querySelector('.pr-changes').dataset.diffLayout`)) !== 'split')
       await c.js(`${stream}.dispatchEvent(new KeyboardEvent('keydown',{key:'d',bubbles:true,cancelable:true,composed:true}))`);
     await c.until(`!!${row}?.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-code][data-deletions]')`, 'the split diff of src/worker.ts');
-    await c.js(`(()=>{const s=${stream};s.scrollTop+=${row}.getBoundingClientRect().top-s.getBoundingClientRect().top;})()`);
+    // The stream re-measures rows as they render, so scroll again on each check until src/worker.ts stays in view.
+    await c.until(
+      `(()=>{const s=${stream};const t=s.getBoundingClientRect();let r=${row}.getBoundingClientRect();if(r.top<t.top-1||r.top>=t.top+t.height/2){s.scrollTop+=r.top-t.top;r=${row}.getBoundingClientRect();}return r.top>=t.top-1&&r.top<t.top+t.height/2})()`,
+      'src/worker.ts in the top half of the stream'
+    );
     await c.step('wait settled:diff-stream');
   },
 
