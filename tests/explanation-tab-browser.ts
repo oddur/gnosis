@@ -24,6 +24,8 @@ void app.whenReady().then(async () => {
       status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),
       tab:document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent,
       changedFileCount:member?.changedFileCount,starts:window.starts,loads:window.loads,
+      previews:window.deepAll?.('[data-check-preview]').map(row=>[row.dataset.filePath,row.dataset.lineNumber]),
+      linkedChecks:[...document.querySelectorAll('.linked-check:hover,.linked-check:focus-within')].map(e=>e.innerText),
       text:document.body.innerText.slice(0,3000)}})()`).catch((error: unknown) => String(error));
     throw Error(`Timed out: ${expression}\n${JSON.stringify(state, null, 2)}`);
   };
@@ -935,6 +937,11 @@ void app.whenReady().then(async () => {
     // Keep the destination in the tab row and verify the link against the rendered diff, including its shadow root.
     const source = `document.querySelector('[data-explanation-section="1"] .review-check-source')`;
     await wait(`${source}?.checkVisibility() && !!document.querySelector('.stack-review-slot [aria-label="PR for review submission"]')`);
+    // Hover and keyboard focus both preview a check. Park the pointer left by the split drag in
+    // the title bar so resizing the chat cannot move another linked check under it during blur.
+    if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 8, y: 8, button: 'none' });
+    await wait("!!document.querySelector('.app-titlebar:hover')");
     await js(`${source}.focus({preventScroll:true})`);
     await wait("window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')");
     await capture('linked-check');
@@ -973,6 +980,10 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(`(()=>{const r=${source}.getBoundingClientRect(),c=document.querySelector('.explanation-document').getBoundingClientRect();return r.top>=c.top-1&&r.bottom<=c.bottom+1})()`);
     await click('Close chat');
+    await wait("!document.querySelector('.chat-sheet textarea')");
+    await waitSettled(win.webContents, 'explanation-scroll');
+    await js(`${source}.focus({preventScroll:true})`);
+    await wait(`document.activeElement===${source} && window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')`);
     await js(`${source}.blur()`);
     await wait("window.deepAll('[data-check-preview]').length===0");
     win.setContentSize(1600, 900);
