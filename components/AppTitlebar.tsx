@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { DropdownMenu } from 'radix-ui';
 import { Activity, ChevronLeft, ChevronRight, CircleHelp, Inbox, Search, Settings, UserRound } from 'lucide-react';
 import { RecentlyViewed } from './RecentlyViewed';
+import { SampleReviewDialog } from './SampleReview';
 import { WorkbenchHelp } from './WorkbenchHelp';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { GitHubIcon } from '../lib/constants';
@@ -167,9 +168,10 @@ export function WorkspaceMenu({
   const mac = isMac();
   const activity = useContext(ActivityMenuContext);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [sampleOpen, setSampleOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  // Help opens once the menu has returned focus, so that focus change does not dismiss it.
-  const helpPending = useRef(false);
+  // Wait for the menu to release focus before opening another surface.
+  const pending = useRef<'help' | 'sample'>(undefined);
   const login = account.login && isGitHubLogin(account.login) ? account.login : null;
   const modelLabel = model && labelForModel(model.provider, model.model);
   const effort = model && normalizeEffort(model.provider, model.model, model.effort);
@@ -226,10 +228,11 @@ export function WorkspaceMenu({
               collisionPadding={12}
               loop
               onCloseAutoFocus={(event) => {
-                if (!helpPending.current) return;
-                helpPending.current = false;
+                if (!pending.current) return;
                 event.preventDefault();
-                setHelpOpen(true);
+                if (pending.current === 'help') setHelpOpen(true);
+                else setSampleOpen(true);
+                pending.current = undefined;
               }}
             >
               <DropdownMenu.Item className="workspace-menu-item" onSelect={onHome}>
@@ -327,11 +330,15 @@ export function WorkspaceMenu({
                 className="workspace-menu-item"
                 aria-label="Help and terminology"
                 onSelect={() => {
-                  helpPending.current = true;
+                  pending.current = 'help';
                 }}
               >
                 <CircleHelp size={15} aria-hidden="true" />
                 <span>Help and terminology</span>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item className="workspace-menu-item" aria-label="Try a sample review" onSelect={() => { pending.current = 'sample'; }}>
+                <span className="workspace-menu-icon" aria-hidden="true" />
+                <span>Try a sample review</span>
               </DropdownMenu.Item>
               {onGettingStarted && (
                 <DropdownMenu.Item className="workspace-menu-item" onSelect={onGettingStarted}>
@@ -348,6 +355,9 @@ export function WorkspaceMenu({
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
+        {sampleOpen && (
+          <SampleReviewDialog onSetup={onGettingStarted} onClose={() => setSampleOpen(false)} returnFocus={() => trigger.current?.focus()} />
+        )}
       </div>
     </TitlebarPortal>
   );

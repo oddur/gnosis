@@ -59,7 +59,7 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
   const [repo, setRepo] = useState('all');
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [checked, setChecked] = useState(new Set<string>());
-  const [confirm, setConfirm] = useState<{ all: boolean; urls: Set<string> }>();
+  const [confirm, setConfirm] = useState<Set<string>>();
   const { groups, stacks, counts, repositories } = useMemo(() =>
     hiddenList(entries, filter, repo, query, now), [entries, filter, repo, query, now]);
   const { lines, headings } = useMemo(() => {
@@ -73,9 +73,12 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
   }, [groups, collapsed]);
   const allCollapsed = groups.length > 0 && groups.every(group => collapsed.has(group.key));
   const selected = entries.filter(entry => checked.has(entry.member.url));
-  const targets = confirm ? entries.filter(entry => confirm.urls.has(entry.member.url)) : [];
+  const targets = confirm ? entries.filter(entry => confirm.has(entry.member.url)) : [];
+  const visibleTargets = confirm
+    ? groups.reduce((count, group) => count + group.entries.filter(entry => confirm.has(entry.member.url)).length, 0)
+    : 0;
   function askRestore(all: boolean) {
-    setConfirm({ all, urls: new Set((all ? entries : selected).map(entry => entry.member.url)) });
+    setConfirm(new Set((all ? entries : selected).map(entry => entry.member.url)));
   }
   const tooMany = !snoozed && selected.length > MUTE_BATCH_LIMIT;
 
@@ -257,6 +260,7 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
         <input ref={search} aria-label={`Search ${kind} PRs`} placeholder={`Find a ${kind} PR…`} value={query}
           onChange={event => { setQuery(event.target.value); resetList(); }}
           onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Escape') { setQuery(''); resetList(); search.current?.blur(); }
             if (!busy && (event.key === 'ArrowDown' || event.key === 'Enter')) { event.preventDefault(); move(1); }
           }} />
@@ -284,16 +288,18 @@ export function HiddenPrs({ kind, entries, busy, error, now, onRestore, onMute }
         <h2>{entries.length ? 'No matching' : 'No'} {kind} PRs</h2>
         {entries.length ? <Button variant="outline" size="sm" onClick={() => {
           setRepo('all'); setQuery(''); setFilter('All'); resetList();
-        }}>Clear filters</Button> : <p>{snoozed ? 'Press Z on a PR to hide it until later or until something changes.'
-          : 'Use the more actions menu on a PR or stack to hide work you don’t need to follow.'}</p>}
+        }}>Clear filters</Button> : <p>{snoozed ? 'Press Z on a PR to snooze it until a time or event you choose.'
+          : 'Choose Mute from the actions menu on a PR or stack to hide it and pause automatic briefings.'}</p>}
       </div>}
     </div>
     <Dialog open={!!confirm && !!targets.length} onOpenChange={open => { if (!open) setConfirm(undefined); }}>
       <DialogContent className="sm:max-w-sm">
         <DialogTitle>{restore} {targets.length} {targets.length === 1 ? 'PR' : 'PRs'}?</DialogTitle>
         <DialogDescription>
-          {confirm?.all && 'This includes PRs outside the current filter. '}
-          {snoozed ? 'These PRs will return to the queue now.' : 'This restores their stars and saved explanations.'}
+          {visibleTargets < targets.length && 'This includes PRs hidden by your current filters. '}
+          {snoozed
+            ? targets.length === 1 ? 'This PR will return to the queue now.' : 'These PRs will return to the queue now.'
+            : 'Any saved explanations and stars will be visible again.'}
         </DialogDescription>
         <DialogFooter>
           <DialogClose asChild><Button variant="outline">Cancel</Button></DialogClose>

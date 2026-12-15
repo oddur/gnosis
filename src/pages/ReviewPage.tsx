@@ -1400,15 +1400,15 @@ function ReviewPageContent({
         className="reader-shorter"
         variant="ghost"
         size="sm"
-        aria-label="Shorter explanations"
+        aria-label="First paragraph only"
         aria-pressed={shorter}
-        title={shorter ? 'Show full explanations' : 'Show just the opening paragraph of longer topics'}
+        title={shorter ? 'Show all paragraphs in every topic' : 'Show only the first paragraph of longer topics. Code, links and review checks stay visible.'}
         onClick={() => {
           reader.current?.preservePosition();
           setShorter(!shorter);
         }}
       >
-        <TextQuote size={15} aria-hidden="true" /> <span>Shorter</span>
+        <TextQuote size={15} aria-hidden="true" /> <span>First paragraph only</span>
       </Button>
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
         <label className="inline-explanations-toggle">

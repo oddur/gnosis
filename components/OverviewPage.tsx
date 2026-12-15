@@ -88,6 +88,7 @@ import { overviewMembers, overviewInspection, type Inspection, type InspectionCh
 import { OverviewInspector } from './OverviewInspector';
 import { STARRED_SHOWN, starredLine, starredSection, type StarredAction, type StarredEntry, type StarredLine, type StarredSection } from '../lib/overview-starred';
 import { openSnoozePicker } from '../lib/snooze-picker';
+import { postTriageReply } from '../lib/use-triage-composer';
 import { writeErrorDetail } from '../lib/write-failures';
 import { TeamRequestsNote } from './TeamRequestsNote';
 import type { QueueItem, ReviewMember, WorkbenchQueue } from '../lib/workbench';
@@ -979,9 +980,30 @@ export function OverviewPage(props: OverviewPageProps) {
     />
   );
   const sessionReply = async (step: SessionStep, threadId: string, body: string, resolve: boolean) => {
-    await window.electronAPI.reviewThreadAction({ prUrl: step.member.url, threadId, action: 'reply', body });
-    if (resolve) await window.electronAPI.reviewThreadAction({ prUrl: step.member.url, threadId, action: 'resolve' });
+    const target = { prUrl: step.member.url, threadId };
+    const resolved = await postTriageReply(
+      () => window.electronAPI.reviewThreadAction({ ...target, action: 'reply', body }),
+      resolve ? () => window.electronAPI.reviewThreadAction({ ...target, action: 'resolve' }) : undefined,
+      (reason, retry) => {
+        const id = toast.add({
+          type: 'error', timeout: 0,
+          title: `Replied on #${step.member.number}, but couldn’t resolve the thread`,
+          description: writeErrorDetail(reason),
+          actionProps: {
+            children: 'Retry resolve',
+            onClick: () => {
+              toast.close(id);
+              void retry().then((ok) => {
+                if (ok) toast.add({ type: 'success', title: 'Thread resolved' });
+                actions.refresh();
+              });
+            },
+          },
+        });
+      }
+    );
     actions.refresh();
+    return resolved;
   };
   // Approve, or request changes (GitHub requires its comment): the review write the PR page's Submit review uses.
   const sessionApprove = async (step: SessionStep, body: string, event: 'APPROVE' | 'REQUEST_CHANGES' = 'APPROVE') => {
@@ -1105,7 +1127,7 @@ export function OverviewPage(props: OverviewPageProps) {
             onOpen={openFromSession}
             onOpenKept={openKept}
             onMove={moveTriage}
-            onAdvance={advance}
+            onAdvance={(from) => { if (latestSelected.current === from) advance(from); }}
             onOutcome={(id, outcome, act) => mark(id, outcome, act)}
           />
         </div>
@@ -1232,6 +1254,7 @@ export function OverviewPage(props: OverviewPageProps) {
     // The keyboard help is given once, on the region, not on every row.
     <div className="overview" data-triage-page={triage || undefined} data-morning={!triage || undefined} ref={root}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (triage && ready && event.key === '?' && !event.defaultPrevented && !event.metaKey && !event.altKey && !event.ctrlKey &&
           !(event.target as Element).closest('input, textarea, [role=dialog], [role=menu], [contenteditable]')) {
           event.preventDefault();

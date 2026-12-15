@@ -185,7 +185,7 @@ function NumberField({
           setText(event.target.value);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') apply();
+          if (!event.nativeEvent.isComposing && event.key === 'Enter') apply();
         }}
         onBlur={apply}
         className="w-20 shrink-0 bg-background border border-border rounded-md px-2 py-1 text-sm text-foreground"
@@ -232,7 +232,7 @@ function TerminalFontFields({
           onPointerDown={askInstalled}
           onKeyDown={(event) => {
             askInstalled();
-            if (event.key === 'Enter') commit();
+            if (!event.nativeEvent.isComposing && event.key === 'Enter') commit();
           }}
           onChange={(event) => setFamily(event.target.value)}
           onBlur={commit}

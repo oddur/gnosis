@@ -1,15 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Bot, Check, ChevronRight, FolderGit2, GitPullRequest, Link2, SlidersHorizontal, X } from 'lucide-react';
 import { GitHubIcon } from '../lib/constants';
-import { examplePatch, exampleReviews, type Example } from '../lib/example-reviews';
+import { examplePatch, exampleReviews, practiceReview, type Example } from '../lib/example-reviews';
+import { savedGuideStep, saveGuideStep, type GuideStage } from '../lib/sample-guide';
 import { useProviderStatus } from './useProviderStatus';
-import { LoadingIndicator } from './LoadingState';
+import { SampleReview } from './SampleReview';
 import { DiffStats } from './DiffStats';
 import { Button } from './ui/button';
 import type { Provider } from '../lib/types';
-
-// The diff highlighter belongs to the example, outside the startup bundle.
-const ExampleReview = lazy(() => import('./ExampleReview'));
 
 export function GettingStarted({
   provider,
@@ -19,6 +17,7 @@ export function GettingStarted({
   prForm,
   onSignIn,
   onSetup,
+  setupPaused,
   githubLogin,
   hasQueueItems,
   onRepositories,
@@ -34,6 +33,7 @@ export function GettingStarted({
   prForm?: ReactNode;
   onSignIn?: () => void;
   onSetup?: () => void;
+  setupPaused?: boolean;
   githubLogin?: string | null;
   hasQueueItems: boolean;
   onRepositories: () => void;
@@ -43,12 +43,35 @@ export function GettingStarted({
   onDismiss: () => void;
 }) {
   const [sample, setSample] = useState<Example>();
+  const heading = useRef<HTMLHeadingElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const sampleIntro = useId();
+  const [checkpoint, setCheckpoint] = useState(savedGuideStep);
+  const recordGuide = (stage: GuideStage) => {
+    saveGuideStep(stage);
+    setCheckpoint(stage && stage !== 'complete' ? stage : 1);
+  };
+  const practice = useRef<HTMLButtonElement>(null);
+  const fromPractice = useRef(false);
+  const showSample = (next: Example, direct = false) => {
+    fromPractice.current = direct;
+    setSample(next);
+  };
+  const actions = useRef<HTMLDivElement>(null);
+  const backToQueue = (finished = false) => {
+    if (!sample) return;
+    setSample(undefined);
+    requestAnimationFrame(() => {
+      const target = finished ? actions.current?.querySelector<HTMLElement>('input,button') :
+        fromPractice.current ? practice.current :
+        list.current?.querySelector<HTMLButtonElement>(`[data-sample="${sample.number}"]`);
+      (target ?? heading.current)?.focus();
+    });
+  };
   useEffect(() => {
     if (sample) back.current?.focus();
   }, [sample]);
-  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (focusOnMount) heading.current?.focus();
   }, [focusOnMount]);
@@ -59,7 +82,7 @@ export function GettingStarted({
       <X size={16} />
     </button>
   );
-  if (hasQueueItems) {
+  if (hasQueueItems && !sample) {
     return (
       <section className="getting-started" aria-labelledby="getting-started-title">
         <div className="getting-started-heading">
@@ -68,8 +91,8 @@ export function GettingStarted({
           </h2>
           {dismiss}
         </div>
-        <p>Open a PR to see the conversation, inspect changes or generate an explanation.</p>
-        {onSetup && <button className="workbench-help-link" onClick={onSetup}>Set up review queue</button>}
+        <p>Read the description in Conversation, then open Changes to review the code. Mark files Viewed to keep your place.</p>
+        {onSetup && !setupPaused && <button className="workbench-help-link" onClick={onSetup}>Set up workspace</button>}
       </section>
     );
   }
@@ -79,37 +102,34 @@ export function GettingStarted({
     </Button>
   );
   const signIn = onSignIn && (
-    <Button size="sm" variant="outline" onClick={onSignIn}>
+    <Button size="sm" variant="ghost" onClick={onSignIn}>
       <GitHubIcon width={16} height={16} /> Sign in to GitHub
     </Button>
   );
   if (sample) {
     return (
-      <section className="getting-started getting-started-empty" aria-label="Sample review">
+      <section className="getting-started getting-started-empty sample-workspace" aria-label="Sample review">
         <div className="start-toolbar">
-          <button ref={back} className="start-back" onClick={() => {
-            setSample(undefined);
-            requestAnimationFrame(() => list.current?.querySelector<HTMLButtonElement>(`[data-sample="${sample.number}"]`)?.focus());
-          }}>
+          <button ref={back} className="start-back" onClick={() => backToQueue()}>
             <ArrowLeft size={15} /> Back to queue
           </button>
-          <span>Sample review · Read-only</span>
+          <span><span className="sample-context">Sample review · </span>Read-only</span>
           <div className="start-tools">
-            <Button size="sm" onClick={() => {
+            <Button size="sm" variant="outline" onClick={() => {
               setSample(undefined);
-              requestAnimationFrame(onOpenPr);
+              requestAnimationFrame(() => {
+                const input = actions.current?.querySelector<HTMLInputElement>('input[aria-label="Pull request URL"]');
+                if (input) input.focus();
+                else onOpenPr();
+              });
             }}><Link2 size={14} /> Open a PR</Button>
             {local}
             {signIn}
           </div>
         </div>
-        <Suspense fallback={<LoadingIndicator>Loading example…</LoadingIndicator>}>
-          <ExampleReview
-            key={sample.number}
-            sample={sample}
-            onNext={() => setSample(exampleReviews[(exampleReviews.indexOf(sample) + 1) % exampleReviews.length])}
-          />
-        </Suspense>
+        <SampleReview sample={sample} onNext={showSample} onDone={() => backToQueue(true)}
+          guideStart={fromPractice.current ? checkpoint : undefined} onProgress={recordGuide}
+          onSetup={onSetup && (() => { setSample(undefined); onSetup(); })} />
       </section>
     );
   }
@@ -119,82 +139,94 @@ export function GettingStarted({
         {onSignIn && <h1>Review queue</h1>}
         <div className="start-tools">
           <Button size="sm" variant="ghost" aria-label="Dismiss getting started" onClick={onDismiss}>Dismiss setup</Button>
-          {onSetup && (
-            <Button size="sm" variant="ghost" className="getting-started-guide" onClick={onSetup}>
-              <SlidersHorizontal size={15} /> Set up review queue
-            </Button>
-          )}
         </div>
       </div>
       <div className="start-body">
         <div className="getting-started-layout">
-          <div className="getting-started-actions">
-            <h2 ref={heading} tabIndex={-1} id="getting-started-title">
-              {localMode ? 'Compare local changes' : 'Open a pull request'}
-            </h2>
+          <div className="start-welcome">
+            <h2 ref={heading} tabIndex={-1} id="getting-started-title">Welcome to Gnosis</h2>
+            <p id={sampleIntro}>Explore a real PR through a diagram and its diff. No sign-in or AI required.</p>
+            <div className="start-alternatives">
+              <Button ref={practice} size="sm" onClick={() => showSample(practiceReview, true)}
+                aria-describedby={sampleIntro}>
+                {checkpoint > 1 ? 'Resume guided review' : 'Take a guided review'} <ArrowRight size={14} aria-hidden="true" />
+              </Button>
+              <span>{checkpoint > 1 ? `Step ${checkpoint} of 5` : '5 steps · about 2 min'}</span>
+            </div>
+          </div>
+          <div ref={actions} className="getting-started-actions">
+            <h3>{localMode ? 'Compare local changes' : 'Open a pull request'}</h3>
             {localMode ? local : prForm}
             <p>{localMode
-              ? 'Compare two branches, tags or commits in a Git repository on this computer.'
-              : onSignIn ? 'Public PRs open without signing in. Opening a PR won’t run AI.'
-                : 'Open a pull request you have access to. Opening a PR won’t run AI.'}</p>
+              ? 'Choose a Git repository and compare two revisions. Generating an explanation uses your AI tool.'
+              : onSignIn ? 'Preview public PRs without signing in. Sign in to see the diff. Opening a PR won’t run AI.'
+                : 'You can open any PR you have access to without running AI.'}</p>
             {localMode && prForm}
             <div className="start-alternatives">
               {!localMode && local}
               {!prForm && <Button size="sm" variant="outline" onClick={onOpenPr}>Open a pull request <ArrowRight size={14} /></Button>}
-              <details className="getting-started-setup">
-                <summary>
-                  <Bot size={15} /> AI setup
-                  <span>
-                    {toolName}
-                    {check === 'ready'
-                      ? ' found'
-                      : check === 'missing'
-                        ? ' needs setup'
-                        : check === 'checking'
-                          ? ' · checking…'
-                          : ' · check unavailable'}
-                  </span>
-                </summary>
-                <p role="status">
-                  {check === 'checking'
-                    ? `Checking for ${toolName}…`
-                    : check === 'ready'
-                      ? `${toolName} found. Make sure you are signed in to it in your terminal.`
-                      : check === 'missing'
-                        ? `${toolName} was not found. Install and sign in to it before generating an explanation.`
-                        : `Could not check ${toolName}. Check its setup or try again.`}
-                </p>
-                <button onClick={onSettings}>AI setup</button>
-                {(check === 'missing' || check === 'failed') && <button onClick={retry}>Check again</button>}
-              </details>
+            </div>
+            <details className="getting-started-setup">
+              <summary>
+                <ChevronRight className="setup-chevron" size={14} aria-hidden="true" />
+                <Bot size={15} aria-hidden="true" /> AI setup
+                <span>
+                  {toolName}
+                  {check === 'ready'
+                    ? ' found'
+                    : check === 'missing'
+                      ? ' needs setup for explanations'
+                      : check === 'checking'
+                        ? ' · checking…'
+                        : ' · check unavailable'}
+                </span>
+              </summary>
+              <p role="status">
+                {check === 'checking'
+                  ? `Checking for ${toolName}…`
+                  : check === 'ready'
+                    ? `${toolName} found. Make sure you are signed in to it in your terminal.`
+                    : check === 'missing'
+                      ? `${toolName} was not found. Install and sign in to it before generating an explanation.`
+                      : `Could not check ${toolName}. Try again or open AI setup.`}
+              </p>
+              <button onClick={onSettings}>AI setup</button>
+              {(check === 'missing' || check === 'failed') && <button onClick={retry}>Check again</button>}
+            </details>
+          </div>
+          <div className={githubLogin ? 'getting-started-connected' : 'workbench-connect'}>
+            <h3>Set up your workspace</h3>
+            {githubLogin && <p><Check size={14} /> GitHub connected as {githubLogin}</p>}
+            <p>{githubLogin
+              ? 'Your PRs and review requests appear automatically. Choose repositories, AI tools and notifications.'
+              : 'Connect GitHub for private PRs and review requests, or review locally. AI is optional.'}</p>
+            <div className="start-alternatives">
+              {onSetup && !setupPaused && <Button size="sm" variant="outline" className="getting-started-guide" onClick={onSetup}>
+                <SlidersHorizontal size={15} /> Set up workspace
+              </Button>}
+              {githubLogin
+                ? <Button size="sm" variant="ghost" onClick={onRepositories}>Choose repositories</Button>
+                : signIn}
             </div>
           </div>
-          {signIn ? (
-            <div className="workbench-connect">
-              <h3>Bring in your reviews</h3>
-              <p>Connect GitHub to see private PRs, review requests and work from repositories you follow.</p>
-              {signIn}
-            </div>
-          ) : githubLogin && (
-            <div className="getting-started-connected">
-              <h3><Check size={15} /> GitHub connected as {githubLogin}</h3>
-              <p>Choose repositories to see their open pull requests here.</p>
-              <Button size="sm" variant="outline" onClick={onRepositories}>Choose repositories</Button>
-            </div>
-          )}
         </div>
         <div ref={list} className="sample-list">
           <div className="getting-started-heading">
             <h3>Sample reviews</h3>
-            <span>Open a read-only example</span>
+            <span>Read-only · No GitHub activity</span>
           </div>
           {exampleReviews.map(review => {
-            const patches = review.files.map(examplePatch);
+            const quick = 'files' in review;
+            const patches = quick ? review.files.map(examplePatch) : [];
+            const additions = quick ? patches.reduce((n, file) => n + file.added, 0) : review.additions;
+            const deletions = quick ? patches.reduce((n, file) => n + file.removed, 0) : review.deletions;
             return (
-              <button key={review.number} data-sample={review.number} className="sample-row" onClick={() => setSample(review)}>
+              <button key={review.number} data-sample={review.number} className="sample-row" onClick={() => showSample(review)}>
                 <GitPullRequest size={16} />
-                <span><strong>{review.title}</strong><small>{review.repo} #{review.number} · @{review.author}</small></span>
-                <DiffStats additions={patches.reduce((n, file) => n + file.added, 0)} deletions={patches.reduce((n, file) => n + file.removed, 0)} />
+                <span><strong>{review.title}</strong><small>{review.repo} #{review.number} · @{review.author}
+                  {quick ? ' · Short example' : ` · ${review.fileCount} files · ${review.diagramCount} diagrams`}
+                </small></span>
+                <DiffStats additions={additions} deletions={deletions} />
                 <ChevronRight size={15} />
               </button>
             );

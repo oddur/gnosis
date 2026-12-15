@@ -3,7 +3,7 @@ import { RepositorySettingsList } from './RepositorySettingsList';
 import { ModelEffortSelect } from './ModelEffortSelect';
 import { effortLabels, normalizeEffort } from '../lib/effort';
 import { GitHubIcon } from '../lib/constants';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ArrowRight, Check, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
@@ -25,6 +25,7 @@ import { QueueFilterPanel } from './QueueFilterPanel';
 import {
   SETUP_GOALS,
   setupSteps,
+  setupPrerequisite,
   setupViews,
   recommendedSetupModel,
   setupForInstalledProviders,
@@ -65,6 +66,7 @@ export function OnboardingSetup({
 }) {
   const platform = rendererPlatform();
   const panes = useSystemSettingsPanes();
+  const title = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState('');
   const [cli, setCli] = useState<Partial<Record<Provider, 'found' | 'missing' | 'error'>> | null>(null);
   const [retry, setRetry] = useState(0);
@@ -72,6 +74,7 @@ export function OnboardingSetup({
   const latest = useRef({ draft, onChange });
   latest.current = { draft, onChange };
   const available = PROVIDER_IDS.filter((id) => cli?.[id] === 'found');
+  const detectionFailed = PROVIDER_IDS.some(id => cli?.[id] === 'error');
   const modelOptions = (role: 'explanation' | 'briefing') =>
     available.flatMap((provider) =>
       PROVIDERS[provider].models.map((model) => ({
@@ -85,8 +88,12 @@ export function OnboardingSetup({
   };
   const steps = setupSteps(draft.local, platform);
   const active = steps.includes(draft.step) ? draft.step : 'goals';
+  const progress = `Step ${steps.indexOf(active) + 1} of ${steps.length}`;
+  const checkingAI = active === 'ai';
+  // Populate the checklist once, then refresh when the AI step opens or the user retries.
+  const checkTools = checkingAI || cli === null;
   useEffect(() => {
-    if (active !== 'ai') return;
+    if (!checkTools) return;
     let alive = true;
     setCli(null);
     void Promise.allSettled(PROVIDER_IDS.map((provider) => window.electronAPI.checkCliInstalled(provider, true))).then(
@@ -99,13 +106,13 @@ export function OnboardingSetup({
         });
         setCli(statuses);
         const installed = PROVIDER_IDS.filter((id) => statuses[id] === 'found');
-        if (installed.length) latest.current.onChange(setupForInstalledProviders(latest.current.draft, installed));
+        if (checkingAI && installed.length) latest.current.onChange(setupForInstalledProviders(latest.current.draft, installed));
       }
     );
     return () => {
       alive = false;
     };
-  }, [active, retry]);
+  }, [checkTools, checkingAI, retry]);
   const validate = () => {
     if (active === 'goals' && !draft.local && !draft.goals.length)
       return 'Choose at least one goal, or use local reviews.';
@@ -113,15 +120,22 @@ export function OnboardingSetup({
     if (active === 'repositories' && draft.goals.includes('repositories') && !draft.repositories.length)
       return 'Choose at least one repository for Repository activity.';
     if (active === 'ai' && !available.length)
-      return cli
-        ? 'Install an AI tool and check again, or choose Set up AI later.'
-        : 'Checking installed AI tools. You can also set up AI later.';
+      return !cli
+        ? 'Checking installed AI tools. You can also set up AI later.'
+        : detectionFailed
+          ? 'Check again, or choose Set up AI later.'
+          : 'Install an AI tool and check again, or choose Set up AI later.';
     return '';
   };
   const move = (step: string) => {
     const failure = steps.indexOf(step as SetupStep) > steps.indexOf(active) ? validate() : '';
     if (failure) {
       setError(failure);
+      return;
+    }
+    const required = setupPrerequisite(draft, login, step as SetupStep);
+    if (required) {
+      patch({ step: required });
       return;
     }
     // Moving past the notifications or menu bar step without an answer counts as skipping it.
@@ -131,8 +145,36 @@ export function OnboardingSetup({
         onDesktopOutcome(passed as DesktopStep, 'skipped');
     patch({ step: step as SetupStep });
   };
+  const skipWarningId = useId();
   const automaticEnabled = draft.autoBriefings || Object.values(draft.repositorySettings ?? {}).some(s => s.autoBriefings === true);
   const goals = SETUP_GOALS.filter((goal) => draft.goals.includes(goal.id));
+  const passed = (step: SetupStep) => steps.indexOf(step) < steps.indexOf(active);
+  const desktopStatus = (name: DesktopStep) => {
+    const status = desktop?.[name];
+    if (status === 'completed') return 'Verified';
+    if (status === 'skipped') return 'Skipped';
+    if (status === 'not-seen') return 'Check again';
+    return 'Optional';
+  };
+  const aiStatus = !cli ? 'Checking tools…'
+    : available.length ? available.map(id => id === 'claude' ? 'Claude Code' : 'Codex').join(' + ')
+    : detectionFailed ? 'Check again' : 'No tool found';
+  const labels: Record<SetupStep, [string, string, boolean]> = {
+    goals: ['Review queue', draft.local ? 'Local reviews' : `${goals.length} selected`, passed('goals')],
+    github: ['GitHub', login ? `@${login}` : 'Connect account', !!login],
+    repositories: ['Repositories', draft.repositories.length ? `${draft.repositories.length} followed` :
+      draft.goals.includes('repositories') ? 'Choose at least one' : 'Optional', !!draft.repositories.length],
+    filters: ['Queue filters', draft.days ? `Last ${draft.days} days` : 'All dates', passed('filters')],
+    notifications: ['Notifications', desktopStatus('notifications'), desktop?.notifications === 'completed'],
+    menubar: ['Menu bar', desktopStatus('menubar'), desktop?.menubar === 'completed'],
+    ai: [draft.local ? 'AI tool' : 'AI and briefings', passed('ai') && !draft.configureAI ? 'Skipped' : aiStatus,
+      passed('ai') && draft.configureAI && !!available.length],
+    finish: ['Review setup', 'Confirm choices', false],
+  };
+  const checklist = steps.map(name => ({
+    name, label: labels[name][0], detail: labels[name][1], done: labels[name][2],
+    disabled: saving || !!setupPrerequisite(draft, login, name) || (name === 'finish' && active === 'ai' && !available.length),
+  }));
   return (
     <Dialog
       open
@@ -141,8 +183,12 @@ export function OnboardingSetup({
       }}
     >
       <DialogContent
-        className="setup-dialog"
+        className="setup-dialog workspace-setup"
         showCloseButton={false}
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          title.current?.focus();
+        }}
         onPointerDownOutside={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
           if (saving || document.querySelector('[data-slot=combobox-content]')) event.preventDefault();
@@ -150,8 +196,11 @@ export function OnboardingSetup({
       >
         <div className="setup-heading">
           <div>
-            <DialogTitle>Set up Gnosis</DialogTitle>
-            <DialogDescription>Choose repositories, queue filters, notifications, and AI models.</DialogDescription>
+            <DialogTitle ref={title} tabIndex={-1}>Set up Gnosis</DialogTitle>
+            <DialogDescription>
+              {draft.local ? 'Compare revisions on this computer without connecting GitHub.'
+                : 'Choose what appears in your queue. You can resume setup later.'}
+            </DialogDescription>
           </div>
           <Button variant="ghost" size="icon" disabled={saving} aria-label="Save setup and close" onClick={onPause}>
             <X size={18} />
@@ -177,12 +226,32 @@ export function OnboardingSetup({
             }
           }}
         >
-          <QuestionnaireProgress className="setup-progress" />
+          <div className="setup-pages">
+            <nav className="setup-checklist" aria-label="Workspace setup checklist">
+              {checklist.map(({ name, label, detail, done, disabled }) => (
+                <button key={name} type="button" disabled={disabled} aria-current={active === name ? 'step' : undefined}
+                  onClick={() => move(name)}>
+                  {done ? <Check size={15} aria-label="Complete" /> : <span aria-hidden="true" />}
+                  <span>{label}<small>{detail}</small></span>
+                </button>
+              ))}
+            </nav>
+            <div className="setup-current">
+              <div className="setup-position">
+                <QuestionnaireProgress className="setup-progress" aria-label="Setup progress" aria-valuetext={progress}>
+                  {progress}
+                </QuestionnaireProgress>
+                <select aria-label="Workspace setup checklist" value={active} disabled={saving}
+                  onChange={event => move(event.target.value)}>
+                  {checklist.map(({ name, label, detail, disabled }) =>
+                    <option key={name} value={name} disabled={disabled}>{label} · {detail}</option>)}
+                </select>
+              </div>
           <div inert={saving} className="setup-body">
             <QuestionnaireItem name="goals" multiple>
               <QuestionnaireTitle>Choose queue views</QuestionnaireTitle>
               <QuestionnaireDescription>
-                Each selection creates a saved view.
+                Each selection creates a saved view. Choose as many as you need.
               </QuestionnaireDescription>
               <QuestionnaireChoices className="setup-choices">
                 {SETUP_GOALS.map((goal) => (
@@ -208,6 +277,7 @@ export function OnboardingSetup({
               </QuestionnaireChoices>
               <Button
                 type="button"
+                className="setup-local"
                 variant={draft.local ? 'secondary' : 'ghost'}
                 onClick={() => patch({ local: !draft.local })}
                 aria-pressed={draft.local}
@@ -241,7 +311,7 @@ export function OnboardingSetup({
               <QuestionnaireItem name="repositories">
                 <QuestionnaireTitle>
                   {draft.goals.includes('repositories')
-                    ? 'Which repositories do you follow?'
+                    ? 'Which repositories should appear in your queue?'
                     : 'Follow any repositories?'}
                 </QuestionnaireTitle>
                 <QuestionnaireDescription>
@@ -258,7 +328,7 @@ export function OnboardingSetup({
                   defaults={{ prInactivityDays: draft.days, ignoreDependabotPrs: draft.ignoreDependabot, autoBriefings: draft.autoBriefings, briefingDailyLimit: draft.dailyLimit, repositoryBriefingDailyLimit: draft.repositoryDailyLimit }}
                   onChange={repositorySettings => patch({ repositorySettings })} />
                 <p className="setup-note">
-                  This adds open PRs to Gnosis. It does not change GitHub Watch subscriptions.
+                  Following a repository here adds its open PRs to Gnosis and leaves your GitHub watch settings unchanged.
                 </p>
               </QuestionnaireItem>
             )}
@@ -289,8 +359,7 @@ export function OnboardingSetup({
                   Hide Dependabot PRs
                 </label>
                 <p className="setup-note">
-                  Both read and unread PRs are included. The activity cutoff and Dependabot setting apply across Gnosis;
-                  saved views can narrow them further.
+                  These defaults apply to read and unread PRs across Gnosis. Saved views can narrow the results further.
                 </p>
                 <details>
                   <summary>Refine labels, authors, or target branches</summary>
@@ -323,7 +392,8 @@ export function OnboardingSetup({
             <QuestionnaireItem name="ai">
               <QuestionnaireTitle>Explanations and briefings</QuestionnaireTitle>
               <QuestionnaireDescription>
-                Choose models for code walkthroughs and short PR summaries.
+                {draft.local ? 'Choose a tool to explain local changes. You can also set it up later.'
+                  : 'AI is optional. You can review code and comments without setting up a model.'}
               </QuestionnaireDescription>
               <div className="setup-cli">
                 <span role="status">
@@ -331,7 +401,9 @@ export function OnboardingSetup({
                     ? <LoadingIndicator announce={false}>Checking Claude Code and Codex…</LoadingIndicator>
                     : available.length
                       ? `${available.map((id) => (id === 'claude' ? 'Claude Code' : 'Codex')).join(' and ')} found on this computer.`
-                      : 'No AI tool found yet. You can still read PRs and inspect diffs.'}
+                      : detectionFailed
+                        ? 'Tool detection was incomplete. Check again or set up AI later.'
+                        : 'No AI tool found yet. You can still read PRs and inspect diffs.'}
                 </span>
                 <Button
                   type="button"
@@ -356,7 +428,7 @@ export function OnboardingSetup({
                     <div>
                       <label htmlFor="setup-explanation-model">Explanations</label>
                       <p id="setup-explanation-help" className="setup-note">
-                        Guided walkthroughs of the code. Start one when you need it.
+                        On-demand walkthroughs that show the code alongside each topic. Sign in to the tool in your terminal first.
                       </p>
                     </div>
                     <ModelEffortSelect
@@ -410,8 +482,7 @@ export function OnboardingSetup({
                     {available.length ? 'Installation and sign-in guides' : 'Install Claude Code or Codex'}
                   </summary>
                   <p className="setup-note">
-                    Sign in through the tool before generating. Finding an installed tool does not check your account or
-                    model access.
+                    Gnosis detects installed tools. Check your sign-in and model access in the terminal.
                   </p>
                   <div className="setup-guide-links">
                     {PROVIDER_IDS.map((provider) => (
@@ -450,7 +521,7 @@ export function OnboardingSetup({
                   </label>
                   {automaticEnabled && (
                     <label className="setup-field">
-                      Overall daily automatic briefing cap
+                      Daily limit across all repositories
                       <input
                         type="number"
                         min={1}
@@ -461,15 +532,21 @@ export function OnboardingSetup({
                         }
                       />
                       <span className="setup-note">
-                        Counts automatic attempts across repositories. Manual briefings do not count. Resets at midnight.
+                        Each automatic attempt counts. Manual briefings are excluded. The limit resets at midnight.
                       </span>
                     </label>
                   )}
                 </div>
               )}
+              {automaticEnabled && !draft.local && (
+                <p className="setup-note" id={skipWarningId}>
+                  Choosing “Set up AI later” turns off automatic briefings when you apply setup, even for repositories with custom settings.
+                </p>
+              )}
               <Button
                 type="button"
                 variant="ghost"
+                aria-describedby={automaticEnabled && !draft.local ? skipWarningId : undefined}
                 onClick={() => patch({ autoBriefings: false, configureAI: false, repositorySettings: Object.fromEntries(Object.entries(draft.repositorySettings ?? {}).map(([repo, settings]) => [repo, settings.autoBriefings === true ? { ...settings, autoBriefings: false } : settings])), step: 'finish' })}
               >
                 Set up AI later
@@ -480,7 +557,8 @@ export function OnboardingSetup({
                 Review setup
               </QuestionnaireTitle>
               <QuestionnaireDescription>
-                Review your queue and AI choices. They apply when you choose Apply setup.
+                {draft.local ? 'Apply setup to start comparing local revisions. Your saved queue views stay as they are.'
+                  : 'Confirm your saved views and choose which one to open first.'}
               </QuestionnaireDescription>
               {!draft.local && (
                 <div className="setup-views">
@@ -529,23 +607,27 @@ export function OnboardingSetup({
                 )}
                 {!draft.local && (
                   <li>
-                    {draft.repositories.length} repositories followed ·{' '}
-                    {draft.days ? `updated within ${draft.days} days` : 'any update date'}
+                    {draft.repositories.length} {draft.repositories.length === 1 ? 'repository' : 'repositories'} followed ·{' '}
+                    {draft.days ? `PRs updated in the last ${draft.days} ${draft.days === 1 ? 'day' : 'days'}` : 'PRs from any date'}
                   </li>
                 )}
-                {!draft.local && <li>{Object.keys(draft.repositorySettings ?? {}).length} repositories with custom settings</li>}
+                {!draft.local && Object.keys(draft.repositorySettings ?? {}).length > 0 && (
+                  <li>Repositories with custom settings · {Object.keys(draft.repositorySettings ?? {}).length}</li>
+                )}
                 {!draft.local && <li>{draft.ignoreDependabot ? 'Dependabot hidden' : 'Dependabot included'}</li>}
                 <li>
                   {automaticEnabled && !draft.local
-                    ? `Automatic briefings · up to ${draft.dailyLimit}/day`
+                    ? `Automatic briefings · ${draft.dailyLimit} ${draft.dailyLimit === 1 ? 'attempt' : 'attempts'} per day`
                     : 'AI generation starts only when you ask'}
                 </li>
               </ul>
               <p className="setup-note">
-                Setup-created views are updated on replay. Other saved views, reviews, and drafts are kept. You can
-                change these choices later in Settings.
+                {draft.local ? 'You can connect GitHub later in Settings.'
+                  : 'Running setup again updates these views. Other saved views, reviews and drafts are kept.'}
               </p>
             </QuestionnaireItem>
+          </div>
+            </div>
           </div>
           {(error || saveError) && (
             <p className="setup-error" role="alert">

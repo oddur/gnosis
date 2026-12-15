@@ -17,17 +17,17 @@ import {
 export const SETUP_GOALS = [
   {
     id: 'review',
-    label: 'Review PRs assigned to me',
-    description: 'Review requests and PRs where you are an assignee.',
+    label: 'Review incoming PRs',
+    description: 'PRs assigned to you or sent to you for review.',
     view: 'Needs my review',
   },
   {
     id: 'repositories',
     label: 'Follow repository work',
-    description: 'Open PRs across repositories you choose.',
+    description: 'See open PRs from the repositories you choose.',
     view: 'Repository activity',
   },
-  { id: 'authored', label: 'Track my own PRs', description: 'The PRs you authored, in one view.', view: 'My PRs' },
+  { id: 'authored', label: 'Track my own PRs', description: 'See the PRs you opened in one view.', view: 'My PRs' },
 ] as const;
 export type SetupGoal = (typeof SETUP_GOALS)[number]['id'];
 export const SETUP_STEPS = ['goals', 'github', 'repositories', 'filters', 'notifications', 'menubar', 'ai', 'finish'] as const;
@@ -41,6 +41,16 @@ export function setupSteps(local: boolean, platform: string): SetupStep[] {
   return SETUP_STEPS.filter(
     (step) => (!local || !GITHUB_STEPS.includes(step)) && (step !== 'menubar' || desktopSteps(platform).includes('menubar'))
   );
+}
+/** Checklist jumps may skip optional pages, but the AI page needs an explicit choice before applying. */
+export function setupPrerequisite(draft: SetupDraft, login: string | null, target: SetupStep): SetupStep | undefined {
+  const before = (step: SetupStep) => SETUP_STEPS.indexOf(step) < SETUP_STEPS.indexOf(target);
+  if (!draft.local) {
+    if (!draft.goals.length && before('goals')) return 'goals';
+    if (!login && before('github')) return 'github';
+    if (draft.goals.includes('repositories') && !draft.repositories.length && before('repositories')) return 'repositories';
+  }
+  if (target === 'finish' && draft.step !== 'ai' && draft.step !== 'finish') return 'ai';
 }
 export interface SetupDraft {
   step: SetupStep;

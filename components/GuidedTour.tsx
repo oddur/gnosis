@@ -28,7 +28,7 @@ const steps: TourStep[] = [
   {
     target: '[data-tour="explanation"]',
     title: 'Go deeper when needed',
-    description: 'Generate an explanation here; press C in a review or file diff to open chat.',
+    description: 'Generate an explanation to read the reasoning beside the code. Press C in a review or file diff to open chat.',
   },
 ];
 /** macOS, after the queue steps, when the icon is on in panel mode (`offerMenubarTourStop`). Points at nothing in the window. */
@@ -44,18 +44,20 @@ export function GuidedTour({
   stacked,
   local = false,
   onShowMenubar,
+  onSample,
 }: {
   step: number;
   prepare: (step: number) => boolean;
   onStep: (step: number) => void;
   onClose: (complete?: boolean) => void;
   stacked: boolean;
+  onSample: () => void;
   local?: boolean;
   /** Adds the menu bar stop last; its Show me opens the summary panel through `menubar-show`. */
   onShowMenubar?: () => Promise<MenubarShowResult>;
 }) {
-  const latest = useRef({ prepare, onStep, onClose, stacked, onShowMenubar });
-  latest.current = { prepare, onStep, onClose, stacked, onShowMenubar };
+  const latest = useRef({ prepare, onStep, onClose, stacked, onShowMenubar, onSample });
+  latest.current = { prepare, onStep, onClose, stacked, onShowMenubar, onSample };
   const menubar = !local && !!onShowMenubar;
   useEffect(() => {
     const list = menubar ? [...steps, MENUBAR_TOUR_STOP] : steps;
@@ -86,15 +88,15 @@ export function GuidedTour({
       closeBtnLabel: 'End tour',
       showButtons: ['previous', 'next', 'close'],
       disableButtons: index === 0 ? ['previous'] : [],
-      nextBtnText: index === total - 1 ? 'Finish tour' : 'Next',
+      nextBtnText: !available ? 'Try a sample review' : index === total - 1 ? 'Finish tour' : 'Next',
       prevBtnText: 'Back',
       onNextClick: () =>
         !available
-          ? latest.current.onClose(false)
+          ? latest.current.onSample()
           : index === total - 1
             ? latest.current.onClose(true)
-            : latest.current.onStep(step + 1),
-      onPrevClick: () => latest.current.onStep(Math.max(0, step - 1)),
+            : latest.current.onStep(index + 1),
+      onPrevClick: () => latest.current.onStep(Math.max(0, index - 1)),
       onCloseClick: () => latest.current.onClose(false),
       onDestroyed: () => {
         if (!cleaned) latest.current.onClose(false);
@@ -134,7 +136,7 @@ export function GuidedTour({
           showButtons: ['previous', 'next', 'close'],
           title: available ? entry.title : 'Your first PR will go here',
           description: !available
-            ? 'Open a PR from the queue or paste its URL, then resume Show walkthrough from Help.'
+            ? 'Follow a real Gnosis PR from diagrams to code, or open your own PR by URL. Resume the walkthrough from the Gnosis menu.'
             : element?.getAttribute('data-tour') === 'queue-fallback'
               ? 'Open your PRs here and use filters to choose what needs your attention. Save a view to return to those filters later.'
               : `${entry.description}${index === 1 && latest.current.stacked ? ' This is a stack: related PRs stay grouped, and you can open each PR separately.' : ''}`,

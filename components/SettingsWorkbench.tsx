@@ -50,7 +50,10 @@ export function SettingsResults({ query, changed, jump }: {
 }) {
   const matches = settingsMatches(query, changed);
   return <div className="settings-results">
-    {!matches.length && <p role="status">{changed && !changed.size ? 'No global changes in this tab yet.' : 'No settings found. Try “theme” or “briefings”.'}</p>}
+    {!matches.length && <p role="status">{changed
+      ? changed.size ? 'No changed settings match. Turn off “Changed globally” to search all settings.'
+        : 'No global changes yet. Turn off “Changed globally” to see all settings.'
+      : 'No settings found. Try “theme” or “briefings”.'}</p>}
     {matches.map(({section, rows}) => {
       const Icon = icons[section];
       return <section key={section}>

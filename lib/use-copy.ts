@@ -16,10 +16,13 @@ export function useCopyToClipboard(resetMs = 1500): {
   copy: (text: string) => void;
 } {
   const [state, setState] = useState<CopyState>('idle');
+  // The newest click owns the result, even if an earlier clipboard promise settles later.
+  const attempt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(
     () => () => {
+      attempt.current++;
       if (timer.current) clearTimeout(timer.current);
     },
     []
@@ -36,11 +39,14 @@ export function useCopyToClipboard(resetMs = 1500): {
 
   const copy = useCallback(
     (text: string) => {
+      const id = ++attempt.current;
+      if (timer.current) clearTimeout(timer.current);
+      setState('idle');
       Promise.resolve()
         .then(() => navigator.clipboard.writeText(text))
         .then(
-          () => flash('copied'),
-          () => flash('failed')
+          () => { if (id === attempt.current) flash('copied'); },
+          () => { if (id === attempt.current) flash('failed'); }
         );
     },
     [flash]

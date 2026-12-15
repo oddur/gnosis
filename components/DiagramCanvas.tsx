@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Check, Copy, Maximize2, RotateCcw, Scan, ZoomIn, ZoomOut } from 'lucide-react';
+import { CopyIconButton } from './CopyIconButton';
+import { Maximize2, RotateCcw, Scan, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button } from './ui/button';
 import { namespaceSVG } from '../lib/svg-ids';
 import { settledObserver } from '../lib/resize-activity';
@@ -54,7 +55,6 @@ export function DiagramCanvas({
   // Undefined until the reader pans or zooms: until then the view follows the box size.
   const [moved, setMoved] = useState<View>();
   const [dragging, setDragging] = useState(false);
-  const [copied, setCopied] = useState(false);
   const drag = useRef<{ id: number; x: number; y: number; view: View } | undefined>(undefined);
 
   const preview = mode === 'preview' ? previewLayout(art, width) : undefined;
@@ -109,12 +109,6 @@ export function DiagramCanvas({
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [art, mode]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   function stopDragging(id = drag.current?.id) {
     if (id === undefined || drag.current?.id !== id) return;
@@ -172,9 +166,9 @@ export function DiagramCanvas({
           event.preventDefault();
         }}
         onPointerDown={(event) => {
-          if (event.button !== 0 || !event.isPrimary) return;
-          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view };
+          if (event.button !== 0 || !event.isPrimary || drag.current) return;
           event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view };
           event.currentTarget.focus({ preventScroll: true });
           setDragging(true);
           event.preventDefault();
@@ -265,20 +259,7 @@ export function DiagramCanvas({
               <Maximize2 aria-hidden="true" />
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label={copied ? 'Copied diagram source' : 'Copy diagram source'}
-            title={copied ? 'Copied' : 'Copy diagram source'}
-            onClick={() =>
-              void navigator.clipboard.writeText(source).then(
-                () => setCopied(true),
-                () => setCopied(false)
-              )
-            }
-          >
-            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-          </Button>
+          <CopyIconButton variant="outline" subject="diagram source" text={source} />
         </div>
       </div>
     </div>

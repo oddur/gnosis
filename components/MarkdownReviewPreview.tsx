@@ -15,7 +15,7 @@ function PreviewImage(props: ComponentProps<'img'> & { 'data-md-change'?: string
   return (
     <span className={change ? 'markdown-media-change' : undefined} data-md-change={change}>
       {change && <span className="markdown-media-label">{change === 'removed' ? 'Before' : 'After'}</span>}
-      <MarkdownImage {...props} authenticate />
+      <MarkdownImage key={props.src} {...props} authenticate />
     </span>
   );
 }

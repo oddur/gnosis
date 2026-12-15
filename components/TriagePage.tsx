@@ -92,7 +92,7 @@ export function TriageTools({ entries, onSelect, selected, previous, next, focus
                 <small>{kept.repo} #{kept.number} · {TRIAGE_GROUP_LABEL[group]}</small>
               </button>
             ))}
-            {!matches.length && <p role="status">No matching steps</p>}
+            {!matches.length && <p role="status">No matching steps. Try a PR number, repository or author.</p>}
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

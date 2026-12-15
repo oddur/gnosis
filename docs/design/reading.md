@@ -26,7 +26,7 @@ Inline explanations, Diff appearance, and Ask a question are global toolbar cont
 
 Explicit section jumps scroll smoothly unless reduced motion is enabled; restoring a saved position remains immediate. Code is directly available beside its explanation, without an Inspect code gate. Each section owns its prose and evidence; file and line links target that section even when a path recurs elsewhere.
 
-Full text is the default. **Shorter** folds ordinary multi-paragraph topics to the opening paragraph without regenerating the explanation. **Show full text** expands one topic. Leave structured Markdown, linked evidence, verification notes, checks and diffs intact. Ask about this opens the clicked topic’s chat, keeping each topic’s unsent text and code quote separate. The toolbar’s Ask a question remains available throughout the document.
+Full text is the default. **First paragraph only** folds ordinary multi-paragraph topics to the opening paragraph without regenerating the explanation. **Show full text** expands one topic. Leave structured Markdown, linked evidence, verification notes, checks and diffs intact. Ask about this opens the clicked topic’s chat, keeping each topic’s unsent text and code quote separate. The toolbar’s Ask a question remains available throughout the document.
 
 Multi-topic explanations offer a collapsible Topics navigator beside the Reader. Its entries follow the reading section and show each topic’s file, file count and viewed state. At 1072px and below, Topics temporarily covers the left side and closes on selection. A citation jump focuses its line in the shared diff. Back to explanation or Escape restores the original citation and its position, including after chat changes the available width.
 

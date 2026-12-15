@@ -7,7 +7,7 @@ export interface ExampleFile {
   text: string;
 }
 
-export interface Example {
+export interface QuickExample {
   number: number;
   repo: string;
   author: string;
@@ -20,7 +20,50 @@ export interface Example {
   files: ExampleFile[];
 }
 
+const zeroRetries: QuickExample = {
+  number: 500,
+  repo: 'sample/engine',
+  author: 'mira',
+  title: 'Respect a retry limit of zero',
+  branch: 'zero-retries',
+  summary: 'A caller sets the retry limit to zero. Why does the client still send three more requests?',
+  topic: 'Keep zero distinct from a missing limit',
+  explanation: 'The client now respects an explicit zero and keeps the default for callers that omit the limit. Compare the fix with the regression test.',
+  check: 'Check the return values for zero, a positive limit and an omitted limit.',
+  files: [
+    {
+      label: 'Fix',
+      path: 'retries.ts',
+      content: ' function retries(limit?: number) {\n-  return limit || 3;\n+  return limit ?? 3;\n }',
+      line: 2,
+      text: 'The old `||` treated `0` as missing. With `??`, zero disables retries and an omitted limit still defaults to three.',
+    },
+    {
+      label: 'Test',
+      path: 'retries.test.ts',
+      content: " test('retry limits', () => {\n+  expect(retries(0)).toBe(0);\n   expect(retries()).toBe(3);\n });",
+      line: 2,
+      text: 'This assertion fails with the old fallback. The next one checks that callers who omit the limit still get three retries.',
+    },
+  ],
+};
+
+// Only the listing ships at startup. The full diff and guide load with StackSampleReview.
+export const practiceReview = {
+  repo: 'oddur/gnosis',
+  number: 591,
+  author: 'oddur',
+  title: 'Find stacked PRs that still need to move after a squash merge',
+  additions: 367,
+  deletions: 23,
+  fileCount: 7,
+  diagramCount: 3,
+} as const;
+
+export type Example = QuickExample | typeof practiceReview;
+
 export const exampleReviews: Example[] = [
+  practiceReview,
   {
     number: 428,
     repo: 'sample/engine',
@@ -103,33 +146,7 @@ export const exampleReviews: Example[] = [
       text: 'A retry stops immediately when the deadline has passed.',
     }],
   },
-  {
-    number: 500,
-    repo: 'sample/engine',
-    author: 'mira',
-    title: 'Respect a retry limit of zero',
-    branch: 'zero-retries',
-    summary: 'A caller sets the retry limit to zero. Why does the client still send three more requests?',
-    topic: 'Keep zero distinct from a missing limit',
-    explanation: 'The client now respects an explicit zero and keeps the default for callers that omit the limit. Compare the fix with the regression test.',
-    check: 'Check the return values for zero, a positive limit and an omitted limit.',
-    files: [
-      {
-        label: 'Fix',
-        path: 'retries.ts',
-        content: ' function retries(limit?: number) {\n-  return limit || 3;\n+  return limit ?? 3;\n }',
-        line: 2,
-        text: 'The old `||` treated `0` as missing. With `??`, zero disables retries and an omitted limit still defaults to three.',
-      },
-      {
-        label: 'Test',
-        path: 'retries.test.ts',
-        content: " test('retry limits', () => {\n+  expect(retries(0)).toBe(0);\n   expect(retries()).toBe(3);\n });",
-        line: 2,
-        text: 'This assertion fails with the old fallback. The next one checks that callers who omit the limit still get three retries.',
-      },
-    ],
-  },
+  zeroRetries,
 ];
 
 export function examplePatch(file: ExampleFile) {

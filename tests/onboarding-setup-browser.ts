@@ -52,9 +52,11 @@ if(target===window&&key==='electronAPI'&&descriptor&&descriptor.value){const api
 if(k!=='loadOnboarding'||typeof v!=='function')return v;return(...args)=>{const p=v(...args);Promise.resolve(p).then(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{window.onboardingLoads++};c.port2.postMessage(0)},()=>{});return p}}})}}
 return define.call(this,target,key,descriptor)};})()`,
     });
-    await wait("[...document.querySelectorAll('.getting-started button')].some(b=>b.textContent.trim()==='Set up review queue')");
-    await click('Set up review queue');
-    await wait("!!document.querySelector('.setup-dialog')");
+    await wait("[...document.querySelectorAll('.getting-started button')].some(b=>b.textContent.trim()==='Set up workspace')");
+    await click('Set up workspace');
+    await wait("document.activeElement?.matches('.setup-dialog .setup-heading [data-slot=dialog-title]')");
+    await wait("document.querySelector('.setup-checklist [aria-current=step]')?.textContent.includes('Review queue')");
+    assert.equal(await js("document.querySelector('.setup-checklist button:last-child').disabled"), true);
     await capture('goals-light');
     await js("[...document.querySelectorAll('.setup-choice')].find(e=>e.textContent.includes('Track my own PRs')).querySelector('input').click()");
     await js(
@@ -100,6 +102,10 @@ return define.call(this,target,key,descriptor)};})()`,
     await click('Next');
     await current('Queue filters');
     await capture('filters-light');
+    await js("document.querySelector('.setup-checklist button:nth-child(3)').click()");
+    await current('Which repositories');
+    await click('Next');
+    await current('Queue filters');
     await click('Next');
     // Notifications and the menu bar come after GitHub and repositories, and can be skipped.
     const calls = () => js<string[]>('window.fixtureNotificationCalls');
@@ -193,6 +199,12 @@ return define.call(this,target,key,descriptor)};})()`,
     await js("window.selectEffort('Explanation model', 'xhigh')");
     await js("window.selectEffort('Briefing model', 'medium')");
     await capture('ai-light');
+    const automatic = "document.querySelector('.setup-ai-automation input[type=checkbox]')";
+    const skipAI = "[...document.querySelectorAll('.setup-dialog button')].find(b => b.textContent.trim() === 'Set up AI later')";
+    await js(`${automatic}.click()`);
+    await wait(`document.getElementById(${skipAI}.getAttribute('aria-describedby'))?.textContent.includes('automatic briefings')`);
+    await js(`${automatic}.click()`);
+    await wait(`!${skipAI}.hasAttribute('aria-describedby')`);
     assert.equal(
       await js("document.querySelector('.setup-body > fieldset:not([hidden]) input[type=checkbox]').checked"),
       false

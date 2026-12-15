@@ -15,7 +15,6 @@ import {
   CircleCheck,
   Bot,
   CalendarDays,
-  Copy,
   Eye,
   GitCompareArrows,
   GitCommitHorizontal,
@@ -42,6 +41,7 @@ import {
 import { Timeline, TimelineContent, TimelineHeader, TimelineIndicator, TimelineItem, TimelineSeparator, TimelineTitle } from './ui/timeline';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
+import { CopyIconButton } from './CopyIconButton';
 import { Button } from './ui/button';
 import { FileTypeIcon } from './FileTypeIcon';
 import { GitHubAuthor } from './GitHubAuthor';
@@ -792,9 +792,7 @@ export function PrFeedbackView({
           <li key={commit.id}>
             <span className="feedback-commit-message" title={commit.message}>{commit.message}</span>
             <code>{short(commit.sha)}</code>
-            <Button variant="ghost" size="icon-sm" aria-label={`Copy commit ${short(commit.sha)}`} title="Copy commit SHA" onClick={() => void navigator.clipboard.writeText(commit.sha)}>
-              <Copy size={13} />
-            </Button>
+            <CopyIconButton variant="ghost" subject={`commit ${short(commit.sha)}`} title="Copy commit SHA" text={commit.sha} />
           </li>
         );
         return {

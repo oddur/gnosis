@@ -899,7 +899,7 @@ void app.whenReady().then(async () => {
     const continuation = `${topicOne}.querySelector('.topic-narrative > p + p')`;
     const toggleText = `${topicOne}.querySelector('.topic-length')`;
     assert.equal(await js(`${continuation}.checkVisibility()`), true, 'Full text is the default');
-    await click('Shorter explanations');
+    await click('First paragraph only');
     await wait(`${toggleText}?.checkVisibility() && !${continuation}.checkVisibility()`);
     assert.equal(await js(`${topicOne}.querySelector('.topic-narrative > p').checkVisibility()
       && ${topicOne}.querySelector('.review-check-source').checkVisibility()
@@ -912,7 +912,7 @@ void app.whenReady().then(async () => {
     await wait(`${continuation}.checkVisibility() && ${toggleText}.getAttribute('aria-expanded')==='true'`);
     await js(`${toggleText}.click()`);
     await wait(`!${continuation}.checkVisibility()`);
-    await click('Shorter explanations');
+    await click('First paragraph only');
     await wait(`${continuation}.checkVisibility() && !${toggleText}`);
 
     // Open a different topic from the one at the top. Switching topics keeps each draft local.

@@ -119,6 +119,7 @@ export function OnboardingRepoSetup({ open, onComplete, onSkip }: Props) {
                 search(e.target.value);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
                 if (e.key === 'Enter' && REPO_REF_RE.test(query.trim())) {
                   e.preventDefault();
                   addRepo(query.trim());

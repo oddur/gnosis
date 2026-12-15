@@ -204,7 +204,7 @@ Use rectangular controls with the 6px control radius. Compact library buttons an
 | [Queue rows](components/QueueRow.tsx) | Align the unread dot with the title. Keep star, status, checks and menu targets stable during sync. Use rows for lists and reserve cards for bounded secondary content. |
 | [Triage](components/GuidedSession.tsx) | Start at the first readable excerpt. Previous and next browse files in PR order. A missing patch still has a filename and a route to Changes. Browsing leaves the step open. |
 | [Review dock](components/ReviewDrawer.tsx) | Preserve draft ownership, target PR and revision. Show pending comments separately from submitted reviews. Keep close and submit actions stable during validation. |
-| [Explanation](components/ExplanationReader.tsx) | Pair prose with its source. Expose live progress while generating. Shorter folds eligible paragraphs locally. Preserve links, findings, review controls and the way back to full text. |
+| [Explanation](components/ExplanationReader.tsx) | Pair prose with its source. Expose live progress while generating. **First paragraph only** folds longer topics locally. Preserve links, findings, review controls and the way back to full text. |
 
 **The Entity Copy Rule.** Copy the full identifier, even when shortened on screen. Show confirmation or a recoverable error in place.
 

@@ -124,6 +124,7 @@ export function RepositorySettingsEditor({
       className="repository-editor"
       aria-label={`Configure ${repo}`}
       onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
         if (
           event.key === 'Enter' &&
           event.target instanceof HTMLInputElement &&

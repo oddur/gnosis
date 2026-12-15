@@ -54,6 +54,7 @@ function HistoryMenu({ store, open }: HistoryContext) {
           sideOffset={8}
           collisionPadding={12}
           onKeyDown={event => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
               event.preventDefault();
               event.currentTarget.querySelector<HTMLButtonElement>('.recent-history-item')?.click();
