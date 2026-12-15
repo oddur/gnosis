@@ -26,6 +26,16 @@ void test('renaming a PR tab still selects it, ignoring a hidden panel and a sam
   assert.deepEqual(events, ['mousedown target', 'click target']);
 });
 
+void test('returning through the breadcrumb never activates a matching sidebar destination', () => {
+  const { events, activate } = fixture(`
+    <button id="sidebar" data-sidebar-destination="saved">Saved reviews</button>
+    <nav class="review-breadcrumbs">
+      <li data-breadcrumb="origin"><button id="back">Saved reviews</button></li>
+    </nav>`);
+  assert.equal(activate('origin'), true);
+  assert.deepEqual(events, ['mousedown back', 'click back']);
+});
+
 void test('missing, disabled and inert controls receive no input while the page is settling', () => {
   const { events, activate } = fixture(`
     <button disabled data-open-subject="pr">Open PR</button>

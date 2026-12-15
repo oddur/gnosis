@@ -113,9 +113,13 @@ void app.whenReady().then(async () => {
       [],
       'Reopening uses the prepared revision without a loading phase'
     );
+    // A stationary pointer over a returning queue row can start a pr-open prediction
+    // before we open the PR. Keep it over the titlebar until the explicit hover test.
+    const parkPointer = () => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await parkPointer();
     // Opening a PR the queue has not prepared warms its likely next tabs. Hold back queue preparation for a new
     // head of another PR: only predictions can prepare it. They read at foreground priority, labelled for main.
-    await clickControl(win.webContents, 'queue');
+    await clickControl(win.webContents, 'origin');
     await js(`(async()=>{
       const member=(await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.title.includes('Document worker lifecycle'));
       const head='9'.repeat(40);window.predictUrl=member.url;window.predictReads=[];window.committed=[];window.graphs=[];
@@ -165,7 +169,7 @@ void app.whenReady().then(async () => {
       'The commit list was predicted too');
 
     // Queue rows send their PRs for preloading. Main validates full SHAs, so give the fixture's members real-looking ones.
-    await clickControl(win.webContents, 'queue');
+    await clickControl(win.webContents, 'origin');
     const pr = 'https://github.com/klang/engine/pull/151';
     const row = "[...document.querySelectorAll('[data-queue-id]')].find(r=>r.textContent.includes('Reduce allocations'))";
     await wait(`!!${row}`);
@@ -247,6 +251,7 @@ void app.whenReady().then(async () => {
       await js(`(async()=>{const prefs={...await window.electronAPI.loadPreferences(),preloadAmount:${JSON.stringify(amount)}};await window.electronAPI.savePreferences(prefs)})()`);
       // A fresh page: nothing is in memory, and the predictor starts with the saved amount.
       await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);
+      await parkPointer();
       await waitForWorkbenchQueue(win.webContents);
       await js(`(async()=>{
         const member=(await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.title.includes('Reduce allocations'));

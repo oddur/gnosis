@@ -4,6 +4,7 @@ import { waitFor } from './workbench-ready';
 // Use the destination or action as the identity. Labels can change, and inactive
 // workspace panels can keep a second copy of the same control mounted.
 export const controls = {
+  origin: '.review-breadcrumbs [data-breadcrumb=origin] > button',
   queue: 'button[data-sidebar-destination=all]',
   starred: 'button[data-sidebar-destination=starred]',
   stacks: 'button[data-sidebar-destination=stacks]',
