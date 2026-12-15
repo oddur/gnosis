@@ -86,7 +86,10 @@ void test('a rewrite that still names ungrounded code: those sentences are remov
   assert.equal(result.stats.rewritten, 0);
   assert.equal(result.stats.removed, 2);
   // Each section's own counts, for its "Can't tell" line.
-  assert.deepEqual(result.perSection.map((stats) => stats.removed), [2]);
+  assert.deepEqual(
+    result.perSection.map((stats) => stats.removed),
+    [2]
+  );
 });
 
 void test('fail closed: a failed, timed-out or unusable rewrite removes the sentences', async () => {
@@ -363,4 +366,41 @@ void test('local tool mode counts as web access too; tools and sources are repor
 
 void test('writers are told to mark illustrative values as examples', () => {
   assert.match(REVIEW_PROSE_DIRECTIVE, /illustrative value[^\n]*"for example"/);
+});
+
+void test('a rewrite that narrows a claim with "only" is kept', async () => {
+  const before = { narrative: '`PriceCache` should reuse `inflight` requests and calls `warmAll` on start.' };
+  const narrowed = '`PriceCache` should reuse `inflight` requests only for concurrent reads of one SKU.';
+  const { options } = stub([JSON.stringify({ narrative: narrowed })]);
+  const result = await groundExplanationSections([{ draft: before, sources }], options);
+  assert.equal(result.sections[0].narrative, narrowed);
+  assert.equal(result.stats.rewritten, 1);
+  assert.equal(result.stats.meaningRefused, undefined);
+});
+
+void test('a rewrite that strengthens a modal or adds a number is refused: the sentences are removed and counted', async () => {
+  const before = {
+    narrative:
+      'Concurrent reads of one SKU should share a request. `PriceCache` keeps them in `inflight`. It calls `warmAll`.',
+  };
+  for (const [narrative, reason] of [
+    ['Concurrent reads of one SKU must share a request. `PriceCache` keeps them in `inflight`.', 'modal'],
+    [
+      'Concurrent reads of one SKU should share a request. `PriceCache` keeps them in `inflight` for 90 seconds.',
+      'number',
+    ],
+  ] as const) {
+    const { calls, options } = stub([JSON.stringify({ narrative })]);
+    const result = await groundExplanationSections([{ draft: before, sources }], options);
+    assert.equal(calls.length, 1);
+    assert.equal(
+      result.sections[0].narrative,
+      'Concurrent reads of one SKU should share a request. `PriceCache` keeps them in `inflight`.',
+      narrative
+    );
+    assert.equal(result.stats.rewritten, 0);
+    assert.equal(result.stats.removed, 1);
+    assert.deepEqual(result.stats.meaningRefused, { [reason]: 1 });
+    assert.match(groundingActivityNote(result.stats) ?? '', /1 rewrite refused/);
+  }
 });

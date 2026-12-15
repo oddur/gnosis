@@ -11,6 +11,15 @@ import {
   type UngroundedItem,
 } from './explanation-grounding';
 import { parseModelJson } from './json-repair';
+import {
+  addMeaningCounts,
+  checkProseMeaning,
+  meaningRejection,
+  meaningSources,
+  meaningTotal,
+  type MeaningCounts,
+  type MeaningIssue,
+} from './prose-meaning-checks';
 import { prioritizeDiff, REVIEW_CONTEXT_BUDGET } from './prompt-budget';
 import type { GenerateOptions } from './provider';
 import { REVIEW_PROSE_DIRECTIVE } from './review-overview';
@@ -20,7 +29,9 @@ import { REVIEW_PROSE_DIRECTIVE } from './review-overview';
  * 1. Check each section's prose against the material its writer was given.
  * 2. A section with ungrounded items gets one targeted rewrite call, then is checked again.
  * 3. Sentences that still hold an ungrounded item are removed.
- * Fail closed: when the rewrite call fails, times out or returns something unusable, the sentences are removed.
+ * Fail closed: when the rewrite call fails, times out or returns something unusable, the sentences are removed. A
+ * rewrite that changes meaning (lib/prose-meaning-checks.ts, `narrow`: it may add a condition but not drop one, and may
+ * not strengthen a modal or add a number) is unusable too.
  * Ungrounded items are never shown as they are. Cancellation still cancels.
  */
 
@@ -46,6 +57,8 @@ export interface GroundingStats {
   removed: number;
   /** Ungrounded items found on the first check. */
   ungrounded: number;
+  /** Rewrites refused because they changed meaning, by reason. Absent when none was. */
+  meaningRefused?: MeaningCounts;
 }
 export const emptyGroundingStats = (): GroundingStats => ({
   checked: 0,
@@ -55,12 +68,14 @@ export const emptyGroundingStats = (): GroundingStats => ({
   ungrounded: 0,
 });
 export function addGroundingStats(a: GroundingStats, b: GroundingStats): GroundingStats {
+  const meaningRefused = addMeaningCounts(a.meaningRefused, b.meaningRefused);
   return {
     checked: a.checked + b.checked,
     grounded: a.grounded + b.grounded,
     rewritten: a.rewritten + b.rewritten,
     removed: a.removed + b.removed,
     ungrounded: a.ungrounded + b.ungrounded,
+    ...(meaningRefused ? { meaningRefused } : {}),
   };
 }
 
@@ -71,6 +86,8 @@ export function groundingActivityNote(stats: GroundingStats): string | undefined
   const parts = [
     stats.removed > 0 && `Removed ${plural(stats.removed, 'claim')} we couldn't trace to the code`,
     stats.rewritten > 0 && `${plural(stats.rewritten, 'section')} corrected from the code`,
+    meaningTotal(stats.meaningRefused) > 0 &&
+      `${plural(meaningTotal(stats.meaningRefused), 'rewrite')} refused for changing the meaning`,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'All named code traced';
 }
@@ -105,6 +122,16 @@ interface Rewritable {
 /** The text of the fields the rewrite may change, all joined, for one check. */
 function rewritableText(text: Rewritable): string {
   return [text.title ? `# ${text.title}` : '', text.narrative, text.details ?? ''].join('\n\n');
+}
+
+/** A rewrite refused because it changed meaning; the caller removes instead, and counts it by reason. */
+class MeaningChanged extends Error {
+  constructor(
+    message: string,
+    readonly issue: MeaningIssue
+  ) {
+    super(message);
+  }
 }
 
 /** One targeted rewrite. Throws when the call fails or the answer is unusable: the caller then removes. */
@@ -151,6 +178,13 @@ async function rewriteSection(
     out.details =
       typeof value.details === 'string' && value.details.length <= 12_000 ? value.details.trim() : text.details;
   keepsFencesAndTerms(text, out);
+  // A rewrite may narrow a claim (add a condition, weaken a modal) or drop whole sentences, never strengthen one or
+  // bring a number the section and its sources lack. Refused like any unusable answer: the sentences are removed.
+  const problem = checkProseMeaning(rewritableText(text), rewritableText(out), {
+    sources: meaningSources(source),
+    mode: 'narrow',
+  });
+  if (problem) throw new MeaningChanged(meaningRejection(problem), problem.issue);
   return out;
 }
 
@@ -311,7 +345,7 @@ async function groundSection<T extends GroundedText>(
   options: GroundingPassOptions
 ): Promise<{ text: T; stats: GroundingStats }> {
   const material = buildGroundingMaterial(section.sources);
-  const stats = { ...emptyGroundingStats(), checked: 1 };
+  const stats: GroundingStats = { ...emptyGroundingStats(), checked: 1 };
   const items = sectionItems(section.draft, material);
   if (!items.length) return { text: section.draft, stats: { ...stats, grounded: 1 } };
   stats.ungrounded = items.length;
@@ -325,6 +359,7 @@ async function groundSection<T extends GroundedText>(
       if (!checkGrounding(rewritableText(text), material).length) stats.rewritten = 1;
     } catch (error) {
       options.signal?.throwIfAborted();
+      if (error instanceof MeaningChanged) stats.meaningRefused = { [error.issue]: 1 };
       console.warn(
         '[grounding] Rewrite unavailable; removing the sentences instead:',
         error instanceof Error ? error.message.slice(0, 180) : 'Unknown failure'

@@ -150,7 +150,9 @@ void test('cancellation before and during editing cancels instead of publishing 
 });
 
 void test('old line notes are never sent to the edit pass and come back untouched', async () => {
-  const drafts = [{ ...draft, inlineExplanations: [null, { text: 'missing anchor' }, anchor] }] as unknown as (typeof draft)[];
+  const drafts = [
+    { ...draft, inlineExplanations: [null, { text: 'missing anchor' }, anchor] },
+  ] as unknown as (typeof draft)[];
   const contents: string[] = [];
   const result = await refineExplanationText({
     drafts,
@@ -288,4 +290,34 @@ void test('cross-file edits can cite several short source references without acc
     applyExplanationEdits(drafts, { edits: [{ ...edit, evidence: Array(10).fill(longQuote) }] }, longQuote),
     drafts
   );
+});
+
+void test('an edit that changes meaning keeps the chapter and reports why; deleting a sentence still applies', () => {
+  const original = {
+    ...draft,
+    narrative:
+      'The client should keep entries until the session ends. Entries are shared unless the user signs out. The service caches results by default.',
+  };
+  const apply = (narrative: string) => {
+    const reasons: string[] = [];
+    const [result] = applyExplanationEdits([original], { edits: [{ ...edit, narrative }] }, source, (_, reason) =>
+      reasons.push(reason)
+    );
+    return { result, reasons };
+  };
+  for (const narrative of [
+    original.narrative.replace('should keep', 'must keep'),
+    original.narrative.replace(' unless the user signs out', ''),
+    original.narrative.replace(' by default', ''),
+    original.narrative.replace('until the session ends', 'for 30 minutes'),
+  ]) {
+    const { result, reasons } = apply(narrative);
+    assert.equal(result, original, narrative);
+    assert.equal(reasons.length, 1);
+    assert.match(reasons[0], /changed meaning/);
+  }
+  const deleted = 'The client should keep entries until the session ends. The service caches results by default.';
+  const { result, reasons } = apply(deleted);
+  assert.equal(result.narrative, deleted);
+  assert.deepEqual(reasons, []);
 });
