@@ -70,6 +70,8 @@ import { COMMAND_QUEUE_HUNK } from './command-queue-hunk';
 installSettledRegistry();
 // Saved like the main process: full PRs, with summary rows in each snapshot.
 let fixtureMutes: { member: import('../../lib/workbench').ReviewMember; mutedAt: string }[] = JSON.parse(sessionStorage.getItem('fixture-mutes') ?? '[]') as { member: import('../../lib/workbench').ReviewMember; mutedAt: string }[];
+const fixtureMuteInsteadUndos = new Set<string>();
+const fixtureUnmuteUndos = new Map<string, typeof fixtureMutes>();
 const fixtureMutedUrls = () => new Set(fixtureMutes.map(entry => entry.member.url));
 const fixtureSnoozes = createFixtureSnoozes(() => items.flatMap(item => item.subject.members));
 let fixtureStars: import('../../lib/starred-prs').StarredPr[] = JSON.parse(sessionStorage.getItem('fixture-stars') ?? '[]') as import('../../lib/starred-prs').StarredPr[];
@@ -186,7 +188,10 @@ const review: ReviewGuide = {
         },
       ],
       explainer: { ...explainer },
-      reviewChecks: [{ text: 'Does cancellation release the slot before the next producer waits?' }],
+      reviewChecks: [{
+        text: 'Does cancellation release the slot before the next producer waits?',
+        ...(new URLSearchParams(location.search).has('linked-check') ? { filePath: prefix + 'src/command-queue.ts', startLine: 6 } : {}),
+      }],
     },
     {
       ...slide,
@@ -1340,6 +1345,7 @@ const mocks = {
     return Promise.resolve();
   },
   detectBinaryPath: (name: string) => Promise.resolve('/fixture/' + name),
+  searchPullRequests: () => Promise.resolve([]),
   searchRepos: (query: string) => Promise.resolve([{ fullName: 'klang/engine', description: 'Game engine' }, { fullName: 'klang/tools', description: 'Developer tools' }].filter(repo => repo.fullName.includes(query))),
   getAuthState: () =>
     Promise.resolve({ authenticated: fixtureAuthenticated, login: fixtureAuthenticated ? 'oddur' : null, scopes: fixtureAuthenticated ? fixtureScopes : undefined, tokenKind: fixtureAuthenticated ? fixtureTokenKind : undefined }),
@@ -1552,16 +1558,30 @@ const mocks = {
     if (request.read) window.dispatchEvent(new CustomEvent('fixture-notification', { detail: { type: 'close', urls: request.receipts.map(receipt => receipt.url) } }));
     return mocks.workbenchQueue();
   },
-  workbenchMutePrs: (request: import('../../lib/muted-prs').MutePrRequest) => {
+  workbenchMutePrs: async (request: import('../../lib/muted-prs').MutePrRequest) => {
     const entries = new Map(fixtureMutes.map(entry => [entry.member.url, entry]));
-    if (request.muted) for (const member of request.members) entries.set(member.url, { member, mutedAt: new Date().toISOString() });
-    else for (const url of request.urls) entries.delete(url);
+    let unmuteUndo: string | undefined;
+    if ('undo' in request) {
+      for (const row of fixtureUnmuteUndos.get(request.undo) ?? []) entries.set(row.member.url, row);
+      fixtureUnmuteUndos.delete(request.undo);
+    } else if (request.muted) {
+      for (const member of request.members) entries.set(member.url, { member, mutedAt: new Date().toISOString() });
+    } else {
+      unmuteUndo = crypto.randomUUID();
+      fixtureUnmuteUndos.set(unmuteUndo, fixtureMutes.filter(entry => request.urls.includes(entry.member.url)));
+      for (const url of request.urls) entries.delete(url);
+    }
     fixtureMutes = [...entries.values()]; sessionStorage.setItem('fixture-mutes', JSON.stringify(fixtureMutes));
-    return mocks.workbenchQueue();
+    return { ...await mocks.workbenchQueue(), unmuteUndo };
   },
   workbenchSnoozePrs: async (request: import('../../lib/snooze').SnoozeRequest) => {
     const result = fixtureSnoozes.request(request);
-    if (request.action === 'unsnooze' && request.mute) await mocks.workbenchMutePrs({ muted: true, members: items.flatMap(item => item.subject.members).filter(member => result.urls.includes(member.url)) });
+    if (request.action === 'undo' && fixtureMuteInsteadUndos.delete(request.token))
+      await mocks.workbenchMutePrs({ muted: false, urls: result.urls });
+    if (request.action === 'unsnooze' && request.mute && result.undo) {
+      fixtureMuteInsteadUndos.add(result.undo);
+      await mocks.workbenchMutePrs({ muted: true, members: items.flatMap(item => item.subject.members).filter(member => result.urls.includes(member.url)) });
+    }
     return { ...result, queue: stampQueue(await mocks.workbenchQueue(), await fixtureHistory().catch(() => undefined)) };
   },
   workbenchStarPrs: (request: import('../../lib/starred-prs').StarPrRequest) => {

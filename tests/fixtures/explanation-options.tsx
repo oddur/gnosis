@@ -52,6 +52,10 @@ window.electronAPI = {
       updateListener = undefined;
     };
   },
+  getExplanationPatch: async ({ path }) => {
+    document.documentElement.dataset.previewed = path;
+    return '@@ -1 +1 @@\n-before\n+after';
+  },
   getExplanationSetup: async (request) => {
     if (params.has('load-error') && !failedLoad) {
       failedLoad = true;
@@ -60,6 +64,7 @@ window.electronAPI = {
     if (params.has('slow')) await new Promise((resolve) => setTimeout(resolve, 800));
     return {
       ...(params.has('saved') ? { updateId: 'saved-1' } : {}),
+      previewSources: [{ prefix: '', url: request.prUrl, baseSha: 'base', headSha: 'head' }],
       title: request.prUrl.endsWith('/2') ? 'Update the reader' : 'Keep worker commands in order',
       repository: 'org/repo',
       restored: params.has('restore'),

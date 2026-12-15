@@ -1,3 +1,4 @@
+import { groupSavedReviews, matchingSaved, savedLibrary, type SavedFilter } from './saved-library';
 import { DEFAULT_QUEUE_FILTERS, normalizeQueueFilters, matchesQueueFilters, type QueueFilters } from './queue-filters';
 import type { MergeStates } from './merge-conflicts';
 import { isMutedReview } from './muted-prs';
@@ -7,19 +8,21 @@ import type { WorkbenchQueue } from './workbench';
 import type { WorkspaceTabEntry } from './workspace-tabs';
 import type { SearchDestination } from './command-search';
 
-type Listing = { kind: 'queue' | 'saved' | 'muted' | 'snoozed' | 'overview' | 'triage'; filters: QueueFilters; query: string };
+type Listing = { kind: 'queue' | 'saved' | 'muted' | 'snoozed' | 'overview' | 'triage'; filters: QueueFilters; query: string; savedFilter?: SavedFilter; savedRepo?: string };
 export type WorkspaceListingRequest = Listing | { destination: Extract<SearchDestination, { kind: 'home' }> };
 export interface WorkspaceListingCount {
   count: number;
   unread: boolean;
 }
-const fromHome = (home: Pick<HomeLocation, 'savedView' | 'muted' | 'snoozed' | 'overview' | 'triage' | 'filters' | 'savedQuery'>): Listing => ({
+const fromHome = (home: Pick<HomeLocation, 'savedView' | 'muted' | 'snoozed' | 'overview' | 'triage' | 'filters' | 'savedQuery' | 'savedFilter' | 'savedRepo'>): Listing => ({
   kind: home.triage ? 'triage' : home.overview ? 'overview' : home.muted ? 'muted' : home.snoozed ? 'snoozed' : home.savedView ? 'saved' : 'queue',
   filters: home.filters,
   query: home.savedQuery,
+  ...(home.savedView ? { savedFilter: home.savedFilter, savedRepo: home.savedRepo } : {}),
 });
 /** Only listing metadata: scroll updates must not recalculate every background filter. */
 export function workspaceListingRequest(tab: WorkspaceTabEntry): WorkspaceListingRequest | undefined {
+  if (tab.section === 'settings') return;
   const request = listingRequest(tab);
   // A home tab that names no list shows what the window chose for it: the Overview or the queue (lib/home-tab.ts).
   if (request && 'destination' in request && tab.homeDefault === 'overview') {
@@ -89,7 +92,8 @@ export function countWorkspaceListing(
    * Triage's open steps for today (lib/triage-store.ts, `triageCount`): the one count of work to do, so the Overview
    * and Triage tabs and the sidebar's Triage badge always agree. Undefined until a page has counted today's steps.
    */
-  openSteps?: number
+  openSteps?: number,
+  openedVersion: (subject: string) => string | undefined = () => undefined
 ): WorkspaceListingCount | undefined {
   const listing = resolveListing(request, queue);
   if (!listing) return;
@@ -113,12 +117,10 @@ export function countWorkspaceListing(
     for (const entry of queue.snoozedPrs ?? []) add(entry.member.url);
   } else if (listing.kind === 'saved') {
     const muted = new Set(queue.mutedPrs?.map((entry) => entry.member.url));
-    for (const entry of history) {
-      if (
-        isMutedReview(entry, muted) ||
-        !`${entry.prTitle} ${entry.prUrl}`.toLowerCase().includes(listing.query.toLowerCase())
-      )
-        continue;
+    const groups = groupSavedReviews(history.filter(entry => !isMutedReview(entry, muted)));
+    const stars = new Set(queue.starredPrs?.map(one => one.member.url));
+    const library = savedLibrary(groups, [...queue.items, ...(queue.starredItems ?? [])], stars, openedVersion);
+    for (const entry of matchingSaved(library.rows, listing.savedFilter ?? 'All', listing.savedRepo ?? 'all', listing.query).values()) {
       urls.add(entry.id);
       const members = entry.snapshot?.subject.members.map((member) => member.url) ?? [entry.prUrl];
       if (members.some((url) => isUnread(url, entry.unread))) unread.add(entry.id);

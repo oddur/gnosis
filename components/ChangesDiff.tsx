@@ -91,6 +91,9 @@ export const CHANGES_CSS = `[data-code] {
 [data-line] { scroll-margin-top: var(--diff-sticky-offset, 0px); }
 /* Where a jump or a review check took the reader (lib/diff-here.ts). */
 ${HERE_CSS}
+/* A review check previews its source without moving the reading position. */
+[data-check-preview] { box-shadow:inset 0 0 0 100vmax rgb(47 85 212 / 24%); }
+@media (forced-colors:active) { [data-check-preview] { outline:1px dotted Highlight; outline-offset:-1px; } }
 /* Show scope (lib/show-scope.ts): a definition shown whole because it is short has its line numbers on a quiet blue
    block, from its signature to its last line, rounded at both ends, so its extent reads at a glance while its lines
    keep their own colours. The block is the cell's own ::after, under the number (Pierre lifts the number's content to

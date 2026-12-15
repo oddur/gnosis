@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ActivityDrawer } from '../../components/ActivityDrawer';
+import { ActivityDrawer, useActivityDock } from '../../components/ActivityDrawer';
 import { GlobalCommandPalette } from '../../components/GlobalCommandPalette';
 import { Toaster } from '../../components/ui/toast';
 import type { ActivityTask } from '../../lib/activity';
@@ -29,6 +29,7 @@ const mocks = {
 };
 Object.defineProperty(window, 'electronAPI', { value: mocks });
 function Fixture() {
+  const dock = useActivityDock();
   const [activity, setActivity] = useState(true),
     [commands, setCommands] = useState(false);
   return (
@@ -37,7 +38,7 @@ function Fixture() {
         <h1>Review queue</h1>
         <button onClick={() => setCommands(true)}>Open commands</button>
       </main>
-      <ActivityDrawer open={activity} onOpenChange={setActivity} onOpen={() => Promise.resolve()} />
+      <ActivityDrawer dock={dock} open={activity} onOpenChange={setActivity} onOpen={() => Promise.resolve()} />
       <GlobalCommandPalette
         open={commands}
         onClose={() => setCommands(false)}

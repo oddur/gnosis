@@ -10,7 +10,9 @@ A terminal in a Local work worktree, and **Open in terminal** for the reader's o
   Terminal, `x-terminal-emulator`); the choice is kept and can be changed in Settings › Integrations › Terminal.
 - **The drawer** (a worktree's own page, and a linked PR's Worktree tab): ⌃\` or the **Terminal** button. The same
   shells show in both places. Up to 4 login shells per worktree, as tabs.
-  It can be resized (drag or arrow keys on its top edge), keeps its height, and can expand to fill the view.
+  On a worktree's own page, **Dock terminal right** moves the same shells beside the diff when there is room.
+  In a narrow window or a PR's Worktree tab, the terminal sits below the diff. Drag the divider or use its arrow
+  keys to resize. Gnosis remembers the height and width separately. **Expand terminal** fills the view.
 - **Lifetime.** Shells live in main. Switching tabs, closing the drawer and closing the window (while Gnosis runs in
   the tray) leave them running; opening again replays the last 512 KB of output. Nothing is kept across restarts.
   Quitting asks first when shells run, then stops them. When Local work stops listing a worktree (removed, or

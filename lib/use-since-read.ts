@@ -19,6 +19,7 @@ export interface SinceReadState {
   reviewId: string;
   result: SinceRead;
   baselineHead?: string;
+  baselineId: string;
   /** What the reader had seen of this version when it opened (`ReadVersion.seen`). */
   seenAtOpen: ReadonlySet<string>;
   /** Saves sections the reader has now read in this version. */
@@ -111,8 +112,8 @@ export function useSinceRead(
         : undefined,
     [baseline, review, chainKey, loadedGuides]
   );
-  return opened && result && opened.reviewId === reviewId
-    ? { reviewId, result, ...(baseline?.headSha ? { baselineHead: baseline.headSha } : {}), seenAtOpen: opened.seenAtOpen, markSeen: opened.markSeen }
+  return opened && result && baseline && opened.reviewId === reviewId
+    ? { reviewId, result, baselineId: baseline.reviewId, ...(baseline.headSha ? { baselineHead: baseline.headSha } : {}), seenAtOpen: opened.seenAtOpen, markSeen: opened.markSeen }
     : undefined;
 }
 
@@ -120,7 +121,15 @@ export function useSinceRead(
 let cachedVersion = -1;
 const cachedOpened = new Map<string, string | undefined>();
 
-/** The version of a PR's explanation the reader opened last, for the queue's line (`explanationStateLabel`). */
+/** The read-only baseline for a saved preview. */
+export function lastReadVersion(subject: string): ReadVersion | undefined {
+  try {
+    return readSinceReadRecord(readReviewState(sinceReadKey(subject)))?.current;
+  } catch {
+    return undefined;
+  }
+}
+
 export function openedVersion(subject: string): string | undefined {
   const version = reviewStateVersion();
   if (version !== cachedVersion) {

@@ -111,7 +111,7 @@ declare global {
       clearFailedActivity?: () => Promise<void>;
       workbenchSnapshot: (withSignals?: boolean) => Promise<WorkbenchQueue>;
       workbenchRenameStack: (id: string, name: string, account?: string) => Promise<WorkbenchQueue>;
-      workbenchMutePrs: (request: MutePrRequest) => Promise<WorkbenchQueue>;
+      workbenchMutePrs: (request: MutePrRequest) => Promise<WorkbenchQueue & { unmuteUndo?: string }>;
       workbenchSnoozePrs: (request: SnoozeRequest) => Promise<SnoozeResult<WorkbenchQueue>>;
       workbenchMarkPrRead: (request: MarkPrReadRequest) => Promise<WorkbenchQueue>;
       onPrReadStateChanged: (callback: () => void) => () => void;
@@ -127,6 +127,7 @@ declare global {
       workbenchFreshness: (snapshot: ReviewSnapshot) => Promise<FreshnessResult>;
       generateExplainer: (req: GenerateExplainerRequest) => Promise<InteractiveExplainer>;
       cancelExplainer: (req: GenerateExplainerRequest) => Promise<void>;
+      getExplanationPatch: (req: import('../lib/explanation-options').ExplanationPreviewRequest) => Promise<string | undefined>;
       getExplanationSetup: (req: GenerateReviewRequest) => Promise<import('../lib/explanation-options').ExplanationSetup>;
       /** GitHub's answer for a setup that came from saved data. Returns the unsubscribe function. */
       onExplanationSetupUpdate?: (
@@ -457,21 +458,7 @@ declare global {
         repoPath: string,
         baseRef: string,
         headRef: string,
-      ) => Promise<
-        | {
-            ok: true;
-            baseSha: string;
-            headSha: string;
-            mergeBase: string | null;
-            changedFileCount: number;
-          }
-        | {
-            ok: false;
-            reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-            message: string;
-            ref?: string;
-          }
-      >;
+      ) => Promise<import('../lib/types').ValidateLocalRepoResult>;
       platform: NodeJS.Platform;
       isPackaged: boolean;
       linkScheme?: string;

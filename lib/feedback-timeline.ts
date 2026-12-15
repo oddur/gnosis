@@ -1,6 +1,6 @@
 import type { FeedbackEvent } from './review-threads';
 import type { ReviewMember } from './workbench';
-import type { FeedbackItem } from './feedback';
+import { feedbackKey, type FeedbackItem } from './feedback';
 
 /**
  * The Feedback tab's one-page timeline (#418): a PR's description, comments, reviews, code threads, commits and
@@ -24,6 +24,19 @@ export const isBotItem = (item: FeedbackItem) =>
 /** Where an item belongs in time: when its conversation started. A thread stays where it began, as on GitHub. */
 export const itemTime = (item: FeedbackItem) => item.comments[0]?.createdAt ?? '';
 
+export type InboxEntry = Extract<TimelineEntry, { type: 'item' }>;
+
+/** One target per discussion, ordered across the whole stack by its last reply. Never group bot comments here. */
+export function buildInbox(items: FeedbackItem[]): InboxEntry[] {
+  return items.map((item): InboxEntry => ({
+    type: 'item',
+    key: feedbackKey(item),
+    at: item.comments.at(-1)?.createdAt ?? '',
+    item,
+    bot: !item.thread && isBotItem(item),
+  })).sort((a, b) => b.at.localeCompare(a.at));
+}
+
 export function buildTimeline(
   members: ReviewMember[],
   items: FeedbackItem[],
@@ -45,7 +58,7 @@ export function buildTimeline(
     }
   }
   for (const item of items)
-    raw.push({ type: 'item', key: `${item.member.url}#${item.id}`, at: itemTime(item), item, bot: !item.thread && isBotItem(item) });
+    raw.push({ type: 'item', key: feedbackKey(item), at: itemTime(item), item, bot: !item.thread && isBotItem(item) });
   // Stable: equal times keep the order above, so a description leads its PR's first push.
   const order = (entry: TimelineEntry) => (entry.type === 'description' ? 0 : entry.type === 'earlier' ? 1 : 2);
   raw.sort((a, b) => a.at.localeCompare(b.at) || order(a) - order(b));

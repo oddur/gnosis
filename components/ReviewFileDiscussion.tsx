@@ -167,8 +167,8 @@ export function ReviewFileDiscussion({ review, enabled = true, onAsk, fileHunks,
   return (
     <div ref={root} className="review-file-discussion min-w-0">
       {prUrl && firstBlock && (
-        <div className="github-discussion-toolbar">
-          <span>
+        <div className="github-discussion-toolbar" data-empty={!busy && !threads.length || undefined}>
+          <span hidden={!busy && !threads.length}>
             {busy && !threads.length ? <LoadingIndicator>Loading GitHub comments…</LoadingIndicator> : <>
               {`${threads.length} GitHub ${threads.length === 1 ? 'thread' : 'threads'} · ${unresolved} unresolved`}
               {busy && <LoadingIndicator className="ml-2">Refreshing…</LoadingIndicator>}

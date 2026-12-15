@@ -67,6 +67,15 @@ void app.whenReady().then(async () => {
         else assert.ok(await js("document.querySelector('.stack-overview-member .stack-cell-label').checkVisibility()"), 'Narrow strips label each value');
         assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true, `No overflow at ${width}px (${scenario})`);
       }
+      await js("document.querySelector('.stack-graph-toggle').click()");
+      await wait("document.querySelectorAll('.stack-map-node').length===12");
+      await js("document.querySelector('.stack-map-node').click()");
+      await wait("document.querySelector('.stack-inspector-heading h3')?.textContent.includes('#35391')");
+      await js("document.querySelector('.stack-map-node').dispatchEvent(new KeyboardEvent('keydown',{key:'j',bubbles:true}))");
+      await wait("document.querySelector('.stack-inspector-heading h3')?.textContent.includes('#35390')");
+      assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"));
+      await js("document.querySelector('.stack-graph-toggle').click()");
+      await wait("document.querySelectorAll('.stack-overview-member').length===12");
       if (scenario === 'healthy') {
         assert.equal(await js("[...document.querySelectorAll('.pr-review-status.is-quiet')].every(e=>['No review required','Not reviewed'].includes(e.textContent))"), true, 'Quiet cells keep their accessible text');
         assert.match(await js<string>("document.querySelector('.stack-progress-summary').textContent"), /3 of 12 merged.*No open PR needs attention.*/);

@@ -89,7 +89,8 @@ void app.whenReady().then(async () => {
       'The tall graph is not shrunk to a fixed preview height'
     );
     // Controls appear on hover or focus and stay reachable from the keyboard.
-    assert.equal(await js("getComputedStyle(document.querySelector('.mermaid-diagram .diagram-canvas-controls')).opacity"), '0');
+    win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
+    await wait("getComputedStyle(document.querySelector('.mermaid-diagram .diagram-canvas-controls')).opacity==='0'");
     await js("document.querySelector('.mermaid-diagram .diagram-canvas-viewport').focus()");
     await wait("getComputedStyle(document.querySelector('.mermaid-diagram .diagram-canvas-controls')).opacity==='1'");
     for (const name of ['Zoom out', 'Zoom in', 'Fit diagram', 'Reset view', 'Expand diagram', 'Copy diagram source'])

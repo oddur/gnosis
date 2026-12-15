@@ -80,6 +80,26 @@ void test('mutes persist independently of queue discovery, stay account scoped a
     f.cleanup();
   }
 });
+void test('unmute undo is account scoped, preserves the original date and expires on a newer mute', () => {
+  let now = 1000;
+  const store = createMutedPrStore(createMemoryStorage(), () => now);
+  const mute = { muted: true as const, members: [member(1)] };
+  const unmute = { muted: false as const, urls: [member(1).url] };
+  store.set('me', mute);
+  const original = store.index('me').rows;
+  const undo = store.set('me', unmute, true);
+  assert.ok(undo);
+  now += 1000;
+  assert.throws(() => store.set('other', { muted: true, undo }));
+  store.set('me', { muted: true, undo });
+  assert.deepEqual(store.index('me').rows, original);
+  const stale = store.set('me', unmute, true);
+  assert.ok(stale);
+  store.set('me', mute);
+  store.set('me', unmute);
+  assert.throws(() => store.set('me', { muted: true, undo: stale }));
+});
+
 void test('a rejected change leaves the previous mute set intact', () => {
   let blocked = false;
   const memory = createMemoryStorage();
@@ -173,11 +193,16 @@ void test('muting projects stacks, hides saved reviews and stars, stops briefing
     service.mutePrs({ muted: false, urls: [member(4).url] });
     const restart = createWorkbenchService(deps);
     assert.equal(restart.cached().mutedPrs?.length, 3);
+    const original = restart.cached().mutedPrs;
     const restored = restart.mutePrs({ muted: false, urls: [parent, child, grandchild].map((m) => m.url) });
     assert.equal(restored.items.find((i) => i.subject.kind === 'stack')?.subject.members.length, 3);
     assert.equal(restored.starredItems?.length, 1, 'Unmuting restores existing bookmarks');
     assert.equal(isMutedReview(history[0], restart.mutedUrls()), false);
     assert.equal(restored.items.find((i) => i.subject.kind === 'stack')?.review?.id, 'stack-review');
+    const undo = restored.unmuteUndo;
+    assert.ok(undo);
+    assert.deepEqual(restart.mutePrs({ muted: true, undo }).mutedPrs, original);
+    assert.throws(() => restart.mutePrs({ muted: true, undo }), /no longer be undone/);
   } finally {
     f.cleanup();
   }
@@ -311,7 +336,7 @@ void test('description survives restart', async () => {
   const f = fixture();
   try {
     const pr = { ...member(1), description: 'Part of the briefing key' };
-    await reopen(f.directory, (storage) => createMutedPrStore(storage).set('me', { muted: true, members: [pr] }));
+    await reopen(f.directory, (storage) => { createMutedPrStore(storage).set('me', { muted: true, members: [pr] }); });
     await reopen(f.directory, (storage) => {
       assert.deepEqual(createMutedPrStore(storage).member('me', pr.url), pr, 'Unmuting restores the full PR');
     });

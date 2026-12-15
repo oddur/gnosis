@@ -150,7 +150,7 @@ function directive(citation: ChatCitation): string {
  */
 const BRACKET = /(!?)\[([^[\]\n]{1,400})\](?![([:])/g;
 
-function citeLine(line: string): string {
+function citeLine(line: string, visit?: (citation: ChatCitation) => void): string {
   // Inline code spans keep their text: split on backtick runs and only touch the parts outside code.
   const parts = line.split(/(`+[^`]*`+)/);
   return parts
@@ -162,7 +162,12 @@ function citeLine(line: string): string {
             const pieces = inner.split(/\s*[,;]\s*/).filter(Boolean);
             const citations = pieces.map(parseChatCitation);
             if (!citations.length || citations.some((c) => !c)) return whole;
-            return (citations as ChatCitation[]).map(directive).join(' ');
+            const valid = citations as ChatCitation[];
+            if (visit) {
+              valid.forEach(visit);
+              return whole;
+            }
+            return valid.map(directive).join(' ');
           })
     )
     .join('');
@@ -357,4 +362,49 @@ export function hunkNewLines(hunkHeader: string, content: string): Map<number, s
     line++;
   }
   return lines;
+}
+
+export type FileCitation = Extract<ResolvedCitation, { kind: 'file' }>;
+
+/** The answer and its reader must agree about exactly which lines the model saw. */
+export function answerBounds(
+  citable?: Record<string, [number, number][]>,
+  fallback?: (path: string) => CitationBounds | undefined
+) {
+  return citable ? (path: string) => ({ ranges: citable[path] ?? [] }) : fallback;
+}
+
+/** Unique locations in reading order, using the same prose and resolution rules as inline citations. */
+export function chatFileCitations(
+  markdown: string,
+  files: readonly string[],
+  bounds?: (path: string) => CitationBounds | undefined
+) {
+  const sources = new Map<string, FileCitation>();
+  const collect = (parsed: ChatCitation) => {
+    const source = resolveChatCitation(parsed, files, bounds);
+    if (source?.kind !== 'file') return;
+    const key = JSON.stringify([source.path, source.startLine, source.endLine]);
+    if (!sources.has(key)) sources.set(key, source);
+  };
+  if (markdown.includes('[')) mapProseLines(markdown, '[', (line) => citeLine(line, collect));
+  return [...sources.values()];
+}
+
+/** Only preview a complete range from one hunk. Never bridge omitted lines or use the old side. */
+export function patchExcerpt(patch: string | undefined, start: number, end: number): string | undefined {
+  if (!patch || start < 1 || end < start) return;
+  const lines: string[] = [];
+  let line: number | undefined;
+  for (const row of patch.split('\n')) {
+    if (row.startsWith('@@ ')) {
+      if (lines.length) return;
+      const range = hunkNewRange(row);
+      line = range && range[0] <= start && end <= range[1] ? range[0] : undefined;
+    } else if (line !== undefined && (row.startsWith(' ') || row.startsWith('+'))) {
+      if (line >= start) lines.push(row.slice(1));
+      if (line === end) return lines.join('\n');
+      line++;
+    }
+  }
 }

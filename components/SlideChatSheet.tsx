@@ -9,6 +9,8 @@ import type { ChatCitationSource } from './ChatCitation';
 import type { ChatMessage } from '@/lib/use-slide-chat';
 import type { ChatTraceStep } from '@/lib/chat-trace';
 
+export const topicQuestionKey = (topic: string) => `chat-input:${topic}`;
+
 const MIN_WIDTH = 300;
 const MAX_WIDTH = 700;
 const DEFAULT_WIDTH = 460;
@@ -105,7 +107,7 @@ export function SlideChatSheet({
   onQuotedCodeConsumed,
   onQuoteSelection,
 }: Props) {
-  const [input, setInput] = useSessionDraft(`chat-input:${slideId ?? slideTitle}`, '');
+  const [input, setInput] = useSessionDraft(topicQuestionKey(slideId ?? slideTitle), '');
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dragging = useRef<{ id: number; target: HTMLButtonElement; cursor: string; select: string } | null>(null);

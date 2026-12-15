@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { examplePatch, exampleReviews } from '../lib/example-reviews';
 import {
   initialSetup,
   normalizeSetup,
@@ -279,4 +280,20 @@ void test('onboarding applies repository overrides and retains unwatched reposit
   assert.equal(saved.repositorySettings['org/old'].color, 'blue');
   assert.equal(saved.repositoryBriefingDailyLimit, 8);
   assert.deepEqual(normalizeSetup(draft).repositorySettings, saved.repositorySettings);
+});
+
+void test('sample reviews have distinct IDs and line notes on the added code in each unified diff', () => {
+  assert.equal(new Set(exampleReviews.map(review => review.number)).size, exampleReviews.length);
+  for (const review of exampleReviews) {
+    assert.ok(review.files.length > 0);
+    for (const file of review.files) {
+      const patch = examplePatch(file);
+      const lines = file.content.split('\n');
+      const before = lines.filter(line => !line.startsWith('+'));
+      const after = lines.filter(line => !line.startsWith('-'));
+      assert.equal(patch.hunkHeader, `@@ -1,${before.length} +1,${after.length} @@`);
+      assert.equal(after[file.line - 1], '+' + patch.code, file.path);
+      assert.ok(patch.code.trim());
+    }
+  }
 });

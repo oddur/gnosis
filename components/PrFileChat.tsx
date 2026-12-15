@@ -1,6 +1,9 @@
-import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { Suspense, useCallback, useMemo, useEffect, useRef, useState, type RefObject } from 'react';
 import { chatSuggestions } from '../lib/chat-context';
-import { MessageSquareCode } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChatSources, SourceButton } from './ChatSources';
+import type { FileCitation } from '../lib/chat-citations';
+import { FileCode2, MessageSquareCode } from 'lucide-react';
 import { answerSuggestion, type ChatAnswerSuggestion } from '../lib/suggestions';
 import { Button } from './ui/button';
 import { CommitBadge } from './EntityBadge';
@@ -20,7 +23,14 @@ import type { Preferences } from '../lib/types';
 import type { ChatTraceStep } from '../lib/chat-trace';
 import type { ChatCitationSource } from './ChatCitation';
 
+export function fileConversationId(request: PrFileRequest) {
+  return `${request.stackComparison ? `stack:${request.stackComparison}:` : request.comparison ? 'commit:' : ''}${fileRevisionKey(request.url, request.path, request.baseSha, request.headSha)}`;
+}
+
+export const fileQuestionKey = (conversationId: string) => `file-question:${conversationId}`;
+
 export function PrFileChat(props: {
+  sourcePane?: HTMLDivElement | null;
   request: PrFileRequest;
   preferences: Preferences;
   selection: string;
@@ -64,7 +74,7 @@ export function PrFileChat(props: {
       if (origin.current?.isConnected) origin.current.focus({ preventScroll: true });
     });
   };
-  const key = `${request.stackComparison ? `stack:${request.stackComparison}:` : request.comparison ? 'commit:' : ''}${fileRevisionKey(request.url, request.path, request.baseSha, request.headSha)}`;
+  const key = fileConversationId(request);
   // A revision owns its composer and async draft updates, even during file navigation.
   return (
     <FileConversation
@@ -80,6 +90,7 @@ export function PrFileChat(props: {
   );
 }
 function FileConversation({
+  sourcePane,
   request,
   preferences,
   selection,
@@ -91,6 +102,7 @@ function FileConversation({
   textareaRef,
   onComposerReady,
 }: {
+  sourcePane?: HTMLDivElement | null;
   request: PrFileRequest;
   preferences: Preferences;
   selection: string;
@@ -103,7 +115,23 @@ function FileConversation({
   onComposerReady: () => void;
 }) {
   const chat = useFileChat(conversationId);
-  const [question, setQuestion] = useSessionDraft(`file-question:${conversationId}`, '');
+  const [reader, setReader] = useState<{ id: string; sources: FileCitation[]; trigger: HTMLButtonElement }>();
+  const closeReader = () => {
+    setReader(undefined);
+    requestAnimationFrame(() => reader?.trigger.focus({ preventScroll: true }));
+  };
+  const links = useMemo<ChatCitationSource | undefined>(
+    () =>
+      citations && {
+        ...citations,
+        open: (target) => {
+          setReader(undefined);
+          citations.open?.(target);
+        },
+      },
+    [citations]
+  );
+  const [question, setQuestion] = useSessionDraft(fileQuestionKey(conversationId), '');
   const [dismissedSelection, setDismissedSelection] = useState<string | null>(null);
   // Code selected in an answer's diff replaces the selection from Changes until it is sent or removed.
   const [answerQuote, setAnswerQuote] = useState('');
@@ -129,97 +157,129 @@ function FileConversation({
     void chat.send({ ...context, question: value.trim(), selection: quote });
   };
   return (
-    <ChatPanel
-      className="changes-chat"
-      surface="file"
-      label="Ask about this file"
-      onClose={onClose}
-      contextTitle={request.path}
-      context={
-        <>
-          {request.path} ·{' '}
-          {(request.comparison || request.stackComparison) && (
-            <>
-              <CommitBadge sha={request.baseSha} /> →{' '}
-            </>
-          )}
-          <CommitBadge sha={request.headSha} />
-        </>
-      }
-    >
-      <Suspense fallback={<ChatConversationFallback />}>
-        <LazyChatConversation
-          conversationId={conversationId}
-          messages={chat.messages}
-          busy={chat.busy}
-          onRetry={(id) => void chat.retry(context, id)}
-          onOpenTraceStep={onOpenTraceStep}
-          citations={citations}
-          answerActions={
-            onUseSuggestion && !request.comparison && !request.stackComparison
-              ? (_message, index) => {
-                  const suggestion = answerSuggestion(chat.messages, index, request.path);
-                  return (
-                    suggestion && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        data-use-as-suggestion
-                        title="Put this answer’s code in a comment on the selected lines, as an unsaved draft"
-                        onClick={() => onUseSuggestion(suggestion)}
-                      >
-                        <MessageSquareCode size={14} aria-hidden="true" />
-                        Use as suggestion
-                      </Button>
-                    )
-                  );
-                }
-              : undefined
-          }
-          onAskAboutSelection={(code) => {
-            setAnswerQuote(code);
-            textareaRef.current?.focus({ preventScroll: true });
-          }}
-          empty={
-            <div className="chat-suggestions" role="group" aria-label="Suggested questions">
-              {chatSuggestions({ path: request.path, selection: !!quote }).map((text) => (
-                <button className="chat-suggestion" key={text} onClick={() => send(text)}>
-                  {text}
-                </button>
-              ))}
-            </div>
-          }
-        />
-      </Suspense>
-      <Suspense fallback={<ChatComposerFallback />}>
-        <LazyChatComposer
-          id="changes-question"
-          textareaRef={textareaRef}
-          value={question}
-          onChange={setQuestion}
-          onSend={() => send()}
-          busy={chat.busy}
-          onStop={chat.stop}
-          label="Your question"
-          quote={quote}
-          quotePath={request.path}
-          onRemoveQuote={() => {
-            if (answerQuote) setAnswerQuote('');
-            else setDismissedSelection(selection);
-          }}
-          model={model}
-          onModelChange={(choice) => {
-            setModel(choice);
-            void rememberChatModel('file', choice).catch(() => {});
-          }}
-          contextBudget={contextTokens}
-          onContextBudgetChange={(tokens) => {
-            setBudget(tokens);
-            void rememberChatContextBudget(tokens).catch(() => {});
-          }}
-          onReady={onComposerReady}
-        />
-      </Suspense>
-    </ChatPanel>
+    <>
+      {reader &&
+        sourcePane &&
+        links &&
+        createPortal(
+          <ChatSources key={reader.id} pane={sourcePane} sources={reader.sources} citations={links} onBack={closeReader} />,
+          sourcePane
+        )}
+      <ChatPanel
+        className="changes-chat"
+        surface="file"
+        label="Ask about this file"
+        onClose={onClose}
+        contextTitle={request.path}
+        context={
+          <>
+            <FileCode2 size={14} aria-hidden="true" />
+            <span className="chat-file-path">{request.path}</span>
+            <span>#{request.url.split('/').pop()}</span>
+            {(request.comparison || request.stackComparison) && (
+              <>
+                <CommitBadge sha={request.baseSha} /> →{' '}
+              </>
+            )}
+            <CommitBadge sha={request.headSha} />
+          </>
+        }
+      >
+        <Suspense fallback={<ChatConversationFallback />}>
+          <LazyChatConversation
+            conversationId={conversationId}
+            messages={chat.messages}
+            busy={chat.busy}
+            onRetry={(id) => void chat.retry(context, id)}
+            onOpenTraceStep={
+              onOpenTraceStep &&
+              ((step) => {
+                setReader(undefined);
+                onOpenTraceStep(step);
+              })
+            }
+            citations={links}
+            answerActions={(message, index) => {
+              const suggestion =
+                onUseSuggestion &&
+                !request.comparison &&
+                !request.stackComparison &&
+                answerSuggestion(chat.messages, index, request.path);
+              return (
+                <>
+                  {sourcePane && citations && (
+                    <SourceButton
+                      content={message.content}
+                      citable={message.citable}
+                      citations={citations}
+                      active={reader?.id === message.id}
+                      onShow={(sources, trigger) => setReader({ sources, trigger, id: message.id })}
+                      onBack={closeReader}
+                    />
+                  )}
+                  {suggestion && onUseSuggestion && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-use-as-suggestion
+                      title="Put this answer’s code in a comment on the selected lines, as an unsaved draft"
+                      onClick={() => {
+                        setReader(undefined);
+                        onUseSuggestion(suggestion);
+                      }}
+                    >
+                      <MessageSquareCode size={14} aria-hidden="true" />
+                      Use as suggestion
+                    </Button>
+                  )}
+                </>
+              );
+            }}
+            onAskAboutSelection={(code) => {
+              setAnswerQuote(code);
+              textareaRef.current?.focus({ preventScroll: true });
+            }}
+            empty={
+              <div className="chat-suggestions" role="group" aria-label="Suggested questions">
+                {chatSuggestions({ path: request.path, selection: !!quote }).map((text) => (
+                  <button className="chat-suggestion" key={text} onClick={() => send(text)}>
+                    {text}
+                  </button>
+                ))}
+              </div>
+            }
+          />
+        </Suspense>
+        <Suspense fallback={<ChatComposerFallback />}>
+          <LazyChatComposer
+            id="changes-question"
+            textareaRef={textareaRef}
+            value={question}
+            onChange={setQuestion}
+            onSend={() => send()}
+            busy={chat.busy}
+            onStop={chat.stop}
+            label="Your question"
+            quote={quote}
+            quotePath={request.path}
+            onRemoveQuote={() => {
+              if (answerQuote) setAnswerQuote('');
+              else setDismissedSelection(selection);
+            }}
+            model={model}
+            onModelChange={(choice) => {
+              setModel(choice);
+              void rememberChatModel('file', choice).catch(() => {});
+            }}
+            contextBudget={contextTokens}
+            onContextBudgetChange={(tokens) => {
+              setBudget(tokens);
+              void rememberChatContextBudget(tokens).catch(() => {});
+            }}
+            onReady={onComposerReady}
+          />
+        </Suspense>
+      </ChatPanel>
+    </>
   );
 }

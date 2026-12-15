@@ -1,9 +1,10 @@
 import { RepositoryBadge, PrBadge } from './EntityBadge';
 import { checkSummaryIcons } from '../lib/interface-icons';
 import { checkSummaryState } from '../lib/check-summary';
-import { MessageSquare } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { MessageSquare, RefreshCw, Reply, UserRound } from 'lucide-react';
 import { GitHubAuthor } from './GitHubAuthor';
-import type { ReviewSubject } from '../lib/workbench';
+import type { QueueItem, ReviewSubject } from '../lib/workbench';
 import { useQueueSignals } from '../lib/use-queue-signals';
 import { prCommentTotal, QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
 import { timeAgo } from '../lib/utils';
@@ -80,8 +81,23 @@ export function SubjectSignalWords({ subject, account }: { subject: ReviewSubjec
   return <span ref={ref}>{[checkWords, leadLabel].filter(Boolean).join(' · ')}</span>;
 }
 
-export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewSubject; account: string | null; onChecks?: () => void }) {
-  const { ref, values, state, stale, checkLabel, checkDescription, groups, readiness, lead, rest, stacked } = useSubjectSignals(subject, account);
+const updateDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const attentionLabels = {
+  updated: { icon: RefreshCw, label: 'Updated' },
+  requested: { icon: UserRound, label: 'Review requested' },
+  reply: { icon: Reply, label: 'Needs reply' },
+};
+
+export function QueueMetadata({ dense, subject, account, onChecks, attention, markers, children }: {
+  subject: ReviewSubject;
+  account: string | null;
+  onChecks?: () => void;
+  attention?: QueueItem['attention'] | 'reply';
+  dense: boolean;
+  markers: ReactNode;
+  children?: ReactNode;
+}) {
+  const { ref, values, state, stale, checkLabel, checkDescription, groups, readiness, lead, leadLabel, rest, stacked } = useSubjectSignals(subject, account);
   const member = subject.members[0];
   const stack = subject.kind === 'stack';
   const CheckIcon = checkSummaryIcons[state];
@@ -90,40 +106,40 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
     (m) => prCommentTotal(m, values.find((v) => v.url === m.url && v.headSha === m.headSha))
   );
   const comments = counts.every((n) => n !== undefined) ? counts.reduce<number>((n, count) => n + count, 0) : undefined;
-  const timestamp = stack
-    ? subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt)
-    : member.createdAt;
+  const updated = subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt);
+  const age = Number.isFinite(Date.parse(updated)) ? timeAgo(updated) : null;
+  const author = subject.members.every(m => m.author === member.author) ? member.author : null;
+  // A specific review decision or blocker takes priority over an inbox reason. Preserve the full verdict in the tooltip.
+  const reason = attention && attention !== 'other' && (!lead || (lead.kind === 'readiness' && readiness.ready && !readiness.stale))
+    ? attentionLabels[attention] : null;
   const note = rest.length ? `Also: ${rest.join(', ')}.` : undefined;
   const own = !!account && subject.members.some((m) => m.author.toLowerCase() === account.toLowerCase());
   return (
     <div ref={ref} className="queue-metadata">
       <div className="queue-metadata-line">
-        {/* Plain facts in one quiet run of text. Only the time truncates (#549), then the repository name in the
-            middle: the PR badge and the author stay whole, so nothing focusable is hidden. */}
         <div className="queue-meta">
           <RepositoryBadge repo={member.repo} />
-          <span className="queue-meta-separator" aria-hidden="true" />
-          {!stack && <><PrBadge url={member.url} number={member.number} title={member.title} />{' '}</>}
-          <span className="queue-pr-when">
-            {stack ? `${subject.members.length} PRs in stack · updated ` : 'opened '}
-            <time dateTime={timestamp} title={new Date(timestamp).toLocaleString()}>
-              {timeAgo(timestamp)}
-            </time>
-          </span>
-          {!stack && (
-            <>{' '}<span className="queue-pr-author">
-              by <GitHubAuthor login={member.author} />
-            </span></>
-          )}
+          {!stack && <>
+            {!dense && <PrBadge url={member.url} number={member.number} title={member.title} />}
+            <span className="sr-only"> opened {timeAgo(member.createdAt)} by </span>
+          </>}
+          {author && <>
+            <span className="queue-meta-separator" aria-hidden="true" />
+            <span className="queue-pr-author"><GitHubAuthor login={author} /></span>
+          </>}
+          {children}
         </div>
-        <span className="queue-meta-spacer" aria-hidden="true" />
         {/* Signals line up down the list: status, checks, comments. Red is for what blocks you or others now (#690):
             on a row with none of your PRs, a failing check or a blocked merge is the author's to fix, in neutral ink. */}
         <div className="queue-signals" data-severity={own ? 'own' : 'others'}>
-          {/* With no lead (only defaults), the cell takes no room: its words are for assistive technology only. */}
-          <span className={`queue-status-line${lead ? '' : ' is-quiet'}`} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
+          <span className="queue-markers">{markers}</span>
+          {/* Keep the column even when there is no lead. Defaults are only announced to assistive technology. */}
+          <span className={`queue-status-line${lead || reason ? '' : ' is-quiet'}`} data-reason={reason ? attention : undefined} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
+            {reason && <span className="queue-reason" title={[reason.label, leadLabel, note].filter(Boolean).join(' · ')}>
+              <reason.icon size={14} aria-hidden="true" /><span>{reason.label}</span>
+            </span>}
             {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} labelInTitle />}
-            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} labelInTitle />}
+            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} compact />}
             {rest.length > 0 && <span className="sr-only">{lead ? note : `${rest.join(', ')}.`}</span>}
           </span>
           <CheckControl onClick={onChecks}
@@ -147,6 +163,9 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
             )}
           </span>
         </div>
+        {age ? <time className="queue-updated" dateTime={updated} title={`Updated ${new Date(updated).toLocaleString()}`} aria-label={`Updated ${age}`}>
+          {age === 'just now' ? 'now' : age.endsWith(' ago') ? age.slice(0, -4) : updateDate.format(new Date(updated))}
+        </time> : <span className="queue-updated" aria-label="Update time unavailable">—</span>}
       </div>
     </div>
   );

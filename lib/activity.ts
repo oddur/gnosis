@@ -36,6 +36,8 @@ export interface ActivityTask {
   reviewId?: string;
   slideId?: string;
   subjectId?: string;
+  /** A single PR the task belongs to. Stacks and local tasks have no such destination. */
+  prUrl?: string;
   /** Conflict workspace URL during preparation, session ID for later operations. */
   conflictTarget?: string;
   canCancel: boolean;

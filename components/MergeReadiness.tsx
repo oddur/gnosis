@@ -21,19 +21,26 @@ function readinessIcon(readiness: MergeReadiness) {
             : CircleHelp;
 }
 
-export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date', note, labelInTitle = false }: {
+export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date', note, compact = false }: {
   readiness: MergeReadiness;
   reviewStatusShown?: boolean;
   staleLabel?: string;
   /** A last sentence for the tooltip, such as the statuses a queue row does not show. */
   note?: string;
-  /** Start the tooltip with the label, for places that can hide the label's words (narrow queue rows). */
-  labelInTitle?: boolean;
+  /** Use short queue labels and keep the full verdict in the tooltip. */
+  compact?: boolean;
 }) {
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
+  const label = readinessLabel(readiness, staleLabel);
+  const compactBlockers = compact && !readiness.stale && readiness.label === 'Stack has merge blockers';
+  const shortLabel = compact && !readiness.stale && (
+    compactBlockers ? (readiness.blockedCount ? `${readiness.blockedCount} blocked` : 'Blocked') :
+    readiness.label === 'Merge conflicts' ? 'Conflicts' :
+    readiness.label === 'Checks need attention' ? 'Check issues' : null
+  );
   const description = [
-    labelInTitle ? `${readinessLabel(readiness, staleLabel)}${readiness.blockedCount ? ` · ${readiness.blockedCount} blocked` : ''}.` : '',
+    compact ? `${label}${readiness.blockedCount ? ` · ${readiness.blockedCount} blocked` : ''}.` : '',
     ...readiness.details,
     readiness.checkedAt ? `Last checked ${new Date(readiness.checkedAt).toLocaleString()}.` : '',
     note ?? '',
@@ -41,8 +48,8 @@ export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabe
   return (
     <><span className={`merge-readiness-badge is-${readiness.tone}`} title={description}>
       <Icon size={14} aria-hidden="true" />
-      <span>{readinessLabel(readiness, staleLabel)}</span>
-    </span>{!!readiness.blockedCount && <span className="merge-readiness-blocked">{readiness.blockedCount} blocked</span>}</>
+      <span>{shortLabel || label}</span>
+    </span>{!!readiness.blockedCount && !compactBlockers && <span className="merge-readiness-blocked">{readiness.blockedCount} blocked</span>}</>
   );
 }
 
@@ -96,7 +103,9 @@ function ReadinessChipPopover({ readiness, label, Icon, sourced = false, open: c
       <Popover.Trigger asChild>
         <button type="button" className={`merge-readiness-badge merge-readiness-chip is-${readiness.tone}`} aria-label={`${label}${sourced ? ', as GitHub reports it' : ''}. Merge readiness details`}>
           <Icon size={14} aria-hidden="true" />
-          <span>{label}</span>
+          {label === 'All open PRs meet merge requirements' ? (
+            <span><span className="sr-only">{label}</span><span aria-hidden="true">Requirements met</span></span>
+          ) : <span>{label}</span>}
           {sourced && !label.includes('GitHub') && <span className="merge-readiness-source" aria-hidden="true">GitHub</span>}
           {!!readiness.blockedCount && <span className="merge-readiness-blocked">{readiness.blockedCount} blocked</span>}
           <ChevronDown size={12} aria-hidden="true" className="merge-readiness-chevron" />

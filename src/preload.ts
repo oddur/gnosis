@@ -291,7 +291,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('workbench-snapshot', withSignals),
   workbenchRenameStack: (id: string, name: string, account?: string): Promise<WorkbenchQueue> =>
     ipcRenderer.invoke('workbench-rename-stack', id, name, account),
-  workbenchMutePrs: (request: MutePrRequest): Promise<WorkbenchQueue> =>
+  workbenchMutePrs: (request: MutePrRequest): Promise<WorkbenchQueue & { unmuteUndo?: string }> =>
     ipcRenderer.invoke('workbench-mute-prs', request),
   workbenchSnoozePrs: (request: SnoozeRequest): Promise<SnoozeResult<WorkbenchQueue>> =>
     ipcRenderer.invoke('workbench-snooze-prs', request),
@@ -312,6 +312,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   generateExplainer: (req: GenerateExplainerRequest): Promise<InteractiveExplainer> =>
     ipcRenderer.invoke('generate-explainer', req),
   cancelExplainer: (req: GenerateExplainerRequest): Promise<void> => ipcRenderer.invoke('cancel-explainer', req),
+  getExplanationPatch: (req: import('../lib/explanation-options').ExplanationPreviewRequest): Promise<string | undefined> =>
+    ipcRenderer.invoke('explanation-file-patch', req),
   getExplanationSetup: (req: GenerateReviewRequest): Promise<import('../lib/explanation-options').ExplanationSetup> =>
     ipcRenderer.invoke('explanation-setup', req),
   onExplanationSetupUpdate: (callback: (update: import('../lib/explanation-options').ExplanationSetupUpdate) => void) => {
@@ -860,21 +862,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     repoPath: string,
     baseRef: string,
     headRef: string
-  ): Promise<
-    | {
-        ok: true;
-        baseSha: string;
-        headSha: string;
-        mergeBase: string | null;
-        changedFileCount: number;
-      }
-    | {
-        ok: false;
-        reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-        message: string;
-        ref?: string;
-      }
-  > => ipcRenderer.invoke('validate-local-repo', repoPath, baseRef, headRef),
+  ): Promise<import('../lib/types').ValidateLocalRepoResult> => ipcRenderer.invoke('validate-local-repo', repoPath, baseRef, headRef),
   platform: process.platform,
   isPackaged: process.env.APP_IS_PACKAGED === '1',
   /** The scheme for links this build produces and accepts: `gnosis`, or `gnosis-dev` in development. */

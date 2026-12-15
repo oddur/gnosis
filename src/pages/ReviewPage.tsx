@@ -1,3 +1,8 @@
+import { useDockAction, useDockReader } from '../../components/ReviewDock';
+import { useDockReview } from '../../components/ReviewDrawer';
+import { createPortal } from 'react-dom';
+import { StackReviewSlot } from '../../lib/pr-header-review';
+import { settledObserver } from '../../lib/resize-activity';
 import { activeWorkspaceRoot } from '../../lib/workspace-navigation';
 import { explanationFileRule } from '../../lib/hunk-tags-changes';
 import { useFileKindOverrides } from '../../lib/use-raw-file-filters';
@@ -20,18 +25,19 @@ import { rememberCommandDestination } from '../../lib/command-recents';
 import { findReviewBlock, findReviewLine, openReviewLine } from '../../components/ReviewDiff';
 import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
-import { useSessionDraft } from '../../lib/session-drafts';
+import { useSessionDraft, useSessionDraftId } from '../../lib/session-drafts';
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
 import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, Bot, FileDown, Link2, Share2, X } from 'lucide-react';
+import { ArrowLeft, Bot, FileDown, Link2, Share2, TextQuote, X } from 'lucide-react';
 import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
 import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
 import { EntryActions } from '../../components/EntryActions';
+import type { SnapshotCode } from '../../lib/explanation-snapshot';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
 import { ShareLinkDialog, type ShareLinkActions } from '../../components/ShareLinkDialog';
 import { Button } from '../../components/ui/button';
@@ -50,7 +56,8 @@ import { subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
-import { SlideChatSheet } from '../../components/SlideChatSheet';
+import { SlideChatSheet, topicQuestionKey } from '../../components/SlideChatSheet';
+import { useWorkspaceNavigation } from '../../lib/workspace-navigation';
 import { SettingsDialog } from '../../components/SettingsDialog';
 import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
@@ -125,6 +132,7 @@ interface Props {
   versions?: { list: { id: string; number: number; savedAt: string }[]; current: string; onSelect: (id: string) => void };
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
+  draftStopped?: boolean;
   /**
    * "Since you read" (lib/since-read.ts, components/PrExplanation.tsx): what changed since the version the reader
    * last opened, and how many commits ago that was. Absent without one.
@@ -136,6 +144,39 @@ interface Props {
   onShowActivity: () => void;
   /** Main saved into this explanation (Write Brief): load it again, whichever version it is. Rejects when it can't. */
   onExplanationSaved?: (reviewId: string) => Promise<void>;
+}
+
+// A citation in a shadow diff can have several scrollable ancestors above the reader.
+// Move only the document, and leave an already visible line next to its explanation.
+function revealReaderTarget(file: HTMLElement, target: HTMLElement) {
+  const scroller = file.closest<HTMLElement>('.explanation-document');
+  if (!scroller) return;
+  const view = scroller.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  if (rect.top >= view.top + 12 && rect.bottom <= view.bottom - 12) return;
+  const inset = target === file ? 12 : Math.max(0, (view.height - rect.height) / 2);
+  scroller.scrollTop += rect.top - view.top - inset;
+}
+
+// The selected line can move below the fold when chat stacks code beneath prose. Re-resolve
+// the diff row after layout changes without stealing focus from chat. Reader input wins.
+function followReaderLine(file: HTMLElement, path: string, line: number, side?: DiffSide) {
+  const scroller = file.closest<HTMLElement>('.explanation-document');
+  if (!scroller) return;
+  const observer = settledObserver(() => {
+    if (!scroller.clientHeight || !file.isConnected) return;
+    const row = findReviewLine(file, path, line, side);
+    if (row) revealReaderTarget(file, row);
+  });
+  const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+  const stop = () => {
+    observer.disconnect();
+    for (const event of inputs) scroller.removeEventListener(event, stop, true);
+  };
+  for (const event of inputs) scroller.addEventListener(event, stop, { capture: true, passive: true });
+  observer.observe(scroller);
+  observer.observe(file);
+  return stop;
 }
 
 // Per-check "done" marks inside the "What to check" callout. Same
@@ -173,8 +214,9 @@ function ReviewPageContent({
   regenerateBlocked,
   versions,
   onShowDraftProgress,
+  draftStopped,
   sinceRead,
-  initialSlideId,
+  initialSlideId: requestedSlide,
   commandDestination,
   exploreInitially,
   onShowActivity,
@@ -193,6 +235,9 @@ function ReviewPageContent({
   const appliedReview = useRef(initialReview);
   useEffect(() => {
     if (appliedReview.current !== initialReview) {
+      // An earlier topic can finish while a later one is on screen. Take the anchor before
+      // replacing its placeholder, including the final swap from draft to saved explanation.
+      if (appliedReview.current.draft && active) reader.current?.preservePosition();
       appliedReview.current = initialReview;
       setReview(initialReview);
     }
@@ -206,10 +251,23 @@ function ReviewPageContent({
   // Viewed by parts (#564): with Focused sections, a section's checkbox marks only its part of a file.
   const viewedParts = useViewedParts(review, viewedFiles, setFileViewed);
   const reader = useRef<ExplanationReaderHandle>(null);
+  const dock = useDockReader(reader, active);
   const reviewRoot = useRef<HTMLDivElement>(null);
   const [inlineExplanationNotice, setInlineExplanationNotice] = useState('');
   const readingSection = useRef(0);
   const positionId = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
+  // Land on the first readable topic once. Later arrivals, even earlier in the plan, never
+  // become a new navigation command. A returning reader already has a position to restore.
+  const [draftStart] = useState(() => {
+    if (!initialReview.draft || commandDestination) return undefined;
+    try {
+      if (readReviewState(explanationPositionKey(positionId, 'reading'))) return undefined;
+    } catch {
+      // The reading position is optional.
+    }
+    return initialReview.slides.find((slide) => !slide.draftStatus)?.id;
+  });
+  const initialSlideId = requestedSlide ?? draftStart;
   const [currentSlide, setCurrentSlide] = useState(() => {
     try {
       const saved = readReviewState(explanationPositionKey(positionId, 'inspected'));
@@ -218,7 +276,7 @@ function ReviewPageContent({
     } catch {
       /* Older reviews use their previous topic position. */
     }
-    if (initialSlideId) return initialReview.slides.find((s) => s.id === initialSlideId)?.slideNumber ?? 1;
+    if (initialSlideId) return Math.max(1, initialReview.slides.findIndex((s) => s.id === initialSlideId) + 1);
     try {
       const saved = Number(
         localStorage.getItem(`gnosis-position:${subjectForReview(initialReview)}:${initialReview.reviewId}`) ?? 0
@@ -246,16 +304,36 @@ function ReviewPageContent({
     }
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  useSettingsShortcut(() => setSettingsOpen(true), active && !embedded);
+  const workspace = useWorkspaceNavigation();
+  const openSettings = () => workspace?.openSettings ? workspace.openSettings('review') : setSettingsOpen(true);
+  useSettingsShortcut(openSettings, active && !embedded);
   const [currentLogin, setCurrentLogin] = useState<string | null>(null);
   const [freshness, setFreshness] = useState<FreshnessResult | null>(null);
-  const [chatOpen, setChatOpen] = useSessionDraft('chat-open', false);
+  const [chatRequested, setChatOpen] = useSessionDraft('chat-open', false);
+  const chatOpen = chatRequested && (dock?.panel === undefined || dock.panel === 'chat');
+  useEffect(() => {
+    if (dock?.panel === null && chatRequested) setChatOpen(false);
+  }, [dock?.panel, chatRequested, setChatOpen]);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
+  const selectPanel = dock?.select;
   const openChat = useCallback(() => {
+    selectPanel?.('chat');
     setChatOpen(true);
     setChatFocusRequest((request) => request + 1);
-  }, [setChatOpen]);
-  const [chatQuotedCode, setChatQuotedCode] = useState<string | null>(null);
+  }, [selectPanel, setChatOpen]);
+  const [shorter, setShorter] = useSessionDraft('explanation-shorter', false);
+  // Like the composer draft, a pending quote belongs to the topic that supplied it.
+  const [chatQuotes, setChatQuotes] = useState(() => new Map<string, string>());
+  const topicKey = (index: number) => `${positionId}:${review.slides[index - 1]?.id}`;
+  function setChatQuote(index: number, code: string | null) {
+    const key = topicKey(index);
+    setChatQuotes((previous) => {
+      const next = new Map(previous);
+      if (code) next.set(key, code);
+      else next.delete(key);
+      return next;
+    });
+  }
   // The topic chat's model: its own choice from the prompt input, else the chat model preference.
   const [chatModel, setChatModel] = useState<ChatModelChoice>(() => rememberedChatModel(initialPreferences, 'topic'));
   const [pickedContextTokens, setChatContextTokens] = useState<number>();
@@ -270,8 +348,7 @@ function ReviewPageContent({
   const diffAppearance = useDiffAppearance(prefs?.diffAppearance);
   const kindOverrides = useFileKindOverrides();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const [delivery, setDelivery] = useState<{ mode: 'link' | 'file'; code?: SnapshotCode }>();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useSessionDraft('explore-open', exploreInitially ?? false);
   const generatingExplainers = useRef(new Set<string>());
@@ -380,6 +457,14 @@ function ReviewPageContent({
       }
     },
   });
+  useDockReview(active && review.snapshot?.subject.kind === 'stack', sharedReview.header);
+  const resumeChat = () => {
+    if (!chatRequested) setCurrentSlide(readingSection.current || 1);
+    setExploreOpen(false);
+    openChat();
+  };
+  const questionId = useSessionDraftId(topicQuestionKey(topicKey(currentSlide)));
+  useDockAction('chat', active && review.slides.length > 0, resumeChat, { draftId: chatRequested ? questionId : undefined });
   useEffect(() => {
     if (showSubmitDialog) {
       sharedReview.openReview();
@@ -461,6 +546,7 @@ function ReviewPageContent({
     setChatModel(rememberedChatModel(initialPreferences, 'topic'));
     setDiffLayout(initialPreferences.diffLayout);
   }, [initialPreferences]);
+  const previousCodeTheme = useRef(initialPreferences?.codeTheme);
   useEffect(() => {
     let cancelled = false;
     const writesAtLoad = preferenceWrites.current;
@@ -470,6 +556,12 @@ function ReviewPageContent({
         // Parent preferences seed an instant render, but may predate changes saved
         // in a previous review. Do not let this refresh overwrite a newer edit.
         if (cancelled || writesAtLoad !== preferenceWrites.current) return;
+        if (previousCodeTheme.current && previousCodeTheme.current !== p.codeTheme) {
+          void window.electronAPI.reRenderHunks(review).then(updated => {
+            if (!cancelled) setReview(updated);
+          }).catch(() => toast.add({ type: 'error', title: 'Could not refresh code colors' }));
+        }
+        previousCodeTheme.current = p.codeTheme;
         setPrefs(p);
         setChatModel(rememberedChatModel(p, 'topic'));
         setDiffLayout(p.diffLayout);
@@ -541,13 +633,13 @@ function ReviewPageContent({
     void writeReviewState(explanationPositionKey(positionId, 'inspected'), currentSlide).catch(() => {});
   }, [positionId, currentSlide]);
   useEffect(() => {
-    if (chatOpen || exploreOpen) {
+    if (chatRequested || exploreOpen) {
       if (!focusBeforeTool.current) focusBeforeTool.current = document.activeElement as HTMLElement;
     } else {
       focusBeforeTool.current?.focus({ preventScroll: true });
       focusBeforeTool.current = null;
     }
-  }, [chatOpen, exploreOpen]);
+  }, [chatRequested, exploreOpen]);
 
   useEffect(() => {
     // Local reviews have no remote PR to poll or describe — skip both calls.
@@ -653,7 +745,7 @@ function ReviewPageContent({
   function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
     setCurrentSlide(section);
     setExploreOpen(false);
-    reader.current?.showCode(section);
+    reader.current?.showCode(section, filePath ? { filePath, line } : undefined);
     if (!filePath) return;
     setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
@@ -703,7 +795,8 @@ function ReviewPageContent({
   );
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
+    if (!active || !codeTarget || inspectedTarget.current === codeTarget.nonce) return;
+    let stopFollowing: (() => void) | undefined;
     let tries = 0;
     const timer = setInterval(() => {
       // A section can show a file in more than one block (lib/slide-file-groups.ts): the one that holds the line.
@@ -720,7 +813,9 @@ function ReviewPageContent({
         if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side)) return;
         if (target) {
           inspectedTarget.current = codeTarget.nonce;
-          target.scrollIntoView({ block: 'center' });
+          revealReaderTarget(file, target);
+          if (codeTarget.line)
+            stopFollowing = followReaderLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side);
           // A line gets the same "here" as a jump in Changes (lib/diff-here.ts); a whole file, a brief wash.
           if (target.matches('[data-line]')) markHere([target]);
           else {
@@ -738,14 +833,17 @@ function ReviewPageContent({
         // A line that never showed (a jump from a gap, #563): land on its block.
         if (file && codeTarget.line && inspectedTarget.current !== codeTarget.nonce) {
           inspectedTarget.current = codeTarget.nonce;
-          file.scrollIntoView({ block: 'start' });
+          revealReaderTarget(file, file);
           file.tabIndex = -1;
           file.focus({ preventScroll: true });
         }
       }
     }, 50);
-    return () => clearInterval(timer);
-  }, [codeTarget]);
+    return () => {
+      clearInterval(timer);
+      stopFollowing?.();
+    };
+  }, [codeTarget, active]);
   const commentCallbacks = useMemo(
     () => ({ onAddComment: addComment, onRemoveComment: removeComment, onEditComment: editComment }),
     [addComment, removeComment, editComment]
@@ -1019,7 +1117,7 @@ function ReviewPageContent({
         label: 'Open settings',
         group: 'Anywhere',
         keywords: 'preferences config theme font',
-        perform: () => setSettingsOpen(true),
+        perform: openSettings,
       },
       {
         id: 'back',
@@ -1073,12 +1171,9 @@ function ReviewPageContent({
     if (!active || !target || target.reviewId !== review.reviewId || consumedCommand === commandDestination.nonce)
       return;
     setConsumedCommand(commandDestination.nonce);
-    const index =
-      target.slideId === 'overview'
-        ? 0
-        : target.slideId
-          ? review.slides.find((s) => s.id === target.slideId)?.slideNumber
-          : undefined;
+    // A partial update can start at slide-8, but its first new topic is still first in the draft.
+    const match = target.slideId ? review.slides.findIndex((s) => s.id === target.slideId) : -1;
+    const index = target.slideId === 'overview' ? 0 : match >= 0 ? match + 1 : undefined;
     if (index !== undefined) {
       setCurrentSlide(Math.max(1, index));
       handleJumpTo(index);
@@ -1279,8 +1374,42 @@ function ReviewPageContent({
   // The Share button shows for every GitHub explanation, disabled until it is ready (canExport).
   const canShare = !isLocal && !isWorktreeUrl(review.prUrl);
   const shownVersion = versions?.list.find((version) => version.id === versions.current);
+  const stackSlot = useContext(StackReviewSlot);
+  const submission = !isLocal && (
+    <div className="explanation-submission">
+      {sharedReview.controls}
+      {review.snapshot?.subject.kind === 'stack' && (
+        <div className="review-submit-target">
+          <SearchableSelect
+            label="PR for review submission"
+            triggerLabel={stackSlot ? '' : undefined}
+            value={submitUrl}
+            onValueChange={setSubmitUrl}
+            options={review.snapshot.subject.members.map((m) => ({
+              value: m.url, kind: 'pr' as const, pr: m,
+              label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}`,
+            }))}
+          />
+        </div>
+      )}
+    </div>
+  );
   const readerActions = (
     <div className="review-toolbar">
+      <Button
+        className="reader-shorter"
+        variant="ghost"
+        size="sm"
+        aria-label="Shorter explanations"
+        aria-pressed={shorter}
+        title={shorter ? 'Show full explanations' : 'Show just the opening paragraph of longer topics'}
+        onClick={() => {
+          reader.current?.preservePosition();
+          setShorter(!shorter);
+        }}
+      >
+        <TextQuote size={15} aria-hidden="true" /> <span>Shorter</span>
+      </Button>
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
         <label className="inline-explanations-toggle">
           <input
@@ -1288,7 +1417,7 @@ function ReviewPageContent({
             checked={prefs?.showInlineExplanations !== false}
             onChange={(event) => handleShowInlineExplanationsChange(event.target.checked)}
           />
-          Inline explanations
+          <span>Inline explanations</span>
         </label>
         <DiffAppearanceMenu
           layout={diffLayout}
@@ -1300,16 +1429,11 @@ function ReviewPageContent({
       <Button
         variant="outline"
         size="sm"
+        className="explanation-ask"
         title="Ask a question (C)"
-        onClick={() => {
-          if (!chatOpen) {
-            setCurrentSlide(readingSection.current || 1);
-            setExploreOpen(false);
-          }
-          openChat();
-        }}
+        onClick={resumeChat}
       >
-        <WorkbenchIcon name="chat" /> Ask a question
+        <WorkbenchIcon name="chat" /> <span>Ask a question</span>
       </Button>
       {exploreOpen && (
         <button onClick={() => setExploreOpen(false)}>
@@ -1317,20 +1441,7 @@ function ReviewPageContent({
           Close interactive explanation
         </button>
       )}
-      {review.snapshot?.subject.kind === 'stack' && (
-        <div className="review-submit-target ml-auto flex items-center gap-2 text-xs">
-          <SearchableSelect
-            label="PR for review submission"
-            value={submitUrl}
-            onValueChange={setSubmitUrl}
-            options={review.snapshot.subject.members.map((m) => ({
-              value: m.url, kind: 'pr' as const, pr: m,
-              label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}`,
-            }))}
-          />
-        </div>
-      )}
-      {!isLocal && sharedReview.controls}
+      {stackSlot ? createPortal(submission, stackSlot) : submission}
       {versions && shownVersion && (
         <SearchableSelect
           label="Explanation version"
@@ -1349,7 +1460,7 @@ function ReviewPageContent({
         // keeps "Share link…" too. In a narrow reader the label hides and the icon stays (a container query). A
         // disabled button gets no pointer events, so the reason sits on its wrapper's tooltip.
         <span className="explanation-share" title={canExport ? 'Share an encrypted link to this explanation' : 'Share is available once the explanation is ready'}>
-          <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setShareOpen(true)}>
+          <Button variant="outline" size="sm" disabled={!canExport} aria-label="Share" data-share-open="" onClick={() => setDelivery({ mode: 'link' })}>
             <Share2 size={14} aria-hidden="true" />
             <span className="explanation-share-label">Share</span>
           </Button>
@@ -1367,8 +1478,8 @@ function ReviewPageContent({
             ...(canExport
               ? [
                   [
-                    { label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) },
-                    { label: 'Share link…', icon: <Link2 size={14} />, run: () => setShareOpen(true) },
+                    { label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setDelivery({ mode: 'file' }) },
+                    { label: 'Share link…', icon: <Link2 size={14} />, run: () => setDelivery({ mode: 'link' }) },
                   ],
                 ]
               : []),
@@ -1407,11 +1518,11 @@ function ReviewPageContent({
           onSearch={() => (commandCenter ? commandCenter.open() : setPaletteOpen(true))}
           onGettingStarted={onNavigateHome && (() => onNavigateHome({ kind: 'home', onboarding: 'setup' }))}
           onWalkthrough={onNavigateHome && (() => onNavigateHome({ kind: 'home', onboarding: 'tour' }))}
-          onSettings={() => setSettingsOpen(true)}
+          onSettings={openSettings}
           account={{
             login: currentLogin,
             onClick: () =>
-              onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : setSettingsOpen(true),
+              onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : openSettings(),
           }}
         />
       )}
@@ -1449,7 +1560,7 @@ function ReviewPageContent({
           </div>
         </div>
       )}
-      {!embedded && <PRSummaryBanner review={review} onOpenSettings={() => setSettingsOpen(true)} />}
+      {!embedded && <PRSummaryBanner review={review} onOpenSettings={openSettings} />}
 
       {!embedded && freshness && <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId, 'update')} />}
 
@@ -1473,6 +1584,7 @@ function ReviewPageContent({
           <SymbolLinkOverride open={openSymbolHere}>
           <ExplanationReader
             ref={reader}
+            onCancelCodeJump={() => setCodeTarget(undefined)}
             diffAppearance={diffAppearance}
             active={active}
             review={review}
@@ -1497,7 +1609,7 @@ function ReviewPageContent({
             viewedFiles={viewedFiles}
             onReadingSection={(index) => {
               readingSection.current = index;
-              if (!chatOpen && !exploreOpen) setCurrentSlide(index || 1);
+              if (!chatRequested && !exploreOpen) setCurrentSlide(index || 1);
             }}
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
@@ -1505,11 +1617,18 @@ function ReviewPageContent({
             onChangeShape={review.draft || regenerating ? undefined : () => onReReview(review.prUrl, review.reviewId, 'shape')}
             renderSection={(slide, index) =>
               slide.draftStatus ? (
-                <DraftTopic slide={slide} onShowProgress={onShowDraftProgress} />
+                <DraftTopic slide={slide} stopped={draftStopped} onShowProgress={onShowDraftProgress} />
               ) : (
               <SlideView
                 {...sharedSlideProps}
                 presentation="narrative"
+                shorter={shorter}
+                onAskQuestion={(trigger) => {
+                  focusBeforeTool.current = trigger;
+                  setCurrentSlide(index);
+                  setExploreOpen(false);
+                  openChat();
+                }}
                 slide={slide}
                 slideNumber={index}
                 sectionViewed={viewedParts.sectionState(sectionFileLists.at(index - 1) ?? [], index)}
@@ -1538,7 +1657,7 @@ function ReviewPageContent({
                 onAskAboutSelection={(code) => {
                   setCurrentSlide(index);
                   setExploreOpen(false);
-                  setChatQuotedCode(code);
+                  setChatQuote(index, code);
                   openChat();
                 }}
                 // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
@@ -1573,8 +1692,11 @@ function ReviewPageContent({
             embedded
             open={chatOpen}
             focusRequest={chatFocusRequest}
-            onOpenChange={setChatOpen}
-            slideId={`${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}:${review.slides[currentSlide - 1].id}`}
+            onOpenChange={(open) => {
+              selectPanel?.(open ? 'chat' : null);
+              setChatOpen(open);
+            }}
+            slideId={topicKey(currentSlide)}
             slideTitle={review.slides[currentSlide - 1].title}
             reviewFocus={prefs?.reviewSuggestions === false ? null : review.slides[currentSlide - 1].reviewFocus}
             messages={slideChat.getMessages(currentSlide)}
@@ -1606,9 +1728,9 @@ function ReviewPageContent({
               setChatModel(choice);
               void rememberChatModel('topic', choice).catch(() => {});
             }}
-            quotedCode={chatQuotedCode}
-            onQuotedCodeConsumed={() => setChatQuotedCode(null)}
-            onQuoteSelection={setChatQuotedCode}
+            quotedCode={chatQuotes.get(topicKey(currentSlide)) ?? null}
+            onQuotedCodeConsumed={() => setChatQuote(currentSlide, null)}
+            onQuoteSelection={(code) => setChatQuote(currentSlide, code)}
           />
         )}
       </div>
@@ -1625,8 +1747,12 @@ function ReviewPageContent({
 
       {canExport && (
         <>
-          <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} version={exportVersion} actions={exportActions} />
-          <ShareLinkDialog open={active && shareOpen} onOpenChange={setShareOpen} review={review} version={exportVersion} actions={shareActions} />
+          <ExplanationExportDialog open={active && delivery?.mode === 'file'} onOpenChange={open => { if (!open) setDelivery(undefined); }}
+            sessionOpen={active && !!delivery} initialCode={delivery?.code} onSwitch={code => setDelivery({ mode: 'link', code })}
+            review={review} version={exportVersion} actions={exportActions} />
+          <ShareLinkDialog open={active && delivery?.mode === 'link'} onOpenChange={open => { if (!open) setDelivery(undefined); }}
+            sessionOpen={active && !!delivery} initialCode={delivery?.code} onSwitch={code => setDelivery({ mode: 'file', code })}
+            review={review} version={exportVersion} actions={shareActions} />
         </>
       )}
       <ShortcutOverlay open={active && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
@@ -1648,7 +1774,7 @@ export function ReviewPage(props: Props) {
 }
 
 /** A topic that is still being written, shown in place so the reader keeps its order. */
-function DraftTopic({ slide, onShowProgress }: { slide: Slide; onShowProgress?: () => void }) {
+function DraftTopic({ slide, stopped, onShowProgress }: { slide: Slide; stopped?: boolean; onShowProgress?: () => void }) {
   return (
     <div className="draft-topic" data-draft-status={slide.draftStatus}>
       <h2 className="draft-topic-title">{slide.title}</h2>
@@ -1656,7 +1782,7 @@ function DraftTopic({ slide, onShowProgress }: { slide: Slide; onShowProgress?: 
         {slide.draftStatus === 'failed' ? (
           // The error itself is shown once, on the topic's row in the progress.
           <>
-            This topic wasn’t written.
+            {stopped ? 'Generation stopped before this topic was ready.' : 'This topic wasn’t written.'}
             {onShowProgress && (
               <button type="button" onClick={onShowProgress}>
                 See progress

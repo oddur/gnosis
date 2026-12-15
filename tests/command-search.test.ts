@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { paletteExcerpt, paletteSections } from '../lib/command-palette';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -84,6 +85,43 @@ void test('searches saved content by path and prose, ranks exact titles and pres
   assert.equal(searchDocuments(docs, 'starvation').some((h) => h.document.kind === 'insight'), true);
   assert.equal(searchDocuments(docs, 'rqslots')[0].document.kind, 'topic');
 });
+void test('palette sections keep the best match first without folding files into their PR', () => {
+  const docs = reviewDocuments(review, entry, queue);
+  const hits = searchDocuments(docs, 'queue', true);
+  const file = hits.find(h => h.document.kind === 'file')!;
+  const pr = hits.find(h => h.document.kind === 'pr')!;
+  const secondFile = { ...file, document: { ...file.document, id: 'other-file' } };
+  const page = [file, pr, secondFile];
+  const { counts, sections } = paletteSections(page, 'All', false);
+  assert.deepEqual(counts, { All: 3, PRs: 1, Code: 2, Explanations: 0, Comments: 0 });
+  assert.deepEqual(sections.map(s => s.name), ['Code', 'PRs & stacks']);
+  assert.deepEqual(sections[0].groups[0].matches, [file, secondFile]);
+  assert.deepEqual(paletteSections(page, 'PRs', false).sections, [sections[1]]);
+  assert.equal(paletteSections(page, 'Comments', false).sections.length, 0);
+  assert.equal(paletteSections(page, 'All', true).sections[0].groups.length, 1);
+});
+
+void test('palette previews are bounded and use the exact saved slide, file, side and slice', () => {
+  const target = { kind: 'review' as const, reviewId: 'saved', filePath: 'src/queue.ts', slideId: 'topic-1' };
+  const slide = review.slides[0];
+  const hunk = { ...slide.diffHunks[0], content: ' before\n-old\n+new\n after', hunkHeader: '@@ -8,3 +10,3 @@' };
+  const saved = { ...review, slides: [{ ...slide, diffHunks: [hunk] }] };
+  const left = { ...target, side: 'LEFT' as const, line: 9 };
+  assert.deepEqual(paletteExcerpt(saved, left).map(row => [row.number, row.text]), [
+    [8, 'before'], [9, 'old'], [11, 'new'], [10, 'after'],
+  ]);
+  assert.deepEqual(paletteExcerpt(saved, { ...left, side: 'RIGHT' }), []);
+  assert.deepEqual(paletteExcerpt(saved, { ...target, slideId: 'missing' }), []);
+  assert.deepEqual(paletteExcerpt(saved, { ...target, filePath: 'other/queue.ts' }), []);
+  const focused = { ...review, slides: [{ ...slide, diffHunks: [{ ...hunk, lineRanges: [{ start: 2, end: 2 }] }] }] };
+  assert.deepEqual(paletteExcerpt(focused, left), []);
+  assert.deepEqual(paletteExcerpt(focused, target), [{ number: 11, marker: '+', text: 'new' }]);
+  const large = { ...review, slides: [{ ...slide, diffHunks: [{ ...hunk, content: ('+' + 'x'.repeat(500) + '\n').repeat(20) }] }] };
+  const excerpt = paletteExcerpt(large, target);
+  assert.equal(excerpt.length, 8);
+  assert.ok(excerpt.every(row => row.text.length <= 241));
+});
+
 void test('symbol notes are searchable and open their symbol in the first section that shows it', () => {
   const note = { key: 'k1', filePath: 'src/queue.ts', kind: 'function' as const, name: 'release', change: 'modified' as const, side: 'after' as const, start: 1, end: 4 };
   const withNotes = {

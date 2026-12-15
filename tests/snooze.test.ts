@@ -264,8 +264,15 @@ void test('snoozed PRs leave the queue and counts, keep being watched, and Undo 
   assert.equal(undone.queue.snoozedPrs?.length, 0);
   assert.throws(() => workbench.snoozePrs({ action: 'undo', token: result.undo ?? '' }), /no longer be undone/);
   assert.throws(() => workbench.snoozePrs({ action: 'snooze', groups: [[member(1).url]], on: [], until: T0 - 1 }), /future/);
+  const snoozed = workbench.snoozePrs({ action: 'snooze', groups: [[member(1).url]], on: ['activity'] });
+  const muted = workbench.snoozePrs({ action: 'unsnooze', urls: snoozed.urls, mute: true });
+  assert.equal(muted.queue.snoozedPrs?.length, 0);
+  assert.ok(workbench.mutedUrls().has(member(1).url));
+  assert.ok(muted.undo);
+  const resumed = workbench.snoozePrs({ action: 'undo', token: muted.undo });
+  assert.deepEqual(resumed.queue.snoozedPrs, snoozed.queue.snoozedPrs);
+  assert.equal(workbench.mutedUrls().has(member(1).url), false);
   // A signal from GitHub wakes it: it comes back with its reason and one notification.
-  workbench.snoozePrs({ action: 'snooze', groups: [[member(1).url]], on: ['activity'] });
   clock.now = T0 + HOUR;
   workbench.updatePrMetadata({ ...member(1), headSha: 'pushed', updatedAt: new Date(T0 + HOUR).toISOString() });
   const back = workbench.snapshot();

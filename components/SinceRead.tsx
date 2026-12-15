@@ -1,5 +1,8 @@
+import { useRef } from 'react';
+import { ArrowDown, Check, ChevronDown, History, ListFilter } from 'lucide-react';
+import { Popover } from 'radix-ui';
 import { Button } from './ui/button';
-import { sinceReadStrip, type SinceRead } from '../lib/since-read';
+import { sinceReadStrip, type SinceRead, type unreadTopics } from '../lib/since-read';
 
 /**
  * "Since you read" in the Explanation tab (lib/since-read.ts): what changed since the version the reader last opened.
@@ -9,6 +12,8 @@ export interface SinceReadView {
   result: SinceRead;
   /** Commits between the version the reader read and this one, when the PR's commit list says. */
   commits?: number;
+  /** The baseline can predate the immediately preceding version, or no longer be saved. */
+  lastRead?: { number: number; open: () => void };
   /**
    * Each section's Viewed state, in order; undefined for one without files. The strip clears once the reader has read
    * every new and rewritten section in this version (lib/since-read.ts `sectionsNowSeen`).
@@ -31,48 +36,115 @@ export function SinceReadBadge({ change }: { change: 'new' | 'rewritten' }) {
   );
 }
 
-/**
- * The strip at the top of section 0: "Since you read (2 commits ago): 1 new · 2 rewritten · 5 unchanged", Show only
- * changes, and the sections removed since, by title.
- */
+/** Keep the summary above the scrolling reader. A transient list leaves the chat dock available. */
 export function SinceReadStrip({
   view,
+  titles,
+  badges,
+  unread,
+  onNavigate,
   onlyChanges,
   onOnlyChanges,
   canCollapse,
 }: {
   view: SinceReadView;
+  titles: readonly string[];
+  badges: readonly ('new' | 'rewritten' | undefined)[];
+  unread: ReturnType<typeof unreadTopics>;
+  onNavigate: (index: number) => void;
   onlyChanges: boolean;
   onOnlyChanges: (next: boolean) => void;
-  /** Show only changes: not for an explanation of one section, or one rewritten whole. */
   canCollapse: boolean;
 }) {
+  const destination = useRef<number | null>(null);
   const strip = sinceReadStrip(view.result, view.commits);
-  const sections = canCollapse;
+  const { positions, next } = unread;
+  const counts = view.result.kind === 'rewritten'
+    ? [`${titles.length.toLocaleString()} rewritten`]
+    : [...strip.counts, ...(strip.removed ? [`${strip.removed.titles.length.toLocaleString()} removed`] : [])];
+  const pending = new Set(positions);
   return (
-    // A labelled region; only the summary is a live region, so the toggle and the removed list are never announced.
-    <section className="since-read-strip" data-since-read="" aria-label="Since you read">
-      <div className="since-read-strip-line">
-        <p className="since-read-summary" role="status">
-          <strong>{strip.lead}</strong>
-          {strip.counts.length > 0 && `: ${strip.counts.join(' · ')}`}
-        </p>
-        {sections && (
-          <Button
-            variant="outline"
-            size="sm"
-            aria-pressed={onlyChanges}
-            data-since-read-only=""
-            onClick={() => onOnlyChanges(!onlyChanges)}
-          >
-            Show only changes
+    <section className="since-read-strip" data-since-read="" aria-label="Since you last read">
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <Button variant="ghost" size="sm" className="since-read-summary" aria-label="Since you last read" title={strip.lead}>
+            <ChevronDown aria-hidden="true" />
+            <span>Since you last read</span>
+            <span className="since-read-counts">{counts.join(' · ')}</span>
           </Button>
-        )}
-      </div>
-      {strip.removed && (
-        <p className="since-read-removed" data-since-read-removed="">
-          {strip.removed.label}: {strip.removed.titles.join(', ')}
-        </p>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content
+            className="since-read-menu"
+            align="start"
+            sideOffset={6}
+            collisionPadding={12}
+            aria-label="Explanation updates"
+            onCloseAutoFocus={(event) => {
+              // Restore the trigger on Escape. A jump gives focus to the destination heading instead.
+              if (destination.current === null) return;
+              event.preventDefault();
+              onNavigate(destination.current);
+              destination.current = null;
+            }}
+          >
+            <div className="since-read-menu-heading">
+              <strong>{strip.lead}</strong>
+              <span>{counts.join(' · ')}</span>
+            </div>
+            {titles.map((title, i) => {
+              const change = view.result.kind === 'rewritten' ? 'rewritten' : badges[i];
+              if (!change) return null;
+              const index = i + 1;
+              return (
+                <Popover.Close key={index} asChild>
+                  <button type="button" className="since-read-topic" data-since-read-topic={index} onClick={() => { destination.current = index; }}>
+                    {pending.has(index) ? <span className="since-read-dot" role="img" aria-label="Unread" /> : <Check size={14} aria-label="Read" />}
+                    <span>{title}</span>
+                    <SinceReadBadge change={change} />
+                  </button>
+                </Popover.Close>
+              );
+            })}
+            {strip.removed && (
+              <div className="since-read-removed" data-since-read-removed="">
+                <strong>{strip.removed.label}</strong>
+                <ul>{strip.removed.titles.map((title, i) => <li key={i}>{title}</li>)}</ul>
+              </div>
+            )}
+            {view.lastRead && (
+              <Popover.Close asChild>
+                <Button variant="ghost" size="sm" onClick={view.lastRead.open}>
+                  <History aria-hidden="true" /> Open version {view.lastRead.number}
+                </Button>
+              </Popover.Close>
+            )}
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+      <span className="sr-only" role="status">{counts.join(' · ')} · {positions.length} unread</span>
+      {canCollapse && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={onlyChanges}
+          data-since-read-only=""
+          onClick={() => onOnlyChanges(!onlyChanges)}
+        >
+          <ListFilter aria-hidden="true" />
+          {onlyChanges ? 'Show all' : 'Changes only'}
+        </Button>
+      )}
+      {next !== undefined && (
+        <Button
+          size="sm"
+          data-since-read-next={next}
+          title={`Jump to ${titles[next - 1]}`}
+          onClick={() => onNavigate(next)}
+        >
+          <ArrowDown aria-hidden="true" />
+          Next unread <span>{positions.length.toLocaleString()}</span>
+        </Button>
       )}
     </section>
   );

@@ -18,9 +18,9 @@ void app.whenReady().then(async () => {
   const openSettings = async () => {
     await wait("!!document.querySelector('.workspace-menu-trigger')");
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
-    await wait("!!document.querySelector('[role=dialog]')");
+    await wait("!!document.querySelector('[data-workspace-active=true] .settings-workbench [role=tab]')");
     await js(
-      "[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(t=>t.textContent==='Appearance').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"
+      "[...document.querySelectorAll('.settings-workbench [role=tab]')].find(t=>t.textContent==='Appearance').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))"
     );
     await wait("!!document.querySelector('#settings-diff-highlighter')");
   };
@@ -53,6 +53,23 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('#settings-diff-highlighter').value"), 'shiki-js');
     // Exercise an already initialized backend: selecting the other engine must not dispose it.
     await js("import('/tests/fixtures/highlighter-settings.ts').then(m=>m.loadSelectedHighlighter())");
+    await wait("!!document.querySelector('.settings-preview [data-code-theme]')");
+    const font = await js<string>("document.querySelector('#settings-code-font').value");
+    const next = font === 'fira-code' ? 'jetbrains-mono' : 'fira-code';
+    await js(`window.selectOption('#settings-code-font',${JSON.stringify(next)})`);
+    await wait(`window.electronAPI.loadPreferences().then(p=>p.codeFont===${JSON.stringify(next)})`);
+    await wait("!!document.querySelector('.settings-footer button:not(:last-child):enabled')");
+    await js("document.querySelector('.settings-changed').click()");
+    await wait("!!document.querySelector('.settings-results section button')");
+    await js("document.querySelector('.settings-results section button').click()");
+    await wait("!!document.querySelector('.settings-preview [data-code-theme]')");
+    await js("document.querySelector('.settings-footer button').click()");
+    await wait(`document.querySelector('#settings-code-font').value===${JSON.stringify(font)}`);
+    await js("document.querySelector('.workspace-tab:not([data-active=true]) [role=tab]').click()");
+    await wait("!!document.querySelector('.workspace-menu-trigger') && !document.querySelector('.settings-workbench').checkVisibility()");
+    await openSettings();
+    assert.equal(await js("document.querySelectorAll('.workspace-tab[data-tab-id=settings]').length"), 1);
+
     await choose('highlights');
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffHighlighter==='highlights')");
     await wait("document.querySelector('#settings-diff-highlighter-restart')?.textContent.includes('Saved.')");

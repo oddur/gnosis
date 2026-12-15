@@ -160,7 +160,8 @@ export function parseNumstat(output: string) {
   for (let i = 0; i < fields.length; i++) {
     const parts = fields[i].split('\t');
     if (parts.length < 3) continue;
-    const [additions, deletions, name] = parts;
+    const [additions, deletions, ...pathParts] = parts;
+    const name = pathParts.join('\t');
     // A rename leaves the path empty and supplies both names in the next two fields.
     const filename = name || fields[(i += 2)];
     stats.set(filename, { additions: Number(additions) || 0, deletions: Number(deletions) || 0 });

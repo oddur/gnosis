@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from 'lucide-react';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { useEffect, useId, useRef, useState } from 'react';
 import { CommentMarkdown } from './CommentMarkdown';
@@ -12,6 +13,7 @@ export function ChangesDraftComment({
   onBusyChange,
   noun = 'draft',
   contextLabel,
+  compactActions,
   suggestionTarget,
   onCommitInstead,
   commitInsteadProblem,
@@ -19,6 +21,7 @@ export function ChangesDraftComment({
   comment: Pick<PendingReviewComment, 'id' | 'body'>;
   noun?: 'draft' | 'comment' | 'note';
   contextLabel?: string;
+  compactActions?: boolean;
   onEdit: (id: string, body: string) => void | Promise<void>;
   onRemove: (id: string) => void | Promise<void>;
   disabled?: boolean;
@@ -100,7 +103,7 @@ export function ChangesDraftComment({
       ) : (
         <>
           <CommentMarkdown suggestion={suggestionTarget}>{comment.body}</CommentMarkdown>
-          <div className="changes-comment-buttons">
+          <div className="changes-comment-buttons" data-compact={compactActions}>
             <Button
               ref={editButton}
               aria-label={contextLabel ? `Edit ${noun} · ${contextLabel}` : undefined}
@@ -112,7 +115,8 @@ export function ChangesDraftComment({
                 setEditing(true);
               }}
             >
-              Edit {noun}
+              {compactActions && <Pencil size={14} aria-hidden="true" />}
+              <span className={compactActions ? 'sr-only' : undefined}>Edit {noun}</span>
             </Button>
             <Button
               variant="ghost"
@@ -134,7 +138,8 @@ export function ChangesDraftComment({
                 }
               }}
             >
-              Remove {noun}
+              {compactActions && <Trash2 size={14} aria-hidden="true" />}
+              <span className={compactActions ? 'sr-only' : undefined}>Remove {noun}</span>
             </Button>
             {onCommitInstead && (
               <Button

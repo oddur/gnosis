@@ -40,7 +40,7 @@ void app.whenReady().then(async () => {
     await wait('!!window.releaseFirst');
     // The account menu opens Activity whether or not the title bar capsule is showing.
     await js(chooseWorkspaceMenuItem('[data-activity]'));
-    await wait("document.querySelector('.activity-task h3')?.textContent==='Preparing PRs for instant opening'");
+    await wait("document.querySelector('.activity-task .activity-title')?.textContent==='Preparing PRs for instant opening'");
     assert.match(await js<string>("document.querySelector('.activity-task').textContent"), /example\/engine #1.*Changed files.*0 prepared.*2 pending/);
     assert.equal(await js("document.querySelector('.activity-task [role=progressbar]').getAttribute('aria-valuenow')"), '0');
     await js('window.releaseFirst()');

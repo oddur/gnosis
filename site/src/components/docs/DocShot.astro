@@ -102,7 +102,7 @@ const srcset = (theme: string) => `${url(`${name}-${theme}-small.webp`)} 960w, $
 </figure>
 
 <script>
-  // Each screenshot gets its own Light/Dark switch. It starts on the reader's color scheme, follows that scheme until
+  // Each screenshot gets its own Light/Dark switch. It starts on the site theme, follows that theme until
   // the reader picks one, and is not saved: other screenshots and later visits keep the default.
   const scheme = window.matchMedia('(prefers-color-scheme: dark)');
   for (const figure of document.querySelectorAll<HTMLElement>('[data-doc-shot]')) {
@@ -119,10 +119,12 @@ const srcset = (theme: string) => `${url(`${name}-${theme}-small.webp`)} 960w, $
       for (const button of switcher.querySelectorAll<HTMLButtonElement>('button'))
         button.setAttribute('aria-pressed', String(button.dataset.theme === theme));
     };
-    show(scheme.matches ? 'dark' : 'light');
-    scheme.addEventListener('change', () => {
-      if (!chosen) show(scheme.matches ? 'dark' : 'light');
-    });
+    const followSite = () => {
+      const theme = document.documentElement.dataset.theme;
+      if (!chosen) show(theme === 'light' || theme === 'dark' ? theme : scheme.matches ? 'dark' : 'light');
+    };
+    followSite();
+    document.addEventListener('gnosis-theme', followSite);
     switcher.addEventListener('click', (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-theme]');
       if (!button) return;

@@ -181,6 +181,8 @@ void app.whenReady().then(async () => {
     );
     await wait("!!document.querySelector('.saved-row')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await wait("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
     assert.equal(await rootLabel(), 'Saved reviews');
     await click('Saved reviews');
@@ -192,8 +194,10 @@ void app.whenReady().then(async () => {
       window.electronAPI.loadReview=async id=>window.locals.find(r=>r.reviewId===id)??original;
       window.electronAPI.listReviews=async()=>window.locals.map(r=>({id:r.reviewId,prUrl:r.prUrl,prTitle:r.prTitle,author:'oddur',savedAt:new Date().toISOString(),status:'completed'}));
     })()`);
-    await wait("document.querySelectorAll('.saved-row').length===2");
+    await wait("document.querySelectorAll('.saved-row').length===1 && document.querySelector('.saved-row .queue-meta')?.textContent.includes('2 versions')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await wait("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await wait(
       "!!document.querySelector('[aria-label=\"Explanation section\"]') && !document.querySelector('.pr-overview-tabs')"
     );
@@ -207,7 +211,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[aria-label=\"Saved review\"]')?.value==='local-two'");
     await capture('local-review-1280');
     await click('Saved reviews');
-    await wait("document.querySelectorAll('.saved-row').length===2");
+    await wait("document.querySelectorAll('.saved-row').length===1 && document.querySelector('.saved-row .queue-meta')?.textContent.includes('2 versions')");
     assert.equal(
       await js(
         "document.querySelector('.workbench-sidebar [aria-current=page]')?.textContent.startsWith('Saved reviews')"

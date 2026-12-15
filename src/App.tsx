@@ -1,7 +1,7 @@
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Activity, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RepositorySettingsProvider } from '../components/RepositorySettingsProvider';
 import { RecentlyViewedContext } from '../components/RecentlyViewed';
-import { ActivityDrawer, ACTIVITY_SHORTCUT } from '../components/ActivityDrawer';
+import { ActivityDrawer, ACTIVITY_SHORTCUT, useActivityDock } from '../components/ActivityDrawer';
 import type { GitHubSyncStatusProps } from '../components/GitHubSyncStatus';
 import { WorkspaceErrorBoundary } from '../components/WorkspaceErrorBoundary';
 import { WorkspaceTabs } from '../components/WorkspaceTabs';
@@ -19,6 +19,7 @@ import { useDiffLayoutShortcuts } from '../lib/use-diff-layout-shortcuts';
 import { useQuietChangesShortcut } from '../lib/quiet-changes';
 import { hasVisibleModal, WorkspaceNavigation } from '../lib/workspace-navigation';
 import {
+  SETTINGS_TAB_ID,
   initialWorkspaceTabs,
   newWorkspaceTab,
   reduceWorkspaceTabs,
@@ -32,7 +33,8 @@ import {
 import type { AppLocation } from '../lib/navigation-history';
 import type { ActivityTask } from '../lib/activity';
 import { ReviewWorkspace, type WorkspaceController } from './ReviewWorkspace';
-import { PrSummary } from './lazy-screens';
+import type { SettingsSection, SettingsCloseGuard } from '../components/SettingsDialog';
+import { PrSummary, SettingsDialog } from './lazy-screens';
 import './workspace-tabs.css';
 import { useWorkspaceListings } from '../lib/use-workspace-listings';
 import { workbenchStore } from '../lib/workbench-store';
@@ -96,6 +98,7 @@ export function App() {
   const [account, setAccount] = useState<string>();
   const listings = useWorkspaceListings(state.tabs, account);
   const [visited, setVisited] = useState<Set<string>>(() => new Set());
+  const activityDock = useActivityDock();
   const [activityOpen, setActivityOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<GitHubSyncStatusProps>();
   // Queue pages publish on every change they see; only a different status re-renders the drawer.
@@ -220,7 +223,14 @@ export function App() {
     },
     [change]
   );
-  const close = useCallback(
+  const [settingsRequest, requestSection] = useState<{ section: SettingsSection }>({ section: 'appearance' });
+  const settingsGuard = useRef<SettingsCloseGuard | null>(null);
+  const openSettings = useCallback((section: SettingsSection = 'appearance') => {
+    requestSection({ section });
+    focusTab.current = true;
+    change({ type: 'settings' });
+  }, [change]);
+  const closeTab = useCallback(
     (id: string) => {
       focusTab.current =
         latest.current.active === id ||
@@ -229,6 +239,11 @@ export function App() {
     },
     [change]
   );
+  const close = useCallback((id: string) => {
+    if (id === SETTINGS_TAB_ID && settingsGuard.current)
+      settingsGuard.current(() => closeTab(id), () => activate(id));
+    else closeTab(id);
+  }, [activate, closeTab]);
   const reopen = useCallback(() => {
     focusTab.current = true;
     change({ type: 'reopen' });
@@ -262,10 +277,15 @@ export function App() {
   const move = useCallback((id: string, offset: number) => change({ type: 'move', id, offset }), [change]);
   const closeOthers = useCallback(
     (id: string) => {
-      focusTab.current = true;
-      change({ type: 'close-others', id });
+      const finish = () => {
+        focusTab.current = true;
+        change({ type: 'close-others', id });
+      };
+      if (id !== SETTINGS_TAB_ID && settingsGuard.current)
+        settingsGuard.current(finish, () => activate(SETTINGS_TAB_ID));
+      else finish();
     },
-    [change]
+    [activate, change]
   );
   const reportStatus = useCallback(
     (id: string, status?: 'opening' | 'error') => change({ type: 'status', id, status }),
@@ -327,15 +347,33 @@ export function App() {
   const controller = () => controllers.current.get(latest.current.active);
   const refreshQueue = useCallback(() => workbenchStore.refresh().catch(() => {}), []);
   const openActivity = useCallback(async (task: ActivityTask) => {
-    await controllers.current.get(latest.current.active)?.openActivity(task);
-  }, []);
+    const active = controllers.current.get(latest.current.active);
+    if (active) return active.openActivity(task);
+    // Settings has no review controller. Leave it intact and open the result in a workspace tab.
+    if (task.kind === 'briefing') {
+      const queue = workbenchStore.getQueue();
+      const subject = [...queue.items, ...(queue.starredItems ?? [])].find(item => item.subject.id === task.subjectId);
+      if (!subject) throw new Error('This briefing is no longer in the queue.');
+      open({ kind: 'home', subject });
+    } else if (task.reviewId) {
+      open({ kind: 'review', reviewId: task.reviewId, slideId: task.slideId, explore: task.kind === 'exploration' });
+    } else throw new Error('This task has no saved review.');
+  }, [open]);
   // "Open Gnosis at this exact place": notification clicks and the tray, through main's ready handshake.
   const openTarget = useCallback(async (target: DeepLinkTarget, subject?: QueueItem) => {
+    if (target.kind === 'settings') {
+      openSettings(target.section);
+      return;
+    }
+    if (target.kind === 'activity') {
+      setActivityOpen(true);
+      return;
+    }
     const route = routeDeepLink(target, latest.current, workbenchStore.getQueue());
     // A PR outside the queue whose metadata was already read opens without reading it again.
     if (subject && route.destination.kind === 'home')
       route.destination = { kind: 'home', subject, ...(route.destination.open ? { open: route.destination.open } : {}) };
-    if (route.tab.kind === 'new') {
+    if (route.tab.kind === 'new' || (route.tab.kind === 'active' && latest.current.active === SETTINGS_TAB_ID)) {
       open(route.destination);
       return;
     }
@@ -350,7 +388,14 @@ export function App() {
     }
     if (id !== latest.current.active) activate(id);
     await existing.navigate(route.destination);
-  }, [open, change, activate]);
+  }, [open, change, activate, openSettings]);
+  const openActivityPr = useCallback(async (url: string) => {
+    const pr = prRef(url);
+    if (!pr) throw new Error('This task has no pull request.');
+    const subject = queueItemFor(url, workbenchStore.getQueue()) ? undefined :
+      prMetadataItem(pr, await window.electronAPI.getPrMetadata(url));
+    await openTarget({ kind: 'pr', pr }, subject);
+  }, [openTarget]);
   useNotificationToasts(openTarget);
   const runLinkAction = useCallback((action: LinkAction) => {
     if ('url' in action) void window.electronAPI.openExternal(action.url);
@@ -509,7 +554,12 @@ export function App() {
     activate(tab.id);
     return true;
   }, [activate]);
-  const navigation = useMemo(() => ({ open, openTarget, focusOverview }), [open, openTarget, focusOverview]);
+  const navigation = useMemo(() => ({ open, openTarget, focusOverview, openSettings }), [open, openTarget, focusOverview, openSettings]);
+  const startSetup = (onboarding: 'setup' | 'tour' | 'desktop') => {
+    const start = () => change({ type: 'replace', id: SETTINGS_TAB_ID, tab: newTab({ kind: 'home', onboarding }) });
+    if (settingsGuard.current) settingsGuard.current(start, () => activate(SETTINGS_TAB_ID));
+    else start();
+  };
   const activityMenu = useMemo(() => ({ open: () => setActivityOpen(true), shortcut: ACTIVITY_SHORTCUT.keys() }), []);
   const recentNavigation = useMemo(
     () => ({
@@ -527,7 +577,10 @@ export function App() {
         <WorkspaceNavigation.Provider value={navigation}>
           <CommandCenter
             navigate={async (target) => {
-              await controller()?.navigate(target);
+              if (target.kind === 'home' && target.settings) openSettings(target.settings as SettingsSection);
+              else if (target.kind === 'activity') setActivityOpen(true);
+              else if (latest.current.active === SETTINGS_TAB_ID) open(target);
+              else await controller()?.navigate(target);
             }}
             commands={[
               { id: 'tabs:new', label: 'New tab', keywords: 'open workspace review', perform: () => open() },
@@ -573,7 +626,7 @@ export function App() {
                 trailingRef={setTitlebarTrailing}
               />
               <TitlebarRoot leading={titlebarLeading} trailing={titlebarTrailing}>
-              <div id="main-content" tabIndex={-1}>
+              <div id="main-content" data-activity-pinned={activityOpen && activityDock.docked || undefined} tabIndex={-1}>
                 {!account ? (
                   <LoadingState title="Opening workspace…" />
                 ) : (
@@ -588,7 +641,22 @@ export function App() {
                       hidden={state.active !== tab.id}
                       inert={state.active !== tab.id}
                     >
-                      {visited.has(tab.id) && (
+                      {tab.id === SETTINGS_TAB_ID ? (
+                        <WorkspaceErrorBoundary onRetry={refreshQueue} onQueue={() => closeTab(tab.id)}>
+                          <Suspense fallback={<LoadingState title="Opening settings…" />}>
+                            <SettingsDialog
+                              open
+                              workspaceActive={state.active === tab.id}
+                              closeGuard={settingsGuard}
+                              request={settingsRequest}
+                              onOpenChange={visible => { if (!visible) closeTab(tab.id); }}
+                              onReplayOnboarding={() => startSetup('setup')}
+                              onShowWalkthrough={() => startSetup('tour')}
+                              onDesktopSetup={() => startSetup('desktop')}
+                            />
+                          </Suspense>
+                        </WorkspaceErrorBoundary>
+                      ) : visited.has(tab.id) && (
                         <Activity mode={state.active === tab.id ? 'visible' : 'hidden'}>
                           <WorkspaceDraftBoundary value={`workspace:${account}:${tab.id}`}>
                             <WorkspaceErrorBoundary
@@ -629,10 +697,12 @@ export function App() {
               </TitlebarRoot>
             </div>
             <ActivityDrawer
+              dock={activityDock}
               syncStatus={syncStatus}
               open={activityOpen}
               onOpenChange={setActivityOpen}
               onOpen={openActivity}
+              onOpenPr={openActivityPr}
               capsuleTarget={titlebarTrailing}
             />
             <SnoozePickerHost />

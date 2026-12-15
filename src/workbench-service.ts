@@ -237,7 +237,7 @@ export function createWorkbenchService(deps: Deps) {
     return snoozed.size ? new Set([...mutedUrls(), ...snoozed]) : mutedUrls();
   };
   /** Previous snooze state of the PRs a change touched, so its toast can undo it. In memory only. */
-  const snoozeUndos = new Map<string, { account: string; entries: Map<string, SnoozeEntry | undefined>; backs: Map<string, SnoozeBack | undefined> }>();
+  const snoozeUndos = new Map<string, { account: string; muted?: Map<string, Readonly<ReviewMember> | undefined>; entries: Map<string, SnoozeEntry | undefined>; backs: Map<string, SnoozeBack | undefined> }>();
   const caughtUp = new Set<string>();
   let snoozeTimer: ReturnType<typeof setTimeout> | undefined;
   const visibleMemo = new WeakMap<readonly ReviewHistoryEntry[], { urls: ReadonlySet<string>; value: VisibleHistory }>();
@@ -1858,14 +1858,14 @@ export function createWorkbenchService(deps: Deps) {
       catch (error) { console.warn('Review posted, but its unread progress could not be saved:', error); }
     },
     isMutedReview: (entry: Pick<ReviewHistoryEntry, 'prUrl' | 'snapshot'>) => isMutedReview(entry, mutedUrls()),
-    mutePrs(request: MutePrRequest) {
+    mutePrs(request: MutePrRequest): WorkbenchQueue & { unmuteUndo?: string } {
       if (!deps.auth().login || !deps.auth().token) throw new Error('Connect GitHub to mute PRs.');
       const account = load().account;
       // Unmuting restores the full saved PRs, so their briefing keys are unchanged. IPC input is untrusted.
       const restored = !request.muted && Array.isArray(request.urls)
         ? request.urls.flatMap(url => { const member = mutes.member(account, url); return member ? [structuredClone(member)] : []; })
         : [];
-      mutes.set(account, request);
+      const unmuteUndo = mutes.set(account, request, true);
       if (!request.muted) {
         const s = load();
         const members = new Map(s.subjects.flatMap(subject => subject.members.map(member => [member.url, member] as const)));
@@ -1877,7 +1877,7 @@ export function createWorkbenchService(deps: Deps) {
         const subject = load().subjects.find(subject => key(subject) === runningKey);
         if (!subject || subject.members.some(member => mutedUrls().has(member.url))) running?.abort(new BriefingPaused());
       }
-      return view();
+      return unmuteUndo ? { ...view(), unmuteUndo } : view();
     },
     snoozedUrls,
     hiddenUrls,
@@ -1892,10 +1892,11 @@ export function createWorkbenchService(deps: Deps) {
       const urlList = (value: unknown): value is string[] =>
         Array.isArray(value) && value.length > 0 && value.length <= SNOOZE_LIMIT && value.every(url => typeof url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url));
       /** Remembers how these PRs were, so the change's toast can undo it. */
-      const remember = (urls: readonly string[]) => {
+      const remember = (urls: readonly string[], mute = false) => {
         const token = randomUUID();
         snoozeUndos.set(token, {
           account,
+          muted: mute ? new Map(urls.map(url => [url, mutes.member(account, url)])) : undefined,
           entries: new Map(urls.map(url => [url, index.entries.get(url) && structuredClone(index.entries.get(url))])),
           backs: new Map(urls.map(url => [url, index.backs[url] && structuredClone(index.backs[url])])),
         });
@@ -1912,13 +1913,21 @@ export function createWorkbenchService(deps: Deps) {
       if (request?.action === 'undo') {
         const saved = typeof request.token === 'string' ? snoozeUndos.get(request.token) : undefined;
         if (!saved || saved.account !== account) throw new Error('This change can no longer be undone.');
-        snoozeUndos.delete(request.token);
         const urls = [...saved.entries.keys()];
+        // The store shares immutable members until the PR is changed. Never
+        // remove a newer mute or overwrite a later snooze with this undo.
+        if (saved.muted && urls.some(url => index.urls.has(url) || mutes.member(account, url) !== saved.muted?.get(url)))
+          throw new Error('This change can no longer be undone.');
         snoozes.change(account, {
           put: [...saved.entries.values()].filter((entry): entry is SnoozeEntry => !!entry),
           remove: urls.filter(url => !saved.entries.get(url)),
           backs: Object.fromEntries(saved.backs),
         });
+        if (saved.muted) {
+          try { mutes.set(account, { muted: false, urls }); }
+          catch (error) { snoozes.change(account, { remove: urls }); throw error; }
+        }
+        snoozeUndos.delete(request.token);
         return finish(urls);
       }
       if (request?.action === 'unsnooze') {
@@ -1927,9 +1936,12 @@ export function createWorkbenchService(deps: Deps) {
         if (request.mute === true) {
           const known = knownMembers();
           const members = urls.flatMap(url => { const member = known.get(url); return member ? [structuredClone(member)] : []; });
-          snoozes.change(account, { remove: urls });
-          if (members.length) mutes.set(account, { muted: true, members });
-          return finish(urls);
+          if (!urls.length || members.length !== urls.length || urls.some(url => mutedUrls().has(url)))
+            throw new Error('These PRs are no longer available to mute.');
+          mutes.set(account, { muted: true, members });
+          try { snoozes.change(account, { remove: urls }); }
+          catch (error) { mutes.set(account, { muted: false, urls }); throw error; }
+          return finish(urls, remember(urls, true));
         }
         const undo = remember(urls);
         snoozes.change(account, { remove: urls });
@@ -2098,6 +2110,7 @@ export function createWorkbenchService(deps: Deps) {
             kind: 'briefing' as const,
             title: subject.title,
             subjectId: subject.id,
+            ...(subject.kind === 'pr' ? { prUrl: subject.members[0]?.url } : {}),
             model: p.model,
             status,
             detail:

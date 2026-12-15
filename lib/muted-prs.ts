@@ -10,8 +10,12 @@ export interface MutedPr {
   member: MutedPrSummary;
   mutedAt: string;
 }
+export const MUTE_BATCH_LIMIT = 1000;
 /** Muting sends the PRs to save. Unmuting needs only their URLs: the saved PRs are restored. */
-export type MutePrRequest = { muted: true; members: ReviewMember[] } | { muted: false; urls: string[] };
+export type MutePrRequest =
+  | { muted: true; members: ReviewMember[] }
+  | { muted: false; urls: string[] }
+  | { muted: true; undo: string };
 
 export function isMutedReview(
   entry: Pick<ReviewHistoryEntry, 'prUrl' | 'snapshot'>,

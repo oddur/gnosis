@@ -48,10 +48,10 @@ export function createFixtureSnoozes(members: () => ReviewMember[], login = 'odd
       }
       if (request.action === 'unsnooze') {
         const urls = request.urls.filter((url) => state.entries.some((entry) => entry.member.url === url));
-        const undo = request.mute ? undefined : remember(urls);
+        const undo = remember(urls);
         state.entries = without(urls);
         save();
-        return { urls, ...(undo ? { undo } : {}) };
+        return { urls, undo };
       }
       const known = new Map(members().map((member) => [member.url, member]));
       const at = Date.now();

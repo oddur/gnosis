@@ -12,8 +12,8 @@ export function buildSvgIllustrationDocument(
   if (!/^[\w-]+$/.test(token)) throw new Error('Invalid illustration token');
   const config = JSON.stringify({ illustration, token, theme, strictLayout }).replace(/</g, '\\u003c');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${token}'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
-  :root{color-scheme:light;--paper:#fcfcfd;--ink:#242a35;--muted:#626b7b;--line:#7a8596;--accent:#345fc1;--success:#33764a;--warning:#95600c;--danger:#b33f3f}
-  :root.dark{color-scheme:dark;--paper:#171a20;--ink:#e3e7ef;--muted:#a2adbf;--line:#69788f;--accent:#a6bfff;--success:#83c59c;--warning:#e9ba6e;--danger:#ef9b9b}
+  :root{color-scheme:light;--paper:#fdfdfd;--ink:#28282b;--muted:#54545c;--line:#7a8596;--accent:#345fc1;--success:#33764a;--warning:#95600c;--danger:#b33f3f}
+  :root.dark{color-scheme:dark;--paper:#1a1a1c;--ink:#e2e2e5;--muted:#ababb1;--line:#69788f;--accent:#87afff;--success:#83c59c;--warning:#e9ba6e;--danger:#ef9b9b}
   *{box-sizing:border-box}html,body,#drawing{margin:0;width:100%;height:100%;overflow:hidden;background:var(--paper)}svg{display:block;width:100%;height:100%;font-family:system-ui,sans-serif}text:not([fill]){fill:var(--ink)}
   [data-entity-id],[data-relationship-id]{cursor:pointer;transition:opacity 120ms ease-out}
   .diagram-quiet text{fill:var(--muted)} .diagram-focused[data-relationship-id] [stroke]:not([stroke='none']){stroke:var(--accent)} .diagram-focused[data-relationship-id] text{fill:var(--accent)} [data-entity-id]:focus-visible,[data-relationship-id]:focus-visible{outline:2px solid var(--accent);outline-offset:4px}

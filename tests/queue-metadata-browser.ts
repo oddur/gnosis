@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
   // Screenshots for review, not checks: taken once fonts have loaded and the queue (when there is one) has settled.
   const capture = async (name: string) => {
     await js('document.fonts.ready.then(()=>true)');
-    if (await js('!!document.querySelector(".queue-list")'))
+    if (await js('!!document.querySelector(".queue-list [data-queue-id][data-index]")'))
       await waitSettled(win.webContents, 'queue-list', 5_000).catch((error: unknown) => console.log(`Screenshot ${name} taken before the queue settled: ${String(error)}`));
     if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-queue-metadata-${name}.png`), (await capturePage()).toPNG());
@@ -74,6 +74,21 @@ void app.whenReady().then(async () => {
     /** A box as [left, top, width, height]. */
     type Box = [number, number, number, number];
     type Row = { id: string; top: number; height: number; status: string; cells: Record<string, Box | null> };
+    // Keep the entry under the top edge when the user changes density well into a virtual queue.
+    await js("document.querySelector('.queue-list').scrollTop=900");
+    await wait("document.querySelector('.queue-list').scrollTop>0");
+    await waitSettled(win.webContents, 'queue-list');
+    const firstVisible = `[...document.querySelectorAll('.queue-list [data-queue-id]')].find(row=>row.getBoundingClientRect().bottom>document.querySelector('.queue-list').getBoundingClientRect().top)?.dataset.queueId`;
+    const anchor = await js<string>(firstVisible);
+    assert.ok(anchor);
+    for (const mode of ['dense', 'compact']) {
+      await js("document.querySelector('.queue-row-density').click()");
+      await wait(`document.querySelector('.queue-list').dataset.density==='${mode}'`);
+      await waitSettled(win.webContents, 'queue-list');
+      assert.equal(await js(firstVisible), anchor, `Changing density to ${mode} keeps the top entry`);
+    }
+    await js("document.querySelector('.queue-list').scrollTop=0");
+    await waitSettled(win.webContents, 'queue-list');
     // The metadata line's cells. Sync changes their words, never their place: the status icon is what a pointer
     // aims at, and before the checks and comments cells had fixed widths it moved about 7 px when a count changed.
     const cells = `{line:'.queue-metadata-line',status:'.queue-status-line:not(.is-quiet)',icon:'.queue-status-line:not(.is-quiet) svg',checks:'.queue-checks',comments:'.queue-comments-cell'}`;
@@ -176,7 +191,7 @@ void app.whenReady().then(async () => {
       resting = null;
       win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
       await wait(`Number(document.querySelector('[data-queue-id="${moved.id}"]')?.getAttribute('aria-posinset'))<${moved.position}`);
-      // A metadata line of 440 px or less shows the narrow layout (icons only): the log says which this size checked.
+      // Log the available space so failures identify the responsive layout under test.
       console.log(`Rows stay in place at ${width}px: ${plain.length} rows, heights ${[...new Set(plain.map((row) => Math.round(row.height)))].join('/')} px, metadata line ${Math.round(plain[0].cells.line?.[2] ?? 0)} px.`);
     }
     win.setSize(1280, 800);
@@ -253,6 +268,86 @@ void app.whenReady().then(async () => {
     await capture('light');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
+    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview');
+    const queueKey = (key: string) => js(`document.querySelector('.queue-row-main').dispatchEvent(
+      new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }))`);
+    await wait("!!document.querySelector('.queue-checks.is-success') && !!document.querySelector('.queue-item .queue-disclosure') && !!document.querySelector('.queue-density')");
+    await wait("document.querySelector('.queue-theme-switch')?.disabled===false");
+    const toggleTheme = async (dark: boolean) => {
+      await queueKey('t');
+      await wait(`document.documentElement.classList.contains('dark')===${dark} && !document.querySelector('.queue-theme-switch').disabled`);
+    };
+    if (await js("document.documentElement.classList.contains('dark')")) await toggleTheme(false);
+    await capture('compact-light');
+    await toggleTheme(true);
+    await capture('compact');
+    const density = async (dense: boolean) => {
+      await wait(`document.querySelector('.queue-list')?.dataset.density==='${dense ? 'dense' : 'compact'}' && document.querySelector('.queue-row-density')?.getAttribute('aria-pressed')==='${dense}' && !!document.querySelector('.queue-disclosure')`);
+      await js('document.fonts.ready.then(()=>true)');
+      const heights = await js<number[]>("[...document.querySelectorAll('.queue-row')].map(row=>row.getBoundingClientRect().height)");
+      assert.ok(heights.length && heights.every(height => dense ? height > 0 && height < 40 : height >= 45 && height < 60), JSON.stringify(heights));
+      assert.ok(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"));
+    };
+    await density(false);
+    await js("document.querySelector('.queue-row-density').click()");
+    await density(true);
+    await capture('dense');
+    for (const width of [1680, 760, 1280]) {
+      win.setSize(width, 800);
+      await wait(`innerWidth===${win.getContentSize()[0]}`);
+      await density(true);
+      if (width !== 1280) await capture(`dense-${width}`);
+    }
+    // By default the fixture clears local storage on every navigation.
+    await loadWorkbenchPage(win, url + '?pr-summary&queue-preview&keep-progress');
+    await density(true);
+    await wait("document.querySelector('.queue-theme-switch')?.disabled===false");
+    await js("document.querySelector('.queue-row-density').click()");
+    await density(false);
+    if (!await js("document.documentElement.classList.contains('dark')")) await toggleTheme(true);
+    for (const collapsed of [true, false]) {
+      await queueKey('s');
+      await wait(`document.querySelector('.workbench-sidebar').dataset.collapsed==='${collapsed}'`);
+      await wait("document.querySelector('.workbench-sidebar').getAnimations({subtree:true}).every(a=>a.playState==='finished')");
+    }
+    const namesFit = `[...document.querySelectorAll('.queue-item .github-author .entity-badge-start')].every(e=>e.scrollWidth<=e.clientWidth+1)`;
+    assert.equal(await js(namesFit), true, 'Short logins fit in compact rows');
+    await js("document.querySelector('.queue-density').click()");
+    await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='true' && !!document.querySelector('.queue-summary')");
+    await capture('summaries');
+    await queueKey('d');
+    await wait("document.querySelector('.queue-density').getAttribute('aria-pressed')==='false' && !document.querySelector('.queue-summary')");
+    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await wait("!!document.querySelector('.briefing-panel .stack-members') && !!document.querySelector('.briefing-position')?.textContent");
+    await capture('stack-briefing');
+    assert.ok(await js("document.querySelector('.briefing-body').getBoundingClientRect().bottom <= document.querySelector('.briefing-actions').getBoundingClientRect().top"),
+      'The action bar stays outside the scrolling briefing');
+    await js("document.querySelector('.briefing-stack-heading button').click()");
+    await wait("document.querySelector('.briefing-member > p')?.checkVisibility()");
+    await js("document.querySelector('.briefing-stack-heading button').click()");
+    await wait("document.querySelector('.briefing-stack-heading button')?.getAttribute('aria-expanded')==='false'");
+    await js(`document.querySelector('[aria-label="Next briefing"]').click()`);
+    await wait("!document.querySelector('.queue-item.is-selected .queue-disclosure') && !!document.querySelector('.briefing-panel h2')");
+    await js(`document.querySelector('[aria-label="Previous briefing"]').click()`);
+    await wait("!!document.querySelector('.queue-item.is-selected .queue-disclosure')");
+    await queueKey('Escape');
+    await wait("!document.querySelector('.briefing-panel') && document.activeElement.matches('.queue-row-main')");
+    await js("document.querySelector('.queue-disclosure').click()");
+    await wait("!!document.querySelector('.queue-item .queue-member-title') && !document.querySelector('.briefing-panel')");
+    await capture('stack-expanded');
+    win.setSize(760, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await capture('queue-narrow');
+    assert.ok(await js("document.querySelector('.save-view-controls').getBoundingClientRect().top < document.querySelector('.queue-search').getBoundingClientRect().bottom"),
+      'The save control still fits on the search line at narrow width');
+    assert.equal(await js("document.querySelector('.queue-list').scrollWidth<=document.querySelector('.queue-list').clientWidth"), true);
+    win.setSize(1280, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await js("document.querySelector('.queue-disclosure').click()");
+    await wait("document.querySelector('.queue-disclosure').getAttribute('aria-expanded')==='false'");
+    await loadWorkbenchPage(win, url + '?polish');
+    await wait("!!document.querySelector('.queue-checks.is-success')");
+    await js("document.documentElement.classList.add('dark')");
     await js(`(async()=>{
       const queue=await window.electronAPI.workbenchQueue();
       const source=queue.items.find(i=>i.subject.kind==='pr');
@@ -316,6 +411,8 @@ void app.whenReady().then(async () => {
     // Briefing chips: counts from the loaded snapshot that filter the queue through the shared filters.
     await loadWorkbenchPage(win, url + '?briefing-chips');
     await wait("document.querySelectorAll('.briefing-chip').length >= 5 && document.querySelectorAll('.queue-item').length > 0");
+    await js("document.querySelector('.queue-briefings-toggle').click()");
+    await wait("document.querySelector('.briefing-chip')?.checkVisibility()");
     const chipLabels = () => js<string[]>("[...document.querySelectorAll('.briefing-chip')].map(chip => chip.getAttribute('aria-label'))");
     const before = await chipLabels();
     const total = await js<number>("document.querySelectorAll('.queue-item').length");

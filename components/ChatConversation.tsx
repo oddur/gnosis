@@ -17,6 +17,7 @@ import type { ChatTraceStep } from '../lib/chat-trace';
 import { ChatTraceView } from './ChatTrace';
 import { ChatCitationContext, type ChatCitationSource } from './ChatCitation';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { answerBounds } from '../lib/chat-citations';
 import { chatSelectionLabel, chatSelectionLineCount, parseChatSelection } from '../lib/chat-selection';
 
 // Words and its Highlights wasm load when a chat opens, not with every PR (components/ChatMarkdown.tsx). A message
@@ -73,7 +74,7 @@ function AnswerCitations({
   children: ReactNode;
 }) {
   const value = useMemo<ChatCitationSource | undefined>(
-    () => (citations && citable ? { ...citations, bounds: (path) => ({ ranges: citable[path] ?? [] }) } : citations),
+    () => (citations && citable ? { ...citations, bounds: answerBounds(citable) } : citations),
     [citations, citable]
   );
   return <ChatCitationContext.Provider value={value}>{children}</ChatCitationContext.Provider>;

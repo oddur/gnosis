@@ -709,3 +709,18 @@ void test('a review indexes its code threads by file path, then line, with line-
     ]
   );
 });
+
+void test('Inbox keeps individual targets and sorts the stack by last reply without moving the timeline', async () => {
+  const { buildInbox, buildTimeline } = await import('../lib/feedback-timeline');
+  const first = feedbackItems(member, snapshot).find(item => item.thread)!;
+  const second = { ...member, url: 'https://github.com/o/r/pull/2', number: 2 };
+  const bot = { ...comment, author: { login: 'ci[bot]', avatarUrl: '' }, createdAt: '2026-11-02T10:00:00Z' };
+  const items = [
+    { ...first, comments: [...first.comments, { ...comment, createdAt: '2026-11-04T10:00:00Z' }] },
+    ...feedbackItems(second, { ...snapshot, threads: [], feedback: { ...snapshot.feedback!, reviews: [], comments: [
+      bot, { ...bot, id: 'C2', createdAt: '2026-11-03T10:00:00Z' },
+    ] } }),
+  ];
+  assert.deepEqual(buildInbox(items).map(e => e.key), [`${url}#T1`, `${second.url}#C2`, `${second.url}#C1`]);
+  assert.deepEqual(buildTimeline([], items, new Map()).map(e => e.type), ['item', 'bots']);
+});

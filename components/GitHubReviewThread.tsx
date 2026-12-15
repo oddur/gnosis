@@ -85,15 +85,20 @@ export function GitHubReviewThread({
   const replySending = useWriteInFlight(`thread-reply:${thread.id}`);
   // Writes show at once: main applies them to the thread before GitHub answers, and rolls them back on failure.
   // Nothing here waits, so the controls stay available; a failure brings the typed text back with Retry.
+  // Only an explicit Reply should take focus. Restoring a saved thread must not redirect a navigation.
+  const [focusReply, setFocusReply] = useState(false);
   const replyForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (!replying || !actionContainer) return;
+    if (!focusReply || !replying || !actionContainer) return;
     const frame = requestAnimationFrame(() => replyForm.current?.scrollIntoView({ block: 'nearest' }));
     return () => cancelAnimationFrame(frame);
-  }, [replying, actionContainer]);
+  }, [focusReply, replying, actionContainer]);
   const inputId = useId();
   const root = useRef<HTMLDetailsElement>(null);
-  const [editing, setEditing] = useState<string>();
+  // The thread can move between an inline diff and the index while an edit is in progress.
+  const [editId, setEditing] = useSessionDraft<string | undefined>(`thread-editing:${thread.id}`, undefined);
+  const editing = onCommentAction && thread.comments.some(c => c.id === editId && c.viewerCanUpdate) ? editId : undefined;
+  const [focusEdit, setFocusEdit] = useState(false);
   const [deleting, setDeleting] = useState<string>();
   const [editBody, setEditBody] = useSessionDraft(`thread-edit:${thread.id}`, '');
   function changeComment(id: string, action: ReviewCommentAction['action']) {
@@ -161,7 +166,7 @@ export function GitHubReviewThread({
         {label}
       </Button>
     ) : (
-      <button onClick={onClick}>
+      <button data-reply={label === 'Reply' || undefined} onClick={onClick}>
         {label}
       </button>
     );
@@ -174,7 +179,7 @@ export function GitHubReviewThread({
       {editorPr && editorLine && thread.diffSide !== 'LEFT' && (
         <OpenInEditorThreadAction target={{ ...editorPr, path: thread.path, line: editorLine }} large={!!actionContainer} />
       )}
-      {!replying && actionButton('Reply', () => setReplying(true))}
+      {!replying && actionButton('Reply', () => { setFocusReply(true); setReplying(true); })}
       {replying && actionContainer && (
         <>
           <Button size="sm" type="submit" form={`${inputId}-form`} disabled={!draft.trim() || replySending}
@@ -211,7 +216,7 @@ export function GitHubReviewThread({
         <ChevronRight className="github-thread-chevron" size={12} aria-hidden="true" />
         <MessageSquare size={14} aria-hidden="true" />
         <span>
-          {first?.author?.login ?? 'GitHub'} · {published}{' '}
+          <span className="github-thread-author">{first?.author?.login ?? 'GitHub'} · </span>{published}{' '}
           {published === 1 ? 'comment' : 'comments'}
           {pendingCount > 0 && ` · ${pendingCount} pending`}
         </span>
@@ -268,7 +273,7 @@ export function GitHubReviewThread({
                   suggestionSource={suggestionSourceOf(thread, threadSuggestionTarget(thread, comment))}
                   maxLength={65536}
                   rows={3}
-                  autoFocus
+                  autoFocus={focusEdit}
                 />
                 <div className="github-thread-actions">
                   <button disabled={!editBody.trim()}>Save changes</button>
@@ -293,6 +298,7 @@ export function GitHubReviewThread({
                   <button
                    
                     onClick={() => {
+                      setFocusEdit(true);
                       setEditing(comment.id);
                       setEditBody(comment.body);
                       setDeleting(undefined);
@@ -341,7 +347,7 @@ export function GitHubReviewThread({
             maxLength={65536}
             // A reply's suggestion applies to the thread's lines, which its first comment was written on.
             suggestionSource={suggestionSourceOf(thread, thread.comments[0] && threadSuggestionTarget(thread, thread.comments[0]))}
-            autoFocus
+            autoFocus={focusReply}
           />
           {!actionContainer && (
             <div className="github-thread-actions">

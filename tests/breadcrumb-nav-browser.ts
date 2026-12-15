@@ -787,8 +787,13 @@ void app.whenReady().then(async () => {
     // A jump stopped by the wheel, and by a key, mid-way: it does not land, and nothing is marked.
     for (const stop of ['wheel', 'key'] as const) {
       await pin(far, STREAM, 'total += 50 * 2;');
-      // Three frames into the jump's scroll, the stop. timing-ok: input (a reader's wheel or key mid-scroll)
-      await js(`(()=>{const s=window.q('${STREAM}');s.addEventListener('scroll',()=>{let n=0;const t=()=>{if(++n===3)s.dispatchEvent(${stop === 'wheel' ? "new WheelEvent('wheel')" : "new KeyboardEvent('keydown',{key:'ArrowDown'})"});else requestAnimationFrame(t)};requestAnimationFrame(t)},{once:true})})()`);
+      // Interrupt when the jump first moves. On slow frames the ease can already be at its target by frame three.
+      await js(`(()=>{const s=window.q('${STREAM}'),from=s.scrollTop;
+        s.addEventListener('scroll',function interrupt(){
+          if(s.scrollTop===from)return;
+          s.removeEventListener('scroll',interrupt);
+          s.dispatchEvent(${stop === 'wheel' ? "new WheelEvent('wheel')" : "new KeyboardEvent('keydown',{key:'ArrowDown'})"});
+        })})()`);
       clickPoint(await js<{ x: number; y: number }>(`window.crumbCenter(${JSON.stringify(far)},'Go to impl Client')`));
       // Stopped, or landed if the stop failed.
       await handled();

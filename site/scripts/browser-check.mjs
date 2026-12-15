@@ -381,9 +381,35 @@ app
       win.setContentSize(390, 844);
       await noOverflow();
       await capture('changelog-mobile', false);
+      // Theme changes dispatch synchronously. Inspect links and source conditions without waiting for image downloads.
+      const preference = () => js("document.querySelector('.theme-picker select').value");
+      const chooseTheme = (value) =>
+        js(`(() => {
+        const select = document.querySelector('.theme-picker select');
+        select.value = ${JSON.stringify(value)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await preference(), 'system');
+      await chooseTheme('dark');
+      await load();
+      assert.equal(await preference(), 'dark');
+      assert.ok(await js("document.querySelector('.intro-shot a').href.endsWith('-dark.webp')"));
+      await chooseTheme('light');
+      assert.ok(await js("document.querySelector('.intro-shot a').href.endsWith('-light.webp')"));
+      await load('/docs/queue-and-overview/');
+      assert.equal(await preference(), 'light');
+      const shotTheme = () => js("document.querySelector('[data-doc-shot]').dataset.theme");
+      assert.equal(await shotTheme(), 'light');
+      await js(`document.querySelector('[data-doc-shot] button[data-theme="dark"]').click()`);
+      assert.equal(await shotTheme(), 'dark');
+      assert.equal(await preference(), 'light');
+      await chooseTheme('system');
+      assert.ok(await js("!document.documentElement.dataset.theme && !localStorage.getItem('gnosis-theme')"));
+      assert.equal(await shotTheme(), 'dark');
       // Docs search: Pagefind loads and answers a query (it once threw a ReferenceError on __VITE_PRELOAD__).
       win.setContentSize(1440, 1000);
       await load('/docs/');
+      assert.equal(await preference(), 'system');
       await js(
         "(()=>{const i=document.querySelector('#docs-search-input');i.focus();i.value='share';i.dispatchEvent(new Event('input'))})()"
       );

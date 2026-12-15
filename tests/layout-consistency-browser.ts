@@ -207,6 +207,10 @@ void app.whenReady().then(async () => {
       ['briefing settings', named('button', 'Briefing settings')],
     ] as const) {
       step(`overlay ${name}`);
+      if (name === 'briefing settings') {
+        await mouse(named('.queue-briefings-toggle', 'Briefings'));
+        await wait("!!document.querySelector('.briefing-chips-settings')?.checkVisibility()");
+      }
       await mouse(trigger);
       const surfaces = '[role=dialog],[role=menu],[data-radix-popper-content-wrapper] > *,.activity-drawer';
       await wait(`[...document.querySelectorAll(${JSON.stringify(surfaces)})].some(e=>e.checkVisibility())`, 100).catch(() => {});
@@ -226,6 +230,8 @@ void app.whenReady().then(async () => {
         await wait(`!${open}`, 20).catch(() => {});
       }
     }
+    await mouse(named('.queue-briefings-toggle', 'Briefings'));
+    await wait("document.querySelector('.queue-briefings-toggle')?.getAttribute('aria-expanded')==='false'");
     record('overlays', overlays);
 
     step('briefing');

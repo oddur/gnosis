@@ -1,3 +1,4 @@
+import { DEFAULT_TEXT_SHARE } from '../lib/explanation-split';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -49,7 +50,7 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   try {
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&linked-check`);
     await waitForWorkbenchQueue(win.webContents);
     await js(
       `window.starts=0;window.loads=0;const start=window.electronAPI.startReview,load=window.electronAPI.loadReview;window.electronAPI.startReview=(...a)=>{window.starts++;return start(...a)};window.electronAPI.loadReview=(...a)=>{window.loads++;return load(...a)};window.notifyQueue=()=>window.dispatchEvent(new CustomEvent('fixture-workbench-change'));window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
@@ -110,14 +111,18 @@ void app.whenReady().then(async () => {
     await capture('failed-first-generation');
     // Generation shows its stages as Task Rows, built from the same events the main process reduces.
     await js(`(async()=>{
+      window.fill=(selector,value)=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
       window.originalListActivity=window.electronAPI.listActivity;
       window.originalActivityListener=window.electronAPI.onActivityChanged;
       window.originalLoadReview=window.electronAPI.loadReview;
+      window.originalLoadDraft=window.electronAPI.loadDraftReview;
+      // The progress stream can arrive before a draft is available. Keep the stages readable.
+      window.electronAPI.loadDraftReview=async()=>null;
       window.generationListeners=new Set();
       window.electronAPI.onActivityChanged=callback=>{window.generationListeners.add(callback);return ()=>window.generationListeners.delete(callback)};
       window.progressModel=await import('/lib/explanation-progress.ts');
       window.buildState=window.progressModel.initialExplanationProgress();
-      window.generationTask={id:'review:first-generation',kind:'review',title:'#150 Fix reconnect handling after transport shutdown',reviewId:'first-generation',status:'running',detail:'Writing topics',progress:{completed:1,total:3},startedAt:new Date(Date.now()-102000).toISOString(),updatedAt:new Date().toISOString(),canCancel:true,canRetry:false};
+      window.generationTask={id:'review:first-generation',kind:'review',prUrl:'https://github.com/klang/engine/pull/150',title:'#150 Fix reconnect handling after transport shutdown',reviewId:'first-generation',status:'running',detail:'Writing topics',progress:{completed:1,total:3},startedAt:new Date(Date.now()-102000).toISOString(),updatedAt:new Date().toISOString(),canCancel:true,canRetry:false};
       window.emit=(...events)=>{for(const e of events){window.buildState=window.progressModel.reduceExplanationProgress(window.buildState,e);if(e.type==='phase')window.generationTask.detail=e.phase}window.generationTask.steps=window.progressModel.explanationSteps(window.buildState);window.generationTask.updatedAt=new Date().toISOString();window.generationListeners.forEach(f=>f())};
       window.electronAPI.listActivity=async()=>[{...window.generationTask,reviewId:'different-review',detail:'Wrong review',steps:undefined},structuredClone(window.generationTask)];
       const q=await window.electronAPI.workbenchQueue();
@@ -211,11 +216,12 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.activity-drawer .activity-task .task-subrows .task-subrows .task-row[data-status=failed]')");
     assert.match(
       await js<string>("document.querySelector('.activity-drawer .activity-task').textContent"),
-      /Explanation.*#150 Fix reconnect.*Write topics.*2 of 5 · 1 failed/
+      /Fix reconnect.*Explanation · klang\/engine #150.*Write topics.*2 of 5 · 1 failed/
     );
-    // One line with the PR number; the full title is the tooltip.
+    // The PR number moves into the source line. The tooltip keeps the original title.
+    assert.equal(await js("document.querySelector('.activity-drawer .activity-actions')?.textContent.includes('View PR')"), true);
     assert.equal(
-      await js("(()=>{const h=document.querySelector('.activity-drawer .activity-task h3');return h.title===h.textContent&&h.getClientRects().length===1&&getComputedStyle(h).whiteSpace==='nowrap'})()"),
+      await js("(()=>{const h=document.querySelector('.activity-drawer .activity-task .activity-title');return h.closest('button').title==='#150 '+h.textContent&&h.getClientRects().length===1&&getComputedStyle(h).whiteSpace==='nowrap'})()"),
       true
     );
     await capture('activity-open');
@@ -269,20 +275,25 @@ void app.whenReady().then(async () => {
       window.emit();
     })()`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows .task-row[data-status=failed]').length===1 && !document.querySelector('.explanation-build[data-status=failed]')");
-    // Read early: a finished topic opens in the reader; unwritten topics are placeholders.
+    // Read early: the first available topic opens automatically. The rest keep their place.
     await js(`(async()=>{
       const base=await window.originalLoadReview('workbench-review');
       window.draftReads=0;
-      window.draftReview=()=>({...structuredClone(base),reviewId:'first-generation',draft:{completed:2,total:3},slides:[
+      window.draftReview=()=>({...structuredClone(base),reviewId:'first-generation',draft:{completed:1,total:3},slides:[
         {...structuredClone(base.slides[0]),id:'slide-1',slideNumber:1,title:'Retry scheduling moves to the consumer'},
         {id:'slide-2',slideNumber:2,title:'Delivery counts no longer burn on transient errors',slideType:'feature',narrative:'',reviewFocus:null,diffHunks:[],contextSnippets:[],affectedFiles:[],dependsOn:[],draftStatus:'writing'},
         {id:'slide-3',slideNumber:3,title:'Metrics and alerts',slideType:'feature',narrative:'',reviewFocus:null,diffHunks:[],contextSnippets:[],affectedFiles:[],dependsOn:[],draftStatus:'failed',draftError:'Anthropic API: overloaded (529).'}]});
       window.electronAPI.loadDraftReview=async id=>{window.draftReads++;return id==='first-generation'?window.draftReview():null};
+      window.emit({type:'plan',topics:window.draftReview().slides.map(({id,title})=>({id,title}))},
+        {type:'topic',id:'slide-1',status:'done'},{type:'topic',id:'slide-2',status:'writing'},
+        {type:'topic',id:'slide-3',status:'failed',error:'Anthropic API: overloaded (529).'});
       window.electronAPI.loadReview=async id=>id==='first-generation'?{...structuredClone(base),reviewId:'first-generation'}:window.originalLoadReview(id);
     })()`);
-    await click('Read Retry scheduling moves to the consumer');
     await wait("!!document.querySelector('.explanation-reader') && document.querySelectorAll('.draft-topic').length===2");
-    assert.match(await js<string>("document.querySelector('.explanation-status').textContent"), /Reading early/);
+    assert.match(await js<string>("document.querySelector('.explanation-status').textContent"), /Draft/);
+    assert.match(await js<string>("document.querySelector('.explanation-live-status').textContent"), /1 of 3 ready/);
+    assert.equal(await js("document.querySelector('.explanation-build-inline')"), null);
+    await js("document.querySelector('.explanation-reader').dataset.kept='yes'");
     // The error shows once, on its progress row; the reader keeps a quiet placeholder.
     assert.match(
       await js<string>("document.querySelector('.draft-topic[data-draft-status=failed]').textContent"),
@@ -293,14 +304,38 @@ void app.whenReady().then(async () => {
     await click('See progress');
     await wait("!!document.querySelector('.explanation-build-inline .task-row')");
     await capture('read-early-progress');
-    await click('Hide progress');
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress'");
+    // A question stays with its topic while the live build occupies the same edge.
+    await js("document.querySelector('.explanation-build-inline [data-dock-panel=chat]').click()");
+    await wait("!!document.querySelector('.chat-sheet textarea') && !document.querySelector('.explanation-build-inline')");
+    await js("window.fill('.chat-sheet textarea','Does this retry twice?')");
+    await js("document.querySelector('.chat-sheet [data-dock-panel=progress]').click()");
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress' && !document.querySelector('.chat-sheet') && !!document.querySelector('[data-dock-panel=chat] .dock-draft')");
+    await js("document.querySelector('.explanation-build-inline [data-dock-panel=chat]').click()");
+    await wait("document.querySelector('.chat-sheet textarea')?.value==='Does this retry twice?'");
+    await js("document.querySelector('.chat-sheet [data-dock-panel=progress]').click()");
+    await wait("document.activeElement?.getAttribute('aria-label')==='Close progress'");
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+    await wait("!document.querySelector('.explanation-build-inline') && document.activeElement?.getAttribute('aria-expanded')==='false'");
+    await click('Show progress');
+    await click('Read Retry scheduling moves to the consumer');
+    await wait("!document.querySelector('.explanation-build-inline')");
     // The next finished topic refreshes the draft in place.
     const reads = await js<number>('window.draftReads');
-    await js("window.emit({type:'topic',id:'slide-3',status:'done'})");
-    await wait(`window.draftReads>${reads}`);
+    await js(`(()=>{
+      const earlier=window.draftReview;
+      window.draftReview=()=>{
+        const draft=earlier();
+        draft.slides[2]={...structuredClone(draft.slides[0]),id:'slide-3',slideNumber:3,title:'Metrics and alerts'};
+        draft.draft.completed=2;
+        return draft;
+      };
+      window.emit({type:'topic',id:'slide-3',status:'done'});
+    })()`);
+    await wait(`window.draftReads>${reads} && document.querySelectorAll('.draft-topic').length===1`);
+    assert.equal(await js("document.querySelector('.explanation-reader')?.dataset.kept"), 'yes');
     // Completion swaps the saved explanation in, keeping the reader mounted.
     await js(`(async()=>{
-      document.querySelector('.explanation-reader').dataset.kept='yes';
       window.emit({type:'finish',status:'completed'});
       window.generationTask.status='completed';
       const q=await window.electronAPI.workbenchQueue();
@@ -315,7 +350,7 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("!document.querySelector('.explanation-generating')");
     await js(
-      'window.electronAPI.listActivity=window.originalListActivity;window.electronAPI.onActivityChanged=window.originalActivityListener;window.electronAPI.loadReview=window.originalLoadReview;void 0;'
+      'window.electronAPI.listActivity=window.originalListActivity;window.electronAPI.onActivityChanged=window.originalActivityListener;window.electronAPI.loadReview=window.originalLoadReview;window.electronAPI.loadDraftReview=window.originalLoadDraft;void 0;'
     );
     // Existing viewer drafts migrate to the shared per-PR store, with revision and source intact.
     await js(`(async()=>{
@@ -325,7 +360,6 @@ void app.whenReady().then(async () => {
       const read=window.electronAPI.getPrChanges;
       window.electronAPI.getPrChanges=async url=>{const s=await read(url);return url===m.url?{...s,files:[{path:'src/command-queue.ts',status:'modified',additions:6,deletions:1,changeId:'queue-v1',patch:h.hunkHeader+'\\n'+h.content}]}:s};
       await (await import('/lib/inspection-cache.ts')).inspectionData.readChanges(m,true);
-      window.fill=(selector,value)=>{const el=document.querySelector(selector);Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}))};
       window.reviewWrites=[];window.electronAPI.submitReview=async r=>{window.reviewWrites.push(r);return {reviewUrl:r.prUrl+'#review',droppedCommentCount:0}};
       window.chatRequests=[];window.electronAPI.onChatProgress=callback=>{window.chatProgress=callback};window.electronAPI.offChatProgress=()=>{window.chatProgress=undefined};
       window.electronAPI.sendSlideChat=request=>{window.chatRequests.push(request);return new Promise((resolve,reject)=>{window.chatFinish=resolve;window.chatFail=reject})};
@@ -372,6 +406,23 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${share}.dataset.variant`), 'outline', 'outline, not a second filled action');
     await js(`${share}.click()`);
     await wait("document.querySelector('.share-link-dialog[data-share-state]')?.dataset.shareState==='signed-out'");
+    // Switching destinations keeps a no-code choice and encryption, even before signing in to share.
+    const switchDelivery = (mode: 'file' | 'link') =>
+      js(`document.querySelector('.delivery-dialog[data-state=open] .delivery-modes button:${mode === 'file' ? 'last' : 'first'}-child').click()`);
+    const exportDialog = "document.querySelector('.explanation-export-dialog[data-state=open]')";
+    const noCode = `${exportDialog}?.querySelector('[data-code=none]')`;
+    await switchDelivery('file');
+    await wait(`!!${noCode}`);
+    await js(`${noCode}.click()`);
+    await js(`${exportDialog}.querySelector('[data-encrypt-toggle]').click()`);
+    const protectedFile = `${noCode}?.getAttribute('aria-checked')==='true' && ${exportDialog}.querySelector('[data-encrypt-toggle]').checked`;
+    await wait(protectedFile);
+    await switchDelivery('link');
+    await wait("document.querySelector('.share-link-dialog[data-state=open]')?.dataset.shareState==='signed-out'");
+    await switchDelivery('file');
+    await wait(protectedFile);
+    await switchDelivery('link');
+    await wait("document.querySelector('.share-link-dialog[data-state=open]')?.dataset.shareState==='signed-out'");
     await js("[...document.querySelectorAll('.share-link-dialog button')].find(b=>b.textContent.trim()==='Cancel').click()");
     await wait("!document.querySelector('.share-link-dialog')");
     assert.equal(await js('document.querySelector(\'[aria-label="Previous section"]\').disabled'), true);
@@ -542,6 +593,8 @@ void app.whenReady().then(async () => {
     await click('Save draft');
     await click('Explanation');
     await wait("document.querySelector('.pending-comment-block')?.textContent.includes('cancellation throws')");
+    assert.equal(await js("document.querySelectorAll('.stack-review-slot .explanation-submission').length"), 1);
+    assert.equal(await js("[...document.querySelectorAll('.stack-review-slot button')].filter(b=>b.textContent.includes('Review PR #')).length"), 1);
     // Feedback in either view targets the same PR, not the stack's first member.
     await js(
       `(async()=>{await window.selectOption('[aria-label="PR for review submission"]',window.savedReview.snapshot.subject.members[1].url);})()`
@@ -600,12 +653,12 @@ void app.whenReady().then(async () => {
       ),
       ['separator', 'vertical', 0, true, true]
     );
-    assert.equal(await js(proseFits('0.4')), true, 'The prose fills the default 40% column');
+    assert.equal(await js(proseFits(String(DEFAULT_TEXT_SHARE))), true, 'The prose fills the default column');
     const section = `document.querySelector('[aria-label="Explanation section"]').value`;
     const before = await js<string>(section);
     await pressSplit('ArrowRight', true);
     // Saved 300 ms after the last key; the columns follow at once.
-    await wait(`Number(${savedShare})>0.4`);
+    await wait(`Number(${savedShare})>${DEFAULT_TEXT_SHARE}`);
     const widened = Number(await js<string>(savedShare));
     await wait(proseFits(String(widened)));
     assert.equal(await js<string>(section), before, 'Arrow keys on the separator do not change section');
@@ -618,7 +671,7 @@ void app.whenReady().then(async () => {
     );
     // Enter, like a double-click, resets the split and forgets the saved share.
     await pressSplit('Enter');
-    await wait(`${savedShare}===null&&${proseFits('0.4')}`);
+    await wait(`${savedShare}===null&&${proseFits(String(DEFAULT_TEXT_SHARE))}`);
     await pressSplit('ArrowRight', true);
     await wait(`Number(${savedShare})===${widened}`);
     {
@@ -837,15 +890,120 @@ void app.whenReady().then(async () => {
     win.setContentSize(1280, 800);
     await wait('innerWidth===1280');
     await js("document.documentElement.classList.add('dark')");
+    await waitSettled(win.webContents, 'explanation-navigation');
     await capture('dark');
-    win.setContentSize(1024, 800);
-    await wait('innerWidth===1024');
+    const topicOne = `document.querySelector('[data-explanation-section="1"]')`;
+    const topicTwo = `document.querySelector('[data-explanation-section="2"]')`;
+    const continuation = `${topicOne}.querySelector('.topic-narrative > p + p')`;
+    const toggleText = `${topicOne}.querySelector('.topic-length')`;
+    assert.equal(await js(`${continuation}.checkVisibility()`), true, 'Full text is the default');
+    await click('Shorter explanations');
+    await wait(`${toggleText}?.checkVisibility() && !${continuation}.checkVisibility()`);
+    assert.equal(await js(`${topicOne}.querySelector('.topic-narrative > p').checkVisibility()
+      && ${topicOne}.querySelector('.review-check-source').checkVisibility()
+      && ${topicOne}.querySelector('.review-code').checkVisibility()`), true, 'The opening, review check and diff remain visible');
+    assert.equal(await js(`${topicTwo}.querySelector('.topic-length')?.checkVisibility() ?? false`), false,
+      'A one-paragraph topic needs no disclosure');
+    await waitSettled(win.webContents, 'explanation-scroll');
+    await capture('shorter');
+    await js(`${toggleText}.click()`);
+    await wait(`${continuation}.checkVisibility() && ${toggleText}.getAttribute('aria-expanded')==='true'`);
+    await js(`${toggleText}.click()`);
+    await wait(`!${continuation}.checkVisibility()`);
+    await click('Shorter explanations');
+    await wait(`${continuation}.checkVisibility() && !${toggleText}`);
+
+    // Open a different topic from the one at the top. Switching topics keeps each draft local.
+    const askTopic = async (topic: string) => {
+      await js(`${topic}.querySelector('.topic-ask').click()`);
+      await wait(`document.querySelector('.chat-sheet .chat-panel-context')?.textContent.trim()===${topic}.querySelector('h2').textContent.trim()
+        && document.activeElement?.matches('.chat-sheet textarea')`);
+    };
+    await askTopic(topicTwo);
+    await js("window.fill('.chat-sheet textarea','How does the batch size change?')");
+    await wait("document.querySelector('.chat-sheet textarea').value==='How does the batch size change?'");
+    await askTopic(topicOne);
+    await wait("document.querySelector('.chat-sheet textarea').value===''");
+    await capture('topic-question');
+    await askTopic(topicTwo);
+    await wait("document.querySelector('.chat-sheet textarea').value==='How does the batch size change?'");
+    await js("window.fill('.chat-sheet textarea','')");
+    await click('Close chat');
+    await wait(`document.activeElement===${topicTwo}.querySelector('.topic-ask') && !document.querySelector('.chat-sheet textarea')`);
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    // Keep the destination in the tab row and verify the link against the rendered diff, including its shadow root.
+    const source = `document.querySelector('[data-explanation-section="1"] .review-check-source')`;
+    await wait(`${source}?.checkVisibility() && !!document.querySelector('.stack-review-slot [aria-label="PR for review submission"]')`);
+    await js(`${source}.focus({preventScroll:true})`);
+    await wait("window.deepAll('[data-check-preview]').some(row=>row.dataset.lineNumber==='6')");
+    await capture('linked-check');
+    // A linked claim keeps its place through a reflow, and focus returns across the diff's shadow boundary.
+    // Start near the lower edge so the original offset will not fit after the toolbar wraps.
+    await js(`(()=>{
+      const doc=document.querySelector('.explanation-document');
+      doc.scrollTop+=${source}.getBoundingClientRect().bottom-doc.getBoundingClientRect().bottom+10;
+    })()`);
+    const citationBottom = await js<number>(`${source}.getBoundingClientRect().bottom-document.querySelector('.explanation-document').getBoundingClientRect().top`);
+    const toolbarTop = await js<number>("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top");
+    await js(`${source}.click()`);
+    await wait("!!document.querySelector('.reader-return') && window.deepAll('[data-line]').some(row=>row.dataset.lineNumber==='6'&&row.matches(':focus'))");
+    assert.equal(await js("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().top"), toolbarTop,
+      'A citation scrolls the reader document without moving the toolbar');
+    const linkedFile = await js<string>("window.deepAll('[data-line]').find(row=>row.matches(':focus')).dataset.filePath");
+    await capture('reader-code');
+    await click('Ask a question');
+    await wait("!!document.querySelector('.chat-sheet textarea')");
+    win.setContentSize(1060, 720);
+    await wait("innerWidth===1060 && document.querySelector('.explanation-document').clientWidth < 798");
+    await waitSettled(win.webContents, 'explanation-scroll');
+    const lineInView = `(()=>{
+      const row=window.deepAll('[data-line]').find(r=>r.dataset.lineNumber==='6'&&r.dataset.filePath===${JSON.stringify(linkedFile)});
+      const c=document.querySelector('.explanation-document').getBoundingClientRect();
+      const r=row?.getBoundingClientRect();
+      return !!r&&r.top>=c.top&&r.bottom<=c.bottom;
+    })()`;
+    await wait(lineInView);
+    assert.ok(citationBottom > await js<number>("document.querySelector('.explanation-document').clientHeight"),
+      'Returning at the previous offset would put the citation below the fold');
+    await capture('reader-chat');
+    assert.equal(await js(lineInView), true, 'Chat leaves the linked line in view after reflow');
+    await click('Back to explanation');
+    await wait(`document.activeElement===${source} && !document.querySelector('.reader-return')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`(()=>{const r=${source}.getBoundingClientRect(),c=document.querySelector('.explanation-document').getBoundingClientRect();return r.top>=c.top-1&&r.bottom<=c.bottom+1})()`);
+    await click('Close chat');
+    await js(`${source}.blur()`);
+    await wait("window.deepAll('[data-check-preview]').length===0");
+    win.setContentSize(1600, 900);
+    await wait('innerWidth===1600');
+    await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await click('Toggle topics');
+    await wait("document.querySelectorAll('.reader-topics > button')[1]?.getAttribute('aria-current')==='location'");
+    await js("document.querySelectorAll('.reader-topics > button')[2].click()");
+    await wait(`document.querySelector('[aria-label="Explanation section"]').value==='2'`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await waitSettled(win.webContents, 'explanation-scroll');
+    await wait(`${readingSection}==='2' && document.querySelectorAll('.reader-topics > button')[2].getAttribute('aria-current')==='location'`);
+    await capture('reader-topics');
+    win.setContentSize(1024, 800);
+    await wait("innerWidth===1024 && getComputedStyle(document.querySelector('.reader-topics')).position==='absolute'");
+    await capture('reader-topics-compact');
+    await js("document.querySelectorAll('.reader-topics > button')[1].click()");
+    await wait(`!document.querySelector('.reader-topics') && document.querySelector('[aria-label="Explanation section"]').value==='1'`);
+    await waitSettled(win.webContents, 'explanation-navigation');
     await capture('laptop');
     win.setContentSize(640, 800);
     await wait('innerWidth===640');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     await capture('narrow');
+    assert.equal(await js(`(() => {
+      const tabs = document.querySelector('.pr-summary-page.is-stack .pr-overview-tabs');
+      const active = tabs.querySelector('[data-state=active]').getBoundingClientRect();
+      const bounds = tabs.getBoundingClientRect();
+      return active.left >= bounds.left && active.right <= bounds.right;
+    })()`), true, 'The selected stack tab stays visible after narrowing the reader');
     assert.equal(
       await js(`${share}.checkVisibility()&&${share}.getAttribute('aria-label')==='Share'&&${share}.querySelector('.explanation-share-label')?.checkVisibility()===false`),
       true,
@@ -1009,6 +1167,8 @@ void app.whenReady().then(async () => {
     );
     await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await waitPage("!!document.querySelector('.explanation-section[data-has-code] .explanation-section-text')");
     await waitPage(
       `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
@@ -1022,6 +1182,8 @@ void app.whenReady().then(async () => {
       await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
       await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
       await js("document.querySelector('.saved-row .queue-row-main').click()");
+      await waitPage("!!document.querySelector('.saved-preview footer button')");
+      await js("document.querySelector('.saved-preview footer button').click()");
       await waitPage("!!document.querySelector('.explanation-reader .explanation-reading-toolbar')");
     };
     const briefState = () =>
@@ -1161,6 +1323,8 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()");
     await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
     await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.saved-preview footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await waitPage("!!document.querySelector('.explanation-reader .explanation-reading-toolbar')");
     const tagState = () =>
       js<string>(
@@ -1241,12 +1405,23 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js(badges('.explanation-document > .explanation-section .explanation-section-text h2.slide-title')), ['', 'new', '', 'rewritten'], 'section headings');
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'outline rows');
     assert.deepEqual(await js(badges('[data-brief-idea]')), ['', 'new', 'rewritten'], 'the Brief’s What changed');
-    assert.ok(await js<boolean>(`!!${strip}.closest('[data-explanation-section="0"]')`), 'the strip is in section 0');
+    assert.ok(await js<boolean>(`!!${strip}.closest('.explanation-reader') && !${strip}.closest('.explanation-document')`), 'updates stay outside the scrolling document');
     const summary = await js<string>(`${strip}.querySelector('.since-read-summary').textContent`);
-    assert.deepEqual(summary.match(/\d+ \w+/g), ['1 new', '1 rewritten', '2 unchanged']);
-    const removed = await js<string>(`${strip}.querySelector('[data-since-read-removed]')?.textContent ?? ''`);
+    assert.deepEqual(summary.match(/\d+ \w+/g), ['1 new', '1 rewritten', '2 unchanged', '1 removed']);
+    const nextUnread = `${strip}.querySelector('[data-since-read-next]')`;
+    assert.equal(await js(`${nextUnread}.dataset.sinceReadNext`), '4', 'the next unread change follows the restored third topic');
+    await js(`${nextUnread}.click()`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`${section}==='4' && ${nextUnread}.dataset.sinceReadNext==='2'`);
+    await js(`${strip}.querySelector('.since-read-summary').click()`);
+    const menu = "document.querySelector('.since-read-menu')";
+    await wait(`!!${menu}`);
+    const removed = await js<string>(`${menu}.querySelector('[data-since-read-removed]')?.textContent ?? ''`);
     assert.match(removed, /^1 section removed/);
     assert.ok(removed.includes('Log queue depth'), removed);
+    await js(`${menu}.querySelector('[data-since-read-topic="2"]').click()`);
+    await wait(`!${menu} && ${section}==='2'`);
+    await waitSettled(win.webContents, 'explanation-navigation');
     // Show only changes: the unchanged sections keep only their headings.
     const collapsed = "[...document.querySelectorAll('.explanation-document > .explanation-section')].map(s=>s.hasAttribute('data-collapsed'))";
     await js(`${strip}.querySelector('[data-since-read-only]').click()`);
@@ -1257,8 +1432,6 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${strip}.getAttribute('role')`), null);
     assert.equal(await js(`!!${strip}.querySelector('[role=status] button')`), false);
     assert.equal(await js(`!!${strip}.querySelector('[role=status]')`), true);
-    // While it is on, the toolbar says so, from anywhere in the document.
-    assert.match(await js<string>("document.querySelector('.explanation-reading-toolbar [data-only-changes]')?.textContent ?? ''"), /Only changes.*Show all/);
     // A folded heading is a disclosure: it opens that section alone, and Hide folds it again, focus staying on the control.
     const foldOf = (n: number) => `document.querySelector('[data-explanation-section="${n}"] [data-since-read-fold]')`;
     assert.equal(await js(`${foldOf(3)}.getAttribute('aria-expanded')`), 'false');
@@ -1279,9 +1452,9 @@ void app.whenReady().then(async () => {
     }
     assert.ok(await js<boolean>(`!!${strip}`), 'the strip stays while Show only changes is on');
     assert.equal(await js(`${collapsed}.join()`), 'true,false,true,false', 'the collapse holds while Show only changes is on');
-    // Show all in the toolbar turns it off.
-    await js("document.querySelector('.explanation-reading-toolbar [data-only-changes] button').click()");
-    await wait(`!${strip}&&${collapsed}.every(c=>!c)&&!document.querySelector('[data-only-changes]')`);
+    await wait(`!${nextUnread}`);
+    await js(`${strip}.querySelector('[data-since-read-only]').click()`);
+    await wait(`!${strip}&&${collapsed}.every(c=>!c)`);
     assert.deepEqual(await js(badges('.explanation-outline li')), ['', 'new', '', 'rewritten'], 'the badges stay once viewed');
     console.log('Explanation tab browser checks passed');
   } catch (e) {

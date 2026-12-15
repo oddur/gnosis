@@ -12,7 +12,7 @@ const paths: Record<string, string> = {
 export const D2_ICON_NAMES = Object.keys(paths);
 export function d2IconData(name: string, dark: boolean): string {
   if (!Object.prototype.hasOwnProperty.call(paths, name)) throw new Error(`Unknown diagram icon: ${name}`);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="${dark ? '#b6ccff' : '#284eaf'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="${dark ? '#b6ccff' : '#2755bb'}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 export function resolveD2Icons(source: string, dark: boolean): string {

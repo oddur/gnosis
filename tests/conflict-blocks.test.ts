@@ -544,3 +544,21 @@ void test('a resolver’s text stays across a base move while the carried draft 
   const older = { ...carried, resolverText: undefined, source: 'agent' as const };
   assert.deepEqual([...draftWritten(older, older.result, resolverBaseline(older, older.result))], [1]);
 });
+
+void test('result previews stop at the next conflict and keep proposals separate from the draft', async () => {
+  const { conflictPreviews } = await import('../lib/conflict-diff');
+  const proposals = [{ text: '  return delay;\n' }];
+  const model = conflictModel(file, file, proposals);
+  const [first, second] = conflictPreviews(model, proposals);
+  assert.equal(first.preview, 'proposal');
+  assert.equal(first.contents, 'export function retryDelay(attempt: number) {\n  return delay;\n}\n');
+  assert.deepEqual(first.range, { start: 2, end: 2 });
+  assert.equal(second.preview, 'pr');
+  assert.equal(second.contents, '}\nconst a = 1;\n');
+  assert.equal(applyChoices(model.segments, model.choices, proposals), file);
+  const changed = applyChoices(model.segments, ['theirs', 'ours']);
+  const [kept] = conflictPreviews(conflictModel(file, changed, proposals), proposals);
+  assert.equal(kept.preview, undefined);
+  assert.match(kept.contents, /Math.max/);
+  assert.equal(conflictPreviews(model, [{ text: '' }])[0].range, undefined);
+});

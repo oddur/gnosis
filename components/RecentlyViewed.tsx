@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useSyncExternalStore } from 'react';
-import { DropdownMenu } from 'radix-ui';
+import { Search, Trash2, X } from 'lucide-react';
+import { recentDescription, searchRecent } from '../lib/recently-viewed';
+import { Popover } from 'radix-ui';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { SubjectIcon } from './SubjectIcon';
 import { WorkbenchIcon } from './WorkbenchIcon';
@@ -22,17 +24,20 @@ function HistoryMenu({ store, open }: HistoryContext) {
   const [visible, setVisible] = useState(false);
   const [failure, setFailure] = useState('');
   const [pending, setPending] = useState(false);
+  const [query, setQuery] = useState('');
+  const [confirmClear, setConfirmClear] = useState(false);
+  const matches = searchRecent(entries, query);
   const intent = useIntent('recently-viewed');
   return (
-    <DropdownMenu.Root
+    <Popover.Root
       open={visible}
       onOpenChange={(next) => {
         setVisible(next);
-        if (next) setFailure('');
+        if (next) { setFailure(''); setQuery(''); setConfirmClear(false); }
         else intent.leave();
       }}
     >
-      <DropdownMenu.Trigger asChild>
+      <Popover.Trigger asChild>
         <button
           className="workbench-icon recent-history-trigger"
           aria-label="Recently viewed"
@@ -41,32 +46,52 @@ function HistoryMenu({ store, open }: HistoryContext) {
         >
           <WorkbenchIcon name="history" />
         </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
           className="recent-history-menu"
           align="start"
           sideOffset={8}
           collisionPadding={12}
-          loop
+          onKeyDown={event => {
+            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+              event.preventDefault();
+              event.currentTarget.querySelector<HTMLButtonElement>('.recent-history-item')?.click();
+            }
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            event.preventDefault();
+            const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('input,button:not([disabled])')];
+            const index = controls.indexOf(document.activeElement as HTMLElement);
+            controls[(index + (event.key === 'ArrowDown' ? 1 : -1) + controls.length) % controls.length]?.focus();
+          }}
+          onOpenAutoFocus={event => {
+            const input = (event.target as HTMLElement).querySelector('input');
+            if (input) { event.preventDefault(); input.focus(); }
+          }}
           aria-label="Recently viewed"
         >
-          <DropdownMenu.Label className="recent-history-heading">Recently viewed</DropdownMenu.Label>
-          {entries.length ? (
+          <div className="recent-history-heading">
+            <strong>Recently viewed</strong>
+            <Popover.Close className="workbench-icon" aria-label="Close recently viewed"><X size={15} /></Popover.Close>
+          </div>
+          {!!entries.length && <label className="queue-search">
+            <Search size={15} /><input type="search" aria-label="Search recent pages" placeholder="Search recent pages…"
+              value={query} onChange={event => setQuery(event.target.value)} />
+          </label>}
+          {matches.length ? (
             <div className="recent-history-list">
-              {entries.map((entry) => {
+              {matches.map((entry) => {
                 const home = entry.location.page === 'home' ? entry.location.home : undefined;
                 const subject = home?.item?.subject;
                 const member = subject?.members[0];
                 return (
-                  <DropdownMenu.Item
+                  <button
                     key={entry.id}
                     {...intent.handlers(subject ? openIntent(subject.id, subject.members)
                       : entry.location.page === 'review' ? reviewIntent(entry.location.reviewId) : null)}
                     className="recent-history-item"
-                    textValue={`${entry.label} ${entry.title} ${entry.detail}`}
                     title={[entry.label, entry.title, entry.detail].filter(Boolean).join(' · ')}
-                    onSelect={(event) => {
+                    onClick={(event) => {
                       event.preventDefault();
                       if (pending) return;
                       setPending(true);
@@ -76,7 +101,6 @@ function HistoryMenu({ store, open }: HistoryContext) {
                         .finally(() => setPending(false));
                     }}
                   >
-                    <span className="recent-history-label">{entry.label}</span>
                     {subject?.kind === 'stack' ? (
                       <SubjectIcon kind="stack" />
                     ) : member ? (
@@ -86,14 +110,16 @@ function HistoryMenu({ store, open }: HistoryContext) {
                     ) : (
                       <WorkbenchIcon name={home?.viewId ? 'savedView' : 'queue'} />
                     )}
-                    <span className="recent-history-name">{entry.title}</span>
-                    {entry.detail && <span className="recent-history-detail">{entry.detail}</span>}
-                  </DropdownMenu.Item>
+                    <span className="recent-history-copy">
+                      <span className="recent-history-name">{entry.title}</span>
+                      <span className="recent-history-detail">{recentDescription(entry)}</span>
+                    </span>
+                  </button>
                 );
               })}
             </div>
           ) : (
-            <p className="recent-history-empty">PRs, stacks, and views you open will appear here.</p>
+            <p className="recent-history-empty">{entries.length ? 'No matching pages' : 'PRs, stacks, and views you open will appear here.'}</p>
           )}
           {(error || failure) && (
             <p className="recent-history-error" role="alert">
@@ -101,20 +127,23 @@ function HistoryMenu({ store, open }: HistoryContext) {
             </p>
           )}
           {error && (
-            <DropdownMenu.Item className="recent-history-action" onSelect={() => store.retry()}>
-              Retry saving history
-            </DropdownMenu.Item>
+            <button className="recent-history-action" onClick={() => store.retry()}>Retry saving history</button>
           )}
-          {!!entries.length && (
-            <>
-              <DropdownMenu.Separator className="recent-history-separator" />
-              <DropdownMenu.Item className="recent-history-action" onSelect={() => store.clear()}>
-                Clear recently viewed
-              </DropdownMenu.Item>
-            </>
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+          {!!entries.length && <div className="recent-history-footer">
+            {confirmClear ? <>
+              <p>Clear recent pages? Saved reviews will stay in your library.</p>
+              <button className="recent-history-action" onClick={() => setConfirmClear(false)}>Cancel</button>
+              <button className="recent-history-action text-destructive" onClick={() => {
+                setQuery('');
+                setConfirmClear(false);
+                store.clear();
+              }}>Clear history</button>
+            </> : <button className="recent-history-action" onClick={() => setConfirmClear(true)}>
+              <Trash2 size={14} /> Clear recently viewed
+            </button>}
+          </div>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

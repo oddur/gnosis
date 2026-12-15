@@ -2,27 +2,44 @@
 name: Gnosis website
 description: Website for the open-source Gnosis code review app.
 colors:
-  canvas: "#e8edf9"
-  surface: "#f7f9ff"
+  canvas: "#fdfdfd"
+  surface: "#f6f6f7"
   paper: "#fff"
-  ink: "#1e2537"
-  muted: "#52617e"
-  blue: "#213b8e"
-  blue-hover: "#172e75"
-  line: "#bdc9e1"
-  selected: "#d8e3ff"
-  focus: "#3865df"
-  layer-border: "#a9b7d8"
-  layer-hover: "#edf2ff"
-  source-divider: "#d3dced"
-  removed-bg: "#f9e4e6"
-  removed-ink: "#852e36"
-  added-bg: "#e0f0e7"
-  added-ink: "#225c3b"
-  before-current: "#9b3038"
-  after-current: "#297048"
-  control-border: "#aebddc"
-  control-hover: "#dce7ff"
+  sidebar: "#f3f3f4"
+  ink: "#28282b"
+  strong: "#131316"
+  muted: "#54545c"
+  blue: "#214da9"
+  primary: "#2755bb"
+  on-primary: "#fff"
+  selected: "#e4edff"
+  line: "#dddde0"
+  input: "#cacace"
+  hover: "#ececee"
+  focus: "#345fc1"
+  added-bg: "#e4f4e8"
+  added-ink: "#146436"
+  removed-bg: "#fce9e9"
+  removed-ink: "#a62d3a"
+  dark-canvas: "#1a1a1c"
+  dark-surface: "#222225"
+  dark-paper: "#222225"
+  dark-sidebar: "#141416"
+  dark-ink: "#e2e2e5"
+  dark-strong: "#f6f6f7"
+  dark-muted: "#ababb1"
+  dark-blue: "#99bcff"
+  dark-primary: "#87afff"
+  dark-on-primary: "#091b38"
+  dark-selected: "#24314b"
+  dark-line: "#363638"
+  dark-input: "#47474c"
+  dark-hover: "#2b2b2e"
+  dark-focus: "#9bb8ff"
+  dark-added-bg: "#1c3025"
+  dark-added-ink: "#8acfa0"
+  dark-removed-bg: "#382426"
+  dark-removed-ink: "#ff9f9e"
 typography:
   display:
     fontFamily: "Onest, ui-sans-serif, system-ui, sans-serif"
@@ -90,17 +107,15 @@ spacing:
   72: "72px"
 components:
   button-primary:
-    backgroundColor: "{colors.blue}"
-    textColor: "{colors.paper}"
-    rounded: "{rounded.default}"
-    padding: "13px 20px"
-  button-primary-hover:
-    backgroundColor: "{colors.blue-hover}"
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.control}"
+    padding: "10px 16px"
   button-large:
-    backgroundColor: "{colors.blue}"
-    textColor: "{colors.paper}"
-    rounded: "{rounded.default}"
-    padding: "17px 24px"
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.control}"
+    padding: "13px 20px"
   button-play:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.blue}"
@@ -111,7 +126,7 @@ components:
     textColor: "{colors.blue}"
     rounded: "{rounded.control}"
   navigation:
-    textColor: "{colors.ink}"
+    textColor: "{colors.muted}"
   product-intro:
     padding: "40px 0 36px"
   privacy-section:
@@ -126,10 +141,10 @@ components:
     rounded: "{rounded.layer}"
     padding: "10px 22px"
   layer-open:
-    backgroundColor: "{colors.blue}"
-    textColor: "{colors.paper}"
+    backgroundColor: "{colors.selected}"
+    textColor: "{colors.blue}"
   source-pane:
-    backgroundColor: "{colors.canvas}"
+    backgroundColor: "{colors.surface}"
     rounded: "{rounded.default}"
   source-removed:
     backgroundColor: "{colors.removed-bg}"
@@ -145,8 +160,8 @@ components:
     textColor: "{colors.muted}"
     padding: "14px 6px"
   feature-tab-hover:
-    backgroundColor: "{colors.canvas}"
-    textColor: "{colors.blue}"
+    backgroundColor: "{colors.hover}"
+    textColor: "{colors.strong}"
   feature-tab-selected:
     textColor: "{colors.blue}"
 ---
@@ -157,7 +172,7 @@ components:
 
 **Creative North Star: "Change, unpacked"**
 
-The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Headings that say what the reader gets, factual captions, and plain installation instructions carry the content. Cool lavender surfaces, cobalt actions, and Onest type keep the presentation calm and technical.
+The website presents Gnosis as an open-source tool, with a developer explaining its behavior to another developer. Headings that say what the reader gets, factual captions, and plain installation instructions carry the content. Onest, neutral surfaces and blue actions carry Ink from the app to the site.
 
 The product summary sits above a full-width, readable crop of the Brief. The page then says each thing once, in the order a visitor asks: what does it look like in use (the tour), why does it matter, how does it explain a change, what does that look like on real PRs (and how do I share one), what is the review like, where does my code go, and how do I install it. Fine lines explain relationships. Motion shows a mechanism, while text and manual controls preserve its meaning without movement. The header and footer carry the source, docs and license links.
 
@@ -165,7 +180,7 @@ This system covers the website in `site/`. The repository root design files desc
 
 **Key Characteristics:**
 
-- Cool lavender canvas, cobalt emphasis, and graphite text.
+- Ink surfaces follow the system theme by default. Blue marks actions, focus and selection.
 - Moderate, close-set headings that say what the reader gets.
 - A product summary and real application screenshot before interactive examples.
 - Plain privacy statements that match the docs, with links to them.
@@ -177,34 +192,19 @@ This system covers the website in `site/`. The repository root design files desc
 
 ## Colors
 
-The palette combines pale lavender neutrals with a deep cobalt accent. Frontmatter contains the normative color values.
+The website maps the [desktop Ink palette](../DESIGN.md) to CSS roles in `src/styles/global.css`. System is the default. The header offers System, Light and Dark. Apply a saved choice before first paint. Returning to System removes the override and follows live OS changes. When storage is unavailable, the picker still works for the open page. The header, footer, docs, search, changelog, interactive demo and download controls share that choice.
 
 ### Primary
 
-- **Cobalt** (`blue`) marks primary actions, links, open PR layers, and selected feature tabs.
-- **Deep cobalt** (`blue-hover`) gives primary buttons a darker hover state.
-- **Focus blue** (`focus`) identifies keyboard focus independently of hover.
-- **Pale selection blue** (`selected`) gives screenshot enlargement controls their hover fill.
+Pair `primary` with `on-primary` for the main action. Use `blue` for links and selected labels, `selected` for a full row, and `focus` for a keyboard outline. Hovering a filled action mixes in 12% of the strong foreground.
 
 ### Secondary
 
-- **Removed source** (`removed-bg`, `removed-ink`) pairs a pale red fill with dark red text and a minus marker.
-- **Added source** (`added-bg`, `added-ink`) pairs a pale green fill with dark green text and a plus marker.
-- **Before execution** (`before-current`) outlines the current Before line and marks an exceeded concurrency limit.
-- **After execution** (`after-current`) outlines the current After line. Text markers distinguish both execution paths.
-
-These colors explain code changes and execution state. They do not replace cobalt for navigation or primary actions.
+Keep added and removed text on the corresponding green and red fills. Keep plus and minus markers and the current line outline in both themes.
 
 ### Neutral
 
-- **Lavender canvas** (`canvas`) fills the page and source panes.
-- **Technical surface** (`surface`) separates the assembly, feature tour, privacy section, and release fallback from the canvas.
-- **White paper** (`paper`) fills closed PR layers, controls, and screenshot surrounds.
-- **Graphite** (`ink`) carries primary text. **Slate** (`muted`) carries supporting text and metadata.
-- **Lavender rule** (`line`) separates footer content and outlines small controls.
-- **Layer border** and **layer hover** distinguish closed disclosures without suggesting selection.
-- **Source divider** separates code from its filename and workspace link.
-- **Control border** and **control hover** keep playback controls visible against pale surfaces.
+Use `canvas` for the page, `surface` for the tour and code, `sidebar` for docs navigation and `paper` for controls. Separate regions with `line` and outline controls with `input`. Use `strong` for headings, `ink` for reading and `muted` for metadata. The comparison and public diagrams retain their original artwork.
 
 **The State Evidence Rule.** Pair selected colors with structural changes, text, or symbols that explain the state.
 
@@ -240,9 +240,9 @@ The shared frame has a maximum width of 1440px and horizontal padding of 56px. T
 
 The homepage has eight sections, in order: the opening (product copy, then the Brief), Watch the 2-minute tour (the video and its chapters), Don’t merge what you don’t understand (why, with the same PR on GitHub and in Gnosis), Know what you’re approving (three explanation features and the interactive example), See it on real PRs (the showcase, then Bring your team along, on sharing), Get through your review queue (the feature tour, from Triage to Worktrees, and one line on the rest of the app), Your code stays between you, GitHub and your AI tool (privacy, on the technical surface), and Install Gnosis (with Try it before you sign in). Each feature is described in one place only. The opening names the release highlights in one line, and links to the sections that describe them.
 
-The product introduction is one column up to 1100px: the headline (maximum 22ch, so two lines on a laptop), the lead (60ch), the actions, the facts in one line, then the release callout. Wider than 1100px, it uses columns of `minmax(0, 1.05fr) minmax(0, 0.95fr)` with a 64px gap, aligned to the top. The left column holds the headline (maximum 13ch), the facts and the release callout. The right column holds the lead (18px, line height 1.6, 44ch) and the actions. The two columns end at about the same height, so no column is empty. The Brief follows at the full frame width, so its text reads at about the app's own size on a laptop. The Brief starts at y≈508 at 1440×900 and y≈564 at 1024×768, in the first screen. The introduction has 40px top padding and 36px bottom padding.
+The product introduction is one column up to 1100px: the headline (maximum 22ch, so two lines on a laptop), the lead (60ch), the actions, the facts in one line, then the release callout. Wider than 1100px, it uses columns of `minmax(0, 1.05fr) minmax(0, 0.95fr)` with a 64px gap, aligned to the top. The left column holds the headline (maximum 18ch), the facts and the release callout. The right column holds the lead (18px, line height 1.6, 44ch) and the actions. The two columns end at about the same height, so no column is empty. The Brief follows at the full frame width, so its text reads at about the app's own size on a laptop. The Brief starts at y≈508 at 1440×900 and y≈564 at 1024×768, in the first screen. The introduction has 40px top padding and 36px bottom padding.
 
-The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside a white secondary button, "See it on a real PR", which opens the lead showcase link. A cobalt text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code): two columns on desktop, one line from 761px to 1100px, one column on phones. Under them, the release callout (`src/components/ReleaseCallout.astro`): a plain "New in 0.44" label in muted 13px text (not a pill: it is not a control), then three short highlights (a highlight with a docs section of its own is a cobalt link to it; the others are plain text, so no two items link to the same place), then "See what’s new →" to that release on the changelog page (`/changelog/#v0.44.0`). `getHighlightsNotes()` uses the changelog's own GitHub request: when the built changelog does not have that release, the link opens the release on GitHub. It is one flowing line that wraps, never a band, and it only names the highlights. Keep it to three highlights, so the opening stays short. `highlightsVersion` in `src/lib/downloads.ts` names the release and builds the link, so the next release changes that constant and the items. Up to 760px, "See it on a real PR" becomes the full-width primary button and comes first, and the download becomes the secondary style: a phone cannot install Gnosis, but it can read a shared explanation.
+The introduction actions wrap with gaps of 16px by 24px. The download for the visitor's system sits beside an outlined secondary button, "See it on a real PR", which opens the lead showcase link. A blue text link, "Watch the tour", follows and jumps to the video. The version and system sit under the download. Below a fine rule, four checked facts state the plain credentials (free and open source, the systems, your own Claude Code or Codex, no Gnosis server sees your code): two columns on desktop, one line from 761px to 1100px, one column on phones. Under them, the release callout (`src/components/ReleaseCallout.astro`): a plain "New in 0.44" label in muted 13px text (not a pill: it is not a control), then three short highlights (a highlight with a docs section of its own is a blue link to it; the others are plain text, so no two items link to the same place), then "See what’s new →" to that release on the changelog page (`/changelog/#v0.44.0`). `getHighlightsNotes()` uses the changelog's own GitHub request: when the built changelog does not have that release, the link opens the release on GitHub. It is one flowing line that wraps, never a band, and it only names the highlights. Keep it to three highlights, so the opening stays short. `highlightsVersion` in `src/lib/downloads.ts` names the release and builds the link, so the next release changes that constant and the items. Up to 760px, "See it on a real PR" becomes the full-width primary button and comes first, and the download becomes the secondary style: a phone cannot install Gnosis, but it can read a shared explanation.
 
 Wide layouts pair explanatory text with evidence. Section introductions use columns of `1fr 0.8fr` with a 70px gap. Open PR content uses `1.12fr 1fr` with a 34px column gap.
 
@@ -250,7 +250,7 @@ Comparison playback spans both columns before the illustration and diff. Its min
 
 Release entries separate metadata from prose with a 220px first column and a 55px gap. Horizontal rules define the entries. Screenshots fill their containing column or section. Standalone screenshots retain their original aspect ratio.
 
-The feature tour uses a pale surface with 48px vertical padding. Descriptions pair columns of `1fr 0.6fr` with a 48px gap and a minimum height of 156px. Enhanced screenshot frames retain an 8:5 aspect ratio across viewport sizes. Images use `object-fit: contain`, which preserves the full capture without cropping.
+The feature tour uses a secondary surface with 48px vertical padding. Descriptions pair columns of `1fr 0.6fr` with a 48px gap and a minimum height of 156px. Enhanced screenshot frames retain an 8:5 aspect ratio across viewport sizes. Images use `object-fit: contain`, which preserves the full capture without cropping.
 
 The install section uses 48px vertical padding on desktop. The other homepage sections use 56px. A top rule separates the interactive example from its screenshot, with 40px margin and 32px padding. The example introduction has a maximum width of 70ch and a 24px bottom margin.
 
@@ -267,7 +267,7 @@ At widths up to 760px, the seven feature tabs form a grid of columns at least 5r
 
 ## Elevation & Depth
 
-The website has no box shadows. Pale fills, one-pixel borders, and connected rows establish depth. The selected PR uses cobalt fill and white text. Screenshot frames use a fine border without fabricated application chrome. The one exception is the docs screenshot window (see Docs), which draws a macOS window with a subtle shadow so each capture reads as the app.
+Use neutral fills and fine borders to separate sections. Each open PR uses a full selection tint. Docs screenshots have a macOS title bar with a local theme switch.
 
 **The Flat Evidence Rule.** Use tone, borders, and spacing to separate evidence from its explanation.
 
@@ -281,11 +281,13 @@ Mobile assembly corners use the mobile radius. Mobile screenshots use the layer 
 
 ### Buttons and links
 
-Primary buttons are compact cobalt anchors with white text, weight 550, and a minimum height of 46px. The large download variant uses 18px text. Header download controls become smaller on mobile, with a minimum height of 40px. Up to 760px the header download uses the white secondary style, so "See it on a real PR" is the one filled button on a phone.
+Primary buttons are compact filled links with the paired primary foreground, weight 550, and a minimum height of 46px. The large download variant uses 18px text. Header download controls become smaller on mobile, with a minimum height of 40px. Up to 760px the header download uses the white secondary style, so "See it on a real PR" is the one filled button on a phone.
 
-Primary hover uses deep cobalt over 150ms. Text links use cobalt and gain an underline on hover. Keyboard focus uses a solid focus-blue outline (3px) with an offset (5px). Disabled buttons use opacity 0.4 and a default cursor.
+Primary hover changes the fill over 150ms. Text links use blue and gain an underline on hover. Keyboard focus uses a solid focus-blue outline (3px) with an offset (5px). Disabled buttons use opacity 0.4 and a default cursor.
 
 ### Navigation
+
+The theme picker uses a native select with a visible focus ring and a compact icon at narrow widths. A manual Light or Dark choice on an individual docs screenshot stays local to that image. Other screenshots keep following the page.
 
 The header pairs a bold wordmark with Review, Explanations, Privacy, Docs, Changelog, GitHub, and the download action. Current-page links remain underlined. At widths up to 900px, the header removes Explanations, Privacy and Changelog; Review and Docs stay. Mobile also removes secondary GitHub text, then removes the GitHub icon at the narrowest breakpoint. The GitHub link has `aria-label="GitHub"`, so it keeps its name when only the icon shows.
 
@@ -295,7 +297,7 @@ The footer uses the same wordmark, a factual product description, a fine top bor
 
 ### Connected PR layers
 
-Native disclosures keep each contribution inspectable without JavaScript. Fine vertical connectors join adjacent rows. An open row reverses to cobalt and rotates its chevron. A hover changes only the closed row fill.
+Native disclosures keep each contribution inspectable without JavaScript. Fine vertical connectors join adjacent rows. An open row takes the selection tint and rotates its chevron. A hover changes only the closed row fill.
 
 The example has three contributions: a concurrency slot, a missing-await fix, and a regression test. The foundation and test show static explanations and source. The fix starts open and pairs synchronized Before/After lanes with the actual removed and added lines.
 
@@ -319,7 +321,7 @@ Each SVG has a changing title and description that report command locations, the
 
 Real application captures provide the product evidence. Each image has descriptive alternative text, a caption, and an explicit sample-repository label. The enlargement link opens the full image in a new tab and names that behavior. Image borders, rounded clipping, and a small enlargement control frame the capture.
 
-Captures come from the docs screenshot pipeline (scripts/docs-screenshots.json at the repository root): the actual app, rendered from the browser-test fixtures with synthetic data, in `public/docs/screenshots/<name>-light.webp`. `ProductShot` reads each image's size from the file. A `crop` shows one readable part of a capture inside a frame with the crop's aspect ratio; Enlarge still opens the whole capture.
+Captures come from the docs screenshot pipeline (scripts/docs-screenshots.json at the repository root): the actual app, rendered from the browser-test fixtures with synthetic data, in `public/docs/screenshots/<name>-{light,dark}.webp`. The opening, tour and share images follow the site theme. With JavaScript, the enlargement link follows it too. `ProductShot` reads each image's size from the file. A `crop` shows one readable part of a capture inside a frame with the crop's aspect ratio; Enlarge still opens the whole capture.
 
 The opening Brief image loads eagerly with high fetch priority. It uses the `crop` of the whole Brief (headline, summary, What changed, sections and Key takeaways) at the full frame width. Up to 700px, `narrowCrop` shows only the What changed column, because the whole Brief would be too small to read on a phone; Enlarge still opens the whole capture. Its responsive sizes follow the frame padding. Other screenshots default to lazy loading and automatic priority. Images retain explicit dimensions, asynchronous decoding, and 960px/1600px source variants.
 
@@ -329,7 +331,7 @@ Six labeled tabs cover Triage, Changes, Checks, Conflicts, Stacks and Worktrees.
 
 Under the panels, one ruled line, "Also in the app", names the smaller features (chat, GitHub comments and reviews, ⌘K search, the token usage report) and links to the docs. It replaces the old "Also included" section.
 
-Tabs use muted text (15px), a transparent bottom border (2px), and the padding in frontmatter. Hover uses cobalt text on the canvas fill. Selection adds a cobalt underline and weight 600. The shared keyboard focus outline remains visible independently of selection.
+Tabs use muted text (15px), a transparent bottom border (2px), and the padding in frontmatter. Hover uses strong text on the hover fill. Selection adds a blue underline and weight 600. The shared keyboard focus outline remains visible independently of selection.
 
 Mobile tabs use centered text (12px), padding (12px 2px), and a minimum height (44px), in as many columns of at least 5rem as fit (four on most phones, three at 320px). All six labels remain visible in the grid.
 
@@ -349,15 +351,15 @@ Your code stays between you, GitHub and your AI tool sits on the technical surfa
 
 `src/components/TourVideo.astro`, after the opening and before the why section, with a top rule. The captioned walkthrough (108 s, no sound track, sample data) is hosted on `media.gnosis.to`, not in the repository. The video sits in a dark frame with the screenshot border and 12px corners, beside a ruled, numbered list of its three chapters (Catch up, Understand, Unblock), each with its start time; up to 1100px the list moves below it, in three columns, then one on phones. Width and height attributes and a 16:9 aspect ratio reserve the space. Links under the video open the 1080p and 720p files.
 
-The video never starts by itself and uses `preload="none"`, so nothing downloads before Play. Without JavaScript it plays the 720p file, and the chapter list is plain text. The native controls stay on. `src/scripts/tour-video.ts` adds a large cobalt Play button over the poster, which hides when the video plays, and hides the native controls until then. Up to 600px the button shows only the round 56px icon: the "Play the tour 1:48" label would cover the poster, so it stays only as the button's accessible name. On the first Play it picks the 1080p file when the player is wider than 1280 device pixels, and falls back to 720p if that file fails. Any other failure shows a line that opens the 720p file in a new tab. The video has `tabindex="-1"`, so focus moves to it after Play. It pauses when it leaves the viewport, except in Picture-in-Picture or full screen, and the script leaves alone a video that started before it ran.
+The video never starts by itself and uses `preload="none"`, so nothing downloads before Play. Without JavaScript it plays the 720p file, and the chapter list is plain text. The native controls stay on. `src/scripts/tour-video.ts` adds a large blue Play button over the poster, which hides when the video plays, and hides the native controls until then. Up to 600px the button shows only the round 56px icon: the "Play the tour 1:48" label would cover the poster, so it stays only as the button's accessible name. On the first Play it picks the 1080p file when the player is wider than 1280 device pixels, and falls back to 720p if that file fails. Any other failure shows a line that opens the 720p file in a new tab. The video has `tabindex="-1"`, so focus moves to it after Play. It pauses when it leaves the viewport, except in Picture-in-Picture or full screen, and the script leaves alone a video that started before it ran.
 
-The script also turns each chapter heading into a button ("Play from Catch up 0:00"). The button covers its chapter, scrolls the video into view, and plays from the chapter's start (0:00, 0:29.5 and 1:15.75: where the "1 Catch up / 2 Understand / 3 Unblock" stepper in the video changes). The chapter that plays gets `aria-current`, a filled number, a cobalt title and "Playing ·" before its time.
+The script also turns each chapter heading into a button ("Play from Catch up 0:00"). The button covers its chapter, scrolls the video into view, and plays from the chapter's start (0:00, 0:29.5 and 1:15.75: where the "1 Catch up / 2 Understand / 3 Unblock" stepper in the video changes). The chapter that plays gets `aria-current`, a filled number, a blue title and "Playing ·" before its time.
 
 ### Why (cognitive debt)
 
 A short section after the tour video and before Know what you’re approving, with a top rule, using the standard section intro: a plain heading, "Don't merge what you don't understand", and two short paragraphs. It names the problem (cognitive debt from approving code nobody understands) and says what Gnosis does about it in its own terms. No list, no numbers, no pitch words.
 
-Under the two paragraphs, `src/components/BeforeAfter.astro` shows the argument: one PR twice, side by side. "On GitHub" is the PR's Files changed page, with its file and line counts beside the label. "In Gnosis" is the Brief of the same PR's explanation, in a cobalt border. Each panel is a link: the left one to the PR's Files changed page, the right one to the share link. A white fade at the bottom of each image shows that the page goes on, and carries the link text ("See all 1,249 changed lines on GitHub", "Read the whole explanation"). Under the panels, one centered line asks "Same PR. Which would you rather start with?", then a muted line names the PR and says that the project is not affiliated.
+Under the two paragraphs, `src/components/BeforeAfter.astro` shows the argument: one PR twice, side by side. "On GitHub" is the PR's Files changed page, with its file and line counts beside the label. "In Gnosis" is the Brief of the same PR's explanation, in a blue border. Each panel is a link: the left one to the PR's Files changed page, the right one to the share link. A white fade at the bottom of each image shows that the page goes on, and carries the link text ("See all 1,249 changed lines on GitHub", "Read the whole explanation"). Under the panels, one centered line asks "Same PR. Which would you rather start with?", then a muted line names the PR and says that the project is not affiliated.
 
 Both images are real captures, never mock-ups. `src/data/before-after.json` names the PR (it must be in `showcase.json`, which gives both links) and keeps its counts from the GitHub API at capture time, so the label matches the images. `node scripts/before-after-captures.mjs` makes them again in `public/before-after/`, with headless Chrome (`scripts/headless-chrome.mjs`, shared with the showcase thumbnails), signed out. Each side has two layouts, each as a 2x file and a `-small` 1x file in `srcset`:
 
@@ -370,7 +372,7 @@ The images load lazily, like every homepage image after the opening.
 
 See it on real PRs lists shared explanations of public open-source PRs from `src/data/showcase.json` (repository, number, PR link, title, language, what to look for, share link, and `thumbnail`). Each item is a white bordered card: a thumbnail of one diagram from its explanation on a near-white stage, then a bordered language badge and the repository, the PR title, a one-line hook, small tags for what the explanation shows, then "Open the explanation" and the GitHub link.
 
-The lead (next.js) runs across the grid, its diagram (1200px wide, with the diagram's title and summary) beside its text, with a cobalt border and larger type. The next three cards share a row; the last two share a row and also put the thumbnail beside the text. Up to 900px the cards form two columns with the thumbnail on top, and one on phones. Every thumbnail box is at least 16:9 of its width, with `overflow: hidden`; beside the text, it also stretches to the card's height. The image is absolutely positioned inside the box's padding, with `object-fit: contain`. A tall diagram cannot make its card taller, so the language badges and titles of a row line up. All cards, the lead too, use the same 12px tags. "Open the explanation" never wraps; when the row is too narrow, the GitHub link moves to the next line. The title link covers the card, and the card shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
+The lead (next.js) runs across the grid, its diagram (1200px wide, with the diagram's title and summary) beside its text, with a blue border and larger type. The next three cards share a row; the last two share a row and also put the thumbnail beside the text. Up to 900px the cards form two columns with the thumbnail on top, and one on phones. Every thumbnail box is at least 16:9 of its width, with `overflow: hidden`; beside the text, it also stretches to the card's height. The image is absolutely positioned inside the box's padding, with `object-fit: contain`. A tall diagram cannot make its card taller, so the language badges and titles of a row line up. All cards, the lead too, use the same 12px tags. "Open the explanation" never wraps; when the row is too narrow, the GitHub link moves to the next line. The title link covers the card, and the card shows the focus ring when that link has keyboard focus; the GitHub link sits above it with its own ring. A muted line says that the projects are not affiliated and that Gnosis wrote each explanation from the public PR.
 
 Thumbnails are WebP files in `public/showcase/<repo>-<number>.webp` (600px wide; the lead 1200px). `Showcase.astro` reads each width and height from the image file; the alt text is in `showcase.json`. A missing file fails the build. `node scripts/showcase-thumbnails.mjs` makes them again: it opens each public share link in headless Chrome and captures the diagram that `thumbnail.diagram` names (an illustration's stage only, or the top of the Brief, from its header into What changed, when no diagram is named). tokio uses its §1 illustration, "Top-level slot scan order". `keepWidth` keeps the left part of a diagram too wide to read, and `withTitle` keeps the diagram's title and summary.
 
@@ -380,9 +382,9 @@ Thumbnails are WebP files in `public/showcase/<repo>-<number>.webp` (600px wide;
 
 ### Commands and release metadata
 
-The Homebrew command appears in a white bordered container with selectable source text. Its copy control uses the icon-button treatment. A polite status region reports success or gives a manual-copy fallback.
+The Homebrew command appears in a bordered paper surface with selectable source text. Its copy control uses the icon-button treatment. A polite status region reports success or gives a manual-copy fallback.
 
-The install section names the action directly. It offers the download for the visitor's system, then "Try it before you sign in" (what the first screen, Start a review, does without a GitHub sign-in or an AI tool) and a link to Getting started, beside every file for every system and the Homebrew commands. Links remain cobalt and underlined.
+The install section names the action directly. It offers the download for the visitor's system, then "Try it before you sign in" (what the first screen, Start a review, does without a GitHub sign-in or an AI tool) and a link to Getting started, beside every file for every system and the Homebrew commands. Links remain blue and underlined.
 
 Preview release tags use small text, a fine border, and modest corners. These tags communicate status and are not interactive filters. The homepage marks no features as Preview. The download areas offer "Get the preview build", with the tag, only while `SHOW_PREVIEW` in `src/lib/downloads.ts` is true. Release failures retain a visible route to GitHub notes and downloads.
 
@@ -390,7 +392,7 @@ No website input fields or dialogs exist in this system. The sidecar demonstrate
 
 ### Docs
 
-The user docs live at `/docs`, one MDX page per area in `src/content/docs` (frontmatter `title`, `description`, `group`, `order`, optional `prerelease`). `group` is one of the groups in `src/lib/docs-groups.mjs` (Get started, Review, Merge, Set up), and `order` sorts pages inside it. `src/layouts/Docs.astro` uses three columns: a sticky 232px sidebar with search and the page list in its groups, each under a small muted label (12px, weight 550), the article (70ch), and a sticky 208px "On this page" list from the h2 and h3 headings. Previous and Next cards close each page. The current page has an even cobalt ring, the selected fill and weight 600; never a bar on one side.
+The user docs live at `/docs`, one MDX page per area in `src/content/docs` (frontmatter `title`, `description`, `group`, `order`, optional `prerelease`). `group` is one of the groups in `src/lib/docs-groups.mjs` (Get started, Review, Merge, Set up), and `order` sorts pages inside it. `src/layouts/Docs.astro` uses three columns: a sticky 232px sidebar with search and the page list in its groups, each under a small muted label (12px, weight 550), the article (70ch), and a sticky 208px "On this page" list from the h2 and h3 headings. Previous and Next cards close each page. The current page has an even blue ring, the selected fill and weight 600; never a bar on one side.
 
 Up to 1100px the right column goes; a collapsible "On this page" box sits above the article. Up to 760px the page list folds into a "Docs menu" disclosure under the search box, which works without JavaScript. The docs index lists the pages under the same groups, each under a muted 13px heading.
 
@@ -398,7 +400,7 @@ Search uses Pagefind: `npm run build` indexes the `data-pagefind-body` article a
 
 Inline components: `<Kbd keys="⌘ K" />` draws key caps in the UI font; `<Setting name="…" section="…" />` writes "Settings › Section › **Name**"; `<Prerelease />` is a small bordered "Pre-release" tag, also shown beside pre-release page titles in the sidebar.
 
-`<DocShot name="…" alt="…" caption="…" />` shows a capture in a drawn macOS window: 10px corners, a 36px title bar with traffic lights and the window title, and a subtle shadow. Each capture has light and dark files. `<picture>` shows the one that matches `prefers-color-scheme`; a small Light/Dark switch in the title bar changes only that screenshot and is not saved. The frame follows the shown theme. The image links to the full capture, like the homepage screenshots. A missing file fails the build. `scripts/check-docs.mjs` (run by `npm run build` and the root `npm test`) checks screenshots, shortcuts and setting labels against the app.
+`<DocShot name="…" alt="…" caption="…" />` shows a capture in a drawn macOS window: 10px corners, a 36px title bar with traffic lights and the window title, and a fine border. Each capture has light and dark files. `<picture>` shows the one that matches `prefers-color-scheme`; a small Light/Dark switch in the title bar changes only that screenshot and is not saved. The frame follows the shown theme. The image links to the full capture, like the homepage screenshots. A missing file fails the build. `scripts/check-docs.mjs` (run by `npm run build` and the root `npm test`) checks screenshots, shortcuts and setting labels against the app.
 
 ## Do's and Don'ts
 

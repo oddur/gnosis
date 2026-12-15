@@ -20,6 +20,7 @@ import {
   type ExplanationOptions,
   type ExplanationSetup,
   type ExplanationSetupUpdate,
+  type ExplanationPreviewRequest,
 } from '../lib/explanation-options';
 
 import { explanationFiles as setupFiles, explanationRepository, loadExplanationSetup, type SourceIdentity } from './explanation-setup';
@@ -77,7 +78,7 @@ import { createStackChangesService } from './stack-changes-service';
 import { approximateBytes } from '../lib/byte-cache';
 import type { PreparedInventories } from '../lib/pr-inspection-cache';
 import { createInspectionRequests } from './inspection-requests';
-import { compactInventory } from '../lib/inspection-limits';
+import { compactInventory, FILE_PATCH_BYTES } from '../lib/inspection-limits';
 import { createOnboardingService } from './onboarding-service';
 import type { OnboardingState, SetupDraft } from '../lib/onboarding';
 import type { Provider } from '../lib/models';
@@ -154,7 +155,8 @@ import { chatContextKey, chatFileReason, chatPrivacy, explainedFiles, explanatio
 import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
-import { localClones } from '../lib/local-clone';
+import type { ValidateLocalRepoResult } from '../lib/types';
+import { localClones, parseNumstat } from '../lib/local-clone';
 import type { FileChatRequest, PrFileRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import { suggestionDraftMessage, suggestionDraftProblem } from '../lib/chat-context';
 import { draftedLinesCurrent, parseDraftedSuggestion } from '../lib/suggestions';
@@ -563,8 +565,8 @@ let quitConfirmed = false;
 const windowSet = createAppWindows(() => BrowserWindow.getAllWindows());
 const appWindows = windowSet.list;
 
-// The workbench --background colours in globals.css, so the window opens in the theme the app paints.
-const WINDOW_BACKGROUND = { light: '#fcfcfd', dark: '#171a20' };
+// The workbench --background colours in tokens.css, so the window opens in the theme the app paints.
+const WINDOW_BACKGROUND = { light: '#fdfdfd', dark: '#1a1a1c' };
 
 function createWindow() {
   mark('create-window');
@@ -3221,7 +3223,7 @@ ipcMain.handle('local-work-changes', async (_event, request: LocalChangesRequest
  * A worktree's Branch scope for an explanation (docs/local-work.md, item 6): the inventory Changes shows, read again,
  * as the pipeline's source. Only worktrees Local work lists are read. Capped inventories are refused, as for PRs.
  */
-async function worktreeExplanationSource(request: GenerateReviewRequest) {
+async function worktreeExplanationSource(request: Pick<GenerateReviewRequest, 'prUrl' | 'localWork'>) {
   const local = request.localWork;
   const base = validBase(local?.base);
   if (!local || !base) throw new Error('Invalid comparison.');
@@ -3288,25 +3290,6 @@ ipcMain.handle('pick-repo-dir', async (): Promise<string | null> => {
   if (result.canceled || result.filePaths.length === 0) return null;
   return result.filePaths[0];
 });
-
-type ValidateLocalRepoResult =
-  | {
-      ok: true;
-      baseSha: string;
-      headSha: string;
-      /** Merge-base SHA of base & head — the fork point three-dot diff uses. */
-      mergeBase: string | null;
-      /** Changed file count in the three-dot diff. Surfaced so the reviewer
-       *  can spot a runaway diff (stale main, wrong base) before starting. */
-      changedFileCount: number;
-    }
-  | {
-      ok: false;
-      reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
-      message: string;
-      /** For 'unknown-ref', which ref failed (the user-supplied string). */
-      ref?: string;
-    };
 
 interface LocalRepoRefs {
   branches: string[];
@@ -3445,18 +3428,21 @@ ipcMain.handle(
       const { stdout } = await run(['merge-base', baseSha, headSha]);
       mergeBase = stdout.trim() || null;
     } catch {
-      // No merge-base (disjoint histories) — the three-dot diff would be
-      // effectively "everything." Let the user proceed but report it.
+      // The three-dot diff below reports the Git error for disjoint histories.
     }
-    let changedFileCount = 0;
     try {
-      const { stdout } = await run(['diff', '--name-only', `${baseSha}...${headSha}`]);
-      changedFileCount = stdout.split('\n').filter(Boolean).length;
-    } catch {
-      /* leave at 0; main pipeline will surface the real error */
+      // Read the same three-dot range once. Keep the IPC response bounded even for a stale base.
+      const { stdout } = await run(['diff', '--no-ext-diff', '--no-textconv', '--numstat', '-z', `${baseSha}...${headSha}`]);
+      const stats = parseNumstat(stdout);
+      const files: Extract<ValidateLocalRepoResult, { ok: true }>['files'] = [];
+      for (const [path, counts] of stats) {
+        files.push({ path, ...counts });
+        if (files.length === 8) break;
+      }
+      return { ok: true, baseSha, headSha, mergeBase, changedFileCount: stats.size, files };
+    } catch (error) {
+      return { ok: false, reason: 'other', message: error instanceof Error ? error.message : String(error) };
     }
-
-    return { ok: true, baseSha, headSha, mergeBase, changedFileCount };
   },
 );
 
@@ -3497,7 +3483,12 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
   const written = request.previousReviewId ? savedReview(request.previousReviewId) : undefined;
   const shape = written && written.prUrl === request.prUrl ? { writtenShape: writtenShape(written) } : {};
   // The explanation's own settings (`written`), and the options that follow the repository where it did.
-  return { ...savedExplanationSettings(previous || undefined, explanationDefaults(source)), ...shape };
+  const setup = savedExplanationSettings(previous || undefined, explanationDefaults(source));
+  // An explicit choice in Local diff applies to this review, leaving saved options intact.
+  if (source.kind === 'local' && request.explanationModelChosen) {
+    setup.options = { ...setup.options, ...explanationModel({}, request) };
+  }
+  return { ...setup, ...shape };
 }
 /** Access and freshness checks for a review scope: one fresh read per PR that also serves as its metadata. */
 const reviewSourceDeps = (token: string | null) => ({
@@ -3514,6 +3505,42 @@ function savedPrMetadata(client: ReturnType<typeof getGitHubClient>, url: string
     undefined,
   );
 }
+handleInteractive('explanation-file-patch', async (_event, request: ExplanationPreviewRequest) => {
+  const { url, path, baseSha, headSha } = request;
+  let patch: string | undefined;
+  if (isWorktreeUrl(url)) {
+    const { source } = await worktreeExplanationSource({ prUrl: url, localWork: request.localWork });
+    if (source.changes.local.state !== request.localWork?.state)
+      throw new Error('The worktree changed. Reopen Explain to refresh the file list.');
+    if (source.privacy.has(path) || source.unreadable.has(path)) return;
+    patch = source.changes.files.find((file) => file.path === path)?.patch;
+  } else if (isLocalUrl(url)) {
+    const { LocalGitDiffSource } = await import('../lib/localGit');
+    patch = await new LocalGitDiffSource(url).previewPatch(path, { baseSha, headSha });
+  } else {
+    const client = changesClient();
+    const revision = { url, path, baseSha, headSha };
+    const inventory = await prChanges.saved(client, url, revision) ??
+      await prChanges.manifest(client, url, false, { revision });
+    if (inventory.metadata.baseSha !== baseSha || inventory.metadata.headSha !== headSha)
+      throw new Error('The PR changed. Reopen explanation setup to refresh the file list.');
+    const file = inventory.files.find((entry) => entry.path === path);
+    if (!file) return;
+    patch = file.patch;
+    // Changes may have dropped the patch to bound inventory size. Read only the requested file.
+    if (!patch) {
+      const { before, after } = await prChanges.content(client, revision);
+      const text = (side: typeof before) => side.kind === 'absent' ? '' : side.kind === 'text' ? side.content : undefined;
+      const left = text(before), right = text(after);
+      if (left === undefined || right === undefined) return;
+      if (left.length + right.length > FILE_PATCH_BYTES * 4) return;
+      const { createPatch } = await import('diff');
+      patch = createPatch(path, left, right, '', '', { context: 3, timeout: 250 });
+    }
+  }
+  return patch && Buffer.byteLength(patch) <= FILE_PATCH_BYTES ? patch : undefined;
+});
+
 handleInteractive('explanation-setup', async (event, request: GenerateReviewRequest): Promise<ExplanationSetup> => {
   const token = getResolvedToken();
   const client = getGitHubClient(token);
@@ -4059,9 +4086,18 @@ async function runExplanationGeneration(
   const generationAccount = cachedLogin;
   // Activity names the PR by number, so similar titles stay distinct when truncated.
   const prNumber = reviewSnapshot?.subject.kind === 'stack' ? undefined : /\/pull\/(\d+)/.exec(request.prUrl)?.[1];
-  activities.start({id:`review:${reviewId}`,kind:'review',title:prNumber ? `#${prNumber} ${prData.title}` : prData.title,detail:'Preparing review',model,reviewId}, {
-    cancel:()=>activeGenerations.get(reviewId)?.abortController?.abort('User cancelled'),
-    retry:()=>startReview(request),
+  const pr = prNumber ? prRef(request.prUrl) : undefined;
+  activities.start({
+    id: `review:${reviewId}`,
+    kind: 'review',
+    title: prNumber ? `#${prNumber} ${prData.title}` : prData.title,
+    ...(pr ? { prUrl: deepLinkPrUrl(pr) } : {}),
+    detail: 'Preparing review',
+    model,
+    reviewId,
+  }, {
+    cancel: () => activeGenerations.get(reviewId)?.abortController?.abort('User cancelled'),
+    retry: () => startReview(request),
   });
   const {
     prUrl,
@@ -8014,7 +8050,7 @@ const schemaDiff = createSchemaDiffService({
   onModelRead: (stats, request) => {
     const id = `schema:${crypto.randomUUID()}`;
     const files = `${stats.files} ${stats.files === 1 ? 'file' : 'files'}`;
-    activities.start({ id, kind: 'schema', title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
+    activities.start({ id, kind: 'schema', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
     activities.finish(id, 'completed', `${files} read`);
   },
 });
@@ -8165,7 +8201,7 @@ handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraft
     foreground = true;
     taskId = `file-chat:${crypto.randomUUID()}`;
     activities.start(
-      { id: taskId, kind: 'file-chat', title: `Suggest a change · ${file.path}`, detail: 'Drafting a suggestion…', model: request.model },
+      { id: taskId, kind: 'file-chat', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: `Suggest a change · ${file.path}`, detail: 'Drafting a suggestion…', model: request.model },
       { cancel: () => controller.abort() }
     );
     const answer = await providerFor(request.provider, 'file-chat', usageTarget(request.url)).generate({
@@ -8262,7 +8298,7 @@ handleInteractive('ask-pr-file', async (_event, request: FileChatRequest) => {
     foreground = true;
     taskId = `file-chat:${crypto.randomUUID()}`;
     activities.start(
-      { id: taskId, kind: 'file-chat', title: file.path, detail: 'Answering your question…', model: request.model },
+      { id: taskId, kind: 'file-chat', ...(prRef(request.url) ? { prUrl: request.url } : {}), title: file.path, detail: 'Answering your question…', model: request.model },
       { cancel: () => controller.abort() }
     );
     const answer = await providerFor(request.provider, 'file-chat', usageTarget(request.url)).generate({

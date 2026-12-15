@@ -361,6 +361,25 @@ void app.whenReady().then(async () => {
     // P0: the conflict view speaks Gnosis. Versions are labelled; Git's markers and words never show.
     await wait("document.activeElement?.closest('.conflict-block')");
     assert.equal(await activeBlock(), '0', 'Opening focuses the first unresolved conflict, not Close');
+    // The result and both versions share one decision. Returning to the full diff retains the same open blocks.
+    const pair = "document.querySelector('.conflict-result-pair')";
+    await wait(`${pair}?.querySelector('.conflict-preview diffs-container')?.shadowRoot?.querySelector('[data-line]')`);
+    assert.equal(await js(`${pair}.querySelectorAll('.conflict-branches .conflict-side').length`), 2);
+    assert.equal(await js(`${pair}.querySelector('.conflict-preview strong').textContent`), 'PR preview');
+    await js("document.querySelector('.conflict-files-toggle').click()");
+    await wait("!document.querySelector('nav.conflict-files').checkVisibility()");
+    await wait(`${pair}.querySelector('.conflict-preview').getBoundingClientRect().right<=${pair}.querySelector('.conflict-inspector').getBoundingClientRect().left+1`);
+    await js("document.querySelector('.conflict-files-toggle').click()");
+    await wait("document.querySelector('nav.conflict-files').checkVisibility()");
+    await js(`${pair}.querySelector('[data-choice=theirs]').click()`);
+    await wait(`${block(0)}?.dataset.state==='kept' && ${pair}.querySelector('.conflict-preview strong')?.textContent==='Result'`);
+    await wait(`${pair}.querySelector('.conflict-preview diffs-container')?.shadowRoot?.textContent.includes('Math.max')`);
+    await js(`${block(0)}.querySelector('[aria-label^="Undo"]').click()`);
+    await wait(`${block(0)}?.dataset.state==='open' && ${pair}.querySelector('.conflict-preview strong')?.textContent==='PR preview'`);
+    await waitSettled(win.webContents, 'conflict-workspace');
+    await js("document.querySelector('[data-conflict-layout=result]').click()");
+    await wait(`document.querySelector('[data-conflict-layout=diff]') && ${block(0)}?.checkVisibility() && ${block(1)}?.checkVisibility()`);
+    await js(`${block(0)}.focus()`);
     assert.deepEqual(await js(`[...${block(0)}.querySelectorAll('.conflict-side-label')].map(e=>e.textContent)`), [
       'This PR · feature/retry',
       'main',
@@ -1173,7 +1192,7 @@ void app.whenReady().then(async () => {
           window.conflictCalls.push(req);s.restack={token:'e'.repeat(64),status:'prepared',rootSha:s.commitSha,expected:[{url:s.dependents[0],headSha:'a'.repeat(40),baseSha:'b'.repeat(40),headBranch:'feature/retry-121',baseBranch:'feature/retry'}],branches:[121,122].map((n,i)=>({url:'https://github.com/klang/engine/pull/'+n,title:i?'Make retry metrics observable':'Apply bounded retry delays',repo:'klang/engine',branch:'feature/retry-'+n,baseBranch:i?'feature/retry-121':'feature/retry',baseRepo:'klang/engine',baseSha:'b'.repeat(40),oldSha:'a'.repeat(40),newSha:'f'.repeat(40),commits:2,reused:i?0:1,merged:i?0:2,yours:i?1:0,review:!!i,patch:'',files:window.conflictPreview}))};s.version++;return {session:structuredClone(s)};
         }
         if(req.kind==='restack-save'){window.conflictCalls.push(req);const f=s.restack.blocked.files.find(f=>f.path===req.path);f.result=req.contents;f.resolved=req.resolved;if(f.verdict&&window.restackVerdictKey)f.verdict.key=window.restackVerdictKey(f);s.version++;return {session:structuredClone(s)};}
-        if(req.kind==='restack-continue'){window.conflictCalls.push(req);if(window.failContinue){const m=window.failContinue;window.failContinue=undefined;throw Error(m);}if(window.nextPause){s.restack.blocked=window.nextPause;window.nextPause=undefined;}else{s.restack.status='prepared';s.restack.blocked=undefined;}s.version++;return {session:structuredClone(s)};}
+        if(req.kind==='restack-continue'){window.conflictCalls.push(req);if(window.failContinue){const m=window.failContinue;window.failContinue=undefined;throw Error(m);}if(window.nextPause){s.restack.blocked=window.nextPause;window.nextPause=undefined;}else{s.restack.status='prepared';s.restack.branches=window.preparedBranches;s.restack.blocked=undefined;}s.version++;return {session:structuredClone(s)};}
         if(req.kind==='restack-publish'){window.conflictCalls.push(req);s.restack.status='published';s.version++;return {session:structuredClone(s)};}
         return original(req);
       };
@@ -1189,27 +1208,32 @@ void app.whenReady().then(async () => {
     assert.ok(await exists('Skip'), 'Restacking is optional before it starts');
     await captureAll('restack-plan');
     await click('Prepare restack · 2 PRs');
-    await wait("document.querySelectorAll('.restack-branch').length===2");
-    // #445 item 21: #121's replay had only conflicts the checks merged, so it passes straight through. #122 has one you
-    // resolved, so it stops for its Reviewed tick.
-    assert.equal(
-      await js("document.querySelectorAll('.restack-branch-header .restack-reviewed input').length"),
-      1,
-      'Only the update with a decision of yours has a review control, at its header'
-    );
-    assert.deepEqual(
-      await js(
-        "[...document.querySelectorAll('.restack-branch')].map(b=>[b.getAttribute('aria-label'),b.querySelector('.restack-merged')?.textContent??b.querySelector('.restack-reviewed')?.textContent])"
-      ),
-      [
-        ['PR #121 update', 'Merged and checked · No review needed'],
-        ['PR #122 update', 'Reviewed'],
-      ]
-    );
+    const navigator = "document.querySelector('.restack-review .stack-navigator')";
+    const graphToggle = `${navigator}.querySelector('.stack-map-bar button[aria-pressed]')`;
+    const currentUpdate = "document.querySelector('.restack-branch')?.getAttribute('aria-label')";
+    await wait(`${currentUpdate}==='PR #122 update'`);
+    assert.equal(await js(`${navigator}.dataset.mode`), 'workbench');
+    assert.equal(await js(`${navigator}.querySelectorAll('.stack-map-node').length`), 3);
+    assert.equal(await js("document.querySelectorAll('.restack-branch-header .restack-reviewed input').length"), 1);
+    // Inspect the other replay without marking either update reviewed.
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.querySelectorAll('[data-original]').length===2`);
+    await capture('restack-graph');
+    await js(`${navigator}.querySelector('[data-original]').click()`);
+    await wait("!!document.querySelector('.stack-source a')");
+    await js(`${navigator}.querySelectorAll('[data-plan]')[1].click()`);
+    await wait(`${currentUpdate}==='PR #121 update'`);
+    assert.equal(await js("document.querySelector('.restack-merged').textContent"), 'Merged and checked · No review needed');
+    assert.equal(await js("document.querySelectorAll('.restack-reviewed input').length"), 0);
     assert.match(
       await js<string>("document.querySelector('.restack-branch p')?.textContent ?? ''"),
       /2 conflicts merged and checked/
     );
+    await js(`${navigator}.querySelector('.stack-map-resume').click()`);
+    await wait(`${currentUpdate}==='PR #122 update'`);
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='workbench'`);
+    assert.equal(await js("document.querySelector('.restack-reviewed input').checked"), false);
     assert.equal(await js("document.querySelector('.restack-review [aria-current=step]').dataset.step"), 'review');
     assert.equal(await exists('Skip'), false);
     assert.equal(await calls('restack-publish'), 0);
@@ -1244,6 +1268,10 @@ void app.whenReady().then(async () => {
       const {currentCodeIntelligence}=await import('/lib/use-syntax-contents.ts');
       window.restackVerdictKey=f=>verdictKey({...f},disabledLanguages(currentCodeIntelligence()));
       const s=window.conflictFixture;s.restack.status='blocked';
+      // Pause on the first dependent. The next PR has no prepared commit yet.
+      window.preparedBranches=s.restack.branches;
+      s.restack.branches=[];
+      s.restack.expected.push({url:s.dependents[1],headSha:'c'.repeat(40),baseSha:'a'.repeat(40),headBranch:'feature/retry-122',baseBranch:'feature/retry-121'});
       // The pipeline merged the second conflict and checked it; the first needs you.
       const o=s.files[0].original,cut=o.lastIndexOf('<<<<<<<'),merged='export const retries = 4;\\n';
       s.restack.blocked={url:s.dependents[0],title:'Apply bounded retry delays',reason:'The restack is paused on a new conflict. Choose what to keep in each file, mark it reviewed, then continue. No dependent branches have been pushed.',paths:['src/retry.ts'],reused:0,merged:0,yours:0,files:[{...s.files[0],result:o.slice(0,cut)+merged,resolved:false,source:'mergiraf',proposals:[null,{source:'mergiraf',text:merged}],verdict:{key:'',verdict:{merged:true,note:'Structural merge combined both sides, and the result parses.'}}}]};
@@ -1282,6 +1310,9 @@ void app.whenReady().then(async () => {
       ['Parent', 'This PR', 'both']
     );
     assert.equal(await exists('Edit result'), false);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-map-summary').textContent`), /0 of 2 replayed/);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-map-node').textContent`), /Waiting on #121/);
+    assert.match(await js<string>(`${navigator}.querySelector('.stack-inspector-heading h3').textContent`), /Apply bounded retry delays/);
     await captureAll('restack-paused');
     // Edit in place in a pause too: the draft takes your text in that conflict, and Undo opens it again.
     await editInline(0, '// replayed by hand\n', paused);
@@ -1292,6 +1323,14 @@ void app.whenReady().then(async () => {
       1,
       'The Merged conflict keeps its proposal'
     );
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='graph'`);
+    await js(`${navigator}.querySelector('[data-original]').click()`);
+    await wait("!!document.querySelector('.stack-source a')");
+    await js(`${navigator}.querySelector('.stack-map-resume').click()`);
+    await wait(`${paused}.querySelector('[data-state=edited]')?.checkVisibility()`);
+    await js(`${graphToggle}.click()`);
+    await wait(`${navigator}.dataset.mode==='workbench'`);
     await captureAll('restack-inline-edited');
     await js(`[...${paused}.querySelector('.conflict-block[data-conflict-index="0"]').querySelectorAll('button')].find(b=>['Undo','Decide myself','Remove proposal'].includes(b.textContent.trim())).click()`);
     await wait(`${paused}.querySelector('.conflict-block[data-conflict-index="0"]')?.dataset.state==='open'`);

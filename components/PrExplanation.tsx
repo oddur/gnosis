@@ -1,8 +1,11 @@
-import { LoadingState, LoadingIndicator } from './LoadingState';
+import { DockClose, DockTabs, ReviewDockProvider, useDockAction, useRequiredDock, useReviewDock } from './ReviewDock';
+import { ListTree } from 'lucide-react';
+import { useLiveExplanation } from './useLiveExplanation';
+import { LoadingState } from './LoadingState';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { usePrReadVisit } from '../lib/pr-read-context';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ExplanationBuild, taskSteps, type ExplanationRowActions } from './ExplanationBuild';
+import { useCallback, useEffect, useMemo, useRef, useState, useId, useSyncExternalStore } from 'react';
+import { ExplanationBuild, LiveBuildStatus, type ExplanationRowActions } from './ExplanationBuild';
 import { inspectionData } from '../lib/inspection-cache';
 import { GITHUB_PR_FILE_LIMIT } from '../lib/inspection-limits';
 import { ReviewPage, type ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -25,7 +28,13 @@ import { useSinceRead } from '../lib/use-since-read';
 import { commitsSince, sectionsRewritten } from '../lib/since-read';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
-export function PrExplanation({
+export function PrExplanation(props: Parameters<typeof ExplanationWorkspace>[0]) {
+  const dock = useReviewDock();
+  // Local work has no PR drawer, but topic chat and progress still share an edge.
+  return dock ? <ExplanationWorkspace {...props} /> : <ReviewDockProvider><ExplanationWorkspace {...props} /></ReviewDockProvider>;
+}
+
+function ExplanationWorkspace({
   item,
   entries,
   destination,
@@ -100,6 +109,8 @@ export function PrExplanation({
   const [review, setReview] = useState<ReviewGuide | undefined>(
     () => freshIncoming?.review ?? peekExplanation(selectedId ?? completed?.id)
   );
+  // During an update the saved explanation stays put until the reader asks to see the draft.
+  const [reading, setReading] = useState<{ id: string; slideId?: string; nonce: number }>();
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [visited, setVisited] = useState(active);
@@ -111,6 +122,7 @@ export function PrExplanation({
   }, [active]);
   useEffect(() => {
     if (!incoming || incoming.command.nonce === handledDestination) return;
+    setReading(undefined);
     setHandledDestination(incoming.command.nonce);
     setInitialSlideId(undefined);
     setSelectedId(incoming.review.reviewId);
@@ -199,7 +211,7 @@ export function PrExplanation({
           if (!alive || dirty) return;
           const next = tasks.find(
             (task) =>
-              task.kind === 'review' && task.reviewId === trackedId && (generatingId ? isActiveTask(task) : task.status === 'failed')
+              task.kind === 'review' && task.reviewId === trackedId && (generatingId ? isActiveTask(task) : task.status === 'failed' || task.status === 'cancelled')
           );
           setGenerationTask((previous) =>
             previous === next || (previous && next && JSON.stringify(previous) === JSON.stringify(next)) ? previous : next
@@ -229,8 +241,10 @@ export function PrExplanation({
       clearInterval(timer);
     };
   }, [running, active, generatingId, trackedId, progressRetry]);
-  const currentTask = generationTask && generationTask.reviewId === generatingId ? generationTask : undefined;
-  const failedTask = generationTask && generationTask.reviewId === failedId ? generationTask : undefined;
+  const currentTask =
+    generationTask && generationTask.reviewId === generatingId && isActiveTask(generationTask) ? generationTask : undefined;
+  const failedTask =
+    generationTask && generationTask.reviewId === failedId && !isActiveTask(generationTask) ? generationTask : undefined;
   // Before the first read, show the stages from the saved entry rather than a blank pane.
   const buildTask = useMemo<ActivityTask | undefined>(() => {
     const task = currentTask ?? failedTask;
@@ -266,96 +280,71 @@ export function PrExplanation({
     },
     [buildTask, taskPending]
   );
-  // Read early: finished topics open in the reader while the rest are written.
-  const [reading, setReading] = useState<{ slideId: string; nonce: number }>();
-  const [draft, setDraft] = useState<ReviewGuide>();
-  const [showProgress, setShowProgress] = useState(false);
-  const writtenTopics = currentTask
-    ? (taskSteps(currentTask)
-        .find((step) => step.id === 'topics')
-        ?.subtasks?.filter((topic) => topic.status === 'done').length ?? 0)
-    : 0;
-  // Diagrams stream in as they are drawn or dropped: each one reloads the draft, swapping its placeholder.
-  const finishedDiagrams = currentTask
-    ? (taskSteps(currentTask)
-        .find((step) => step.id === 'diagrams')
-        ?.subtasks?.filter((diagram) => diagram.status === 'done' || diagram.status === 'warning' || diagram.status === 'cancelled').length ?? 0)
-    : 0;
+  const dock = useRequiredDock();
+  const showProgress = dock.panel === 'progress' && !!buildTask;
+  const panelId = useId();
+  const panelButton = useRef<HTMLButtonElement>(null);
+  const panelClose = useRef<HTMLButtonElement>(null);
+  const progressFor = useRef<string | undefined>(undefined);
+  const toggleProgress = useCallback((open: boolean) => {
+    progressFor.current = trackedId;
+    dock.select(open ? 'progress' : null);
+    if (!open) panelButton.current?.focus({ preventScroll: true });
+  }, [dock.select, trackedId]);
   useEffect(() => {
-    if (!reading || !generatingId) return;
-    let cancelled = false;
-    window.electronAPI
-      .loadDraftReview(generatingId)
-      .then((next) => {
-        if (!cancelled && next) setDraft(next);
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setTaskError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [!!reading, generatingId, writtenTopics, finishedDiagrams]);
-  // The finished explanation replaces the draft in place, keeping the reader and its position.
+    if (dock.panel === 'progress' && (!buildTask || progressFor.current !== trackedId)) dock.select(null);
+  }, [dock, buildTask, trackedId]);
   useEffect(() => {
-    if (!draft?.reviewId || item.review?.id !== draft.reviewId) return;
-    if (item.review.status === 'completed') {
-      let cancelled = false;
-      void loadExplanation(draft.reviewId)
-        .then((next) => {
-          if (cancelled) return;
-          setSelectedId(next.reviewId);
-          setReview(next);
-          setDraft(undefined);
-          setReading(undefined);
-        })
-        .catch((e: unknown) => {
-          if (!cancelled) setLoadError(String(e));
-        });
-      return () => {
-        cancelled = true;
-      };
-    }
-    if (item.review.status === 'failed') {
-      setDraft(undefined);
-      setReading(undefined);
-    }
-  }, [item.review?.status, item.review?.id, draft?.reviewId]);
+    if (showProgress) panelClose.current?.focus({ preventScroll: true });
+  }, [showProgress]);
+  useEffect(() => {
+    setTaskError('');
+  }, [item.review?.id]);
+
+  const choice = reading?.id === item.review?.id ? reading : undefined;
+  const live = useLiveExplanation(
+    review?.reviewId === item.review?.id ? undefined : item.review?.id,
+    currentTask ?? failedTask,
+    !!generatingId && active && (!!choice || (!wanted && !review)),
+    !!failedId
+  );
+  const { draft } = live;
+  // The normal saved-version loader above owns completion and retry. Keep the draft mounted until
+  // its saved replacement has actually arrived, including while a retry is in flight.
+  const readingDraft = !!(draft && review?.reviewId !== draft.reviewId &&
+    (choice || (!review && (!wanted || wanted === draft.reviewId))));
+  const shownReview = readingDraft ? draft : review;
+  useEffect(() => {
+    if (readingDraft && item.review?.status === 'completed' && selectedId !== item.review.id)
+      setSelectedId(item.review.id);
+  }, [readingDraft, item.review?.status, item.review?.id, selectedId]);
+  const openDraft = useCallback((slideId?: string) => {
+    if (!trackedId) return;
+    if (live.error) live.retry();
+    setReading({ id: trackedId, slideId, nonce: Date.now() });
+  }, [trackedId, live.error, live.retry]);
   const rowActions = useMemo<ExplanationRowActions>(
     () => ({
       onRead: (slideId) => {
-        setShowProgress(false);
-        setReading({ slideId, nonce: Date.now() });
+        toggleProgress(false);
+        openDraft(slideId);
       },
       onRetry: () => taskAction('retry'),
       pending: taskPending,
     }),
-    [taskAction, taskPending]
+    [openDraft, toggleProgress, taskAction, taskPending]
   );
   const subject =
     item.subject.kind === 'stack' || item.subject.kind === 'local'
       ? item.subject.title
       : `#${item.subject.members[0]?.number ?? ''} ${item.subject.members[0]?.title ?? item.subject.title}`;
-  const generationStage = progressUnavailable
-    ? 'Progress unavailable'
-    : currentTask?.detail || 'Generating explanation…';
-  const topicProgress =
-    !progressUnavailable &&
-    currentTask?.detail === 'Writing topics' &&
-    currentTask.progress &&
-    currentTask.progress.total > 0
-      ? `${currentTask.progress.completed} of ${currentTask.progress.total} ${currentTask.progress.total === 1 ? 'topic' : 'topics'} complete`
-      : undefined;
-  const generationStatus = [generationStage, topicProgress].filter(Boolean).join(' · ');
-  // Stays on the draft until the saved explanation replaces it, so the reader is never remounted.
-  const readingDraft = !!(reading && draft && draft.reviewId === item.review?.id);
-  const shownReview = readingDraft ? draft : review;
   const emptyGeneration = running && !shownReview && !error && !loadError;
   const failed = item.review?.status === 'failed';
   const failureMessage = item.review?.error?.trim();
   // A failed first build shows its stages and each error inline, while Activity still has them.
-  const failedBuild = failed && !review && !error && !loadError && !!failedTask;
-  const newer = completed && review && completed.id !== review.reviewId;
+  const failedBuild = failed && !shownReview && !error && !loadError && !!failedTask;
+  useDockAction('progress', active && !!shownReview && !!buildTask && (running || failed), () => toggleProgress(true));
+  const newer = !readingDraft && completed && review && completed.id !== review.reviewId;
   const changed = local
     ? // The count is for the newest explanation; an older one selected shows no count.
       !!review && review.reviewId === local.reviewId && local.changedFiles > 0
@@ -370,7 +359,7 @@ export function PrExplanation({
   const currentStyle = preferences && styleRepository ? savedExplanationStyle(preferences, styleRepository) : undefined;
   const usedStyle = review?.explanationOptions;
   const styleChanged = !!review && explanationStyleChanged(usedStyle, review.styleDefault, currentStyle);
-  const outdated = (noiseChanged || styleChanged) && !running && !newer && !changed && !failed && !error && !loadError;
+  const outdated = !readingDraft && (noiseChanged || styleChanged) && !running && !newer && !changed && !failed && !error && !loadError;
   async function openUpdated() {
     if (!completed) return;
     try {
@@ -418,6 +407,7 @@ export function PrExplanation({
   const versions = useMemo(() => explanationVersions(entries), [versionsKey]);
   const selectVersion = (id: string) => {
     if (id === review?.reviewId) return;
+    setReading(undefined);
     setInitialSlideId(undefined);
     setMovedNotice(false);
     setLoadError('');
@@ -426,6 +416,7 @@ export function PrExplanation({
   // "Since you read" (lib/since-read.ts): each version the tab shows is recorded, and compared with the one opened
   // before it. Not for a draft being read early: it is not a saved version.
   const sinceRead = useSinceRead(readingDraft ? undefined : review, item.subject.id, entries, active && visited && !!review);
+  const lastRead = versions?.find((version) => version.id === sinceRead?.baselineId);
   const onlyMember = item.subject.members.length === 1 ? item.subject.members[0] : undefined;
   const commitList =
     sinceRead?.baselineHead && onlyMember
@@ -460,8 +451,15 @@ export function PrExplanation({
       Progress unavailable. Generation may still be running; retry to check its progress.
     </p>
   );
+  const draftError = live.error && (
+    <div className="explanation-build-error" role="alert">
+      {live.error}{' '}
+      <button type="button" className="workbench-help-link" onClick={live.retry}>Retry draft</button>
+    </div>
+  );
   const buildControls = (task: ActivityTask) => (
     <>
+      {draftError}
       {progressUnavailable && (
         <Button size="sm" onClick={() => setProgressRetry((n) => n + 1)}>
           Retry progress
@@ -506,17 +504,56 @@ export function PrExplanation({
           </Button>
         </div>
       )}
-      {/* While the inline form holds its start, the form shows its progress and error, and is the one way to retry. */}
-      {!emptyGeneration && !failedBuild && !holdForm && (running || newer || changed || failed || error || loadError) && (
+      {shownReview && buildTask && (running || failed) && (
+        <div className="explanation-status explanation-live-bar">
+          <LiveBuildStatus
+            task={buildTask}
+            loading={!currentTask && running}
+            unavailable={progressUnavailable}
+            readingDraft={readingDraft}
+            ready={live.ready.length}
+            total={live.topics.length}
+          />
+          {progressUnavailable && (
+            <Button size="sm" onClick={() => setProgressRetry((n) => n + 1)}>Retry progress</Button>
+          )}
+          {review && (readingDraft || (running && live.ready.length > 0) || !!draft) && (
+            <Button variant="ghost" size="sm" onClick={() => readingDraft ? setReading(undefined) : openDraft()}>
+              {readingDraft ? 'Saved version' : 'Read draft'}
+            </Button>
+          )}
+          <Button
+            ref={panelButton}
+            variant="ghost"
+            size="sm"
+            aria-expanded={showProgress}
+            aria-controls={panelId}
+            onClick={() => toggleProgress(!showProgress)}
+          >
+            <ListTree size={15} aria-hidden="true" />
+            {showProgress ? 'Hide progress' : 'Show progress'}
+          </Button>
+          {buildTask.canCancel && (
+            <Button variant="ghost" size="sm" disabled={taskPending} onClick={() => taskAction('cancel')}>Cancel</Button>
+          )}
+          {buildTask.canRetry && (
+            <Button size="sm" disabled={taskPending} onClick={() => taskAction('retry')}>Retry explanation</Button>
+          )}
+          {failed && !buildTask.canRetry && (
+            <Button size="sm" disabled={!!limited.length} onClick={() => generate()}>Retry generation</Button>
+          )}
+          {draftError}
+          {taskError && <span className="explanation-build-error" role="alert">{taskError}</span>}
+        </div>
+      )}
+      {/* An inline start keeps its own recovery action. The live bar owns running and failed tasks. */}
+      {!emptyGeneration && !failedBuild && !holdForm && (error || loadError ||
+        (!running && !(failed && buildTask) && (newer || (!readingDraft && changed) || failed))) && (
         <div className="explanation-status" role={error || loadError ? 'alert' : 'status'}>
           <span>
             {error ||
               loadError ||
-              (running ? (
-                <LoadingIndicator announce={false}>
-                  {readingDraft ? `Reading early · ${generationStatus}` : generationStatus}
-                </LoadingIndicator>
-              ) : failed ? (
+              (failed ? (
                 failureMessage ? (
                   `The explanation failed: ${failureMessage}${review ? ' Your saved version is still available.' : ''}`
                 ) : review ? (
@@ -538,27 +575,7 @@ export function PrExplanation({
                 'This explanation covers an earlier version of the PR.'
               ))}
           </span>
-          {running && progressUnavailable && (
-            <Button size="sm" onClick={() => setProgressRetry((n) => n + 1)}>
-              Retry progress
-            </Button>
-          )}
-          {running && buildTask && (
-            <Button
-              variant="outline"
-              size="sm"
-              aria-expanded={showProgress}
-              aria-controls="explanation-build-inline"
-              onClick={() => setShowProgress((open) => !open)}
-            >
-              {showProgress ? 'Hide progress' : 'Show progress'}
-            </Button>
-          )}
-          {running ? (
-            <Button variant="outline" size="sm" onClick={onShowActivity}>
-              View activity
-            </Button>
-          ) : loadError ? (
+          {loadError ? (
             <Button variant="outline" size="sm" onClick={() => (newer ? void openUpdated() : setRetry((n) => n + 1))}>
               Retry loading
             </Button>
@@ -605,55 +622,87 @@ export function PrExplanation({
           </Button>
         </div>
       )}
-      {running && showProgress && !emptyGeneration && buildTask && (
-        <div className="explanation-build-inline" id="explanation-build-inline">
-          <ExplanationBuild task={buildTask} subject={subject} actions={rowActions} notice={unavailableNotice}>
-            {buildControls(buildTask)}
-          </ExplanationBuild>
-        </div>
-      )}
       {((emptyGeneration && !holdForm) || failedBuild) && buildTask ? (
         <div className="explanation-generating">
-          <ExplanationBuild task={buildTask} subject={subject} actions={rowActions} notice={unavailableNotice}>
+          <ExplanationBuild
+            task={buildTask}
+            subject={subject}
+            actions={rowActions}
+            notice={unavailableNotice || (running && !draftError && (
+              <p className="explanation-build-hint">
+                Finished topics open here as they’re written. You can keep reviewing while Gnosis works.
+              </p>
+            ))}
+          >
             {buildControls(buildTask)}
           </ExplanationBuild>
         </div>
       ) : shownReview && visited ? (
-        <ReviewDraftBoundary
-          value={`${shownReview.reviewId ?? shownReview.prUrl}:${shownReview.snapshot?.fingerprint ?? shownReview.headSha ?? ''}`}
-        >
-          <ReviewPage
-            key={shownReview.reviewId ?? shownReview.prUrl}
-            review={shownReview}
-            embedded
-            active={active}
-            initialPreferences={preferences ?? undefined}
-            onBack={onBack}
-            onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
-            versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
-            regenerating={running}
-            regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
-            onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
-            sinceRead={
-              !readingDraft && sinceRead && sinceRead.reviewId === shownReview.reviewId
-                ? { result: sinceRead.result, seenAtOpen: sinceRead.seenAtOpen, markSeen: sinceRead.markSeen, ...(commits ? { commits } : {}) }
-                : undefined
-            }
-            onShowActivity={onShowActivity}
-            onExplanationSaved={reloadShown}
-            onOpenChanges={onOpenChanges}
-            onOpenChangesFile={onOpenChangesFile}
-            localCodeChanged={local ? shownReview.reviewId !== local.reviewId || local.changedFiles > 0 : undefined}
-            initialSlideId={readingDraft ? reading.slideId : initialSlideId}
-            commandDestination={
-              readingDraft && draft.reviewId
-                ? { destination: { kind: 'review', reviewId: draft.reviewId, slideId: reading.slideId }, nonce: reading.nonce }
-                : incoming?.review.reviewId === shownReview.reviewId
-                  ? incoming?.command
+        <div className="explanation-live-layout">
+          <ReviewDraftBoundary
+            value={`${shownReview.reviewId ?? shownReview.prUrl}:${shownReview.snapshot?.fingerprint ?? shownReview.headSha ?? ''}`}
+          >
+            <ReviewPage
+              key={shownReview.reviewId ?? shownReview.prUrl}
+              review={shownReview}
+              embedded
+              active={active}
+              initialPreferences={preferences ?? undefined}
+              onBack={onBack}
+              onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
+              versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
+              regenerating={running}
+              regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
+              onShowDraftProgress={readingDraft && buildTask ? () => toggleProgress(true) : undefined}
+              draftStopped={readingDraft && failed}
+              sinceRead={
+                !readingDraft && sinceRead && sinceRead.reviewId === shownReview.reviewId
+                  ? {
+                      result: sinceRead.result,
+                      seenAtOpen: sinceRead.seenAtOpen,
+                      markSeen: sinceRead.markSeen,
+                      ...(commits ? { commits } : {}),
+                      ...(lastRead ? { lastRead: { number: lastRead.number, open: () => selectVersion(lastRead.id) } } : {}),
+                    }
                   : undefined
-            }
-          />
-        </ReviewDraftBoundary>
+              }
+              onShowActivity={onShowActivity}
+              onExplanationSaved={reloadShown}
+              onOpenChanges={onOpenChanges}
+              onOpenChangesFile={onOpenChangesFile}
+              localCodeChanged={local ? shownReview.reviewId !== local.reviewId || local.changedFiles > 0 : undefined}
+              initialSlideId={readingDraft ? undefined : initialSlideId}
+              commandDestination={
+                readingDraft && choice?.slideId && draft.reviewId
+                  ? { destination: { kind: 'review', reviewId: draft.reviewId, slideId: choice.slideId }, nonce: choice.nonce }
+                  : incoming?.review.reviewId === shownReview.reviewId
+                    ? incoming?.command
+                    : undefined
+              }
+            />
+          </ReviewDraftBoundary>
+          {showProgress && buildTask && (
+            <section
+              className="explanation-build-inline"
+              id={panelId}
+              aria-label="Generation progress"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.stopPropagation();
+                  toggleProgress(false);
+                }
+              }}
+            >
+              <div className="explanation-progress-heading">
+                <DockTabs current="progress" fallback={<h2>Generation progress</h2>} />
+                <DockClose ref={panelClose} aria-label="Close progress" onClick={() => toggleProgress(false)} />
+              </div>
+              <ExplanationBuild compact task={buildTask} subject={subject} actions={rowActions} notice={unavailableNotice}>
+                <Button variant="ghost" size="sm" onClick={onShowActivity}>View activity</Button>
+              </ExplanationBuild>
+            </section>
+          )}
+        </div>
       ) : (
         !shownReview && (
           <div className={`explanation-empty${inlineForm && setupRequests ? ' with-setup' : ''}`}>

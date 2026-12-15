@@ -80,6 +80,7 @@ void app.whenReady().then(async () => {
       window.reviewLoads=[];const load=window.electronAPI.loadReview;window.electronAPI.loadReview=id=>{window.reviewLoads.push(id);return load(id)};})()`);
     await open();
     await waitForValue(win.webContents, 'document.activeElement.getAttribute("aria-label")', 'Search Gnosis');
+    assert.equal(await js("!!document.querySelector('.global-command-preview')"), false, 'Recent destinations open in one column');
     await fill('#150');
     await expectMatch("document.querySelector('.global-command-preview h2')?.textContent", /Fix reconnect/);
     await wait("window.paletteIntents.some(urls=>urls&&urls.some(u=>u.endsWith('/pull/150')))");
@@ -100,9 +101,17 @@ void app.whenReady().then(async () => {
     await fill('command-queue.ts');
     // Resting on a saved review's file loads the review's document before Enter.
     await wait('window.reviewLoads.length>0');
+    await wait("!!document.querySelector('.global-command-code .global-command-line')");
     await capture('file-preview');
     await expectMatch("document.querySelector('.global-command-preview h2')?.textContent", /command-queue/, 'Paths remain searchable');
-    assert.equal(await js("!!document.querySelector('.global-command-code')"), false, 'The index stores no diff contents');
+    assert.ok(await js("document.querySelector('.global-command-code').textContent.includes('queue.acquire')"),
+      'The selected review supplies an excerpt without putting diffs in the index');
+    await click('Explanations 1');
+    await wait("document.querySelector('.global-command-preview h2')?.textContent.endsWith(':4')");
+    await click('Code 1');
+    await wait("document.querySelector('.global-command-preview h2')?.textContent.endsWith('command-queue.ts')");
+    assert.equal(await js('window.remoteSearchCalls'), 0, 'Filters and saved excerpts never search GitHub');
+    assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Search Gnosis');
     await key('Enter');
     await wait("!!document.querySelector('.workbench-review .search-arrival')");
     await wait("window.__gnosisPredict.records().some(r=>r.kind==='review')");

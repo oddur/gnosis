@@ -27,6 +27,7 @@ import {
   type CheckDetails,
   type CheckLog,
 } from '../lib/pr-checks';
+import { WorkflowEvidence } from './WorkflowEvidence';
 import { CheckJobSteps } from './CheckJobSteps';
 import { Markdown } from './Markdown';
 import { Button } from './ui/button';
@@ -90,9 +91,18 @@ export function PrChecksView({
   const [graphToolbar, setGraphToolbar] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!panes.current) return;
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width <= 1050));
+    // Changing the inspector mode updates graph nodes and their observed bounds.
+    // Avoid re-rendering the graph in the ResizeObserver delivery that triggered it.
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setNarrow(entry.contentRect.width <= 650));
+    });
     observer.observe(panes.current);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
   const closeGraphDetails = () => {
     restoreGraphFocus.current = true;
@@ -321,6 +331,11 @@ export function PrChecksView({
       if (operation.current === token) setLogBusy(false);
     }
   }
+  // The graph inspector opens the failed job's evidence. Main joins the existing log prefetch.
+  const inspecting = view === 'graph' && graphDetails && !!selectedMember;
+  useEffect(() => {
+    if (inspecting && logTarget && detail?.job && !log && !logBusy && !logError && !requested && !stale) void loadLog();
+  }, [inspecting, logTarget, detail?.job, log, logBusy, logError, requested, stale]);
   async function rerun(mode: 'all' | 'failed') {
     if (!selected || rerunning) return;
     const token = operation.current;
@@ -347,6 +362,8 @@ export function PrChecksView({
       if (operation.current === token) setRerunning(false);
     }
   }
+  const hasChecks = subject.members.some((member) => values[member.url]?.checks.length);
+  const loaded = subject.members.every((member) => values[member.url]);
   return (
     <section className="pr-checks-workspace" aria-label="PR checks">
       {viewPreferenceError && (
@@ -423,6 +440,7 @@ export function PrChecksView({
                 active={view === 'graph'}
                 toolbarHost={view === 'graph' ? graphToolbar : null}
                 detailHost={view === 'graph' && graphDetails ? detailNavigation : null}
+                detailOverlay={narrow}
                 onRevealContext={closeGraphDetails}
                 onFilterChange={setFilter}
                 subject={subject}
@@ -573,17 +591,29 @@ export function PrChecksView({
                 size="sm"
                 variant="ghost"
                 aria-label="Close job details"
+                title="Close job details (Esc)"
                 onClick={closeGraphDetails}
               >
-                <X size={16} /> Close
+                <X size={16} />
               </Button>
               <div className="workflow-detail-navigation" ref={setDetailNavigation} />
             </div>
           )}
           {!selected || !displayedCheck ? (
             <div className="checks-empty">
-              <h2>Select a check</h2>
-              <p>Choose a result to inspect its output and annotations.</p>
+              {hasChecks ? (
+                <>
+                  <h2>Select a check</h2>
+                  <p>Choose a result to inspect its output and annotations.</p>
+                </>
+              ) : busy ? (
+                <LoadingIndicator>Loading checks…</LoadingIndicator>
+              ) : (
+                <>
+                  <h2>{loaded ? 'No checks reported' : 'Checks not loaded'}</h2>
+                  <p>Refresh checks to get the latest results from GitHub.</p>
+                </>
+              )}
             </div>
           ) : (
             <>
@@ -682,6 +712,22 @@ export function PrChecksView({
                     </p>
                   )}
                   {detail.warning && <p className="checks-notice">{detail.warning}</p>}
+                  {inspecting && selectedMember && detail.job && (
+                    <WorkflowEvidence
+                      key={detailKey}
+                      detail={detail}
+                      revision={{
+                        url: selected.snapshot.url,
+                        headSha: selected.snapshot.headSha,
+                        baseSha: selectedMember.baseSha,
+                      }}
+                      log={log}
+                      busy={logBusy}
+                      error={logError}
+                      load={() => void loadLog()}
+                      onSource={onSource}
+                    />
+                  )}
                   {detail.summary && <Markdown>{detail.summary}</Markdown>}
                   {detail.text && (
                     <details className="check-output">
@@ -762,7 +808,7 @@ export function PrChecksView({
                       ))}
                     </section>
                   )}
-                  {detail.job && (
+                  {detail.job && !inspecting && (
                     <section className="check-logs">
                       <h3>Job log</h3>
                       <Button size="sm" variant="outline" disabled={logBusy} onClick={() => void loadLog()}>

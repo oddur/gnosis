@@ -209,8 +209,24 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(fixture, `${shareUrl}&signed-in`, { ready: "document.documentElement.dataset.snapshotBuilt !== undefined" });
     await shareWait("document.querySelector('[data-share-create]')?.disabled===false", 'signed in at once');
     assert.equal(await dj("!!document.querySelector('[data-share-plaintext]')"), false, 'no plaintext line in a signed build');
-    await dj("document.querySelector('[data-share-preview]').click()");
-    await shareWait("document.querySelector('[data-share-preview-title]')?.value.length>0", 'the preview title field shows');
+    const previewLayout = () => dj(`[...document.querySelectorAll('.delivery-dialog, [data-share-preview], [data-share-post-comment], [data-share-create]')]
+      .map(e=>[e.offsetTop,e.offsetHeight])`);
+    const togglePreview = () => dj("document.querySelector('[data-share-preview]').click()");
+    const previewTitle = "document.querySelector('[data-share-preview-title]')";
+    const sample = "document.querySelector('.delivery-sample')";
+    await dj('document.fonts.ready.then(()=>true)');
+    const privateLayout = await previewLayout();
+    assert.equal(await dj(`${previewTitle}.disabled && !${previewTitle}.value`), true, 'private by default');
+    await togglePreview();
+    await shareWait(`!${previewTitle}.disabled && ${previewTitle}.value.length>0`, 'the preview is editable');
+    await typeInto('[data-share-preview-summary]', 'A long summary '.repeat(18));
+    await shareWait(`${sample}.textContent.includes('A long summary')`, 'the preview reflects edits');
+    assert.deepEqual(await previewLayout(), privateLayout, 'enabling previews and wrapping text keep controls in place');
+    await togglePreview();
+    await shareWait(`${previewTitle}.disabled && ${sample}.textContent.includes('private') && !${sample}.querySelector('p')`, 'the private sample hides the draft');
+    assert.deepEqual(await previewLayout(), privateLayout, 'disabling previews keeps controls in place');
+    await togglePreview();
+    await shareWait(`${sample}.textContent.includes('A long summary')`, 'the draft survives the toggle');
     await dj("document.querySelector('[data-share-create]').click()");
     await shareWait('window.__share.created.length===1', 'the link with preview text is created');
     const sent = await dj<{ options: { expiresInDays: number | null; preview: { title: string } | null }; title: string }>('window.__share.created[0]');
@@ -338,10 +354,17 @@ void app.whenReady().then(async () => {
     await open(fileUrl);
     // Keys scroll the document from the start: it has focus when nothing else does.
     assert.equal(await js("document.activeElement===document.querySelector('.snapshot-document')"), true, 'the document has focus');
+    const topicsToggle = "document.querySelector('.snapshot-topics-toggle')";
+    const topicButtons = "document.querySelectorAll('.snapshot-topic-list button')";
+    assert.equal(await js(`${topicButtons}.length`), 4, 'wide readers start with the overview and all topics pinned');
+    await js(`${topicsToggle}.click()`);
+    await wait(`${topicButtons}.length===0 && !!document.querySelector('[data-viewed-progress]')`, 'progress stays available with topics closed');
+    await js(`${topicsToggle}.click()`);
+    await wait(`${topicButtons}.length===4`, 'topics reopen');
     // The overview and three sections, with their titles.
     assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
-    assert.deepEqual(await js("[...document.querySelectorAll('.snapshot-prose > h2')].map(h=>h.textContent)"), [
-      'Change overview',
+    assert.deepEqual(await js("[...document.querySelectorAll('.snapshot-prose > :is(h1,h2)')].map(h=>h.textContent)"), [
+      'Introduce a bounded command queue',
       'Bound work before it reaches the worker',
       'Adapt batches without changing order',
       'Verify cancellation and recovery',
@@ -621,6 +644,11 @@ void app.whenReady().then(async () => {
     await open(fileUrl);
     await wait("document.querySelectorAll('.snapshot-fold').length===4&&[...document.querySelectorAll('.snapshot-fold')].every(f=>!f.open)", 'the code folds');
     await capture('phone');
+    await js(`${topicsToggle}.click()`);
+    await wait(`${topicButtons}.length===4 && document.querySelector('.snapshot-drawer').getBoundingClientRect().left===0`, 'the Topics drawer fits the phone');
+    await js(`${topicButtons}[1].click()`);
+    await wait("!document.querySelector('.snapshot-drawer') && document.documentElement.dataset.readerSection==='1'", 'choosing a topic closes the drawer and navigates');
+
     await js("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold > summary').click()");
     await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')", 'the fold opens');
     // Inside the phone's fold, the stack has no fold of its own.

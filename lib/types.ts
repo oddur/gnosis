@@ -916,3 +916,23 @@ export interface PrMetadata {
   /** Which API produced this copy. GraphQL comment counts may run ahead of REST's counters. Absent in older copies. */
   source?: 'graphql' | 'rest';
 }
+
+export type ValidateLocalRepoResult =
+  | {
+      ok: true;
+      baseSha: string;
+      headSha: string;
+      /** Merge-base SHA of base & head — the fork point three-dot diff uses. */
+      mergeBase: string | null;
+      /** Changed file count in the three-dot diff. Surfaced so the reviewer
+       *  can spot a runaway diff (stale main, wrong base) before starting. */
+      changedFileCount: number;
+      files: { path: string; additions: number; deletions: number }[];
+    }
+  | {
+      ok: false;
+      reason: 'not-a-repo' | 'same-refs' | 'unknown-ref' | 'other';
+      message: string;
+      /** For 'unknown-ref', which ref failed (the user-supplied string). */
+      ref?: string;
+    };

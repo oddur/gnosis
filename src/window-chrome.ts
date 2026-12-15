@@ -3,10 +3,10 @@ import { BrowserWindow, ipcMain, type BrowserWindowConstructorOptions } from 'el
 /** Height of the renderer's single title bar row (`--app-titlebar-height` in workspace-tabs.css). */
 export const TITLEBAR_HEIGHT = 38;
 
-// The row paints --sidebar; window controls use --foreground. Values match the workbench block in globals.css.
+// The row paints --sidebar; window controls use --foreground. Values match the workbench block in tokens.css.
 const OVERLAY = {
-  light: { color: '#f4f5f8', symbolColor: '#242a35' },
-  dark: { color: '#1c2028', symbolColor: '#e3e7ef' },
+  light: { color: '#f3f3f4', symbolColor: '#28282b' },
+  dark: { color: '#141416', symbolColor: '#e2e2e5' },
 };
 
 /** The overlay stops above the row's 1px bottom border so the divider stays continuous under the window controls. */

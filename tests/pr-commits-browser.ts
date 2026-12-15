@@ -155,6 +155,12 @@ void app.whenReady().then(async () => {
     await js("document.querySelectorAll('.commit-row')[0].click()");
     await wait("document.querySelector('.commit-detail-title')?.textContent.includes('Merge worker')");
     await js("document.querySelector('#commit-scroll-test').remove();document.querySelector('.commit-list').scrollTop=0");
+    // A keyboard extension starts at the active commit and keeps focus on its moving endpoint.
+    await js("document.querySelector('.commit-row[aria-pressed=true]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',shiftKey:true,bubbles:true}))");
+    await wait("document.querySelectorAll('.commit-entry[data-mark]').length===2 && !!document.querySelector('.changes-file-header')");
+    assert.ok(await js("document.activeElement===document.querySelector('.commit-entry[data-mark=oldest] .commit-row')"));
+    await js("document.querySelector('.commit-range-controls input').click()");
+    await wait("!!document.querySelector('.commit-entry[data-mark=single]') && !!document.querySelector('.changes-file-header')");
     // Ranges retain chronological order while the list always shows newest first.
     await js(
       "document.querySelector('.commit-range-controls input[type=checkbox]').click();document.querySelectorAll('.commit-row')[2].click()"
@@ -167,6 +173,11 @@ void app.whenReady().then(async () => {
       "document.querySelector('.commit-detail-title')?.textContent.includes('3 commits') && !!document.querySelector('.changes-file-header')"
     );
     assert.equal(await js('window.compareReads.at(-1).firstSha'), 'a'.repeat(40));
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('.commit-entry'), row => row.dataset.mark)"), ['newest', 'middle', 'oldest']);
+    assert.ok(await js("!!document.querySelector('.commit-messages:not([open])')"));
+    await capture('range');
+    await js("document.querySelector('.commit-messages summary').click()");
+    await wait("document.querySelector('.commit-messages article')?.checkVisibility()");
     assert.equal(await js("document.querySelectorAll('.commit-messages article').length"), 3, 'Ranges expose every selected commit message');
     await js(
       "document.querySelector('.commit-range-controls input[type=checkbox]').click();document.querySelectorAll('.commit-row')[0].click()"
@@ -287,6 +298,7 @@ void app.whenReady().then(async () => {
     // Keep the displayed snapshot, but clear the fixture's renderer cache before injecting failure.
     const previousTitle = await js("document.querySelector('.commit-detail-title').textContent");
     await js(`(async()=>{
+      window.openCommitStream=document.querySelector('.pr-commits .commit-diff-stream');
       const {inspectionData}=await import('/lib/inspection-cache.ts');
       const queue=await window.electronAPI.workbenchQueue();
       inspectionData.setTargets(null,[]);
@@ -305,6 +317,10 @@ void app.whenReady().then(async () => {
       await js("document.querySelector('.commit-detail-title').textContent"),
       previousTitle,
       'A failed navigation retains the labelled previous comparison'
+    );
+    assert.ok(
+      await js("window.openCommitStream.isConnected && !!window.openCommitStream.querySelector('.changes-file-header')"),
+      'Eviction and a failed navigation leave the open patch mounted'
     );
     assert.equal(await js("!!document.querySelector('.changes-loading')"), false);
     await capture('error');

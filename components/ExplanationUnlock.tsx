@@ -35,7 +35,7 @@ export function ExplanationUnlocking() {
   return (
     <main className="snapshot-unlock" data-snapshot-unlocking="" aria-busy="true">
       <div className="snapshot-unlock-card">
-        <LockKeyhole className="snapshot-unlock-icon" size={20} aria-hidden="true" />
+        <div className="snapshot-brand">Gnosis <LockKeyhole size={16} aria-hidden="true" /></div>
         <p className="snapshot-unlock-about" role="status">
           Unlocking…
         </p>
@@ -104,7 +104,7 @@ export function ExplanationUnlock({
   return (
     <main className="snapshot-unlock" data-snapshot-unlock="">
       <form className="snapshot-unlock-card" onSubmit={(event) => void unlock(event)} aria-describedby={`${id}-about`}>
-        <LockKeyhole className="snapshot-unlock-icon" size={20} aria-hidden="true" />
+        <div className="snapshot-brand">Gnosis <LockKeyhole size={16} aria-hidden="true" /></div>
         <h1>This explanation is encrypted</h1>
         <p id={`${id}-about`} className="snapshot-unlock-about">
           Enter the passphrase you were given. It is checked in this browser, and nothing is sent anywhere.

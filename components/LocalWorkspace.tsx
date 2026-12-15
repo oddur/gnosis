@@ -1,6 +1,6 @@
 import type { ExplanationSetupFocus } from './ExplanationSetupDialog';
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw, SquareTerminal } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, Copy, Ellipsis, FolderGit2, GitBranch, GitPullRequest, RefreshCw, SquareArrowOutUpRight, SquareTerminal } from 'lucide-react';
 import { Button } from './ui/button';
 import {
   DropdownMenu,
@@ -18,8 +18,8 @@ import { LoadingState } from './LoadingState';
 import { SymbolLinkProvider } from './SymbolLink';
 import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { PrChangesView } from './PrChangesView';
-import { WorkspaceIcon } from './WorkspaceIcon';
-import { worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
+import './LocalWorkspace.css';
+import { uncommittedCount, worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
 import {
   chooseBase,
   describeBase,
@@ -52,7 +52,7 @@ import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { fileRevisionKey } from '../lib/pr-changes';
 import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
 import { lazyComponent } from '../lib/lazy-component';
-import { OpenTerminalAppButton } from './OpenTerminalApp';
+import { OpenTerminalAppButton, openTerminalAppLabel, useTerminalAppOpener } from './OpenTerminalApp';
 import { WorktreeSyncBar } from './WorktreeSyncBar';
 import { requestWorktreeRemoval, worktreePrFor } from '../lib/pr-worktree';
 import { reviewCodeSelection } from './ReviewDiff';
@@ -90,6 +90,7 @@ const message = (reason: unknown) =>
 
 /** The reader's scope and base override for one worktree, on this computer. */
 interface Saved {
+  continuous?: boolean;
   scope?: LocalScope;
   base?: LocalBase;
 }
@@ -99,6 +100,7 @@ function readSaved(path: string): Saved {
     const value = JSON.parse(localStorage.getItem(savedKey(path)) ?? '{}') as Saved;
     return {
       ...(value.scope === 'branch' || value.scope === 'uncommitted' ? { scope: value.scope } : {}),
+      ...(value.continuous === true ? { continuous: true } : {}),
       ...(validBase(value.base) ? { base: validBase(value.base) } : {}),
     };
   } catch {
@@ -360,6 +362,15 @@ export function LocalWorkspace({
   const terminalButton = useRef<HTMLButtonElement>(null);
   const [terminalOpen, setTerminalOpen] = useState(() => drawerState(target.path).open);
   const [terminalLayout, setTerminalLayout] = useState(readDrawerLayout);
+  const external = useTerminalAppOpener();
+  const [canDock, setCanDock] = useState(false);
+  useEffect(() => {
+    if (embedded || !terminalOpen || !page.current) return;
+    const observer = new ResizeObserver(([entry]) => setCanDock(entry.contentRect.width >= 1000));
+    observer.observe(page.current);
+    return () => observer.disconnect();
+  }, [!!embedded, terminalOpen]);
+  const right = !embedded && canDock && terminalLayout.right;
   const terminalFocus = useRef<{ opened: boolean; back?: HTMLElement | null; restore: boolean }>({
     opened: false,
     restore: false,
@@ -404,8 +415,8 @@ export function LocalWorkspace({
     terminalFocus.current = { opened: false, restore: false };
     (back?.isConnected && back !== document.body ? back : terminalButton.current)?.focus({ preventScroll: true });
   }, [terminalOpen]);
-  const terminalHeight = (height: number, commit: boolean) => {
-    const next = { ...terminalLayout, height };
+  const updateDrawer = (change: Partial<typeof terminalLayout>, commit = true) => {
+    const next = { ...terminalLayout, ...change };
     setTerminalLayout(next);
     if (commit) writeDrawerLayout(next);
   };
@@ -571,6 +582,8 @@ export function LocalWorkspace({
     ? worktreeLabel(worktree)
     : (changes?.metadata.title ?? target.path.split(/[\\/]/).pop() ?? target.path);
   const summary = worktree ? worktreeSummary(worktree) : '';
+  const tracking = worktree?.status?.ahead !== undefined ? worktree.status : worktree?.base;
+  const dirty = worktree && uncommittedCount(worktree);
   const states = worktree ? worktreeStates(worktree) : [];
   const defaultBranch = bases?.defaultBranch ?? repo?.defaultBranch;
   const parent = bases?.parent;
@@ -602,6 +615,7 @@ export function LocalWorkspace({
         variant={scope === 'uncommitted' ? 'secondary' : 'ghost'}
         aria-pressed={scope === 'uncommitted'}
         data-local-scope="uncommitted"
+        data-count={embedded ? undefined : dirty || undefined}
         title="Changes since the last commit"
         onClick={() => chooseScope('uncommitted')}
       >
@@ -684,24 +698,18 @@ export function LocalWorkspace({
           variant="ghost"
           size="sm"
           className="local-base-suggestion"
+          title={`Compare against ${parent.branch}?`}
           onClick={() => choose({ kind: 'branch', ref: parent.branch })}
         >
-          Compare against {parent.branch}?
+          <span>Compare against {parent.branch}?</span>
         </Button>
       )}
-      {embedded ? (
+      {embedded && (
         <span
           className="local-comments-off"
           title="Local lines aren’t on GitHub, so comments and suggestions are off here. Comment in the PR’s Changes tab."
         >
           Comments: in the PR’s Changes
-        </span>
-      ) : (
-        <span
-          className="local-comments-off"
-          title="Local lines aren’t on GitHub, so comments, suggestions and reviews are for PRs. Push the branch and open a PR to comment."
-        >
-          Comments: PRs only
         </span>
       )}
     </>
@@ -764,7 +772,13 @@ export function LocalWorkspace({
           key={`${subject.id}:${shown.local.scope}:${JSON.stringify(shown.local.base)}`}
           subject={subject}
           preferences={preferences}
-          local={{ snapshot: shown }}
+          local={{
+            snapshot: shown,
+            desk: embedded ? undefined : {
+              single: !saved.continuous,
+              toggle: () => save({ ...saved, continuous: !saved.continuous }),
+            },
+          }}
           toolbar={toolbar}
           initialFile={embedded ? symbolFile : initialFile}
         />
@@ -799,15 +813,13 @@ export function LocalWorkspace({
       <TerminalDrawer
         repo={target.repo}
         folder={target.path}
-        height={terminalLayout.height}
+        size={right ? terminalLayout.width : terminalLayout.height}
+        right={right}
+        onDock={!embedded && canDock ? () => updateDrawer({ right: !right }) : undefined}
         expanded={terminalLayout.expanded}
         autoFocus={terminalFocus.current.opened}
-        onHeight={terminalHeight}
-        onExpand={(expanded) => {
-          const next = { ...terminalLayout, expanded };
-          setTerminalLayout(next);
-          writeDrawerLayout(next);
-        }}
+        onSize={(value, commit) => updateDrawer(right ? { width: value } : { height: value }, commit)}
+        onExpand={(expanded) => updateDrawer({ expanded })}
         onClose={() => showTerminal(false)}
       />
     </Suspense>
@@ -820,11 +832,12 @@ export function LocalWorkspace({
       aria-pressed={terminalOpen}
       aria-keyshortcuts="Control+`"
       title={terminalOpen ? 'Hide the terminal (⌃`). Its shells keep running.' : 'A shell in this worktree (⌃`)'}
+      aria-label="Terminal"
       data-terminal-toggle=""
       onClick={() => showTerminal(!terminalOpen)}
     >
       <SquareTerminal size={14} aria-hidden="true" />
-      Terminal
+      <span>Terminal</span>
     </Button>
   );
   // The PR's Worktree tab (docs/local-work.md, "Open in worktree"): the worktree's own view inside its PR. The same
@@ -897,94 +910,91 @@ export function LocalWorkspace({
       data-local-workspace={target.path}
       data-terminal-expanded={(terminalOpen && terminalLayout.expanded) || undefined}
     >
-      <div className="pr-summary-toolbar">
-        <div className="pr-summary-toolbar-inner">
-          <Button variant="ghost" size="sm" className="local-workspace-back" onClick={onBack}>
-            <ChevronLeft size={15} aria-hidden="true" />
-            {origin}
-          </Button>
-        </div>
-      </div>
-      <header className="pr-overview-heading">
-        <div className="pr-heading-row">
-          <div className="pr-title-with-star">
-            <h1 ref={heading} tabIndex={-1} title={label}>
-              <GitBranch size={18} aria-hidden="true" className="subject-icon" />
-              <span className="pr-title-text">{label}</span>
-            </h1>
-          </div>
-          <div className="pr-heading-meta">
-            <span className="pr-summary-context">
-              <span className="local-workspace-repo">
-                <FolderGit2 size={14} aria-hidden="true" />
-                {target.repo}
-              </span>
-              {pr && <span>PR #{pr.number}</span>}
-              <span className="local-workspace-path" title={target.path}>
-                {target.path}
-              </span>
-              <span>{[summary || 'Up to date', ...states].join(' · ')}</span>
-            </span>
-          </div>
-          <div className="local-workspace-actions">
-            <OpenTerminalAppButton repo={target.repo} folder={target.path} preferences={preferences} />
-            {terminalToggle}
-            {worktree && !worktree.main && (
-              <Button
-                variant="ghost"
-                size="sm"
-                data-worktree-remove-start=""
-                title="Remove this worktree’s folder. Gnosis checks for work that isn’t on GitHub first."
-                onClick={() => requestWorktreeRemoval({ repo: target.repo, path: target.path, ...(branch ? { branch } : {}) })}
+      <header className="local-desk-header">
+        <Button variant="ghost" size="icon-sm" className="local-workspace-back" title={origin} aria-label={origin} onClick={onBack}>
+          <ChevronLeft size={15} aria-hidden="true" />
+        </Button>
+        <h1 ref={heading} tabIndex={-1} title={label}>
+          <GitBranch size={16} aria-hidden="true" />
+          <span>{label}</span>
+        </h1>
+        {pr && <span className="local-desk-pr" title={pr.url}><GitPullRequest size={14} />#{pr.number}</span>}
+        {tracking && (!!tracking.ahead || !!tracking.behind) && (
+          <span className="local-desk-tracking" title={'upstream' in tracking ? tracking.upstream : worktree?.base?.ref}>
+            {!!tracking.ahead && <span><ArrowUp size={13} />{tracking.ahead} ahead</span>}
+            {!!tracking.behind && <span><ArrowDown size={13} />{tracking.behind} behind</span>}
+          </span>
+        )}
+        {states.length > 0 && <span className="local-desk-state">{states.join(' · ')}</span>}
+        <div className="local-desk-tabs" role="tablist" aria-label="Local work">
+          {(['changes', 'commits', 'explanation'] as const).map((id) =>
+            id === 'explanation' && !onExplain ? null : (
+              <button
+                key={id}
+                role="tab"
+                id={`local-tab-${id}`}
+                aria-controls={`local-panel-${id}`}
+                aria-selected={tab === id}
+                data-count={id === 'changes' ? shown?.local.totalFiles :
+                  id === 'commits' && scope === 'branch' ? shown?.metadata.commitCount : undefined}
+                className="local-workspace-tab"
+                onClick={() => openTab(id)}
               >
-                Remove worktree…
-              </Button>
-            )}
-          </div>
-        </div>
-      </header>
-      <div className="pr-workspace-navigation">
-        <div className="pr-overview-tabs" role="tablist" aria-label="Local work">
-          <button
-            role="tab"
-            id="local-tab-changes"
-            aria-controls="local-panel-changes"
-            aria-selected={tab === 'changes'}
-            data-state={tab === 'changes' ? 'active' : 'inactive'}
-            className="local-workspace-tab"
-            onClick={() => openTab('changes')}
-          >
-            <WorkspaceIcon tab="changes" />
-            <span>Changes</span>
-          </button>
-          <button
-            role="tab"
-            id="local-tab-commits"
-            aria-controls="local-panel-commits"
-            aria-selected={tab === 'commits'}
-            data-state={tab === 'commits' ? 'active' : 'inactive'}
-            className="local-workspace-tab"
-            onClick={() => openTab('commits')}
-          >
-            <WorkspaceIcon tab="commits" />
-            <span>Commits</span>
-          </button>
-          {onExplain && (
-            <button
-              role="tab"
-              id="local-tab-explanation"
-              aria-controls="local-panel-explanation"
-              aria-selected={tab === 'explanation'}
-              data-state={tab === 'explanation' ? 'active' : 'inactive'}
-              className="local-workspace-tab"
-              onClick={() => openTab('explanation')}
-            >
-              <WorkspaceIcon tab="explanation" />
-              <span>Explanation</span>
-            </button>
+                {{ changes: 'Changes', commits: 'Commits', explanation: 'Explanation' }[id]}
+              </button>
+            )
           )}
         </div>
-      </div>
+        <div className="local-workspace-actions">
+          {tab !== 'commits' && (
+            <Button variant="ghost" size="icon-sm" aria-label="Refresh local changes" title="Refresh local changes"
+              disabled={loading || !ready} onClick={() => void load()}>
+              <RefreshCw size={14} className={loading ? 'animate-spin' : undefined} />
+            </Button>
+          )}
+          {terminalToggle}
+          <DropdownMenu>
+            <DropdownMenuTrigger render={
+              <Button variant="ghost" size="icon-sm" title="Worktree details and actions" aria-label="Worktree details and actions">
+                <Ellipsis size={16} />
+              </Button>
+            } />
+            <DropdownMenuContent align="end" className="local-desk-menu">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>
+                  <span className="local-workspace-repo"><FolderGit2 size={14} />{target.repo}</span>
+                  <span>{label}</span>
+                  <span className="local-workspace-path">{target.path}</span>
+                  <span>{[summary || 'Up to date', ...states].join(' · ')}</span>
+                </DropdownMenuLabel>
+                <DropdownMenuItem onClick={() => void navigator.clipboard.writeText(target.path).then(
+                  () => toast.add({ type: 'success', title: 'Worktree path copied' }),
+                  () => toast.add({ type: 'error', title: 'Could not copy worktree path' })
+                )}>
+                  <Copy size={14} /> Copy worktree path
+                </DropdownMenuItem>
+                <DropdownMenuItem data-open-terminal-app="" disabled={external.busy}
+                  onClick={() => void external.open(target.repo, target.path)}>
+                  <SquareArrowOutUpRight size={14} /> {openTerminalAppLabel(preferences)}
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+              {worktree && !worktree.main && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem data-worktree-remove-start=""
+                    title="Gnosis checks for work that isn’t on GitHub first."
+                    onClick={() => requestWorktreeRemoval({ repo: target.repo, path: target.path, ...(branch ? { branch } : {}) })}>
+                    Remove worktree…
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {external.chooser}
+        </div>
+      </header>
+      <div className="local-desk-body" data-right={right || undefined}>
+      <div className="local-desk-content">
       {/* Commits shows its own: its list, not Changes', is what a refresh there reads again. */}
       {syncBar}
       {tab !== 'commits' ? notices : prMovedNotice && <div className="local-workspace-notices">{prMovedNotice}</div>}
@@ -1072,7 +1082,9 @@ export function LocalWorkspace({
         </div>
       )}
       {body}
+      </div>
       {drawer}
+      </div>
     </main>
     </SymbolLinkProvider>
   );

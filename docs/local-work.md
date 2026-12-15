@@ -4,6 +4,17 @@ Local work lets you review your own branch before you push it. You open a worktr
 diff the way you read a PR, then fix what you find. This note is the agreed v1 spec, shortened, plus the decisions made
 while building it.
 
+## Reviewing a worktree
+
+On its own page, **Changes** opens one file at a time. Pick a file in the tree or press **J** and **K** to move
+forward and back. **Viewed & next** goes to the next unviewed file in the comparison. Select **Continuous diff**
+to scroll through the files together. Gnosis remembers this choice for each worktree. The search button beside
+**Files** also opens the symbol and Viewed settings.
+
+The **…** menu in the header shows the repository and folder. From there you can copy the path, open an external
+terminal or start the removal check for a linked worktree. For the built-in shell, use **Terminal**.
+The **Worktree** tab inside a PR keeps its continuous diff and its own controls.
+
 ## Spec (v1)
 
 1. **Model.** A new `local` subject kind beside `pr` and `stack`, with the same tabs, Viewed progress, chat and notes. If

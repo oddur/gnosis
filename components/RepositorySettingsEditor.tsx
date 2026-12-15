@@ -46,6 +46,7 @@ const settingNames = {
   showMergedConflicts: 'merged conflicts',
   allowConflictUndo: 'conflict undo',
 };
+export interface RepositoryPreview { repo: string; draft: RepositorySettings; dirty: boolean }
 export function RepositorySettingsEditor({
   repo,
   value,
@@ -59,7 +60,9 @@ export function RepositorySettingsEditor({
   budget,
   initialChanged = [],
   onDraftChange,
+  onPreview,
 }: {
+  onPreview?: (preview?: RepositoryPreview) => void;
   initialChanged?: Key[];
   onDraftChange?: (value: RepositorySettings, changed: Key[]) => void;
   budget?: BriefingBudget;
@@ -79,6 +82,10 @@ export function RepositorySettingsEditor({
   useEffect(() => {
     if (changed.length) onDraftChange?.(draft, changed);
   }, [draft, changed, onDraftChange]);
+  useEffect(() => {
+    onPreview?.({ repo, draft, dirty: changed.length > 0 });
+    return () => onPreview?.();
+  }, [repo, draft, changed, onPreview]);
   const [emoji, setEmoji] = useState(value.icon?.startsWith('emoji:') ? value.icon.slice(6) : '');
   const [emojiMode, setEmojiMode] = useState(!!value.icon?.startsWith('emoji:'));
   const inherited = repositorySettings({ ...defaults, repositorySettings: {} }, repo);

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, ExternalLink, Moon, Sun } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ExternalLink, GitPullRequest, Layers, Moon, PanelLeft, Sun, X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Markdown } from './Markdown';
 import { SymbolKindTitles } from './SymbolLink';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
@@ -388,9 +389,17 @@ function bringBack(element: HTMLElement | null) {
 /** A file block's place, for its fold: `section:block`. */
 const blockKey = (section: number, block: number) => `${section}:${block}`;
 
-export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSnapshot }) {
+export function ExplanationSnapshotView({ snapshot, shared = false }: { snapshot: ExplanationSnapshot; shared?: boolean }) {
   const [theme, toggleTheme, followsSystem] = useTheme();
   const desktop = useMedia(DESKTOP);
+  // Pin only when the two-column document still has its full minimum width.
+  const wide = useMedia('(min-width: 1120px)');
+  const [pinned, setPinned] = useState(true);
+  const [drawer, setDrawer] = useState(false);
+  const topicsButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (wide) setDrawer(false);
+  }, [wide]);
   const sources = useMemo(() => snapshotSources(snapshot), [snapshot]);
   // The snapshot's own file icons; a file without one shows the plain file icon.
   const icons = useMemo(() => {
@@ -512,7 +521,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       setNav(navJump(index));
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       target.scrollIntoView({ block: 'start', behavior: reduced || instant ? 'auto' : 'smooth' });
-      if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
+      if (focus) target.querySelector<HTMLElement>('h1, h2')?.focus({ preventScroll: true });
       if (updateUrl) {
         const pairs = parseReaderFragment(window.location.hash);
         pairs.set('s', String(index));
@@ -836,6 +845,95 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       <LookCloselyLine counts={lookClosely} onJump={jumpToTag} />
     </nav>
   );
+  const progress = sections.length > 0 && (
+    <div className="snapshot-progress">
+      <span
+        className="explanation-file-progress snapshot-viewed-progress"
+        data-viewed-progress=""
+        data-sections-viewed={viewedSections}
+        data-sections={sections.length}
+        data-files-viewed={viewedFiles}
+        data-files={allPaths.length}
+      >
+        {viewedSections} of {sections.length} sections viewed
+        {allPaths.length > 0 && (
+          <>
+            {wide && pinned
+              ? <progress value={viewedSections} max={sections.length} aria-label="Sections viewed" />
+              : <span aria-hidden="true"> · </span>}
+            {viewedFiles}/{allPaths.length} files viewed
+          </>
+        )}
+      </span>
+      {anyViewed && (
+        <Button
+          variant="link"
+          size="xs"
+          className="explanation-only-changes-all snapshot-viewed-fold"
+          data-viewed-fold-all={anyFolded ? 'show' : 'collapse'}
+          onClick={anyFolded ? showAll : collapseViewed}
+        >
+          {anyFolded ? 'Show all' : 'Collapse viewed'}
+        </Button>
+      )}
+    </div>
+  );
+  const topicsToggle = sections.length > 0 && (
+    <button
+      type="button"
+      className="snapshot-topics-toggle"
+      ref={topicsButton}
+      aria-expanded={wide ? pinned : drawer}
+      aria-label="Topics"
+      onClick={() => wide ? setPinned(!pinned) : setDrawer(true)}
+    >
+      <PanelLeft size={15} /> <span>Topics</span>
+    </button>
+  );
+  // Keep the active topic visible on long explanations, including jumps via J/K or a deep link.
+  const topicList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = topicList.current;
+    const active = list?.querySelector<HTMLElement>('[aria-current]');
+    if (!list || !active) return;
+    const bounds = list.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.top < bounds.top) list.scrollTop += item.top - bounds.top;
+    else if (item.bottom > bounds.bottom) list.scrollTop += item.bottom - bounds.bottom;
+  }, [current, wide, pinned, drawer]);
+  const topics = sections.length > 0 && (
+    <nav className="snapshot-topics" aria-label="Topics">
+      <div className="snapshot-topics-title">
+        Topics
+        <button type="button" className="snapshot-icon-button" aria-label="Close topics" onClick={() => {
+          if (wide) {
+            setPinned(false);
+            topicsButton.current?.focus();
+          } else setDrawer(false);
+        }}><X size={15} /></button>
+      </div>
+      <div className="snapshot-topic-list" ref={topicList}>
+        {sectionOptions.map(({ value, label }) => {
+          const index = Number(value);
+          const paths = sectionPaths[index - 1];
+          const complete = sectionStates[index - 1] === 'all';
+          return (
+            <button type="button" key={value} aria-current={current === index ? 'location' : undefined}
+              onClick={() => {
+                setDrawer(false);
+                go(index);
+              }}>
+              <span>{index === 0 ? <BookOpen size={15} /> : complete ? <Check size={15} aria-label="Viewed" /> : value.padStart(2, '0')}</span>
+              <span>{label}
+                {paths?.length > 0 && <code title={paths[0]}>{paths[0].split('/').pop()}</code>}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {wide && progress}
+    </nav>
+  );
   return (
     // Its symbol links carry their kind in their titles (lib/explanation-snapshot-symbols.ts): their code shows its glyph.
     <SymbolKindTitles.Provider value={symbolTarget}>
@@ -848,54 +946,16 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         {palette && <style>{palette}</style>}
         <div className="snapshot-reader explanation-reader" data-theme={theme} data-code={meta.code}>
           <header className="snapshot-header">
-            <div className="snapshot-header-text">
-              <p className="snapshot-eyebrow">
-                <span>{meta.repo}</span>
-                {meta.scope === 'stack' ? (
-                  <span>Stack of {meta.prs.length} PRs</span>
-                ) : (
-                  <span>PR #{meta.prs[0]?.number}</span>
-                )}
-                {meta.headSha && (
-                  <span>
-                    Commit <code title={meta.headSha}>{shortSha(meta.headSha)}</code>
-                  </span>
-                )}
-                <time dateTime={generated}>{new Date(generated).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time>
-              </p>
-              <h1 className="snapshot-title">{meta.title}</h1>
+            <span className="snapshot-brand">Gnosis</span>
+            {desktop && topicsToggle}
+            <div className="snapshot-repo">
+              {meta.scope === 'stack' ? <Layers size={15} /> : <GitPullRequest size={15} />}
+              <span title={meta.repo}>{meta.repo}</span>
+              {meta.scope === 'stack' ? `Stack of ${meta.prs.length} PRs` : meta.prs[0] && `#${meta.prs[0].number}`}
+              {desktop && current > 0 && snapshot.overview && !snapshot.brief && <span title={meta.title}> · {meta.title}</span>}
             </div>
             <div className="snapshot-header-actions">
-              {sections.length > 0 && (
-                // The tab's progress (components/ExplanationReader.tsx `explanation-file-progress`), with the sections'.
-                <span
-                  className="explanation-file-progress snapshot-viewed-progress"
-                  data-viewed-progress=""
-                  data-sections-viewed={viewedSections}
-                  data-sections={sections.length}
-                  data-files-viewed={viewedFiles}
-                  data-files={allPaths.length}
-                >
-                  {viewedSections} of {sections.length} sections viewed
-                  {allPaths.length > 0 && (
-                    <>
-                      <span aria-hidden="true"> · </span>
-                      {viewedFiles}/{allPaths.length} files viewed
-                    </>
-                  )}
-                </span>
-              )}
-              {anyViewed && (
-                <Button
-                  variant="link"
-                  size="xs"
-                  className="explanation-only-changes-all snapshot-viewed-fold"
-                  data-viewed-fold-all={anyFolded ? 'show' : 'collapse'}
-                  onClick={anyFolded ? showAll : collapseViewed}
-                >
-                  {anyFolded ? 'Show all' : 'Collapse viewed'}
-                </Button>
-              )}
+              <span className="snapshot-origin">{shared ? 'Shared explanation' : 'HTML export'}</span>
               {hasNotes && (
                 // The tab's checkbox (src/pages/ReviewPage.tsx): every diff's symbol and line notes, shown or not.
                 <label className="inline-explanations-toggle snapshot-notes-toggle">
@@ -904,8 +964,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                 </label>
               )}
               {discuss && (
-                <a className="snapshot-discuss" href={discuss} target="_blank" rel="noopener noreferrer">
-                  Discuss on the PR <span aria-hidden="true">→</span>
+                <a className="snapshot-discuss" aria-label="Discuss on the PR" href={discuss} target="_blank" rel="noopener noreferrer">
+                  <span>Discuss on the PR</span> <ExternalLink size={14} />
                 </a>
               )}
               <button
@@ -920,119 +980,145 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               </button>
             </div>
           </header>
-          <nav className="snapshot-keys" aria-label="Sections">
-            <button type="button" className="snapshot-icon-button" onClick={() => go(current - 1)} disabled={current <= first} aria-label="Previous section" title="Previous section (K)">
-              <ArrowUp size={16} aria-hidden="true" />
-            </button>
-            {/* The tab's section dropdown (components/ExplanationReader.tsx): a choice is a navigation, as J and K are. */}
-            <SearchableSelectBase
-              label="Explanation section"
-              className="snapshot-section-picker"
-              value={String(current)}
-              onValueChange={(value) => go(Number(value))}
-              options={sectionOptions}
-            />
-            <button type="button" className="snapshot-icon-button" onClick={() => go(current + 1)} disabled={current >= last} aria-label="Next section" title="Next section (J)">
-              <ArrowDown size={16} aria-hidden="true" />
-            </button>
-          </nav>
-          <ExplanationSplit>
-            <main ref={documentRef} className="explanation-document snapshot-document" data-diff-scroller="" aria-label="Explanation" tabIndex={0}>
-              {movedNotice && (
-                <p className="snapshot-moved-notice" role="status">
-                  {MOVED_SECTION_NOTICE}
-                </p>
-              )}
-              {snapshot.overview && snapshot.brief && (
-                // The tab's Brief (components/ExplanationBrief.tsx): section 0 in place of the overview's summary.
-                <section
-                  className="explanation-introduction snapshot-overview"
-                  data-snapshot-section="0"
-                  data-has-outline=""
-                  data-brief=""
-                  aria-labelledby={`${outlineId}-overview`}
-                >
-                  <ExplanationBriefTop
-                    brief={snapshot.brief}
-                    headingId={`${outlineId}-overview`}
-                    sectionTitles={sectionTitles}
-                    text={(value) => termMarkdown(value, snapshot.terms)}
-                    onReadSection={(section) => go(section)}
-                    sectionHref={(section) => `#s=${section}`}
-                    cantTell={snapshot.cantTell}
-                    outline={outlineNav}
-                    diagrams={overviewDiagrams}
-                    end={
-                      (snapshot.openPoints?.length || snapshot.verification) && (
-                        <>
-                          <ExplanationOpenPoints points={snapshot.openPoints} capped />
-                          {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
-                        </>
-                      )
-                    }
-                  />
-                </section>
-              )}
-              {snapshot.overview && !snapshot.brief && (
-                // The tab's overview (components/ExplanationReader.tsx): the summary in the prose column, the route
-                // through the explanation in the code column, and the overview's diagrams under both.
-                <section
-                  className="explanation-introduction snapshot-overview"
-                  data-snapshot-section="0"
-                  data-has-outline={sections.length > 1 || undefined}
-                  aria-labelledby={`${outlineId}-overview`}
-                >
-                  <div className="explanation-introduction-text snapshot-prose">
-                    <h2 id={`${outlineId}-overview`} tabIndex={-1}>
-                      Change overview
-                    </h2>
-                    <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
-                    <ExplanationCantTell items={snapshot.cantTell?.map((item) => termMarkdown(item, snapshot.terms))} variant="overview" />
-                    <ExplanationOpenPoints points={snapshot.openPoints} capped />
-                    {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
+          <div className="snapshot-workspace">
+            {wide && pinned && topics}
+            <Dialog open={!wide && drawer} onOpenChange={setDrawer}>
+              <DialogContent className="snapshot-drawer translate-x-0" aria-describedby={undefined} showCloseButton={false}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  topicsButton.current?.focus({ preventScroll: true });
+                }}>
+                <DialogTitle className="sr-only">Explanation topics</DialogTitle>
+                {topics}
+              </DialogContent>
+            </Dialog>
+            <div className="snapshot-page">
+              <div className="snapshot-toolbar">
+                <div className="snapshot-header-text">
+                  {(!snapshot.overview || snapshot.brief) && <h1 className="snapshot-title">{meta.title}</h1>}
+                  <div className="snapshot-eyebrow">
+                    {meta.author && <span>@{meta.author}</span>}
+                    {meta.headSha && <code title={meta.headSha}>{shortSha(meta.headSha)}</code>}
+                    <time dateTime={generated}>{new Date(generated).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time>
+                    {meta.code === 'none' ? 'Code omitted' : `${allPaths.length} ${allPaths.length === 1 ? 'file' : 'files'}`}
                   </div>
-                  {overviewDiagrams}
-                  {sections.length > 1 && <div className="explanation-overview-aside">{outlineNav}</div>}
-                </section>
-              )}
-              {sections.map((section, index) => (
-                <SnapshotSectionView
-                  key={section.id}
-                  section={section}
-                  index={index + 1}
-                  viewedState={sectionStates[index]}
-                  collapsed={sectionCollapsed(index + 1)}
-                  onViewedChange={(next) => changeSection(index + 1, next)}
-                  onFold={(open) => foldSection(index + 1, open)}
-                  fileViewed={pathViewed}
-                  fileOpen={(block) => fileOpen(index + 1, block)}
-                  onFileViewed={changeFile}
-                  onFileFold={(block, open) => foldFile(index + 1, block, open)}
-                  reveal={reveal}
-                  desktop={desktop}
-                  layout={layout}
-                  codeLines={codeLines.current}
-                  code={meta.code}
-                  styles={snapshot.codeTheme?.styles}
-                  codeTheme={snapshot.codeTheme?.name}
-                  terms={snapshot.terms}
-                  // One section has no overview: the note and open points close its prose, as in the tab.
-                  {...sectionCloser(snapshot, index)}
-                  // One section has no section list: its count line closes its prose, as in the tab.
-                  lookClosely={sections.length === 1 ? <LookCloselyLine counts={lookClosely} onJump={jumpToTag} /> : undefined}
-                />
-              ))}
-              <footer className="snapshot-footer">
-                <p>
-                  Read-only copy of a Gnosis explanation of {meta.scope === 'stack' ? 'a stack of PRs' : `PR #${meta.prs[0]?.number}`}
-                  {meta.headSha ? ` at ${shortSha(meta.headSha)}` : ''}. Exported {new Date(meta.exportedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}.
-                </p>
-                <a href={SITE} target="_blank" rel="noopener noreferrer">
-                  Made with Gnosis <ExternalLink size={12} aria-hidden="true" />
-                </a>
-              </footer>
-            </main>
-          </ExplanationSplit>
+                </div>
+                {(!wide || !pinned) && progress}
+                <nav className="snapshot-keys" aria-label="Sections">
+                  {!desktop && topicsToggle}
+                  <button type="button" className="snapshot-icon-button" onClick={() => go(current - 1)} disabled={current <= first} aria-label="Previous section" title="Previous section (K)">
+                    <ArrowUp size={16} aria-hidden="true" />
+                  </button>
+                  {/* The tab's section dropdown (components/ExplanationReader.tsx): a choice is a navigation, as J and K are. */}
+                  <SearchableSelectBase
+                    label="Explanation section"
+                    className="snapshot-section-picker"
+                    value={String(current)}
+                    onValueChange={(value) => go(Number(value))}
+                    options={sectionOptions}
+                  />
+                  <button type="button" className="snapshot-icon-button" onClick={() => go(current + 1)} disabled={current >= last} aria-label="Next section" title="Next section (J)">
+                    <ArrowDown size={16} aria-hidden="true" />
+                  </button>
+                </nav>
+              </div>
+              <ExplanationSplit>
+                <main ref={documentRef} className="explanation-document snapshot-document" data-diff-scroller="" aria-label="Explanation" tabIndex={0}>
+                  {movedNotice && (
+                    <p className="snapshot-moved-notice" role="status">
+                      {MOVED_SECTION_NOTICE}
+                    </p>
+                  )}
+                  {snapshot.overview && snapshot.brief && (
+                    // The tab's Brief (components/ExplanationBrief.tsx): section 0 in place of the overview's summary.
+                    <section
+                      className="explanation-introduction snapshot-overview"
+                      data-snapshot-section="0"
+                      data-has-outline=""
+                      data-brief=""
+                      aria-labelledby={`${outlineId}-overview`}
+                    >
+                      <ExplanationBriefTop
+                        brief={snapshot.brief}
+                        headingId={`${outlineId}-overview`}
+                        sectionTitles={sectionTitles}
+                        text={(value) => termMarkdown(value, snapshot.terms)}
+                        onReadSection={(section) => go(section)}
+                        sectionHref={(section) => `#s=${section}`}
+                        cantTell={snapshot.cantTell}
+                        outline={outlineNav}
+                        diagrams={overviewDiagrams}
+                        end={
+                          (snapshot.openPoints?.length || snapshot.verification) && (
+                            <>
+                              <ExplanationOpenPoints points={snapshot.openPoints} capped />
+                              {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
+                            </>
+                          )
+                        }
+                      />
+                    </section>
+                  )}
+                  {snapshot.overview && !snapshot.brief && (
+                    // The tab's overview (components/ExplanationReader.tsx): the summary in the prose column, the route
+                    // through the explanation in the code column, and the overview's diagrams under both.
+                    <section
+                      className="explanation-introduction snapshot-overview"
+                      data-snapshot-section="0"
+                      data-has-outline={sections.length > 1 || undefined}
+                      aria-labelledby={`${outlineId}-overview`}
+                    >
+                      <div className="explanation-introduction-text snapshot-prose">
+                        <h1 className="snapshot-headline" id={`${outlineId}-overview`} tabIndex={-1}>{meta.title}</h1>
+                        <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                        <ExplanationCantTell items={snapshot.cantTell?.map((item) => termMarkdown(item, snapshot.terms))} variant="overview" />
+                        <ExplanationOpenPoints points={snapshot.openPoints} capped />
+                        {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
+                      </div>
+                      {overviewDiagrams}
+                      {sections.length > 1 && <div className="explanation-overview-aside">{outlineNav}</div>}
+                    </section>
+                  )}
+                  {sections.map((section, index) => (
+                    <SnapshotSectionView
+                      key={section.id}
+                      section={section}
+                      index={index + 1}
+                      viewedState={sectionStates[index]}
+                      collapsed={sectionCollapsed(index + 1)}
+                      onViewedChange={(next) => changeSection(index + 1, next)}
+                      onFold={(open) => foldSection(index + 1, open)}
+                      fileViewed={pathViewed}
+                      fileOpen={(block) => fileOpen(index + 1, block)}
+                      onFileViewed={changeFile}
+                      onFileFold={(block, open) => foldFile(index + 1, block, open)}
+                      reveal={reveal}
+                      desktop={desktop}
+                      layout={layout}
+                      codeLines={codeLines.current}
+                      code={meta.code}
+                      styles={snapshot.codeTheme?.styles}
+                      codeTheme={snapshot.codeTheme?.name}
+                      terms={snapshot.terms}
+                      // One section has no overview: the note and open points close its prose, as in the tab.
+                      {...sectionCloser(snapshot, index)}
+                      // One section has no section list: its count line closes its prose, as in the tab.
+                      lookClosely={sections.length === 1 ? <LookCloselyLine counts={lookClosely} onJump={jumpToTag} /> : undefined}
+                    />
+                  ))}
+                  <footer className="snapshot-footer">
+                    <p>
+                      Read-only copy of a Gnosis explanation of {meta.scope === 'stack' ? 'a stack of PRs' : `PR #${meta.prs[0]?.number}`}
+                      {meta.headSha ? ` at ${shortSha(meta.headSha)}` : ''}. Exported {new Date(meta.exportedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}.
+                    </p>
+                    <a href={SITE} target="_blank" rel="noopener noreferrer">
+                      Made with Gnosis <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  </footer>
+                </main>
+              </ExplanationSplit>
+            </div>
+          </div>
         </div>
       </TermContext.Provider>
       </FileIconContext.Provider>
@@ -1248,7 +1334,28 @@ function SnapshotSectionView({
       aria-labelledby={titleId}
     >
       <div ref={column} className="explanation-column explanation-section-text snapshot-prose">
-        <p className="snapshot-section-index">Section {index}</p>
+        <div className="snapshot-section-index">
+          <span>Section {index}</span>
+          {/* The tab's Section viewed checkbox (components/SlideView.tsx): every file of the section, or the section itself. */}
+          <div className="explanation-section-viewed snapshot-section-viewed" data-state={viewedState}>
+            <label title={section.files.length ? 'Marks every file in this section as viewed' : 'Marks this section as viewed'}>
+              <input
+                type="checkbox"
+                ref={(input) => {
+                  if (input) input.indeterminate = viewedState === 'some';
+                }}
+                checked={viewedState === 'all'}
+                aria-checked={viewedState === 'some' ? 'mixed' : undefined}
+                data-section-viewed=""
+                onChange={(event) => {
+                  onViewedChange(event.target.checked);
+                  if (event.target.checked) bringBack(sectionRef.current);
+                }}
+              />
+              Section viewed
+            </label>
+          </div>
+        </div>
         <h2 id={titleId} tabIndex={-1}>
           {viewedState === 'all' ? (
             // A viewed section's heading is its disclosure, as the tab's folded section's is (since-read-unfold).
@@ -1271,25 +1378,6 @@ function SnapshotSectionView({
             section.title
           )}
         </h2>
-        {/* The tab's Section viewed checkbox (components/SlideView.tsx): every file of the section, or the section itself. */}
-        <div className="explanation-section-viewed snapshot-section-viewed" data-state={viewedState}>
-          <label title={section.files.length ? 'Marks every file in this section as viewed' : 'Marks this section as viewed'}>
-            <input
-              type="checkbox"
-              ref={(input) => {
-                if (input) input.indeterminate = viewedState === 'some';
-              }}
-              checked={viewedState === 'all'}
-              aria-checked={viewedState === 'some' ? 'mixed' : undefined}
-              data-section-viewed=""
-              onChange={(event) => {
-                onViewedChange(event.target.checked);
-                if (event.target.checked) bringBack(sectionRef.current);
-              }}
-            />
-            Section viewed
-          </label>
-        </div>
         <div id={bodyId} className="snapshot-section-body" hidden={collapsed}>
         <TermSectionContext.Provider value={section.id}>
           <ExcerptContext.Provider value={renderExcerpt}>

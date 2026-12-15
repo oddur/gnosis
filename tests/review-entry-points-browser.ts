@@ -1,8 +1,9 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitDiffLayout, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { contrastRatio } from '../lib/code-contrast';
 import { menuAction } from './entry-menu-helpers';
 
 void app.whenReady().then(async () => {
@@ -101,15 +102,80 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.review-submit-comments h3').textContent"), '3 comments in 2 files');
     await js("document.querySelector('.review-submit-comments').scrollIntoView({block:'nearest'})");
     await capture('comments-light');
+    // Keep the captured PR and the review message when jumping from Conversation to code.
+    await js(`(() => {
+      const field = document.querySelector('.review-submit-message textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Please check the retry limit.');
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    const waitForDraftInCode = async () => {
+      await wait("!!document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link')");
+      await waitDiffLayout(win.webContents);
+      await waitFor(win.webContents, `(() => {
+        const link = document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link');
+        if (!link || !link.checkVisibility()) return false;
+        const rect = link.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === link;
+      })()`, {
+        dump: `[...document.querySelectorAll('.changes-pending-comment[data-review-selected=true] .changes-brief-link')].map(link => {
+          const rect = link.getBoundingClientRect();
+          return { rect: rect.toJSON(), visible: link.checkVisibility(), viewport: [innerWidth, innerHeight],
+            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.outerHTML.slice(0, 200) };
+        })`,
+      });
+    };
+    // The app theme and the diff theme can be different. Read the rendered
+    // comment itself so a foreground inherited from the diff cannot slip through.
+    const checkDraftContrast = async () => {
+      const colors = await js<[string, string]>(`(() => {
+        const draft = document.querySelector('.changes-pending-comment[data-review-selected=true]');
+        const hex = color => '#' + color.match(/[0-9]+/g).slice(0, 3).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+        return [hex(getComputedStyle(draft.querySelector('.github-comment-body p')).color), hex(getComputedStyle(draft).backgroundColor)];
+      })()`);
+      assert.ok(contrastRatio(...colors) >= 4.5, 'The highlighted inline draft remains readable against its selection');
+    };
+    const draftLink = ".review-submit-line[data-review-draft=shared-review-draft]";
+    await js(`document.querySelector('${draftLink}').click()`);
+    await waitForDraftInCode();
+    await wait("document.querySelector('.pr-review-split')?.dataset.review==='docked'");
+    assert.equal(await js(`document.querySelector('.changes-workspace').getBoundingClientRect().right <=
+      document.querySelector('.review-drawer').getBoundingClientRect().left + 1`), true);
+    await js("document.querySelector('.changes-pending-comment[data-review-selected=true] .changes-brief-link').click()");
+    await wait(`document.activeElement?.matches('${draftLink}')`);
+    await waitForDraftInCode();
+    await checkDraftContrast();
+    await wait("!!document.querySelector('.review-drawer [data-dock-panel=chat]')");
+    await js("document.querySelector('.review-drawer [data-dock-panel=chat]').click()");
+    await wait("!!document.querySelector('.changes-chat textarea') && !document.querySelector('.review-drawer')");
+    await js("document.querySelector('.changes-chat [data-dock-panel=review]').click()");
+    await wait(`document.activeElement?.matches('${draftLink}') && !document.querySelector('.changes-chat')?.checkVisibility()`);
+    assert.equal(await js("document.querySelector('.review-submit-message textarea').value"), 'Please check the retry limit.');
+    assert.equal(await js('window.reviewSubmissions.length'), 1, 'Switching panels does not submit a review');
+    await waitForDraftInCode();
+    await capture('drawer-changes-light');
     await js("document.documentElement.classList.add('dark')");
+    await checkDraftContrast();
+    await capture('drawer-changes-dark');
+    await narrow(640, 740);
+    await wait("document.querySelector('.pr-review-split')?.dataset.review==='compact'");
+    await js(`document.querySelector('${draftLink}').click()`);
+    await wait("!!document.querySelector('.review-return') && !document.querySelector('.review-drawer')");
+    await waitForDraftInCode();
+    await capture('compact-code');
+    await js("document.querySelector('.review-return').click()");
+    await wait(`document.activeElement?.matches('${draftLink}')`);
+    assert.equal(await js("document.querySelector('.review-submit-message textarea').value"), 'Please check the retry limit.');
+    assert.equal(await js('window.reviewSubmissions.length'), 1, 'Inspection does not send the review');
+    await capture('compact-return');
+    await click('Conversation');
     await narrow(520, 740);
     await capture('comments-narrow-dark');
     assert.equal(await js("document.querySelector('.review-submit-footer').getBoundingClientRect().bottom<=innerHeight"), true);
-    await js("document.querySelector('.review-submit-comment button').click()");
+    await js("document.querySelector('.review-submit-comment [aria-label^=\"Edit draft\"]').click()");
     await wait("!!document.querySelector('.review-submit-comment textarea')");
     await js(`(()=>{const e=document.querySelector('.review-submit-comment textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,'Explain why retries stop after cancellation.');e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await wait("[...document.querySelectorAll('.review-submit-footer button')].find(b=>b.textContent==='Submit review').disabled");
-    // Canceling the modal preserves an unfinished edit and still blocks posting after reopening.
+    // Closing the drawer preserves an unfinished edit and still blocks posting after reopening.
     await js("document.querySelector('.review-submit-footer button').click()");
     await wait("!document.querySelector('[role=dialog]')");
     await click('Review PR #120 (3)');
@@ -122,7 +188,7 @@ void app.whenReady().then(async () => {
     await js('Storage.prototype.setItem=window.realSetItem;void 0');
     await click('Save draft');
     await wait("!document.querySelector('.review-submit-comment textarea')");
-    await js("[...document.querySelectorAll('.review-submit-comment')][1].querySelectorAll('button')[1].click()");
+    await js("[...document.querySelectorAll('.review-submit-comment')][1].querySelector('[aria-label^=\"Remove draft\"]').click()");
     await wait("document.querySelector('.review-submit-comments h3')?.textContent==='2 comments in 2 files'");
     assert.equal(await js("document.querySelector('.review-submit-comments').textContent.includes('Explain why retries stop after cancellation.')"), true);
     win.setSize(1280, 800);

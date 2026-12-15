@@ -124,6 +124,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.saved-row .queue-row-main')].find(b=>b.textContent.includes('Local history fixture')).click()"
     );
+    await wait("!!document.querySelector('.saved-preview[data-version=local-history-review] footer button')");
+    await js("document.querySelector('.saved-preview footer button').click()");
     await wait("!document.querySelector('.queue-list')?.checkVisibility() && !!document.querySelector('.workbench-review')");
     await mouse(3);
     await wait("!!document.querySelector('.saved-row')");
@@ -141,7 +143,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('h1')?.textContent==='History view'");
     await wait("document.querySelector('.saved-view-link')?.getAttribute('aria-current')==='page'");
     assert.equal(await js('window.electronAPI.workbenchSnapshot().then(q=>q.savedViews.activeId)'), 'history-view');
-    await js("document.querySelector('[aria-label=\"Recently viewed\"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))");
+    await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     assert.ok(await js("document.querySelector('.recent-history-menu').textContent.includes('History view')"));
     assert.ok(await js("document.querySelector('.recent-history-menu').textContent.includes('Local history fixture')"));
@@ -164,25 +166,28 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('Fix reconnect')).focus()");
     await wait("window.recentIntents.some(urls=>urls&&urls.some(u=>u.endsWith('/pull/150')))");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+    // Native button activation uses the Return character, unlike the search field's keydown handler.
+    win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("!!document.querySelector('.pr-overview-tabs') && !document.querySelector('.recent-history-menu')");
     assert.equal(await title(), original);
     await click('Changes');
-    await js("document.querySelector('[aria-label=\"Recently viewed\"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))");
+    await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('History view')).click()");
     await wait("document.querySelector('h1')?.textContent==='History view'");
-    await js("document.querySelector('[aria-label=\"Recently viewed\"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))");
+    await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     await js("[...document.querySelectorAll('.recent-history-item')].find(e=>e.textContent.includes('Fix reconnect')).click()");
     await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
     // After a reload the restored tab may show a PR; the queue only has to exist.
     await reloadWorkbenchPage(win, "document.querySelector('.queue-list')");
-    await js("document.querySelector('[aria-label=\"Recently viewed\"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))");
+    await js("document.querySelector('[aria-label=\"Recently viewed\"]').click()");
     await wait("!!document.querySelector('.recent-history-menu')");
     assert.ok(await js("document.querySelector('.recent-history-menu').textContent.includes('Fix reconnect')"));
     await js("[...document.querySelectorAll('.recent-history-action')].find(e=>e.textContent.includes('Clear recently')).click()");
-    await js("document.querySelector('[aria-label=\"Recently viewed\"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))");
+    await wait("!!document.querySelector('.recent-history-footer .text-destructive')");
+    await js("document.querySelector('.recent-history-footer .text-destructive').click()");
     await wait("!!document.querySelector('.recent-history-empty')");
     console.log(
       'Navigation history passed: mouse back/forward, tab order, queue selection, shortcuts, modal protection and branching.'

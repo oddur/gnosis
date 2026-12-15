@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { getProvider } from '../lib/provider';
+import { prRef } from '../lib/deep-link';
 import { usageTarget } from '../lib/model-usage';
 import { withUsageFeature } from '../lib/model-usage-scope';
 import { normalizeModelSelection, PROVIDERS, type Provider } from '../lib/models';
@@ -83,6 +84,7 @@ export function createExplainerService(deps: Dependencies) {
         id: taskId,
         kind: 'exploration',
         title: review.prTitle,
+        ...(review.snapshot?.subject.kind !== 'stack' && prRef(review.prUrl) ? { prUrl: review.prUrl } : {}),
         detail: `Generating: ${slide.title}`,
         model: selection.model,
         reviewId: req.reviewId,

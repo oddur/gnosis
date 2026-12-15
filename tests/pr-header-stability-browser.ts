@@ -99,7 +99,7 @@ void app.whenReady().then(async () => {
       // A narrow tab strip scrolls; compare the strip's layout, not how far it is scrolled.
       const tabRect=e=>{const b=rect(e);b[0]=round(b[0]+list.scrollLeft);return b};
       const active=tabs.find(t=>t.dataset.state==='active');
-      const panel=[...page.children].find(e=>e.getAttribute('role')==='tabpanel'&&e.dataset.state==='active');
+      const panel=page.querySelector(':scope > .pr-review-split > .pr-review-surface > [role=tabpanel][data-state=active]');
       const actions=q('.pr-header-actions');
       let indicator=null;
       if(active){const b=active.getBoundingClientRect(),s=getComputedStyle(active);const w=parseFloat(s.borderBottomWidth);indicator={tab:active.textContent.trim(),rect:[b.x+list.scrollLeft,b.bottom-w,b.width,w].map(round),width:s.borderBottomWidth,color:s.borderBottomColor}}

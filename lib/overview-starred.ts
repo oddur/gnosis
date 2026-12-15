@@ -23,10 +23,10 @@
 import { checkView, type CheckView } from './check-summary';
 import { prTarget, type DeepLinkTarget } from './deep-link';
 import { commentsOf, mergeCaveats, prDecision, prNeed } from './morning';
-import { isMergedOrClosedPr, isOpenPr } from './pr-lifecycle';
+import { isOpenPr } from './pr-lifecycle';
 import { sameLogin } from './github-actors';
 import { OVERVIEW_REASON_LABEL, type OverviewModel, type OverviewRow, type OverviewSinceSource } from './overview';
-import { stackDependencyOrder } from './stack-overview';
+import { overviewMembers } from './overview-inspector';
 import type { QueueSignals } from './queue-signals';
 import type { QueueItem, ReviewMember } from './workbench';
 
@@ -211,17 +211,13 @@ export function compareStarred(a: Pick<StarredLine, 'tier' | 'rank' | 'since'> &
 
 /** The Starred section. See the rules at the top of this file. */
 export function starredSection(input: StarredInput): StarredSection {
-  const hidden = input.hidden ?? new Set<string>();
-  const excluded = input.excluded ?? new Set<string>();
   const entries: StarredEntry[] = [];
   const seen = new Set<string>();
   for (const item of input.items) {
     const subject = item.subject;
     if (seen.has(subject.id) || !subject.members.length) continue;
     seen.add(subject.id);
-    const ordered = subject.kind === 'stack' ? stackDependencyOrder(subject).members : subject.members;
-    // Open PRs only: a merged or closed one stays starred but leaves the Overview.
-    const members = ordered.filter((member) => !isMergedOrClosedPr(member) && !hidden.has(member.url) && !excluded.has(member.url) && !item.snoozedUrls?.includes(member.url));
+    const members = overviewMembers(item, input.hidden, input.excluded);
     if (!members.length) continue;
     const lines = members.map((member) => starredLine(input, item, member));
     const lead = [...lines].sort(compareStarred)[0];

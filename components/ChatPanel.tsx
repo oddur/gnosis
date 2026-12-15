@@ -1,6 +1,6 @@
+import { DockClose, DockTabs } from './ReviewDock';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { X } from 'lucide-react';
-import { Button } from './ui/button';
+import { MessagesSquare } from 'lucide-react';
 import { PanelResizeHandle } from './PanelResizeHandle';
 import {
   CHAT_PANEL_DEFAULT_WIDTH,
@@ -105,17 +105,17 @@ export function ChatPanel({
         />
       )}
       <header className="chat-panel-header">
-        <strong>Chat</strong>
-        <Button
-          variant="ghost"
-          size="icon-sm"
+        <DockTabs current="chat" fallback={
+          <strong>
+            {surface === 'file' ? <><MessagesSquare size={15} aria-hidden="true" />File chat</> : 'Chat'}
+          </strong>
+        } />
+        <DockClose
           aria-label="Close chat"
           title="Close chat (Esc)"
           aria-keyshortcuts="Escape"
           onClick={onClose}
-        >
-          <X size={16} />
-        </Button>
+        />
       </header>
       <div className="chat-panel-context" title={contextTitle} tabIndex={0}>
         {context}

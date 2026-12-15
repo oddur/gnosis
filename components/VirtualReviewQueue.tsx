@@ -1,17 +1,8 @@
 import { useListScrollAnchor } from '../lib/use-list-order';
 import { useVirtualizerSettled } from '../lib/test-settled';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { EntryActions, type EntryActionGroups } from './EntryActions';
-import { PrStarMarker } from './PrEntryActions';
-import { SubjectIcon } from './SubjectIcon';
-import { PrBadge } from './EntityBadge';
-import { GitHubAuthor } from './GitHubAuthor';
-import { timeAgo } from '../lib/utils';
-import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { ChevronRight } from 'lucide-react';
-import { explanationStateLabel } from '../lib/since-read';
-import { useOpenedVersion } from '../lib/use-since-read';
 import type { QueueItem } from '../lib/workbench';
 import type { QueueGroup, QueueGrouping } from '../lib/queue-groups';
 import type { ReviewHistoryEntry } from '../lib/types';
@@ -51,6 +42,8 @@ function useScrollMargin(scrollElement: HTMLElement | null, container: RefObject
 
 interface Props {
   items: QueueItem[];
+  dense: boolean;
+  showSummaries: boolean;
   selected: string | null;
   scrollElement: HTMLElement | null;
   initialOffset: number;
@@ -85,7 +78,7 @@ function GroupHeading({ group, onToggle }: { group: QueueGroup; onToggle?: (key:
 }
 
 /** Keep expanded stacks measured and the keyboard selection mounted in large queues. */
-export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
+export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, dense, showSummaries, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   // Without groups, one line per entry, as before. Grouped, a heading line before each group's entries.
@@ -129,7 +122,8 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, sele
     count: lines.length,
     getScrollElement: () => scrollElement,
     getItemKey: rowKey,
-    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 : 104,
+    estimateSize: (index) => lines[index]?.kind === 'group' ? 37 :
+      (dense ? 35 : 52) + (showSummaries && lines[index]?.item.briefing?.summary ? 30 : 0),
     overscan: 5,
     enabled: virtual,
     initialOffset,
@@ -151,6 +145,17 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, sele
       ])].sort((a, b) => a - b);
     },
   });
+  // Both controls change offscreen heights. Rebuild estimates now, before the next sync
+  // changes the item keys callback and unexpectedly shifts the visible range.
+  const previousLayout = useRef({ dense, showSummaries });
+  useLayoutEffect(() => {
+    if (previousLayout.current.dense === dense && previousLayout.current.showSummaries === showSummaries) return;
+    previousLayout.current = { dense, showSummaries };
+    if (!virtual || !scrollElement) return;
+    const anchor = virtualizer.getVirtualItemForOffset(scrollElement.scrollTop);
+    virtualizer.measure();
+    if (anchor && scrollElement.scrollTop > 0) virtualizer.scrollToIndex(anchor.index, { align: 'start' });
+  }, [dense, showSummaries, virtual, scrollElement, virtualizer]);
   useVirtualizerSettled('queue-list', virtualizer, virtual);
   // Whether the pointer rests on the list, from where it moves, not from leave events: when sync replaces the element
   // under the pointer, the browser sends no leave event for the list once the pointer goes. Only a pointer the reader
@@ -331,8 +336,9 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, sele
 });
 
 /** Saved reviews: mounts only nearby rows in long lists, measuring each row as it renders. */
-export const VirtualSavedReviews = memo(function VirtualSavedReviews({ entries, scrollElement, renderRow }: {
+export const VirtualSavedReviews = memo(function VirtualSavedReviews({ entries, scrollElement, renderRow, focusRequest }: {
   entries: ReviewHistoryEntry[];
+  focusRequest?: { id: string };
   scrollElement: HTMLElement | null;
   renderRow: (entry: ReviewHistoryEntry) => ReactNode;
 }) {
@@ -344,10 +350,22 @@ export const VirtualSavedReviews = memo(function VirtualSavedReviews({ entries, 
     count: entries.length,
     getScrollElement: () => scrollElement,
     getItemKey: rowKey,
-    estimateSize: () => 72,
+    estimateSize: () => 60,
     overscan: 5,
     enabled: virtual,
     scrollMargin: margin,
+  });
+  const handled = useRef<typeof focusRequest>(undefined);
+  useLayoutEffect(() => {
+    if (!focusRequest || handled.current === focusRequest || !scrollElement) return;
+    const index = entries.findIndex(entry => entry.id === focusRequest.id);
+    if (index < 0) return;
+    const button = scrollElement.querySelector<HTMLButtonElement>(`.saved-row[data-queue-id="${CSS.escape(focusRequest.id)}"] .queue-row-main`);
+    if (button) {
+      handled.current = focusRequest;
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: 'nearest' });
+    } else if (virtual) virtualizer.scrollToIndex(index, { align: 'auto' });
   });
   if (!virtual) return <>{entries.map(renderRow)}</>;
   return (
@@ -359,54 +377,5 @@ export const VirtualSavedReviews = memo(function VirtualSavedReviews({ entries, 
         </div>
       ))}
     </div>
-  );
-});
-
-/** Stable callbacks for saved review rows; they read the page's latest state when they run. */
-export interface SavedRowActions {
-  open: (entry: ReviewHistoryEntry) => void;
-  retry: (entry: ReviewHistoryEntry) => void;
-  /** The queue subject the entry belongs to now: the key "since you read" is saved under. */
-  subject: (entry: ReviewHistoryEntry) => string;
-  menuGroups: (entry: ReviewHistoryEntry) => EntryActionGroups;
-}
-export const SavedRow = memo(function SavedRow({ entry, starredUrls, actions }: {
-  entry: ReviewHistoryEntry;
-  starredUrls: ReadonlySet<string>;
-  /** Changes whenever menu content would change. */
-  menuKey: string;
-  actions: SavedRowActions;
-}) {
-  const tabs = useWorkspaceNavigation();
-  const [, refreshMenu] = useReducer((count: number) => count + 1, 0);
-  const choose = () => { if (entry.status === 'failed') actions.retry(entry); else actions.open(entry); };
-  const opened = useOpenedVersion(actions.subject(entry));
-  return (
-    <EntryActions label={`Actions for ${entry.prTitle}`} groups={actions.menuGroups(entry)} onBeforeOpen={refreshMenu}>{menu => <div className="saved-row" data-queue-id={entry.id}>
-      <div className="queue-row-content" onClick={event => { if ((event.target as HTMLElement).closest('a,button') || entry.status === 'generating') return; choose(); }}>
-      <button
-        className="queue-row-main"
-        disabled={entry.status === 'generating'}
-        onClick={event => { if (tabs && entry.status === 'completed' && (event.metaKey || event.ctrlKey)) tabs.open({ kind: 'review', reviewId: entry.id }, !event.shiftKey); else choose(); }}
-        onAuxClick={event => { if (event.button === 1 && tabs && entry.status === 'completed') { event.preventDefault(); tabs.open({ kind: 'review', reviewId: entry.id }, true); } }}
-      >
-        <span className="queue-title">{!entry.prUrl.startsWith('local:') && <SubjectIcon kind={entry.snapshot?.subject.kind === 'stack' ? 'stack' : 'pr'} pr={entry.snapshot?.subject.members[0] ?? { url: entry.prUrl }} />}{entry.prTitle}</span>
-      </button>
-        <span className="queue-meta">
-          {entry.snapshot?.subject.kind === 'stack'
-            ? `${entry.snapshot.subject.members.length} PR stack · `
-            : ''}
-          <PrBadge url={entry.prUrl} title={entry.prTitle} /> <GitHubAuthor login={entry.author}/> · {timeAgo(entry.savedAt)} ·{' '}
-          {entry.status === 'generating'
-            ? 'Generating explanation'
-            : entry.status === 'failed'
-              ? 'Generation failed'
-              : explanationStateLabel(entry, opened)}
-        </span>
-        {entry.error && <span className="text-xs text-destructive">{entry.error}</span>}
-      </div>
-      <PrStarMarker members={entry.snapshot?.subject.members ?? []} starredUrls={starredUrls} />
-      {menu}
-    </div>}</EntryActions>
   );
 });

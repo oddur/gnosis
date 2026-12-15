@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Maximize2, Minimize2, PanelBottomClose, Plus, X } from 'lucide-react';
+import { Maximize2, Minimize2, PanelBottomClose, PanelBottom, PanelRight, Plus, X } from 'lucide-react';
 import { Button } from './ui/button';
 import type { TerminalInfo } from '../lib/terminal-sessions';
 import { TERMINALS_PER_WORKTREE } from '../lib/terminal-sessions';
 import {
   DRAWER_MIN_HEIGHT,
+  DRAWER_MIN_WIDTH,
   drawerState,
   isTerminalToggle,
   onTerminalExit,
@@ -38,21 +39,25 @@ const RESIZE_DEBOUNCE_MS = 80;
 export default function TerminalDrawer({
   repo,
   folder,
-  height,
+  size,
+  right,
+  onDock,
   expanded,
   autoFocus,
-  onHeight,
+  onSize,
   onExpand,
   onClose,
 }: {
   repo: string;
   folder: string;
-  height: number;
+  size: number;
+  right: boolean;
+  onDock?: () => void;
   expanded: boolean;
   /** Opened by the reader just now: the shell takes focus. */
   autoFocus: boolean;
-  /** `commit`: the drag or key press ended, so the height is kept. */
-  onHeight: (height: number, commit: boolean) => void;
+  /** `commit`: the drag or key press ended, so the size is kept. */
+  onSize: (size: number, commit: boolean) => void;
   onExpand: (expanded: boolean) => void;
   onClose: () => void;
 }) {
@@ -150,22 +155,24 @@ export default function TerminalDrawer({
     drawer.current?.querySelector<HTMLElement>(`[data-terminal-tab="${next.id}"]`)?.focus();
   };
 
-  // Resizing: drag the top edge, or use the arrow keys on it.
-  const drag = useRef<{ start: number; height: number }>(undefined);
-  const limit = (value: number) => {
-    const room = (drawer.current?.parentElement?.clientHeight ?? window.innerHeight) - DRAWER_MIN_HEIGHT;
-    return Math.round(Math.max(DRAWER_MIN_HEIGHT, Math.min(Math.max(DRAWER_MIN_HEIGHT, room), value)));
-  };
-  // A height saved in a taller window fits this one: on opening, and whenever the window resizes.
-  const fit = useRef(() => {});
-  fit.current = () => {
-    if (!expanded && limit(height) !== height) onHeight(limit(height), true);
-  };
+  // Keep the preferred dimensions when the workbench temporarily has less space.
+  const drag = useRef<{ start: number; size: number }>(undefined);
+  const [bounds, setBounds] = useState<DOMRectReadOnly>();
+  const room = right ? bounds?.width : bounds?.height;
+  const minimum = right ? DRAWER_MIN_WIDTH : DRAWER_MIN_HEIGHT;
+  const maximum = room ? Math.max(minimum, room - (right ? 640 : DRAWER_MIN_HEIGHT)) : size;
+  const limit = (value: number) => Math.round(Math.max(minimum, Math.min(maximum, value)));
+  const extent = limit(size);
+  const coordinate = (event: { clientX: number; clientY: number }) => right ? event.clientX : event.clientY;
   useEffect(() => {
-    fit.current();
-    const resized = () => fit.current();
-    window.addEventListener('resize', resized);
-    return () => window.removeEventListener('resize', resized);
+    drag.current = undefined;
+  }, [right]);
+  useEffect(() => {
+    const parent = drawer.current?.parentElement;
+    if (!parent) return;
+    const observer = new ResizeObserver(([entry]) => setBounds(entry.contentRect));
+    observer.observe(parent);
+    return () => observer.disconnect();
   }, []);
 
   const atLimit = (terminals?.length ?? 0) >= TERMINALS_PER_WORKTREE;
@@ -176,7 +183,8 @@ export default function TerminalDrawer({
       data-terminal-drawer={folder}
       data-expanded={expanded || undefined}
       aria-label="Terminal"
-      style={expanded ? undefined : { height }}
+      data-right={right || undefined}
+      style={expanded ? undefined : right ? { width: extent } : { height: extent }}
       onKeyDown={(event) => {
         // Keys typed in a shell are the shell's: Escape and single-key shortcuts must not reach the page. The drawer
         // toggle is the page's, and goes on.
@@ -187,29 +195,30 @@ export default function TerminalDrawer({
         <div
           className="terminal-drawer-handle"
           role="separator"
-          aria-orientation="horizontal"
-          aria-label="Terminal height"
-          aria-valuemin={DRAWER_MIN_HEIGHT}
-          aria-valuenow={height}
+          aria-orientation={right ? 'vertical' : 'horizontal'}
+          aria-label={right ? 'Terminal width' : 'Terminal height'}
+          aria-valuemin={minimum}
+          aria-valuemax={maximum}
+          aria-valuenow={extent}
           tabIndex={0}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            drag.current = { start: event.clientY, height };
+            drag.current = { start: coordinate(event), size: extent };
           }}
           onPointerMove={(event) => {
-            if (drag.current) onHeight(limit(drag.current.height + drag.current.start - event.clientY), false);
+            if (drag.current) onSize(limit(drag.current.size + drag.current.start - coordinate(event)), false);
           }}
           onPointerUp={(event) => {
             if (!drag.current) return;
-            onHeight(limit(drag.current.height + drag.current.start - event.clientY), true);
+            onSize(limit(drag.current.size + drag.current.start - coordinate(event)), true);
             drag.current = undefined;
           }}
           onPointerCancel={() => (drag.current = undefined)}
           onKeyDown={(event) => {
             const step = event.shiftKey ? 64 : 16;
-            if (event.key === 'ArrowUp') onHeight(limit(height + step), true);
-            else if (event.key === 'ArrowDown') onHeight(limit(height - step), true);
+            if (event.key === (right ? 'ArrowLeft' : 'ArrowUp')) onSize(limit(extent + step), true);
+            else if (event.key === (right ? 'ArrowRight' : 'ArrowDown')) onSize(limit(extent - step), true);
             else return;
             event.preventDefault();
           }}
@@ -268,6 +277,14 @@ export default function TerminalDrawer({
           New terminal
         </Button>
         <span className="terminal-drawer-spacer" />
+        {!right && <span className="terminal-drawer-folder" title={folder}>{folder}</span>}
+        {onDock && !expanded && (
+          <Button variant="ghost" size="icon-sm" onClick={onDock}
+            aria-label={right ? 'Dock terminal below' : 'Dock terminal right'}
+            title={right ? 'Dock terminal below' : 'Dock terminal right'}>
+            {right ? <PanelBottom size={14} /> : <PanelRight size={14} />}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -465,6 +482,8 @@ function TerminalPane({
       offOutput();
       offExit();
       offInput();
+      Reflect.deleteProperty(element, 'gnosisTerminalText');
+      Reflect.deleteProperty(element, 'gnosisTerminalFont');
       screen.dispose();
       view.current = undefined;
     };

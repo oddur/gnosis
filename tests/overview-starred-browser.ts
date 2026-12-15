@@ -134,6 +134,12 @@ void app.whenReady().then(async () => {
       '#351 | Sketch the new onboarding checklist | Review required | passing',
       '#352 | Try a streaming config parser | Draft | passing',
     ]);
+    // Inspect another stack member without opening the PR or changing the chain in the list.
+    await js(`document.querySelector('${P} [data-overview-row="${stackId}"]').focus()`);
+    await wait(`document.querySelectorAll('${P} .inspector-stack button').length === 2`);
+    await js(`document.querySelectorAll('${P} .inspector-stack button')[1].click()`);
+    await wait(`document.querySelector('${P} [data-inspected-pr]')?.dataset.inspectedPr === '${url('klang/engine', 332)}'`);
+    assert.equal(await js(`document.querySelector('${P} .inspector-stack button[aria-current]')?.title.includes('#332')`), true);
     // The stack lists its PRs under it, base first, on the chain.
     assert.deepEqual(await js(`[...document.querySelectorAll('${P} [data-overview-stack="${stackId}"] .morning-chain > li')].map(${parts})`), [
       '#331 | Split the scheduler into phases | Failing checks | 2 failed',

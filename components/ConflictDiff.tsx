@@ -50,6 +50,7 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { useDiffFileModel } from './useDiffFileModel';
 import { textHash } from '../lib/text-hash';
 import type { ModelCard } from '../lib/conflict-model';
+import { ConflictResultView } from './ConflictResultView';
 import { ConflictCard, InlineEdit, WrittenLegend, proposalOffer } from './ConflictCard';
 import { useConflictChoices, type ConflictViewHandle } from './useConflictChoices';
 import { SIDES_CSS, conflictSideRows, markSides, prSideOf, type SideRange, type SideTone } from '../lib/conflict-sides';
@@ -310,6 +311,15 @@ const patchStatus = (patch: FileDiffMetadata) =>
       : patch.type === 'change'
         ? 'modified'
         : 'renamed';
+
+const LAYOUT_KEY = 'gnosis-conflict-layout';
+function preferResult() {
+  try {
+    return sessionStorage.getItem(LAYOUT_KEY) !== 'diff';
+  } catch {
+    return true;
+  }
+}
 
 const COMPARE_KEY = 'gnosis-conflict-compare';
 /** The last Compare with choice, in sessionStorage: every file and PR opens with it while the window stays open. */
@@ -663,6 +673,8 @@ export function ConflictDiff({
   });
   // The conflict open in the in-place editor, and what you typed in it: kept here, not in the draft, until you save.
   const [editing, setEditing] = useState<number>();
+  // Freeze the preview being edited, even if a model finishes while the editor is open.
+  const proposalStart = useRef<string | undefined>(undefined);
   const typed = useRef(new Map<number, string>());
   // Told only when it changes, never per keystroke.
   const dirtyShown = useRef(false);
@@ -688,8 +700,11 @@ export function ConflictDiff({
   // Both with no conflict left to show (a draft edited past its conflicts) is not offered, and the view shows PR: the
   // switch never names a mode that isn't on screen.
   const hasConflicts = model.segments.some((s) => s.kind === 'conflict');
+  const [resultFirst, setResultFirst] = useState(preferResult);
+  const canInspect = kind === 'merge' && hasConflicts && model.undoable;
+  const inspect = canInspect && resultFirst;
   const mode: CompareWith = compare === 'both' && !hasConflicts ? 'pr' : compare;
-  const rows = useMemo(() => (mode === 'both' ? conflictCompareRows(model, proposals) : []), [mode, model, proposals]);
+  const rows = useMemo(() => (!inspect && mode === 'both' ? conflictCompareRows(model, proposals) : []), [inspect, mode, model, proposals]);
   // The lines a resolver wrote, which neither side had (#445 item 10): per conflict, or over the whole draft when its
   // conflicts can't be told apart and a resolver wrote it.
   const written = useMemo(() => conflictWritten(model, proposals), [model, proposals]);
@@ -697,9 +712,10 @@ export function ConflictDiff({
   const card = (index: number) => {
     const segment = model.segments.find((s) => s.kind === 'conflict' && s.index === index);
     if (segment?.kind !== 'conflict') return null;
-    const start = editing === index ? editStart(index) : '';
+    const start = editing === index ? (proposalStart.current ?? editStart(index)) : '';
     return (
       <ConflictCard
+        inspect={inspect}
         picked={picks?.[index]}
         edit={model.edits?.[index] ?? undefined}
         // Only a draft that is exactly its choices can be edited conflict by conflict.
@@ -707,6 +723,7 @@ export function ConflictDiff({
           onEdits && model.undoable
             ? () => {
                 typed.current.delete(index);
+                proposalStart.current = inspect && !model.choices[index] ? proposals?.[index]?.text : undefined;
                 setEditing(index);
               }
             : undefined
@@ -720,7 +737,7 @@ export function ConflictDiff({
               start={start}
               initial={typed.current.get(index) ?? start}
               hint={
-                model.choices[index] === undefined
+                model.choices[index] === undefined && proposalStart.current === undefined
                   ? `It starts with both sides: ${labels.ours}, then ${labels.theirs}.`
                   : undefined
               }
@@ -730,7 +747,7 @@ export function ConflictDiff({
                 reportDirty(text !== start);
               }}
               onSave={(text) => {
-                const saved = saveEdit(index, text);
+                const saved = saveEdit(index, text, proposalStart.current);
                 if (saved) closeEditor(index);
                 return saved;
               }}
@@ -774,25 +791,51 @@ export function ConflictDiff({
   useLayoutEffect(() => {
     if (!focusSwitch.current) return;
     focusSwitch.current = false;
-    root.current?.querySelector<HTMLElement>(`.conflict-compare [data-compare=${mode}]`)?.focus();
-  }, [mode, root]);
+    const selector = inspect ? '[data-conflict-layout]' : `.conflict-compare [data-compare=${mode}]`;
+    root.current?.querySelector<HTMLElement>(selector)?.focus();
+  }, [inspect, mode, root]);
+  const toggleLayout = () => {
+    focusSwitch.current = true;
+    setResultFirst(!inspect);
+    try {
+      sessionStorage.setItem(LAYOUT_KEY, inspect ? 'diff' : 'result');
+    } catch {
+      /* The current view still switches without session storage. */
+    }
+  };
   // V steps through the modes, as a click on the switch would (lib/conflict-shortcuts.ts).
   cycleCompare.current = hideBlocks
     ? undefined
     : () => {
-        switchTo(nextCompare(mode, !hasConflicts));
+        if (inspect) toggleLayout();
+        else switchTo(nextCompare(mode, !hasConflicts));
         return true;
       };
+  const layoutToggle = canInspect && (
+    <Button
+      size="sm"
+      variant="ghost"
+      data-conflict-control=""
+      data-conflict-layout={inspect ? 'result' : 'diff'}
+      title={inspect ? 'Show the full file diff' : 'Show each result beside its branches'}
+      onClick={toggleLayout}
+    >
+      {inspect ? 'Full diff' : 'Result'}
+    </Button>
+  );
   const switcher = (
-    <CompareSwitch
-      value={mode}
-      onChange={switchTo}
-      baseName={baseName}
-      baseLabel={labels.theirs}
-      bothDisabled={!hasConflicts}
-      kind={kind}
-      shortcut={shortcuts}
-    />
+    <>
+      {layoutToggle}
+      <CompareSwitch
+        value={mode}
+        onChange={switchTo}
+        baseName={baseName}
+        baseLabel={labels.theirs}
+        bothDisabled={!hasConflicts}
+        kind={kind}
+        shortcut={shortcuts}
+      />
+    </>
   );
   const sides = useMemo(
     () => (wholeWritten ? { ours, theirs, resolver: resolverText, by: writer } : undefined),
@@ -821,6 +864,20 @@ export function ConflictDiff({
         <button type="button" className="conflict-context-toggle" onClick={wholeFile.onShow}>
           Resolve conflict by conflict instead ({total})
         </button>
+      ) : inspect ? (
+        <ConflictResultView
+          name={name}
+          model={model}
+          proposals={proposals}
+          labels={labels}
+          preferences={preferences}
+          actions={layoutToggle}
+          card={card}
+          editing={editing}
+          verdict={verdict}
+          picks={picks}
+          written={written}
+        />
       ) : (
         <>
           {mode === 'both' && (

@@ -8,7 +8,7 @@
  *   list · 120 of 273"). See lib/overview-freshness.ts.
  * - **Next up:** up to five things to do, people blocked on you first, then approved merges, then fixes, each with one
  *   action. A merge nobody reviewed is never a row: the quiet line under it counts them.
- * - **Waiting on you** and **Waiting on others**, full width one above the other: people, and your PRs by blocker,
+ * - **Waiting on you** and **Waiting on others**, one above the other: people, and your PRs by blocker,
  *   with Nudge. Stacks are one line each, with the step that moves them; Enter or a click expands the chain in merge
  *   order, base first, and expanded stacks are remembered per account (`overviewStacksKey`).
  * - **To decide:** your PRs failing, never approved or idle for over a week, with Close PR (Snooze in the menu).
@@ -22,15 +22,17 @@
  * of the stack as a full line and links to the section that also lists one ("↑ Next up"). Every heading counts what it
  * lists, each PR once: Next up its rows, the others their PRs. Waiting on you names the Next up rows that hold its PRs.
  * Every PR line leads with its state icon (`PrStateIcon`; a row for several PRs of a stack, the stack icon) and its
- * number, then its title, which takes the room; one compact status cell (check state, then comments above 0) and how
+ * title, then its repository and number; one compact status cell (check state, then comments above 0) and how
  * long it has waited sit in fixed columns that
- * lines up down the page; the tooltip names the timestamp (`lib/overview.ts`, "Waiting time"). The page shows no time
+ * line up down the page; the tooltip names the timestamp (`lib/overview.ts`, "Waiting time"). The page shows no time
  * estimates: Next up's order (`effortRank`) stays internal. A PR's title previews the PR on hover or focus with the PR
  * badge's tooltip. Buttons that change something carry their icon (`actionIcons`); buttons that only open a PR carry none. Every PR line, in every section and
  * chain, has the same "…" row menu (`prMenu`), shown on hover and focus, at the end of the action column, so the menus
  * form one column down the page; a stack header has the stack's part of it (`stackMenu`). Shift+F10 opens it. Repositories are plain muted
  * text, with their icon or colour from Settings › Repositories, named once per group when the group has one repository.
  *
+ * A pointer click previews a PR in the inspector. Double-click or Enter opens it. Stack headers still toggle
+ * their chain, and the inspector can step through the same members independently.
  * Each section is a labelled region with one roving tab stop: Tab moves between sections, j/k and the arrows move
  * within one, Enter opens (or expands a group), A runs the row's action, R reminds, C closes a PR and Z snoozes. Rows describe themselves to
  * assistive technology, and count changes are announced once by a polite live region. Rows are memoized on what they
@@ -38,7 +40,7 @@
  */
 import { LocalPrBadge } from './LocalPrBadge';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
+import { PanelRight, AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import { useOverview } from '../lib/use-overview';
@@ -82,7 +84,9 @@ import {
   type PersonGroup,
 } from '../lib/morning';
 import { sinceLabel, sinceLine, sinceSummary } from '../lib/since-log';
-import { STARRED_SHOWN, starredSection, type StarredAction, type StarredEntry, type StarredLine, type StarredSection } from '../lib/overview-starred';
+import { overviewMembers, overviewInspection, type Inspection, type InspectionChoice } from '../lib/overview-inspector';
+import { OverviewInspector } from './OverviewInspector';
+import { STARRED_SHOWN, starredLine, starredSection, type StarredAction, type StarredEntry, type StarredLine, type StarredSection } from '../lib/overview-starred';
 import { openSnoozePicker } from '../lib/snooze-picker';
 import { writeErrorDetail } from '../lib/write-failures';
 import { TeamRequestsNote } from './TeamRequestsNote';
@@ -101,14 +105,16 @@ import { RepositoryIcon } from './RepositoryAppearance';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Button, buttonVariants } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
-import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
+import { TriageTools, TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContext, type Park, type ParkAction, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import { categorizeFiles, categoryParts } from '../lib/file-categories';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { inspectionData } from '../lib/inspection-cache';
+import { triageFiles, withCachedExcerpts, type TriageFile } from '../lib/triage-preview';
 import type { ChangedFile } from '../lib/types';
 import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters';
+const stepRevision = ({ member }: SessionStep) => `${member.url}@${member.baseSha}..${member.headSha}`;
 /** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
 type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
@@ -129,7 +135,7 @@ export interface OverviewPageProps {
   /** Opens Triage: Next up's "Triage · N". */
   onTriage?: () => void;
   /** Opens a PR in this tab at its Summary or Changes, the way Triage opens one. False when it is not in the queue. */
-  onOpenHere?: (url: string, tab: Extract<WorkspaceTab, 'summary' | 'changes'>, focus?: 'unviewed-file') => boolean;
+  onOpenHere?: (url: string, tab: Extract<WorkspaceTab, 'summary' | 'changes'>, focus?: 'unviewed-file' | { path: string }) => boolean;
   login: string | null;
   /** The status store scope, the signed-in account. */
   scope: string | null;
@@ -227,6 +233,7 @@ function chainView(stack: PersonGroup, id: string, open: Open): ChainStep[] {
 
 /** What a row is: how it opens, what it acts on, and how it snoozes. */
 interface RowRef {
+  inspect?: Inspection;
   row?: OverviewRow;
   members: ReviewMember[];
   /** A chain's line for a PR another section lists: that section's row is the one that counts it. */
@@ -434,9 +441,9 @@ export function OverviewPage(props: OverviewPageProps) {
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
   // The files themselves stay, for the card's mix of work ("44 impl · 7 tests"); the depth rules read their paths.
-  // Only what those need: no patches are kept.
-  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, readonly SessionFile[] | null>>>({});
-  const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
+  // Each path gets a bounded excerpt. Paging through the files never makes another GitHub request.
+  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, { paths: SessionFile[]; previews: TriageFile[] } | null>>>({});
+  const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? stepRevision(currentStep) : undefined;
   useEffect(() => {
     if (!pathsKey || !currentStep || sessionFiles[pathsKey] !== undefined) return;
     // Optional in test fixtures that mock no file list: then no path rule fires.
@@ -445,7 +452,10 @@ export function OverviewPage(props: OverviewPageProps) {
     void window.electronAPI
       .getPrFiles(currentStep.member.url)
       // Unread paths make no rule fire; the next step that needs them tries again.
-      .then((files): SessionFile[] => files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })))
+      .then((files) => ({
+        paths: files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })),
+        previews: triageFiles(files),
+      }))
       .catch(() => null)
       .then((files) => {
         if (!cancelled) setSessionFiles((value) => ({ ...value, [pathsKey]: files }));
@@ -455,7 +465,7 @@ export function OverviewPage(props: OverviewPageProps) {
     };
   }, [pathsKey]);
   const sessionDepthContext = (step: SessionStep): DepthContext => {
-    const paths = sessionFiles[`${step.member.url}@${step.member.headSha}`]?.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
+    const paths = sessionFiles[stepRevision(step)]?.paths.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
     const association = view.statusOf(step.member)?.authorAssociation;
     return { ...(paths ? { paths } : {}), ...(association ? { authorAssociation: association } : {}) };
   };
@@ -465,11 +475,18 @@ export function OverviewPage(props: OverviewPageProps) {
   // renders nothing here, and work the mix out once per head, file list and file-kinds version.
   const kindsVersion = useFileKindsVersion();
   const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
+  const previews = useMemo(() => {
+    // Fixes, merges and replies can use the current revision's cached changes without another read.
+    const read = pathsKey ? sessionFiles[pathsKey] : null;
+    if (read === undefined) return [];
+    if (!read) return triageFiles(heldForStep?.files ?? []);
+    return withCachedExcerpts(read.previews, heldForStep?.files ?? []);
+  }, [heldForStep, pathsKey, sessionFiles]);
   const mixes = useMemo(() => new Map<string, readonly string[] | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
   const sessionChangeMix = (step: SessionStep): readonly string[] | undefined => {
-    const key = `${step.member.url}@${step.member.headSha}`;
+    const key = stepRevision(step);
     if (mixes.has(key)) return mixes.get(key);
-    const read = sessionFiles[key];
+    const read = sessionFiles[key]?.paths;
     const held = currentChanges(step.member, inspectionData.peekChanges);
     const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
     // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
@@ -511,20 +528,21 @@ export function OverviewPage(props: OverviewPageProps) {
     const refs = new Map<string, RowRef>();
     const order: Record<Section, string[]> = { starred: [], next: [], you: [], others: [], decide: [] };
     const push = (section: Section, id: string, ref: RowRef) => {
+      if (opened.has(section + '|fold')) return;
       order[section].push(id);
       refs.set(id, ref);
     };
     // Starred first: each entry, then a stack's PRs while it is expanded, as it is by default.
     for (const entry of starredShown(starred, opened)) {
-      push('starred', entry.id, { row: entry.lead.row, members: entry.lines.map((line) => line.member) });
+      push('starred', entry.id, { inspect: { item: entry.item, url: entry.lead.member.url }, row: entry.lead.row, members: entry.lines.map((line) => line.member) });
       if (entry.kind === 'stack' && !opened.has(entry.id))
-        for (const line of entry.lines) push('starred', `${entry.id}|${line.id}`, { row: line.row, members: [line.member] });
+        for (const line of entry.lines) push('starred', `${entry.id}|${line.id}`, { inspect: { item: entry.item, url: line.member.url }, row: line.row, members: [line.member] });
     }
-    for (const item of morning.next.items) push('next', item.id, { row: item.row, members: item.row.entries.map((entry) => entry.member).filter((member) => item.urls.includes(member.url)) });
+    for (const item of morning.next.items) push('next', item.id, { inspect: { item: item.row.item, url: item.member.url }, row: item.row, members: item.row.entries.map((entry) => entry.member).filter((member) => item.urls.includes(member.url)) });
     // The quiet line under Next up is the section's last stop: j/k and Tab reach it like a row.
     if (nextMoreLine(morning.next)) push('next', MORE_UNREVIEWED, { members: [] });
     const lines = (section: Section, id: string, list: readonly GroupLine[]) => {
-      for (const line of list) push(section, `${id}|${line.id}`, { row: line.row, members: [line.member] });
+      for (const line of list) push(section, `${id}|${line.id}`, { inspect: { item: line.row.item, url: line.member.url }, row: line.row, members: [line.member] });
     };
     for (const [section, groups] of [['you', morning.you], ['others', morning.others]] as const)
       for (const group of groups) {
@@ -534,12 +552,14 @@ export function OverviewPage(props: OverviewPageProps) {
           const stacks = stacksView(group, id, opened);
           for (const stack of stacks.children) {
             const sid = `${id}|${stack.key}`;
-            push(section, sid, { row: stack.step?.row ?? stack.rows[0], members: lineMembers(stack) });
+            const row = stack.step?.row ?? stack.rows[0];
+            push(section, sid, { inspect: row && stack.step ? { item: row.item, url: stack.step.member.url } : undefined, row, members: lineMembers(stack) });
             if (!opened.has(sid)) continue;
             for (const step of chainView(stack, sid, opened)) {
               if (step.kind === 'line') {
                 lines(section, sid, [step.line]);
-                if (step.also) refs.set(`${sid}|${step.line.id}`, { row: step.line.row, members: [step.line.member], also: true });
+                const ref = refs.get(`${sid}|${step.line.id}`);
+                if (ref && step.also) ref.also = true;
               }
               else push(section, `${sid}|more`, { members: [] });
             }
@@ -552,7 +572,7 @@ export function OverviewPage(props: OverviewPageProps) {
         lines(section, id, shown.lines);
         if (shown.more) push(section, `${id}|more`, { members: [] });
       }
-    for (const item of allDecisions ? morning.decide : morning.decide.slice(0, DECIDE_SHOWN)) push('decide', item.id, { row: item.row, members: [item.member] });
+    for (const item of allDecisions ? morning.decide : morning.decide.slice(0, DECIDE_SHOWN)) push('decide', item.id, { inspect: { item: item.row.item, url: item.member.url }, row: item.row, members: [item.member] });
     return { order, refs };
   }, [morning, starred, opened, allDecisions]);
   const latest = useRef({ order, refs });
@@ -565,6 +585,26 @@ export function OverviewPage(props: OverviewPageProps) {
   };
 
   const root = useRef<HTMLDivElement>(null);
+  // Only an explicit preview opens the lower pane on a small window. Moving through
+  // rows on the keyboard follows the selection without reopening a dismissed inspector.
+  const compact = useNarrow(root, visible && !triage, 820);
+  const [choice, setChoice] = useState<InspectionChoice>();
+  const [pane, setPane] = useState<'auto' | 'open' | 'closed'>('auto');
+  const inspection = useMemo(() => triage || !visible ? undefined : overviewInspection(refs, choice, closing, excluded), [triage, visible, refs, choice, closing, excluded]);
+  const inspecting = !!inspection && (pane === 'open' || (pane === 'auto' && !compact));
+  const inspect = useCallback((id: string) => {
+    if (!latest.current.refs.get(id)?.inspect) return false;
+    setChoice({ id });
+    setPane('open');
+    return true;
+  }, []);
+  // Keep selection independent of the roving tab stop and of row memoization.
+  useLayoutEffect(() => {
+    if (!inspecting || !inspection) return;
+    const button = root.current?.querySelector<HTMLElement>(`[data-overview-row="${CSS.escape(inspection.id)}"]`);
+    button?.setAttribute('aria-current', 'true');
+    return () => button?.removeAttribute('aria-current');
+  }, [inspecting, inspection]);
   /** Opens `target` in a workspace tab, else the item in this window. */
   const openItem = useCallback(
     (item: QueueItem, target: DeepLinkTarget) => {
@@ -627,6 +667,9 @@ export function OverviewPage(props: OverviewPageProps) {
       const stars = latestStarred.current.entries;
       setOpened((value) => {
         const next = new Set(value);
+        for (const section of SECTIONS) {
+          if (!options.place || section === options.place || (given.line && section === 'starred')) next.delete(section + '|fold');
+        }
         // Starred: a collapsed stack that holds them expands, and so does the list when they are past its cap.
         if (!options.place || options.place === 'starred' || given.line) {
           for (const entry of stars) if (entry.kind === 'stack' && entry.urls.some((url) => wanted.has(url))) next.delete(entry.id);
@@ -721,6 +764,9 @@ export function OverviewPage(props: OverviewPageProps) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         move(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'ArrowLeft' && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        event.currentTarget.closest('.morning-section')?.querySelector<HTMLButtonElement>('.morning-section-head button')?.focus();
       } else if (event.key === 'Home' || event.key === 'End') {
         event.preventDefault();
         const id = (event.currentTarget as HTMLElement).dataset.overviewRow;
@@ -747,7 +793,9 @@ export function OverviewPage(props: OverviewPageProps) {
   const actions = useMemo<RowActions>(
     () => ({
       open,
+      inspect,
       focus: (id) => {
+        if (latest.current.refs.get(id)?.inspect) setChoice((previous) => previous?.id === id ? previous : { id });
         focused.current = { id, at: performance.now(), blurredAt: 0 };
         setCurrent((value) => (value[sectionOf(id)] === id ? value : { ...value, [sectionOf(id)]: id }));
       },
@@ -782,7 +830,7 @@ export function OverviewPage(props: OverviewPageProps) {
         : {}),
     }),
     // `starredUrls` changes only when a star does, so a sync tick keeps these actions.
-    [open, openItem, snooze, toggle, onRowKeyDown, reveal, starredUrls, starrable, starBusy]
+    [open, openItem, inspect, snooze, toggle, onRowKeyDown, reveal, starredUrls, starrable, starBusy]
   );
   // The session step a Close PR came from: a confirmed close finishes it, and the session goes on.
   const closingStep = useRef<SessionStep | null>(null);
@@ -896,11 +944,14 @@ export function OverviewPage(props: OverviewPageProps) {
     );
   };
   const sessionIdentity = (step: SessionStep): ReactNode => (
-    <span className="guided-step-id">
-      <PrIcon member={step.member} />
-      <span className="guided-step-repo" title={step.member.repo}>{repositoryLabel(repoNames, step.member.repo)}</span>
-      <span className="guided-step-number">#{step.member.number}</span>
-    </span>
+    <>
+      <span className="guided-step-id">
+        <PrIcon member={step.member} />
+        <span className="guided-step-repo" title={step.member.repo}>{repositoryLabel(repoNames, step.member.repo)}</span>
+        <span className="guided-step-number">#{step.member.number}</span>
+      </span>
+      <GroupIcon group={{ kind: 'person', label: step.member.author }} />
+    </>
   );
   // What the PR is about, under its title: its briefing's summary when one is ready, else the start of its description.
   const sessionAbout = (step: SessionStep): StepAbout | undefined => {
@@ -939,12 +990,12 @@ export function OverviewPage(props: OverviewPageProps) {
     actions.refresh();
   };
   // Triage opens a PR in this tab, at Summary or Changes; the PR's Triage bar comes back here.
-  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file' | { path: string }) => {
     openedFromTriage(url);
     if (callbacks.current.onOpenHere?.(url, tab, focus)) return true;
     return false;
   };
-  const openFromSession = (step: SessionStep, where: SessionOpen) => {
+  const openFromSession = (step: SessionStep, where: SessionOpen, path?: string) => {
     if (where === 'review' || where === 'summary' || where === 'update') writeDay((value) => (value.read.includes(step.id) ? value : { ...value, read: [...value.read, step.id] }));
     if (where === 'github' || where === 'github-checks') {
       void window.electronAPI.openExternal(where === 'github' ? step.member.url : `${step.member.url}/checks`);
@@ -954,10 +1005,14 @@ export function OverviewPage(props: OverviewPageProps) {
     // actions are.
     // An update opens Changes at the first file not viewed since: Gnosis has no since-your-review diff of its own.
     const tab = where === 'review' || where === 'update' ? 'changes' : 'summary';
-    if (openHere(step.member.url, tab, where === 'update' ? 'unviewed-file' : undefined)) return;
+    const focus = where === 'update' ? 'unviewed-file' : path ? { path } : undefined;
+    if (openHere(step.member.url, tab, focus)) return;
     const base = prTarget(step.member.url, tab);
-    const target = (base && where === 'update' ? { ...base, focus: 'unviewed-file' as const } : base) ?? step.row.target;
-    actions.open(step.row, target);
+    if (base?.kind === 'pr') {
+      if (focus === 'unviewed-file') base.focus = focus;
+      else if (focus) base.file = focus;
+    }
+    actions.open(step.row, base ?? step.row.target);
   };
   const openKept = (kept: KeptStep) => {
     if (openHere(kept.url, 'summary')) return;
@@ -979,6 +1034,7 @@ export function OverviewPage(props: OverviewPageProps) {
   const selectedResult = selected ? day?.results[selected.id] : undefined;
   const triageRoot = useRef<HTMLDivElement>(null);
   const narrow = useNarrow(triageRoot, triage && visible && ready);
+  const focusSession = () => triageRoot.current?.querySelector<HTMLElement>('[data-guided-session]')?.focus({ preventScroll: true });
   const body = !authenticated ? (
     <div className="overview-state">
       <p>Connect GitHub to see what needs you across your repositories.</p>
@@ -1014,13 +1070,23 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
-              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps} badgeSource={badgeSource}
+              <TriageList isStack={(id) => liveById.get(id)?.row.item.subject.kind === 'stack'} ageOf={(id) => {
+                const step = liveById.get(id);
+                const since = step?.next?.since ?? step?.decide?.since ?? step?.row.since;
+                return since !== undefined ? waitingLabel(since, now) : undefined;
+              }} entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps} badgeSource={badgeSource}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined}
                 handled={{ total: handledTotal, open: handledOpen, toggle: () => writeDay((value) => showHandled(value, !value.handledOpen)) }} />
             }
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}
             changeMix={sessionChangeMix}
+            previews={previews}
+            stack={currentStep?.row.item.subject.kind === 'stack' ? overviewMembers(currentStep.row.item, closing, excluded) : []}
+            onOpenMember={(url) => {
+              const target = prTarget(url, 'summary');
+              if (currentStep && target) actions.openItem(currentStep.row.item, target);
+            }}
             login={account ?? ''}
             now={now}
             statusOf={view.statusOf}
@@ -1047,7 +1113,7 @@ export function OverviewPage(props: OverviewPageProps) {
       <div className="morning">
         {/* Only when something is starred: with no stars, the page starts at Next up. */}
         {starred.entries.length > 0 && (
-          <MorningSection section="starred" count={counts.starred} empty={null}
+          <MorningSection section="starred" folded={opened.has('starred|fold')} toggle={toggle} count={counts.starred} empty={null}
             footer={starred.entries.length > STARRED_SHOWN && (
               <button type="button" className="overview-tile-all" aria-expanded={opened.has(STARRED_MORE)} data-overview-more="starred" onClick={() => toggle(STARRED_MORE)}>
                 {opened.has(STARRED_MORE) ? 'Show fewer' : `Show all ${starred.entries.length}`}
@@ -1058,14 +1124,7 @@ export function OverviewPage(props: OverviewPageProps) {
             ))}
           </MorningSection>
         )}
-        <MorningSection section="next" count={counts.next}
-          action={(openSteps > 0 || liveSteps.length > 0) && (
-            <Button size="xs" variant="outline" className="morning-session-start" data-session-start data-triage-start onClick={() => callbacks.current.onTriage?.()}
-              title="Open Triage: Next up one at a time, then the quick merges and reruns it had no room for, then the decisions. What changed, what blocks each, and the next step · g t">
-              Triage · {openSteps}
-              <ArrowRight size={12} aria-hidden="true" />
-            </Button>
-          )}
+        <MorningSection section="next" folded={opened.has('next|fold')} toggle={toggle} count={counts.next}
           empty={morning.starredHolds.next ? 'Nothing else needs you right now.' : 'Nothing needs you right now.'}
           footer={more && (
             // The rest of the unreviewed merges wait in the queue, grouped by Action at Merge.
@@ -1079,15 +1138,15 @@ export function OverviewPage(props: OverviewPageProps) {
             <NextRow key={item.id} item={item} waited={waitingLabel(item.since, now)} tabStop={tabStop('next') === item.id} unread={unread(item.row.entries.map((entry) => entry.member).filter((entry) => item.urls.includes(entry.url)))} actions={actions} />
           ))}
         </MorningSection>
-        <MorningSection section="you" count={counts.you} empty={youPointer}
+        <MorningSection section="you" folded={opened.has('you|fold')} toggle={toggle} count={counts.you} empty={youPointer}
           note={<TeamRequestsNote surface="overview" showsTeamRequests={!!teamRequests} />}
           footer={counts.you > 0 ? youPointer : null}>
           {morning.you.map((value) => group('you', value))}
         </MorningSection>
-        <MorningSection section="others" count={counts.others} empty={morning.starredHolds.others ? 'None of your other PRs are waiting on anyone.' : 'None of your PRs are waiting on anyone.'}>
+        <MorningSection section="others" folded={opened.has('others|fold')} toggle={toggle} count={counts.others} empty={morning.starredHolds.others ? 'None of your other PRs are waiting on anyone.' : 'None of your PRs are waiting on anyone.'}>
           {morning.others.map((value) => group('others', value))}
         </MorningSection>
-        <MorningSection section="decide" count={counts.decide} empty={morning.starredHolds.decide ? 'Nothing else to decide.' : 'Nothing to decide. None of your PRs has been stuck for over a week.'}>
+        <MorningSection section="decide" folded={opened.has('decide|fold')} toggle={toggle} count={counts.decide} empty={morning.starredHolds.decide ? 'Nothing else to decide.' : 'Nothing to decide. None of your PRs has been stuck for over a week.'}>
           {(allDecisions ? morning.decide : morning.decide.slice(0, DECIDE_SHOWN)).map((item) => (
             <DecisionRow key={item.id} item={item} waited={waitingLabel(item.since, now)} tabStop={tabStop('decide') === item.id} actions={actions} />
           ))}
@@ -1102,9 +1161,11 @@ export function OverviewPage(props: OverviewPageProps) {
       </div>
       )}
       <p className="sr-only" id="overview-keyboard-help">
-        <kbd>Tab</kbd> moves between sections · <kbd>j</kbd> <kbd>k</kbd> or arrows move within a section · <kbd>Enter</kbd> opens or expands ·{' '}
+        {triage ? 'J and K move between steps. Enter takes the primary action. Press ? for all Triage shortcuts.' : <>
+        <kbd>Tab</kbd> moves between sections · <kbd>j</kbd> <kbd>k</kbd> or arrows move within a section · <kbd>←</kbd> focuses its heading · <kbd>Enter</kbd> opens or expands ·{' '}
         <kbd>a</kbd> runs the row's action · <kbd>r</kbd> reminds · <kbd>c</kbd> closes a PR · <kbd>z</kbd> snoozes ·{' '}
         <kbd>Shift</kbd>+<kbd>F10</kbd> opens its menu
+        </>}
       </p>
       <NudgeDialog
         group={nudging}
@@ -1124,10 +1185,64 @@ export function OverviewPage(props: OverviewPageProps) {
       <ClosePrDialog member={closingPr} onClose={() => setClosingPr(null)} onConfirm={confirmClose} />
     </>
   );
+  const summary = triage ? [] : [
+    { label: 'waiting on you', keys: ['replies', 'reviews', 'rereviews'] },
+    { label: 'ready to merge', keys: ['approved'] },
+    { label: 'mergeable without review', keys: ['unreviewed'] },
+    { label: 'to fix', keys: ['failing', 'conflicts', 'rebase'] },
+    { label: 'to decide', keys: ['decide'] },
+    { label: 'waiting on others', keys: ['waiting'] },
+  ].flatMap(({ label, keys }) => {
+    const counts = morning.briefing.counts.filter((count) => keys.includes(count.key));
+    const urls = [...new Set(counts.flatMap((count) => count.urls))];
+    return urls.length ? [{ label, urls, line: counts.some((count) => count.line) }] : [];
+  });
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const dismissInspector = () => {
+    setPane('closed');
+    focusRow(inspection?.id);
+  };
+  const renderInspector = () => {
+    if (!inspecting || !inspection || !ready) return null;
+    const { id, item, member, members } = inspection;
+    const line = starredLine({ model: view, signals: view.statusOf, login: account ?? '', hidden: closing }, item, member);
+    const openMember = () => openStarred(line, item, actions);
+    const snoozeMember = () => { openSnoozePicker({ groups: [[member]] }); };
+    const menu = prMenu(id, openMember, { ...actions, snooze: snoozeMember }, unread([member]), member, [member]);
+    return (
+      <OverviewInspector
+        key={id}
+        line={line}
+        members={members}
+        now={now}
+        events={extras.since.events}
+        menu={menu}
+        starred={actions.star?.has([member]) ?? false}
+        starBusy={starBusy}
+        onStar={actions.star?.change}
+        onSelect={(url) => setChoice({ id, url })}
+        onDismiss={dismissInspector}
+        onOpen={openMember}
+        onSnooze={snoozeMember}
+      />
+    );
+  };
   const announcement = useCountAnnouncement(counts, visible && !triage && authenticated && !loading);
   return (
     // The keyboard help is given once, on the region, not on every row.
-    <div className="overview" ref={root} aria-labelledby="overview-title" aria-describedby="overview-keyboard-help" role="region">
+    <div className="overview" data-triage-page={triage || undefined} data-morning={!triage || undefined} ref={root}
+      onKeyDown={(event) => {
+        if (triage && ready && event.key === '?' && !event.defaultPrevented && !event.metaKey && !event.altKey && !event.ctrlKey &&
+          !(event.target as Element).closest('input, textarea, [role=dialog], [role=menu], [contenteditable]')) {
+          event.preventDefault();
+          event.stopPropagation();
+          root.current?.querySelector<HTMLButtonElement>('[data-triage-help]')?.click();
+        }
+        if (event.key === 'Escape' && !event.defaultPrevented && inspecting && keyboard && root.current?.contains(event.target as Node)) {
+          event.stopPropagation();
+          dismissInspector();
+        }
+      }} aria-labelledby="overview-title" aria-describedby="overview-keyboard-help" role="region">
       <div className="queue-toolbar overview-toolbar">
         <div>
           <h1 id="overview-title">{triage ? 'Triage' : 'Overview'}</h1>
@@ -1136,15 +1251,29 @@ export function OverviewPage(props: OverviewPageProps) {
             <p className="overview-since" data-triage-summary>
               {!ready ? 'What needs you now, one PR at a time.' : `${openSteps ? `${openSteps} open` : allEntries.length ? 'Nothing open' : 'Nothing needs you right now'}${doneSteps ? ` · ${doneSteps} done today` : ''}`}
             </p>
-          ) : <p className="overview-briefing" data-overview-briefing>
-            {ready ? (
-              <Sentence parts={morning.briefing.parts} onCount={(count) => showRows(count.urls, { line: count.line })} />
-            ) : (
-              'What you can act on now, across your repositories.'
-            )}
-          </p>}
+          ) : (
+            <>
+              {ready && <div className="overview-summary-line" aria-label="Pull request counts" role="group">
+                {summary.length ? summary.map((count) => (
+                  <button type="button" key={count.label} onClick={() => showRows(count.urls, { line: count.line })}>
+                    <strong>{count.urls.length}</strong> {count.label}
+                  </button>
+                )) : <span>{morning.briefing.text}</span>}
+                <button type="button" aria-expanded={briefingOpen} onClick={() => setBriefingOpen(!briefingOpen)}>
+                  {since || extras.since.from > 0 ? sinceLabel(extras.since.from, now) : 'Briefing'} <ChevronRight size={13} aria-hidden="true" />
+                </button>
+              </div>}
+              <p className="overview-briefing" data-overview-briefing hidden={ready && !briefingOpen}>
+                {ready ? (
+                  <Sentence parts={morning.briefing.parts} onCount={(count) => showRows(count.urls, { line: count.line })} />
+                ) : (
+                  'What you can act on now, across your repositories.'
+                )}
+              </p>
+            </>
+          )}
           {!triage && ready && (since || extras.since.from > 0) && (
-            <p className="overview-since" data-overview-since>{since || `Nothing new ${sinceLabel(extras.since.from, now).toLowerCase()}`}</p>
+            <p className="overview-since" data-overview-since hidden={!briefingOpen}>{since || `Nothing new ${sinceLabel(extras.since.from, now).toLowerCase()}`}</p>
           )}
         </div>
         <div className="overview-freshness-group">
@@ -1154,8 +1283,28 @@ export function OverviewPage(props: OverviewPageProps) {
           <button className="workbench-icon" aria-label="Refresh overview" title="Read every pull request from GitHub again now. Follow progress in Activity." onClick={refreshNow}>
             <RefreshCw size={16} />
           </button>
+          {triage && ready && (
+            <TriageTools entries={allEntries} onSelect={select} focusSession={focusSession}
+              previous={moveSelection(entries, placed, selected?.id, -1, handledOpen)}
+              next={moveSelection(entries, placed, selected?.id, 1, handledOpen)} selected={selected?.id} />
+          )}
+          {!triage && ready && inspection && (
+            <button type="button" className="workbench-icon" aria-label="Toggle PR inspector" aria-expanded={inspecting} title={inspecting ? 'Hide PR inspector' : 'Show PR inspector'} onClick={() => setPane(inspecting ? 'closed' : 'open')}>
+              <PanelRight size={16} aria-hidden="true" />
+            </button>
+          )}
+          {!triage && ready && (openSteps > 0 || liveSteps.length > 0) && (
+            <Button size="xs" variant="outline" className="morning-session-start" data-session-start data-triage-start onClick={() => callbacks.current.onTriage?.()}
+              title="Open Triage: Next up one at a time, then the quick merges and reruns it had no room for, then the decisions. What changed, what blocks each, and the next step · g t">
+              Triage · {openSteps}
+              <ArrowRight size={12} aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
+      {triage && ready && <div className="triage-progress" aria-hidden="true">
+        <div style={{ width: `${100 * doneSteps / Math.max(1, doneSteps + openSteps)}%` }} />
+      </div>}
       {error && (
         <div className="workbench-notice error" role="alert">
           <AlertCircle size={16} aria-hidden="true" />
@@ -1171,7 +1320,12 @@ export function OverviewPage(props: OverviewPageProps) {
         <Viewer.Provider value={account ?? ''}>
           <Unread.Provider value={unreadOf}>
             <Nudged.Provider value={nudged}>
-              <div className="overview-body">{body}</div>
+              {triage ? <div className="overview-body">{body}</div> : (
+                <div className="overview-work" data-compact={compact || undefined}>
+                  <div className="overview-body">{body}</div>
+                  {renderInspector()}
+                </div>
+              )}
             </Nudged.Provider>
           </Unread.Provider>
         </Viewer.Provider>
@@ -1327,6 +1481,7 @@ function useCountAnnouncement(counts: Counts, active: boolean): string {
 interface RowActions {
   /** Opens the row where its notification would land, or `target` (one PR of a stack, a stack's base). */
   open: (row: OverviewRow, target?: DeepLinkTarget) => void;
+  inspect: (id: string) => boolean;
   focus: (id: string) => void;
   blur: () => void;
   toggle: (id: string) => void;
@@ -1426,10 +1581,10 @@ function RepoName({ repos }: { repos: readonly string[] }) {
   );
 }
 
-function MorningSection({ section, count, empty, note, footer, action, children }: {
+function MorningSection({ section, count, empty, note, footer, folded, toggle, children }: {
   section: Section;
-  /** A control at the end of the heading, such as Next up's Start. */
-  action?: ReactNode;
+  folded: boolean;
+  toggle: (id: string) => void;
   count: number;
   empty: ReactNode;
   /** A quiet line under the heading, such as the team-request note. */
@@ -1443,16 +1598,21 @@ function MorningSection({ section, count, empty, note, footer, action, children 
   return (
     <section className="morning-section" data-section={section} aria-labelledby={`${id}-heading`}>
       <div className="morning-section-head">
+        <button type="button" aria-expanded={!folded} aria-labelledby={`${id}-heading`} tabIndex={folded || !count ? 0 : -1} onClick={() => toggle(section + '|fold')}>
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
         <h2 id={`${id}-heading`}>
           {label}
           <span className="morning-section-count" data-section-count>{count}</span>
         </h2>
-        {action}
       </div>
-      {note}
-      {/* A div, not a p: an empty section can hold its own paragraph, such as Waiting on you's pointer (#690). */}
-      {count === 0 ? <div className="morning-empty" data-overview-empty>{empty}</div> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
-      {footer && <div className="morning-footer">{footer}</div>}
+      {!folded && (
+        <>
+          {note}
+          {count === 0 ? <div className="morning-empty" data-overview-empty>{empty}</div> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
+          {footer && <div className="morning-footer">{footer}</div>}
+        </>
+      )}
     </section>
   );
 }
@@ -1580,16 +1740,17 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       onKeyDown={actions.keyDown}
       onClick={(event) => {
         event.preventDefault();
+        // Enter and assisted activation keep their direct path. Pointer selection
+        // previews first, while disclosures still open the chain in place.
+        if (event.detail === 1 && actions.inspect(id) && expanded === undefined) return;
         onActivate();
       }}
     >
-      <span className="morning-head">
-        {number !== undefined && <span className={`morning-number${numberLabel ? ' is-qualified' : ''}`}>{numberLabel ?? `#${number}`}</span>}
-        {title ? <span className="morning-title-text">{typeof title === 'string' ? <Words text={title} /> : title}</span> : null}
-      </span>
-      {(repos?.length || detail !== undefined) && (
+      {title ? <span className="morning-title-text">{typeof title === 'string' ? <Words text={title} /> : title}</span> : null}
+      {(number !== undefined || repos?.length || detail !== undefined) && (
         <span className="morning-sub">
           {repos && <RepoName repos={repos} />}
+          {number !== undefined && <span className={`morning-number${numberLabel ? ' is-qualified' : ''}`}>{numberLabel ?? `#${number}`}</span>}
           {detail !== undefined && <span className="morning-detail">{typeof detail === 'string' ? <Words text={detail} /> : detail}</span>}
         </span>
       )}

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserWindow, Dialog, IpcMain } from 'electron';
-import { exportFileName, validateExplanationSnapshot, type ExplanationExportInfo, type RepoPrivacy } from '../lib/explanation-snapshot';
+import { ENCRYPTED_EXPORT_FILE_NAME, exportFileName, validateExplanationSnapshot, type ExplanationExportInfo, type RepoPrivacy } from '../lib/explanation-snapshot';
 import { explanationExportHtml } from '../lib/explanation-export-html';
 import { encryptWithPassphrase, normalizePassphrase } from '../lib/passphrase-crypto';
 import { MIN_PASSPHRASE_LENGTH } from '../lib/passphrase-strength';
@@ -30,8 +30,7 @@ export interface ExplanationExportDeps {
 }
 
 const READER_TEMPLATE = 'explanation-reader.html';
-/** An encrypted file's default name: the usual one names the repository and PR, which the encryption hides. */
-export const ENCRYPTED_EXPORT_FILE_NAME = 'explanation-encrypted.html';
+export { ENCRYPTED_EXPORT_FILE_NAME };
 
 /**
  * The export's options from the renderer, checked as untrusted input. Fail closed: only no options at all is the plain

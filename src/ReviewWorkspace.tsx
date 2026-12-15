@@ -7,6 +7,8 @@ import { subjectIcons, workbenchIcons, workspaceSections } from '../lib/interfac
 import { homeVisit, reviewVisit, type RecentVisit } from '../lib/recently-viewed';
 
 import { useCommandScope, type AppCommand } from '../lib/command-center';
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import type { SettingsSection } from '../components/SettingsDialog';
 import { workspaceOpensSubject } from '../lib/workspace-tabs';
 import type { SearchDestination } from '../lib/command-search';
 import { ReviewDraftBoundary } from '../lib/session-drafts';
@@ -197,7 +199,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setPrefillPrUrl(undefined);
       setPrefillFocus(undefined);
       setDestination((d) => ({ nonce: d.nonce + 1 }));
-      setActivityOpen(false);
       if (target.page === 'home') {
         setHomeRestoration({ location: target.home, nonce: ++restorationNonce.current });
         setReview(null);
@@ -230,13 +231,13 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
   });
 
   const handleReviewReady = useCallback(
-    (r: ReviewGuide) => {
+    (r: ReviewGuide, slideId?: string) => {
       navigationVersion.current++;
       cancelHistoryLoad();
       setHomeRestoration(undefined);
       setReviewCommand(undefined);
       setHomeCommand(undefined);
-      setDestination((d) => ({ nonce: d.nonce + 1 }));
+      setDestination((d) => ({ nonce: d.nonce + 1, slideId }));
       setPrefillPrUrl(undefined);
       setPrefillFocus(undefined);
       rememberExplanation(r);
@@ -247,7 +248,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       } else {
         setExplanationDestination({
           review: r,
-          command: { destination: { kind: 'review', reviewId: r.reviewId ?? '' }, nonce: Date.now() },
+          command: { destination: { kind: 'review', reviewId: r.reviewId ?? '', slideId }, nonce: Date.now() },
         });
         setPage('home');
       }
@@ -266,7 +267,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setDestination((d) => ({ subjectId: task.subjectId, nonce: d.nonce + 1 }));
       setReview(null);
       setPage('home');
-      setActivityOpen(false);
       return;
     }
     if (!task.reviewId) throw new Error('This task has no saved review.');
@@ -276,7 +276,6 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       slideId: task.slideId,
       explore: task.kind === 'exploration',
     });
-    setActivityOpen(false);
   }
 
   function handleBack() {
@@ -307,7 +306,12 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
     setPage('home');
   }
 
+  const navigation = useWorkspaceNavigation();
   async function navigate(target: SearchDestination, restoring = false) {
+    if (target.kind === 'home' && target.settings && navigation?.openSettings) {
+      navigation.openSettings(target.settings as SettingsSection);
+      return;
+    }
     if (!restoring) {
       setQueueDeferred(false);
       initialAttempt.current++;

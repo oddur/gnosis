@@ -157,3 +157,16 @@ void test('a section total counts its rows, a stack once, whatever transient fil
   assert.equal(sectionTotal('updated', queue, 'alice'), 0);
   assert.equal(sectionTotal('starred', queue, 'alice'), 0);
 });
+
+void test('saved listing counts a stack separately from its first PR and keeps older titles searchable', () => {
+  const stack = item([member(1), member(2, { baseBranch: 'pr-1' })]);
+  const first: import('../lib/types').ReviewHistoryEntry = {
+    id: 'original', prTitle: 'First title', prUrl: member(1).url, author: 'alice', riskLevel: 'low', savedAt: '2026-02-01',
+  };
+  const history = [first, { ...first, id: 'newer', prTitle: 'New title', savedAt: '2026-02-02' },
+    { ...first, id: 'stack', prTitle: 'Stack', snapshot: snapshot(stack.subject) }];
+  const queue = { items: [stack], warnings: [], remaining: 0 };
+  const request = { kind: 'saved' as const, query: '', filters: normalizeQueueFilters({}) };
+  assert.equal(countWorkspaceListing(request, queue, history, 'alice')?.count, 2);
+  assert.equal(countWorkspaceListing({ ...request, query: 'First title' }, queue, history, 'alice')?.count, 1);
+});

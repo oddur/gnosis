@@ -13,7 +13,11 @@ Gnosis has three places to find the PRs that need you:
 
 ## Start the day in the Overview
 
-Select **Overview** in the sidebar, under **Triage**. A briefing sentence is at the top. Each number in it is a link to the rows that it counts.
+Select **Overview** in the sidebar, under **Triage**. Select a count at the top to find the PRs it includes. Expand **Since yesterday** or **Briefing** to read the full summary.
+
+Click a PR to preview it in the inspector. Use **Merge order** to inspect another PR in the stack. The inspector’s **Snooze** and star controls apply to the displayed PR. Double-click a row or press <Kbd keys="Enter" /> to open it. Press <Kbd keys="Esc" /> to close the inspector.
+
+Select a section heading to collapse or expand it. From a row, press the left arrow to focus its heading, then press <Kbd keys="Enter" />.
 
 <DocShot
   name="overview"
@@ -50,11 +54,17 @@ To open Triage, do one of these:
 
 - Select **Triage** at the top of the sidebar.
 - Press <Kbd keys="g t" />.
-- Select **Triage** in the Overview's **Next up**.
+- Select **Triage** at the top of the Overview.
 
 The sidebar shows how many steps are still open. A step is one PR or one stack that needs you.
 
-The page has a list of steps on the left and a card for the selected step. The card shows the PR's size and kinds of files, its briefing, its checks, what is new since you last looked, and what blocks the merge. The card's main button does the next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
+Select a step to see its briefing, checks, what changed and what blocks the merge. The action buttons stay at the bottom as you scroll. On a narrow window, the list folds into a strip above the PR. Select the count to see all steps.
+
+Use **Find a step** to jump to a PR by number, title, repository or author. Press <Kbd keys="?" /> to see the shortcuts.
+
+Under **Changes**, use the arrows beside the filename to browse the PR one file at a time. With focus on the file bar, <Kbd keys="←" /> and <Kbd keys="→" /> switch files. Each preview shows up to ten lines when a patch is available. Select the filename or **Open Changes** to review that file in the full diff.
+
+Press <Kbd keys="d" /> to start a full review. For a stack, select a PR in **Merge order** to open it.
 
 <DocShot
   name="triage"
@@ -157,7 +167,11 @@ From the keyboard, <Kbd keys="⌘ Space" /> adds or removes the focused row. On 
 
 ## Find anything with the command palette
 
-Press <Kbd keys="⌘ K" /> to open the command palette. Type to find PRs, code, explanations and commands. Start with `>` to show only commands.
+Press <Kbd keys="⌘ K" /> to see recent work and commands. Type a PR number, filename, author or phrase to preview matches. Start with `>` to show only commands.
+
+Use **PRs**, **Code**, **Explanations** or **Comments** to narrow the results. Use the arrow keys to move through matches and press <Kbd keys="Enter" /> to open one. **Code** searches filenames and file summaries. When a saved review contains the change, the preview shows a few lines from that review.
+
+Search starts on your computer. Select **Search GitHub** to look for more PRs on GitHub.
 
 <DocShot
   name="command-palette"

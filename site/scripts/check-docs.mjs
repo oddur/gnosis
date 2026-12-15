@@ -228,7 +228,7 @@ function readSource(repoDir, file, report) {
   const path = join(repoDir, file);
   if (!existsSync(path)) {
     report.errors.push(
-      `${file} no longer exists. Update site/scripts/check-docs.mjs to read the shortcuts from their new place.`
+      `${file} no longer exists. Update site/scripts/check-docs.mjs to read the source from its new location.`
     );
     return '';
   }
@@ -388,7 +388,7 @@ const comparable = (text) => decode(text).replace(/[‘’]/g, "'").replace(/[�
 /**
  * The labels in the Settings window: SettingsDialog.tsx and the components/*Setting*.tsx panels. A label is a
  * `label="…"` prop (SettingRow, SearchableSelect, Row), or the text of a <label>, <legend>, heading or button. The tabs
- * are the <Tabs.Trigger> texts in SettingsDialog.tsx.
+ * use the first value of each settingsSections tuple, as rendered by SettingsWorkbench.tsx.
  */
 function settingsLabels(repoDir, report) {
   const dir = join(repoDir, 'components');
@@ -404,13 +404,14 @@ function settingsLabels(repoDir, report) {
     for (const match of source.matchAll(/(?<![\w-])label="([^"]+)"/g)) labels.add(comparable(match[1]));
     for (const match of source.matchAll(/<(label|legend|h2|h3|h4|Button|button)\b[^>]*>([^<{]+)<\/\1>/g))
       labels.add(comparable(match[2]));
-    if (name === 'SettingsDialog.tsx')
-      for (const match of source.matchAll(/<Tabs\.Trigger\b[^>]*>([^<{]+)<\/Tabs\.Trigger>/g))
-        sections.add(comparable(match[1]));
   }
+  const settings = readSource(repoDir, 'lib/settings-search.ts', report);
+  const registry = /export const settingsSections\s*=\s*\{([\s\S]*?)\n\}/.exec(settings)?.[1] ?? '';
+  for (const match of registry.matchAll(/^\s*\w+:\s*\[(['"])(.*?)\1,/gm))
+    sections.add(comparable(match[2]));
   if (!labels.size) report.errors.push('No setting labels were found in components/*Setting*.tsx.');
   if (!sections.size)
-    report.errors.push('No Settings tabs (<Tabs.Trigger>) were found in components/SettingsDialog.tsx.');
+    report.errors.push('No Settings sections were found in settingsSections in lib/settings-search.ts.');
   return { labels, sections };
 }
 

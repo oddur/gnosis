@@ -695,6 +695,9 @@ void app.whenReady().then(async () => {
     // ── Briefing chips and the queue list, stepped through quickly ──
     // A reader trying filters clicks a chip, then the list, then another chip, each as soon as the last one has been
     // handled. Later inputs meet the earlier ones' follow-up work: the filter save 300 ms later and the queue it returns.
+    const briefingToggle = "document.querySelector('[data-workspace-active=true] .queue-briefings-toggle')";
+    await js(`if (${briefingToggle}?.getAttribute('aria-expanded') === 'false') ${briefingToggle}.click()`);
+    await wait("!!document.querySelector('[data-workspace-active=true] .briefing-chip')?.checkVisibility()");
     const chips = await js<string[]>(
       "[...document.querySelectorAll('[data-workspace-active=true] .briefing-chip')].map(c=>c.dataset.state)"
     );

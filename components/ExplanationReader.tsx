@@ -1,3 +1,4 @@
+import { ViewedProgressBar } from './ViewedProgressBar';
 import {
   useCallback,
   useEffect,
@@ -9,11 +10,12 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { ArrowUp, ArrowDown, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ArrowDown, BookOpen, Check, ChevronDown, ChevronRight, ListTree, X } from 'lucide-react';
 import { SearchableSelect } from './SearchableSelect';
 import { Markdown } from './Markdown';
 import { Button } from './ui/button';
 import { explanationPositionKey, useExplanationScroll } from '../lib/use-explanation-scroll';
+import { useSessionDraft } from '../lib/session-drafts';
 import { useBeforeDiffLayoutChange } from '../lib/use-diff-layout';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
@@ -53,17 +55,30 @@ import { ExplanationCantTell } from './ExplanationCantTell';
 import { ExplanationBriefTop, WriteBriefOffer, type WriteBriefOutcome } from './ExplanationBrief';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { SinceReadBadge, SinceReadStrip, type SinceReadView } from './SinceRead';
-import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen } from '../lib/since-read';
+import { changedSections, REMOVALS_SHOWN, sectionBadge, sectionsNowSeen, unreadTopics } from '../lib/since-read';
 import { sectionStableId } from '../lib/section-ids';
+
+interface CodeLink {
+  filePath: string;
+  line?: number;
+}
+interface ReadingOrigin extends CodeLink {
+  revision: string;
+  control: HTMLElement;
+  section: HTMLElement;
+  offset: number;
+  sectionOffset: number;
+}
 
 export interface ExplanationReaderHandle {
   navigate: (section: number) => void;
+  preservePosition: () => void;
   /**
    * Goes to a file block in a section (Viewed & next): its top at the top of the view, as a section jump lands, and
    * held there the same way while the code around it renders. Focus moves to the block's Viewed & next button.
    */
   navigateToBlock: (section: number, block: { filePath: string; run: number }) => void;
-  showCode: (section?: number) => void;
+  showCode: (section?: number, link?: CodeLink) => void;
 }
 interface Props {
   ref?: Ref<ExplanationReaderHandle>;
@@ -79,6 +94,7 @@ interface Props {
   tool?: ReactNode;
   actions?: ReactNode;
   onReadingSection: (index: number) => void;
+  onCancelCodeJump: () => void;
   onOpenChanges?: () => void;
   /** Opens a spot in Changes: a hunk the overview lists as left out as noise. */
   onOpenChangesFile?: (target: ChangesFileTarget) => void;
@@ -105,6 +121,7 @@ export function ExplanationReader({
   tool,
   actions,
   onReadingSection,
+  onCancelCodeJump,
   onOpenChanges,
   onOpenChangesFile,
   onReview,
@@ -265,6 +282,8 @@ export function ExplanationReader({
     ],
     [review]
   );
+  const viewedCount = files.filter((file) => viewedFiles.has(file)).length;
+  const fileCount = Math.max(files.length, review.totalFilesChanged);
   // Unmounted code reserves its estimated height, so the scrollbar and saved positions stay close to the real page.
   const reserves = useMemo(() => {
     const statuses = new Map(review.changedFiles?.map((file) => [file.filename, file.status]));
@@ -286,6 +305,7 @@ export function ExplanationReader({
           id: slide.id,
           title: slide.title,
           files: paths.size,
+          path: paths.size === 1 ? slide.diffHunks[0].filePath : undefined,
           // A topic whose hunks an earlier section owns shows its code there (#560), so it is not "No code".
           shownIn: slide.shownIn ?? [],
           viewed,
@@ -295,7 +315,7 @@ export function ExplanationReader({
     [review, viewedFiles]
   );
   // "Since you read" (lib/since-read.ts): each section's badge by its stable id, and the new and rewritten sections not
-  // viewed yet. The strip clears once there are none; Show only changes then lets go too, so every section shows.
+  // viewed yet. Keep the filter accessible until the reader turns it off.
   const sectionIds = useMemo(() => review.slides.map(sectionStableId), [review.slides]);
   const badges = useMemo(() => sectionIds.map((id) => sectionBadge(sinceRead?.result, id)), [sectionIds, sinceRead?.result]);
   const changed = useMemo(() => (sinceRead ? changedSections(sinceRead.result, sectionIds) : []), [sinceRead?.result, sectionIds]);
@@ -323,7 +343,7 @@ export function ExplanationReader({
   useEffect(() => {
     if (removalsOnly) sinceRead?.markSeen([REMOVALS_SHOWN]);
   }, [removalsOnly]);
-  const unreadChanges = changed.filter((id) => !seen.has(id)).length;
+  const unread = unreadTopics(sectionIds, changed, seen, section);
   // Show only changes holds until the reader turns it off, so nothing opens under them when the last change is read;
   // the strip, with its toggle, stays while it holds.
   const [onlyChanges, setOnlyChanges] = useState(false);
@@ -334,6 +354,7 @@ export function ExplanationReader({
   const unfoldedSections = unfolded.id === id ? unfolded.sections : undefined;
   const foldFocus = useRef<string>(undefined);
   const showOnlyChanges = (next: boolean) => {
+    reading.preserve();
     setOnlyChanges(next);
     setUnfolded({ id, sections: new Set() });
   };
@@ -349,12 +370,8 @@ export function ExplanationReader({
     reading.node.current?.querySelector<HTMLElement>(foldFocus.current)?.focus({ preventScroll: true });
     foldFocus.current = undefined;
   }, [unfolded]);
-  // One section is never collapsed: it is all there is.
-  const canCollapse = sinceRead?.result.kind === 'sections' && !single;
+  const canCollapse = sinceRead?.result.kind === 'sections' && !single && changed.length > 0 && sinceRead.result.counts.unchanged > 0;
   const collapseUnchanged = onlyChanges && canCollapse;
-  const sinceReadStrip = sinceRead && (unreadChanges > 0 || removalsOnly || collapseUnchanged) && (
-    <SinceReadStrip view={sinceRead} onlyChanges={collapseUnchanged} onOnlyChanges={showOnlyChanges} canCollapse={canCollapse} />
-  );
   // The count line under the section list (lib/hunk-tags.ts): each "look closely" tag, and the way to its hunks.
   const kindOverrides = useFileKindOverrides();
   const lookClosely = useMemo(
@@ -366,6 +383,23 @@ export function ExplanationReader({
   const outlineHeading = useId();
   const briefHeading = useId();
   const hasOutline = outline.length > 1;
+  const [topicsOpen, setTopicsOpen] = useSessionDraft('explanation-topics', false);
+  const topicsId = useId();
+  const topics = useRef<HTMLElement>(null);
+  const topicsToggle = useRef<HTMLButtonElement>(null);
+  const open = hasOutline && topicsOpen;
+  const floating = () => topics.current && getComputedStyle(topics.current).position === 'absolute';
+  useEffect(() => {
+    if (!active || !open) return;
+    const nav = topics.current;
+    const selected = nav?.querySelector<HTMLElement>('[aria-current]');
+    if (!nav || !selected) return;
+    if (selected.offsetTop < nav.scrollTop || selected.offsetTop + selected.offsetHeight > nav.scrollTop + nav.clientHeight)
+      nav.scrollTop = selected.offsetTop - (nav.clientHeight - selected.offsetHeight) / 2;
+  }, [open, section, active]);
+  const [origin, setOrigin] = useState<ReadingOrigin>();
+  const back = origin?.revision === id ? origin : undefined;
+  const clicked = useRef<HTMLElement | null>(null);
   // The explanation's terms (lib/explanation-terms.ts): each opens its definition in place; the overview lists them.
   const terms = useMemo(() => normalizeReviewTerms(review.terms), [review.terms]);
   const navigateRef = useRef<(index: number) => void>(() => {});
@@ -502,6 +536,10 @@ export function ExplanationReader({
   function navigate(requestedIndex: number, block?: { filePath: string; run: number; at?: string }, { keepFocus = false }: { keepFocus?: boolean } = {}) {
     const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
+    setOrigin(undefined);
+    onCancelCodeJump();
+    if (floating()) setTopicsOpen(false);
+    reading.cancelRestore();
     setRevealed(index);
     cancelAnimationFrame(navigationFrame.current);
     const origin = window.document.activeElement;
@@ -535,18 +573,68 @@ export function ExplanationReader({
   navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
     navigate: (index) => navigate(index),
+    preservePosition: reading.preserve,
     navigateToBlock: (index, block) => navigate(index, block),
-    showCode: (index = inspected) => {
+    showCode: (index = inspected, link) => {
+      const container = reading.node.current;
+      const control = clicked.current ?? window.document.activeElement;
+      const source = control?.closest<HTMLElement>('[data-explanation-section]');
+      if (link && container && control instanceof HTMLElement && source && container.contains(source)
+          && control.closest('.explanation-section-text, .explanation-introduction')) {
+        const top = container.getBoundingClientRect().top;
+        setOrigin({
+          ...link, revision: id, control, section: source,
+          offset: control.getBoundingClientRect().top - top,
+          sectionOffset: source.getBoundingClientRect().top - top,
+        });
+      } else if (!link) setOrigin(undefined);
+      reading.cancelRestore();
+      stopFollowing.current();
+      navigating.current = false;
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {
         navigationFrame.current = 0;
-        reading.node.current
-          ?.querySelector(`[data-explanation-section="${index}"] .explanation-section-code`)
-          ?.scrollIntoView({ block: 'nearest' });
+        const code = container?.querySelector(`[data-explanation-section="${index}"] .explanation-section-code`);
+        if (!container || !code) return;
+        const bounds = container.getBoundingClientRect();
+        const rect = code.getBoundingClientRect();
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom)
+          container.scrollTop += rect.top - bounds.top;
       });
     },
   }));
+  function returnToText() {
+    if (!back) return;
+    reading.cancelRestore();
+    onCancelCodeJump();
+    setOrigin(undefined);
+    stopFollowing.current();
+    cancelAnimationFrame(navigationFrame.current);
+    navigationFrame.current = requestAnimationFrame(() => {
+      navigationFrame.current = 0;
+      const container = reading.node.current;
+      if (!container?.contains(back.section)) return;
+      const { control, section } = back;
+      const top = () => container.getBoundingClientRect().top;
+      // Start in the original section so a sticky prose column is pinned on the correct side.
+      container.scrollTop += section.getBoundingClientRect().top - top() - back.sectionOffset;
+      const visible = control.isConnected && control.getClientRects().length > 0;
+      const target = visible ? control : section;
+      // Opening chat can turn two columns into a single stream. Follow the citation through reflow.
+      stopFollowing.current = scrollToMovingTarget(container, () => {
+        if (!target.isConnected) return;
+        const rect = target.getBoundingClientRect();
+        // A shorter window or wrapped toolbar can put the old reading position below the fold.
+        const offset = visible
+          ? Math.max(0, Math.min(back.offset, container.clientHeight - rect.height - 8))
+          : back.sectionOffset;
+        return container.scrollTop + rect.top - top() - offset;
+      }, { smooth: false });
+      target.focus({ preventScroll: true });
+      trackReading();
+    });
+  }
   function trackReading() {
     reading.onScroll();
     readSection();
@@ -574,6 +662,11 @@ export function ExplanationReader({
       data-diff-scroller=""
       ref={documentRef}
       onScroll={trackReading}
+      onClickCapture={(event) => {
+        // WebKit can leave the previous control focused after a pointer click.
+        clicked.current = (event.target as Element).closest<HTMLElement>('button, a, [role="button"]');
+        queueMicrotask(() => { clicked.current = null; });
+      }}
       onWheelCapture={() => {
         navigating.current = false;
         jumped.current = false;
@@ -605,7 +698,6 @@ export function ExplanationReader({
             text={briefText}
             onReadSection={(index) => navigate(index)}
             sectionBadge={(index) => badges[index - 1] && <SinceReadBadge change={badges[index - 1] as 'new' | 'rewritten'} />}
-            afterHeadline={sinceReadStrip || undefined}
             cantTell={cantTell}
             outline={outlineNav}
             context={overviewContext}
@@ -630,7 +722,6 @@ export function ExplanationReader({
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
-          {sinceReadStrip}
           <Markdown className="reading-prose">{summary}</Markdown>
           {opening.kind === 'overview' && opening.offer && onWriteBrief && (
             <WriteBriefOffer reason={opening.offer.reason} write={onWriteBrief} cancel={onCancelBrief} revision={review} />
@@ -662,7 +753,6 @@ export function ExplanationReader({
           hasCode={s.diffHunks.length > 0 || !!s.shownIn?.length}
           collapsed={collapseUnchanged && !badges[i] && !unfoldedSections?.has(i + 1)}
           onFold={collapseUnchanged && !badges[i] ? (open) => fold(i + 1, open) : undefined}
-          lead={single ? sinceReadStrip || undefined : undefined}
           forceReady={i < 2 || revealed === i + 1 || (inspected === i + 1 && !!tool)}
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
@@ -731,9 +821,41 @@ export function ExplanationReader({
     </div>
   );
   return (
-    <div className="explanation-reader" data-chat-open={chatOpen || undefined}>
+    <div
+      className="explanation-reader"
+      data-chat-open={chatOpen || undefined}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        const el = event.target as HTMLElement;
+        if (open && (topics.current?.contains(el) || floating())) {
+          setTopicsOpen(false);
+          topicsToggle.current?.focus();
+        } else if (back && !el.closest('input, textarea, [contenteditable], [role="dialog"], [role="menu"]')) {
+          returnToText();
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    >
       <div className="explanation-reading-toolbar">
         <nav className="explanation-section-navigation" aria-label="Explanation navigation">
+          {hasOutline && (
+            <Button
+              ref={topicsToggle}
+              variant="ghost"
+              size="icon-sm"
+              aria-expanded={open}
+              aria-controls={open ? topicsId : undefined}
+              aria-label="Toggle topics"
+              title={open ? 'Hide topics' : 'Show topics'}
+              onClick={() => {
+                reading.preserve();
+                setTopicsOpen(!open);
+              }}
+            >
+              <ListTree size={16} aria-hidden="true" />
+            </Button>
+          )}
           <SearchableSelect
             label="Explanation section"
             value={String(section)}
@@ -753,44 +875,86 @@ export function ExplanationReader({
           >
             <ArrowUp size={16} aria-hidden="true" />
           </Button>
+          {section > 0 && <span className="section-position" aria-hidden="true">{section} / {review.slides.length}</span>}
           <Button
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
             className="explanation-next-section"
             title={section < review.slides.length ? `Next: ${review.slides[section]?.title} (→ / J)` : 'Last section'}
             disabled={section >= review.slides.length}
             onClick={() => navigate(section + 1)}
           >
-            Next section <ArrowDown size={16} aria-hidden="true" />
+            <span className="sr-only">Next section</span><ArrowDown size={16} aria-hidden="true" />
           </Button>
         </nav>
-        {collapseUnchanged && (
-          <span className="explanation-only-changes" data-only-changes="">
-            Only changes
-            <span aria-hidden="true"> · </span>
-            <Button
-              variant="link"
-              size="xs"
-              className="explanation-only-changes-all"
-              onClick={() => {
-                showOnlyChanges(false);
-                // The control goes with the filter: focus moves to the document, which stays.
-                reading.node.current?.focus({ preventScroll: true });
-              }}
-            >
-              Show all
-            </Button>
-          </span>
-        )}
         <span className="explanation-file-progress">
-          {files.filter((f) => viewedFiles.has(f)).length.toLocaleString()}/
-          {Math.max(files.length, review.totalFilesChanged).toLocaleString()} files viewed
+          <ViewedProgressBar viewed={viewedCount} total={fileCount} />
+          {viewedCount.toLocaleString()}/{fileCount.toLocaleString()} files viewed
         </span>
         {actions}
       </div>
+      {sinceRead && (unread.positions.length > 0 || removalsOnly || collapseUnchanged) && (
+        <SinceReadStrip
+          view={sinceRead}
+          titles={sectionTitles}
+          badges={badges}
+          unread={unread}
+          onNavigate={navigate}
+          onlyChanges={collapseUnchanged}
+          canCollapse={canCollapse}
+          onOnlyChanges={(next) => {
+            showOnlyChanges(next);
+            if (!next && !unread.positions.length) reading.node.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       <TermContext.Provider value={termSource}>
         <FindingContext.Provider value={findingSource}>
-          <ExplanationSplit>{document}</ExplanationSplit>
+          <div className="explanation-workspace">
+            {open && (
+              <nav ref={topics} className="reader-topics" id={topicsId} aria-label="Explanation topics">
+                <div className="reader-topics-heading">
+                  Topics
+                  <Button variant="ghost" size="icon-sm" aria-label="Close topics" onClick={() => {
+                    reading.preserve();
+                    setTopicsOpen(false);
+                    topicsToggle.current?.focus();
+                  }}><X size={14} /></Button>
+                </div>
+                <button type="button" onClick={() => navigate(0)} aria-current={section === 0 ? 'location' : undefined}>
+                  <BookOpen size={15} aria-hidden="true" />{brief ? 'Brief' : 'Change overview'}
+                </button>
+                {outline.map((row, i) => (
+                  <button key={row.id} type="button" onClick={() => navigate(i + 1)}
+                    aria-current={section === i + 1 ? 'location' : undefined}>
+                    <span className="reader-topic-index">{i + 1}</span>
+                    <span>{row.title}
+                      {badges[i] && <> <SinceReadBadge change={badges[i]} /></>}
+                      <small title={row.path}>{row.path?.split('/').pop() ?? (row.files ? `${row.files} files` : '')}</small>
+                    </span>
+                    {row.done && <Check size={14} aria-label="Viewed" />}
+                  </button>
+                ))}
+              </nav>
+            )}
+            <div className="reader-page" onPointerDownCapture={() => { if (floating()) setTopicsOpen(false); }}>
+              {back && (
+                <div className="reader-return">
+                  <Button variant="ghost" size="sm" onClick={returnToText} title="Back to explanation (Esc)">
+                    <ArrowLeft size={14} /> Back to explanation
+                  </Button>
+                  <span title={back.filePath}>{back.filePath.split('/').pop()}{back.line ? ` · L${back.line}` : ''}</span>
+                  <Button variant="ghost" size="icon-sm" aria-label="Dismiss return link" onClick={() => {
+                    onCancelCodeJump();
+                    setOrigin(undefined);
+                  }}>
+                    <X size={14} />
+                  </Button>
+                </div>
+              )}
+              <ExplanationSplit>{document}</ExplanationSplit>
+            </div>
+          </div>
         </FindingContext.Provider>
       </TermContext.Provider>
     </div>
@@ -908,10 +1072,7 @@ function PairedSection({
   reserve,
   collapsed,
   onFold,
-  lead,
 }: {
-  /** Above the narrative: a single-section explanation's "Since you read" strip, as it has no section 0. */
-  lead?: ReactNode;
   /** Show only changes (lib/since-read.ts): an unchanged section shows only its heading. */
   collapsed?: boolean;
   /**
@@ -1003,7 +1164,6 @@ function PairedSection({
       style={hasCode ? { containIntrinsicBlockSize: `auto ${Math.max(900, Math.round(reserve) + 56)}px` } : undefined}
     >
       <div ref={column} className="explanation-column explanation-section-text">
-        {lead}
         {onFold && (
           <button
             type="button"

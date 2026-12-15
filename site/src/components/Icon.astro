@@ -1,10 +1,30 @@
 ---
 interface Props {
-  name: 'arrow' | 'download' | 'github' | 'chevron' | 'play' | 'pause' | 'step' | 'reset' | 'copy' | 'check' | 'expand';
+  name:
+    | 'arrow'
+    | 'download'
+    | 'github'
+    | 'chevron'
+    | 'play'
+    | 'pause'
+    | 'step'
+    | 'reset'
+    | 'copy'
+    | 'check'
+    | 'expand'
+    | 'light'
+    | 'dark'
+    | 'system';
   size?: number;
 }
 const { name, size = 20 } = Astro.props;
 const paths = {
+  system: ['M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Z', 'M12 18v3M8 21h8'],
+  light: [
+    'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0Z',
+    'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+  ],
+  dark: ['M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z'],
   arrow: ['M4 12h16', 'm13 5 7 7-7 7'],
   download: ['M12 3v12', 'm7 10 5 5 5-5', 'M5 17v4h14v-4'],
   github: [

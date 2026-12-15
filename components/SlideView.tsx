@@ -22,7 +22,7 @@ import type { ReviewGuide } from '../lib/types';
 import type { ReactNode, RefObject } from 'react';
 import { memo, useEffect, useId, useMemo, useRef, useState, useCallback } from 'react';
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from 'react-resizable-panels';
-import { ArrowRight, Check, CheckCheck, Copy, CopyX } from 'lucide-react';
+import { ArrowRight, Check, CheckCheck, Copy, CopyX, CornerDownRight } from 'lucide-react';
 import type { SectionViewedState } from '../lib/section-viewed';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { Button } from '@/components/ui/button';
@@ -113,7 +113,8 @@ export interface SlideViewProps {
   onDiffLayoutChange: (layout: Preferences['diffLayout']) => void;
   diffAppearance?: DiffAppearance;
   onDiffAppearanceChange: (value: DiffAppearance) => void;
-  onAskQuestion?: () => void;
+  onAskQuestion?: (trigger: HTMLButtonElement) => void;
+  shorter?: boolean;
   onExplore?: () => void;
   onAskAboutSelection?: (quotedCode: string) => void;
   /** The topic chat's model, for Suggest a change… on a selected line (#405, phase 5). Needs comments too. */
@@ -216,12 +217,43 @@ function formatFileAge(lastModified: string | null | undefined): string | null {
   return null; // modified today — not worth showing
 }
 
-// Inline click affordance for a single anchored check — dotted
-// underline in brand claret so it reads as a quiet link.
 /** How long a jump to a line waits for its file's diff to draw its rows before it says the line is missing. */
 const LINES_PENDING_MS = 3_000;
-const clickableCheckClass =
-  'cursor-pointer underline decoration-dotted decoration-[var(--ring)]/50 underline-offset-4 hover:decoration-[var(--ring)]';
+/** Preview only the referenced line, without scrolling, expanding a file or marking the check done. */
+function CheckSource({ path, line, label, open, children }: { path: string; line: number; label: string; open: () => void; children: ReactNode }) {
+  const preview = useRef<HTMLElement | null>(null);
+  const clear = useCallback(() => {
+    preview.current?.removeAttribute('data-check-preview');
+    preview.current = null;
+  }, []);
+  useEffect(() => clear, [clear, path, line]);
+  function show(button: HTMLElement) {
+    clear();
+    const code = button.closest('.explanation-section')?.querySelector<HTMLElement>('.explanation-section-code');
+    if (!code) return;
+    preview.current = findReviewLine(code, path, line);
+    preview.current?.setAttribute('data-check-preview', '');
+  }
+  return (
+    <span className="linked-check"
+      onMouseEnter={(event) => show(event.currentTarget)}
+      onMouseLeave={clear}
+    >
+      {children}
+      <button
+        type="button"
+        className="review-check-source"
+        title={`Show ${label} at line ${line}`}
+        onFocus={(event) => show(event.currentTarget)}
+        onBlur={clear}
+        onClick={open}
+      >
+        <CornerDownRight size={13} aria-hidden="true" />
+        {label} · L{line}
+      </button>
+    </span>
+  );
+}
 
 // Small icon button that copies the given text to clipboard and
 // flips to a check mark (or an error mark when the clipboard write
@@ -313,12 +345,25 @@ function renderReviewChecks(
   onToggleCheck: (key: string) => void,
   review?: ReviewGuide
 ): ReactNode {
-  const todoFor = (text: string, children: ReactNode): ReactNode => {
+  const todoFor = (text: string, children: ReactNode, check?: ReviewCheck): ReactNode => {
     const key = checkKey(slideId, text);
-    return (
+    const path = check?.filePath;
+    const todo = (
       <CheckTodo storageKey={key} checked={checkedChecks.has(key)} onToggle={onToggleCheck}>
-        {children}
+        {check ? (
+          <span className="cursor-pointer" onClick={(event) => {
+            event.preventDefault(); // Following the source must not toggle the enclosing checkbox.
+            onCheckClick(check);
+          }}>{children}</span>
+        ) : children}
       </CheckTodo>
+    );
+    if (!path || !check?.startLine) return todo;
+    return (
+      <CheckSource path={path} line={check.startLine} label={review ? sourceForPath(review, path).path : path}
+        open={() => onCheckClick(check)}>
+        {todo}
+      </CheckSource>
     );
   };
   const copyFor = (text: string, filePath?: string | null, startLine?: number | null) => {
@@ -343,15 +388,7 @@ function renderReviewChecks(
             const isClickable = isAnchorable(check, anchorable);
             return (
               <li key={i} className="review-checks-item">
-                {todoFor(
-                  check.text,
-                  <span
-                    className={isClickable ? clickableCheckClass : ''}
-                    onClick={isClickable ? () => onCheckClick(check) : undefined}
-                  >
-                    {check.text}
-                  </span>
-                )}
+                {todoFor(check.text, check.text, isClickable ? check : undefined)}
                 {copyFor(check.text, isClickable ? check.filePath : null, isClickable ? check.startLine : null)}
               </li>
             );
@@ -385,12 +422,7 @@ function renderReviewChecks(
               <li key={i} className="review-checks-item">
                 {todoFor(
                   sentence,
-                  <span
-                    className={isClickable ? clickableCheckClass : ''}
-                    onClick={isClickable ? () => onCheckClick(check) : undefined}
-                  >
-                    <Markdown className="review-focus-markdown">{sentence}</Markdown>
-                  </span>
+                  <Markdown className="review-focus-markdown">{sentence}</Markdown>, isClickable ? check : undefined
                 )}
                 {copyFor(sentence, isClickable ? check.filePath : null, isClickable ? check.startLine : null)}
               </li>
@@ -405,15 +437,10 @@ function renderReviewChecks(
           <p className="slide-prose">
             <span className="editorial-label">What to check.</span>
           </p>
-          <div className="slide-prose mt-1.5 flex items-start gap-2">
+          <div className="slide-prose mt-1.5">
             {todoFor(
               check.text,
-              <span
-                className={isClickable ? clickableCheckClass : ''}
-                onClick={isClickable ? () => onCheckClick(check) : undefined}
-              >
-                <Markdown className="review-focus-markdown">{check.text}</Markdown>
-              </span>
+              <Markdown className="review-focus-markdown">{check.text}</Markdown>, isClickable ? check : undefined
             )}
             {copyFor(check.text, isClickable ? check.filePath : null, isClickable ? check.startLine : null)}
           </div>
@@ -424,15 +451,7 @@ function renderReviewChecks(
       <p className="slide-prose">
         <span className="editorial-label">What to check.</span>{' '}
         <span className="review-focus-content">
-          {todoFor(
-            check.text,
-            <span
-              className={isClickable ? clickableCheckClass : ''}
-              onClick={isClickable ? () => onCheckClick(check) : undefined}
-            >
-              {check.text}
-            </span>
-          )}
+          {todoFor(check.text, check.text, isClickable ? check : undefined)}
         </span>
         {copyFor(check.text, isClickable ? check.filePath : null, isClickable ? check.startLine : null)}
       </p>
@@ -476,7 +495,7 @@ function renderReviewChecks(
         <p className="slide-prose">
           <span className="editorial-label">What to check.</span>
         </p>
-        <div className="slide-prose mt-1.5 flex items-start gap-2">
+        <div className="slide-prose mt-1.5">
           {todoFor(focus, <Markdown className="review-focus-markdown">{focus}</Markdown>)}
           {copyFor(focus)}
         </div>
@@ -489,6 +508,24 @@ function renderReviewChecks(
       <span className="review-focus-content">{todoFor(focus, <>{focus}</>)}</span>
       {copyFor(focus)}
     </p>
+  );
+}
+
+// Mounted only in short mode, so switching back to full text resets per-topic reveals.
+function TopicLength() {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <button
+      type="button"
+      className="topic-length"
+      aria-expanded={expanded}
+      onClick={(event) => {
+        keepInPlace(event.currentTarget);
+        setExpanded(!expanded);
+      }}
+    >
+      {expanded ? 'Show less' : 'Show full text'}
+    </button>
   );
 }
 
@@ -527,6 +564,7 @@ function SlideViewContent({
   diffAppearance = DEFAULT_DIFF_APPEARANCE,
   onDiffAppearanceChange,
   onAskQuestion,
+  shorter,
   onExplore,
   onAskAboutSelection,
   suggestionChat,
@@ -952,6 +990,9 @@ function SlideViewContent({
 
   const narrativeContent = (
     <div className="review-narrative px-8 py-10 flex flex-col gap-6">
+      {presentation === 'narrative' && totalSlides > 1 && (
+        <div className="sr-only">Section {sectionNumber} of {totalSlides}</div>
+      )}
       {!presentation && (
         <div className="slide-chapter select-text">
           <span>Topic {chapterNumber}</span>
@@ -978,7 +1019,8 @@ function SlideViewContent({
       <TermSectionContext.Provider value={slide.id}>
         <ExcerptContext.Provider value={renderExcerpt}>
           <NarrativeCheckContext.Provider value={slide.narrativeChecks}>
-            <Markdown className="slide-prose select-text">{narrative}</Markdown>
+            <Markdown className="slide-prose select-text topic-narrative">{narrative}</Markdown>
+            {shorter && <TopicLength />}
           </NarrativeCheckContext.Provider>
           {details && (
             <details
@@ -1032,11 +1074,11 @@ function SlideViewContent({
           (slide.explainerIdea === undefined && slide.diffHunks.length > 0)) && (
           <div className="interactive-explanation-prompt my-6 py-4 border-y border-border flex flex-col items-start gap-3">
             <div>
-              <p className="editorial-label mb-1">Interactive explanation</p>
-              <p className="font-serif text-lg">
+              <p className="sr-only">Interactive explanation</p>
+              <p className="editorial-label">
                 {slide.explainerIdea?.title ?? slide.explainer?.title ?? 'Explore this change'}
               </p>
-              <p className="text-sm text-muted-foreground leading-relaxed mt-1">
+              <p className="slide-meta mt-1">
                 {slide.explainerIdea?.description ??
                   slide.explainer?.description ??
                   'Build an interactive diagram to explain the code in this topic.'}
@@ -1082,6 +1124,41 @@ function SlideViewContent({
         />
       )}
 
+      {showReviewSuggestions && (!!slide.reviewChecks?.length || !!slide.reviewFocus?.trim()) && (
+        <div className="editorial-callout select-text">
+          {renderReviewChecks(
+            slide.reviewChecks,
+            slide.reviewFocus,
+            anchorable,
+            handleCheckClick,
+            slide.id,
+            slide.title,
+            prUrl,
+            checkedChecks,
+            onToggleCheck,
+            review
+          )}
+          {anchorMiss && (
+            <p className="slide-meta mt-2" role="status" aria-live="polite">
+              Line {anchorMiss.line} in <span className="font-mono">{anchorMiss.filePath}</span> isn't in this slide's
+              visible diff.
+            </p>
+          )}
+        </div>
+      )}
+
+      {onAskQuestion && (
+        <Button
+          className="topic-ask"
+          variant="ghost"
+          size="sm"
+          title={`Ask about ${slide.title}`}
+          onClick={(event) => onAskQuestion(event.currentTarget)}
+        >
+          <WorkbenchIcon name="chat" /> Ask about this
+        </Button>
+      )}
+
       {sectionViewed && sectionViewed !== 'empty' && onSectionViewedChange && (
         <div className="explanation-section-viewed" data-state={sectionViewed}>
           <label
@@ -1121,29 +1198,6 @@ function SlideViewContent({
         </div>
       )}
 
-      {showReviewSuggestions && (!!slide.reviewChecks?.length || !!slide.reviewFocus?.trim()) && (
-        <div className="editorial-callout select-text">
-          {renderReviewChecks(
-            slide.reviewChecks,
-            slide.reviewFocus,
-            anchorable,
-            handleCheckClick,
-            slide.id,
-            slide.title,
-            prUrl,
-            checkedChecks,
-            onToggleCheck,
-            review
-          )}
-          {anchorMiss && (
-            <p className="slide-meta mt-2" role="status" aria-live="polite">
-              Line {anchorMiss.line} in <span className="font-mono">{anchorMiss.filePath}</span> isn't in this slide's
-              visible diff.
-            </p>
-          )}
-        </div>
-      )}
-
       {slide.contextSnippets.length > 0 && (
         <details className="group select-text">
           <summary className="cursor-pointer slide-meta hover:text-foreground transition-colors select-none list-none flex items-center gap-1.5">
@@ -1160,37 +1214,27 @@ function SlideViewContent({
         </details>
       )}
 
-      {(onMarkReviewed || onAskQuestion) && (
+      {onMarkReviewed && (
         <div className="flex flex-col gap-2 mt-2">
-          {onMarkReviewed && (
-            <button
-              aria-describedby="topic-progress-help"
-              onClick={isReviewed ? onToggleReviewed : onMarkReviewed}
-              className={`slide-meta flex items-center gap-1.5 hover:text-foreground transition-colors self-start ${
-                isReviewed ? 'text-[var(--ring)]' : ''
-              }`}
-            >
-              {isReviewed ? (
-                <>
-                  <Check size={14} aria-hidden="true" />
-                  Topic reviewed · press r to undo
-                </>
-              ) : (
-                <>Mark topic reviewed and continue · r</>
-              )}
-            </button>
-          )}
-          {onMarkReviewed && (
-            <p id="topic-progress-help" className="text-xs text-muted-foreground">
-              Tracks your progress in Gnosis. Does not approve or submit feedback to GitHub.
-            </p>
-          )}
-          {onAskQuestion && (
-            <Button variant="outline" size="sm" onClick={onAskQuestion} className="gap-1.5 w-full">
-              <WorkbenchIcon name="chat" />
-              Ask a question
-            </Button>
-          )}
+          <button
+            aria-describedby="topic-progress-help"
+            onClick={isReviewed ? onToggleReviewed : onMarkReviewed}
+            className={`slide-meta flex items-center gap-1.5 hover:text-foreground transition-colors self-start ${
+              isReviewed ? 'text-[var(--ring)]' : ''
+            }`}
+          >
+            {isReviewed ? (
+              <>
+                <Check size={14} aria-hidden="true" />
+                Topic reviewed · press r to undo
+              </>
+            ) : (
+              <>Mark topic reviewed and continue · r</>
+            )}
+          </button>
+          <p id="topic-progress-help" className="text-xs text-muted-foreground">
+            Tracks your progress in Gnosis. Does not approve or submit feedback to GitHub.
+          </p>
         </div>
       )}
 

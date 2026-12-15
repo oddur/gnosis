@@ -81,6 +81,7 @@ void test('generation repairs invalid output, saves once, and reuses the saved a
   const req = { reviewId: 'review-1', slideId: slide.id };
   const first = service.generate(req, 1);
   assert.equal(activity.list()[0].status, 'running');
+  assert.equal(activity.list()[0].prUrl, review.prUrl);
   assert.equal(service.generate(req, 1), first, 'duplicate clicks share the same generation');
   assert.throws(() => service.generate(req, 2), /another window/);
   assert.deepEqual(await first, explainer);

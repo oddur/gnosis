@@ -106,7 +106,7 @@ void app.whenReady().then(async () => {
     const refreshActions = () => menuAction(js, 'Actions for PR #150', 'Refresh GitHub status');
     /** Undo in the newest toast titled `title`, or in the newest toast with Undo. */
     const toastUndo = async (title = '') => {
-      const find = `[...document.querySelectorAll('[data-slot=toast]')].filter(t=>t.textContent.includes(${JSON.stringify(title)})).flatMap(t=>[...t.querySelectorAll('button')]).filter(b=>b.textContent==='Undo').at(-1)`;
+      const find = `[...document.querySelectorAll('[data-slot=toast]:not([data-ending-style])')].filter(t=>t.textContent.includes(${JSON.stringify(title)})).flatMap(t=>[...t.querySelectorAll('button')]).find(b=>b.textContent==='Undo')`;
       await wait(`!!${find}`);
       await js(`${find}.click()`);
     };
@@ -296,6 +296,8 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.writes.at(-1).method'), 'SQUASH');
     await wait(`${toggle('Auto-merge')}?.getAttribute('aria-checked')==='true' && ${toggle('Auto-merge')}.textContent.includes('Squash')`);
     await capture('auto-merge-light-1600');
+    // A previous toggle may still have an identically titled toast while this write is optimistic.
+    await wait(`${toggle('Auto-merge')}?.getAttribute('aria-busy')!=='true'`);
     await toastUndo('Auto-merge on');
     await wait("window.writes.at(-1)?.kind==='disable-auto'");
     await wait(`${toggle('Auto-merge')}?.getAttribute('aria-checked')==='false'`);
@@ -414,8 +416,8 @@ void app.whenReady().then(async () => {
     await wait("![...document.querySelectorAll('[role=dialog]')].some(d=>d.textContent.includes('Review PR #150'))");
     assert.equal(await js('window.location.href.includes("pr-summary")'), true, 'No reload');
 
-    // Short of room, the toggles go to ⋯ first, then Update and Drafts. Merge and Review PR always stay.
-    await setViewport(win, 1100, 900);
+    // Compact tabs hide their icons before actions need to overflow. Keep Merge and Review PR visible.
+    await setViewport(win, 880, 900);
     await wait(`document.querySelector('${A}')?.dataset.collapse!=='0'`);
     await setViewport(win, 760, 900);
     await wait(`document.querySelector('${A}')?.dataset.collapse==='2'`);

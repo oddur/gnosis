@@ -231,3 +231,30 @@ void test('a tab opened onto a PR, stack or explanation defers its queue; a tab 
   assert.equal(workspaceOpensSubject({ kind: 'restore', account: 'maya', saved: { ...saved, home: homeWithoutItem } }), false);
   assert.equal(workspaceOpensSubject({ kind: 'location', location: home }), false);
 });
+
+void test('Settings reuses one tab and returns to the last review without changing restored tabs', () => {
+  const review = newWorkspaceTab('review', { kind: 'review', reviewId: 'read-me' });
+  let state = reduce(initialWorkspaceTabs(newWorkspaceTab('queue')), { type: 'open', tab: review });
+  const saved = saveWorkspaceTabs(state);
+  state = reduce(state, { type: 'settings' });
+  const settings = state.active;
+  assert.equal(state.tabs.length, 3);
+  assert.equal(state.tabs.at(-1)?.section, 'settings');
+  assert.deepEqual(saveWorkspaceTabs(state), saved);
+  state = reduce(state, { type: 'activate', id: 'queue' });
+  state = reduce(state, { type: 'settings' });
+  assert.equal(state.active, settings);
+  assert.equal(state.tabs.length, 3);
+  state = reduce(state, { type: 'close', id: settings, replacement: newWorkspaceTab('unused') });
+  assert.equal(state.active, 'queue');
+  assert.equal(state.closed.length, 0);
+  assert.equal(state.tabs[1], review);
+});
+
+void test('closing other tabs keeps Settings out of the review history', () => {
+  const state = reduce(initialWorkspaceTabs(newWorkspaceTab('a')), { type: 'settings' });
+  const kept = reduce(state, { type: 'close-others', id: state.active });
+  assert.equal(restoreWorkspaceTabs(saveWorkspaceTabs(kept), 'maya'), undefined);
+  assert.equal(reduce(kept, { type: 'reopen' }).active, 'a');
+  assert.equal(reduce(state, { type: 'close-others', id: 'a' }).closed.length, 0);
+});

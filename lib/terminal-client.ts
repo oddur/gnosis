@@ -104,25 +104,30 @@ const drawers = new Map<string, { open: boolean; active?: string }>();
 export const drawerState = (folder: string) => drawers.get(folder) ?? { open: false };
 export const setDrawerState = (folder: string, next: { open: boolean; active?: string }) => drawers.set(folder, next);
 
-/** The drawer's height and whether it fills the view: one for every worktree, kept on this computer. */
+/** Drawer preferences are shared across worktrees. A narrow window temporarily uses the bottom dock. */
 const LAYOUT_KEY = 'gnosis-terminal-drawer:v1';
 export const DRAWER_MIN_HEIGHT = 120;
-export const DRAWER_DEFAULT_HEIGHT = 280;
-export function readDrawerLayout(): { height: number; expanded: boolean } {
+export const DRAWER_MIN_WIDTH = 320;
+export const DRAWER_DEFAULT_HEIGHT = 210;
+export function drawerLayout(saved?: unknown) {
+  const value = saved && typeof saved === 'object' ? saved as Record<string, unknown> : {};
+  const size = (n: unknown, min: number, fallback: number) =>
+    typeof n === 'number' && Number.isFinite(n) && n >= min ? Math.round(n) : fallback;
+  return {
+    height: size(value.height, DRAWER_MIN_HEIGHT, DRAWER_DEFAULT_HEIGHT),
+    width: size(value.width, DRAWER_MIN_WIDTH, 400),
+    right: value.right === true,
+    expanded: value.expanded === true,
+  };
+}
+export function readDrawerLayout() {
   try {
-    const value = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}') as { height?: unknown; expanded?: unknown };
-    return {
-      height:
-        typeof value.height === 'number' && value.height >= DRAWER_MIN_HEIGHT
-          ? Math.round(value.height)
-          : DRAWER_DEFAULT_HEIGHT,
-      expanded: value.expanded === true,
-    };
+    return drawerLayout(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '{}'));
   } catch {
-    return { height: DRAWER_DEFAULT_HEIGHT, expanded: false };
+    return drawerLayout();
   }
 }
-export function writeDrawerLayout(layout: { height: number; expanded: boolean }) {
+export function writeDrawerLayout(layout: ReturnType<typeof drawerLayout>) {
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   } catch {

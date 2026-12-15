@@ -7,7 +7,7 @@ import { prepareReviewSource } from '../src/review-start-source';
 import { readAccessiblePr } from '../lib/github-auth';
 import { GitHubDiffSource, getPrMetadata } from '../lib/github';
 import { StackDiffSource } from '../lib/stack-source';
-import { normalizeExplanationOptions } from '../lib/explanation-options';
+import { explanationPreviewRequest, normalizeExplanationOptions } from '../lib/explanation-options';
 import { DEFAULT_CLAUDE_MODEL } from '../lib/models';
 import type { GenerateReviewRequest, PrMetadata } from '../lib/types';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
@@ -279,6 +279,12 @@ void test('background revalidation updates the files after a push and does nothi
   assert.ok(updated, 'a push replaces the answer');
   assert.equal(updated.files.length, FILE_COUNT + 1);
   assert.ok(updated.files.some((file) => file.path === 'src/pushed-1.ts'));
+  const previous = explanationPreviewRequest(stale.setup, stale.setup.files[0]);
+  const fresh = explanationPreviewRequest(updated, updated.files[0]);
+  assert.ok(previous && fresh);
+  assert.notEqual(fresh.headSha, previous.headSha);
+  assert.equal(explanationPreviewRequest(updated, { ...updated.files[0], privacy: 'Private' }), undefined);
+  assert.equal(explanationPreviewRequest(updated, { ...updated.files[0], unreadable: true }), undefined);
   // Changes now has the new revision, so the next setup is saved and current.
   gh.age();
   const next = await measure(gh, 'open PR after the update', () => loadExplanationSetup(request(1), env.deps));
@@ -314,6 +320,10 @@ void test('an open stack returns its setup without a GitHub request, and checks 
   assert.equal(saved.value.setup.files.length, FILE_COUNT * 3);
   assert.equal(saved.value.setup.files[0].path, 'PR-o~r-1/src/file-1-0.test.ts');
   assert.equal(saved.value.setup.files[FILE_COUNT].group, '#2 Change 2');
+  const member = stack.members[1];
+  assert.deepEqual(explanationPreviewRequest(saved.value.setup, saved.value.setup.files[FILE_COUNT]), {
+    url: member.url, baseSha: member.baseSha, headSha: member.headSha, path: 'src/file-2-0.test.ts',
+  });
   // Whether member reads overlap must not depend on the simulated latency: hold them until two are open.
   gh.pairPrReads();
   const unchanged = await measure(gh, 'stack revalidation, no push', () => saved.value.revalidate?.() ?? Promise.resolve(null));

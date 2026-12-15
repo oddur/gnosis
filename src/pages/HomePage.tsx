@@ -50,11 +50,11 @@ import { usePredictions } from '../../lib/use-predictions';
 import type { Prediction } from '../../lib/navigation-predictor';
 import { openRows } from '../../lib/pr-open-targets';
 import { EntryActions } from '../../components/EntryActions';
-import { prEntryActionGroups, type PrGenerationActionsFor } from '../../components/PrEntryActions';
-import { MutedPrs } from '../../components/MutedPrs';
-import { SnoozedPrs } from '../../components/SnoozedPrs';
+import { starAction, prEntryActionGroups, type PrGenerationActionsFor } from '../../components/PrEntryActions';
+import { HiddenPrs } from '../../components/HiddenPrs';
 import { runSnooze } from '../../components/SnoozePicker';
-import { openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
+import { backLine } from '../../lib/snooze';
+import { canSnooze, openSnoozePicker, setSnoozeAccount } from '../../lib/snooze-picker';
 import { isMutedReview, type MutePrRequest } from '../../lib/muted-prs';
 import { setDiscussionAccount } from '../../lib/review-discussion-cache';
 import { explanationItem, matchesExplanation, type ExplanationDestination } from '../../lib/explanation-workspace';
@@ -63,7 +63,11 @@ import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
 import type { VirtualItem } from '@tanstack/react-virtual';
-import { VirtualReviewQueue, VirtualSavedReviews, SavedRow, type SavedRowActions } from '../../components/VirtualReviewQueue';
+import { VirtualReviewQueue, VirtualSavedReviews } from '../../components/VirtualReviewQueue';
+import { SavedPreview, SavedRow, type SavedRowActions } from '../../components/SavedReviews';
+import { canRead, groupSavedReviews, matchingSaved, savedFilters, savedLibrary, type SavedFilter } from '../../lib/saved-library';
+import { openedVersion } from '../../lib/use-since-read';
+import { reviewStateVersion, subscribeReviewState } from '../../lib/renderer-review-state';
 import { QueueRow, type QueueRowActions } from '../../components/QueueRow';
 import { useReviewHistory, useWorkbenchQueue, useWorkbenchStatus, workbenchStore } from '../../lib/workbench-store';
 import { registerSettled } from '../../lib/test-settled';
@@ -112,6 +116,16 @@ import { BriefingStatusChips, type BriefingBudgetSummary } from '../../component
 import { Activity, Suspense, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { conversationTab, type HomeLocation, type WorkspaceTab } from '../../lib/navigation-history';
 import {
+  Sun,
+  Moon,
+  AlignLeft,
+  ChevronsDownUp,
+  PanelRight,
+  ChevronsUpDown,
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  ChevronDown,
   ArrowRight,
   Plus,
   Layers,
@@ -133,17 +147,17 @@ import {
 import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
-import { useProviderStatus } from '../../components/useProviderStatus';
+import { pullRequestLink } from '../../lib/open-review';
 import { GettingStarted } from '../../components/GettingStarted';
 import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
 import { applyCodeFont } from '../../lib/code-font';
 import { initialPreferences } from '../../lib/startup-preferences';
-import { LocalRepoDialog } from '../../components/LocalRepoDialog';
+import { OpenReviewDialog, type ReviewTask } from '../../components/OpenReviewDialog';
 import { UpdateBanner } from '../../components/UpdateBanner';
 import { Button } from '../../components/ui/button';
 import { LazyMarkdown as Markdown } from '../../components/LazyMarkdown';
-import { PROVIDERS } from '../../lib/models';
+import { PROVIDERS, normalizeModelSelection } from '../../lib/models';
 import { explanationModel } from '../../lib/explanation-options';
 import { timeAgo } from '../../lib/utils';
 import { githubFailureMessage } from '../../lib/github-feedback';
@@ -173,7 +187,7 @@ interface Props {
    */
   homeDefault?: HomeTab;
   onNavigationChange?: (location: HomeLocation, mutedUrls?: Set<string>) => void;
-  onReviewReady: (review: ReviewGuide) => void;
+  onReviewReady: (review: ReviewGuide, slideId?: string) => void;
   onReviewOriginChange?: (origin: { name: string; reviews: { id: string; title: string }[] }) => void;
   explanationDestination?: ExplanationDestination;
   onShowActivity?: () => void;
@@ -435,23 +449,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const visibleHistory = useMemo(() => history.filter(entry => !isMutedReview(entry, mutedUrls)), [history, mutedUrls]);
   // Muting saves the full PRs. Unmuting sends URLs; the main process restores the saved PRs.
   // `stay`: the caller keeps the reader where they are (the guided session moves on by itself). True once saved.
-  const changeMutes = async (request: MutePrRequest, { stay = false } = {}): Promise<boolean> => {
+  const changeMutes = async (request: MutePrRequest, { stay = false, undoing = false } = {}): Promise<boolean> => {
     const muted = request.muted;
     if (muteBusyRef.current) return false;
     muteBusyRef.current = true; setMuteBusy(true); setMuteError('');
     const release = workbenchStore.hold();
     try {
-      const next = await enqueueWrite(() => window.electronAPI.workbenchMutePrs(request));
+      const { unmuteUndo, ...next } = await enqueueWrite(() => window.electronAPI.workbenchMutePrs(request));
       // Unmuting changes the saved-review revision, so the store reads saved reviews again.
       workbenchStore.apply(next); setError('');
-      if (muted) {
+      if (muted && 'members' in request) {
         if (!stay) {
           closeSubject(); setSelected(null);
           requestAnimationFrame(() => activeWorkspaceRoot().querySelector<HTMLButtonElement>('[title="Muted PRs"]')?.focus());
         }
         const urls = request.members.map(member => member.url);
         const id = toast.add({ type: 'success', title: urls.length === 1 ? `Muted #${request.members[0].number}` : `Muted ${urls.length} PRs`,
-          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: false, urls }); } } });
+          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: false, urls }, { undoing: true }); } } });
+      } else if (!muted && unmuteUndo && !undoing) {
+        const count = request.urls.length;
+        const id = toast.add({ type: 'success', title: `Unmuted ${count} ${count === 1 ? 'PR' : 'PRs'}`,
+          actionProps: { children: 'Undo', onClick: () => { toast.close(id); void changeMutes({ muted: true, undo: unmuteUndo }); } } });
       }
       return true;
     } catch (error) {
@@ -550,6 +568,24 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); closeSubject(); }
   }, [initialSubjectId]);
+  const [showMemberStatus, setShowMemberStatus] = useState(false);
+  const stackMembersId = useId();
+  const [briefingFiltersOpen, setBriefingFiltersOpen] = useState(false);
+  const briefingFilterId = useId();
+  const [dense, setDense] = useState(() => {
+    try { return localStorage.getItem('gnosis-queue-density') === 'dense'; } catch { return false; }
+  });
+  const toggleDensity = () => {
+    setDense(!dense);
+    try { localStorage.setItem('gnosis-queue-density', dense ? 'compact' : 'dense'); } catch { /* Optional preference. */ }
+  };
+  const [showSummaries, setShowSummaries] = useState(() => {
+    try { return localStorage.getItem('gnosis-queue-summaries') === 'true'; } catch { return false; }
+  });
+  const toggleSummaries = () => {
+    setShowSummaries(!showSummaries);
+    try { localStorage.setItem('gnosis-queue-summaries', String(!showSummaries)); } catch { /* Optional preference. */ }
+  };
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [settings, setSettings] = useState(false);
   // The dialog loads on first open and then stays mounted, so closing it keeps its exit animation.
@@ -573,8 +609,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     return () => window.removeEventListener(GITHUB_SIGN_IN_EVENT, open);
   }, []);
   const connectionRequired = !!auth && !!prefs && prefs.firstRunSeen && !auth.authenticated && !prefs.guestMode && !onboarding.open;
-  const [localOpen, setLocalOpen] = useState(false);
-  const { status: localProvider, retry: retryLocalProvider } = useProviderStatus(prefs?.provider, localOpen && !settings);
+  const [reviewTask, setReviewTask] = useState<ReviewTask>();
+  const pickerInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
   const [urlError, setUrlError] = useState('');
   const [url, setUrl] = useState(prefillPrUrl ?? '');
@@ -691,6 +727,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     for (const item of allItems) if (!byId.has(item.subject.id)) byId.set(item.subject.id, item);
     return byId;
   }, [allItems]);
+  const briefingBody = useRef<HTMLDivElement>(null);
   const selectedItem = useMemo(() => {
     const item = selected ? itemsById.get(selected) : undefined;
     // A briefing that finishes or pauses, or a conflict that is resolved, moves its row out of the filter; its open panel stays.
@@ -699,6 +736,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => {
     setParentUrl('');
     setChildUrl('');
+    if (briefingBody.current) briefingBody.current.scrollTop = 0;
   }, [selectedItem?.subject.id]);
   const workspaceItems = useMemo(() => {
     const result = [...allItems];
@@ -1220,6 +1258,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setPrefs(next);
     void refresh();
   };
+  const [themePending, setThemePending] = useState(false);
+  const switchTheme = async () => {
+    if (themePending || !prefs) return;
+    setThemePending(true);
+    const theme = document.documentElement.classList.contains('dark') ? 'light' : 'dark';
+    try {
+      const current = await window.electronAPI.loadPreferences();
+      await savePrefs({ ...current, theme });
+      applyTheme(theme);
+    } catch {
+      setError('Could not save your theme. Try again in Settings.');
+    } finally {
+      setThemePending(false);
+    }
+  };
   const [explanationSetup, setExplanationSetup] = useState<{
     requests: GenerateReviewRequest[];
     resolve: (started: boolean) => void;
@@ -1339,10 +1392,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setShowUrl(false);
     void start(prefillPrUrl, subject, undefined, subject?.scope === 'single', prefillReviewId, prefillFocus);
   }, [prefillReviewId, prefillPrUrl, prefs, loading, visibleHistory]);
-  const open = async (entry: ReviewHistoryEntry) => {
+  const open = async (entry: ReviewHistoryEntry, slideId?: string) => {
     try {
       await window.electronAPI.markReviewRead(entry.id);
-      onReviewReady(await window.electronAPI.loadReview(entry.id));
+      onReviewReady(await window.electronAPI.loadReview(entry.id), slideId);
     } catch (e) {
       setError(String(e));
     }
@@ -1376,6 +1429,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // The merge filter needs status for every candidate PR. Off, candidates are empty and nothing loads or subscribes.
   const mergeCandidates = useMemo(() => mergeFilterCandidates(queueItems, matchFilters, clock, login), [queueItems, matchFilters, clock, login]);
   const { states: mergeStates, phase: mergePhase } = useMergeFilter(auth?.login ?? null, mergeCandidates, filters.merge === 'conflicts');
+  const matchingCount = selectedItem?.subject.kind === 'stack'
+    ? matchingStackMembers(selectedItem, matchFilters, auth?.login, undefined, mergeStates).length : undefined;
   const mergeUnsettled = useMemo(() => countUnsettled(mergeCandidates, mergeStates), [mergeCandidates, mergeStates]);
   const { responseMembers, responseIncomplete } = useMemo(() => {
     const candidates = filters.involvement === 'response' ? queueItems.flatMap(item => item.subject.members
@@ -1406,16 +1461,84 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const repos = useMemo(() => [
     ...new Set([...queueItems.flatMap((i) => i.subject.members.map((m) => m.repo)), ...(repo === 'all' ? [] : [repo])]),
   ].sort(), [queueItems, repo]);
-  const savedSort = savedSortOverride ?? normalizePrListSort(prefs?.savedReviewSort, true);
+  const savedSort = useMemo(() => savedSortOverride ?? normalizePrListSort(prefs?.savedReviewSort, true),
+    [savedSortOverride, prefs?.savedReviewSort]);
   const statusSort = (savedView ? savedSort : filters.sort).key === 'status';
   const signalMembers = useMemo(() => statusSort
     ? [...queueItems.flatMap(item => item.subject.members), ...(savedView ? visibleHistory.flatMap(entry => entry.snapshot?.subject.members ?? []) : [])]
     : [], [statusSort, queueItems, savedView, visibleHistory]);
   const sortSignals = useCachedQueueSignals(statusAccount, signalMembers, statusSort);
+  const homeRoot = useRef<HTMLDivElement>(null);
+  const [savedFilter, setSavedFilter] = useSessionDraft<SavedFilter>('saved-filter', 'All');
+  const [savedRepo, setSavedRepo] = useSessionDraft('saved-repo', 'all');
+  const [previewEnabled, setPreviewEnabled] = useSessionDraft('saved-preview', true);
+  const [previewId, setPreviewId] = useSessionDraft<string | undefined>('saved-version', undefined);
+  const [focusSaved, setFocusSaved] = useState<{ id: string }>();
+  const [showNarrowPreview, setShowNarrowPreview] = useState(false);
+  const [narrowSaved, setNarrowSaved] = useState(false);
+  useLayoutEffect(() => {
+    const content = savedView && queueScrollElement?.parentElement;
+    if (!content) return;
+    const measure = () => setNarrowSaved(content.clientWidth < 780);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [savedView, queueScrollElement]);
+  const savedGroups = useMemo(() => groupSavedReviews(visibleHistory), [visibleHistory]);
+  const readVersion = useSyncExternalStore(subscribeReviewState, () => savedView ? reviewStateVersion() : 0);
+  const library = useMemo(() => savedLibrary(savedView ? savedGroups : [], savedView ? allItems : [], starredUrls, openedVersion),
+    [savedView, savedGroups, allItems, starredUrls, readVersion]);
+  const savedMatches = useMemo(() => matchingSaved(library.rows, savedFilter, savedRepo, savedQuery),
+    [library, savedFilter, savedRepo, savedQuery]);
+  const savedFiltered = !!savedQuery || savedFilter !== 'All' || savedRepo !== 'all';
   const sortedSaved = useMemo(() => sortSavedReviews(
-    visibleHistory.filter(h => `${h.prTitle} ${h.prUrl}`.toLowerCase().includes(query.toLowerCase())), savedSort, starredUrls, sortSignals),
-  [visibleHistory, query, savedSort, starredUrls, sortSignals]);
+    [...library.rows.values()].filter(group => savedMatches.has(group.head.id)).map(group => group.head), savedSort, starredUrls, sortSignals),
+    [library, savedMatches, savedSort, starredUrls, sortSignals]);
   const saved = useListOrder(sortedSaved, entry => entry.id);
+  const savedHead = saved.find(entry => library.rows.get(entry.id)?.versions.some(v => v.id === previewId)) ?? saved[0];
+  const savedGroup = savedHead && library.rows.get(savedHead.id);
+  const previewEntry = savedGroup?.versions.find(v => v.id === previewId) ?? (savedHead && savedMatches.get(savedHead.id));
+  const selectSaved = (entry: ReviewHistoryEntry) => {
+    if (!previewEnabled && canRead(entry)) { void open(entry); return; }
+    if (!previewEnabled) setPreviewEnabled(true);
+    setPreviewId(entry.id);
+    setShowNarrowPreview(narrowSaved);
+  };
+  const focusSavedRow = (entry?: ReviewHistoryEntry) => {
+    if (!entry) return;
+    setPreviewId(savedMatches.get(entry.id)?.id);
+    setFocusSaved({ id: entry.id });
+  };
+  const moveSaved = (delta: number) => {
+    if (showNarrowPreview && narrowSaved) return false;
+    focusSavedRow(saved[Math.max(0, Math.min(saved.length - 1, saved.indexOf(savedHead) + delta))]);
+  };
+  const resetSaved = () => {
+    setSavedQuery('');
+    setSavedFilter('All');
+    setSavedRepo('all');
+    setPreviewId(undefined);
+    setShowNarrowPreview(false);
+  };
+  useKeyboardShortcuts({
+    '/': () => searchInput.current?.focus(),
+    ArrowDown: () => moveSaved(1), j: () => moveSaved(1),
+    ArrowUp: () => moveSaved(-1), k: () => moveSaved(-1),
+    Enter: event => {
+      if (!previewEntry || (event.target instanceof Element && event.target.closest('button,a') && !event.target.closest('.saved-row .queue-row-main'))) return false;
+      const rowId = event.target instanceof Element ? event.target.closest<HTMLElement>('.saved-row')?.dataset.queueId : undefined;
+      const target = rowId && rowId !== savedHead.id ? savedMatches.get(rowId) : previewEntry;
+      if (!target) return false;
+      if (canRead(target)) void open(target);
+      else selectSaved(target);
+    },
+    Escape: () => {
+      if (!showNarrowPreview || !narrowSaved) return false;
+      setShowNarrowPreview(false);
+      if (savedHead) setFocusSaved({ id: savedHead.id });
+    },
+  }, { scope: homeRoot, enabled: savedView && !hidden && !tool && !subjectOpen && !settings && !reviewTask && !authOpen && !onboarding.open && !onboarding.tourOpen });
   const sortedItems = useMemo(() => sortQueueItems(items, filters.sort, sortSignals), [items, filters.sort, sortSignals]);
   // Group by: memoized on the sorted list, so a render that changes neither builds nothing.
   const groupViewKey = activeQueueView ? `view:${activeQueueView.id}` : `section:${section}`;
@@ -1540,7 +1663,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
     [worktree, queue.items, queue.starredItems, queue.stacks]
   );
-  const originSignature = useMemo(() => JSON.stringify({ name: originName, reviews: savedView ? saved.map(entry => ({ id: entry.id, title: entry.prTitle })) : [] }), [originName, savedView, saved]);
+  const originSignature = useMemo(() => JSON.stringify({
+    name: originName,
+    reviews: savedView ? saved.flatMap(head => library.rows.get(head.id)?.versions ?? [])
+      .filter(canRead).map(entry => ({ id: entry.id, title: entry.prTitle })) : [],
+  }), [originName, savedView, saved, library]);
   useEffect(() => { onReviewOriginChange?.(JSON.parse(originSignature) as { name: string; reviews: { id: string; title: string }[] }); }, [originSignature, onReviewOriginChange]);
   const summaryChoices = useMemo(() => savedView
     ? [...new Map(saved.map(entry => [entry.snapshot?.subject.id ?? entry.prUrl,
@@ -1576,7 +1703,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       }
       const version = filterVersion.current;
       setSavedView(next.savedView);
-      setSavedQuery(next.savedQuery);
+      setSavedQuery(next.savedQuery ?? '');
+      setSavedFilter(next.savedFilter && savedFilters.includes(next.savedFilter) ? next.savedFilter : 'All');
+      setSavedRepo(typeof next.savedRepo === 'string' ? next.savedRepo : 'all');
+      setPreviewId(next.savedVersion);
+      setShowNarrowPreview(false);
       setTool(restoredTool(next, homeDefault ?? homeTabPreference()));
       setOpenedItem(next.item);
       setSelected(next.selected);
@@ -1593,6 +1724,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     }
     const location: HomeLocation = {
       account: auth?.login ?? 'local', filters, savedView, savedQuery,
+      ...(savedView ? { savedFilter, savedRepo, savedVersion: previewId } : {}),
       viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, ...(triageOpen ? { triage: true } : {}), item: openedItem,
       tab: overviewTab, selected, scroll: queueScrollOffset.current,
       ...(openedItem && prScope?.subjectId === openedItem.subject.id && prScope.scope !== 'pr' ? { localScope: prScope.scope } : {}),
@@ -1653,6 +1785,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, [summaryItem, savedView, auth?.authenticated, summaryIndex, summaryChoices, orderedItems, storeStatus.saved]);
   usePredictions(neighbourOwner, neighbourPredictions);
   const openSettings = (next: SettingsSection = 'queue') => {
+    if (tabs?.openSettings) {
+      tabs.openSettings(next);
+      return;
+    }
     setSettingsSection(next);
     setSettings(true);
   };
@@ -1675,17 +1811,22 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   };
   const activate = (item: QueueItem) => { if (filters.involvement === 'response') { const member = item.subject.members.find(member => matchingStackMembers(item, matchFilters, auth?.login).includes(member.url) && needsResponse(item.responses?.[member.url])); openResponse(member ? focusStackPr(item, member) : item); } else { setError(''); setFeedbackRequest(undefined); setOpenedItem(item); } };
   const showPrField = () => {
-    setShowUrl(true);
-    urlInput.current?.focus();
+    if (emptyStart) {
+      setShowUrl(true);
+      urlInput.current?.focus();
+    } else {
+      setUrlError('');
+      setReviewTask('pr');
+    }
   };
-  const openPrUrl = async () => {
+  const openPrUrl = async (target = url) => {
     if (openingPr) return;
     setUrlError('');
     setOpeningPr(true);
     try {
-      const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/.exec(url.trim());
-      if (!match) throw new Error('Enter a GitHub PR URL, such as https://github.com/owner/repo/pull/123.');
-      const canonical = `https://github.com/${match[1]}/${match[2]}/pull/${match[3]}`;
+      const link = pullRequestLink(target);
+      if (!link) throw new Error('Enter a GitHub PR URL, such as https://github.com/owner/repo/pull/123.');
+      const { url: canonical, repo, number } = link;
       const cached = workspaceItems.find((item) =>
         item.subject.members.some((m) => m.url.toLowerCase() === canonical.toLowerCase())
       );
@@ -1695,7 +1836,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         setSelected(cached.subject.id);
       } else {
         const meta = await window.electronAPI.getPrMetadata(canonical);
-        const repo = `${match[1]}/${match[2]}`;
         setOpenedItem({
           attention: 'other',
           subject: {
@@ -1708,7 +1848,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             members: [
               {
                 ...meta,
-                number: Number(match[3]),
+                number,
                 repo,
                 headRepo: meta.headRepo ?? repo,
                 baseRepo: meta.baseRepo ?? repo,
@@ -1718,19 +1858,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           },
         });
       }
+      setReviewTask(undefined);
       setShowUrl(false);
       setUrl('');
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setUrlError(message.replace(/^Error invoking remote method 'get-pr-metadata': (?:Error: )?/, ''));
-      urlInput.current?.focus();
+      (pickerInput.current ?? urlInput.current)?.focus();
     } finally {
       setOpeningPr(false);
     }
   };
   useEffect(() => {
     if (!commandDestination || !prefs || loading || handledCommand.current === commandDestination.nonce) return;
-    if (commandDestination.destination.onboarding === 'setup' && !onboarding.ready) return;
+    // Settings opens setup in a new workspace. Desktop steps read the saved outcomes on mount, too.
+    if (commandDestination.destination.onboarding && !onboarding.ready) return;
     handledCommand.current = commandDestination.nonce;
     const target = commandDestination.destination;
     // A PR opens over the Overview when it is showing; a list, view or tool replaces it.
@@ -1752,7 +1894,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return;
     }
     if (target.onboarding) {
-      if (target.onboarding === 'setup') onboarding.start(); else onboarding.startTour();
+      if (target.onboarding === 'setup') onboarding.start();
+      else if (target.onboarding === 'desktop') onboarding.startDesktop();
+      else onboarding.startTour();
       return;
     }
     if (target.account) {
@@ -1764,7 +1908,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return;
     }
     if (target.local) {
-      setLocalOpen(true);
+      setReviewTask('local');
       return;
     }
     closeSubject();
@@ -1886,6 +2030,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     // Selecting the same row again does not read its status again, so keep the status it already has.
     if (id !== selected && !modifiers?.shiftKey && !modifiers?.metaKey && !modifiers?.ctrlKey) setStatuses({});
   };
+  const selectedPosition = selected ? orderedIds.indexOf(selected) : -1;
+  const closeBriefing = () => {
+    if (!multiple) selection.clear();
+    if (selected) rowButtons.current.get(selected)?.focus({ preventScroll: true });
+    setSelected(null);
+  };
+  const briefingStarred = selectedItem?.subject.members.some(m => starredUrls.has(m.url)) ?? false;
+  const briefingStar = selectedItem && auth?.authenticated && !selectedItem.subject.members.some(m => isLocalUrl(m.url))
+    ? starAction({ members: selectedItem.subject.members, starred: briefingStarred, busy: starBusy, onStarChange: changeStars })
+    : undefined;
   const moveSelection = (direction: number, modifiers?: SelectionModifiers) => {
     const index = orderedItems.findIndex((item) => item.subject.id === selected);
     const next = orderedItems.at(
@@ -1919,7 +2073,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     });
   };
   // g t: Triage, from anywhere on the home page, a PR included.
-  const homeRoot = useRef<HTMLDivElement>(null);
   useKeyboardShortcuts(
     {
       'g t': () => {
@@ -1928,10 +2081,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         openTriage();
       },
     },
-    { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !authOpen && !connectionRequired, scope: homeRoot }
+    { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !authOpen && !connectionRequired, scope: homeRoot }
   );
   // Triage opens a PR in this tab, at its Summary or Changes, over Triage: Back on its Triage bar comes back to it.
-  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file' | { path: string }) => {
     const item = queueItemFor(url, queue);
     if (!item) return false;
     setWorktree(null);
@@ -1939,7 +2092,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setSelected(item.subject.id);
     setOverviewTab(tab);
     setPrScope(undefined);
-    setLanding(focus ? { nonce: Date.now(), focus, subjectId: item.subject.id } : undefined);
+    setLanding(focus ? {
+      nonce: Date.now(),
+      subjectId: item.subject.id,
+      ...(focus === 'unviewed-file' ? { focus } : { file: { url, path: focus.path } }),
+    } : undefined);
     return true;
   };
   const snoozeMembers = (members: QueueItem['subject']['members']) => {
@@ -1949,6 +2106,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useKeyboardShortcuts(
     {
       '/': () => searchInput.current?.focus(),
+      t: (e) => {
+        if (e.repeat || !homeRoot.current?.querySelector('.queue-density')?.checkVisibility()) return false;
+        void switchTheme();
+      },
+      d: (e) => {
+        if (e.repeat || !homeRoot.current?.querySelector('.queue-density')?.checkVisibility()) return false;
+        toggleSummaries();
+      },
+      Escape: (e) => {
+        if (e.defaultPrevented || multiple || !homeRoot.current?.querySelector('.briefing-panel')?.checkVisibility()) return false;
+        closeBriefing();
+      },
       // Z snoozes the selected entries. Unused in the queue, review, diff and menu bar maps.
       z: (e) => {
         if (e.repeat || !auth?.authenticated) return false;
@@ -1962,7 +2131,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         if (!(e.target instanceof HTMLElement) || !e.target.closest('.activity-drawer, .activity-capsule')) moveSelection(-1);
       },
     },
-    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
+    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
   );
   const correct = async (action: 'link' | 'unlink', parent = parentUrl, child = childUrl) => {
     setGrouping(true);
@@ -2081,7 +2250,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       await refresh();
     }, item => item.subject.title, 'briefings requested'),
   });
-  const latestSaved = useRef({ open, start, entryActions, tabs, allItems });
+  const latestSaved = useRef({ open, start, entryActions, tabs, selectSaved, changeStars });
   // Rows receive one stable action object. Each call reads this render's state.
   const latest = useRef({ selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs });
   latest.current = { selectQueueEntry, moveSelection, activate, openResponse, selection, setOpenedItem, setOverviewTab, entryActions, tabs };
@@ -2105,7 +2274,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     selectAll: () => latest.current.selection.all(),
     toggleSelect: (id, modifiers) => latest.current.selection.select(id, modifiers),
     clearSelection: () => {
-      if (!latest.current.selection.keys.size) return false;
+      if (latest.current.selection.keys.size < 2) return false;
       latest.current.selection.clear();
       return true;
     },
@@ -2142,12 +2311,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const id = item.subject.id, focused = selected === id;
     const active = selection.keys.size ? selection.keys.has(id) : focused;
     const bulk = multiple && active;
-    return <QueueRow key={id} item={item} focused={focused} active={active} multiple={multiple} bulk={bulk}
+    return <QueueRow key={id} item={item} dense={dense} showSummaries={showSummaries} focused={focused} active={active} multiple={multiple} bulk={bulk}
       tabStop={focused || fallbackTabStop === id} expanded={expanded.has(id)} selectedCount={selectedItems.length}
       account={statusAccount} filters={matchFilters} starredUrls={starredUrls} readStates={readStates}
       menuKey={menuKey} bulkMenu={bulk ? bulkMenu : undefined} actions={rowActions} />;
   // Selection keys are compared by content.
-  }, [selected, selectionSignature, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
+  }, [selected, selectionSignature, dense, showSummaries, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
   /** Opens a list: a sidebar entry, or one of the Review queue's views above its rows. */
   const openList = (id: SidebarSection | 'saved') => {
     leaveSubject();
@@ -2169,27 +2338,23 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const count = (id: QueueSection) => sectionTotal(id, queue, login ?? '', clock, mergeStates);
     return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks'), other: count('other') };
   }, [queue, clock, login, mergeStates]);
-  latestSaved.current = { open, start, entryActions, tabs, allItems };
+  latestSaved.current = { open, start, entryActions, tabs, selectSaved, changeStars };
   const savedActions = useMemo<SavedRowActions>(() => ({
-    open: entry => void latestSaved.current.open(entry),
+    open: (entry, slideId) => void latestSaved.current.open(entry, slideId),
+    select: entry => latestSaved.current.selectSaved(entry),
+    star: (entry, value) => void latestSaved.current.changeStars(entry.snapshot?.subject.members ?? [], value),
     retry: entry => void latestSaved.current.start(entry.prUrl),
-    // The queue subject the entry belongs to now, as the PR's Explanation tab keys "since you read" (lib/use-since-read.ts).
-    subject: entry => {
-      const id = entry.snapshot?.subject.id;
-      const item = latestSaved.current.allItems.find(one => one.subject.id === id)
-        ?? latestSaved.current.allItems.find(one => one.subject.members.some(member => member.url === entry.prUrl));
-      return item?.subject.id ?? id ?? entry.prUrl;
-    },
     menuGroups: entry => {
       const { tabs: navigation, entryActions: actionsFor } = latestSaved.current;
       return [
-        ...(navigation && entry.status === 'completed' ? [[{ label: 'Open in new tab', dismissBeforeRun: true, icon: <Plus size={15} />, run: () => navigation.open({ kind: 'review', reviewId: entry.id }) }]] : []),
+        ...(canRead(entry) ? [[{ label: 'Open explanation', dismissBeforeRun: true, icon: <BookOpen size={15} />, run: () => latestSaved.current.open(entry) }]] : []),
+        ...(navigation && canRead(entry) ? [[{ label: 'Open in new tab', dismissBeforeRun: true, icon: <Plus size={15} />, run: () => navigation.open({ kind: 'review', reviewId: entry.id }) }]] : []),
         ...prEntryActionGroups(actionsFor(entry.snapshot?.subject.members ?? [])),
         [{ label: 'Export review', icon: <Download size={15} />, disabled: entry.status === 'generating',
           run: () => window.electronAPI.exportReview(entry.id) }],
         [{ label: 'Delete saved review', icon: <Trash2 size={15} />, destructive: true,
           disabled: entry.status === 'generating', run: async () => {
-            if (confirm('Delete this saved review?')) {
+            if (confirm('Delete this saved version? Other versions will stay in Saved reviews.')) {
               await window.electronAPI.deleteReview(entry.id);
               await workbenchStore.refresh({ history: true });
             }
@@ -2197,9 +2362,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       ];
     },
   }), []);
-  const savedRow = useCallback((entry: ReviewHistoryEntry) =>
-    <SavedRow key={entry.id} entry={entry} starredUrls={starredUrls} menuKey={menuKey} actions={savedActions} />,
-  [starredUrls, menuKey, savedActions]);
+  const savedRow = useCallback((entry: ReviewHistoryEntry) => {
+    const group = library.rows.get(entry.id);
+    return group && <SavedRow key={entry.id} entry={savedMatches.get(entry.id) ?? entry} group={group}
+      selected={savedHead === entry} menuKey={menuKey} actions={savedActions} />;
+  }, [library, savedMatches, savedHead, menuKey, savedActions]);
   const changeReadRef = useRef(changeRead);
   changeReadRef.current = changeRead;
   // Every unread marker reads this context; keep its identity until read state changes.
@@ -2222,6 +2389,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const newWorkspace = emptyStart && !auth?.authenticated;
   const localMode = prefs?.guestMode && !auth?.authenticated;
   const inlineUrl = emptyStart && !localMode;
+  // Only a completed check can establish that there is no work in the unfiltered queue.
+  const emptyQueue = !items.length && section === 'all' && !filterCount && !activeQueueView && !queueFailed && !initializationFailed;
+  const needsRepositories = emptyQueue && auth?.authenticated && !prefs?.watchedRepos.length;
+  const caughtUp = emptyQueue && auth?.authenticated && !needsRepositories && syncStatus === 'idle' && !!syncCheckedAt && !queue.warnings.length;
   const importReview = async () => {
     try {
       const entry = await window.electronAPI.importReview();
@@ -2242,7 +2413,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       }}
     >
       <label className="queue-url-field">
-        GitHub pull request URL
+        {emptyStart ? <Link2 size={16} aria-hidden="true" /> : 'GitHub pull request URL'}
         <input
           ref={urlInput}
           autoFocus={!inlineUrl || !!prefillPrUrl}
@@ -2252,7 +2423,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           aria-describedby={urlError ? 'pr-url-error' : undefined}
           value={url}
           onChange={(e) => { setUrl(e.target.value); setUrlError(''); }}
-          placeholder="https://github.com/owner/repo/pull/123"
+          placeholder={emptyStart ? 'Paste a GitHub pull request URL' : 'https://github.com/owner/repo/pull/123'}
           aria-label="Pull request URL"
         />
       </label>
@@ -2440,7 +2611,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     >
                       <I size={16} aria-hidden="true" />
                       <span className="sidebar-label">{label as string}</span>
-                      <NavCount value={id === 'saved' ? visibleHistory.length : sidebarCounts[id as SidebarSection]} />
+                      <NavCount value={id === 'saved' ? savedGroups.length : sidebarCounts[id as SidebarSection]} />
                     </button>
                   </SidebarDestination>
                 );
@@ -2515,7 +2686,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   aria-label="Review a local diff…"
                   data-tour="local"
                   title="Review a local diff: a git repository and two refs"
-                  onClick={() => setLocalOpen(true)}
+                  onClick={() => setReviewTask('local')}
                 >
                   <FolderGit2 size={16} />
                   <span className="sidebar-label">Review a local diff…</span>
@@ -2530,6 +2701,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 >
                   <Upload size={16} />
                   <span className="sidebar-label">Import review</span>
+                </button>
+              </SidebarDestination>
+              <SidebarDestination>
+                <button data-sidebar-destination className="queue-theme-switch" aria-label="Switch theme"
+                  title="Switch between light and dark. Choose System in Settings to follow your device."
+                  disabled={!prefs || themePending} onClick={() => void switchTheme()}>
+                  <Sun size={16} className="theme-light" /><Moon size={16} className="theme-dark" />
+                  <span className="sidebar-label">Switch theme</span>
                 </button>
               </SidebarDestination>
             </>
@@ -2578,7 +2757,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         explanationDestination={explanationDestination}
         explanations={visibleHistory.filter(entry => matchesExplanation(entry, summaryItem.subject))}
         onShowActivity={onShowActivity ?? (() => {})}
-        shortcutsEnabled={!explanationSetup && !settings && !localOpen && !authOpen && !connectionRequired && !onboarding.open && !onboarding.tourOpen}
+        shortcutsEnabled={!explanationSetup && !settings && !reviewTask && !authOpen && !connectionRequired && !onboarding.open && !onboarding.tourOpen}
           navigation={{
             index: summaryIndex,
             total: summaryChoices.length,
@@ -2671,8 +2850,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <main className="workbench-main">
-          {mutedOpen ? <MutedPrs entries={queue.mutedPrs ?? []} busy={muteBusy} error={muteError} onUnmute={members => void changeMutes({ muted: false, urls: members.map(member => member.url) })} />
-            : snoozedOpen ? <SnoozedPrs entries={queue.snoozedPrs ?? []} busy={snoozeBusy} onUnsnooze={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
+          {mutedOpen ? <HiddenPrs key="muted" kind="muted" entries={queue.mutedPrs ?? []} now={clock}
+            busy={muteBusy} error={muteError} onRestore={urls => void changeMutes({ muted: false, urls })} />
+            : snoozedOpen ? <HiddenPrs key="snoozed" kind="snoozed" entries={queue.snoozedPrs ?? []} now={clock}
+              busy={snoozeBusy} onRestore={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
           {overviewMounted.current && (
             <Activity mode={overviewOpen || triageOpen ? 'visible' : 'hidden'}>
               <OverviewPage
@@ -2688,7 +2869,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 refreshing={!!storeStatus.saved}
                 visible={(overviewOpen || triageOpen) && !summaryItem}
                 live={!summaryItem && (overviewOpen || triageOpen || !!filters.lane)}
-                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired}
+                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !reviewTask && !openedItem && !worktree && !authOpen && !connectionRequired}
                 teamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
                 excluded={mutedUrls}
                 error={error}
@@ -2708,8 +2889,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </Activity>
           )}
           {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen || triageOpen ? 'hidden' : 'visible'}><>
-          {!newWorkspace && <div className="queue-toolbar">
-            <div>
+          {!newWorkspace && <div className="queue-toolbar queue-list-toolbar">
+            <div className="queue-heading">
               <h1>
                 {section === 'saved'
                   ? 'Saved reviews'
@@ -2721,9 +2902,38 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         ? 'Stacks'
                         : 'Starred'}
               </h1>
-              {/* The queue's views replace its description; every other list has one, so the filters below start at the
-                  same place in each. */}
-              {!activeQueueView && section !== 'saved' && QUEUE_VIEW_IDS.includes(section) ? (
+              <span className="queue-total" aria-live="polite">{section === 'saved' ? saved.length : items.length}</span>
+              <div className="queue-list-actions">
+                {section === 'saved' ? <Button size="sm" variant="outline" onClick={importReview}>
+                  <Upload size={15} /> Import review
+                </Button> : <>
+                  <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
+                  <button
+                    className="workbench-icon"
+                    aria-label="Refresh queue"
+                    title="Update the queue from GitHub. Follow progress in Activity."
+                    disabled={refreshing}
+                    onClick={() => void refresh(true)}
+                  >
+                    <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
+                  </button>
+                  {!emptyStart && <Button size="sm" variant="outline" disabled={openingPr} onClick={showPrField}>
+                    <Plus size={14} /><span>Open PR<span className="sr-only"> by URL</span></span>
+                  </Button>}
+                </>}
+              </div>
+            </div>
+            <div className="queue-view-row">
+              {section === 'saved' ? (
+                <div className="queue-views saved-filters" role="group" aria-label="Saved review filters">
+                  {savedFilters.map(filter => <button key={filter} type="button" className="queue-view"
+                    aria-pressed={savedFilter === filter} onClick={() => {
+                      setSavedFilter(filter);
+                      setPreviewId(undefined);
+                      setShowNarrowPreview(false);
+                    }}>{filter}<span className="queue-view-count">{library.counts[filter]}</span></button>)}
+                </div>
+              ) : !activeQueueView && QUEUE_VIEW_IDS.includes(section) ? (
                 <div className="queue-views" role="group" aria-label="Review queue view">
                   {QUEUE_VIEWS.map((view) => (
                     <button key={view.id} type="button" className="queue-view" aria-pressed={section === view.id} title={view.title}
@@ -2734,9 +2944,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   ))}
                 </div>
               ) : <p>
-                  {section === 'saved'
-                    ? 'Saved AI explanations, ready to resume.'
-                    : section === 'all'
+                  {section === 'all'
                       ? activeQueueView ? 'Your saved filters and sort order.' : 'Requested reviews, updates since your review, and work that blocks others.'
                     : section === 'response' ? 'Your PRs with changes requested or unresolved feedback from others.'
                     : section === 'starred' ? 'Your starred PRs, saved on this computer. Stacks stay together.'
@@ -2746,30 +2954,20 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         ? 'Your review requests. Changed PRs appear under Changed since explanation.'
                         : 'PR content or stack changes since your saved AI explanation.'}
               </p>}
-              {section === 'requested' && !activeQueueView && (
-                <TeamRequestsNote
-                  surface="review-requests"
-                  showsTeamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
-                />
+              {section !== 'saved' && prefs && !loading && (
+                <button type="button" className="queue-briefings-toggle" aria-controls={briefingFilterId}
+                  aria-expanded={briefingFiltersOpen} onClick={() => setBriefingFiltersOpen(value => !value)}>
+                  <BookOpen size={14} /> Briefings <ChevronDown size={12} />
+                </button>
               )}
             </div>
-            <div className="flex items-center gap-2">
-              <PrFreshness className="queue-freshness" queue checkedAt={queue.sync?.checkedAt} refreshing={!!storeStatus.saved} />
-              <button
-                className="workbench-icon"
-                aria-label="Refresh queue"
-                title="Update the queue from GitHub. Follow progress in Activity."
-                disabled={refreshing}
-                onClick={() => void refresh(true)}
-              >
-                <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
-              </button>
-              {!emptyStart && <Button size="sm" disabled={openingPr} onClick={() => { setShowUrl((v) => !v); setUrlError(''); }}>
-                Open PR by URL <ArrowRight size={14} />
-              </Button>}
-            </div>
+            {section === 'requested' && !activeQueueView && (
+              <TeamRequestsNote
+                surface="review-requests"
+                showsTeamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
+              />
+            )}
           </div>}
-          {showUrl && !emptyStart && prForm}
           {error && (
             <div className="workbench-notice error" role="alert">
               <AlertCircle size={16} />
@@ -2788,7 +2986,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               )}
             </div>
           )}
-          {!newWorkspace && <div className="queue-filters">
+          {!newWorkspace && <div className="queue-filters queue-list-filters">
             <label className="queue-search">
               <Search size={15} />
               <input
@@ -2797,6 +2995,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' || e.key === 'Enter') {
                     e.preventDefault();
+                    if (section === 'saved') {
+                      focusSavedRow(saved[0]);
+                      return;
+                    }
                     const first = orderedItems.at(0);
                     if (first) {
                       pendingRowFocus.current = first.subject.id;
@@ -2808,18 +3010,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     searchInput.current?.blur();
                   }
                 }}
-                placeholder={section === 'saved' ? 'Search saved reviews…' : 'Title, #number, author, or repo…'}
+                placeholder={section === 'saved' ? 'Search saved reviews…' : 'Search queue…'}
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  if (section === 'saved') { setPreviewId(undefined); setShowNarrowPreview(false); }
+                  setQuery(e.target.value);
+                }}
               />
+              {!query && <kbd aria-hidden="true">/</kbd>}
             </label>
-            {section !== 'saved' && (
+            {section === 'saved' ? (
+              <SearchableSelect label="Filter saved repository" repositoryOptions value={savedRepo}
+                onValueChange={repo => { setSavedRepo(repo); setPreviewId(undefined); setShowNarrowPreview(false); }}
+                options={[{ value: 'all', label: 'All repositories' }, ...library.repositories.map(value => ({ value, label: value }))]} />
+            ) : (
               <SearchableSelect
                 label="Filter repository"
                 repositoryOptions
-                value={repo}
-                onValueChange={setRepo}
-                options={[{ value: 'all', label: 'All repositories' }, ...repos.map(r => ({ value: r, label: r }))]}
+                value={filters.repos?.length ? '' : repo}
+                triggerLabel={filters.repos?.length ? `Repositories · ${filters.repos.length}` : undefined}
+                onValueChange={value => value === 'multiple' ? setReviewTask('repos') : setRepo(value)}
+                options={[{ value: 'all', label: 'All repositories' }, { value: 'multiple', label: 'Choose multiple…' }, ...repos.map(r => ({ value: r, label: r }))]}
               />
             )}
             {section !== 'saved' && (
@@ -2856,7 +3067,26 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               </Popover.Root>
             )}
             <PrListSortControl value={section === 'saved' ? savedSort : filters.sort} onChange={changeSort} savedReviews={section === 'saved'} disabled={viewBusy} />
+            {section === 'saved' && <button className="workbench-icon queue-density" aria-pressed={narrowSaved ? showNarrowPreview : previewEnabled}
+              aria-label="Saved review preview" title="Toggle saved review preview" onClick={() => {
+                if (narrowSaved) {
+                  setShowNarrowPreview(!showNarrowPreview);
+                  setPreviewEnabled(true);
+                } else setPreviewEnabled(!previewEnabled);
+              }}><PanelRight size={16} /></button>}
             {section !== 'saved' && <QueueGroupControl value={filters.groupBy} onChange={groupBy => updateFilters({ groupBy })} disabled={viewBusy} />}
+            {section !== 'saved' && (
+              <button type="button" className="queue-filter-toggle queue-row-density" aria-pressed={dense}
+                aria-label="Dense queue rows" title={dense ? 'Switch to Compact (two lines)' : 'Switch to Dense (one line)'}
+                onClick={toggleDensity}>
+                {dense ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}<span>{dense ? 'Dense' : 'Compact'}</span>
+              </button>
+            )}
+            {section !== 'saved' && (
+              <button type="button" className="workbench-icon queue-density" aria-pressed={showSummaries}
+                aria-label="Inline summaries" aria-keyshortcuts="d" title={showSummaries ? 'Hide inline summaries (D)' : 'Show inline summaries (D)'}
+                onClick={toggleSummaries}><AlignLeft size={16} /></button>
+            )}
             {section !== 'saved' && auth?.authenticated && (
               <EntryActions label="Review queue actions" groups={[[{
                 label: 'Mark visible PRs as read',
@@ -2875,8 +3105,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <button type="button" className="workbench-icon" aria-label="Clear entry selection" title="Clear selection · Escape"
                 onClick={() => { selection.clear(); rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }); }}><X size={15} /></button>
             </div> : <span
-              className="queue-count"
-              aria-live="polite"
+              className="queue-count sr-only"
                 title={
                   section === 'saved'
                 ? 'AI explanations saved on this computer'
@@ -2887,8 +3116,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </span>}
           </div>}
           {!newWorkspace && section !== 'saved' && prefs && !loading && (
-            <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
-              onChange={chooseBriefing} onSettings={openBriefingSettings} />
+            <div id={briefingFilterId} hidden={!briefingFiltersOpen}>
+              <BriefingStatusChips counts={briefingCounts} value={filters.briefing} budget={briefingBudget}
+                onChange={chooseBriefing} onSettings={openBriefingSettings} />
+            </div>
           )}
           {section !== 'saved' && filterCount > 0 && (
             <div className="queue-active-filters">
@@ -2912,14 +3143,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {section !== 'saved' && filters.involvement === 'response' && auth?.login && <ResponseFilterStatus account={auth.login} members={responseMembers} incomplete={responseIncomplete} onUpdated={refreshResponseQueue} onUnavailableChange={setResponseUnavailable} />}
           {section !== 'saved' && (
             <p className="sr-only" id="queue-keyboard-help">
-                <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>/</kbd>{' '}
+                <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>d</kbd> toggle summaries · <kbd>/</kbd>{' '}
                 search · Shift-click or Shift+arrows select a range · Command/Control-click titles opens tabs; click row backgrounds to toggle selection · Command/Control+A selects all · Escape clears selection
             </p>
           )}
           <div className="queue-content">
               <section
                 className="queue-list"
-                aria-label="Review queue"
+                data-density={section === 'saved' ? undefined : dense ? 'dense' : 'compact'}
+                aria-label={savedView ? 'Saved reviews' : 'Review queue'}
                 ref={attachQueueScroll}
                 onScroll={(event) => {
                   // Rows passing under a still pointer are not hovers.
@@ -2954,7 +3186,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   focusOnMount={showGettingStarted}
                   settingsOpen={settings}
                   localMode={localMode}
-                  prForm={inlineUrl || showUrl ? prForm : null}
+                  prForm={emptyStart && (inlineUrl || showUrl) ? prForm : null}
                   onSignIn={githubConnection ? () => setAuthOpen(true) : undefined}
                   onSetup={onboarding.ready && !onboarding.state.paused ? onboarding.start : undefined}
                   githubLogin={auth?.authenticated ? auth.login : null}
@@ -2962,7 +3194,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onSettings={() => openSettings('integrations')}
                   onRepositories={() => openSettings('repositories')}
                   onOpenPr={showPrField}
-                  onLocal={() => setLocalOpen(true)}
+                  onLocal={() => setReviewTask('local')}
                   onDismiss={() => void dismissGettingStarted().then(() => {
                     requestAnimationFrame(() => searchInput.current?.focus());
                   })}
@@ -2972,26 +3204,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 <LoadingState title="Loading review queue…" />
               ) : section === 'saved' ? (
                 saved.length ? (
-                  <VirtualSavedReviews entries={saved} scrollElement={queueScrollElement} renderRow={savedRow} />
+                  <VirtualSavedReviews entries={saved} focusRequest={focusSaved} scrollElement={queueScrollElement} renderRow={savedRow} />
                 ) : (
                   <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined}>
                     <WorkbenchIcon name="history" size={24} />
-                    <h2>{query ? 'No matching saved reviews' : 'No saved reviews yet'}</h2>
-                    <p>
-                      {query
-                        ? 'Try another title or clear the search.'
-                        : 'Guided reviews are saved on this computer so you can return to them.'}
-                    </p>
-                    <Button variant="outline" size="sm" onClick={() => (query ? setQuery('') : showPrField())}>
-                      {query ? 'Clear search' : 'Open a pull request'}
+                    <h2>{savedFiltered ? 'No matching saved reviews' : 'No saved reviews yet'}</h2>
+                    <p>{savedFiltered ? 'Try another title or clear the filters.' : 'Guided reviews are saved on this computer so you can return to them.'}</p>
+                    <Button variant="outline" size="sm" onClick={savedFiltered ? resetSaved : showPrField}>
+                      {savedFiltered ? 'Clear filters' : 'Open a pull request'}
                     </Button>
-                    {!query && <Button size="sm" variant="ghost" onClick={importReview}>
-                      <Upload size={15} /> Import review
-                    </Button>}
                   </div>
                 )
               ) : items.length ? (
                   <VirtualReviewQueue
+                    dense={dense}
+                    showSummaries={showSummaries}
                     items={orderedItems}
                     groups={queueLayout.grouping}
                     onToggleGroup={toggleGroup}
@@ -3018,6 +3245,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                           ? 'Your GitHub queue is not connected'
                           : section !== 'all'
                             ? 'No PRs in this view'
+                            : needsRepositories ? 'Choose repositories'
+                            : caughtUp ? 'You’re caught up'
                             : 'No pull requests in your queue'}
                   </h2>
                   <p>
@@ -3032,10 +3261,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             : 'Connect GitHub above, or review local changes from the sidebar.'
                           : section !== 'all'
                             ? 'Try the full review queue to see other changes.'
+                            : needsRepositories ? 'Follow a repository to see its open pull requests here. You can also open a PR by URL.'
                             : normalizePrInactivityDays(prefs?.prInactivityDays)
                               ? 'No PRs match your filters and repository inactivity settings. Starred PRs are included. Adjust Settings, or open a PR by URL.'
+                              : caughtUp ? 'No open pull requests match your queue settings. You can check again or open a PR by URL.'
                               : 'Open a pull request by URL, or add repositories to follow in Settings. Dependabot PRs are hidden by default.'}
                   </p>
+                  {needsRepositories && <Button size="sm" onClick={() => openSettings('repositories')}>Choose repositories</Button>}
+                  {caughtUp && <Button size="sm" variant="outline" disabled={refreshing} onClick={() => void refresh(true)}>
+                    <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} /> Check again
+                  </Button>}
                   <Button
                     variant="outline"
                     size="sm"
@@ -3046,7 +3281,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                       else if (filterCount > 0) {
                         resetFilters();
                       } else if (section !== 'all') resetFilters();
-                      else if (!auth?.authenticated) setLocalOpen(true);
+                      else if (!auth?.authenticated) setReviewTask('local');
                       else openSettings();
                     }}
                   >
@@ -3074,225 +3309,266 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </details>
               )}
             </section>
+            {section === 'saved' && previewEnabled && (!narrowSaved || showNarrowPreview) && previewEntry && savedGroup && !loading && !subjectOpen && !hidden && !tool && (
+              <div className="saved-inspector">
+                <SavedPreview key={previewEntry.id} entry={previewEntry} group={savedGroup} actions={savedActions}
+                  choose={entry => setPreviewId(entry.id)}
+                  close={() => {
+                    if (!narrowSaved) setPreviewEnabled(false);
+                    setShowNarrowPreview(false);
+                    setFocusSaved({ id: savedHead.id });
+                  }} />
+              </div>
+            )}
             {selectedItem && items.some((i) => i.subject.id === selected) && section !== 'saved' && (
               <aside className="briefing-panel" aria-label="Change briefing">
                 <div className="briefing-top">
-                  <h2><SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />{selectedItem.subject.title}</h2>
-                  <button className="workbench-icon" aria-label="Close briefing" onClick={() => setSelected(null)}>
+                  <BookOpen size={14} /> Briefing
+                  <span className="briefing-position">{selectedPosition >= 0 && `${selectedPosition + 1} / ${orderedItems.length}`}</span>
+                  <button type="button" className="workbench-icon" aria-label="Previous briefing" title="Previous briefing (K)"
+                    disabled={selectedPosition <= 0} onClick={() => moveSelection(-1)}><ArrowUp size={15} /></button>
+                  <button type="button" className="workbench-icon" aria-label="Next briefing" title="Next briefing (J)"
+                    disabled={selectedPosition < 0 || selectedPosition >= orderedItems.length - 1} onClick={() => moveSelection(1)}><ArrowDown size={15} /></button>
+                  <button className="workbench-icon" aria-label="Close briefing" title="Close briefing (Esc)" onClick={closeBriefing}>
                     <X size={16} />
                   </button>
                 </div>
-                <div className="briefing-actions">
-                    <Button size="sm" onClick={() => activate(selectedItem)}>
-                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
-                    <ArrowRight size={14} />
-                  </Button>
-                    {selectedItem.review?.status === 'completed' && (
-                      <button
-                        onClick={() => {
-                          if (selectedItem.review) void open(selectedItem.review);
-                        }}
-                      >
-                        {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
-                          ? 'Open previous explanation'
-                          : 'Open AI explanation'}
-                      </button>
-                    )}
-                </div>
-                {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
-                  <section className="saved-briefing" aria-label="Saved review summary">
-                    <h3>From saved review</h3>
-                    <p className="text-xs text-muted-foreground">
-                      Saved {timeAgo(fallbackReview.savedAt)} ·{' '}
-                      {fallbackReview.snapshot
-                        ? fallbackReview.snapshot.fingerprint === fingerprint(selectedItem.subject)
-                          ? 'Matches the last queue update; latest changes are not verified.'
-                          : 'The queue has changed since this review.'
-                        : 'Could not check whether this explanation includes the latest changes.'}
-                    </p>
-                    <Markdown className="briefing-summary">
-                      {savedSummary?.id === fallbackReview.id ? savedSummary.summary : (fallbackReview.summary ?? '')}
-                    </Markdown>
-                    {savedSummary?.id === fallbackReview.id && savedSummary.focus && (
-                      <>
-                        <h3>Where to focus</h3>
-                        <Markdown className="briefing-summary">{savedSummary.focus}</Markdown>
-                      </>
-                    )}
-                  </section>
-                )}
-                {selectedItem.briefing?.status === 'ready' ? (
-                  <>
+                <div ref={briefingBody} className="briefing-body">
+                  <h2>{selectedItem.subject.title}</h2>
+                  <div className="briefing-identity">
+                    <SubjectIcon kind={selectedItem.subject.kind === 'stack' ? 'stack' : 'pr'} pr={selectedItem.subject.members[0]} />
+                    {selectedItem.subject.kind === 'stack' ? `${selectedItem.subject.members.length} PRs` : `#${selectedItem.subject.members[0].number}`}
+                    {' · '}{[...new Set(selectedItem.subject.members.map(m => m.repo))].join(', ')}
+                    {' · '}{[...new Set(selectedItem.subject.members.map(m => m.author))].join(', ')}
+                  </div>
+                  {matchingCount !== undefined && matchingCount < selectedItem.subject.members.length && (
+                    <p className="queue-stack-matches">{matchingCount} of {selectedItem.subject.members.length} PRs match</p>
+                  )}
+                  {!!selectedItem.snoozedUrls?.length && <p className="queue-stack-matches">{selectedItem.snoozedUrls.length} of {selectedItem.subject.members.length} PRs snoozed</p>}
+                  {Object.entries(selectedItem.back ?? {}).map(([url, back]) => back && (
+                    <p key={url} className="queue-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(back)}</p>
+                  ))}
+                  {fallbackReview && (savedSummary?.id === fallbackReview.id || fallbackReview.summary) && (
+                    <section className="saved-briefing" aria-label="Saved review summary">
+                      <h3>From saved review</h3>
+                      <p className="text-xs text-muted-foreground">
+                        Saved {timeAgo(fallbackReview.savedAt)} ·{' '}
+                        {fallbackReview.snapshot
+                          ? fallbackReview.snapshot.fingerprint === fingerprint(selectedItem.subject)
+                            ? 'Matches the last queue update; latest changes are not verified.'
+                            : 'The queue has changed since this review.'
+                          : 'Could not check whether this explanation includes the latest changes.'}
+                      </p>
+                      <Markdown className="briefing-summary">
+                        {savedSummary?.id === fallbackReview.id ? savedSummary.summary : (fallbackReview.summary ?? '')}
+                      </Markdown>
+                      {savedSummary?.id === fallbackReview.id && savedSummary.focus && (
+                        <>
+                          <h3>Where to focus</h3>
+                          <Markdown className="briefing-summary">{savedSummary.focus}</Markdown>
+                        </>
+                      )}
+                    </section>
+                  )}
+                  {selectedItem.briefing?.status === 'ready' ? (
                     <Markdown className="briefing-summary">{selectedItem.briefing.summary ?? ''}</Markdown>
-                    {!!selectedItem.briefing.systems?.length && (
-                      <>
-                        <h3>Affected systems</h3>
-                        <div className="briefing-tags">
-                          {selectedItem.briefing.systems.map((s) => (
-                            <span key={s}>{s}</span>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                    {!!selectedItem.briefing.priorities?.length && (
-                      <>
-                        <h3>Where to focus</h3>
-                        <ul>
-                          {selectedItem.briefing.priorities.map((p) => (
-                            <li key={p}>{p}</li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <div className="briefing-status">
-                    <p>
-                      {selectedItem.briefing?.status === 'generating'
-                        ? 'Generating briefing…'
-                        : selectedItem.briefing?.status === 'failed'
-                          ? 'Briefing failed.'
-                          : selectedItem.briefing?.status === 'cancelled'
-                            ? 'Briefing cancelled. Retry it from Activity.'
-                            : selectedItem.briefing?.status === 'paused'
-                              ? selectedItem.briefing.pauseReason === 'filter'
-                                ? 'Automatic briefing paused: outside your current filters.'
-                                : selectedItem.briefing.pauseDetail ?? 'Briefing is paused. Check Activity or briefing settings for details.'
-                              : selectedItem.briefing?.status === 'queued' ? 'Briefing queued.' : 'No briefing yet.'}
-                    </p>
-                    {selectedItem.briefing?.status === 'failed' && selectedItem.briefing.error && (
-                      <details className="status-diagnostics">
-                        <summary>Technical details</summary>
-                        <p>{selectedItem.briefing.error}</p>
-                      </details>
-                    )}
-                    {selectedItem.briefing?.status === 'paused' && (
-                      <button onClick={() => openSettings()}>Manage briefings</button>
-                    )}
-                    {selectedItem.briefing?.status === 'failed' && (
-                      <button
-                        onClick={() =>
-                          void window.electronAPI
-                            .workbenchBriefing(selectedItem.subject.id)
-                            .then(next => workbenchStore.apply(next))
-                            .catch((e: unknown) => setError(String(e)))
-                        }
-                      >
-                        Retry briefing
+                  ) : (
+                    <div className="briefing-status">
+                      <p>
+                        {selectedItem.briefing?.status === 'generating'
+                          ? 'Generating briefing…'
+                          : selectedItem.briefing?.status === 'failed'
+                            ? 'Briefing failed.'
+                            : selectedItem.briefing?.status === 'cancelled'
+                              ? 'Briefing cancelled. Retry it from Activity.'
+                              : selectedItem.briefing?.status === 'paused'
+                                ? selectedItem.briefing.pauseReason === 'filter'
+                                  ? 'Automatic briefing paused: outside your current filters.'
+                                  : selectedItem.briefing.pauseDetail ?? 'Briefing is paused. Check Activity or briefing settings for details.'
+                                : selectedItem.briefing?.status === 'queued' ? 'Briefing queued.' : 'No briefing yet.'}
+                      </p>
+                      {selectedItem.briefing?.status === 'failed' && selectedItem.briefing.error && (
+                        <details className="status-diagnostics">
+                          <summary>Technical details</summary>
+                          <p>{selectedItem.briefing.error}</p>
+                        </details>
+                      )}
+                      {selectedItem.briefing?.status === 'paused' && (
+                        <button onClick={() => openSettings()}>Manage briefings</button>
+                      )}
+                      {selectedItem.briefing?.status === 'failed' && (
+                        <button
+                          onClick={() =>
+                            void window.electronAPI
+                              .workbenchBriefing(selectedItem.subject.id)
+                              .then(next => workbenchStore.apply(next))
+                              .catch((e: unknown) => setError(String(e)))
+                          }
+                        >
+                          Retry briefing
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {selectedItem.subject.kind === 'stack' && (
+                    <div className="briefing-signals"><SubjectSignalWords subject={selectedItem.subject} account={statusAccount} /></div>
+                  )}
+                  <div className="briefing-stack-heading">
+                    <h3>{selectedItem.subject.kind === 'stack' ? 'Stack order' : 'Pull request'}</h3>
+                    {selectedItem.subject.kind === 'stack' && (
+                      <button type="button" aria-expanded={showMemberStatus} aria-controls={stackMembersId}
+                        onClick={() => setShowMemberStatus(value => !value)}>
+                        {showMemberStatus ? 'Hide details' : 'Show details'}
                       </button>
                     )}
                   </div>
-                )}
-                {briefingSelection && (
-                  <p className="briefing-model" aria-label="Briefing model">
-                    Briefing model: {briefingModelLabel}
-                  </p>
-                )}
-                <h3>{selectedItem.subject.kind === 'stack' ? 'PRs in this stack' : 'Pull request'}</h3>
-                <div className="stack-members">
-                  {selectedItem.subject.members.map((m, i) => (
-                    <div key={m.url} className="stack-member">
-                      <span className="stack-step">{i + 1}</span>
-                      <div>
-                        <a
-                          href={m.url}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            void window.electronAPI.openExternal(m.url);
-                          }}
-                        >
-                          <SubjectIcon kind="pr" pr={m} decorative />#{m.number} {m.title}
-                        </a>
-                        <PrLabels members={[m]} />
-                        <p>
-                          {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state === 'open' ? 'Open' : 'Closed'} ·{' '}
-                          {/* The row's own words (components/QueueMetadata.tsx), from the same signals as its row. */}
-                          {statusErrors[m.url] && !statuses[m.url]
-                            ? 'Status unavailable'
-                            : <SubjectSignalWords subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={statusAccount} />}
-                        </p>
-                        {selectedItem.subject.edges
-                          .filter((edge) => edge.child === m.url)
-                          .map((edge) => (
-                            <p key={edge.parent} className="stack-dependency">
-                              Builds on{' '}
-                              <a
-                                href={edge.parent}
-                                onClick={(event) => {
-                                  event.preventDefault();
-                                  void window.electronAPI.openExternal(edge.parent);
+                  <div id={stackMembersId} className={`stack-members${selectedItem.subject.kind === 'stack' && !showMemberStatus ? ' briefing-members-compact' : ''}`}>
+                    {selectedItem.subject.members.map(m => (
+                      <div key={m.url} className="stack-member">
+                        <div className="briefing-member">
+                          <a
+                            title={m.title}
+                            href={m.url}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              void window.electronAPI.openExternal(m.url);
+                            }}
+                          >
+                            <SubjectIcon kind="pr" pr={m} decorative /><span className="briefing-number">#{m.number}</span> {m.title}
+                          </a>
+                          <PrLabels members={[m]} />
+                          <p>
+                            {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state === 'open' ? 'Open' : 'Closed'} ·{' '}
+                            {/* The row's own words (components/QueueMetadata.tsx), from the same signals as its row. */}
+                            {statusErrors[m.url] && !statuses[m.url]
+                              ? 'Status unavailable'
+                              : <SubjectSignalWords subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={statusAccount} />}
+                          </p>
+                          {selectedItem.subject.edges
+                            .filter((edge) => edge.child === m.url)
+                            .map((edge) => (
+                              <p key={edge.parent} className="stack-dependency">
+                                Builds on{' '}
+                                <a
+                                  href={edge.parent}
+                                  onClick={(event) => {
+                                    event.preventDefault();
+                                    void window.electronAPI.openExternal(edge.parent);
+                                  }}
+                                >
+                                  #{edge.parent.split('/').at(-1)}
+                                </a>
+                              </p>
+                            ))}
+                          {statusErrors[m.url] && (
+                            <div className="member-status-error" role="status">
+                              <p>{githubFailureMessage(statusErrors[m.url])}</p>
+                              <button onClick={() => setStatusAttempt((n) => n + 1)}>Retry status</button>
+                              <details className="status-diagnostics">
+                                <summary>Technical details</summary>
+                                <p>{statusErrors[m.url]}</p>
+                              </details>
+                            </div>
+                          )}
+                          {selectedItem.subject.kind === 'stack' && (
+                              <button className="briefing-member-open" title={`Open PR #${m.number}`}
+                                onClick={() => {
+                                  setError('');
+                                  setOpenedItem(focusStackPr(selectedItem, m));
                                 }}
                               >
-                                #{edge.parent.split('/').at(-1)}
-                              </a>
-                            </p>
-                          ))}
-                        {statusErrors[m.url] && (
-                          <div className="member-status-error" role="status">
-                            <p>{githubFailureMessage(statusErrors[m.url])}</p>
-                            <button onClick={() => setStatusAttempt((n) => n + 1)}>Retry status</button>
-                            <details className="status-diagnostics">
-                              <summary>Technical details</summary>
-                              <p>{statusErrors[m.url]}</p>
-                            </details>
-                          </div>
-                        )}
-                        {selectedItem.subject.kind === 'stack' && (
-                            <button
-                              onClick={() => {
-                            setError('');
-                                setOpenedItem(focusStackPr(selectedItem, m));
-                              }}
-                            >
-                            Open this PR
-                          </button>
-                        )}
+                                <span className="sr-only">Open this PR</span><ArrowRight size={14} />
+                              </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    ))}
+                  </div>
+                  {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.priorities?.length && (
+                    <>
+                      <h3>What to check</h3>
+                      <ul>
+                        {selectedItem.briefing.priorities.map((p) => (
+                          <li key={p}>{p}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {selectedItem.briefing?.status === 'ready' && !!selectedItem.briefing.systems?.length && (
+                    <>
+                      <h3>Affected systems</h3>
+                      <div className="briefing-tags">
+                        {selectedItem.briefing.systems.map((s) => (
+                          <span key={s}>{s}</span>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                  {briefingSelection && (
+                    <p className="briefing-model" aria-label="Briefing model">
+                      Briefing model: {briefingModelLabel}
+                    </p>
+                  )}
+                  {selectedItem.subject.warnings.map((w) => (
+                    <p className="workbench-notice" key={w}>
+                      {w}
+                    </p>
                   ))}
+                  <details className="grouping-controls">
+                    <summary>
+                      <Link2 size={14} />
+                      Correct stack grouping
+                    </summary>
+                    <p>
+                        A parent PR contains work that another PR builds on. Choose the dependent PR and paste its
+                        parent’s full GitHub URL.
+                    </p>
+                    <input
+                      aria-label="Parent PR URL"
+                      placeholder="Parent PR URL"
+                      value={parentUrl}
+                      onChange={(e) => setParentUrl(e.target.value)}
+                    />
+                    <SearchableSelect label="Dependent PR" value={childUrl} onValueChange={setChildUrl}
+                      placeholder="Choose dependent PR"
+                      options={selectedItem.subject.members.map(m => ({ value: m.url, kind: 'pr' as const, pr: m, label: `#${m.number} ${m.title}` }))}
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
+                      onClick={() => void correct('link')}
+                    >
+                      Link parent
+                    </Button>
+                    {selectedItem.subject.edges.map((e) => (
+                        <button
+                          key={e.child}
+                          disabled={grouping}
+                          onClick={() => void correct('unlink', e.parent, e.child)}
+                        >
+                        Separate #{e.child.split('/').at(-1)} from #{e.parent.split('/').at(-1)}
+                      </button>
+                    ))}
+                  </details>
                 </div>
-                {selectedItem.subject.warnings.map((w) => (
-                  <p className="workbench-notice" key={w}>
-                    {w}
-                  </p>
-                ))}
-                <details className="grouping-controls">
-                  <summary>
-                    <Link2 size={14} />
-                    Correct stack grouping
-                  </summary>
-                  <p>
-                      A parent PR contains work that another PR builds on. Choose the dependent PR and paste its
-                      parent’s full GitHub URL.
-                  </p>
-                  <input
-                    aria-label="Parent PR URL"
-                    placeholder="Parent PR URL"
-                    value={parentUrl}
-                    onChange={(e) => setParentUrl(e.target.value)}
-                  />
-                  <SearchableSelect label="Dependent PR" value={childUrl} onValueChange={setChildUrl}
-                    placeholder="Choose dependent PR"
-                    options={selectedItem.subject.members.map(m => ({ value: m.url, kind: 'pr' as const, pr: m, label: `#${m.number} ${m.title}` }))}
-                  />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={grouping || !parentUrl.trim() || !selectedItem.subject.members.some(member => member.url === childUrl)}
-                    onClick={() => void correct('link')}
-                  >
-                    Link parent
+                <div className="briefing-actions">
+                  {selectedItem.review?.status === 'completed' && (
+                    <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
+                      <BookOpen size={14} />
+                      {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
+                        ? 'Open previous explanation' : 'Open AI explanation'}
+                    </Button>
+                  )}
+                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} onClick={() => activate(selectedItem)}>
+                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
+                    <ArrowRight size={14} />
                   </Button>
-                  {selectedItem.subject.edges.map((e) => (
-                      <button
-                        key={e.child}
-                        disabled={grouping}
-                        onClick={() => void correct('unlink', e.parent, e.child)}
-                      >
-                      Separate #{e.child.split('/').at(-1)} from #{e.parent.split('/').at(-1)}
-                    </button>
-                  ))}
-                </details>
+                  {briefingStar && <button className="workbench-icon briefing-star" title={briefingStar.label} aria-label={briefingStar.label}
+                    disabled={briefingStar.disabled} onClick={() => briefingStar.run()}><Star size={16} fill={briefingStarred ? 'currentColor' : 'none'} /></button>}
+                  {briefingStar && canSnooze(selectedItem.subject.members) && <button className="workbench-icon" title="Snooze (Z)" aria-label="Snooze this entry"
+                    onClick={() => snoozeEntries([selectedItem])}><AlarmClock size={16} /></button>}
+                </div>
               </aside>
             )}
           </div>
@@ -3394,17 +3670,57 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }}
         />
       )}
-      <LocalRepoDialog
-        open={localOpen}
-        onOpenChange={setLocalOpen}
-        providerStatus={localProvider}
-        onSetup={() => openSettings('integrations')}
-        onCheck={retryLocalProvider}
-        onSubmit={(localUrl, localTools) => {
-          setLocalOpen(false);
-          void start(localUrl, undefined, localTools.localTools);
-        }}
-      />
+      {prefs && !hidden && (reviewTask || (showUrl && !emptyStart && !prefillReviewId && !loading)) && (
+        <OpenReviewDialog
+          task={reviewTask ?? 'pr'}
+          onTask={next => {
+            setReviewTask(next);
+            if (!next) { setShowUrl(false); setUrlError(''); setUrl(''); }
+          }}
+          members={queueItems.flatMap(item => item.subject.members)}
+          statuses={statuses}
+          repositories={filters.repos ?? (repo === 'all' ? [] : [repo])}
+          onApply={selectedRepos => {
+            if (viewBusyRef.current) return;
+            leaveSubject();
+            setTool(null);
+            setSavedView(false);
+            const only = selectedRepos.length === 1 ? selectedRepos[0] : undefined;
+            updateFilters(only
+              ? { repo: repos.find(name => name.toLowerCase() === only) ?? only }
+              : { repo: 'all', repos: selectedRepos });
+            setReviewTask(undefined);
+            setShowUrl(false);
+            setUrlError('');
+          }}
+          authenticated={!!auth?.authenticated}
+          onAccount={() => setAuthOpen(true)}
+          inputRef={pickerInput}
+          initialUrl={url}
+          opening={openingPr}
+          error={urlError}
+          clearError={() => setUrlError('')}
+          onOpen={target => { setUrl(target); void openPrUrl(target); }}
+          prefs={prefs}
+          settingsOpen={settings}
+          onSetup={() => openSettings('integrations')}
+          onLocal={(localUrl, tools, provider) => {
+            const request = startRequest(localUrl, undefined, tools);
+            if (!request) return;
+            if (provider) {
+              const savedModel = prefs.localExplanationPreferences?.[localUrl.split('#')[0]];
+              const selection = savedModel?.provider === provider && savedModel.model ? savedModel : prefs;
+              Object.assign(request, normalizeModelSelection(provider, selection.model));
+              request.effort = selection.effort ?? prefs.effort;
+              request.explanationModelChosen = true;
+            }
+            setReviewTask(undefined);
+            setShowUrl(false);
+            setUrlError('');
+            void configureExplanations([request]);
+          }}
+        />
+      )}
     </div>
     </LocalPrLinksRefContext.Provider>
     </LocalPrLinksContext.Provider>

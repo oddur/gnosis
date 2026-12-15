@@ -9,8 +9,8 @@
  */
 export const EXPLANATION_SPLIT_KEY = 'gnosis-explanation-split:v1';
 
-/** The two columns' old 2fr / 3fr split. */
-export const DEFAULT_TEXT_SHARE = 0.4;
+/** Leave three fifths for code until the reviewer moves the separator. */
+export const DEFAULT_TEXT_SHARE = 0.41;
 export const MIN_TEXT_SHARE = 0.25;
 export const MAX_TEXT_SHARE = 0.7;
 /** Below this the prose wraps a few words a line. */

@@ -120,8 +120,8 @@ void app.whenReady().then(async () => {
     step = 'tools';
     // Tools › Snoozed lists it with when it wakes.
     await click('Snoozed');
-    await wait("document.querySelectorAll('.snoozed-pr-list li').length===1");
-    assert.match(await js<string>("document.querySelector('.snoozed-pr-wakes').textContent"), /^Wakes on new activity, or /);
+    await wait("document.querySelectorAll('.snoozed-pr-list .hidden-pr-row').length===1");
+    assert.match(await js<string>("document.querySelector('.hidden-pr-wake').getAttribute('aria-description')"), /^Wakes on new activity, or /);
     assert.ok(await js("!!document.querySelector('.snoozed-pr-list .pr-state-icon')"), 'PR names carry their state icon');
     await both('snoozed-view');
 
@@ -142,8 +142,8 @@ void app.whenReady().then(async () => {
     await choose('Next week');
     await wait("document.querySelectorAll('.queue-item').length===6");
     await click('Snoozed');
-    await wait("document.querySelectorAll('.snoozed-pr-list li').length===1");
-    assert.match(await js<string>("document.querySelector('.snoozed-pr-wakes').textContent"), /, or on a new review or review request$/);
+    await wait("document.querySelectorAll('.snoozed-pr-list .hidden-pr-row').length===1");
+    assert.match(await js<string>("document.querySelector('.hidden-pr-wake').getAttribute('aria-description')"), /, or on a new review or review request$/);
     await click('Unsnooze PR #152');
     await wait("document.querySelector('.snoozed-prs h2')?.textContent==='No snoozed PRs'");
     await both('snoozed-empty');
@@ -182,7 +182,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===6");
     assert.equal(await js('!!document.querySelector(".snoozed-prs")'), false);
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:${JSON.stringify({ source: 'notification', target: { kind: 'queue', section: 'snoozed' } })}}))`);
-    await wait("document.querySelectorAll('.snoozed-pr-list li').length===1");
+    await wait("document.querySelectorAll('.snoozed-pr-list .hidden-pr-row').length===1");
     win.setSize(640, 800);
     await wait('innerWidth<=640');
     await capture('snoozed-narrow-light');

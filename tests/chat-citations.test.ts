@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   CHAT_CITATION_INSTRUCTION,
+  answerBounds,
+  chatFileCitations,
+  patchExcerpt,
   citationFromIsland,
   citationLabel,
   hunkNewLines,
@@ -238,4 +241,31 @@ void test('an exact path wins over a stripped or suffix match', () => {
   assert.equal(pathOf('b/x.ts'), 'b/x.ts');
   assert.equal(pathOf('x.ts'), 'x.ts');
   assert.equal(pathOf('a/x.ts'), 'x.ts', 'A diff prefix is stripped when nothing matches exactly');
+});
+
+void test('the source reader lists only resolved prose citations in this answer’s reported context', () => {
+  const bounds = answerBounds({ 'src/worker.ts': [[2, 4]] }, () => ({ max: 100 }));
+  const text = [
+    '[worker.ts:2-3, src/worker.ts:2-3] [worker.ts:1] [queue.ts] [missing.ts] [https://example.com]',
+    '`[worker.ts:4]` [worker.ts:4](https://example.com) [README.md]',
+    '~~~ts',
+    '[worker.ts:4]',
+    '~~~',
+  ].join('\n');
+  assert.deepEqual(
+    chatFileCitations(text, files, bounds).map((c) => [c.path, c.startLine, c.endLine]),
+    [
+      ['src/worker.ts', 2, 3],
+      ['README.md', undefined, undefined],
+    ]
+  );
+});
+
+void test('excerpts preserve indentation and blank lines on the new side and refuse missing context', () => {
+  const patch = '@@ -1,2 +1,3 @@\n a\n-b\n+  updated\n+\n\\ No newline at end of file\n@@ -8 +9 @@\n-x\n+y';
+  assert.equal(patchExcerpt(patch, 1, 3), 'a\n  updated\n');
+  assert.equal(patchExcerpt(patch, 9, 9), 'y');
+  assert.equal(patchExcerpt(patch, 3, 9), undefined);
+  assert.equal(patchExcerpt(patch, 4, 4), undefined);
+  assert.equal(patchExcerpt(undefined, 1, 1), undefined);
 });

@@ -74,15 +74,17 @@ void app.whenReady().then(async () => {
     // Seek using mounted row indices rather than assuming a fixed pixel offset.
     await js(`(async()=>{
       const queue=document.querySelector('.queue-list');
-      queue.scrollTop=500*104;
+      const list=queue.querySelector('[data-queue-total]');
+      const step=()=>list.scrollHeight/Number(list.dataset.queueTotal);
+      queue.scrollTop=500*step();
       for(let attempt=0;attempt<30;attempt++){
         // timing-ok: poll (the seek loop re-checks for the target row)
         await new Promise(resolve=>setTimeout(resolve,50));
         if(document.querySelector('[data-queue-id="synthetic-500"]'))return;
-        const candidates=[...document.querySelectorAll('[data-index]')].filter(el=>Number(el.dataset.index)>0);
+        const candidates=[...list.querySelectorAll('[data-index][data-queue-id]')].filter(el=>Number(el.dataset.index)>0);
         candidates.sort((a,b)=>Math.abs(a.getBoundingClientRect().top-queue.getBoundingClientRect().top)-Math.abs(b.getBoundingClientRect().top-queue.getBoundingClientRect().top));
         const anchor=candidates[0];
-        if(anchor)queue.scrollTop+=(500-Number(anchor.dataset.index))*104;
+        if(anchor)queue.scrollTop+=(500-Number(anchor.dataset.index))*step();
       }
     })()`);
     await wait("!!document.querySelector('[data-queue-id=\"synthetic-500\"]')");
@@ -124,6 +126,9 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'queue-list');
     assert.ok(Math.abs(await js<number>("document.querySelector('.queue-list').scrollTop") - offset) < 2, 'Cache refresh retains scroll position');
     const coldOpen = await openOverview();
+    // Use the queue breadcrumb. Other header controls, including Snooze, precede it.
+    const backToQueue = `document.querySelector('.pr-summary-page .review-breadcrumbs button[title^="Back to "]')`;
+    await wait(`!!${backToQueue}?.checkVisibility()`);
     const returnFrames = await js<Array<{ rows: number; visible: number; loading: boolean }>>(`new Promise(resolve => {
       const frames = [];
       // Returning must use the queue already in memory, even if backend reads stall. Reads started while they stall
@@ -133,7 +138,7 @@ void app.whenReady().then(async () => {
       const originals = methods.map(name => window.electronAPI[name]);
       const stalled = [];
       methods.forEach((name, index) => { window.electronAPI[name] = (...args) => new Promise(resolve => stalled.push(() => resolve(originals[index](...args)))); });
-      document.querySelector('.pr-summary-page button').click();
+      ${backToQueue}.click();
       // timing-ok: measure (samples what each of 12 frames shows)
       function sample() {
         const queue = document.querySelector('.queue-list');
@@ -170,6 +175,9 @@ void app.whenReady().then(async () => {
     // Sync pushes: unchanged content must cost no rows and no reads; one changed entry costs one row.
     await js(`(()=>{const e=document.querySelector('[aria-label="Search PRs and stacks"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await wait("document.querySelectorAll('.queue-item').length>5");
+    // Inline summaries are opt-in. Show them before measuring a sync that changes only the briefing.
+    await js("document.querySelector('.queue-density[aria-pressed=false]')?.click()");
+    await wait("!!document.querySelector('.queue-density[aria-pressed=true]')");
     await js(`(()=>{
       window.counts={snapshots:0,reviews:0};
       const snapshot=window.electronAPI.workbenchSnapshot;
@@ -206,14 +214,16 @@ void app.whenReady().then(async () => {
     const withoutRevisions = await counts();
     assert.ok(withoutRevisions.snapshots <= 1 && withoutRevisions.reviews === 0 && withoutRevisions.rows === 0,
       'An unchanged push without revisions reads one snapshot and renders nothing: ' + JSON.stringify(withoutRevisions));
-    const changedId = await js<string>("document.querySelector('[data-queue-id] .queue-item').closest('[data-queue-id]').dataset.queueId");
+    const mountedRows = () => js<string[]>("Array.from(document.querySelectorAll('[data-queue-id]'), row => row.dataset.queueId)");
+    const beforeSync = await mountedRows();
+    const changedId = beforeSync[0];
     await js(`(()=>{window.resetCounts();const item=window.syntheticQueue.find(i=>i.subject.id===${JSON.stringify(changedId)});
       item.briefing={key:'fresh',status:'ready',summary:'Fresh briefing from sync',updatedAt:new Date().toISOString()};
       window.dispatchEvent(new Event('fixture-workbench-change'));})()`);
     await wait(`document.querySelector('[data-queue-id=${JSON.stringify(changedId)}]')?.textContent.includes('Fresh briefing from sync')`);
     await settle();
     const oneChanged = await counts();
-    assert.equal(oneChanged.rows, 1, 'Only the changed row renders: ' + JSON.stringify(oneChanged));
+    assert.equal(oneChanged.rows, 1, 'Only the changed row renders: ' + JSON.stringify({ ...oneChanged, beforeSync, afterSync: await mountedRows() }));
     assert.ok(oneChanged.snapshots <= 1 && oneChanged.reviews === 0, 'One changed entry reads one snapshot: ' + JSON.stringify(oneChanged));
     // Opening a PR and returning reveals the same queue: same row node, same scroll, no reload.
     // Rows on screen, by id, with their offset in the list's viewport.
@@ -221,7 +231,7 @@ void app.whenReady().then(async () => {
     await js(`window.keptRow=document.querySelector('[data-queue-id="synthetic-525"] .queue-row-main');window.keptRows=${onScreen};window.resetCounts();`);
     const secondOpen = await openOverview();
     console.log('Open PR to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
-    await js("document.querySelector('.pr-summary-page button').click()");
+    await js(`${backToQueue}.click()`);
     await wait("!document.querySelector('.pr-summary-page')&&!!document.querySelector('.queue-list')?.checkVisibility()");
     // Settled: any read returning started has landed in the counts, and the rows are drawn where they will stay.
     await settle();
@@ -243,7 +253,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-summary-page')");
     // Activity does not hide portaled content; the queue must hide its own popover.
     assert.equal(await js("!!document.querySelector('.queue-filter-popover')?.checkVisibility()"), false, 'A popover from the hidden queue is hidden');
-    await js("document.querySelector('.pr-summary-page button').click()");
+    await js(`${backToQueue}.click()`);
     await wait("!!document.querySelector('.queue-list')?.checkVisibility()");
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await js("document.querySelector('.queue-filter-popover [aria-label=\\'Close filters\\']')?.click()");

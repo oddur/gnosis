@@ -1242,6 +1242,9 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** An encrypted file's default name: the usual one names the repository and PR, which the encryption hides. */
+export const ENCRYPTED_EXPORT_FILE_NAME = 'explanation-encrypted.html';
+
 /** `<repo>-pr<N>-explanation.html`; a stack is named after its first PR. Safe on every platform. */
 export function exportFileName(meta: Pick<SnapshotMeta, 'repo' | 'prs'>): string {
   const repo = (meta.repo.split('/').pop() ?? 'explanation').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'repository';

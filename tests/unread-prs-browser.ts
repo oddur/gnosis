@@ -47,7 +47,20 @@ void app.whenReady().then(async () => {
     if (name === 'tooltip-dark') {
       await js("document.querySelector('.queue-item.is-unread .pr-unread-dot').scrollIntoView({block:'center'})");
       await wait("(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect())");
-      const point = await js<{ x: number; y: number }>("(()=>{const r=document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()");
+      const { point, target, panel, queue } = await js<{
+        point: { x: number; y: number }; target: string; panel?: DOMRect; queue: DOMRect;
+      }>(`(() => {
+        const dot = document.querySelector('.queue-item.is-unread .pr-unread-dot');
+        const r = dot.getBoundingClientRect();
+        const point = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        const hit = document.elementFromPoint(point.x, point.y);
+        return {
+          point, target: hit === dot ? 'unread' : hit?.outerHTML.slice(0, 140),
+          panel: document.querySelector('.briefing-panel')?.getBoundingClientRect().toJSON(),
+          queue: dot.closest('.queue-list').getBoundingClientRect().toJSON(),
+        };
+      })()`);
+      assert.equal(target, 'unread', JSON.stringify({ point, target, panel, queue }));
       win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
       await wait("!!document.querySelector('[role=tooltip]')");
     }
@@ -81,12 +94,31 @@ void app.whenReady().then(async () => {
     assert.equal(await js(unread(152)), 1, 'Selection is not a visit');
     await js("document.querySelector('.queue-disclosure').click()");
     assert.equal(await js("document.querySelectorAll('.queue-member.is-unread').length"), 1);
+    const checkUnreadAlignment = async () => {
+      const positions = await js<number[]>(`[...document.querySelectorAll('.queue-list .pr-unread-dot')].map(dot => {
+        const row = dot.closest('.queue-row, .queue-member');
+        const marker = dot.getBoundingClientRect();
+        const status = row.querySelector('.queue-status-line').getBoundingClientRect();
+        return Math.abs(marker.top + marker.height / 2 - status.top - status.height / 2);
+      })`);
+      assert.equal(positions.length, 3, 'Unread PR, stack and expanded member');
+      assert.ok(positions.every(offset => offset <= 1), 'Unread dots align with the status column');
+    };
+    await checkUnreadAlignment();
     await capture('queue-light');
     await js("document.querySelector('.queue-member.is-unread').scrollIntoView({block:'center'})");
     await capture('stack-members');
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 760);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await checkUnreadAlignment();
     await capture('queue-dark');
+    assert.ok(await js(`[...document.querySelectorAll('.queue-member')].every(row => {
+      const author = row.querySelector('.github-author').getBoundingClientRect();
+      const signals = row.querySelector('.queue-signals').getBoundingClientRect();
+      const labels = row.querySelector('.pr-labels:has(.pr-label)')?.getBoundingClientRect();
+      return author.right <= signals.left && (!labels?.width || (labels.left >= author.right && labels.right <= signals.left));
+    })`), 'Expanded stack labels and author badges stay clear of metadata and status in split view');
     await capture('tooltip-dark');
     win.setSize(640, 760);
     await wait(`innerWidth===${win.getContentSize()[0]}`);

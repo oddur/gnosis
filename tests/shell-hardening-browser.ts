@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, inspectActivity, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -89,14 +89,16 @@ void app.whenReady().then(async () => {
     const ran = await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(2200)');
     assert.ok(ran.some((r) => r.kind === 'interval' && r.ms === 2000), `The activity poll (ActivityDrawer's 2 s interval) ran: ${JSON.stringify(ran)}`);
     assert.equal(await js('window.reads'), 1, 'Slow activity polls are coalesced');
-    await js(
-      "(()=>{const buttons=[...document.querySelectorAll('.activity-actions button')].filter(b=>b.textContent==='Retry');buttons[0].click();buttons[0].click();buttons[1].click()})()"
-    );
+    await inspectActivity(win.webContents, 'first');
+    await js("(()=>{const retry=document.querySelector('.activity-actions .activity-primary');retry.click();retry.click()})()");
+    await inspectActivity(win.webContents, 'second');
+    await js("document.querySelector('.activity-actions .activity-primary').click()");
     await wait('window.actions.length===2');
     await js(
       "window.currentTasks[1].status='completed';window.currentTasks[1].canRetry=false;window.pendingActions.second()"
     );
     await wait("document.querySelectorAll('.activity-task[data-status=completed]').length===1");
+    await inspectActivity(win.webContents, 'first');
     assert.equal(
       await js("document.querySelector('.activity-task[data-status=failed] .activity-actions button').disabled"),
       true,
@@ -180,7 +182,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.global-command-results').textContent.includes('Dependency security update')");
     await capture('search-dark');
     await fill('> run slow');
-    await wait("document.querySelector('.global-command-preview h2')?.textContent==='Run slow action'");
+    await wait("document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')?.textContent.includes('Run slow action')");
+    assert.equal(await js("!!document.querySelector('.global-command-preview')"), false, 'Commands stay compact');
     await js(
       "(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Run action'));b.click();b.click()})()"
     );

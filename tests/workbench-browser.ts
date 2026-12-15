@@ -1,5 +1,5 @@
 import { normalizeSetup } from '../lib/onboarding';
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, setViewport, inspectActivity, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -93,6 +93,7 @@ void app.whenReady().then(async () => {
     await js('document.querySelector(\'.queue-disclosure[aria-label*="Introduce"]\').click()');
     assert.equal(await js("document.querySelectorAll('.queue-member').length"), 3);
     await capture('queue-light');
+    await click('Briefings');
     await click('Briefing settings');
     await wait("!!document.querySelector('#settings-briefing-limit')");
     assert.equal(await js("document.querySelector('#settings-briefing-limit').value"), '10');
@@ -109,10 +110,24 @@ void app.whenReady().then(async () => {
       'The capsule sits in the title bar, just before Search'
     );
     assert.equal(await js("Math.round(document.querySelector('.workspace-shell').getBoundingClientRect().bottom)===innerHeight"), true);
+    // Native Windows runners can clamp the initial window below the width that allows pinning.
+    await setViewport(window, 1280, 800);
     const toolbarY = await js("document.querySelector('.queue-toolbar').getBoundingClientRect().y");
     await js("document.querySelector('.activity-trigger').click()");
     await wait("document.querySelectorAll('.activity-task').length === 6");
     assert.equal(await js("document.querySelector('.queue-toolbar').getBoundingClientRect().y"), toolbarY);
+    await click('Pin activity');
+    await wait("!!document.querySelector('.activity-drawer[data-pinned]')");
+    await settleStill(window);
+    assert.ok(await js("document.querySelector('#main-content').getBoundingClientRect().right <= document.querySelector('.activity-drawer').getBoundingClientRect().left + 1"));
+    await click('Pin activity');
+    await wait("!!document.querySelector('.activity-drawer:not([data-pinned])')");
+    await window.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await laidOut();
+    await click('Failed 1');
+    await wait("document.querySelectorAll('.activity-task').length===1 && !!document.querySelector('.activity-task[data-status=failed] .activity-inspection')");
+    await click('All 6');
+    await inspectActivity(window.webContents, 'review:running');
     // A running explanation expands into its stages; other running work keeps its progress bar.
     assert.match(
       await js<string>(
@@ -120,10 +135,14 @@ void app.whenReady().then(async () => {
       ),
       /Write topics.*4 of 15/
     );
+    await js("document.querySelector('.activity-toggle[aria-expanded=true]').dispatchEvent(new KeyboardEvent('keydown',{key:'j',bubbles:true}))");
+    await wait(`document.activeElement?.closest('.activity-task')?.dataset.taskId==='exploration:running' && document.activeElement.ariaExpanded==='true'`);
+    assert.equal(await js("document.querySelectorAll('.activity-inspection').length"), 1);
     assert.equal(
       await js("document.querySelectorAll('.activity-list [role=progressbar]:not([aria-valuenow])').length"),
       1
     );
+    await inspectActivity(window.webContents, 'review:running');
     await capture('activity-light');
     await js("document.documentElement.classList.add('dark')");
     await capture('activity-dark');
@@ -134,10 +153,12 @@ void app.whenReady().then(async () => {
     // Having seen the results, only running work remains in the capsule.
     await wait("document.querySelector('.activity-capsule')?.getAttribute('aria-label')==='Activity: 2 running · 1 queued'");
     await js("document.querySelector('.activity-trigger').click()");
+    await inspectActivity(window.webContents, 'review:running');
     await js(
       "[...document.querySelectorAll('.activity-task')].find(t=>t.textContent.includes('Improve worker recovery')).querySelector('.activity-actions button').click()"
     );
     await wait("document.querySelector('.activity-summary')?.textContent.includes('1 running')");
+    await inspectActivity(window.webContents, 'review:failed');
     await click('Retry');
     await wait("document.querySelector('.activity-summary')?.textContent.includes('2 running')");
     await js(`document.querySelector('[aria-label="Close activity"]').click()`);
@@ -294,10 +315,12 @@ void app.whenReady().then(async () => {
       true
     );
     await capture('activity-narrow');
+    await inspectActivity(window.webContents, 'review:ready');
     await click('Open guided review');
     await wait("!!document.querySelector('.workbench-review') && !document.querySelector('.activity-drawer')");
 
     await js("document.querySelector('.activity-trigger').click()");
+    await inspectActivity(window.webContents, 'exploration:ready');
     await js(
       "[...document.querySelectorAll('.activity-actions button')].find(b=>b.textContent.trim()==='Open interactive explanation').click()"
     );
@@ -768,7 +791,7 @@ void app.whenReady().then(async () => {
     );
     assert.ok(
       await js(
-        "document.querySelector('.queue-title-line .pr-label[title*=\"Something is not working\"]').title.includes('#120')"
+        "document.querySelector('.queue-row .queue-meta .pr-label[title*=\"Something is not working\"]').title.includes('#120')"
       )
     );
     await js(
@@ -780,7 +803,9 @@ void app.whenReady().then(async () => {
         await js(`Array.from(document.querySelectorAll('.pr-label')).every(label => {
         const style = getComputedStyle(label);
         const lum = color => color.match(/[0-9.]+/g).slice(0,3).map(Number).map(c => { c /= 255; return c <= .04045 ? c/12.92 : ((c+.055)/1.055)**2.4; }).reduce((s,c,i) => s+c*[.2126,.7152,.0722][i],0);
-        const a=lum(style.color), b=lum(style.backgroundColor);
+        let surface=label;
+        while(surface.parentElement && getComputedStyle(surface).backgroundColor==='rgba(0, 0, 0, 0)') surface=surface.parentElement;
+        const a=lum(style.color), b=lum(getComputedStyle(surface).backgroundColor);
         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05) >= 4.5;
       })`),
         true

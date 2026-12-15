@@ -2,7 +2,7 @@ import { WorkspaceIcon } from './WorkspaceIcon';
 import { FileTypeIcon } from './FileTypeIcon';
 import { SubjectIcon } from './SubjectIcon';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronRight } from 'lucide-react';
 import { Popover } from 'radix-ui';
 import {
   Breadcrumb,
@@ -51,12 +51,14 @@ function Segment({ crumb, current = false }: { crumb: ReviewCrumb; current?: boo
 }
 
 /** A single-height location trail. Overflow keeps the origin and current content visible. */
-export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope: string }) {
+export function ReviewBreadcrumbs({ base, scope, compact = false }: { base: ReviewCrumb[]; scope: string; compact?: boolean }) {
   const detail = useReviewTrail(scope);
   const crumbs = [...base, ...detail];
   const container = useRef<HTMLElement>(null);
   const measure = useRef<HTMLOListElement>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [overflowing, setCollapsed] = useState(false);
+  const collapsed = compact || overflowing;
+  const subject = base.find((crumb) => crumb.id === 'subject');
   const [moreOpen, setMoreOpen] = useState(false);
   const count = useRef(crumbs.length);
   const shown = useRef(collapsed);
@@ -71,7 +73,7 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
       registerSettled('review-breadcrumbs', () => {
         const root = container.current,
           natural = measure.current;
-        if (!root?.isConnected || !natural || !root.checkVisibility()) return true;
+        if (compact || !root?.isConnected || !natural || !root.checkVisibility()) return true;
         const available = root.clientWidth,
           needed = natural.scrollWidth;
         // Within a pixel, rounding decides either way.
@@ -81,12 +83,12 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
           ? true
           : `the trail is ${shown.current ? 'collapsed' : 'in full'}, but its ${count.current} crumbs need ${needed}px of ${available}px`;
       }),
-    []
+    [compact]
   );
   useLayoutEffect(() => {
     const root = container.current,
       natural = measure.current;
-    if (!root || !natural) return;
+    if (compact || !root || !natural) return;
     // Widths are read once, so the first paint is right. Later widths come from the observer entries (the measuring
     // list is max-content wide) and the decision waits for the next frame, so neither a window resize nor a change of
     // crumbs reads layout here. Reading it as the PR tab changed forced a layout of the whole page in the click (#352).
@@ -109,10 +111,10 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, []);
+  }, [compact]);
   const visible = collapsed ? [crumbs[0], crumbs[crumbs.length - 1]] : crumbs;
   return (
-    <Breadcrumb ref={container} aria-label="Review location" className="review-breadcrumbs">
+    <Breadcrumb ref={container} aria-label="Review location" className="review-breadcrumbs" data-compact={compact || undefined}>
       <ol ref={measure} className="breadcrumb-measure" aria-hidden="true" inert>
         {crumbs.map((crumb) => (
           <li key={crumb.id}>
@@ -131,7 +133,9 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
                 <BreadcrumbItem className="breadcrumb-overflow">
                   <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
                     <Popover.Trigger aria-label="Show full review hierarchy" title="Show full review hierarchy">
-                      <BreadcrumbEllipsis />
+                      {compact && subject?.kind ? (
+                        <><SubjectIcon kind={subject.kind} pr={subject.pr} /><ChevronDown size={12} /></>
+                      ) : <BreadcrumbEllipsis />}
                     </Popover.Trigger>
                     <Popover.Portal>
                       <Popover.Content
@@ -180,7 +184,11 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
               </>
             )}
             <BreadcrumbItem>
-              <Segment crumb={crumb} current={index === visible.length - 1} />
+              {compact && index === 0 ? (
+                <button type="button" onClick={crumb.navigate} title={`Back to ${crumb.label}`}>
+                  <ArrowLeft size={15} /><span className="sr-only">{crumb.label}</span>
+                </button>
+              ) : <Segment crumb={crumb} current={index === visible.length - 1} />}
             </BreadcrumbItem>
           </Fragment>
         ))}

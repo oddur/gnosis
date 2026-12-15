@@ -1,3 +1,4 @@
+import { DeliveryHeader, DeliveryPreview, type DeliveryOptions } from './ExplanationDelivery';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Loader2, TriangleAlert } from 'lucide-react';
 import { Button } from './ui/button';
@@ -74,8 +75,11 @@ export function ShareLinkDialog({
   onOpenChange,
   review,
   version = '',
+  sessionOpen = open,
+  initialCode = 'diffs',
+  onSwitch,
   actions,
-}: {
+}: DeliveryOptions & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId'>;
@@ -91,7 +95,8 @@ export function ShareLinkDialog({
   const [waiting, setWaiting] = useState<ShareWebSignIn>();
   const [signingIn, setSigningIn] = useState(false);
   const [codeCopied, setCodeCopied] = useState(false);
-  const [code, setCode] = useState<SnapshotCode>('diffs');
+  const [selection, setCode] = useState<SnapshotCode>();
+  const code = selection ?? initialCode;
   const [expiry, setExpiry] = useState<Expiry>('none');
   const [preview, setPreview] = useState(false);
   const [previewTitle, setPreviewTitle] = useState('');
@@ -128,6 +133,14 @@ export function ShareLinkDialog({
     setCodeCopied(false);
   };
 
+  // Keep the draft and expiry across destinations, never across reviews or sessions.
+  useEffect(() => {
+    prefilled.current = false;
+    setPreview(false);
+    setPreviewTitle('');
+    setPreviewSummary('');
+    setExpiry('none');
+  }, [sessionOpen, review.reviewId]);
   // Opening, closing or another explanation: a new session, with no sign-in in progress and nothing of the last
   // explanation. A new version of the same explanation keeps the dialog's state: a link being made, or made, stays.
   useEffect(() => {
@@ -142,14 +155,9 @@ export function ShareLinkDialog({
     touched.current = false;
     setLinkCopied(false);
     setBuilt(undefined);
-    setPreview(false);
-    setPreviewTitle('');
-    setPreviewSummary('');
-    prefilled.current = false;
     if (!open) {
       setStatus(undefined);
-      setCode('diffs');
-      setExpiry('none');
+      setCode(undefined);
       return;
     }
     const done = finished.get(review.reviewId ?? '');
@@ -429,208 +437,207 @@ export function ShareLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !creating && onOpenChange(next)}>
-      <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : waiting ? 'waiting' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
-        <DialogHeader>
-          <DialogTitle>Share link</DialogTitle>
-          <DialogDescription>An encrypted link on gnosis.to. The key is in the link, so gnosis.to can’t read the explanation.</DialogDescription>
-        </DialogHeader>
-        {!status ? (
-          <LoadingIndicator announce={false}>Checking sign-in…</LoadingIndicator>
-        ) : prompt ? (
-          <div className="github-device-prompt" data-share-device="">
-            <p>Copy this code, open GitHub, then enter it to sign in to gnosis.to:</p>
-            <code aria-label="GitHub sign-in code" data-share-user-code="">
-              {prompt.userCode}
-            </code>
-            <div className="github-auth-actions">
-              <Button size="sm" data-share-open-github="" onClick={() => void latest.current.openExternal(prompt.verificationUri).catch((e: unknown) => setError(message(e)))}>
-                Open GitHub <ExternalLink size={14} aria-hidden="true" />
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                data-share-copy-code=""
-                onClick={() => {
-                  void navigator.clipboard.writeText(prompt.userCode).then(
-                    () => setCodeCopied(true),
-                    () => setError('Couldn’t copy the code. Select it and copy it yourself.')
-                  );
-                }}
-              >
-                {codeCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                {codeCopied ? 'Copied' : 'Copy code'}
-              </Button>
-            </div>
-            <p role="status">
-              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for you to approve on GitHub.
-            </p>
-            <p className="github-auth-hint">
-              Code expires at {new Date(prompt.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
-            </p>
-          </div>
-        ) : waiting ? (
-          <div className="github-device-prompt" data-share-waiting="">
-            <p role="status">
-              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for GitHub…
-            </p>
-            <p className="github-auth-hint">Approve in your browser. Gnosis opens again when you’re done.</p>
-            <div className="github-auth-actions share-link-signin-actions">
-              <Button size="sm" variant="outline" data-share-cancel-sign-in="" onClick={cancelFlow}>
-                Cancel sign-in
-              </Button>
-              <button type="button" className="workbench-help-link" data-share-use-code="" onClick={() => void signInWithCode()}>
-                Use a code instead
-              </button>
-            </div>
-          </div>
-        ) : !signedIn && status.error ? (
-          <div className="share-link-signin" data-share-locked="">
-            <p className="explanation-export-error" role="alert">
-              {status.error}
-            </p>
-            <p className="explanation-export-hint">Reset forgets the saved gnosis.to sign-in on this computer, so you can sign in again. Your links stay.</p>
-            <Button
-              variant="outline"
-              className="justify-self-start"
-              data-share-reset=""
-              onClick={() =>
-                void latest.current.resetSignIn().then(
-                  () => setStatus({ signedIn: false, login: null }),
-                  (e: unknown) => setError(message(e))
-                )
-              }
-            >
-              Reset gnosis.to sign-in
-            </Button>
-          </div>
-        ) : !signedIn ? (
-          <div className="share-link-signin" data-share-signed-out="">
-            <div className="explanation-export-hint share-link-why" data-share-why="">
-              <p>gnosis.to asks GitHub only who you are, with no access to your repositories or code. It uses that to keep your links under your account and to limit abuse.</p>
-              <p>
-                Gnosis encrypts the explanation on this computer, and only the link can decrypt it: anyone with the link can read it, and gnosis.to can’t recover a lost one.{' '}
-                <button type="button" className="workbench-help-link" data-share-learn-more="" onClick={() => void latest.current.openExternal(SHARE_DOCS_URL).catch((e: unknown) => setError(message(e)))}>
-                  Learn more
-                </button>
-              </p>
-            </div>
-            <div className="github-auth-actions share-link-signin-actions">
-              <Button disabled={signingIn} data-share-sign-in="" onClick={() => void signIn()}>
-                {signingIn ? 'Starting…' : 'Sign in with GitHub'}
-              </Button>
-              <button type="button" className="workbench-help-link" disabled={signingIn} data-share-use-code="" onClick={() => void signInWithCode()}>
-                Use a code instead
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <p className="share-link-account" data-share-account="">
-              Signed in as <strong>{status.login}</strong>
-              <button type="button" className="workbench-help-link" disabled={creating} data-share-sign-out="" onClick={() => void signOut()}>
-                Sign out
-              </button>
-            </p>
-            {status.plaintext && (
-              <p className="explanation-export-hint" data-share-plaintext="">
-                Saved without keychain encryption (unsigned build).
-              </p>
-            )}
-            <div className="explanation-export-fields">
-              <span id={`${id}-code`} className="explanation-diagrams-label">
-                Code
-              </span>
-              <ChoiceSwitch options={CODE_OPTIONS} value={code} onChange={setCode} labelledBy={`${id}-code`} attribute="data-code" disabled={creating} />
-              <span id={`${id}-expiry`} className="explanation-diagrams-label">
-                Expires
-              </span>
-              <ChoiceSwitch options={EXPIRY_OPTIONS} value={expiry} onChange={setExpiry} labelledBy={`${id}-expiry`} attribute="data-share-expiry" disabled={creating} />
-            </div>
-            <div className="explanation-export-encrypt">
-              <label className="explanation-export-encrypt-toggle">
-                <input type="checkbox" checked={preview} disabled={creating} data-share-preview="" onChange={(event) => setPreview(event.currentTarget.checked)} />
-                <span>Show title in link previews</span>
-              </label>
-              {preview ? (
-                <div className="explanation-export-own">
-                  <label htmlFor={`${id}-title`}>Title</label>
-                  <input id={`${id}-title`} value={previewTitle} maxLength={200} disabled={creating} data-share-preview-title="" onChange={(event) => setPreviewTitle(event.currentTarget.value)} />
-                  <label htmlFor={`${id}-summary`}>Summary</label>
-                  <input
-                    id={`${id}-summary`}
-                    value={previewSummary}
-                    maxLength={300}
-                    placeholder="Optional, one line"
-                    disabled={creating}
-                    data-share-preview-summary=""
-                    onChange={(event) => setPreviewSummary(event.currentTarget.value)}
-                  />
-                  <p className="explanation-export-hint">gnosis.to stores this text unencrypted, so chat apps can show it.</p>
-                </div>
-              ) : (
-                <p className="explanation-export-hint">Link previews say “Gnosis explanation · private”.</p>
-              )}
-            </div>
-            {pr && commentHint && (
-              <div className="explanation-export-encrypt" data-share-comment-option="">
-                <label className="explanation-export-encrypt-toggle">
-                  <input
-                    type="checkbox"
-                    checked={postComment}
-                    disabled={creating}
-                    data-share-post-comment=""
-                    onChange={(event) => {
-                      const on = event.currentTarget.checked;
-                      touched.current = true;
-                      setPostComment(on);
-                      setConfirmPublic(false);
-                      void latest.current.saveCommentChoice(pr.repo, on).catch(() => {});
+      <DialogContent className="share-link-dialog delivery-dialog" showCloseButton={!creating} data-share-state={!status ? 'loading' : prompt ? 'code' : waiting ? 'waiting' : signedIn ? 'signed-in' : status.error ? 'locked' : 'signed-out'}>
+        <DeliveryHeader mode="link" snapshot={snapshot} disabled={creating || signingIn}
+          switchTo={onSwitch && (() => { cancelFlow(); onSwitch(code); })} />
+        <div className="delivery-body">
+          <div className="delivery-form">
+            {!status ? (
+              <LoadingIndicator announce={false}>Checking sign-in…</LoadingIndicator>
+            ) : prompt ? (
+              <div className="github-device-prompt" data-share-device="">
+                <p>Copy this code, open GitHub, then enter it to sign in to gnosis.to:</p>
+                <code aria-label="GitHub sign-in code" data-share-user-code="">
+                  {prompt.userCode}
+                </code>
+                <div className="github-auth-actions">
+                  <Button size="sm" data-share-open-github="" onClick={() => void latest.current.openExternal(prompt.verificationUri).catch((e: unknown) => setError(message(e)))}>
+                    Open GitHub <ExternalLink size={14} aria-hidden="true" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-share-copy-code=""
+                    onClick={() => {
+                      void navigator.clipboard.writeText(prompt.userCode).then(
+                        () => setCodeCopied(true),
+                        () => setError('Couldn’t copy the code. Select it and copy it yourself.')
+                      );
                     }}
-                  />
-                  <span>Post the link as a comment on the PR</span>
-                </label>
-                {commentHint.confirm ? (
-                  <p className="explanation-export-warning" role="note" data-share-comment-public="">
-                    <TriangleAlert size={16} aria-hidden="true" />
-                    <span>{commentHint.text}</span>
+                  >
+                    {codeCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    {codeCopied ? 'Copied' : 'Copy code'}
+                  </Button>
+                </div>
+                <p role="status">
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for you to approve on GitHub.
+                </p>
+                <p className="github-auth-hint">
+                  Code expires at {new Date(prompt.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+                </p>
+              </div>
+            ) : waiting ? (
+              <div className="github-device-prompt" data-share-waiting="">
+                <p role="status">
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Waiting for GitHub…
+                </p>
+                <p className="github-auth-hint">Approve in your browser. Gnosis opens again when you’re done.</p>
+                <div className="github-auth-actions share-link-signin-actions">
+                  <Button size="sm" variant="outline" data-share-cancel-sign-in="" onClick={cancelFlow}>
+                    Cancel sign-in
+                  </Button>
+                  <button type="button" className="workbench-help-link" data-share-use-code="" onClick={() => void signInWithCode()}>
+                    Use a code instead
+                  </button>
+                </div>
+              </div>
+            ) : !signedIn && status.error ? (
+              <div className="share-link-signin" data-share-locked="">
+                <p className="explanation-export-error" role="alert">
+                  {status.error}
+                </p>
+                <p className="explanation-export-hint">Reset forgets the saved gnosis.to sign-in on this computer, so you can sign in again. Your links stay.</p>
+                <Button
+                  variant="outline"
+                  className="justify-self-start"
+                  data-share-reset=""
+                  onClick={() =>
+                    void latest.current.resetSignIn().then(
+                      () => setStatus({ signedIn: false, login: null }),
+                      (e: unknown) => setError(message(e))
+                    )
+                  }
+                >
+                  Reset gnosis.to sign-in
+                </Button>
+              </div>
+            ) : !signedIn ? (
+              <div className="share-link-signin" data-share-signed-out="">
+                <div className="explanation-export-hint share-link-why" data-share-why="">
+                  <p>gnosis.to asks GitHub only who you are, with no access to your repositories or code. It uses that to keep your links under your account and to limit abuse.</p>
+                  <p>
+                    Gnosis encrypts the explanation on this computer, and only the link can decrypt it: anyone with the link can read it, and gnosis.to can’t recover a lost one.{' '}
+                    <button type="button" className="workbench-help-link" data-share-learn-more="" onClick={() => void latest.current.openExternal(SHARE_DOCS_URL).catch((e: unknown) => setError(message(e)))}>
+                      Learn more
+                    </button>
+                  </p>
+                </div>
+                <div className="github-auth-actions share-link-signin-actions">
+                  <Button disabled={signingIn} data-share-sign-in="" onClick={() => void signIn()}>
+                    {signingIn ? 'Starting…' : 'Sign in with GitHub'}
+                  </Button>
+                  <button type="button" className="workbench-help-link" disabled={signingIn} data-share-use-code="" onClick={() => void signInWithCode()}>
+                    Use a code instead
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="explanation-export-fields">
+                  <span id={`${id}-code`} className="explanation-diagrams-label">
+                    Code
+                  </span>
+                  <ChoiceSwitch options={CODE_OPTIONS} value={code} onChange={setCode} labelledBy={`${id}-code`} attribute="data-code" disabled={creating} />
+                  <span id={`${id}-expiry`} className="explanation-diagrams-label">
+                    Expires
+                  </span>
+                  <ChoiceSwitch options={EXPIRY_OPTIONS} value={expiry} onChange={setExpiry} labelledBy={`${id}-expiry`} attribute="data-share-expiry" disabled={creating} />
+                </div>
+                <div className="explanation-export-encrypt">
+                  <label className="explanation-export-encrypt-toggle">
+                    <input type="checkbox" checked={preview} disabled={creating} data-share-preview="" onChange={(event) => setPreview(event.currentTarget.checked)} />
+                    <span>Show title in link previews</span>
+                  </label>
+                  {/* Reserve the same two lines in both states. Never show the PR title in a private preview. */}
+                  <div className="explanation-export-own">
+                    <label htmlFor={`${id}-title`}>Title</label>
+                    <input id={`${id}-title`} value={preview ? previewTitle : ''} maxLength={200} disabled={!preview || creating}
+                      placeholder={preview ? 'Required' : 'Gnosis explanation · private'} aria-invalid={preview && !titleText || undefined}
+                      data-share-preview-title="" onChange={event => setPreviewTitle(event.currentTarget.value)} />
+                    <label htmlFor={`${id}-summary`}>Summary</label>
+                    <input id={`${id}-summary`} value={preview ? previewSummary : ''} maxLength={300} disabled={!preview || creating}
+                      placeholder={preview ? 'Optional, one line' : 'Hidden'} data-share-preview-summary=""
+                      onChange={event => setPreviewSummary(event.currentTarget.value)} />
+                    <p className="explanation-export-hint">When enabled, gnosis.to stores the title and summary unencrypted so chat apps can show them.</p>
+                  </div>
+                </div>
+                {pr && commentHint && (
+                  <div className="explanation-export-encrypt" data-share-comment-option="">
+                    <label className="explanation-export-encrypt-toggle">
+                      <input
+                        type="checkbox"
+                        checked={postComment}
+                        disabled={creating}
+                        data-share-post-comment=""
+                        onChange={(event) => {
+                          const on = event.currentTarget.checked;
+                          touched.current = true;
+                          setPostComment(on);
+                          setConfirmPublic(false);
+                          void latest.current.saveCommentChoice(pr.repo, on).catch(() => {});
+                        }}
+                      />
+                      <span>Post the link as a comment on the PR</span>
+                    </label>
+                    {commentHint.confirm ? (
+                      <p className="explanation-export-warning" role="note" data-share-comment-public="">
+                        <TriangleAlert size={16} aria-hidden="true" />
+                        <span>{commentHint.text}</span>
+                      </p>
+                    ) : (
+                      <p className="explanation-export-hint" data-share-comment-hint="">
+                        {commentHint.text}
+                      </p>
+                    )}
+                    {postComment && commentHint.confirm && (
+                      <label className="explanation-export-kept">
+                        <input type="checkbox" checked={confirmPublic} disabled={creating} data-share-comment-confirm="" onChange={(event) => setConfirmPublic(event.currentTarget.checked)} />
+                        <span>Post it anyway</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+                {buildError && (
+                  <p className="explanation-export-error" role="alert">
+                    {buildError}
+                  </p>
+                )}
+                {!info ? (
+                  <p className="explanation-export-check" data-export-privacy="pending">
+                    <LoadingIndicator announce={false}>Checking whether the repository is private…</LoadingIndicator>
                   </p>
                 ) : (
-                  <p className="explanation-export-hint" data-share-comment-hint="">
-                    {commentHint.text}
+                  warnings.map((warning) => (
+                    <p key={warning} className="explanation-export-warning" role="note" data-share-private="">
+                      <TriangleAlert size={16} aria-hidden="true" />
+                      <span>{warning}</span>
+                    </p>
+                  ))
+                )}
+                <p className="share-link-account" data-share-account="">
+                  Signed in as <strong>{status.login}</strong>
+                  <button type="button" className="workbench-help-link" disabled={creating} data-share-sign-out="" onClick={() => void signOut()}>
+                    Sign out
+                  </button>
+                </p>
+                {status.plaintext && (
+                  <p className="explanation-export-hint" data-share-plaintext="">
+                    Saved without keychain encryption (unsigned build).
                   </p>
                 )}
-                {postComment && commentHint.confirm && (
-                  <label className="explanation-export-kept">
-                    <input type="checkbox" checked={confirmPublic} disabled={creating} data-share-comment-confirm="" onChange={(event) => setConfirmPublic(event.currentTarget.checked)} />
-                    <span>Post it anyway</span>
-                  </label>
-                )}
-              </div>
+              </>
             )}
-            {buildError && (
-              <p className="explanation-export-error" role="alert">
-                {buildError}
+            {error && (
+              <p className="explanation-export-error" role="alert" data-share-error="">
+                {error}
               </p>
             )}
-            {!info ? (
-              <p className="explanation-export-check" data-export-privacy="pending">
-                <LoadingIndicator announce={false}>Checking whether the repository is private…</LoadingIndicator>
-              </p>
-            ) : (
-              warnings.map((warning) => (
-                <p key={warning} className="explanation-export-warning" role="note" data-share-private="">
-                  <TriangleAlert size={16} aria-hidden="true" />
-                  <span>{warning}</span>
-                </p>
-              ))
-            )}
-          </>
-        )}
-        {error && (
-          <p className="explanation-export-error" role="alert" data-share-error="">
-            {error}
-          </p>
-        )}
+          </div>
+          {signedIn && !prompt && !waiting && <DeliveryPreview snapshot={snapshot} code={code} preview={{
+            mode: 'link', title: preview ? titleText : undefined, summary: preview ? previewSummary.trim() : undefined,
+            expiry: EXPIRY_OPTIONS.find(option => option.value === expiry)?.label ?? '', post: pr ? postComment : undefined,
+          }} />}
+        </div>
         <DialogFooter>
           <Button
             variant="outline"
@@ -644,7 +651,7 @@ export function ShareLinkDialog({
           </Button>
           {signedIn && !prompt && (
             <Button onClick={() => void create()} disabled={!ready} data-share-create="">
-              {creating ? 'Creating…' : !snapshot && !buildError ? 'Preparing…' : 'Create link'}
+              {creating ? 'Creating…' : !snapshot && !buildError ? 'Preparing…' : postComment ? 'Create link and post' : 'Create link'}
             </Button>
           )}
         </DialogFooter>

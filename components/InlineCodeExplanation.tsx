@@ -1,3 +1,4 @@
+import { BookOpen } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import type { InlineExplanation } from '../lib/types';
 import { SymbolCode, inlineCodeText } from './SymbolLink';
@@ -14,9 +15,12 @@ const components: Components = {
 export function InlineCodeExplanation({ explanation }: { explanation: InlineExplanation }) {
   return (
     <aside className="inline-code-explanation" aria-label="Code explanation">
-      <ReactMarkdown allowedElements={['p', 'code', 'strong', 'em']} unwrapDisallowed skipHtml components={components}>
-        {explanation.text}
-      </ReactMarkdown>
+      <BookOpen size={15} aria-hidden="true" />
+      <div>
+        <ReactMarkdown allowedElements={['p', 'code', 'strong', 'em']} unwrapDisallowed skipHtml components={components}>
+          {explanation.text}
+        </ReactMarkdown>
+      </div>
     </aside>
   );
 }

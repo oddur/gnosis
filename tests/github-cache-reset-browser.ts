@@ -46,6 +46,10 @@ void app.whenReady().then(async () => {
     await click('Integrations');
     await wait("!!document.querySelector('#preloading-title')");
   };
+  const closeSettings = async () => {
+    await js("document.querySelector('.settings-workbench [data-slot=dialog-close]').click()");
+    await wait("!document.querySelector('.settings-workbench') && !!document.querySelector('[data-workspace-active=true] .queue-list')");
+  };
   const click = (text: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.textContent.trim()===${JSON.stringify(text)}||e.getAttribute('aria-label')===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -211,18 +215,22 @@ void app.whenReady().then(async () => {
     await openIntegrations();
     await js(`${queueToggle}.click()`);
     await saved('p.prepareQueue === false');
+    // The queue subscribes to preload changes only while its workspace is active.
+    await closeSettings();
     await wait('window.queuePreloads.at(-1)===0');
     const sent = await js<number>(
       "(()=>{const n=window.queuePreloads.length;document.dispatchEvent(new Event('visibilitychange'));return n})()"
     );
     await wait(`window.queuePreloads.length>${sent}`);
     assert.equal(await js('window.queuePreloads.at(-1)'), 0, 'Nothing is prepared for queue position alone');
+    await openIntegrations();
     await js(`${queueToggle}.click()`);
     await saved('p.prepareQueue === true');
-    await wait('window.queuePreloads.at(-1)>0');
     // Leave the settings as they were.
     await js(`${toggle}.click()`);
     await saved('p.predictNavigation === true');
+    await closeSettings();
+    await wait('window.queuePreloads.at(-1)>0');
     console.log(
       'Cache reset Settings checks passed: Preloading controls, keyboard, persistence, intent and queue switches, clear scope, restart label, error recovery, disabled pending action, laptop/compact layouts.'
     );

@@ -4,6 +4,7 @@ import {
   X,
   Check,
   Inbox,
+  Settings,
   RotateCcw,
   ArrowLeft,
   ArrowRight,
@@ -120,6 +121,7 @@ export const WorkspaceTabs = memo(
     return (
       // One row holds the window controls, tabs and header controls; its empty space moves the window.
       <header className="app-titlebar">
+        <span className="app-titlebar-mark" aria-hidden="true" />
         <div ref={leadingRef} className="app-titlebar-leading" />
         <nav className="workspace-tabs" aria-label="Open reviews">
           <div
@@ -230,6 +232,8 @@ export const WorkspaceTabs = memo(
                         <LoaderCircle className="workspace-tab-spinner" aria-hidden="true" />
                       ) : tab.status === 'error' ? (
                         <TriangleAlert className="workspace-tab-error" aria-hidden="true" />
+                      ) : tab.section === 'settings' ? (
+                        <Settings size={15} />
                       ) : tab.label === 'Queue' || tab.label === 'View' ? (
                         <Inbox size={15} />
                       ) : (

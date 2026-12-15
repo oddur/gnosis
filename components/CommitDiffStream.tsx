@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
+import { memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
 import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
@@ -25,7 +25,8 @@ interface StreamFile {
 }
 /** One scroll surface, with bounded diff mounts and measured file heights. */
 export function CommitDiffStream({
-  files,
+  files: comparison,
+  singleFile,
   initialPosition,
   selected,
   onPosition,
@@ -35,6 +36,8 @@ export function CommitDiffStream({
   ref,
 }: {
   files: StreamFile[];
+  /** Local Work can show just the selected file. Viewed & next still walks the comparison. */
+  singleFile?: boolean;
   initialPosition: { key: string; offset: number };
   selected: string;
   onPosition: (key: string, offset: number) => void;
@@ -43,6 +46,11 @@ export function CommitDiffStream({
   header?: ReactNode;
   ref?: Ref<CommitDiffStreamHandle>;
 }) {
+  const only = singleFile ? selected : undefined;
+  const files = useMemo(
+    () => only === undefined ? comparison : comparison.filter((file) => file.key === only),
+    [comparison, only]
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const headerElement = useRef<HTMLDivElement>(null);
   const [headerHeight, setHeaderHeight] = useState(0);
@@ -78,8 +86,8 @@ export function CommitDiffStream({
       }),
     []
   );
-  const current = useRef({ files, onPosition });
-  current.current = { files, onPosition };
+  const current = useRef({ files, comparison, onPosition });
+  current.current = { files, comparison, onPosition };
   const [focused, setFocused] = useState<string>();
   // Keep interacted discussions alive until leaving this comparison. In-flight
   // writes and unsaved edits must not disappear when their row scrolls offscreen.
@@ -89,7 +97,7 @@ export function CommitDiffStream({
     const key = target.closest<HTMLElement>('[data-file]')?.dataset.file;
     if (key) setDiscussions((old) => (old.has(key) ? old : new Set([...old, key])));
   }
-  const keyAt = useCallback((i: number) => current.current.files[i].key, []);
+  const keyAt = useCallback((i: number) => current.current.files[i].key, [only]);
   const virtual = useVirtualizer({
     count: files.length,
     paddingStart: headerHeight,
@@ -127,35 +135,44 @@ export function CommitDiffStream({
   // Viewed & next goes only forward. With nothing unviewed after the file, it stays: the file says how many earlier
   // files are unviewed, and Go to first goes to the first of them, only when chosen (components/ViewedNextButton.tsx).
   const viewNextUnviewed = useCallback((index: number): ViewedEnd | undefined => {
-    const files = current.current.files;
-    const next = files.slice(index + 1).find((f) => !f.viewed);
+    const { files, comparison } = current.current;
+    const key = files[index]?.key;
+    const at = files === comparison ? index : comparison.findIndex((f) => f.key === key);
+    const next = comparison.slice(at + 1).find((f) => !f.viewed);
     if (next) {
       jumpRef.current(next.key, 0, true);
       return undefined;
     }
-    const key = files[index]?.key;
     return {
       // The files before this one now, as the stream has them when the file renders.
       earlier: () => {
-        const now = current.current.files;
+        const now = current.current.comparison;
         const at = now.findIndex((f) => f.key === key);
         return now.slice(0, Math.max(0, at)).filter((f) => !f.viewed).length;
       },
       // A file after this one unviewed again (unticked, or a new push): the end no longer holds.
       later: () => {
-        const now = current.current.files;
+        const now = current.current.comparison;
         const at = now.findIndex((f) => f.key === key);
         return at >= 0 && now.slice(at + 1).some((f) => !f.viewed);
       },
       goFirst: () => {
-        const first = current.current.files.find((f) => !f.viewed);
+        const first = current.current.comparison.find((f) => !f.viewed);
         if (first) jumpRef.current(first.key, 0, true);
       },
     };
   }, []);
   function jump(key: string, offset = 0, focus = false) {
     const index = current.current.files.findIndex((f) => f.key === key);
-    if (index < 0) return;
+    if (index < 0) {
+      // The next row mounts only after its selection is published.
+      if (singleFile && current.current.comparison.some((f) => f.key === key)) {
+        stopFollow();
+        pending.current = { key, offset, focus, asked: Date.now() };
+        current.current.onPosition(key, offset);
+      }
+      return;
+    }
     stopFollow();
     pending.current = { key, offset, focus, asked: Date.now() };
     // Publish the target even if scrolling does not move the viewport. A layout
@@ -333,6 +350,18 @@ export function CommitDiffStream({
     const item = virtual.getVirtualItems().find(row => row.end > top + 2);
     if (item) pending.current = { key: String(item.key), offset: top - item.start, asked: Date.now() };
   } }));
+  // The same viewport survives file changes. Put the new row at its start before remembering scroll.
+  const previousOnly = useRef(only);
+  useLayoutEffect(() => {
+    if (previousOnly.current === only) return;
+    const toggled = previousOnly.current === undefined || only === undefined;
+    previousOnly.current = only;
+    const key = only ?? selected;
+    if (key && pending.current?.key !== key) {
+      stopFollow();
+      pending.current = { key, offset: toggled ? initialPosition.offset : 0, asked: Date.now() };
+    }
+  }, [only, selected, initialPosition.offset]);
   useLayoutEffect(() => {
     const target = pending.current;
     if (!target) return;
@@ -401,7 +430,7 @@ export function CommitDiffStream({
       className="changes-code-scroll commit-diff-stream"
       ref={viewport}
       tabIndex={0}
-      aria-label="All files in this comparison"
+      aria-label={singleFile ? 'Selected file in this comparison' : 'All files in this comparison'}
       onWheel={() => {
         pending.current = undefined;
       }}

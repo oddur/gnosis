@@ -129,6 +129,11 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.repository-settings-focus')");
     assert.equal(await js("document.querySelectorAll('.settings-repositories > .repository-settings-list .repository-settings-row').length"),0);
     await click('[aria-label="purple repository color"]');
+    await wait("!!document.querySelector('.settings-preview [data-dirty=true]')");
+    await click('[data-slot=dialog-close]');
+    await wait("!!document.querySelector('.settings-save-error')");
+    await js("[...document.querySelectorAll('.settings-save-error button')].find(b=>b.textContent==='Keep editing').click()");
+    await wait("!!document.querySelector('.repository-settings-focus') && !document.querySelector('.settings-save-error')");
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Back to repositories')).click()");
     await wait("document.querySelector('[aria-label=\"Filter watched repositories\"]')?.value==='repository-5'");
     await expectValue("document.activeElement.getAttribute('aria-label')", 'Configure team/repository-55');
