@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit 210a69e by scripts/capture-docs-screenshots.mjs, recipe \"share-link-dialog\" in the dark theme, from tests/fixtures/explanation-export.html?code=diffs&share&signed-in (as tests/explanation-export-browser.ts drives it) at 1120×900 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-12-12T21:38:33.871Z",
-  "commit": "210a69e985714846f767bf5ae7aac2529d35ad8d",
+  "prompt": "Origin: actual Gnosis application captured from commit ffad7ba by scripts/capture-docs-screenshots.mjs, recipe \"share-link-dialog\" in the dark theme, from tests/fixtures/explanation-export.html?code=diffs&share&signed-in (as tests/explanation-export-browser.ts drives it) at 1120×900 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:10:59.008Z",
+  "commit": "ffad7ba833955bfd8cf6549e9056656592534880",
   "recipe": "share-link-dialog",
   "theme": "dark",
   "fixture": "tests/fixtures/explanation-export.html?code=diffs&share&signed-in",

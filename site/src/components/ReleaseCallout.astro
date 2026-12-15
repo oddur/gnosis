@@ -9,11 +9,11 @@ import { getHighlightsNotes, highlightsVersion } from '../lib/downloads';
 
 const highlightsNotes = await getHighlightsNotes();
 
-// The icon and web research have no docs section of their own, so they are plain text.
+// The new design has no docs section of its own, so it is plain text.
 const items: { label: string; href?: string }[] = [
-  { label: 'New app icon' },
-  { label: 'Web research' },
-  { label: 'Diagram controls', href: '/docs/explanations/#diagrams-and-interactive-explanations' },
+  { label: 'New Ink design' },
+  { label: 'Guided first review', href: '/docs/getting-started/#try-gnosis-without-setup' },
+  { label: 'Browse files in Triage', href: '/docs/queue-and-overview/#work-through-your-prs-in-triage' },
 ];
 ---
 

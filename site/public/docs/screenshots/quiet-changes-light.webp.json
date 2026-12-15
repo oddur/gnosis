@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit fbf542a by scripts/capture-docs-screenshots.mjs, recipe \"quiet-changes\" in the light theme, from tests/fixtures/workbench.html?noise-filter (as tests/noise-filter-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-11-27T08:20:05.373Z",
-  "commit": "fbf542a25318ce2d8defe449ac13b0536abe85e5",
+  "prompt": "Origin: actual Gnosis application captured from commit ffad7ba by scripts/capture-docs-screenshots.mjs, recipe \"quiet-changes\" in the light theme, from tests/fixtures/workbench.html?noise-filter (as tests/noise-filter-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 1600px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:10:59.008Z",
+  "commit": "ffad7ba833955bfd8cf6549e9056656592534880",
   "recipe": "quiet-changes",
   "theme": "light",
   "fixture": "tests/fixtures/workbench.html?noise-filter",
