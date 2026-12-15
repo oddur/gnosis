@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -34,7 +35,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.querySelectorAll('.github-thread').length===5");
@@ -75,9 +76,9 @@ void app.whenReady().then(async () => {
       5,
       'Hiding generated explanations preserves GitHub discussions'
     );
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.inline-explanations-toggle input')");
     assert.equal(
       await js("document.querySelector('.inline-explanations-toggle input').checked"),
@@ -210,9 +211,9 @@ void app.whenReady().then(async () => {
       review.slides[0].diffHunks.push(structuredClone(hunk));
       document.body.dataset.discussionStale='false';
     })()`);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.github-discussion-refresh')");
     await click('Refresh comments');
     await wait("document.querySelectorAll('.review-diff .github-thread').length===3");
@@ -238,9 +239,9 @@ void app.whenReady().then(async () => {
     })()`);
     // The changed topics show once the explanation opens again: the open view keeps the review it was given, and a
     // section renders only when what it is given changes.
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.review-file-viewed input')");
     const selectTopic = async (number: number) => {
       await js(`window.selectOption('[aria-label="Explanation section"]', '${number}')`);
@@ -263,9 +264,9 @@ void app.whenReady().then(async () => {
       const review = await window.electronAPI.loadReview('workbench-review');
       review.snapshot = {...review.snapshot, fingerprint: 'new-revision', subject: {...review.snapshot.subject, members: review.snapshot.subject.members.map(member => ({...member, headSha: member.headSha + '-updated'}))}};
     })()`);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-list')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.review-file-viewed input')");
     assert.equal(
       await js("document.querySelector('.review-file-viewed input').checked"),

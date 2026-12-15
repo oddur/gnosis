@@ -2399,7 +2399,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // Only a completed check can establish that there is no work in the unfiltered queue.
   const emptyQueue = !items.length && section === 'all' && !filterCount && !activeQueueView && !queueFailed && !initializationFailed;
   const localStart = localMode && emptyQueue && !gettingStartedVisible;
+  const previousExplanation = selectedItem?.review?.status === 'completed' && selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject);
   const emptyStarred = !queueFailed && section === 'starred' && !queue.starredPrs?.length;
+  const emptyFeedback = filters.involvement === 'response' && !initializationFailed && !emptyStarred && !queueFailed
+    ? (responseIncomplete > 0 || responseUnavailable > 0 ? 'incomplete' : 'complete') : undefined;
   const inactivityDays = normalizePrInactivityDays(prefs?.prInactivityDays);
   const checkedEmpty = emptyQueue && auth?.authenticated && syncStatus === 'idle' && !!syncCheckedAt && !queue.warnings.length;
   const suggestRepositories = emptyQueue && auth?.authenticated && !prefs?.watchedRepos.length;
@@ -2569,7 +2572,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               </SidebarDestination>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
                 <button
-                  data-sidebar-destination
+                  data-sidebar-destination="overview"
                   aria-label="Overview"
                   title="Overview: what you can act on now"
                   aria-current={overviewOpen && !worktreeShown ? 'page' : undefined}
@@ -2600,7 +2603,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <SidebarDestination key={id as string} destination={{kind:'home',section:id as Extract<SearchDestination,{kind:'home'}>['section']}}>
                     <button
                       data-sidebar-group-start={id === 'stacks' || undefined}
-                      data-sidebar-destination
+                      data-sidebar-destination={id as string}
                       aria-label={label as string}
                       data-tour={id === 'all' ? 'queue-fallback' : undefined}
                       title={
@@ -3186,7 +3189,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               {onboarding.ready && onboarding.state.paused && !onboarding.open && !onboarding.state.completed && (
                 <div className="setup-resume">
                   <span>{onboarding.state.draft?.local ? 'Local review setup paused.' : 'Review queue setup paused.'}</span>
-                  <Button size="sm" variant="outline" onClick={onboarding.start}>Resume setup</Button>
+                  <Button size="sm" variant="outline" data-setup-action="resume" onClick={onboarding.start}>Resume setup</Button>
                 </div>
               )}
               {onboarding.offerTour && (
@@ -3270,12 +3273,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     renderRow={row}
                   />
               ) : gettingStartedVisible && !queueFailed ? null : (
-                <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined}>
+                <div className="queue-empty" role={filters.involvement === 'response' ? 'status' : undefined} data-feedback={emptyFeedback}>
                   <Inbox size={24} />
                   <h2>
                     {initializationFailed ? 'Gnosis could not finish starting' : emptyStarred ? 'No starred PRs yet' : queueFailed
                       ? 'Queue could not be loaded'
-                      : filters.involvement === 'response' ? (responseIncomplete > 0 || responseUnavailable > 0 ? 'Feedback is not fully checked' : 'No PRs need your response in this view')
+                      : emptyFeedback ? (emptyFeedback === 'incomplete' ? 'Feedback is not fully checked' : 'No PRs need your response in this view')
                       : filters.merge === 'conflicts' && filterCount > 0 ? (mergeUnsettled.computing + mergeUnsettled.unchecked > 0 ? 'Merge state is not fully checked' : 'No PRs with merge conflicts') : filterCount > 0
                         ? 'No PRs match these filters'
                         : !auth?.authenticated
@@ -3593,14 +3596,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
                 <div className="briefing-actions">
                   {selectedItem.review?.status === 'completed' && (
-                    <Button size="sm" {...tabLink(tabs, { kind: 'review', reviewId: selectedItem.review.id })}
+                    <Button size="sm" data-open-explanation={previousExplanation ? 'previous' : 'current'}
+                      {...tabLink(tabs, { kind: 'review', reviewId: selectedItem.review.id })}
                       onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
                       <BookOpen size={14} />
-                      {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
+                      {previousExplanation
                         ? 'Open previous explanation' : 'Open AI explanation'}
                     </Button>
                   )}
-                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} {...tabLink(tabs, { kind: 'home', subject: selectedItem })} onClick={() => activate(selectedItem)}>
+                  <Button size="sm" data-open-subject={selectedItem.subject.kind} variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} {...tabLink(tabs, { kind: 'home', subject: selectedItem })} onClick={() => activate(selectedItem)}>
                     {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
                     <ArrowRight size={14} />
                   </Button>

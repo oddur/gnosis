@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -49,7 +50,7 @@ void app.whenReady().then(async () => {
     await wait('window.reads.length>0');
     assert.ok((await js<{ receipts: { url: string }[] }[]>('window.reads')).every(r => r.receipts.every(m => m.url === pr)));
     assert.ok(await js("!!document.querySelector('.pr-description')"));
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('.explanation-empty')");
     assert.equal(await js('window.starts.length'), 0, 'Entering a member explanation never generates');
     await wait("!!document.querySelector('.explanation-setup-inline .explanation-setup-footer')");
@@ -57,7 +58,7 @@ void app.whenReady().then(async () => {
     await wait('window.starts.length===1');
     const request = await js<{ prUrl: string; standalone: boolean }>('window.starts[0]');
     assert.equal(request.prUrl, pr); assert.equal(request.standalone, true);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-header')");
     assert.equal(await js("document.querySelector('.pr-summary-page').classList.contains('is-stack')"), false);
     await capture('pr-changes-light');
@@ -67,18 +68,18 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]').textContent"), 'Changes');
     await choose(pr);
     await wait("!!document.querySelector('.changes-file-header') && !document.querySelector('.pr-summary-page.is-stack')");
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("document.querySelectorAll('.commit-row').length===3");
     await choose(stack);
     await wait("!!document.querySelector('.pr-summary-page.is-stack') && document.querySelectorAll('.commit-row').length>3");
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await wait("document.querySelector('.stack-overview-member[data-pr-url$=\"/121\"]')?.textContent.includes('1/5 files viewed')");
     await capture('renamed-overview-light');
     await js("document.documentElement.classList.add('dark')");
     win.setContentSize(900, 600);
     await wait('innerWidth===900');
     await capture('overview-laptop-dark');
-    await choose(pr); await click('Changes');
+    await choose(pr); await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-header')");
     await capture('pr-changes-laptop-dark');
     win.setContentSize(640, 600); await wait('innerWidth===640');
@@ -89,7 +90,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.changes-tree-pane')");
     await capture('pr-changes-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-    await choose(stack); await click('Conversation');
+    await choose(stack); await clickControl(win.webContents, 'conversation');
     await wait("!!document.querySelector('.pr-summary-page.is-stack .stack-overview')");
     await capture('overview-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);

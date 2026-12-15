@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -49,7 +50,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.queue-item')?.querySelector('[aria-label=\"Actions for PR #152\"]')"), true, 'The starred PR leads the list');
     assert.equal(await js("document.querySelectorAll('.queue-section-title').length"), 0, 'Group by None shows no headings');
     await capture('queue-pinned');
-    await click('Starred');
+    await clickControl(win.webContents, 'starred');
     await wait("document.querySelectorAll('.queue-item').length===1");
     await capture('starred-list');
     await wait('window.electronAPI.workbenchQueue().then(q=>q.filters.starredOnly)');
@@ -58,7 +59,7 @@ void app.whenReady().then(async () => {
       "document.querySelector('.workbench-sidebar [aria-label=Starred]')?.getAttribute('aria-current')==='page' && document.querySelectorAll('.queue-item').length===1"
     );
     assert.ok(await js('!!document.querySelector(\'.queue-item:has([aria-label="Actions for PR #152"]) .entry-star-marker\')'), 'Bookmark survives reload');
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js("document.querySelector('.queue-disclosure').click()");
     await click('Star PR #121');
@@ -73,17 +74,17 @@ void app.whenReady().then(async () => {
       "document.querySelector('.queue-item:has(.queue-disclosure) .entry-star-marker')?.getAttribute('title')==='3 of 3 PRs starred'"
     );
     assert.equal(await js("document.querySelectorAll('.queue-member .entry-star-marker').length"), 3);
-    await click('Starred');
+    await clickControl(win.webContents, 'starred');
     await wait("document.querySelectorAll('.queue-item').length===2");
     await capture('starred-stack');
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Add trace')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait('!!document.querySelector(\'.pr-overview-heading .entry-star-marker\')');
     await capture('pr-header');
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-header, .commit-stream-row, .file-filter-hidden')");
     assert.ok(await js('!!document.querySelector(\'.pr-overview-heading .entry-star-marker\')'));
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await js("window.electronAPI.workbenchStarPrs=async()=>{throw Error('Disk is full')};void 0");
     await click('Unstar PR #152');
     await wait("document.querySelector('.pr-overview-heading [role=alert]')?.textContent.includes('Disk is full')");
@@ -92,8 +93,8 @@ void app.whenReady().then(async () => {
       'Failed persistence retains bookmark'
     );
     await capture('save-error');
-    await click('Starred');
-    await click('Review queue');
+    await clickControl(win.webContents, 'starred');
+    await clickControl(win.webContents, 'queue');
     await click('Dismiss error');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');

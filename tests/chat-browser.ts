@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -632,7 +633,7 @@ void app.whenReady().then(async () => {
     await viewport(1280, 720);
     await wait("!!document.querySelector('.queue-item .queue-disclosure:not(:disabled)')");
     await js("document.querySelector('.queue-item:has(.queue-disclosure:not(:disabled)) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await js(
       "document.activeElement?.blur();window.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))"
@@ -700,9 +701,9 @@ void app.whenReady().then(async () => {
     await fullCapture('integrated-topic-small-dark');
     await assertDock();
     await viewport(900, 720);
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await wait("document.querySelector('.pr-summary-context').checkVisibility()");
-    await click('Explanation');
+    await clickControl(win.webContents, 'explanation');
     await wait("!!document.querySelector('.chat-sheet textarea')");
     await fill('Keep my topic draft');
     await js(
@@ -722,7 +723,7 @@ void app.whenReady().then(async () => {
       "document.querySelector('.chat-panel-context').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))"
     );
     await wait("!document.querySelector('.chat-sheet') && document.activeElement===window.topicOrigin");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await viewport(1280, 720);
     await wait(
       "[...document.querySelectorAll('.changes-file-header button')].some(b=>b.getAttribute('aria-label')==='Ask about this')"
@@ -1004,7 +1005,7 @@ void app.whenReady().then(async () => {
       await js(`(()=>{${test}})()`);
       assert.equal(await js("!!document.querySelector('.changes-chat')"), false, test);
     }
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await js(
       "document.activeElement?.blur();window.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))"
     );
@@ -1013,7 +1014,7 @@ void app.whenReady().then(async () => {
       false,
       'Summary has no active chat context'
     );
-    await click('Commits');
+    await clickControl(win.webContents, 'commits');
     await wait("!!document.querySelector('.commit-row') && !!document.querySelector('.changes-file-header')");
     await js(
       "const row=document.querySelector('.commit-row');row.focus();row.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))"

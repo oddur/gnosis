@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { aimDiffLine, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -54,15 +55,6 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
-  // Clicks the visible button with this text or label, once it shows.
-  const click = async (label: string) => {
-    const find = `[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
-    await wait(`!!${find}`);
-    await js(`(()=>{const e=${find};e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`);
-  };
-  // A PR overview tab the reader chose shows.
-  const tabShown = (label: string) =>
-    wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
   // Which surface the checks are on: Changes' stream, or an Explanation topic, which has no stream.
   let onTopic = false;
   // Settled signals (lib/test-settled.ts): Changes' stream is still with its rows drawn at their measured heights, and
@@ -430,18 +422,18 @@ void app.whenReady().then(async () => {
     await install();
     sent = await js<number>('window.__inputs');
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='deep.ts')");
   };
   const openTopic = async () => {
     // The explanation document pairs prose with code; this width leaves the code column room for a whole breadcrumb.
     await resized(1440, 900);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     onTopic = true;
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
@@ -988,9 +980,9 @@ void app.whenReady().then(async () => {
     assert.match(expanded.progress, /^All viewed\s*Mark file viewed$/, 'All ticked, it offers to mark the file');
     assert.equal(await js(`window.q(${JSON.stringify(outline)}).querySelector('.changes-file-actions input[type=checkbox]').checked`), false, 'It does not mark the file by itself');
     // The ticks survive leaving Changes and coming back.
-    await click('Conversation');
-    await tabShown('Conversation');
-    await click('Changes');
+    await clickControl(win.webContents, 'conversation');
+    await wait("!!document.querySelector('[data-pr-tab=summary][aria-selected=true]')");
+    await clickControl(win.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').length>0");
     await select('outline.ts');
     await wait(`window.outline(${JSON.stringify(outline)})?.rows.length===4`);

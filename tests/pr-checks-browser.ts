@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -63,18 +64,18 @@ void app.whenReady().then(async () => {
       const read=window.electronAPI.getPrChecks;window.electronAPI.getPrChecks=async(input,options)=>{const value=await read(input,options);
         return value&&input.url.endsWith('/151')?{...value,checks:value.checks.filter(c=>c.kind==='check').map(c=>({...c,status:'completed',conclusion:'success'}))}:value};})()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()");
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
     await wait("window.graphWarms.length>0 && window.__gnosisPredict.idle()");
     assert.deepEqual(await js("window.graphWarms.map(w=>[w.urls.map(u=>u.split('/').pop()),w.label])"), [[['151'], 'pr-tab:checks']],
       'A PR whose checks passed still gets its workflow graph warmed');
     assert.ok((await js<string[]>('window.__gnosisPredict.wanted()')).includes('chunk:workflow-graph'));
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     await wait("document.querySelector('[data-checks-tally]')?.textContent.includes('3 failing')");
     await capture('summary-light');
     // Simulate details delivered by the backend preload before opening Checks.
@@ -160,7 +161,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.check-row').length"), 1);
     await click('All checks');
     await js("document.querySelector('.check-annotations button').click()");
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Changes'");
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.dataset.prTab==='changes'");
     await wait(
       "Array.from(document.querySelectorAll('[data-diff-host]')).some(n=>n.getAttribute('aria-label')==='Source at new line 35') || document.querySelector('[aria-label=\"Source at new line 35\"]') !== null"
     );

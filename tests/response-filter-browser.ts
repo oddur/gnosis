@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -25,10 +26,6 @@ void app.whenReady().then(async () => {
   const toReply = () =>
     js(
       `(()=>{const b=document.querySelector('.queue-views [data-queue-view="response"]');if(!b)throw Error('Missing the To reply view');b.click()})()`
-    );
-  const sidebar = (label: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.includes(${JSON.stringify(label)}));if(!b)throw Error('Missing sidebar destination');b.click()})()`
     );
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&response-filter`);
@@ -112,11 +109,11 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.queue-response-status')?.textContent.includes('Feedback checked at')");
     assert.ok(await js('window.responseReads > 0'), 'Retry refreshes failed feedback');
     await js('window.responseState={changesRequested:false,unresolvedThreads:0,awaitingReply:0,complete:false};window.emitResponse()');
-    await wait("document.querySelector('.queue-empty h2')?.textContent==='Feedback is not fully checked'");
+    await wait("document.querySelector('.queue-empty[role=status][data-feedback=incomplete] h2')?.textContent.trim().length > 0");
     await js('window.responseState={changesRequested:false,unresolvedThreads:1,awaitingReply:0,complete:true};window.emitResponse()');
-    await wait("document.querySelector('.queue-empty h2')?.textContent==='No PRs need your response in this view'");
+    await wait("document.querySelector('.queue-empty[role=status][data-feedback=complete] h2')?.textContent.trim().length > 0");
     await capture('complete-light');
-    await sidebar('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("document.querySelectorAll('.queue-item').length>1");
     await toReply();
     await js('window.responseState={changesRequested:true,unresolvedThreads:3,awaitingReply:2,complete:true};window.emitResponse()');
@@ -126,7 +123,7 @@ void app.whenReady().then(async () => {
     );
     await wait("!!document.querySelector('.feedback-workspace')");
     assert.ok(
-      await js("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent.includes('Conversation')")
+      await js("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='summary'")
     );
     assert.equal(
       await js('window.responseQueueWatchIds.filter(id=>window.responseWatches.has(id)).length'),

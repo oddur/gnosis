@@ -92,7 +92,7 @@ export function GettingStarted({
           {dismiss}
         </div>
         <p>Read the description in Conversation, then open Changes to review the code. Mark files Viewed to keep your place.</p>
-        {onSetup && !setupPaused && <button className="workbench-help-link" onClick={onSetup}>Set up workspace</button>}
+        {onSetup && !setupPaused && <button className="workbench-help-link" data-setup-action="start" onClick={onSetup}>Set up workspace</button>}
       </section>
     );
   }
@@ -201,7 +201,7 @@ export function GettingStarted({
               ? 'Your PRs and review requests appear automatically. Choose repositories, AI tools and notifications.'
               : 'Connect GitHub for private PRs and review requests, or review locally. AI is optional.'}</p>
             <div className="start-alternatives">
-              {onSetup && !setupPaused && <Button size="sm" variant="outline" className="getting-started-guide" onClick={onSetup}>
+              {onSetup && !setupPaused && <Button size="sm" variant="outline" className="getting-started-guide" data-setup-action="start" onClick={onSetup}>
                 <SlidersHorizontal size={15} /> Set up workspace
               </Button>}
               {githubLogin

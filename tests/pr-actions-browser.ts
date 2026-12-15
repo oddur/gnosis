@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -82,7 +83,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(win.webContents, 'openPr');
     // The header keeps only Pending comments, the review action and Merge (#690): it fits a laptop window whole.
     const A = '.pr-header-actions';
     await setViewport(win, 1280, 800);
@@ -470,14 +471,14 @@ void app.whenReady().then(async () => {
 
     await js('window.denyWrite=true');
     await refreshActions();
-    await wait(`${unavailable(merge)} && ${merge}.title==='You need write permission to merge this PR.'`);
+    await wait(`${unavailable(merge)} && ${merge}.title.toLowerCase().includes('write permission')`);
     await js('window.denyWrite=false');
     await setViewport(win, 1280, 800);
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack');
+    await clickControl(win.webContents, 'openStack');
     await click('Merge whole stack…');
     await wait("document.querySelector('.pr-action-members')?.children.length===3");
     // The plan is visible before anything runs: three steps, the first current, nothing written.

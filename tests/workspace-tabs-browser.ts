@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -179,7 +180,7 @@ void app.whenReady().then(async () => {
     const reviewAction = `${root}.querySelector('.pr-header-actions .pr-review-action')`;
     await wait(`!!${reviewAction}`);
     const reviewAt = await js<number>(`${reviewAction}.getBoundingClientRect().right`);
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     await wait(`${root}.querySelector('.pr-changes')!==null`);
     await wait(`${root}.querySelectorAll('.pr-header-actions .pr-review-action').length===1`);
     assert.equal(await js(`Math.round(${reviewAction}.getBoundingClientRect().right)`), Math.round(reviewAt), 'Review PR keeps its place');
@@ -199,7 +200,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.querySelectorAll(".activity-capsule").length'), 1, 'one global Activity surface');
     // Browser history belongs to this PR tab; switching to the queue must not
     // make its Back command change the PR tab's position.
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await key('[', { metaKey: true });
     await wait(`${root}.querySelector('.pr-changes')!==null`);
     await js(`document.querySelectorAll('.workspace-tab-select')[0].click()`);
@@ -291,7 +292,7 @@ void app.whenReady().then(async () => {
     for (const index of [1, 2]) {
       await js(`document.querySelectorAll('.workspace-tab-select')[${index}].click()`);
       await wait(`${root}.querySelector('.pr-summary-page')!==null`);
-      await click('Explanation');
+      await clickControl(win.webContents, 'explanation');
       await wait(`${root}.querySelector('.explanation-document')!==null`);
       await js(
         `document.activeElement?.blur();window.dispatchEvent(new KeyboardEvent('keydown',{key:'c',bubbles:true}))`

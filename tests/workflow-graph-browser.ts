@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { stageWorkflow, focusWorkflow } from '../src/workflow-stages';
 import { assembleWorkflow } from '../src/workflow-definition';
 import type { WorkflowDefinitionJob, WorkflowJob } from '../lib/workflow-graph';
@@ -118,7 +119,7 @@ void app
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
       );
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
       await wait("document.querySelectorAll('.review-evidence-summary > button').length===3");
       await js(
         `window.graphWarmCalls=[];window.electronAPI.prepareWorkflowGraph=async(target)=>{window.graphWarmCalls.push(target)};undefined`
@@ -740,7 +741,7 @@ void app
       await js(
         `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()`
       );
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
       await wait(`document.querySelectorAll('.review-evidence-summary > button').length===3`);
       await js(`document.querySelector('.review-evidence-summary > button').click()`);
       await wait(`document.querySelectorAll('.check-row').length===6`);
@@ -886,7 +887,7 @@ void app
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
       );
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
       await wait(`document.querySelectorAll('.review-evidence-summary > button').length===3`);
       await js(`document.querySelector('.review-evidence-summary > button').click()`);
       await wait(`document.querySelectorAll('.check-row').length===6`);
@@ -935,7 +936,7 @@ void app
         await js(
           "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
         );
-        await click('Open PR');
+        await clickControl(win.webContents, 'openPr');
         await wait(`document.querySelectorAll('.review-evidence-summary > button').length===3`);
         await js(
           `(()=>{const tab=[...document.querySelectorAll('[role="tab"]:not(.workspace-tab-select)')].find(b=>b.textContent.startsWith('Checks'));tab.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));tab.click()})()`
@@ -957,7 +958,7 @@ void app
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
       );
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
       await wait(`document.querySelectorAll('.review-evidence-summary > button').length===3`);
       await js(`document.querySelector('.review-evidence-summary > button').click()`);
       await wait(`document.querySelectorAll('.check-row').length===12`);
@@ -1048,7 +1049,7 @@ void app
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
       );
-      await click('Open PR');
+      await clickControl(win.webContents, 'openPr');
       await wait(`document.querySelectorAll('.review-evidence-summary > button').length===3`);
       await js(`document.querySelector('.review-evidence-summary > button').click()`);
       const current = expectedCurrent();

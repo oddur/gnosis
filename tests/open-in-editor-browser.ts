@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, diffLayoutExpression, loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -43,10 +44,8 @@ void app.whenReady().then(async () => {
       window.electronAPI.getReviewThreads=async()=>({headSha:'fixture-head',baseSha:'fixture-base',threads:[{id:'t-editor',path:'src/worker.ts',line:36,startLine:null,diffSide:'RIGHT',isResolved:false,isOutdated:false,viewerCanResolve:true,viewerCanUnresolve:false,comments:[{id:'c-editor',body:'Rename this value.',author:{login:'sam'},createdAt:'2026-11-19T10:00:00Z',url:'https://github.com/klang/engine/pull/150#discussion_r1',viewerCanUpdate:false,viewerCanDelete:false}]}]});
       window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))]`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')");
-    await click('Open PR');
-    await wait("[...document.querySelectorAll('[role=tab],button')].some(b=>b.textContent.trim()==='Changes'&&b.checkVisibility())");
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     // The diff stream is virtualized: on a shorter window (Windows CI) a later file is not mounted until it is opened.
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='worker.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
@@ -127,7 +126,7 @@ void app.whenReady().then(async () => {
     await wait("window.electronAPI.loadPreferences().then(p=>p.editor?.kind==='zed')");
     await click('Custom command', "document.querySelector('[data-editor-settings]')");
     await js("(()=>{const input=document.getElementById('editor-command');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'code -g');input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new FocusEvent('focusout',{bubbles:true}))})()");
-    await wait("document.getElementById('editor-command-description')?.textContent==='Add {path} where the file’s path goes.'");
+    await wait("document.getElementById('editor-command')?.getAttribute('aria-invalid')==='true' && document.querySelector('#editor-command-description[role=alert]')?.textContent.includes('{path}')");
     await capture('settings');
     await click('Zed', "document.querySelector('[data-editor-settings]')");
     await wait("window.electronAPI.loadPreferences().then(p=>p.editor?.kind==='zed'&&p.editor.command==='code -g')");

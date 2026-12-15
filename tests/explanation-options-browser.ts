@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
@@ -309,8 +310,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, workbenchUrl + '?pr-summary&noise-outdated');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-noise-outdated')");
     assert.equal(
       await js("document.querySelector('.explanation-noise-outdated span').textContent"),
@@ -333,8 +333,7 @@ void app.whenReady().then(async () => {
       await loadWorkbenchPage(win, `${workbenchUrl}?pr-summary&${query}`);
       await wait("!!document.querySelector('.queue-row-main')");
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
-      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
-      await click('Open AI explanation');
+      await clickControl(win.webContents, 'openExplanation');
       await wait("!!document.querySelector('.explanation-reader')");
     };
     await openExplanation('style-outdated');

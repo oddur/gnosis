@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -162,9 +163,9 @@ void app.whenReady().then(async () => {
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Run setup again');
     await wait("!!document.querySelector('.setup-dialog') && !!document.querySelector('.pr-summary-page')");
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
-    await click('Review queue');
+    await clickControl(win.webContents, 'queue');
     await wait("!!document.querySelector('.getting-started')");
     // Expand only the setup needed, and keep each recovery route usable.
     await js("document.querySelector('.getting-started-setup summary').click()");
@@ -187,7 +188,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('#ai-setup-title')");
     await click('Run setup again →');
     await wait("!document.querySelector('#ai-setup-title') && !!document.querySelector('.setup-dialog')");
-    await click('Finish later');
+    await clickControl(win.webContents, 'setupPause');
     await wait("!document.querySelector('.setup-dialog')");
     // The previously visited signed-out PR can still have a sign-in button in a hidden workspace.
     const connect = '[data-workspace-active=true] .getting-started .workbench-connect button:not(.getting-started-guide)';
@@ -220,7 +221,7 @@ void app.whenReady().then(async () => {
       true
     );
     await js(
-      "[...document.querySelectorAll('.workbench-help summary')].find(s=>s.textContent==='Code and explanations').click()"
+      "document.querySelector('.workbench-help [data-help=explanations] summary').click()"
     );
     const unzoomed = await js<number>('innerWidth');
     win.webContents.setZoomFactor(2);

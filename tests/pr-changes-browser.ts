@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -102,7 +103,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
+    await clickControl(window.webContents, 'openPr');
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.manifestReads.length'), 0);
     await js(
@@ -110,11 +111,11 @@ void app.whenReady().then(async () => {
     );
     // The overview read the discussion before the mock was in place. Coming back to Summary revalidates it, so the
     // thread below comes from the mocked read, not from a later background refresh.
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
-    await click('Conversation');
+    await clickControl(window.webContents, 'conversation');
     await wait('window.threadReads>0');
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("!!document.querySelector('.review-image-diff') || !!document.querySelector('.changes-code img')");
     // Search the actual shadow DOM, not an imitation of the tree.
@@ -405,8 +406,8 @@ void app.whenReady().then(async () => {
       false,
       'Drafts stay private'
     );
-    await click('Conversation');
-    await click('Changes');
+    await clickControl(window.webContents, 'conversation');
+    await clickControl(window.webContents, 'changes');
     await wait("!!document.querySelector('.changes-pending-comment')");
     await js("window.openFile('worker.ts')");
     await wait(
@@ -502,8 +503,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.changes-chat .chat-conversation')?.textContent.includes('retry boundary')");
     await capture('chat');
     await click('Close chat');
-    await click('Conversation');
-    await click('Changes');
+    await clickControl(window.webContents, 'conversation');
+    await clickControl(window.webContents, 'changes');
     await wait(
       "document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/new.ts'"
     );
@@ -533,9 +534,9 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
-    await click('Conversation');
+    await clickControl(window.webContents, 'conversation');
     await wait("!document.querySelector('.pr-changes')?.checkVisibility()");
-    await click('Changes');
+    await clickControl(window.webContents, 'changes');
     // The check has answered, its answer is shown, and the stream has come to rest on what it shows.
     await wait("window.prChangeChecks>0 && !!document.querySelector('.changes-notice')?.textContent.includes('New commits')");
     await waitSettled(window.webContents, 'diff-stream');
@@ -557,15 +558,15 @@ void app.whenReady().then(async () => {
     await wait(
       "!!document.querySelector('.pr-summary-page.showing-changes') && document.querySelector('.pr-overview-heading h1')?.textContent.includes('Reduce allocations')"
     );
-    await click('Review queue');
+    await clickControl(window.webContents, 'queue');
     await js(
       `window.threadReads=[];window.electronAPI.getReviewThreads=async url=>{window.threadReads.push(url);const count=Number(url.split('/').pop())-119;return {headSha:'head-'+(count-1),baseSha:'base-'+(count-1),threads:[{...window.discussion.threads[0],comments:Array.from({length:count},(_,i)=>({...window.discussion.threads[0].comments[0],id:'comment-'+i}))}]}};void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack');
-    await click('Changes');
+    await clickControl(window.webContents, 'openStack');
+    await clickControl(window.webContents, 'changes');
     await wait("document.querySelector('.changes-progress')?.textContent.includes('/ 15')");
     await assertStreamFollowsTree();
     await js(
@@ -833,7 +834,7 @@ void app.whenReady().then(async () => {
     // The explanation is the stack's: its Changes, as the parity suite reaches them.
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
+    await clickControl(window.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     // Section 4's gap over code it leaves out opens src/scope.ts in its PR's Changes (the whole stack's combined diff
     // is not one PR's own changes, so it shows rule tags only, as it shows no Focused sections markers).
@@ -855,7 +856,7 @@ void app.whenReady().then(async () => {
     assert.equal(gap.chipInLead || gap.rangeInLead, false, 'the hunk heads its own part of the bar');
     assert.equal(gap.after, true, 'the chip follows what the gap leaves out');
     await js(`${leftOut}.click()`);
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.dataset.prTab==='changes'");
     const scopeRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
     const tagState = () =>
       js<string>(
@@ -923,8 +924,8 @@ void app.whenReady().then(async () => {
       "window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.treeName=e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'');window.openFile=name=>{const row=window.deepAll('[role=treeitem]').find(e=>window.treeName(e)===name);if(!row)throw Error('Missing tree row '+name);row.click()};void 0"
     );
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(window.webContents, 'openPr');
+    await clickControl(window.webContents, 'changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>window.treeName(e)==='worker.ts')");
     const fileRow = (file: string) => `document.querySelector('.commit-stream-row[data-file="${file}"]')`;
     const folded = (file: string) => `${fileRow(file)}?.querySelector('.commit-stream-file-body')?.hidden`;

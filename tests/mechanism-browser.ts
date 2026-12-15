@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, waitSettled, screenshotsEnabled, settleStill } from './workbench-ready';
 import { QUEUE_SCENE } from './fixtures/mechanism-examples';
 import assert from 'node:assert/strict';
@@ -171,7 +172,7 @@ void app.whenReady().then(async () => {
       `(()=>{const load=window.electronAPI.loadReview;window.electronAPI.loadReview=async(...args)=>{const review=await load(...args);const scene=${JSON.stringify(QUEUE_SCENE)};const h=review.slides[0].diffHunks[0];for(const scenario of scene.scenarios)for(const event of scenario.events)event.evidence={filePath:h.filePath,startLine:parseInt(h.hunkHeader.split('+')[1])};return {...review,slides:[{...review.slides[0],title:'Keep queue order',mechanism:scene,d2Diagram:null,mermaidDiagram:null}]};};})()`
     );
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("!!document.querySelector('.review-narrative .mechanism-scene')");

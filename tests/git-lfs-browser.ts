@@ -1,3 +1,4 @@
+import { clickControl } from './workbench-controls';
 import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -60,8 +61,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR');
-    await click('Changes');
+    await clickControl(win.webContents, 'openPr');
+    await clickControl(win.webContents, 'changes');
     await wait("document.querySelector('.changes-code') && document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.lfsCalls.length'), 0);
     assert.equal(await js("document.querySelectorAll('.review-image-stage img').length"), 0);
@@ -98,9 +99,9 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.body.textContent.includes('GitHub line comments refer to the pointer file')"));
     assert.ok(await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Comment').disabled"));
     await capture('text-dark');
-    await click('Conversation');
+    await clickControl(win.webContents, 'conversation');
     await wait("![...document.querySelectorAll('.changes-code')].some(e=>e.checkVisibility())");
-    await click('Changes');
+    await clickControl(win.webContents, 'changes');
     // The file shows its downloaded contents again before the count is read: reopening must not download again.
     await wait(
       "window.deepAll('[data-line]').some(e=>e.checkVisibility()&&e.textContent.includes('downloaded LFS contents'))"
@@ -125,7 +126,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.imageDownloads'), 0);
@@ -171,7 +172,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open AI explanation');
+    await clickControl(win.webContents, 'openExplanation');
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await wait("document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.textDownloads'), 0);
