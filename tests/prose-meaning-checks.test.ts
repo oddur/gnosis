@@ -369,3 +369,88 @@ void test('round 2: "no-op", a "No." answer and May the month are not checked wo
   assert.equal(issue('The flag ships on June 3.', 'The flag ships on May 3.'), undefined);
   assert.equal(issue('The flag ships on June 3.', 'The flag may ship on June 3.'), 'modal');
 });
+
+void test('negation is one class: a group keeps its polarity, not its count or its words', () => {
+  const allowed: [string, string][] = [
+    ['The importer runs with no lock.', 'The importer runs without a lock.'],
+    ['The importer does not keep stale rows.', 'The importer keeps none of the stale rows.'],
+    [
+      'The importer finishes without retrying or logging the row.',
+      'The importer finishes. It does not retry the row, and it does not log the row.',
+    ],
+    ['The importer never logs a skipped row.', "The importer doesn't log a skipped row, and it no longer counts one."],
+    [
+      'Neither the importer nor the exporter locks the table.',
+      'The importer does not lock the table. The exporter does not lock it.',
+    ],
+  ];
+  for (const [before, after] of allowed) assert.equal(issue(before, after, narrow), undefined, after);
+  const refused: [string, string][] = [
+    ['The cache expires stale entries.', 'The cache does not expire stale entries.'],
+    ['Every entry is cached.', 'Nothing is cached.'],
+    ['The importer runs without a lock.', 'The importer runs with a lock.'],
+    [
+      'The importer finishes without retrying or logging the row.',
+      'The importer finishes. It retries the row, and it logs the row.',
+    ],
+    ['The importer keeps stale rows.', 'The importer keeps stale rows. The importer never keeps stale rows longer.'],
+  ];
+  for (const [before, after] of refused) assert.equal(issue(before, after, narrow), 'negation', after);
+});
+
+void test("a sentence that took a lost one's place by position alone is checked as new for negation", () => {
+  const before = 'The importer reads the header first.\n\nThe log rotates daily. These hunks do not show the parser.';
+  const after = 'The importer reads the header first.\n\nThe log rotates daily. Tokens get a fresh id each run.';
+  assert.equal(issue(before, after, narrow), undefined);
+  // Still a modal rewording: position links keep the strict modal check.
+  assert.equal(
+    issue('Saving may overwrite the remote copy.', 'A push will clobber whatever sits upstream.', narrow),
+    'modal'
+  );
+});
+
+void test('if, when, whenever, each time and every time are one condition class', () => {
+  const before = 'The worker drops the job if the lease expires.';
+  for (const after of [
+    'The worker drops the job when the lease expires.',
+    'The worker drops the job whenever the lease expires.',
+    'Each time the lease expires, the worker drops the job.',
+    'Every time the lease expires, the worker drops the job.',
+  ])
+    assert.equal(issue(before, after, narrow), undefined, after);
+  assert.equal(issue(before, 'The worker drops the job.', narrow), 'condition', 'a dropped condition');
+  assert.equal(
+    issue(before, 'The worker drops the job before the lease expires.', narrow),
+    'condition',
+    '"before" is not the same logic'
+  );
+  assert.equal(issue(before, 'The worker then drops the job.', narrow), 'condition', '"then" is not either');
+  assert.equal(issue(before, 'The worker drops the job when the lease expires.'), 'condition', 'preserve mode');
+  // The class does not cover "only", "unless", "except" or "by default".
+  assert.equal(issue('Only admins drop jobs.', 'Admins drop jobs when signed in.', narrow), 'condition');
+  assert.equal(issue('Jobs drop unless pinned.', 'Jobs drop when idle.', narrow), 'condition');
+  assert.equal(issue('Jobs drop by default.', 'Jobs drop when idle.', narrow), 'condition');
+  assert.equal(issue('Jobs drop, except pinned ones.', 'Jobs drop when idle.', narrow), 'condition');
+});
+
+void test('a past "could not" may become an explicit past negation; a plain "could" may not lose its modal', () => {
+  const before = 'Previously, the importer could not move files into the mirror.';
+  for (const after of [
+    'Previously, the importer did not move files into the mirror.',
+    "Previously, the importer didn't move files into the mirror.",
+    'Previously, the importer failed to move files into the mirror.',
+    'Previously, the importer was not able to move files into the mirror.',
+  ])
+    assert.equal(issue(before, after, narrow), undefined, after);
+  assert.equal(issue(before, 'Previously, the importer does not move files into the mirror.', narrow), 'modal');
+  assert.equal(issue(before, 'Previously, the importer moved files into the mirror.', narrow), 'negation');
+  assert.equal(
+    issue('Previously, the importer could return success.', 'Previously, the importer returned success.', narrow),
+    'modal'
+  );
+  assert.equal(
+    issue(before, 'Previously, the importer did not move files into the mirror.'),
+    'modal',
+    'preserve mode keeps every modal'
+  );
+});

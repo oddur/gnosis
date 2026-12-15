@@ -25,29 +25,40 @@
  * original text.
  *
  * Both production steps use `narrow`: they exist to correct and narrow claims. Per group:
- * - Negation (not, never, without, no, no longer, nothing, none, nobody, neither, nor, n't, "fails to"): the count
- *   never changes, in either mode. "expires" → "does not expire" flips the claim.
+ * - Negation (not, never, without, no, no longer, nothing, none, nobody, neither, nor, n't, "fails to") is one class.
+ *   A group is negated when any of its sentences holds one, and that polarity never changes, in either mode:
+ *   "expires" → "does not expire" and "Every entry is cached" → "Nothing is cached" flip the claim. The count and the
+ *   words may change: "no" → "without", "not" → "none", and "without A or B" → "does not A. It does not B." keep it.
+ *   This check reads only the links of steps 3 and 4: a sentence linked by position alone (step 5) shares no word
+ *   with the lost one, so it is checked as a new sentence, and the lost one as removed.
  * - Modal words (should, must, can, may, will, might, could, would, shall, each with its negated form, and "need
  *   not"). `preserve`: the multiset is unchanged. `narrow`: a modal may get weaker, never stronger. Plain: an assertion
  *   with no modal and must, shall, will > should > can, could, may, might, would. Negated: an assertion with no modal
  *   and cannot, must not, shall not, will not > should not, could not, would not > may not, might not, need not. A
  *   sentence with no modal is an assertion, as strong as "must", so adding a weaker modal ("fails" → "may fail") passes.
- *   Dropping a modal from a kept sentence ("may fail" → "fails") strengthens it and is refused.
+ *   Dropping a modal from a kept sentence ("may fail" → "fails") strengthens it and is refused. One exception: a
+ *   "could not" may become an explicit past negation ("did not", "failed to", "was not able to"), because the past
+ *   inability already says it did not happen. A plain "could" stays: "could return" → "returned" is stronger.
  * - Hedges (usually, often, typically, generally, likely, probably, sometimes; "may" is the modal check's) and
  *   strengtheners (always, every, all, any, guaranteed). `preserve`: every count stays the same. `narrow`: no hedge may go, and a strengthener may be
  *   added only when the source prose uses it.
  * - Conditions (only, unless, if, when, except, "by default"). `preserve`: every count stays the same. `narrow`: none
  *   may go; if, when, unless and "by default" may be added; "only" and "except" only when the source prose uses them.
+ *   If, when, whenever, "each time" and "every time" are one class, counted together: "if X" → "when X" passes.
+ *   "before", "after", "once" and "then" are not in it: "when X" → "before X" changes when the claim holds.
  * - Numbers: each number on the edited side matches one on the original side, or appears in the sources on a line that
  *   shares a content word with the group. Swapping two numbers between claims is refused.
  * A new sentence may use a modal, condition, negation or strengthener word only when the original text or the prose of
- * the sources holds it: findings, context text, and comments or docs in the diff, not code.
+ * the sources holds it: findings, context text, and comments or docs in the diff, not code. A negation, or a condition
+ * of the if-when class, passes when they hold any word of its class.
  * Across the whole edit: every number (integers, decimals, signs, durations and versions, normalised) must appear in the
  * original text, the added or unchanged diff lines, the context or the findings. Deleted lines hold stale values and do
  * not count. Numbers in code spans are left to the grounding check, which traces code values.
  *
- * Known gaps: the checks read words, not syntax. They don't see what a negation scopes over, synonyms outside the lists
- * ("rarely", "seldom", "most", "few", "certainly"), numbers written as words ("three"), or "will" and "can" as nouns.
+ * Known gaps: the checks read words, not syntax. They don't see what a negation scopes over, nor a second negated clause
+ * in a group that is already negated, nor negation carried by other words ("lacks", "excluded", "need not share" →
+ * "can have different", which is refused), synonyms outside the lists ("rarely", "seldom", "most", "few", "certainly"),
+ * numbers written as words ("three"), or "will" and "can" as nouns.
  * "May" the month is recognised only before a day number or after "in"; "no" is skipped only before a hyphen ("no-op")
  * or as an answer ("No."). A false refusal keeps the original text, so these lean towards keeping text.
  */
@@ -75,9 +86,12 @@ const STRENGTH: Record<string, number> = {
   might: 1,
   would: 1,
 };
-const CONDITION_WORDS = ['unless', 'only', 'if', 'when', 'except'] as const;
-const CONDITIONS = [...CONDITION_WORDS, 'by default'] as const;
+const CONDITION_WORDS = ['unless', 'only', 'if', 'when', 'whenever', 'except'] as const;
+const CONDITION_PHRASES = ['by default', 'each time', 'every time'] as const;
+const CONDITIONS = [...CONDITION_WORDS, ...CONDITION_PHRASES] as const;
 const CONDITION_SET = new Set<string>(CONDITION_WORDS);
+/** Conditions with the same logic, counted as one: "if X" and "when X" read the same in this prose. */
+const WHEN_CLASS = new Set<string>(['if', 'when', 'whenever', 'each time', 'every time']);
 const NEGATIONS = new Set(['not', 'never', 'without', 'no', 'nothing', 'none', 'nobody', 'neither', 'nor']);
 /** Negated modals' strengths: "cannot" and "must not" refuse outright; "may not" only hedges. */
 const NEG_STRENGTH: Record<string, number> = {
@@ -230,14 +244,24 @@ function modals(prose: string): string[] {
 function conditionCounts(prose: string): Map<string, number> {
   const counts = new Map<string, number>();
   for (const word of words(prose)) if (CONDITION_SET.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
-  const defaults = prose.match(/\bby default\b/g)?.length ?? 0;
-  if (defaults) counts.set('by default', defaults);
+  const spaced = words(prose).join(' ');
+  for (const phrase of CONDITION_PHRASES) {
+    const found = spaced.match(new RegExp(`\\b${phrase}\\b`, 'g'))?.length ?? 0;
+    if (found) counts.set(phrase, found);
+  }
   return counts;
 }
 
 const negationWords = (prose: string) => words(prose).filter((word) => NEGATIONS.has(word));
 const hedgeWords = (prose: string) => words(prose).filter((word) => HEDGES.has(word));
-const strengthenerWords = (prose: string) => words(prose).filter((word) => STRENGTHENER_SET.has(word));
+/** "every time" is a condition ("whenever"), not a strengthener. */
+const strengthenerWords = (prose: string) =>
+  words(prose).filter(
+    (word, index, list) => STRENGTHENER_SET.has(word) && !(word === 'every' && list[index + 1] === 'time')
+  );
+/** Explicit past negations that a past "could not" may become: "did not", "failed to", "was not able to". */
+const pastNegations = (prose: string) =>
+  prose.match(/\b(?:did(?:n't| not)|failed to|(?:was|were)(?:n't| not) able to)\b/g)?.length ?? 0;
 
 function similarity(a: Set<string>, b: Set<string>): { shared: number; score: number } {
   let shared = 0;
@@ -255,10 +279,19 @@ export function alignSentences(
   before: string,
   after: string
 ): { groups: SentenceGroup[]; added: number[]; removed: number[] } {
-  return align(parseSentences(before), parseSentences(after));
+  const { groups, added, removed } = align(parseSentences(before), parseSentences(after));
+  return { groups, added, removed };
 }
 
-function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: number[]; removed: number[] } {
+interface Alignment {
+  groups: SentenceGroup[];
+  added: number[];
+  removed: number[];
+  /** The groups over shared-word links only (steps 3 and 4), for the negation check, and the edited sentences in none. */
+  wordGroups: SentenceGroup[];
+  wordAdded: number[];
+}
+function align(a: Sentence[], b: Sentence[]): Alignment {
   // Unchanged sentences, one for one.
   const unchangedA = new Set<number>();
   const counterpart = new Map<number, number>();
@@ -304,6 +337,7 @@ function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: 
       if (novel >= Math.min(2, a[i].tokens.size)) link(i, j);
     }
   }
+  const wordLinks = links.length;
   // Step 5: an unlinked edited sentence in a paragraph that lost an original sentence takes its place.
   const votes = new Map<number, Map<number, number>>();
   const vote = (j: number, i: number) => {
@@ -325,7 +359,18 @@ function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: 
     const nearest = Math.min(...candidates.map(distance));
     for (const i of candidates) if (distance(i) === nearest) link(i, j);
   }
-  // Connected components over the links: A indices as i, B indices as a.length + j.
+  const all = components(links, a.length, openA, openB);
+  const byWords = components(links.slice(0, wordLinks), a.length, openA, openB);
+  return { ...all, wordGroups: byWords.groups, wordAdded: byWords.added };
+}
+
+/** Connected components over the links: A indices as i, B indices as offset + j. */
+function components(
+  links: [number, number][],
+  offset: number,
+  openA: number[],
+  openB: number[]
+): { groups: SentenceGroup[]; added: number[]; removed: number[] } {
   const parent = new Map<number, number>();
   const find = (x: number): number => {
     const p = parent.get(x) ?? x;
@@ -334,7 +379,9 @@ function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: 
     parent.set(x, root);
     return root;
   };
-  for (const [i, j] of links) parent.set(find(i), find(a.length + j));
+  for (const [i, j] of links) parent.set(find(i), find(offset + j));
+  const linkedA = new Set(links.map(([i]) => i));
+  const linkedB = new Set(links.map(([, j]) => j));
   const groups = new Map<number, SentenceGroup>();
   const group = (root: number) => {
     let g = groups.get(root);
@@ -342,7 +389,7 @@ function align(a: Sentence[], b: Sentence[]): { groups: SentenceGroup[]; added: 
     return g;
   };
   for (const i of openA) if (linkedA.has(i)) group(find(i)).original.push(i);
-  for (const j of openB) if (linkedB.has(j)) group(find(a.length + j)).edited.push(j);
+  for (const j of openB) if (linkedB.has(j)) group(find(offset + j)).edited.push(j);
   return {
     groups: [...groups.values()],
     added: openB.filter((j) => !linkedB.has(j)),
@@ -456,7 +503,8 @@ function addWords(known: MeaningSources, prose: string) {
       STRENGTHENER_SET.has(word)
     )
       known.words.add(word);
-  if (/\bby default\b/i.test(prose)) known.words.add('by default');
+  const spaced = words(prose).join(' ');
+  for (const phrase of CONDITION_PHRASES) if (new RegExp(`\\b${phrase}\\b`).test(spaced)) known.words.add(phrase);
 }
 
 const DOC_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)\b/i;
@@ -555,7 +603,7 @@ const tally = (list: string[]) => {
 };
 const show = (before: string[], after: string[]) => `${before.join(', ') || 'none'} → ${after.join(', ') || 'none'}`;
 
-function modalProblem(before: string[], after: string[], mode: MeaningMode): string | undefined {
+function modalProblem(before: string[], after: string[], mode: MeaningMode, pastAfter = 0): string | undefined {
   if (mode === 'preserve') {
     const a = tally(before);
     const b = tally(after);
@@ -563,8 +611,12 @@ function modalProblem(before: string[], after: string[], mode: MeaningMode): str
       if ((a.get(key) ?? 0) !== (b.get(key) ?? 0)) return show(before, after);
     return undefined;
   }
-  // Narrow, per polarity: none dropped; added ones stand for assertions (strength 3), so the original side is padded
-  // with them; then a matching where no modal gets stronger exists when the sorted strengths compare pairwise.
+  // Narrow: a "could not" the edit states as a past negation ("did not", "failed to") is no longer a modal.
+  let past = pastAfter;
+  const kept = before.filter((modal) => !(modal === 'could not' && past > 0 && past--));
+  if (kept.length < before.length) return modalProblem(kept, after, mode);
+  // Per polarity: none dropped; added ones stand for assertions (strength 3), so the original side is padded with
+  // them; then a matching where no modal gets stronger exists when the sorted strengths compare pairwise.
   for (const negated of [false, true]) {
     const pick = (list: string[]) =>
       list
@@ -586,12 +638,19 @@ function conditionProblem(
   mode: MeaningMode,
   sourceWords: Set<string>
 ): string | undefined {
+  const sum = (counts: Map<string, number>) => [...WHEN_CLASS].reduce((n, word) => n + (counts.get(word) ?? 0), 0);
   for (const word of CONDITIONS) {
+    // The if-when class is compared as one count, below, in narrow mode.
+    if (mode === 'narrow' && WHEN_CLASS.has(word)) continue;
     const a = before.get(word) ?? 0;
     const b = after.get(word) ?? 0;
     if (b < a) return `lost "${word}"`;
     if (b > a && (mode === 'preserve' || (SOURCED_CONDITIONS.has(word) && !sourceWords.has(word))))
       return `added "${word}"`;
+  }
+  if (mode === 'narrow' && sum(after) < sum(before)) {
+    const lost = [...WHEN_CLASS].find((word) => (after.get(word) ?? 0) < (before.get(word) ?? 0));
+    return `lost "${lost}"`;
   }
   return undefined;
 }
@@ -676,14 +735,24 @@ export function checkProseMeaning(
   }
   const a = parseSentences(before);
   const b = parseSentences(after);
-  const { groups, added } = align(a, b);
+  const { groups, added, wordGroups, wordAdded } = align(a, b);
+  // Polarity, not counts: each group is negated or not on each side, and that never flips. It reads the groups linked
+  // by shared words only: a sentence that took a lost one's place by position alone shares no word with it, so it
+  // cannot be that claim negated. It is checked as a new sentence instead.
+  for (const group of wordGroups) {
+    const negA = negationWords(group.original.map((i) => a[i].prose).join(' '));
+    const negB = negationWords(group.edited.map((j) => b[j].prose).join(' '));
+    if (!negA.length !== !negB.length) return { issue: 'negation', detail: show(negA, negB) };
+  }
+  const anyNegation = [...NEGATIONS].some((word) => original.words.has(word));
+  for (const j of wordAdded) {
+    const negation = anyNegation ? undefined : negationWords(b[j].prose)[0];
+    if (negation) return { issue: 'negation', detail: `new "${negation}"` };
+  }
   for (const group of groups) {
     const proseA = group.original.map((i) => a[i].prose).join(' ');
     const proseB = group.edited.map((j) => b[j].prose).join(' ');
-    const negA = negationWords(proseA);
-    const negB = negationWords(proseB);
-    if (negA.length !== negB.length) return { issue: 'negation', detail: show(negA, negB) };
-    const modal = modalProblem(modals(proseA), modals(proseB), mode);
+    const modal = modalProblem(modals(proseA), modals(proseB), mode, pastNegations(proseB));
     if (modal) return { issue: 'modal', detail: modal };
     const condition = conditionProblem(conditionCounts(proseA), conditionCounts(proseB), mode, known.words);
     if (condition) return { issue: 'condition', detail: condition };
@@ -699,10 +768,11 @@ export function checkProseMeaning(
   for (const j of added) {
     const modal = modals(b[j].prose).find((word) => !original.words.has(word.split(' ')[0]));
     if (modal) return { issue: 'modal', detail: `new "${modal}"` };
-    const condition = [...conditionCounts(b[j].prose).keys()].find((word) => !original.words.has(word));
+    const anyWhen = [...WHEN_CLASS].some((word) => original.words.has(word));
+    const condition = [...conditionCounts(b[j].prose).keys()].find(
+      (word) => !original.words.has(word) && !(WHEN_CLASS.has(word) && anyWhen)
+    );
     if (condition) return { issue: 'condition', detail: `new "${condition}"` };
-    const negation = negationWords(b[j].prose).find((word) => !original.words.has(word));
-    if (negation) return { issue: 'negation', detail: `new "${negation}"` };
     const strong = strengthenerWords(b[j].prose).find((word) => !original.words.has(word));
     if (strong) return { issue: 'hedge', detail: `new "${strong}"` };
   }
