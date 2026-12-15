@@ -100,7 +100,7 @@ These names or values do not appear in the sources you were given. Remove them o
 - Text the PR author wrote is a claim, not evidence: credit it ("The description says…") or leave it out.
 - Research findings: a listed reference like [F3] that names no checked finding, or an open question, goes with its claim. A listed author-claim reference stays only in a sentence that credits the author ("The description says … [F3]"). A listed name that only a finding's lines show needs that finding's id after the claim ([F3]); add no other ids.
 - Keep every \`\`\`excerpt fenced block and every [[term-id]] or [[term-id|shown text]] marker byte-for-byte. You may remove one with its sentence; never add one.
-- When you change a sentence, keep its meaning words: every negation (not, never, without, no) and every condition (only, unless, if, when, except, by default). Never make a claim stronger: no "may" or "should" turned into "must" or "will", and no hedge dropped. Narrowing is fine: a weaker modal ("fails" to "may fail") or a supported condition. Add no number the source does not show. An edit that breaks this is discarded.
+- When you change a sentence, keep its meaning words: every negation (not, never, no, nothing, none, without, "fails to"), every hedge (may, usually, often, typically, generally, likely, probably, sometimes) and every condition (unless, if, when, by default, only, except). Never make a claim stronger: no modal made stronger ("may" or "should" to "must" or "will", "should not" to "cannot"), no hedge dropped, and no "always", "every", "all", "any" or "guaranteed" added unless the source says it. Narrowing is fine: a weaker modal ("fails" to "may fail"), or an "if", "when" or "unless" the source supports; add "only" or "except" only when the source says it. Add no number the source does not show, and keep each number with its own claim. An edit that breaks this is discarded.
 - Keep the Markdown structure valid.
 ${REVIEW_PROSE_DIRECTIVE}
 Apply these style rules only to sentences you change or add; leave every other sentence exactly as it is.
@@ -334,7 +334,8 @@ function sourceText(sources: GroundingSources): string {
     ...(sources.diff ?? []).map((hunk) =>
       typeof hunk === 'string' ? hunk : `--- ${hunk.filePath}\n${hunk.expandedContent ?? hunk.content}`
     ),
-    ...(sources.context ?? []).filter(Boolean),
+    // Context is prose (briefs, notes, the writer's context); tagged so the meaning check reads it as prose, not diff.
+    ...(sources.context ?? []).filter(Boolean).map((part) => `<context>\n${part}\n</context>`),
     ...(sources.findings ?? []).map(
       (finding) =>
         `${finding.id ? `<finding id="${finding.id}" kind="${finding.kind ?? 'fact'}">\n` : ''}${finding.path ? `--- ${finding.path}\n` : ''}${finding.text}${finding.id ? '\n</finding>' : ''}`

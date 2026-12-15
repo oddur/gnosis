@@ -332,7 +332,7 @@ void test('the edit may narrow a claim but never strengthen or negate one', asyn
   for (const narrowed of [
     'The client may keep entries until the session ends. A stale read fails the request.',
     'The client should keep entries until the session ends. A stale read may fail the request.',
-    'The client should keep entries only until the session ends. A stale read fails the request.',
+    'The client should keep entries until the session ends, unless it is cleared. A stale read fails the request.',
   ])
     assert.equal(apply(narrowed), narrowed);
   for (const changed of [

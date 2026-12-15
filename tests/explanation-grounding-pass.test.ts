@@ -371,11 +371,20 @@ void test('writers are told to mark illustrative values as examples', () => {
 void test('a rewrite that narrows a claim with "only" is kept', async () => {
   const before = { narrative: '`PriceCache` should reuse `inflight` requests and calls `warmAll` on start.' };
   const narrowed = '`PriceCache` should reuse `inflight` requests only for concurrent reads of one SKU.';
+  // "only" narrows a claim when the source prose says it.
+  const briefed = {
+    ...sources,
+    context: ['<narrative_brief>Only concurrent reads of one SKU share a fetch.</narrative_brief>'],
+  };
   const { options } = stub([JSON.stringify({ narrative: narrowed })]);
-  const result = await groundExplanationSections([{ draft: before, sources }], options);
+  const result = await groundExplanationSections([{ draft: before, sources: briefed }], options);
   assert.equal(result.sections[0].narrative, narrowed);
   assert.equal(result.stats.rewritten, 1);
   assert.equal(result.stats.meaningRefused, undefined);
+  // With no "only" in the sources, the rewrite is refused and the ungrounded sentence removed instead.
+  const refused = stub([JSON.stringify({ narrative: narrowed })]);
+  const plain = await groundExplanationSections([{ draft: before, sources }], refused.options);
+  assert.deepEqual(plain.stats.meaningRefused, { condition: 1 });
 });
 
 void test('a rewrite that strengthens a modal or adds a number is refused: the sentences are removed and counted', async () => {

@@ -24,7 +24,7 @@ void test('a modal that changes in a reworded sentence is refused', () => {
   );
   assert.equal(issue(ORIGINAL, ORIGINAL.replace('should retry', 'retries')), 'modal', 'a dropped modal too');
   assert.equal(
-    issue('The cache should not expire pinned keys.', "The cache shouldn't expire any pinned keys."),
+    issue('The cache should not expire pinned keys.', "The cache shouldn't expire the pinned keys."),
     undefined,
     'a contraction is the same modal'
   );
@@ -84,7 +84,7 @@ void test('splitting a sentence into two while keeping its words passes', () => 
 void test('narrow mode: a rewrite may add a condition or weaken a modal, never strengthen one', () => {
   const before = 'The importer can skip invalid rows and will report each one.';
   assert.equal(
-    issue(before, 'The importer can skip invalid rows only in lenient mode and will report each one.', narrow),
+    issue(before, 'The importer can skip invalid rows when in lenient mode and will report each one.', narrow),
     undefined
   );
   assert.equal(issue(before, 'The importer can skip invalid rows and may report each one.', narrow), undefined);
@@ -143,7 +143,7 @@ void test('a negation that appears or goes is refused in both modes', () => {
 
 void test('preserve mode keeps every condition count; narrow mode may add one but not drop one', () => {
   const before = 'The importer skips invalid rows.';
-  const after = 'The importer skips invalid rows only in lenient mode.';
+  const after = 'The importer skips invalid rows when in lenient mode.';
   assert.equal(issue(before, after), 'condition');
   assert.equal(issue(before, after, narrow), undefined);
   assert.equal(issue(after, before, narrow), 'condition');
@@ -262,4 +262,110 @@ void test('large inputs stay linear: many unclosed tags and many sentences', () 
     })?.issue,
     'modal'
   );
+});
+
+void test('round 2: quantifier negations and "fails to" count as negations', () => {
+  assert.equal(issue('Every entry is cached.', 'Nothing is cached.', narrow), 'negation');
+  assert.equal(issue('Some entries are cached.', 'None of the entries are cached.', narrow), 'negation');
+  assert.equal(issue('The worker retries the upload.', 'The worker no longer retries the upload.', narrow), 'negation');
+  assert.equal(issue('The parser reads the header.', 'The parser fails to read the header.', narrow), 'negation');
+  assert.equal(
+    issue('The parser fails to read the header.', 'The parser does not read the header.', narrow),
+    undefined
+  );
+});
+
+void test('round 2: a hedge may not go, and a strengthener needs the source', () => {
+  assert.equal(issue('The client usually retries the call.', 'The client always retries the call.', narrow), 'hedge');
+  assert.equal(issue('The client usually retries the call.', 'The client retries the call.', narrow), 'hedge');
+  assert.equal(issue('The client retries the call.', 'The client usually retries the call.', narrow), undefined);
+  assert.equal(issue('The client retries the call.', 'The client always retries the call.', narrow), 'hedge');
+  assert.equal(
+    issue('The client retries the call.', 'The client always retries the call.', {
+      ...narrow,
+      sources: meaningSources('+  // The client always retries.'),
+    }),
+    undefined
+  );
+  assert.equal(issue('The client retries the call.', 'The client usually retries the call.'), 'hedge', 'preserve');
+});
+
+void test('round 2: an added "only" or "except" needs the source prose; other conditions do not', () => {
+  assert.equal(issue('Admins can delete projects.', 'Only admins can delete projects.', narrow), 'condition');
+  assert.equal(
+    issue('Admins can delete projects.', 'Only admins can delete projects.', {
+      ...narrow,
+      sources: meaningSources(
+        '<research_findings>\n[F1] fact: only admins pass the delete check\n</research_findings>'
+      ),
+    }),
+    undefined
+  );
+  assert.equal(
+    issue('Admins can delete projects.', 'Admins can delete projects except archived ones.', narrow),
+    'condition'
+  );
+  assert.equal(issue('Admins can delete projects.', 'Admins can delete projects when signed in.', narrow), undefined);
+});
+
+void test('round 2: negated modals have their own strength order', () => {
+  assert.equal(issue('Callers should not retry.', 'Callers cannot retry.', narrow), 'modal');
+  assert.equal(issue('Callers should not retry.', 'Callers must not retry.', narrow), 'modal');
+  assert.equal(issue('Callers must not retry.', 'Callers should not retry.', narrow), undefined);
+  assert.equal(issue('Callers cannot retry.', 'Callers need not retry.', narrow), undefined);
+  assert.equal(issue('Callers do not retry.', 'Callers may not retry.', narrow), undefined);
+});
+
+void test('round 2: numbers stay with their own claim', () => {
+  const before = 'Uploads retry 3 times. Downloads retry 5 times.';
+  assert.equal(issue(before, 'Uploads retry 5 times. Downloads retry 3 times.', narrow), 'number');
+  assert.equal(issue(before, 'Uploads retry 3 times, and downloads retry 5 times.', narrow), undefined, 'a merge');
+  const sources = meaningSources('+  const DOWNLOAD_RETRIES = 3; // downloads retry 3 times');
+  assert.equal(
+    issue('Downloads retry 5 times.', 'Downloads retry 3 times.', { ...narrow, sources }),
+    undefined,
+    'a source line about the same thing supports the corrected number'
+  );
+});
+
+void test('round 2: context bullets are prose, so their numbers and words are known', () => {
+  const sources = meaningSources('<context>\n- Requests time out after 30 seconds unless retried.\n</context>');
+  assert.equal(
+    issue('Requests time out.', 'Requests time out after 30 seconds unless retried.', { ...narrow, sources }),
+    undefined
+  );
+  assert.equal(
+    issue('Requests time out.', 'Requests time out after 30 seconds.', {
+      ...narrow,
+      sources: meaningSources('- Requests time out after 30 seconds.'),
+    }),
+    'number',
+    'untagged text is diff, and its "-" line is deleted'
+  );
+});
+
+void test('round 2: deleting a short sentence beside a reworded one passes', () => {
+  const before = 'The worker retries failed uploads quickly. Failed uploads must be logged.';
+  assert.equal(issue(before, 'The worker retries failed uploads with backoff.', narrow), undefined);
+  const { removed } = alignSentences(before, 'The worker retries failed uploads with backoff.');
+  assert.deepEqual(removed, [1]);
+  // A real merge still links both originals.
+  assert.equal(
+    issue(
+      'The cache stores prices. The cache must expire stale quotes.',
+      'The cache stores prices and expires stale quotes.',
+      narrow
+    ),
+    'modal'
+  );
+});
+
+void test('round 2: "no-op", a "No." answer and May the month are not checked words', () => {
+  assert.equal(issue('The handler is a no-op for reads.', 'For reads, the handler is a no-op.', narrow), undefined);
+  assert.equal(issue('The handler returns early.', 'The handler returns early for no-op reads.', narrow), undefined);
+  assert.equal(issue('Did it retry? It retried twice.', 'Did it retry? No. It retried twice.', narrow), undefined);
+  // Preserve mode refuses any added modal, so these show "May" is read as the month.
+  assert.equal(issue('The flag shipped in 2026.', 'The flag shipped in May 2026.'), undefined);
+  assert.equal(issue('The flag ships on June 3.', 'The flag ships on May 3.'), undefined);
+  assert.equal(issue('The flag ships on June 3.', 'The flag may ship on June 3.'), 'modal');
 });
