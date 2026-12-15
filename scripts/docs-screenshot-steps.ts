@@ -256,6 +256,8 @@ export const scenes: Record<string, Scene> = {
     await openFile(c, 'worker.ts', 'src/worker.ts');
     await c.js(`document.activeElement?.blur()`);
     await c.step('key s');
+    // Selecting the file in the tree does not scroll the stream to it; bring its diff to the top.
+    await c.js(`document.querySelector('.commit-stream-row[data-file="src/worker.ts"]').scrollIntoView({block:'start'})`);
   },
 
   async commits(c) {

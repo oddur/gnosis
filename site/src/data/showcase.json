@@ -34,8 +34,7 @@
       ],
       "thumbnail": {
         "diagram": "HTTP host and socket path",
-        "keepWidth": 0.76,
-        "alt": "Part of an architecture diagram, HTTP host and socket path. scrape reads the new __unix_socket__ target label, and a new WithDialContextFunc callback, installed by newScrapeClient, dials the connection."
+        "alt": "Architecture diagram, HTTP host and socket path. scrape reads the new __unix_socket__ target label, and a new WithDialContextFunc callback, installed by newScrapeClient, dials the connection."
       }
     },
     {

@@ -25,7 +25,7 @@ const features: Feature[] = [
       'Open in Gnosis, from a PR page on GitHub',
     ],
     image: 'triage',
-    alt: 'Triage in Gnosis. On the left, a list of steps grouped as Next up, Ready to merge, To fix and To decide. On the right, a card for the selected PR, Stream build logs to the dashboard, with its briefing, its checks, what is new since you last looked, what blocks the merge, and the buttons Deep review, Approve and Request changes.',
+    alt: 'Triage in Gnosis. On the left, a list of steps grouped as Next up, Ready to merge, To fix and To decide. On the right, a card for the selected PR, Stream build logs to the dashboard, with its briefing, its checks, what is new since you last looked, what blocks the merge, a preview of the changed file, and the buttons Deep review, Approve and Request changes.',
     caption: 'Triage: the steps on the left, and a card with the next action for the selected PR.',
   },
   {
@@ -71,8 +71,8 @@ const features: Feature[] = [
       'A plan for a stack, PR by PR',
     ],
     image: 'conflicts',
-    alt: 'The Conflicts tab of a PR in Gnosis. src/retry.ts has two conflicts marked Decide. Each shows the PR’s line beside main’s, with the buttons Keep PR change, Keep main’s change, Keep both and Edit.',
-    caption: 'Two conflicts to decide: the PR’s change beside main’s.',
+    alt: 'The Conflicts tab of a PR in Gnosis. src/retry.ts has two conflicts marked Decide. Each shows the PR’s line above main’s, with the buttons Keep PR change, Keep main’s change, Keep both and Edit. Beside them is a preview of the result.',
+    caption: 'Two conflicts to decide, each with the PR’s change and main’s.',
   },
   {
     id: 'stacks',
