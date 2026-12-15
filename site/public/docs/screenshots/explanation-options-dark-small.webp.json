@@ -1,7 +1,7 @@
 {
-  "prompt": "Origin: actual Gnosis application captured from commit 6792c0f by scripts/capture-docs-screenshots.mjs, recipe \"explanation-options\" in the dark theme, from tests/fixtures/explanation-options.html (as tests/explanation-options-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
-  "createdAt": "2026-11-26T03:02:36.635Z",
-  "commit": "6792c0f38f69725e90382d02ff03d8f27d9d130e",
+  "prompt": "Origin: actual Gnosis application captured from commit a504b2a by scripts/capture-docs-screenshots.mjs, recipe \"explanation-options\" in the dark theme, from tests/fixtures/explanation-options.html (as tests/explanation-options-browser.ts drives it) at 1600×960 CSS pixels and device scale factor 2. Synthetic fixture data, actual Gnosis UI. Resized to 960px wide with sharp, WebP quality 86. No generated imagery.",
+  "createdAt": "2026-12-15T23:15:48.888Z",
+  "commit": "a504b2a6ac277dfe1386c24e49450d1256012cae",
   "recipe": "explanation-options",
   "theme": "dark",
   "fixture": "tests/fixtures/explanation-options.html",
