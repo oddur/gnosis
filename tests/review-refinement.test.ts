@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyExplanationEdits, buildExplanationSource, refineExplanationText } from '../lib/review-refinement';
+import {
+  applyExplanationEdits,
+  buildExplanationSource,
+  refineExplanationText,
+  TEXT_CHECK_BASE_MS,
+  TEXT_CHECK_MAX_MS,
+  textCheckDeadlineMs,
+} from '../lib/review-refinement';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import { buildIndexedHunks } from '../lib/diff-parse';
 import type { GenerateOptions } from '../lib/provider';
@@ -354,4 +361,122 @@ void test('the edit may narrow a claim but never strengthen or negate one', asyn
   });
   assert.match(prompt, /never make a claim stronger/i);
   assert.match(prompt, /every negation/i);
+});
+
+void test('the text check deadline grows with its input, from 45 s to a 2-minute cap', () => {
+  assert.equal(textCheckDeadlineMs(0, 0), TEXT_CHECK_BASE_MS);
+  // A six-chapter explanation over a mid-size diff.
+  assert.equal(textCheckDeadlineMs(100_000, 15_000), 85_000);
+  assert.ok(textCheckDeadlineMs(10_000, 5_000) > textCheckDeadlineMs(10_000, 1_000));
+  assert.ok(textCheckDeadlineMs(200_000, 1_000) > textCheckDeadlineMs(20_000, 1_000));
+  // Reviewer instructions are read too.
+  assert.equal(textCheckDeadlineMs(100_000, 15_000, 20_000), 87_000);
+  assert.equal(textCheckDeadlineMs(450_000, 60_000), TEXT_CHECK_MAX_MS);
+});
+
+/** A generate that answers only when the test says, and fails at once when its signal aborts, as providers do. */
+function pendingGenerate() {
+  let answer: (text: string) => void = () => {};
+  let signal: AbortSignal | undefined;
+  const generate = (options: GenerateOptions) =>
+    new Promise<string>((resolve, reject) => {
+      signal = options.signal;
+      answer = resolve;
+      options.signal?.addEventListener('abort', () => reject(options.signal?.reason as Error), { once: true });
+    });
+  return { generate, answer: (text: string) => answer(text), signal: () => signal };
+}
+
+// Past the old fixed 45 s, a large explanation still gets its edits.
+const largeSource = `${source}\n${'// unchanged context line\n'.repeat(6_000)}`;
+
+void test('a slow text check within its budget still applies its edits', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = pendingGenerate();
+  let timedOut = 0;
+  const result = refineExplanationText({
+    drafts: [draft],
+    source: largeSource,
+    model: DEFAULT_CODEX_MODEL,
+    generate: call.generate,
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(55_000);
+  assert.equal(call.signal()?.aborted, false);
+  call.answer(JSON.stringify({ edits: [edit] }));
+  assert.equal((await result)[0].narrative, edit.narrative);
+  assert.equal(timedOut, 0);
+});
+
+void test('a text check past its budget keeps the drafts and reports the timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = pendingGenerate();
+  let timedOut = 0;
+  const drafts = [draft];
+  const result = refineExplanationText({
+    drafts,
+    source: largeSource,
+    model: DEFAULT_CODEX_MODEL,
+    generate: call.generate,
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(TEXT_CHECK_MAX_MS);
+  assert.equal(call.signal()?.aborted, true);
+  assert.equal(await result, drafts);
+  assert.equal(timedOut, 1);
+});
+
+void test('a late answer after the deadline is not applied', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let answer: (text: string) => void = () => {};
+  let timedOut = 0;
+  const drafts = [draft];
+  const result = refineExplanationText({
+    drafts,
+    source,
+    model: DEFAULT_CODEX_MODEL,
+    // Ignores its signal: answers whenever the test says.
+    generate: () => new Promise<string>((resolve) => (answer = resolve)),
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(TEXT_CHECK_MAX_MS);
+  answer(JSON.stringify({ edits: [edit] }));
+  assert.equal(await result, drafts);
+  assert.equal(timedOut, 1);
+});
+
+void test('a call that never answers and ignores its signal still times out at the budget', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let timedOut = 0;
+  const drafts = [draft];
+  const result = refineExplanationText({
+    drafts,
+    source,
+    model: DEFAULT_CODEX_MODEL,
+    generate: () => new Promise<string>(() => {}),
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(TEXT_CHECK_MAX_MS);
+  assert.equal(await result, drafts);
+  assert.equal(timedOut, 1);
+});
+
+void test('cancelling during a slow text check stops it at once, without a timeout report', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const call = pendingGenerate();
+  const cancel = new AbortController();
+  let timedOut = 0;
+  const result = refineExplanationText({
+    drafts: [draft],
+    source: largeSource,
+    model: DEFAULT_CODEX_MODEL,
+    signal: cancel.signal,
+    generate: call.generate,
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(30_000);
+  cancel.abort();
+  assert.equal(call.signal()?.aborted, true);
+  await assert.rejects(result);
+  assert.equal(timedOut, 0);
 });

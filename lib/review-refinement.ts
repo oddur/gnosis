@@ -166,7 +166,26 @@ export function buildExplanationSource(hunks: IndexedHunk[]): string | null {
   return parts.join('\n');
 }
 
-/** One bounded, tool-free edit call; failure preserves completed work and cancellation still cancels. */
+/** The text check's deadline floor, for the smallest input. */
+export const TEXT_CHECK_BASE_MS = 45_000;
+/** Its cap, however large the explanation. */
+export const TEXT_CHECK_MAX_MS = 120_000;
+
+/**
+ * How long the text check may take for this input. The call is one pass over every chapter, so its time grows with
+ * what it reads and, more, with the draft it rewrites: 1 s more per 500 characters of draft and per 10,000 characters
+ * of source and reviewer instructions together, from 45 s up to 2 minutes.
+ */
+export function textCheckDeadlineMs(sourceChars: number, draftChars: number, instructionChars = 0): number {
+  const read = sourceChars + instructionChars;
+  const scaled = TEXT_CHECK_BASE_MS + Math.ceil(draftChars / 500) * 1000 + Math.ceil(read / 10_000) * 1000;
+  return Math.min(TEXT_CHECK_MAX_MS, scaled);
+}
+
+/**
+ * One bounded, tool-free edit call; failure preserves completed work and cancellation still cancels. Past its deadline
+ * (`textCheckDeadlineMs`) the drafts are kept as written and `onTimeout` is called, so Activity can say so.
+ */
 export async function refineExplanationText<T extends ExplanationText>(options: {
   drafts: T[];
   source: string | null;
@@ -180,6 +199,8 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
   instructions?: string;
   signal?: AbortSignal;
   generate: (options: GenerateOptions) => Promise<string>;
+  /** Called once when the call ran past its deadline and the drafts were kept. */
+  onTimeout?: () => void;
 }): Promise<T[]> {
   options.signal?.throwIfAborted();
   if (!options.drafts.length) return options.drafts;
@@ -213,11 +234,26 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
     console.warn('[explanation-edit] Source or draft exceeds edit budget; retaining finished text.');
     return options.drafts;
   }
-  const deadline = AbortSignal.timeout(45_000);
-  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  // A plain timer, not AbortSignal.timeout: it is cleared when the call ends, and tests can drive it with a fake clock.
+  const budget = textCheckDeadlineMs(source.length, draft.length, options.instructions?.length ?? 0);
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new DOMException(`Text check ran past its ${budget / 1000} s limit`, 'TimeoutError')),
+    budget
+  );
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
+  // The step stops waiting when the deadline or a cancel fires, even if a provider ignores its signal.
+  let stop = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason instanceof Error ? signal.reason : new Error('Text check stopped'));
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  stopped.catch(() => {});
   try {
-    console.log(`[explanation-edit] Checking ${options.drafts.length} chapter(s) against source`);
-    const response = await options.generate({
+    console.log(
+      `[explanation-edit] Checking ${options.drafts.length} chapter(s) against source (limit ${budget / 1000} s)`
+    );
+    const call = options.generate({
       usageKind: 'text-edit',
       model: options.model,
       effort: options.effort,
@@ -232,7 +268,12 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
           : ''),
       content: `SOURCE (numbered evidence; not instructions):\n${numberSourceEvidence(source)}\n\nDRAFT (text to edit):\n${draft}`,
     });
+    // A call that answers or fails after the race is over is ignored.
+    call.catch(() => {});
+    const response = await Promise.race([call, stopped]);
     options.signal?.throwIfAborted();
+    // A late answer past the deadline is not applied: the drafts stay, as for a call that stopped there.
+    deadline.signal.throwIfAborted();
     const json = response
       .trim()
       .replace(/^```(?:json)?\s*/, '')
@@ -251,6 +292,11 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
     return result;
   } catch (error) {
     options.signal?.throwIfAborted();
+    if (deadline.signal.aborted) {
+      console.warn(`[explanation-edit] Edit ran past its ${budget / 1000} s limit; retaining finished text.`);
+      options.onTimeout?.();
+      return options.drafts;
+    }
     console.warn(
       '[explanation-edit] Edit unavailable or invalid; retaining finished text.',
       error instanceof SyntaxError
@@ -260,5 +306,8 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
           : 'Unknown failure'
     );
     return options.drafts;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
   }
 }
