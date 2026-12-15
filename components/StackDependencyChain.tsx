@@ -47,7 +47,10 @@ export function StackDependencyChain({
   const mixedRepos = new Set(subject.members.map((member) => member.repo)).size > 1;
   // Resting on a member prepares that PR like a queue row.
   const intent = useIntent(`stack:${subject.id}`);
-  const memberIntent = (member: ReviewMember) => intent.handlers(member.url === currentUrl ? null : openIntent(member.url, [member]));
+  const memberIntent = (member: ReviewMember) => ({
+    ...intent.handlers(member.url === currentUrl ? null : openIntent(member.url, [member])),
+    'data-pr-link': member.url,
+  });
   const table = !!renderColumns;
   return (
     <div className={`stack-dependency-chain ${renderColumns ? 'stack-status-table' : ''}`} data-linear={order.linear}>

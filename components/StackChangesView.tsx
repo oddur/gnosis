@@ -250,7 +250,7 @@ export function StackChangesView({
               />
               {target && (
                 <>
-                  <Button variant="ghost" size="sm" onClick={() => openSource(target.url, '')}>
+                  <Button variant="ghost" size="sm" data-pr-link={`${target.url}/files`} onClick={() => openSource(target.url, '')}>
                     Open PR & discussions
                   </Button>
                   {review.controls}

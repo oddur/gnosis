@@ -145,7 +145,7 @@ export function WorkbenchOverview({
                         </button>
                         <button
                           className="inline-flex items-center gap-1 text-muted-foreground"
-                          onClick={() => void window.electronAPI.openExternal(m.url)}
+                          data-pr-link={m.url} onClick={() => void window.electronAPI.openExternal(m.url)}
                         >
                           GitHub <ExternalLink size={11} />
                         </button>

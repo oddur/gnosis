@@ -17,6 +17,7 @@ import { WorkspaceDraftBoundary, retainWorkspaceDrafts } from '../lib/session-dr
 import { CommandCenter } from '../lib/command-center';
 import { useDiffLayoutShortcuts } from '../lib/use-diff-layout-shortcuts';
 import { useQuietChangesShortcut } from '../lib/quiet-changes';
+import { listenForWorkspaceLinks } from '../lib/workspace-links';
 import { hasVisibleModal, WorkspaceNavigation } from '../lib/workspace-navigation';
 import {
   SETTINGS_TAB_ID,
@@ -223,6 +224,7 @@ export function App() {
     },
     [change]
   );
+  useEffect(() => listenForWorkspaceLinks(document, open, () => latest.current, () => workbenchStore.getQueue()), [open]);
   const [settingsRequest, requestSection] = useState<{ section: SettingsSection }>({ section: 'appearance' });
   const settingsGuard = useRef<SettingsCloseGuard | null>(null);
   const openSettings = useCallback((section: SettingsSection = 'appearance') => {

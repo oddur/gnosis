@@ -256,7 +256,7 @@ export function GitHubReviewThread({
                   {timeAgo(comment.createdAt)}
                 </time>
               )}
-              {comment.url && <button onClick={() => void window.electronAPI.openExternal(comment.url)}>On GitHub</button>}
+              {comment.url && <button data-pr-link={comment.url} onClick={() => void window.electronAPI.openExternal(comment.url)}>On GitHub</button>}
             </header>
             {editing === comment.id ? (
               <form

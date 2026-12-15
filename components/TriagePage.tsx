@@ -87,7 +87,7 @@ export function TriageTools({ entries, onSelect, selected, previous, next, focus
                 }
               }} />
             {matches.map(({ id, kept, group }) => (
-              <button type="button" key={id} onClick={() => jump(id)}>
+              <button type="button" key={id} data-pr-link={kept.url} onClick={() => jump(id)}>
                 <span>{kept.title}</span>
                 <small>{kept.repo} #{kept.number} · {TRIAGE_GROUP_LABEL[group]}</small>
               </button>
@@ -177,7 +177,7 @@ const TriageRow = memo(function TriageRow(props: TriageRowProps) {
         type="button"
         tabIndex={-1}
         className="triage-row"
-        data-triage-row={id}
+        data-triage-row={id} data-pr-link={url}
         data-outcome={props.outcome}
         data-kind={kind}
         data-open={open || undefined}
@@ -263,7 +263,7 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, handled, b
                     reuseWritten={source?.explanation?.reuse?.written}
                     explanationCurrent={source?.explanation?.current}
                     explanationUnread={source?.explanation?.unread}
-                    url={source?.pr.url}
+                    url={source?.pr.url ?? entry.kept.url}
                     baseSha={source?.pr.baseSha}
                     headSha={source?.pr.headSha}
                   />
@@ -325,7 +325,7 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
           </button>
         </Popover.Trigger>
         {at >= 0 && entries.slice(start, start + 3).map(({ id, kept }) => (
-          <button type="button" className="triage-neighbor" key={id} title={kept.title} aria-current={id === selected || undefined}
+          <button type="button" className="triage-neighbor" key={id} data-pr-link={kept.url} title={kept.title} aria-current={id === selected || undefined}
             onClick={() => onSelect(id)}>
             <span>{kept.title}</span>
             <small>{props.repoLabel(kept.repo)} #{kept.number} · {KIND_LABEL[kept.kind]}</small>

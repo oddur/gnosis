@@ -1,4 +1,5 @@
 import { useRenderSpan } from '../../lib/perf-spans';
+import { tabLink } from '../../lib/workspace-links';
 import { useWorkspaceNavigation, activeWorkspaceRoot } from '../../lib/workspace-navigation';
 import { ExplanationSetupDialog, type ExplanationSetupFocus, type ExplanationStartFocus } from '../../components/ExplanationSetupDialog';
 import type { GenerateReviewRequest } from '../../lib/types';
@@ -1895,7 +1896,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       // Links name GitHub's lines: they open the PR scope.
       setPrScope(undefined);
       const open = target.open;
-      setLanding(open && (open.threadId || open.check || open.focus) ? { ...open, subjectId: target.subject.subject.id } : undefined);
+      setLanding(open && (open.threadId || open.check || open.focus || open.file) ? { ...open, subjectId: target.subject.subject.id } : undefined);
       return;
     }
     if (target.onboarding) {
@@ -2436,7 +2437,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           aria-label="Pull request URL"
         />
       </label>
-      <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
+      <Button size="sm" disabled={openingPr || !url.trim()} type="submit" data-pr-link={url.trim()}>
         {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
       </Button>
       {!inlineUrl && (
@@ -3156,7 +3157,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {section !== 'saved' && (
             <p className="sr-only" id="queue-keyboard-help">
                 <kbd>↑</kbd> <kbd>↓</kbd> or <kbd>j</kbd> <kbd>k</kbd> select · <kbd>Enter</kbd> open · <kbd>d</kbd> toggle summaries · <kbd>/</kbd>{' '}
-                search · Shift-click or Shift+arrows select a range · Command/Control-click titles opens tabs; click row backgrounds to toggle selection · Command/Control+A selects all · Escape clears selection
+                search · Shift-click or Shift+arrows select a range · Command/Control-click a title or PR number to open a tab · Command/Control-click a row background to toggle selection · Command/Control+A selects all · Escape clears selection
             </p>
           )}
           <div className="queue-content">
@@ -3509,7 +3510,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                             </div>
                           )}
                           {selectedItem.subject.kind === 'stack' && (
-                              <button className="briefing-member-open" title={`Open PR #${m.number}`}
+                              <button className="briefing-member-open" {...tabLink(tabs, () => ({ kind: 'home', subject: focusStackPr(selectedItem, m) }))} title={`Open PR #${m.number}`}
                                 onClick={() => {
                                   setError('');
                                   setOpenedItem(focusStackPr(selectedItem, m));
@@ -3592,13 +3593,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
                 <div className="briefing-actions">
                   {selectedItem.review?.status === 'completed' && (
-                    <Button size="sm" onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
+                    <Button size="sm" {...tabLink(tabs, { kind: 'review', reviewId: selectedItem.review.id })}
+                      onClick={() => { if (selectedItem.review) void open(selectedItem.review); }}>
                       <BookOpen size={14} />
                       {selectedItem.review.snapshot?.fingerprint !== fingerprint(selectedItem.subject)
                         ? 'Open previous explanation' : 'Open AI explanation'}
                     </Button>
                   )}
-                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} onClick={() => activate(selectedItem)}>
+                  <Button size="sm" variant={selectedItem.review?.status === 'completed' ? 'ghost' : 'default'} {...tabLink(tabs, { kind: 'home', subject: selectedItem })} onClick={() => activate(selectedItem)}>
                     {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
                     <ArrowRight size={14} />
                   </Button>

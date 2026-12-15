@@ -256,9 +256,28 @@ void app.whenReady().then(async () => {
     await win.loadURL(url + '?pr-summary&workspace-tabs&keep-progress');
     await wait('document.querySelectorAll(".workspace-tab").length===6');
     assert.equal(await js(`document.querySelectorAll('[data-workspace-active=true]').length`), 1);
-    // Two tabs may inspect the same explanation without sharing unfinished input.
     await loadWorkbenchPage(win, url + '?pr-summary');
     await waitForWorkbenchQueue(win.webContents);
+    // Expand a stack and open its member twice. Neither gesture should select the stack or leave the queue.
+    const disclosure = `${root}.querySelector('.queue-disclosure:not(:disabled)')`;
+    await wait(`!!${disclosure}`);
+    const expanded = await js<boolean>(`${disclosure}.getAttribute('aria-expanded')==='true'`);
+    if (!expanded) await js(`${disclosure}.click()`);
+    const memberRow = `${disclosure}.closest('.queue-item').querySelector('.queue-member')`;
+    await wait(`!!${memberRow}?.querySelector('.queue-member-title') && !!${memberRow}?.querySelector('.entity-badge-pr')`);
+    const currentTab = await js<string>(`${root}.id`);
+    const selection = `[...${root}.querySelectorAll('.queue-row-main')].map(b=>b.getAttribute('aria-pressed'))`;
+    const before = await js(selection);
+    for (const selector of ['.queue-member-title', '.entity-badge-pr']) {
+      await js(`${memberRow}.querySelector('${selector}').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,metaKey:true}))`);
+      await wait('document.querySelectorAll(".workspace-tab").length===2');
+      assert.equal(await js(`${root}.id`), currentTab);
+      assert.deepEqual(await js(selection), before);
+      await js(`document.querySelectorAll('.workspace-tab-close')[1].click()`);
+      await wait('document.querySelectorAll(".workspace-tab").length===1');
+    }
+    if (!expanded) await js(`${disclosure}.click()`);
+    // Two tabs may inspect the same explanation without sharing unfinished input.
     for (let i = 0; i < 2; i++) {
       await js(
         `${root}.querySelector('.queue-item:has(.queue-disclosure:not(:disabled)) .queue-row-main').dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`

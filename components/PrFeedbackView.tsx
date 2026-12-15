@@ -737,7 +737,7 @@ export function PrFeedbackView({
         Mark unread
       </Button>
       {item.comments[0]?.url && (
-        <Button variant="ghost" size="sm" onClick={() => void window.electronAPI.openExternal(item.comments.at(-1)?.url || item.comments[0].url)}>
+        <Button variant="ghost" size="sm" data-pr-link={item.comments.at(-1)?.url || item.comments[0].url} onClick={() => void window.electronAPI.openExternal(item.comments.at(-1)?.url || item.comments[0].url)}>
           On GitHub
         </Button>
       )}
@@ -777,7 +777,7 @@ export function PrFeedbackView({
           quiet: true,
           title: 'Earlier commits and events are on GitHub',
           actions: (
-            <Button variant="ghost" size="sm" onClick={() => void window.electronAPI.openExternal(row.member.url)}>
+            <Button variant="ghost" size="sm" data-pr-link={row.member.url} onClick={() => void window.electronAPI.openExternal(row.member.url)}>
               Open the PR
             </Button>
           ),

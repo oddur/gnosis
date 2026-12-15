@@ -1,3 +1,6 @@
+import { JSDOM } from 'jsdom';
+import { listenForWorkspaceLinks, tabLink } from '../lib/workspace-links';
+import { member as fixtureMember } from './notification-fixtures';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
@@ -257,4 +260,85 @@ void test('closing other tabs keeps Settings out of the review history', () => {
   assert.equal(restoreWorkspaceTabs(saveWorkspaceTabs(kept), 'maya'), undefined);
   assert.equal(reduce(kept, { type: 'reopen' }).active, 'a');
   assert.equal(reduce(state, { type: 'close-others', id: 'a' }).closed.length, 0);
+});
+
+void test('modified PR links open fresh workspace tabs without invoking the plain click handler', () => {
+  const pr = fixtureMember(12);
+  const item: QueueItem = {
+    attention: 'other',
+    subject: { kind: 'pr', id: pr.url, title: pr.title, members: [pr], edges: [], warnings: [] },
+  };
+  const dom = new JSDOM(`<a href="${pr.url}/files"><span>changes</span></a>
+    <button data-pr-link="${pr.url}"><svg><path /></svg></button>
+    <button data-pr-link="${pr.url}/files" data-pr-file="src/a.ts">Open Changes</button>
+    <a href="https://github.com/o/r/pull/42/checks?check_run_id=73">checks</a>`);
+  const doc = dom.window.document;
+  const state = initialWorkspaceTabs({ ...newWorkspaceTab('source'), location: { page: 'home', home: { ...home.home, item } } });
+  let current = state;
+  const dispose = listenForWorkspaceLinks(doc, (target, background) => {
+    current = reduce(current, { type: 'open', tab: newWorkspaceTab(String(current.tabs.length), target), background });
+  }, () => current, () => ({ items: [item] }));
+  let ordinary = 0;
+  doc.body.addEventListener('click', () => ordinary++);
+  const click = (selector: string, init: MouseEventInit) => {
+    const event = new dom.window.MouseEvent(init.button === 1 ? 'auxclick' : 'click', { bubbles: true, cancelable: true, ...init });
+    doc.querySelector(selector)!.dispatchEvent(event);
+    assert.ok(event.defaultPrevented);
+    const target = current.tabs.at(-1)?.initial;
+    assert.ok(target?.kind === 'home');
+    return target;
+  };
+  const files = click('span', { metaKey: true });
+  assert.equal(files.subject, item);
+  assert.equal(files.open?.tab, 'changes');
+  assert.equal(click('path', { ctrlKey: true }).subject, item);
+  assert.deepEqual(click('[data-pr-file]', { button: 1 }).open?.file, { url: pr.url, path: 'src/a.ts' });
+  assert.equal(current.active, 'source');
+  assert.equal(current.tabs.length, 4);
+  const checks = click('a:last-child', { metaKey: true, shiftKey: true });
+  assert.equal(checks.url, 'https://github.com/o/r/pull/42');
+  assert.equal(checks.open?.tab, 'checks');
+  assert.equal(checks.open.check, '73');
+  assert.equal(current.active, '4');
+  assert.equal(ordinary, 0);
+  dispose();
+  doc.querySelector('button')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, metaKey: true }));
+  assert.equal(ordinary, 1);
+  dom.window.close();
+});
+
+void test('ordinary clicks, selection, unrelated links and disabled controls stay with their own handlers', () => {
+  const url = fixtureMember(5).url;
+  const dom = new JSDOM(`<button data-pr-link="${url}">title</button>
+    <button disabled data-pr-link="${url}">busy</button><div>row background</div>
+    <a href="https://github.com.example/o/r/pull/5">other host</a>
+    <a href="https://github.com/o/r/issues/5">issue</a>`);
+  const doc = dom.window.document;
+  const opened: unknown[] = [];
+  const dispose = listenForWorkspaceLinks(doc, target => opened.push(target), () => initialWorkspaceTabs(newWorkspaceTab('a')), () => ({ items: [] }));
+  doc.body.addEventListener('click', e => e.preventDefault());
+  for (const init of [{}, { shiftKey: true }, { altKey: true, metaKey: true }, { button: 2, ctrlKey: true }]) {
+    doc.querySelector('button')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, ...init }));
+  }
+  for (const el of doc.querySelectorAll('div, a, :disabled')) {
+    el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true }));
+  }
+  assert.deepEqual(opened, []);
+  dispose();
+  dom.window.close();
+});
+
+void test('search hits keep their exact destination and only close the picker on a tab gesture', () => {
+  const dom = new JSDOM();
+  const destination = { kind: 'review', reviewId: 'review', slideId: 'slide', filePath: 'file.ts', line: 42 } as const;
+  const opened: unknown[] = [];
+  let closed = 0;
+  const props = tabLink({ open: (...args) => opened.push(args) }, destination, () => closed++);
+  props.onClickCapture!(new dom.window.MouseEvent('click'));
+  assert.equal(closed, 0);
+  props.onClickCapture!(new dom.window.MouseEvent('click', { metaKey: true }));
+  props.onAuxClickCapture!(new dom.window.MouseEvent('auxclick', { button: 1, shiftKey: true }));
+  assert.deepEqual(opened, [[destination, true], [destination, false]]);
+  assert.equal(closed, 2);
+  dom.window.close();
 });

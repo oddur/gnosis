@@ -290,7 +290,7 @@ function KeptCard({ kept, outcome, note, onOpen }: { kept: KeptStep; outcome: St
       {onOpen && (
         <div className="guided-step-actions">
           <div className="guided-step-buttons">
-            <Button size="sm" variant="outline" onClick={() => onOpen(kept)} title={`Open #${kept.number} · O`}>
+            <Button size="sm" variant="outline" data-pr-link={kept.url} onClick={() => onOpen(kept)} title={`Open #${kept.number} · O`}>
               Open PR
               <kbd>O</kbd>
             </Button>
@@ -327,7 +327,7 @@ function TriageChanges({ files, member, onOpen }: {
     <section className="guided-step-block triage-changes">
       <h3 className="guided-step-heading">
         Changes
-        <button type="button" onClick={open} title={`Open ${path} in Changes`}>Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
+        <button type="button" data-pr-link={`${member.url}/files`} data-pr-file={path} onClick={open} title={`Open ${path} in Changes`}>Open Changes <ArrowUpRight size={14} aria-hidden="true" /></button>
       </h3>
       <div className="triage-preview" data-triage-preview>
         <div className="triage-file-bar" onKeyDown={(event) => {
@@ -336,7 +336,7 @@ function TriageChanges({ files, member, onOpen }: {
           event.preventDefault();
           move(event.key === 'ArrowLeft' ? -1 : 1);
         }}>
-          <button type="button" className="triage-file-path" onClick={open} title={`Open ${path} in Changes`}>
+          <button type="button" className="triage-file-path" data-pr-link={`${member.url}/files`} data-pr-file={path} onClick={open} title={`Open ${path} in Changes`}>
             <FileCode size={14} aria-hidden="true" /><span dir="rtl"><bdi>{path}</bdi></span>
           </button>
           {files.length > 1 && (
@@ -454,7 +454,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
   // The one primary action: what moves this PR on from here. A waiting reply's box is the primary when there is one;
   // otherwise the step's own action (Merge, Rerun), else the depth Gnosis suggests.
   const openButton = (where: 'summary' | 'review', filled: boolean) => (
-    <Button size="sm" variant={filled ? 'default' : 'outline'} data-session-primary={filled || undefined} onClick={() => full(where)}
+    <Button size="sm" variant={filled ? 'default' : 'outline'} data-session-primary={filled || undefined} data-pr-link={where === 'review' ? `${step.member.url}/files` : step.member.url} onClick={() => full(where)}
       title={where === 'review' ? `Review all changes in #${step.member.number} · D` : `Open Conversation for #${step.member.number} · O`}>
       {where === 'review' ? 'Deep review' : 'Open PR'}
       <kbd>{where === 'review' ? 'D' : 'O'}</kbd>
@@ -470,7 +470,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
   ) : inline ? (
     <span data-session-primary className="guided-step-primary">{inline}</span>
   ) : update ? (
-    <Button size="sm" data-session-primary data-session-update onClick={() => full('update')}
+    <Button size="sm" data-session-primary data-session-update data-pr-link={`${step.member.url}/files`} data-pr-unviewed onClick={() => full('update')}
       title={`Open #${step.member.number} on Changes at the first file not viewed since your review · ↵`}>
       <ScanSearch size={14} aria-hidden="true" />
       {wholeUpdate(step.member, lines) ? 'Re-review' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
@@ -490,7 +490,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
     switch (blocker.action.kind) {
       case 'rerun-failed':
         // A failing fix's Rerun is the step's primary action; elsewhere the checks are one click away.
-        return step.kind === 'fix' ? null : <Button size="xs" variant="outline" onClick={() => full('summary')}>Show checks</Button>;
+        return step.kind === 'fix' ? null : <Button size="xs" variant="outline" data-pr-link={step.member.url} onClick={() => full('summary')}>Show checks</Button>;
       case 'resolve-conflicts':
         return <ResolveConflicts member={step.member} onOpened={() => { if (!outcome) onOutcome(step.id, 'opened'); }} />;
       case 'update-branch':
@@ -498,7 +498,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
       case 'mark-ready':
         return blocker.owner === 'me' ? renderPrAction(step, 'mark-ready') : null;
       case 'show-threads':
-        return replyHere ? null : <Button size="xs" variant="outline" onClick={() => full('summary')}>Show threads</Button>;
+        return replyHere ? null : <Button size="xs" variant="outline" data-pr-link={step.member.url} onClick={() => full('summary')}>Show threads</Button>;
       case 'approve-workflows':
         // Approve and run from Gnosis is #595; until then, GitHub's checks page, where the button is.
         return (
@@ -532,7 +532,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
               <span className="guided-step-author" title={own ? undefined : step.member.author}>{own ? 'your PR' : step.member.author}</span>
               <span className="guided-step-size"><span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span></span>
             </span>
-            <button type="button" className="workbench-icon" aria-label="Open PR summary" title="Open PR · O" onClick={() => full('summary')}>
+            <button type="button" className="workbench-icon" aria-label="Open PR summary" title="Open PR · O" data-pr-link={step.member.url} onClick={() => full('summary')}>
               <ArrowUpRight size={16} aria-hidden="true" />
             </button>
           </p>
@@ -715,7 +715,7 @@ function StepCard(props: GuidedSessionProps & { composer: ReturnType<typeof useT
                 <li key={member.url}>
                   <button type="button" aria-current={member.url === step.member.url || undefined}
                     title={`Open #${member.number} · ${member.title}`}
-                    onClick={() => member.url === step.member.url ? full('summary') : props.onOpenMember(member.url)}>
+                    data-pr-link={member.url} onClick={() => member.url === step.member.url ? full('summary') : props.onOpenMember(member.url)}>
                     <GitPullRequest size={14} aria-hidden="true" />
                     <span>#{member.number}</span>
                     <span>{member.title}</span>

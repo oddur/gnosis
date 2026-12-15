@@ -1,3 +1,5 @@
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { tabLink } from '../lib/workspace-links';
 import { paletteExcerpt, paletteFilters, paletteSections, type PaletteFilter } from '../lib/command-palette';
 import { sourceForPath } from '../lib/workbench';
 import { loadExplanation } from '../lib/explanation-workspace';
@@ -147,6 +149,7 @@ export function GlobalCommandPalette({
   commands: AppCommand[];
   navigate: (destination: SearchDestination) => Promise<void>;
 }) {
+  const tabs = useWorkspaceNavigation();
   const [query, setQuery] = useState(''),
     [value, setValue] = useState(''),
     [result, setResult] = useState<LocalSearchResponse | null>(null);
@@ -154,6 +157,7 @@ export function GlobalCommandPalette({
   const [pending, setPending] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const link = (target: SearchDestination) => tabLink(busy ? null : tabs, target, onClose);
   const [searchAttempt, setSearchAttempt] = useState(0);
   const [localSearchError, setLocalSearchError] = useState('');
   const [includeBots, setIncludeBots] = useState(false),
@@ -302,6 +306,7 @@ export function GlobalCommandPalette({
       size="sm"
       variant="outline"
       disabled={busy}
+      {...link({ kind: 'review', reviewId: resumeId })}
       onClick={() => void run(() => navigate({ kind: 'review', reviewId: resumeId }), selected?.document)}
     >
       Resume review
@@ -548,6 +553,7 @@ export function GlobalCommandPalette({
                         return (
                           <CommandItem
                             key={doc.id}
+                            {...link(doc.destination)}
                             value={doc.id}
                             title={doc.title}
                             disabled={busy}
@@ -639,6 +645,7 @@ export function GlobalCommandPalette({
                   {remoteRows?.map((row) => (
                     <CommandItem
                       key={row.url}
+                      {...link({ kind: 'home', url: row.url })}
                       value={`remote:${row.url}`}
                       disabled={busy}
                       onSelect={() => void run(() => navigate({ kind: 'home', url: row.url }))}
@@ -714,6 +721,7 @@ export function GlobalCommandPalette({
                         return (
                           <button
                             key={doc.id}
+                            {...link(doc.destination)}
                             type="button"
                             className="global-command-related"
                             disabled={busy}
@@ -731,7 +739,7 @@ export function GlobalCommandPalette({
                       })}
                     </div>
                     <div className="global-command-preview-actions">
-                      <Button size="sm" disabled={busy} onClick={openSelected}>
+                      <Button size="sm" disabled={busy} {...link(selected.document.destination)} onClick={openSelected}>
                         Open{' '}
                         {selected.document.destination.kind === 'home' ||
                         ['pr', 'stack'].includes(selected.document.kind)
@@ -774,7 +782,7 @@ export function GlobalCommandPalette({
                         title={selectedRemote.title}
                       />
                     </p>
-                    <Button size="sm" disabled={busy} onClick={openSelected}>
+                    <Button size="sm" disabled={busy} {...link({ kind: 'home', url: selectedRemote.url })} onClick={openSelected}>
                       Open PR
                     </Button>
                   </>
@@ -834,6 +842,7 @@ export function GlobalCommandPalette({
                 size="sm"
                 variant="ghost"
                 disabled={remotePending || busy}
+                {...(isPrUrl && !remotePending ? link({ kind: 'home', url: term }) : {})}
                 onClick={() => (isPrUrl ? void run(() => navigate({ kind: 'home', url: term })) : void searchGitHub())}
               >
                 {remotePending ? <Loader2 size={13} className="animate-spin" /> : <Globe size={13} />}{' '}

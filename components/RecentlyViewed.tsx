@@ -1,3 +1,5 @@
+import { useWorkspaceNavigation } from '../lib/workspace-navigation';
+import { tabLink } from '../lib/workspace-links';
 import { createContext, useContext, useState, useSyncExternalStore } from 'react';
 import { Search, Trash2, X } from 'lucide-react';
 import { recentDescription, searchRecent } from '../lib/recently-viewed';
@@ -20,6 +22,7 @@ export function RecentlyViewed() {
   return context ? <HistoryMenu {...context} /> : null;
 }
 function HistoryMenu({ store, open }: HistoryContext) {
+  const tabs = useWorkspaceNavigation();
   const { entries, error } = useSyncExternalStore(store.subscribe, store.snapshot);
   const [visible, setVisible] = useState(false);
   const [failure, setFailure] = useState('');
@@ -91,6 +94,7 @@ function HistoryMenu({ store, open }: HistoryContext) {
                     {...intent.handlers(subject ? openIntent(subject.id, subject.members)
                       : entry.location.page === 'review' ? reviewIntent(entry.location.reviewId) : null)}
                     className="recent-history-item"
+                    {...tabLink(pending ? null : tabs, { kind: 'location', location: entry.location }, () => setVisible(false))}
                     title={[entry.label, entry.title, entry.detail].filter(Boolean).join(' · ')}
                     onClick={(event) => {
                       event.preventDefault();
