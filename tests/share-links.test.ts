@@ -47,7 +47,7 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
   // Refuses the owner's delete as gnosis.to would for another account's link, or one it can't find for this account.
   let refuseOwner: 403 | 404 | undefined;
   // Holds the next create's answer until the test releases it.
-  let gate: Promise<void> | undefined;
+  let gate: { reached: () => void; open: Promise<void> } | undefined;
   const session = () => {
     next++;
     const pair = { accessToken: `access-${next}`, refreshToken: `refresh-${next}` };
@@ -93,7 +93,8 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
       if (gate) {
         const held = gate;
         gate = undefined;
-        await held;
+        held.reached();
+        await held.open;
         if (!bearer || !access.has(bearer)) return error(401, 'unauthorized');
       }
       if (!authed) return error(401, 'unauthorized');
@@ -150,8 +151,10 @@ function fakeWorker(polls: ('pending' | 'slow_down' | 'signed_in' | 'denied' | '
     },
     hold: () => {
       let release = () => {};
-      gate = new Promise<void>((resolve) => (release = resolve));
-      return release;
+      let reached = () => {};
+      const arrived = new Promise<void>((resolve) => (reached = resolve));
+      gate = { reached, open: new Promise<void>((resolve) => (release = resolve)) };
+      return { arrived, release };
     },
     revokeAll: () => {
       access.clear();
@@ -468,19 +471,28 @@ void test('sign out refreshes an expired access token first, so gnosis.to ends e
   assert.deepEqual(await offline.service.status(), { signedIn: false, login: null });
 });
 
-void test('refreshes don’t race: a refused token that was already replaced uses the new pair, and one refresh serves all', async () => {
+void test('refreshes don’t race: a refused token that was already replaced uses the new pair, and one refresh serves all', { timeout: 30_000 }, async (t) => {
   const context = setup();
+  t.after(() => {
+    const routes = context.worker.requests.map(({ url }) => new URL(url).pathname);
+    t.diagnostic(`Refresh test requests: ${routes.join(' → ')}`);
+  });
   await signIn(context);
   const value = await snapshot();
   const refreshes = () => context.worker.requests.filter((request) => request.url.endsWith('/api/auth/refresh')).length;
   // gnosis.to stops taking access-1. The first upload's answer is held; the second refreshes and succeeds meanwhile.
   context.worker.access.delete('access-1');
-  const release = context.worker.hold();
+  const gate = context.worker.hold();
   const held = context.service.createLink(value, {}, []);
-  await context.service.createLink(value, {}, []);
-  assert.equal(refreshes(), 1);
+  try {
+    // Encryption can finish in either order. The first upload must own the gate before we start the second.
+    await Promise.race([gate.arrived, held.then(() => assert.fail('First upload bypassed the worker gate'))]);
+    await context.service.createLink(value, {}, []);
+    assert.equal(refreshes(), 1);
+  } finally {
+    gate.release();
+  }
   // The held upload is refused with access-1 now: it takes the pair already stored instead of refreshing again.
-  release();
   await held;
   assert.equal(refreshes(), 1, 'no second refresh');
 
