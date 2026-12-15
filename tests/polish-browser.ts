@@ -12,7 +12,10 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { backgroundThrottling: false },
   });
-  const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
+  const js = <T = unknown>(code: string) =>
+    win.webContents.executeJavaScript(code).catch((error: unknown) => {
+      throw new Error(`${code}: ${String(error)}`);
+    }) as Promise<T>;
   const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (text: string) =>
     js(
@@ -38,7 +41,7 @@ void app.whenReady().then(async () => {
     await js(
       "document.querySelector('.review-toolbar button').focus();window.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true}))"
     );
-    await wait("document.activeElement?.getAttribute('role')==='combobox'");
+    await wait("document.activeElement?.matches('.command-palette[role=dialog] input[role=combobox]')");
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -139,7 +142,7 @@ void app.whenReady().then(async () => {
     }
     await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
-    await wait("document.querySelector('.review-code').getBoundingClientRect().width>0");
+    await wait("document.querySelector('.review-code')?.getBoundingClientRect().width>0");
     await click('Diff appearance');
     await wait("!!document.querySelector('[role=dialog]')");
     await capture('appearance-zoom');

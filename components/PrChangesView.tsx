@@ -254,10 +254,10 @@ export function PrChangesView({
   const workspace = useRef<HTMLElement>(null);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
   const [chatEntry, setChatEntry] = useState<Entry>();
-  // A chat trace chip jumps like an incoming `initialFile`, without leaving the view.
-  const [chatJump, setChatJump] = useState<ChangesInitialFile>();
-  useEffect(() => setChatJump(undefined), [initialFile]);
-  const jump = chatJump ?? initialFile;
+  // A cached diff can find its line before the stream scrolls to the file.
+  // Publish the line only after that scroll, so the file's top cannot win the race.
+  const [jump, setJump] = useState<ChangesInitialFile>();
+  const selectionRequest = useRef(0);
   const [position] = useState<Position>(() => structuredClone(loadPosition(positionId)));
   const [loadedSnapshots, setSnapshots] = useState<PrChanges[]>(() =>
     supplied ? [] : subject.members.flatMap((member) => inspectionData.peekChanges(member) ?? [])
@@ -776,7 +776,7 @@ export function PrChangesView({
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
       setError('This annotation belongs to an older commit. Open its source on GitHub from Checks.');
     } else if (match && initialFile.item) goToLinkedItem(match, initialFile.item, initialFile.itemAt);
-    else if (match) void select(match.key);
+    else if (match) void select(match.key, initialFile);
     else if (snapshots.length)
       setError(snapshots.some(s => s.url === initialFile.url && s.filesTruncated)
         ? `“${initialFile.path}” is not in the files GitHub returned. This PR’s file list is incomplete.`
@@ -804,12 +804,7 @@ export function PrChangesView({
   }, [activeKey, entries, visibleSignature]);
   /** Selects a file and scrolls to its lines, without leaving the view: a chat trace chip, a move's note. */
   const jumpToLines = (entry: Entry, lines: Pick<ChangesInitialFile, 'line' | 'endLine' | 'side'>) => {
-    void select(entry.key);
-    // Clear first so repeating the same jump scrolls again.
-    setChatJump(undefined);
-    requestAnimationFrame(() =>
-      setChatJump({ url: entry.snapshot.url, path: entry.file.path, headSha: entry.snapshot.metadata.headSha, ...lines })
-    );
+    void select(entry.key, { url: entry.snapshot.url, path: entry.file.path, headSha: entry.snapshot.metadata.headSha, ...lines });
   };
   const openMoveLatest = useRef<(target: MoveTarget) => void>(() => {});
   openMoveLatest.current = (target) => {
@@ -821,10 +816,12 @@ export function PrChangesView({
   };
   // Stable, so every diff below keeps its context value.
   const [openMove] = useState(() => (target: MoveTarget) => openMoveLatest.current(target));
-  async function select(key: string) {
+  async function select(key: string, location?: ChangesInitialFile) {
     const target = entries.find((e) => e.key === key);
     if (!target) return;
     // Choosing a file stops a jump still on its way elsewhere, which would scroll the reader back.
+    const request = ++selectionRequest.current;
+    setJump(undefined);
     beginJump();
     dropWaitingKey();
     // The reader moves on: a file its ticks marked Viewed, held open while they were on it, collapses.
@@ -833,11 +830,14 @@ export function PrChangesView({
     let scheduled = false;
     try {
       if (!allowed.some((e) => e.key === key)) await reveal();
+      if (request !== selectionRequest.current) return;
       if (unviewed && progress.isFileViewed(viewKey(target))) setUnviewed(false);
       setSelected(key);
       requestAnimationFrame(() => {
         fileJumps.current--;
+        if (request !== selectionRequest.current) return;
         stream.current?.scrollToFile(key);
+        if (location) setJump(location);
       });
       scheduled = true;
     } finally {

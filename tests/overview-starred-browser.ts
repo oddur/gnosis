@@ -8,7 +8,7 @@
  *
  * Screenshots go to $GNOSIS_OVERVIEW_STARRED_SHOTS, else .impeccable/review/overview-starred/.
  */
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -54,8 +54,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
   };
   const resize = async (width: number, height = 900) => {
-    win.setContentSize(width, height);
-    await wait(`innerWidth === ${width}`);
+    await setViewport(win, width, height);
   };
   const cdp = win.webContents.debugger;
   const key = async (name: string, modifiers = 0) => {
@@ -111,6 +110,8 @@ void app.whenReady().then(async () => {
   try {
     step = 'no stars';
     await load('');
+    // The automatic inspector requires a wide page even on a small Windows desktop.
+    await resize(1280);
     assert.equal(await js(`!!document.querySelector('${section('starred')}')`), false, 'no Starred section without stars');
     assert.deepEqual(await headings(), ['Next up', 'Waiting on you', 'Waiting on others', 'To decide']);
     assert.equal(await js(`document.querySelectorAll('${P} [data-overview-row][tabindex="0"]').length`), 4, 'one tab stop per section, as before');
