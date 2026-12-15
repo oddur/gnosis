@@ -5052,9 +5052,9 @@ async function runExplanationGeneration(
       else delete slide.details;
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
-    // A text check past its deadline keeps the sections as written: the check step says so beside the grounding note.
+    // A text check past its deadline skips its edits: the check step says so beside the grounding note.
     let textCheckNote: string | undefined;
-    const checkStepNote = (...notes: (string | undefined)[]) => [textCheckNote, ...notes].filter(Boolean).join(' · ') || undefined;
+    const checkStepNote = (...notes: (string | undefined)[]) => [textCheckNote, ...notes].filter(Boolean).join(' · ');
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
       // The findings (and the impact map) writers relied on are evidence for the edit too: it must not strip them.
@@ -5062,7 +5062,7 @@ async function runExplanationGeneration(
       model, effort, instructions, signal,
       generate: (options) => providerWithin(provider, 'explanation').generate(options),
       onTimeout: () => {
-        textCheckNote = 'Text check timed out; sections kept as written';
+        textCheckNote = 'Text check timed out; its edits were skipped';
         explanationBuilds.event(reviewId, { type: 'grounding', note: textCheckNote });
       },
     });
@@ -5266,7 +5266,7 @@ async function runExplanationGeneration(
     const excerptCounts = excerptTally.counts();
     const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
     if (excerptNote)
-      explanationBuilds.event(reviewId, { type: 'grounding', note: checkStepNote(groundingActivityNote(groundingStats), excerptNote) ?? excerptNote });
+      explanationBuilds.event(reviewId, { type: 'grounding', note: checkStepNote(groundingActivityNote(groundingStats), excerptNote) });
 
     // Diagrams (docs/diagrams.md): the ones still drawing get a grace after the writers (DIAGRAM_GRACE_MS), then stop
     // as not drawn. Each place keeps what was drawn, and a plan for what can still be drawn (On request, a usage

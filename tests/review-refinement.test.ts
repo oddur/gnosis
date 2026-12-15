@@ -369,6 +369,8 @@ void test('the text check deadline grows with its input, from 45 s to a 2-minute
   assert.equal(textCheckDeadlineMs(100_000, 15_000), 85_000);
   assert.ok(textCheckDeadlineMs(10_000, 5_000) > textCheckDeadlineMs(10_000, 1_000));
   assert.ok(textCheckDeadlineMs(200_000, 1_000) > textCheckDeadlineMs(20_000, 1_000));
+  // Reviewer instructions are read too.
+  assert.equal(textCheckDeadlineMs(100_000, 15_000, 20_000), 87_000);
   assert.equal(textCheckDeadlineMs(450_000, 60_000), TEXT_CHECK_MAX_MS);
 });
 
@@ -439,6 +441,22 @@ void test('a late answer after the deadline is not applied', async (t) => {
   });
   t.mock.timers.tick(TEXT_CHECK_MAX_MS);
   answer(JSON.stringify({ edits: [edit] }));
+  assert.equal(await result, drafts);
+  assert.equal(timedOut, 1);
+});
+
+void test('a call that never answers and ignores its signal still times out at the budget', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let timedOut = 0;
+  const drafts = [draft];
+  const result = refineExplanationText({
+    drafts,
+    source,
+    model: DEFAULT_CODEX_MODEL,
+    generate: () => new Promise<string>(() => {}),
+    onTimeout: () => timedOut++,
+  });
+  t.mock.timers.tick(TEXT_CHECK_MAX_MS);
   assert.equal(await result, drafts);
   assert.equal(timedOut, 1);
 });
