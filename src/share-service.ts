@@ -17,6 +17,15 @@ import type { SecureEncryption } from './secure-json-store';
 import { SecureStoreLockedError, createSecureJsonStore } from './secure-json-store';
 import { prOfUrl, sameRepo, shareCommentBody } from '../lib/share-comment';
 import type { TrackUsage } from './usage-events';
+import {
+  attachableHead,
+  explanationArtifactMarkdown,
+  type ArtifactExplained,
+  type ArtifactStats,
+  type AttachedArtifact,
+  type AttachFailure,
+  type AttachResult,
+} from '../lib/pr-artifact-attach';
 
 /**
  * Share link (the explanation's menu) in the main process: the gnosis.to sign-in, and making a link.
@@ -80,6 +89,23 @@ export interface StoredShareLink {
   owner?: number;
   /** The PR comment that posted this link, if one did: Delete offers to delete it too. */
   comment?: ShareLinkComment;
+  /** The PR artifact (Attach to PR) that last linked to this link: its PR, and the artifact. */
+  artifact?: { repo: string; pr: number } & AttachedArtifact;
+}
+
+/** Attach to PR's options from the renderer, checked as untrusted input. */
+export interface AttachOptions {
+  /** The user chose to attach for the explained commit although the PR moved since. */
+  allowOlder?: boolean;
+  stats?: ArtifactStats;
+}
+
+function checkAttachOptions(value: unknown): AttachOptions {
+  const options = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+  const raw = options.stats as Record<string, unknown> | undefined;
+  const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const stats = raw && count(raw.files) && count(raw.additions) && count(raw.deletions) ? { files: raw.files as number, additions: raw.additions as number, deletions: raw.deletions as number } : undefined;
+  return { allowOlder: options.allowOlder === true, ...(stats ? { stats } : {}) };
 }
 
 /** A PR comment that holds a link: its PR (`owner/name` and number) and GitHub's comment id. */
@@ -213,6 +239,8 @@ export function createShareService(deps: {
   copyText?: (text: string) => void;
   /** Deletes a PR comment through the app's GitHub client. */
   deleteComment?: (comment: ShareLinkComment) => Promise<void>;
+  /** Writes the PR's "Gnosis explanation" artifact through the app's GitHub client (src/pr-artifact-publish.ts). */
+  publishArtifact?: (input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean }) => Promise<({ ok: true; created: boolean } & AttachedArtifact) | AttachFailure>;
   /** Anonymous usage events (src/usage-events.ts); the app's tracker sends them only while analytics is on. */
   track?: TrackUsage;
   now?: () => number;
@@ -711,6 +739,58 @@ export function createShareService(deps: {
       return keep(commentId);
     },
 
+    /**
+     * Attach to PR: the explanation's summary as the PR's "Gnosis explanation" artifact, with this device's link to it
+     * (key included). Only for a link of this PR's repository, and a snapshot of this one PR with its full head commit.
+     * The artifact is remembered with the link, so the dialog can offer to update it.
+     */
+    async attachArtifact(id: string, prUrl: string, value: unknown, rawOptions: unknown): Promise<AttachResult> {
+      const options = checkAttachOptions(rawOptions);
+      const pr = prOfUrl(prUrl);
+      if (!pr) throw new Error('This explanation is not of a GitHub PR.');
+      const checked = validateExplanationSnapshot(value);
+      if (!checked.ok) throw new Error(`The explanation could not be attached: ${checked.error}.`);
+      const snapshot = checked.snapshot;
+      const head = attachableHead(snapshot);
+      const of = snapshot.meta.prs[0];
+      if (!head || !of || !sameRepo(of.repo, pr.repo) || of.number !== pr.number) throw new Error('Only an explanation of this one PR, at a known commit, can be attached.');
+      const link = (await links.load()).find((item) => item.id === id);
+      if (!link) throw new Error('The link key is not on this device.');
+      if (!link.repos.some((repo) => sameRepo(repo, pr.repo))) throw new Error('This link is not of this PR’s repository.');
+      if (!deps.publishArtifact) throw new Error('GitHub is not available.');
+      const body = explanationArtifactMarkdown(snapshot, { origin: deps.linkOrigin, id: link.id, key: link.key }, options.stats ? { stats: options.stats } : {});
+      const result = await deps.publishArtifact({
+        prUrl,
+        body,
+        explained: { headSha: head, ...(snapshot.meta.baseSha ? { baseSha: snapshot.meta.baseSha } : {}) },
+        allowOlder: options.allowOlder,
+      });
+      if (!result.ok) return result;
+      const artifact = { repo: pr.repo, pr: pr.number, number: result.number, url: result.url, headSha: result.headSha, attachedAt: result.attachedAt };
+      // The newest attach is the one remembered for this PR: older links forget theirs.
+      await links
+        .update((list) =>
+          list.map((item) =>
+            item.id === id
+              ? { ...item, artifact }
+              : item.artifact && sameRepo(item.artifact.repo, pr.repo) && item.artifact.pr === pr.number
+                ? (({ artifact: _old, ...rest }) => rest)(item)
+                : item
+          )
+        )
+        .catch(() => {});
+      return result;
+    },
+
+    /** The artifact this device last attached to the PR, if any: the dialog offers to update it. */
+    async attachedArtifact(prUrl: string): Promise<AttachedArtifact | null> {
+      const pr = prOfUrl(prUrl);
+      if (!pr) return null;
+      const list = await links.load().catch(() => [] as StoredShareLink[]);
+      const found = list.find((item) => item.artifact && sameRepo(item.artifact.repo, pr.repo) && item.artifact.pr === pr.number)?.artifact;
+      return found ? { number: found.number, url: found.url, headSha: found.headSha, attachedAt: found.attachedAt } : null;
+    },
+
     /** A link's full URL, rebuilt from the key this device kept. */
     async linkUrl(id: string): Promise<string> {
       const link = (await links.load()).find((item) => item.id === id);
@@ -798,6 +878,10 @@ export function registerShareLinks(ipcMain: Electron.IpcMain, service: () => Sha
   ipcMain.handle('share-link-delete', (_event, id: unknown, options: unknown) =>
     service().deleteLink(String(id), { deleteComment: typeof options === 'object' && options !== null && (options as { deleteComment?: unknown }).deleteComment === true })
   );
+  ipcMain.handle('share-attach-artifact', (_event, id: unknown, prUrl: unknown, snapshot: unknown, options: unknown) =>
+    service().attachArtifact(String(id), String(prUrl), snapshot, options)
+  );
+  ipcMain.handle('share-attached-artifact', (_event, prUrl: unknown) => service().attachedArtifact(String(prUrl)));
   ipcMain.handle('share-create-link', (_event, snapshot: unknown, options: unknown, repos: unknown) =>
     service().createLink(snapshot, options, Array.isArray(repos) ? repos.filter((repo): repo is string => typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)) : [])
   );

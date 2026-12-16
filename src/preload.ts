@@ -386,6 +386,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveShareCommentChoice: (repo: string, on: boolean): Promise<void> => ipcRenderer.invoke('save-share-comment-choice', repo, on),
   shareDeleteLink: (id: string, options?: { deleteComment?: boolean }): Promise<{ commentError?: string }> => ipcRenderer.invoke('share-link-delete', id, options),
   /** Encrypts the snapshot under a new key and uploads it; the link (`…#key=…`) once gnosis.to confirmed it. */
+  /** Attach to PR (src/share-service.ts `attachArtifact`): the summary as the PR's "Gnosis explanation" artifact. */
+  shareAttachArtifact: (id: string, prUrl: string, snapshot: unknown, options: import('./share-service').AttachOptions): Promise<import('../lib/pr-artifact-attach').AttachResult> =>
+    ipcRenderer.invoke('share-attach-artifact', id, prUrl, snapshot, options),
+  shareAttachedArtifact: (prUrl: string): Promise<import('../lib/pr-artifact-attach').AttachedArtifact | null> => ipcRenderer.invoke('share-attached-artifact', prUrl),
   shareCreateLink: (snapshot: unknown, options: import('./share-service').ShareLinkOptions, repos: string[]): Promise<import('./share-service').ShareLinkResult> =>
     ipcRenderer.invoke('share-create-link', snapshot, options, repos),
   importReview: (): Promise<ReviewHistoryEntry | null> => ipcRenderer.invoke('import-review'),

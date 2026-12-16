@@ -1,6 +1,6 @@
 import { DeliveryHeader, DeliveryPreview, type DeliveryOptions } from './ExplanationDelivery';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Loader2, TriangleAlert } from 'lucide-react';
+import { Check, Copy, ExternalLink, Loader2, Paperclip, TriangleAlert } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { LoadingIndicator } from './LoadingState';
@@ -9,7 +9,9 @@ import { sharePrivacyWarnings, type ExplanationExportInfo, type ExplanationSnaps
 import type { ShareExpiryDays } from '../lib/share-client';
 import { prOfUrl, sameRepo, shareCommentHint } from '../lib/share-comment';
 import type { ReviewGuide } from '../lib/types';
-import type { ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus, ShareWebSignIn } from '../src/share-service';
+import { attachHint, attachableHead, type AttachFailure, type AttachedArtifact, type AttachResult, type ArtifactStats } from '../lib/pr-artifact-attach';
+import { GitHubScopePrompt } from './GitHubScopePrompt';
+import type { AttachOptions, ShareLinkOptions, ShareLinkResult, ShareSignInPrompt, ShareStatus, ShareWebSignIn } from '../src/share-service';
 
 /** The docs on sharing: what gnosis.to stores, and why it asks GitHub who you are. */
 export const SHARE_DOCS_URL = 'https://gnosis.to/docs/explanations/#share-an-explanation-as-a-link';
@@ -40,7 +42,24 @@ export interface ShareLinkActions {
   /** Encrypts and uploads the snapshot (src/share-service.ts); the link once gnosis.to confirmed it. */
   create: (snapshot: ExplanationSnapshot, options: ShareLinkOptions, repos: string[]) => Promise<ShareLinkResult>;
   openExternal: (url: string) => Promise<void>;
+  /** Attach to PR (src/share-service.ts `attachArtifact`): the summary as the PR's artifact, linking to `linkId`. */
+  attach?: (linkId: string, prUrl: string, snapshot: ExplanationSnapshot, options: AttachOptions) => Promise<AttachResult>;
+  /** The artifact this device last attached to the PR, for "Update the attached explanation". */
+  attached?: (prUrl: string) => Promise<AttachedArtifact | null>;
 }
+
+/** Attach to PR's step: the confirmation, the write, and its answer. */
+type AttachStep =
+  | { step: 'confirm' }
+  | { step: 'attaching'; making: boolean }
+  | { step: 'done'; result: AttachedArtifact & { created: boolean } }
+  | { step: 'failed'; failure: Omit<AttachFailure, 'ok'> };
+
+/** The PR's size for the artifact's state line, from the changed-files list. */
+const changeStats = (files: ReviewGuide['changedFiles']): ArtifactStats | undefined =>
+  files?.length
+    ? { files: files.length, additions: files.reduce((sum, file) => sum + (file.additions ?? 0), 0), deletions: files.reduce((sum, file) => sum + (file.deletions ?? 0), 0) }
+    : undefined;
 
 type Expiry = 'none' | '7' | '30' | '90';
 const EXPIRY_OPTIONS: { value: Expiry; label: string }[] = [
@@ -82,7 +101,7 @@ export function ShareLinkDialog({
 }: DeliveryOptions & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId'>;
+  review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId' | 'changedFiles'>;
   /** Changes whenever what the snapshot would hold changes. */
   version?: string;
   actions: ShareLinkActions;
@@ -118,6 +137,10 @@ export function ShareLinkDialog({
   const [created, setCreated] = useState<ShareLinkResult>();
   const [linkCopied, setLinkCopied] = useState(false);
   const [error, setError] = useState('');
+  const [attach, setAttach] = useState<AttachStep>();
+  const [attachPublic, setAttachPublic] = useState(false);
+  // The artifact this device attached to the PR before, if any: Attach then reads "Update the attached explanation".
+  const [attachedBefore, setAttachedBefore] = useState<AttachedArtifact | null>();
   // Each opening is a session: an answer that comes after the dialog closed or reopened is dropped.
   const session = useRef(0);
   const flow = useRef<string | undefined>(undefined);
@@ -155,6 +178,9 @@ export function ShareLinkDialog({
     touched.current = false;
     setLinkCopied(false);
     setBuilt(undefined);
+    setAttach(undefined);
+    setAttachPublic(false);
+    setAttachedBefore(undefined);
     if (!open) {
       setStatus(undefined);
       setCode(undefined);
@@ -170,6 +196,11 @@ export function ShareLinkDialog({
       (next) => at === session.current && setStatus(next),
       () => at === session.current && setStatus({ signedIn: false, login: null })
     );
+    if (pr && latest.current.attached)
+      latest.current.attached(review.prUrl).then(
+        (found) => at === session.current && setAttachedBefore(found),
+        () => at === session.current && setAttachedBefore(null)
+      );
   }, [open, review.reviewId]);
   useEffect(() => {
     if (!open) return;
@@ -300,6 +331,12 @@ export function ShareLinkDialog({
   const commentReady =
     (!pr || !commentHint || commentHint.confirm || choiceLoaded) && (!postComment || (!!commentHint && (!commentHint.confirm || confirmPublic)));
   const ready = signedIn && !!snapshot && !!info && !creating && previewValid && commentReady;
+  // Attach to PR: one GitHub PR at a known commit, once the privacy check says what the confirmation must say.
+  const attachable = !!pr && !!actions.attach && !!attachableHead(snapshot);
+  const prPrivate = pr && info ? (info.repos.find((answer) => sameRepo(answer.repo, pr.repo))?.private ?? null) : undefined;
+  const attachCopy = prPrivate === undefined ? undefined : attachHint(prPrivate);
+  const attachLabel = attachedBefore ? 'Update the attached explanation' : 'Attach to PR';
+  const canAttach = attachable && signedIn && !!info && !creating && previewValid && attach === undefined;
 
   // The last choice for this repository, once its privacy is known. One that needs a confirmation starts off.
   useEffect(() => {
@@ -330,17 +367,63 @@ export function ShareLinkDialog({
     }
   }
 
+  /** The link's options, from the dialog's choices. */
+  const linkOptions = (comment: boolean): ShareLinkOptions => ({
+    expiresInDays: expiryDays(expiry),
+    preview: preview ? { title: titleText, ...(previewSummary.trim() ? { summary: previewSummary.replace(/\s+/g, ' ').trim() } : {}) } : null,
+    comment,
+  });
+
+  /**
+   * Attach to PR: the link first if this opening has none (with the dialog's choices, and no comment), then the
+   * artifact. A failure keeps the link, so it can still be copied or posted as a comment.
+   */
+  async function attachToPr(allowOlder = false) {
+    const attachAction = latest.current.attach;
+    if (!snapshot || !attachAction) return;
+    const at = session.current;
+    setError('');
+    let link = created;
+    setAttach({ step: 'attaching', making: !link });
+    try {
+      if (!link) {
+        setCreating(true);
+        try {
+          link = await latest.current.create(snapshot, linkOptions(false), repos);
+        } finally {
+          setCreating(false);
+        }
+        if (at !== session.current) {
+          finished.set(review.reviewId ?? '', { result: link, postComment: false });
+          return;
+        }
+        setCreated(link);
+        setAttach({ step: 'attaching', making: false });
+      }
+      const stats = changeStats(review.changedFiles);
+      const result = await attachAction(link.id, review.prUrl, snapshot, { allowOlder, ...(stats ? { stats } : {}) });
+      if (at !== session.current) return;
+      if (result.ok) {
+        setAttach({ step: 'done', result });
+        setAttachedBefore(result);
+      } else {
+        const { ok: _ok, ...failure } = result;
+        setAttach({ step: 'failed', failure });
+      }
+    } catch (e) {
+      if (at !== session.current) return;
+      setAttach({ step: 'failed', failure: { code: 'failed', message: message(e) } });
+      if (!link) void latest.current.status().then((next) => at === session.current && setStatus(next), () => {});
+    }
+  }
+
   async function create() {
     if (!snapshot || !ready) return;
     const at = session.current;
     setCreating(true);
     setError('');
     try {
-      const options: ShareLinkOptions = {
-        expiresInDays: expiryDays(expiry),
-        preview: preview ? { title: titleText, ...(previewSummary.trim() ? { summary: previewSummary.replace(/\s+/g, ' ').trim() } : {}) } : null,
-        comment: postComment && commentReady,
-      };
+      const options = linkOptions(postComment && commentReady);
       const result = await latest.current.create(snapshot, options, repos);
       // Closed from outside meanwhile: kept for the next opening of this explanation, so the link isn't lost.
       if (at === session.current) setCreated(result);
@@ -356,6 +439,136 @@ export function ShareLinkDialog({
       setCreating(false);
     }
   }
+
+  if (attach && attachCopy)
+    return (
+      <Dialog open={open} onOpenChange={(next) => attach.step !== 'attaching' && onOpenChange(next)}>
+        <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={attach.step !== 'attaching'} data-share-attach-step={attach.step}>
+          <DialogHeader>
+            <DialogTitle>{attach.step === 'done' ? (attach.result.created ? 'Attached to the PR' : 'Updated the attached explanation') : attachLabel}</DialogTitle>
+            <DialogDescription>
+              {attach.step === 'done'
+                ? `The PR’s Artifacts tab shows it as “Gnosis explanation”, for commit ${attach.result.headSha.slice(0, 7)}.`
+                : 'Gnosis adds a summary of this explanation to the PR on GitHub, with a link to the full explanation.'}
+            </DialogDescription>
+          </DialogHeader>
+          {attach.step !== 'done' &&
+            (attachCopy.confirm ? (
+              <p className="explanation-export-warning" role="note" data-share-attach-public="">
+                <TriangleAlert size={16} aria-hidden="true" />
+                <span>{attachCopy.text}</span>
+              </p>
+            ) : (
+              <p className="explanation-export-hint" data-share-attach-hint="">
+                {attachCopy.text}
+              </p>
+            ))}
+          {attach.step === 'confirm' && attachCopy.confirm && (
+            <label className="explanation-export-kept">
+              <input type="checkbox" checked={attachPublic} data-share-attach-confirm="" onChange={(event) => setAttachPublic(event.currentTarget.checked)} />
+              <span>Attach it anyway</span>
+            </label>
+          )}
+          {attach.step === 'confirm' && (
+            <p className="explanation-export-hint" data-share-attach-about="">
+              {created
+                ? 'It links to the link you made. '
+                : `Gnosis makes the link first, with your choices: code ${code === 'none' ? 'omitted' : 'included'}, ${expiry === 'none' ? 'no expiry' : `expires in ${expiry} days`}. `}
+              Only people who turned on GitHub’s Pull Request Artifacts preview see the Artifacts tab.
+            </p>
+          )}
+          {created && attach.step !== 'confirm' && (
+            <div className="share-link-result">
+              <input readOnly className="share-link-url" value={created.url} aria-label="Shared link" data-share-url="" onFocus={(event) => event.currentTarget.select()} />
+              <Button
+                size="sm"
+                variant="outline"
+                data-share-copy=""
+                onClick={() => {
+                  setError('');
+                  void navigator.clipboard.writeText(created.url).then(
+                    () => setLinkCopied(true),
+                    () => setError('Couldn’t copy the link. Select it and copy it yourself.')
+                  );
+                }}
+              >
+                {linkCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                {linkCopied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+          )}
+          {attach.step === 'attaching' && (
+            <p className="explanation-export-hint" role="status" data-share-attach-progress="">
+              <LoadingIndicator announce={false}>{attach.making ? 'Making the link…' : 'Attaching to the PR…'}</LoadingIndicator>
+            </p>
+          )}
+          {attach.step === 'failed' && (
+            <>
+              <p className="explanation-export-error" role="alert" data-share-attach-error={attach.failure.code}>
+                {attach.failure.message}
+              </p>
+              {attach.failure.code === 'forbidden' && <GitHubScopePrompt />}
+            </>
+          )}
+          {comment && (
+            <p className={comment.state === 'failed' ? 'explanation-export-error' : 'explanation-export-hint'} role="status" data-share-comment={comment.state}>
+              {comment.state === 'posting' ? 'Posting the comment on the PR…' : comment.state === 'posted' ? 'Posted the link as a comment on the PR.' : `Couldn’t post the comment${comment.error ? `: ${comment.error}` : '.'}`}
+            </p>
+          )}
+          {error && (
+            <p className="explanation-export-error" role="alert">
+              {error}
+            </p>
+          )}
+          <DialogFooter>
+            {attach.step === 'confirm' && (
+              <>
+                <Button variant="outline" data-share-attach-back="" onClick={() => setAttach(undefined)}>
+                  Back
+                </Button>
+                <Button data-share-attach-go="" disabled={!snapshot || (attachCopy.confirm && !attachPublic)} onClick={() => void attachToPr()}>
+                  <Paperclip aria-hidden="true" />
+                  {attachedBefore ? 'Update' : 'Attach'}
+                </Button>
+              </>
+            )}
+            {attach.step === 'failed' && (
+              <>
+                {created && !comment && (
+                  <Button variant="outline" data-share-attach-comment="" onClick={() => void post(created, session.current)}>
+                    Post the link as a comment
+                  </Button>
+                )}
+                <Button variant="outline" data-share-attach-back="" onClick={() => setAttach(undefined)}>
+                  Back
+                </Button>
+                {attach.failure.code === 'moved' ? (
+                  <Button data-share-attach-older="" onClick={() => void attachToPr(true)}>
+                    Attach for the explained commit
+                  </Button>
+                ) : (
+                  attach.failure.code !== 'closed' && (
+                    <Button data-share-attach-retry="" onClick={() => void attachToPr()}>
+                      Try again
+                    </Button>
+                  )
+                )}
+              </>
+            )}
+            {attach.step === 'done' && (
+              <>
+                <Button variant="outline" data-share-attach-open="" onClick={() => void latest.current.openExternal(attach.result.url).catch((e: unknown) => setError(message(e)))}>
+                  Open on GitHub <ExternalLink size={14} aria-hidden="true" />
+                </Button>
+                <Button autoFocus data-share-close="" onClick={() => onOpenChange(false)}>
+                  Done
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
 
   if (created)
     return (
@@ -427,6 +640,12 @@ export function ShareLinkDialog({
             </p>
           )}
           <DialogFooter>
+            {attachable && attachCopy && (
+              <Button variant="outline" disabled={!snapshot} data-share-attach="" onClick={() => setAttach({ step: 'confirm' })}>
+                <Paperclip aria-hidden="true" />
+                {attachLabel}
+              </Button>
+            )}
             <Button onClick={() => onOpenChange(false)} data-share-close="">
               Done
             </Button>
@@ -620,6 +839,14 @@ export function ShareLinkDialog({
                     Sign out
                   </button>
                 </p>
+                {attachedBefore && (
+                  <p className="explanation-export-hint" data-share-attached={attachedBefore.headSha}>
+                    You attached this explanation to the PR for commit <code>{attachedBefore.headSha.slice(0, 7)}</code>.{' '}
+                    <button type="button" className="workbench-help-link" data-share-attached-open="" onClick={() => void latest.current.openExternal(attachedBefore.url).catch((e: unknown) => setError(message(e)))}>
+                      Open on GitHub
+                    </button>
+                  </p>
+                )}
                 {status.plaintext && (
                   <p className="explanation-export-hint" data-share-plaintext="">
                     Saved without keychain encryption (unsigned build).
@@ -649,6 +876,12 @@ export function ShareLinkDialog({
           >
             Cancel
           </Button>
+          {signedIn && !prompt && !waiting && attachable && (
+            <Button variant="outline" disabled={!canAttach} data-share-attach="" onClick={() => setAttach({ step: 'confirm' })}>
+              <Paperclip aria-hidden="true" />
+              {attachLabel}
+            </Button>
+          )}
           {signedIn && !prompt && (
             <Button onClick={() => void create()} disabled={!ready} data-share-create="">
               {creating ? 'Creating…' : !snapshot && !buildError ? 'Preparing…' : postComment ? 'Create link and post' : 'Create link'}

@@ -187,6 +187,13 @@ declare global {
         options: import('./share-service').ShareLinkOptions,
         repos: string[]
       ) => Promise<import('./share-service').ShareLinkResult>;
+      shareAttachArtifact: (
+        id: string,
+        prUrl: string,
+        snapshot: unknown,
+        options: import('./share-service').AttachOptions
+      ) => Promise<import('../lib/pr-artifact-attach').AttachResult>;
+      shareAttachedArtifact: (prUrl: string) => Promise<import('../lib/pr-artifact-attach').AttachedArtifact | null>;
       importReview: () => Promise<ReviewHistoryEntry | null>;
       /** Settings › Diagnostics › Sync health. Optional: preview fixtures may leave it out. */
       syncHealth?: () => Promise<import('../lib/sync-health').SyncHealthSnapshot>;

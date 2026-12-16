@@ -325,6 +325,7 @@ import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadOb
 import { parseShareSignInLink, prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
 import { registerExplanationExport } from './explanation-export';
 import { createShareService, registerShareLinks, type ShareService } from './share-service';
+import { publishExplanationArtifact } from './pr-artifact-publish';
 import { createUsageTracker } from './usage-events';
 import { allowsPlaintextStore } from './secure-json-store';
 import { SHARE_ORIGIN, createShareClient } from '../lib/share-client';
@@ -2682,6 +2683,13 @@ const getShareService = (): ShareService => {
       const prUrl = `https://github.com/${repo}/pull/${pr}`;
       await gitHubWrite('pr-comment-delete', [prUrl], () => reviewThreads.deleteIssueComment(discussionClient(), prUrl, id));
     },
+    // Attach to PR: the PR read again and the artifact written with the app's GitHub token (src/pr-artifact-publish.ts).
+    publishArtifact: async (input) =>
+      withGitHubPriority('interactive', async () => {
+        const token = getResolvedToken();
+        if (!token) throw new Error('Sign in to GitHub to attach the explanation.');
+        return publishExplanationArtifact(getGitHubClient(token), input);
+      }),
     track: trackUsage,
   }));
 };

@@ -35,6 +35,9 @@ import { fixtureBrief } from './explanation-brief';
  * `window.__commentFix()`. `&plaintext` reports the sign-in as kept without keychain encryption, as an unsigned build
  * does. `&hold` keeps Create link waiting until `window.__shareRelease()`; `window.__shareBump()` gives the dialog a new
  * `version`, as a changed explanation does.
+ * `&attach` makes the explanation one PR at a full commit, so the dialog offers Attach to PR; the fake GitHub records
+ * each attach on `window.__share.attaches`. `&attach-moved` answers the first attach that the PR moved, and
+ * `&attach-404` that the account has no artifacts preview. `&attached` says an artifact was attached before.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
  * `window.__shareDeleteOptions`.
@@ -47,7 +50,15 @@ applyFixtureTheme();
 const params = new URLSearchParams(location.search);
 const parity = params.get('fixture') === 'parity';
 const brief = params.get('fixture') === 'brief';
-const review = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
+const fixtureReview = parity ? exportParityFixtureReview() : brief ? { ...exportFixtureReview(), brief: fixtureBrief() } : exportFixtureReview();
+// `&attach`: one PR at a full commit, as Attach to PR needs (a stack is never attached).
+const review = params.has('attach')
+  ? {
+      ...fixtureReview,
+      headSha: '4f2c9e1a7b3d5f604f2c9e1a7b3d5f604f2c9e1a',
+      snapshot: fixtureReview.snapshot && { ...fixtureReview.snapshot, subject: { ...fixtureReview.snapshot.subject, kind: 'pr' as const, members: [] } },
+    }
+  : fixtureReview;
 if (params.has('cant-tell')) {
   const finished = params.get('cant-tell') === 'removals';
   review.openPoints = ['Does any caller rely on the old queue limit?'];
@@ -107,6 +118,7 @@ const share: {
   webStarts: number;
   cancelled: string[];
   comments: { linkId: string; prUrl: string }[];
+  attaches: { linkId: string; prUrl: string; head: string | undefined; options: unknown }[];
 } = {
   signedIn: params.has('signed-in'),
   opened: [],
@@ -115,6 +127,7 @@ const share: {
   webStarts: 0,
   cancelled: [],
   comments: [],
+  attaches: [],
 };
 /** The browser sign-in waiting, as main keeps it: ended by the return, the timeout or a cancel. */
 const webFlows = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
@@ -201,6 +214,16 @@ function ShareFixture() {
           share.opened.push(url);
           return Promise.resolve();
         },
+        attach: (linkId, prUrl, snapshot, options) => {
+          share.attaches.push({ linkId, prUrl, head: snapshot.meta.headSha, options });
+          if (params.has('attach-404'))
+            return Promise.resolve({ ok: false, code: 'unavailable', message: 'GitHub didn’t find pull request artifacts for your account. Turn on the preview in GitHub’s Feature preview › Pull Request Artifacts, then try again. Your link still works.' });
+          if (params.has('attach-moved') && !(options as { allowOlder?: boolean }).allowOlder)
+            return Promise.resolve({ ok: false, code: 'moved', message: 'The PR has new commits since this explanation (4f2c9e1 → 0123456).', head: '0123456789012345678901234567890123456789' });
+          return Promise.resolve({ ok: true, created: !params.has('attached'), number: 4, url: `${prUrl}/artifacts/4`, headSha: snapshot.meta.headSha ?? '', attachedAt: Date.UTC(2026, 11, 16) });
+        },
+        attached: () =>
+          Promise.resolve(params.has('attached') ? { number: 4, url: `${review.prUrl}/artifacts/4`, headSha: '0'.repeat(40), attachedAt: Date.UTC(2026, 11, 15) } : null),
       }}
     />
   );

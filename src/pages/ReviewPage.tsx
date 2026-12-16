@@ -1353,6 +1353,8 @@ function ReviewPageContent({
       saveCommentChoice: (repo, on) => window.electronAPI.saveShareCommentChoice(repo, on),
       create: (snapshot, options, repos) => window.electronAPI.shareCreateLink(snapshot, options, repos),
       openExternal: (url) => window.electronAPI.openExternal(url),
+      attach: (linkId, prUrl, snapshot, options) => window.electronAPI.shareAttachArtifact(linkId, prUrl, snapshot, options),
+      attached: (prUrl) => window.electronAPI.shareAttachedArtifact(prUrl),
     }),
     [exportActions]
   );

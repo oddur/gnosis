@@ -809,3 +809,64 @@ void test('a posted comment whose id can’t be kept says so, rather than failin
     fs.chmodSync(dir, 0o700);
   }
 });
+
+void test('Attach to PR writes the summary with this device’s link and key, and remembers the artifact for the PR', async () => {
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const writes: { prUrl: string; body: string; explained: { headSha: string; baseSha?: string }; allowOlder?: boolean }[] = [];
+  let answer: 'ok' | 'unavailable' = 'ok';
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    publishArtifact: (input) => {
+      writes.push(input);
+      if (answer === 'unavailable') return Promise.resolve({ ok: false, code: 'unavailable', message: 'Turn on the preview.' });
+      return Promise.resolve({ ok: true, created: writes.length === 1, number: 3, url: 'https://github.com/klang/engine/pull/121/artifacts/3', headSha: input.explained.headSha, attachedAt: 5 });
+    },
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  // One PR of the fixture, at a full commit: what Attach to PR accepts.
+  const head = 'a'.repeat(40);
+  const base = exportFixtureReview();
+  const single = await buildExplanationSnapshot(
+    { ...base, headSha: head, snapshot: base.snapshot && { ...base.snapshot, subject: { ...base.snapshot.subject, kind: 'pr', members: [] } } },
+    { code: 'none', gnosisVersion: 'renderer', now: new Date('2026-11-20T12:00:00Z') },
+    renderers
+  );
+  const prUrl = 'https://github.com/klang/engine/pull/121';
+  const made = await service.createLink(single, {}, ['klang/engine']);
+  assert.equal(await service.attachedArtifact(prUrl), null);
+  // A stack, another PR, or a link this device doesn't have are refused before GitHub is asked.
+  await assert.rejects(service.attachArtifact(made.id, prUrl, await snapshot(), {}), /one PR/);
+  await assert.rejects(service.attachArtifact(made.id, 'https://github.com/klang/engine/pull/7', single, {}), /one PR/);
+  await assert.rejects(service.attachArtifact('X00000000000000000000A', prUrl, single, {}), /not on this device/);
+  assert.equal(writes.length, 0);
+  const result = await service.attachArtifact(made.id, prUrl, single, { stats: { files: 2, additions: 12, deletions: 2 }, allowOlder: 'yes' });
+  assert.equal(result.ok, true);
+  assert.equal(writes.length, 1);
+  assert.ok(writes[0].body.includes(made.url), 'the full link, key included');
+  assert.match(writes[0].body, /2 files changed, \+12 −2/);
+  assert.equal(writes[0].explained.headSha, head);
+  assert.equal(writes[0].allowOlder, false, 'only a real true allows the older commit');
+  assert.deepEqual(await service.attachedArtifact(prUrl), { number: 3, url: 'https://github.com/klang/engine/pull/121/artifacts/3', headSha: head, attachedAt: 5 });
+  // An update with a new link moves the memory to it.
+  const again = await service.createLink(single, {}, ['klang/engine']);
+  await service.attachArtifact(again.id, prUrl, single, {});
+  const stored = await service.storedLinks();
+  assert.equal(stored.find((link) => link.id === made.id)?.artifact, undefined);
+  assert.equal(stored.find((link) => link.id === again.id)?.artifact?.number, 3);
+  // A failure is an answer, and the link stays.
+  answer = 'unavailable';
+  const refused = await service.attachArtifact(again.id, prUrl, single, {});
+  assert.deepEqual(refused, { ok: false, code: 'unavailable', message: 'Turn on the preview.' });
+  assert.ok((await service.storedLinks()).some((link) => link.id === again.id));
+});
