@@ -450,6 +450,99 @@ void app.whenReady().then(async () => {
     await capture('estimates-narrow-dark');
     await js("document.documentElement.classList.remove('dark')");
     await resize(1280, 800);
+    // PR artifacts (GitHub preview) list under the PR's checks and open in the detail pane (components/PrArtifacts.tsx).
+    await js(`(()=>{
+      window.artifactReads=[];
+      // Were its script to run, the artifact would tell this page.
+      window.artifactScriptRuns=0;
+      addEventListener('message',e=>{if(e.data==='artifact-script-ran')window.artifactScriptRuns++});
+      const html='<!doctype html><html><head><title>artifact-fixture</title></head><body><p>Static</p><script>parent.postMessage("artifact-script-ran","*");document.body.insertAdjacentHTML("beforeend","<p id=ran>Script ran</p>")</script></body></html>';
+      window.electronAPI.getPrArtifacts=async(input,options)=>{
+        window.artifactReads.push({url:input.url,force:!!options?.force,user:!!options?.user});
+        const artifact=(number,name,type,body,commitOid)=>({number,name,type,body,commitOid,creator:'octocat',updatedBy:'octocat',updatedAt:'2026-12-16T11:24:15Z'});
+        // Every member also reports one artifact GitHub could not serve (503), so the note shows.
+        return {state:'ok',url:input.url,headSha:input.headSha,checkedAt:Date.now(),failed:1,artifacts:[
+          artifact(1,'Coverage report','generic','# Coverage\\n\\n- Lines: 91%\\n- Branches: 84%\\n\\n\`\`\`ts\\nconst covered = true;\\n\`\`\`',input.headSha),
+          artifact(2,'Old benchmark','generic','## Benchmark\\n\\nFrom an earlier push.','a'.repeat(40)),
+          artifact(7,'Interactive report','embedded_html',html,null),
+        ]};
+      };
+    })()`);
+    await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
+    // A stack lists each member's artifacts under its own checks.
+    await wait("document.querySelectorAll('.artifacts-group').length>0 && [...document.querySelectorAll('.artifacts-group')].every(g=>g.querySelectorAll('.artifact-row').length===3)");
+    assert.ok(await js('window.artifactReads.every(r=>r.force&&r.user)'), 'Refresh checks reads artifacts again, past the cache, as interactive work');
+    assert.ok(
+      await js("[...document.querySelectorAll('.artifacts-group')].every(g=>g.querySelector('[data-artifacts-note=failed] a[data-artifact-open]')?.href.endsWith('/artifacts'))"),
+      'Artifacts that could not load leave a note with the Artifacts tab'
+    );
+    assert.deepEqual(
+      await js("[...document.querySelector('.artifacts-group').querySelectorAll('.artifact-row[data-stale]')].map(b=>b.dataset.artifactName)"),
+      ['Old benchmark'],
+      'Only the artifact pinned to an earlier commit is stale'
+    );
+    assert.deepEqual(
+      await js("[...document.querySelector('.artifacts-group').querySelectorAll('[data-artifact-commit]')].map(n=>n.dataset.artifactCommit)"),
+      ['current', 'outdated', 'none'],
+      'Each artifact shows its commit status, as GitHub labels it'
+    );
+    const artifactRow = (name: string) =>
+      `[...document.querySelectorAll('.artifact-row')].find(b=>b.dataset.artifactName===${JSON.stringify(name)})`;
+    await js(`${artifactRow('Coverage report')}.click()`);
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='1'");
+    assert.equal(await js("document.querySelectorAll('.artifact-detail .markdown-body li').length"), 2, 'Markdown renders');
+    assert.ok(await js("!!document.querySelector('.artifact-detail .markdown-body pre')"), 'Code blocks render');
+    assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/1')"), 'Open on GitHub goes to the artifact');
+    assert.ok(await js("!document.querySelector('.check-row:not(.artifact-row)[aria-current=true]')"), 'The chosen artifact, not a check, is current');
+    assert.ok(await js("!document.querySelector('[data-artifact-stale-note]')"), 'An artifact pinned to the head is not stale');
+    assert.ok(await js("!!document.querySelector('.check-detail[aria-label=\"Selected artifact\"]')"), 'The pane is named for the artifact');
+    await js(`${artifactRow('Old benchmark')}.click()`);
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='2'");
+    assert.ok(await js("!!document.querySelector('[data-artifact-stale-note]')"));
+    await js(`${artifactRow('Interactive report')}.click()`);
+    // HTML opens on its source, as on GitHub; the preview is one click away.
+    await wait("document.querySelector('[data-artifact-detail]')?.dataset.artifactDetail==='7' && !!document.querySelector('.artifact-source')");
+    assert.ok(await js("!document.querySelector('.artifact-frame')"));
+    // Preview shows the page without running its scripts, like GitHub.
+    const preview = { loaded: false };
+    const onFrameLoad = (_event: unknown, isMainFrame: boolean) => {
+      if (!isMainFrame) preview.loaded = true;
+    };
+    win.webContents.on('did-frame-finish-load', onFrameLoad);
+    await js(`document.querySelector('[data-artifact-view=preview]').click()`);
+    await wait("!!document.querySelector('[data-artifact-detail] iframe.artifact-frame')");
+    assert.ok(await js("document.querySelector('[data-artifact-detail] [data-artifact-open]')?.href.endsWith('/artifacts/7')"), 'Artifact numbers can have gaps');
+    assert.equal(await js("document.querySelector('.artifact-frame').getAttribute('sandbox')"), '', 'No sandbox tokens, so no allow-scripts');
+    assert.ok(await js("document.querySelector('.artifact-frame').srcdoc.startsWith('<!doctype html><meta http-equiv=\"Content-Security-Policy\"')"));
+    assert.ok(await js("!!document.querySelector('[data-artifact-preview-note]')"), 'The preview says links do not open in it');
+    const deadline = Date.now() + 10_000;
+    while (!preview.loaded && Date.now() < deadline) {
+      // timing-ok: poll
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    win.webContents.off('did-frame-finish-load', onFrameLoad);
+    if (!preview.loaded) throw Error('The HTML preview frame never loaded. Frames: ' + win.webContents.mainFrame.framesInSubtree.map((f) => f.url).join(', '));
+    const frame = win.webContents.mainFrame.framesInSubtree.find((f) => f !== win.webContents.mainFrame && f.url === 'about:srcdoc');
+    assert.ok(frame, 'The preview frame exists');
+    // A frame that may not run scripts refuses even the test's own; a running page would also have messaged us.
+    await assert.rejects(frame.executeJavaScript('1'), /Script not run|not run/i, 'Scripts do not run in the preview');
+    assert.equal(await js('window.artifactScriptRuns'), 0, 'The artifact’s script never ran');
+    await capture('artifact-html-light');
+    await js(`document.querySelector('[data-artifact-view=source]').click()`);
+    await wait("document.querySelector('.artifact-source')?.textContent.includes('<script>')");
+    assert.ok(await js("!document.querySelector('.artifact-frame')"));
+    await js(`${row('Package')}.click()`);
+    await wait("!document.querySelector('.artifact-detail') && document.querySelector('.check-detail-header h2')?.textContent==='Package'");
+    assert.equal(await js('window.artifactScriptRuns'), 0, 'The artifact’s script never ran');
+    // GitHub refuses every member's artifacts: one scope prompt for the stack, a short line for the others.
+    await js(`void (window.electronAPI.getPrArtifacts=async input=>({state:'forbidden',url:input.url,message:'GitHub did not let Gnosis read this PR’s artifacts.'}))`);
+    await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
+    await wait("document.querySelectorAll('[data-artifacts-forbidden]').length===document.querySelectorAll('.checks-pr-group').length");
+    assert.equal(await js("document.querySelectorAll('[data-artifacts-forbidden] .github-scope-prompt').length"), 1, 'One scope prompt per subject');
+    assert.equal(
+      await js("document.querySelectorAll('[data-artifacts-note=forbidden]').length"),
+      (await js<number>("document.querySelectorAll('.checks-pr-group').length")) - 1
+    );
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);
