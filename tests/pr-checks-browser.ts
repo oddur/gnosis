@@ -535,7 +535,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.artifact-detail') && document.querySelector('.check-detail-header h2')?.textContent==='Package'");
     assert.equal(await js('window.artifactScriptRuns'), 0, 'The artifact’s script never ran');
     // GitHub refuses every member's artifacts: one scope prompt for the stack, a short line for the others.
-    await js(`window.electronAPI.getPrArtifacts=async input=>({state:'forbidden',url:input.url,message:'GitHub did not let Gnosis read this PR’s artifacts.'})`);
+    await js(`void (window.electronAPI.getPrArtifacts=async input=>({state:'forbidden',url:input.url,message:'GitHub did not let Gnosis read this PR’s artifacts.'}))`);
     await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
     await wait("document.querySelectorAll('[data-artifacts-forbidden]').length===document.querySelectorAll('.checks-pr-group').length");
     assert.equal(await js("document.querySelectorAll('[data-artifacts-forbidden] .github-scope-prompt').length"), 1, 'One scope prompt per subject');
