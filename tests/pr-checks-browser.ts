@@ -458,8 +458,8 @@ void app.whenReady().then(async () => {
         window.artifactReads.push({url:input.url,force:!!options?.force});
         const artifact=(number,name,type,body,commitOid)=>({number,name,type,body,commitOid,creator:'octocat',updatedBy:'octocat',updatedAt:'2026-12-16T11:24:15Z'});
         return {state:'ok',url:input.url,headSha:input.headSha,checkedAt:Date.now(),artifacts:[
-          artifact(1,'Coverage report','generic','# Coverage\n\n- Lines: 91%\n- Branches: 84%\n\n\`\`\`ts\nconst covered = true;\n\`\`\`',input.headSha),
-          artifact(2,'Old benchmark','generic','## Benchmark\n\nFrom an earlier push.','a'.repeat(40)),
+          artifact(1,'Coverage report','generic','# Coverage\\n\\n- Lines: 91%\\n- Branches: 84%\\n\\n\`\`\`ts\\nconst covered = true;\\n\`\`\`',input.headSha),
+          artifact(2,'Old benchmark','generic','## Benchmark\\n\\nFrom an earlier push.','a'.repeat(40)),
           artifact(3,'Interactive report','embedded_html',html,null),
         ]};
       };
