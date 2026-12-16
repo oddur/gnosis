@@ -37,7 +37,8 @@ import { fixtureBrief } from './explanation-brief';
  * `version`, as a changed explanation does.
  * `&attach` makes the explanation one PR at a full commit, so the dialog offers Attach to PR; the fake GitHub records
  * each attach on `window.__share.attaches`. `&attach-moved` answers the first attach that the PR moved, and
- * `&attach-404` that the account has no artifacts preview. `&attached` says an artifact was attached before.
+ * `&attach-404` that the account has no artifacts preview, and `&attach-hold` holds the answer until
+ * `window.__attachRelease()`. `&attached` says an artifact was attached before.
  * `?shared-links` shows Settings › Shared links (components/SharedLinksSettings.tsx) with two links, one whose key is
  * not on this device, and one posted in a PR comment; Delete records on `window.__shareDeleted` and its options on
  * `window.__shareDeleteOptions`.
@@ -119,6 +120,7 @@ const share: {
   cancelled: string[];
   comments: { linkId: string; prUrl: string }[];
   attaches: { linkId: string; prUrl: string; head: string | undefined; options: unknown }[];
+  attachesAnswered: number;
 } = {
   signedIn: params.has('signed-in'),
   opened: [],
@@ -128,7 +130,10 @@ const share: {
   cancelled: [],
   comments: [],
   attaches: [],
+  attachesAnswered: 0,
 };
+let attachRelease: (() => void) | undefined;
+(window as unknown as { __attachRelease: () => void }).__attachRelease = () => attachRelease?.();
 /** The browser sign-in waiting, as main keeps it: ended by the return, the timeout or a cancel. */
 const webFlows = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
 const fixtureWindow = window as unknown as { __shareReturn: () => void; __shareTimeout: () => void };
@@ -216,8 +221,11 @@ function ShareFixture() {
           share.opened.push(url);
           return Promise.resolve();
         },
-        attach: (linkId, prUrl, snapshot, options) => {
+        attach: async (linkId, prUrl, snapshot, options) => {
           share.attaches.push({ linkId, prUrl, head: snapshot.meta.headSha, options });
+          // `&attach-hold`: the answer waits for `window.__attachRelease()`, as a slow GitHub would.
+          if (params.has('attach-hold')) await new Promise<void>((resolve) => (attachRelease = resolve));
+          share.attachesAnswered++;
           if (params.has('attach-404'))
             return Promise.resolve({ ok: false, code: 'unavailable', message: 'GitHub didn’t find pull request artifacts for your account. Turn on the preview in GitHub’s Feature preview › Pull Request Artifacts, then try again. Your link still works.' });
           if (params.has('attach-moved') && !(options as { allowOlder?: boolean }).allowOlder)

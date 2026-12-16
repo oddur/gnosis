@@ -53,7 +53,8 @@ function clip(text: string, max = FIELD_MAX): string {
 
 /**
  * Escapes text that is not in a code span: `&`, `<` and `>` always, so no HTML tag or entity can form; backslashes and
- * backticks, so no escape or code span can start in it; and images and mentions.
+ * backticks, so no escape or code span can start in it; `[` and `]`, so no link, image or reference definition can form
+ * (only the https links `safeInline` rebuilds survive); bare `http://`, `ftp://` and `www.` links; and mentions.
  */
 function escapeProse(text: string): string {
   return (
@@ -63,10 +64,12 @@ function escapeProse(text: string): string {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      // No images: an image is a request to any server when the artifact is read.
-      .replace(/!\[/g, '!\\[')
-      // GitHub would render a bare `@name` as a mention.
-      .replace(/(^|[^\w`])@(?=[\w-])/g, '$1@\u200b')
+      .replace(/[[\]]/g, '\\$&')
+      // GitHub links bare addresses after parsing, so escapes don't stop it: a zero-width space does. Only https stays.
+      .replace(/\b(https?|ftp)(?=:\/\/)/gi, (scheme: string) => (scheme.toLowerCase() === 'https' ? scheme : `${scheme}\u200b`))
+      .replace(/\bwww\./gi, (www: string) => `${www.slice(0, 3)}\u200b.`)
+      // GitHub would render `@name` as a mention, and `a@b.c` as a mail link.
+      .replace(/@(?=[\w-])/g, '@\u200b')
   );
 }
 
@@ -97,7 +100,16 @@ export function safeInline(text: string, max = FIELD_MAX): string {
   }
   out.push(escapeProse(flat.slice(last)));
   // A line that starts like a heading, quote, list, table or rule would change the block: its first mark is escaped.
-  return out.join('').replace(/^([#>+\-*|=]|\d+[.)])/, '\\$1');
+  // An ordered-list number keeps its digits and escapes its delimiter, so "3.5 MB" reads without a backslash.
+  return out
+    .join('')
+    .replace(/^([#>+\-*|=])/, '\\$1')
+    .replace(/^(\d+)([.)])/, '$1\\$2');
+}
+
+/** Text that goes inside link text, such as a section title: its own links read as their text, so nothing nests. */
+export function safeLinkText(text: string, max = FIELD_MAX): string {
+  return safeInline(text.replace(/!?\[([^\]\n]{0,500})\]\([^)\n]{0,2000}\)/g, '$1'), max);
 }
 
 /** The first sentence of a paragraph: up to the first `.`, `!` or `?` that ends a sentence, or the whole line. */
@@ -119,12 +131,22 @@ function fence(language: string, source: string): string {
  * directives that change how it is drawn. GitHub draws Mermaid in its own sandboxed frame, so labels stay as written.
  */
 function safeMermaid(source: string): string {
-  return source
+  const body = source
     // Front matter (`---` … `---`) sets the title and config: dropped, as init directives are.
-    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')
-    .split('\n')
-    .filter((line) => !/^\s*click\s/i.test(line) && !/^\s*%%\s*\{/.test(line))
-    .join('\n');
+    .replace(/^\s*---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '');
+  // Statements end at a newline or `;`: each one is checked, and a dropped one takes its separator with it.
+  const parts = body.split(/(;|\n)/);
+  const kept: string[] = [];
+  for (let at = 0; at < parts.length; at += 2) {
+    const statement = parts[at];
+    if (/^\s*(?:click|call|href)\b/i.test(statement) || /^\s*%%\s*\{/.test(statement)) {
+      // Keep a newline the dropped statement ended with, so the next statement stays on its own line.
+      if (parts[at + 1] === '\n' && kept.length && !kept[kept.length - 1].endsWith('\n')) kept.push('\n');
+      continue;
+    }
+    kept.push(statement + (parts[at + 1] ?? ''));
+  }
+  return kept.join('');
 }
 
 interface Diagram {
@@ -165,7 +187,7 @@ export function explanationArtifactMarkdown(
   const keyed = !!link.key;
   const sections = snapshot.sections.map((section, at) => ({
     number: at + 1,
-    title: safeInline(section.title, 300),
+    title: safeLinkText(section.title, 300),
     first: safeInline(firstSentence(section.narrative), 400),
     href: keyed ? linkTo(link, { number: at + 1, stableId: section.stableId }) : undefined,
     checks: section.checks.map((check) => safeInline(check, 600)),
@@ -345,6 +367,7 @@ export const ATTACH_MESSAGES = {
   forbidden: 'GitHub didn’t let Gnosis attach to this PR. Your sign-in may need more access. Your link still works.',
   conflict: 'GitHub refused the artifact: another artifact named “Gnosis explanation” is in the way. Your link still works.',
   invalid: 'GitHub refused the artifact as it was sent. Your link still works.',
+  timeout: 'GitHub didn’t answer in time, and the artifact isn’t there. Try again. Your link still works.',
   storage: 'GitHub’s artifact storage didn’t answer, and the artifact isn’t there. Try again later. Your link still works.',
 } as const;
 

@@ -75,7 +75,7 @@ const expiryDays = (value: Expiry): ShareExpiryDays => (value === 'none' ? null 
  * A link that finished after its dialog was closed from outside, and whether its comment was asked for: shown at the
  * next opening for that explanation, which then posts the comment (or shows its failure, with Retry).
  */
-const finished = new Map<string, { result: ShareLinkResult; postComment: boolean }>();
+const finished = new Map<string, { result: ShareLinkResult; postComment: boolean; source?: string }>();
 
 const message = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '');
@@ -142,6 +142,8 @@ export function ShareLinkDialog({
   const [error, setError] = useState('');
   const [attach, setAttach] = useState<AttachStep>();
   const [attachPublic, setAttachPublic] = useState(false);
+  // Each Attach is a run; Cancel starts none and ends the one in progress.
+  const attachRun = useRef(0);
   // The artifact this device attached to the PR before, if any: Attach then reads "Update the attached explanation".
   const [attachedBefore, setAttachedBefore] = useState<AttachedArtifact | null>();
   // Each opening is a session: an answer that comes after the dialog closed or reopened is dropped.
@@ -194,6 +196,7 @@ export function ShareLinkDialog({
     if (done) {
       finished.delete(review.reviewId ?? '');
       setCreated(done.result);
+      setCreatedFrom(done.source);
       if (done.postComment) void post(done.result, at);
     }
     latest.current.status().then(
@@ -390,6 +393,9 @@ export function ShareLinkDialog({
     const attachAction = latest.current.attach;
     if (!snapshot || !attachAction) return;
     const at = session.current;
+    // Cancel ends this run: its answers are dropped, though a link it made is kept.
+    const run = ++attachRun.current;
+    const current = () => at === session.current && run === attachRun.current;
     setError('');
     const source = linkSource;
     let link = freshLink;
@@ -403,17 +409,20 @@ export function ShareLinkDialog({
           setCreating(false);
         }
         if (at !== session.current) {
-          finished.set(review.reviewId ?? '', { result: link, postComment: false });
+          finished.set(review.reviewId ?? '', { result: link, postComment: false, source });
           return;
         }
+        // A new link replaces the one shown: the comment state was about that one.
         setCreated(link);
         setCreatedFrom(source);
+        setComment(undefined);
+        if (run !== attachRun.current) return;
         setAttach({ step: 'attaching', making: false });
       }
       const stats = changeStats(review.changedFiles);
       const model = explanationModelLabel(review.generatedWith ?? review.explanationOptions);
       const result = await attachAction(link.id, review.prUrl, snapshot, { allowOlder, ...(stats ? { stats } : {}), ...(model ? { model } : {}) });
-      if (at !== session.current) return;
+      if (!current()) return;
       if (result.ok) {
         setAttach({ step: 'done', result });
         setAttachedBefore(result);
@@ -422,7 +431,7 @@ export function ShareLinkDialog({
         setAttach({ step: 'failed', failure });
       }
     } catch (e) {
-      if (at !== session.current) return;
+      if (!current()) return;
       setAttach({ step: 'failed', failure: { code: 'failed', message: message(e) } });
       if (!link) void latest.current.status().then((next) => at === session.current && setStatus(next), () => {});
     }
@@ -456,8 +465,8 @@ export function ShareLinkDialog({
 
   if (attach && attachCopy)
     return (
-      <Dialog open={open} onOpenChange={(next) => attach.step !== 'attaching' && onOpenChange(next)}>
-        <DialogContent className="share-link-dialog sm:max-w-md" showCloseButton={attach.step !== 'attaching'} data-share-attach-step={attach.step} data-share-attach-created={attach.step === 'done' ? String(attach.result.created) : undefined}>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="share-link-dialog sm:max-w-md" data-share-attach-step={attach.step} data-share-attach-created={attach.step === 'done' ? String(attach.result.created) : undefined}>
           <DialogHeader>
             <DialogTitle>{attach.step === 'done' ? (attach.result.created ? 'Attached to the PR' : 'Updated the attached explanation') : attachLabel}</DialogTitle>
             <DialogDescription>
@@ -535,6 +544,18 @@ export function ShareLinkDialog({
             </p>
           )}
           <DialogFooter>
+            {attach.step === 'attaching' && (
+              <Button
+                variant="outline"
+                data-share-attach-cancel=""
+                onClick={() => {
+                  attachRun.current++;
+                  setAttach(undefined);
+                }}
+              >
+                Cancel
+              </Button>
+            )}
             {attach.step === 'confirm' && (
               <>
                 <Button variant="outline" data-share-attach-back="" onClick={() => setAttach(undefined)}>

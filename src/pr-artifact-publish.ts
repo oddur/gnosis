@@ -25,7 +25,9 @@ import {
 export async function publishExplanationArtifact(
   client: Pick<Octokit, 'request'>,
   input: { prUrl: string; body: string; explained: ArtifactExplained; allowOlder?: boolean; known?: boolean },
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  /** Each GitHub call's limit: a stalled request ends, so the dialog never waits for ever. */
+  timeoutMs = ARTIFACT_TIMEOUT_MS
 ): Promise<({ ok: true; created: boolean } & AttachedArtifact) | AttachFailure> {
   const { owner, repo, pullNumber } = parsePrUrl(input.prUrl);
   const headers = { 'x-github-api-version': ARTIFACT_API_VERSION };
@@ -47,6 +49,7 @@ export async function publishExplanationArtifact(
         repo,
         pull_number: pullNumber,
         headers: { 'cache-control': 'no-cache' },
+        request: { signal: AbortSignal.timeout(timeoutMs) },
       })
     ).data;
   } catch (error) {
@@ -71,6 +74,7 @@ export async function publishExplanationArtifact(
       body: input.body,
       commit_oid: commit,
       headers,
+      request: { signal: AbortSignal.timeout(timeoutMs) },
     });
   /** The write as GitHub stored it, if it did: this name, this body and this commit. */
   const readBack = async (): Promise<number | undefined> => {
@@ -83,6 +87,7 @@ export async function publishExplanationArtifact(
         per_page: 100,
         page,
         headers: { ...headers, 'cache-control': 'no-cache' },
+        request: { signal: AbortSignal.timeout(timeoutMs) },
       });
       const items = Array.isArray(response.data) ? (response.data as unknown[]) : [];
       const found = items.find((item): item is { number: number } => {
@@ -105,6 +110,7 @@ export async function publishExplanationArtifact(
         artifact_number: number,
         per_page: 2,
         headers: { ...headers, 'cache-control': 'no-cache' },
+        request: { signal: AbortSignal.timeout(timeoutMs) },
       });
       const data = response.data as { versions?: unknown; has_next_page?: unknown };
       return Array.isArray(data.versions) && data.versions.length === 1 && data.has_next_page !== true;
@@ -113,6 +119,7 @@ export async function publishExplanationArtifact(
     }
   };
 
+  let lastTimedOut = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await put();
@@ -120,7 +127,9 @@ export async function publishExplanationArtifact(
       if (typeof number !== 'number') return { ok: false, code: 'failed', message: 'GitHub didn’t say which artifact it wrote. Your link still works.' };
       return done(number, response.status === 201);
     } catch (error) {
-      if ((error as { status?: unknown }).status !== 503) return failure(error);
+      lastTimedOut = timedOut(error);
+      // A 503 or a stall may still have stored the write: read it back before anything else.
+      if ((error as { status?: unknown }).status !== 503 && !timedOut(error)) return failure(error);
       // Often stored anyway: never write twice when the first one is there.
       let stored: number | undefined;
       try {
@@ -131,7 +140,16 @@ export async function publishExplanationArtifact(
       if (stored !== undefined) return done(stored, !input.known || (await oneVersion(stored)));
     }
   }
-  return { ok: false, code: 'failed', message: ATTACH_MESSAGES.storage };
+  return { ok: false, code: 'failed', message: lastTimedOut ? ATTACH_MESSAGES.timeout : ATTACH_MESSAGES.storage };
+}
+
+/** How long one artifact call may take. */
+export const ARTIFACT_TIMEOUT_MS = 60_000;
+
+/** A request that ran out of time: fetch's TimeoutError or AbortError, as is or wrapped by Octokit. */
+function timedOut(error: unknown): boolean {
+  const names = [(error as { name?: unknown }).name, ((error as { cause?: unknown }).cause as { name?: unknown } | undefined)?.name];
+  return names.some((name) => name === 'TimeoutError' || name === 'AbortError');
 }
 
 /** A GitHub error as the dialog's result. */
@@ -144,6 +162,7 @@ function failure(error: unknown): AttachFailure {
     const detail = (error as { response?: { data?: { message?: unknown } } }).response?.data?.message;
     return { ok: false, code: 'failed', message: typeof detail === 'string' && detail ? `GitHub refused the artifact: ${detail}. Your link still works.` : ATTACH_MESSAGES.invalid };
   }
+  if (timedOut(error)) return { ok: false, code: 'failed', message: ATTACH_MESSAGES.timeout };
   const text = error instanceof Error ? error.message : String(error);
   return { ok: false, code: 'failed', message: `Gnosis couldn’t attach the explanation: ${text}. Your link still works.` };
 }

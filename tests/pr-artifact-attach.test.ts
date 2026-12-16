@@ -14,6 +14,7 @@ import {
   explanationArtifactMarkdown,
   firstSentence,
   safeInline,
+  safeLinkText,
 } from '../lib/pr-artifact-attach';
 import { publishExplanationArtifact } from '../src/pr-artifact-publish';
 
@@ -134,7 +135,7 @@ void test('explanation text is escaped: no HTML, images, unsafe links or mention
   ];
   for (const input of tricky) assert.deepEqual(unsafeNodes(safeInline(input)), [], input);
   // Fuzz: any mix of backticks, brackets, backslashes and tags makes no HTML or image.
-  const parts = ['`', '``', '\\', '<img src=x>', '<b>', '</b>', '[a](https://x.example)', '![i](https://x.example/i.png)', '!', '[', ']', '(', ')', ' ', 'text', '&', '<', '>', '@user'];
+  const parts = ['`', '``', '\\', '<img src=x>', '<b>', '</b>', '[a](https://x.example)', '![i](https://x.example/i.png)', '!', '[', ']', '(', ')', ' ', 'text', '&', '<', '>', '@user', 'http://x.example', 'www.x.example', '[r]: http://x.example', '[r]', ':', '"t"'];
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
   for (let run = 0; run < 2000; run++) {
@@ -160,6 +161,54 @@ void test('explanation text is escaped: no HTML, images, unsafe links or mention
     LINK
   );
   assert.match(configured, /```mermaid\nflowchart LR\n A-->B\n```/);
+});
+
+void test('only https links survive: a titled link, a reference, a definition and bare http addresses read as text', () => {
+  for (const input of ['[t](http://x.example "title")', '[t](https://x.example "title")', '[t][r]', '[r]: http://x.example', 'see http://x.example and www.x.example', 'ftp://x.example'])
+    assert.deepEqual(unsafeNodes(safeInline(input)), [], input);
+  // A definition at a line start can't form either, even as a whole field.
+  assert.deepEqual(unsafeNodes(`${safeInline('[r]: http://x.example')}\n\n${safeInline('[t][r]')}`), []);
+  assert.match(safeInline('[ok](https://x.example)'), /^\[ok\]\(https:\/\/x\.example\)$/, 'a checked https link stays');
+});
+
+void test('an ordered-list number escapes its delimiter, not the number', () => {
+  assert.equal(safeInline('3.5 MB is the limit'), '3\\.5 MB is the limit');
+  assert.equal(safeInline('1) first'), '1\\) first');
+  const tree = unified().use(remarkParse).parse(safeInline('3.5 MB is the limit')) as unknown as { children: { type: string; children: { value: string }[] }[] };
+  assert.equal(tree.children[0].type, 'paragraph');
+  assert.equal(tree.children[0].children[0].value, '3.5 MB is the limit', 'no backslash shows');
+});
+
+void test('brackets and links in a section title can’t break or nest its link', () => {
+  const body = explanationArtifactMarkdown(fixture({ sections: [section(1, { title: 'Use [x](https://a.example) and ] here [' }), section(2)] }), LINK);
+  const line = body.split('\n').find((text) => text.startsWith('1. '));
+  assert.ok(line, 'the section line');
+  const links: { url?: string }[] = [];
+  const walk = (node: { type?: string; url?: string; children?: unknown[] }) => {
+    if (node.type === 'link') links.push(node);
+    for (const child of node.children ?? []) walk(child as typeof node);
+  };
+  walk(unified().use(remarkParse).parse(line));
+  assert.equal(links.length, 1, 'one link: the section');
+  assert.match(links[0].url ?? '', /&s=1&sid=sid-1$/);
+  assert.equal(safeLinkText('[a](https://x.example) b'), 'a b');
+});
+
+void test('a mention right after a backtick is broken too', () => {
+  assert.equal(safeInline('`@octocat').includes('@octocat'), false);
+  assert.equal(safeInline('x`@octocat').includes('@octocat'), false);
+  assert.equal(safeInline('`@octocat` stays in code'), '`@octocat` stays in code');
+});
+
+void test('Mermaid statements after a `;` are checked too: click, call and href go', () => {
+  const body = explanationArtifactMarkdown(
+    fixture({ overview: { summary: '', diagrams: [{ id: 'm', kind: 'architecture', title: 'M', question: '', takeaway: '', mermaid: { source: 'flowchart LR; A-->B; click A "https://evil.example"; B-->C\n  href B "https://evil.example"\ncall x()\nC-->D', svg: { light: '', dark: '' } } }] } }),
+    LINK
+  );
+  const block = /```mermaid\n([\s\S]*?)\n```/.exec(body)?.[1] ?? '';
+  assert.equal(/evil|click|href|call/.test(block), false, block);
+  assert.match(block, /flowchart LR; A-->B; B-->C/);
+  assert.match(block, /C-->D/);
 });
 
 void test('a long explanation is trimmed to the budget: diagrams first, then checks, then sections, each with a note', () => {
@@ -218,7 +267,9 @@ void test('the guard: a closed PR never; a moved head only when the user chooses
 function unsafeNodes(markdown: string): string[] {
   const found: string[] = [];
   const walk = (node: { type: string; value?: string; children?: unknown[] }) => {
-    if (node.type === 'html' || node.type === 'image' || node.type === 'imageReference') found.push(`${node.type}: ${node.value ?? ''}`);
+    if (['html', 'image', 'imageReference', 'linkReference', 'definition'].includes(node.type)) found.push(`${node.type}: ${node.value ?? ''}`);
+    const url = (node as { url?: string }).url;
+    if (node.type === 'link' && !url?.startsWith('https://')) found.push(`link: ${url}`);
     for (const child of node.children ?? []) walk(child as typeof node);
   };
   walk(unified().use(remarkParse).use(remarkGfm).parse(markdown));
@@ -328,6 +379,34 @@ void test('publish: a 404 on the PR read is the PR, not the preview', async () =
   assert.equal(!result.ok && result.code, 'pr-missing');
   assert.doesNotMatch(!result.ok ? result.message : '', /preview/i);
   assert.equal(github.calls.some((call) => call.route.startsWith('PUT')), false);
+});
+
+void test('publish: a stalled PUT is read back before it counts as a failure', async () => {
+  const timeout = () => Object.assign(new Error('This operation was aborted'), { status: 500, cause: Object.assign(new Error('timed out'), { name: 'TimeoutError' }) });
+  // Stored despite the stall: found by the read-back, not written again.
+  const github = fakeGitHub({ storeOn503: true });
+  const request = github.client.request as unknown as (route: string, params: Record<string, unknown>) => Promise<unknown>;
+  let stalls = 1;
+  const stalled = {
+    request: (async (route: string, params: Record<string, unknown>) => {
+      if (route.startsWith('PUT') && stalls-- > 0) {
+        await request(route, params);
+        throw timeout();
+      }
+      return request(route, params);
+    }) as never,
+  };
+  const kept = await publishExplanationArtifact(stalled, input());
+  assert.equal(kept.ok, true);
+  assert.equal(github.calls.filter((call) => call.route.startsWith('PUT')).length, 1);
+  // Every call carries a time limit.
+  assert.ok(github.calls.every((call) => (call.params.request as { signal?: unknown } | undefined)?.signal instanceof AbortSignal), 'a signal on each call');
+  // Never stored, and every call stalls: a timeout message, after the read-back, with the link kept.
+  const never = { request: (() => Promise.reject(timeout())) as never };
+  const failed = await publishExplanationArtifact(never, input());
+  assert.equal(!failed.ok && failed.code, 'failed');
+  assert.match(!failed.ok ? failed.message : '', /in time/);
+  assert.match(!failed.ok ? failed.message : '', /link still works/);
 });
 
 void test('publish: a moved base branch is no reason to stop', async () => {

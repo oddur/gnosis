@@ -932,3 +932,44 @@ void test('deleting a link with an attached PR artifact: delete it too, or keep 
   assert.equal(worker.links.has(failing.id), false);
   assert.equal((await service.attachedArtifact(prUrl))?.number, 9);
 });
+
+void test('an attached-artifacts list the keychain can’t open is set aside, and attaching works again', async () => {
+  const worker = fakeWorker();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-share-'));
+  const service = createShareService({
+    client: createShareClient({ origin: ORIGIN, fetch: worker.fetch }),
+    linkOrigin: ORIGIN,
+    encryption,
+    sessionFile: path.join(dir, 'share-session.enc'),
+    linksFile: path.join(dir, 'share-links.enc'),
+    version: '9.9.9',
+    now: () => worker.clock.now,
+    wait: (ms) => {
+      worker.clock.now += ms;
+      return Promise.resolve();
+    },
+    publishArtifact: (input) => Promise.resolve({ ok: true, created: !input.known, number: 4, url: 'https://github.com/klang/engine/pull/121/artifacts/4', headSha: input.explained.headSha, attachedAt: 5 }),
+  });
+  await service.completeSignIn((await service.beginSignIn()).id);
+  fs.writeFileSync(path.join(dir, 'share-links-artifacts.enc'), 'not something the keychain made');
+  const warnings: string[] = [];
+  const warn = console.warn;
+  console.warn = (text: string) => warnings.push(text);
+  try {
+    const prUrl = 'https://github.com/klang/engine/pull/121';
+    assert.equal(await service.attachedArtifact(prUrl), null);
+    assert.ok(warnings.some((text) => text.includes('setting it aside')), 'logged');
+    assert.ok(fs.readdirSync(dir).some((name) => name.startsWith('share-links-artifacts.enc.unreadable-')), 'set aside, not deleted');
+    const base = exportFixtureReview();
+    const single = await buildExplanationSnapshot(
+      { ...base, headSha: 'a'.repeat(40), snapshot: base.snapshot && { ...base.snapshot, subject: { ...base.snapshot.subject, kind: 'pr', members: [] } } },
+      { code: 'none', gnosisVersion: 'renderer', now: new Date('2026-11-20T12:00:00Z') },
+      renderers
+    );
+    const made = await service.createLink(single, {}, ['klang/engine']);
+    assert.equal((await service.attachArtifact(made.id, prUrl, single, {})).ok, true);
+    assert.equal((await service.attachedArtifact(prUrl))?.number, 4, 'remembered in a new list');
+  } finally {
+    console.warn = warn;
+  }
+});

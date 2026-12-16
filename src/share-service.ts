@@ -296,6 +296,26 @@ export function createShareService(deps: {
     parse: parseArtifacts,
     what: 'attached PR artifacts',
   });
+  /**
+   * The remembered artifacts. A file the keychain can't open (or decrypt) is set aside and logged, as the links' list
+   * is, so Attach and Update keep working; only the "Update" labels of older attaches are lost. Other read errors read as
+   * none.
+   */
+  async function loadArtifacts(): Promise<StoredArtifact[]> {
+    try {
+      return await artifacts.load();
+    } catch (error) {
+      if (!(error instanceof SecureStoreLockedError)) return [];
+      console.warn('[share] The attached PR artifacts list could not be read; setting it aside.');
+      await artifacts.setAside().catch(() => {});
+      return [];
+    }
+  }
+  /** Changes the remembered artifacts; a failure is logged, never thrown: the artifact itself is on GitHub. */
+  async function changeArtifacts(change: (list: StoredArtifact[]) => StoredArtifact[]): Promise<void> {
+    await loadArtifacts();
+    await artifacts.update(change).catch((error: unknown) => console.warn(`[share] Couldn’t save the attached PR artifacts: ${error instanceof Error ? error.message : String(error)}`));
+  }
   const artifactOf = (list: StoredArtifact[], repo: string, pr: number) => list.find((item) => sameRepo(item.repo, repo) && item.pr === pr);
 
   const plaintext = () => !!deps.encryption.allowPlaintext;
@@ -680,7 +700,7 @@ export function createShareService(deps: {
           error = e instanceof Error ? e.message : String(e);
         }
       }
-      const linked = new Set((await artifacts.load().catch(() => [] as StoredArtifact[])).map((item) => item.linkId));
+      const linked = new Set((await loadArtifacts()).map((item) => item.linkId));
       const byId = new Map(local.map((link) => [link.id, link]));
       const rows: SharedLinkRow[] = (remote ?? []).map((link) => {
         const mine = byId.get(link.id);
@@ -800,12 +820,12 @@ export function createShareService(deps: {
       if (!link.repos.some((repo) => sameRepo(repo, pr.repo))) throw new Error('This link is not of this PR’s repository.');
       if (!deps.publishArtifact) throw new Error('GitHub is not available.');
       const body = explanationArtifactMarkdown(snapshot, { origin: deps.linkOrigin, id: link.id, key: link.key }, { ...(options.stats ? { stats: options.stats } : {}), ...(options.model ? { model: options.model } : {}) });
-      const known = !!artifactOf(await artifacts.load().catch(() => []), pr.repo, pr.number);
+      const known = !!artifactOf(await loadArtifacts(), pr.repo, pr.number);
       const result = await deps.publishArtifact({ prUrl, body, explained: { headSha: head }, allowOlder: options.allowOlder, known });
       if (!result.ok) return result;
       const record: StoredArtifact = { repo: pr.repo, pr: pr.number, number: result.number, url: result.url, headSha: result.headSha, attachedAt: result.attachedAt, linkId: link.id };
       // One per PR: the newest attach replaces the one before. Not kept is only a lost "Update" label.
-      await artifacts.update((list) => [...list.filter((item) => !(sameRepo(item.repo, pr.repo) && item.pr === pr.number)), record].slice(-500)).catch(() => {});
+      await changeArtifacts((list) => [...list.filter((item) => !(sameRepo(item.repo, pr.repo) && item.pr === pr.number)), record].slice(-500));
       return result;
     },
 
@@ -813,7 +833,7 @@ export function createShareService(deps: {
     async attachedArtifact(prUrl: string): Promise<AttachedArtifact | null> {
       const pr = prOfUrl(prUrl);
       if (!pr) return null;
-      const found = artifactOf(await artifacts.load().catch(() => []), pr.repo, pr.number);
+      const found = artifactOf(await loadArtifacts(), pr.repo, pr.number);
       return found ? { number: found.number, url: found.url, headSha: found.headSha, attachedAt: found.attachedAt } : null;
     },
 
@@ -869,12 +889,12 @@ export function createShareService(deps: {
       // The PR artifact that links here: deleted by number when asked, and then forgotten. Kept, it is remembered, so
       // the dialog still offers to update it with a new link.
       let artifactError: string | undefined;
-      const artifact = options.deleteArtifact ? (await artifacts.load().catch(() => [] as StoredArtifact[])).find((item) => item.linkId === id) : undefined;
+      const artifact = options.deleteArtifact ? (await loadArtifacts()).find((item) => item.linkId === id) : undefined;
       if (artifact) {
         try {
           if (!deps.deleteArtifact) throw new Error('GitHub is not available.');
           await deps.deleteArtifact({ repo: artifact.repo, pr: artifact.pr, number: artifact.number });
-          await artifacts.update((list) => list.filter((item) => !(item.linkId === id && item.number === artifact.number))).catch(() => {});
+          await changeArtifacts((list) => list.filter((item) => !(item.linkId === id && item.number === artifact.number)));
         } catch (error) {
           artifactError = `The link was deleted, but the PR artifact couldn’t be: ${error instanceof Error ? error.message : String(error)}`;
         }
