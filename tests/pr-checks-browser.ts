@@ -465,10 +465,11 @@ void app.whenReady().then(async () => {
       };
     })()`);
     await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
-    await wait("document.querySelectorAll('.artifact-row').length===3");
+    // A stack lists each member's artifacts under its own checks.
+    await wait("document.querySelectorAll('.artifacts-group').length>0 && [...document.querySelectorAll('.artifacts-group')].every(g=>g.querySelectorAll('.artifact-row').length===3)");
     assert.ok(await js('window.artifactReads.every(r=>r.force)'), 'Refresh checks reads artifacts again, past the cache');
     assert.deepEqual(
-      await js("[...document.querySelectorAll('.artifact-row[data-stale]')].map(b=>b.querySelector('strong').textContent)"),
+      await js("[...document.querySelector('.artifacts-group').querySelectorAll('.artifact-row[data-stale]')].map(b=>b.querySelector('strong').textContent)"),
       ['Old benchmark'],
       'Only the artifact pinned to an earlier commit is stale'
     );
