@@ -33,6 +33,8 @@ import { Markdown } from './Markdown';
 import { Button } from './ui/button';
 import { timeAgo } from '../lib/utils';
 import { countRender } from '../lib/render-count';
+import { usePrArtifacts } from '../lib/use-pr-artifacts';
+import { PrArtifactDetail, PrArtifactRows, type ArtifactSelection } from './PrArtifacts';
 export interface CheckFocus {
   url: string;
   id?: string;
@@ -138,6 +140,18 @@ export function PrChecksView({
   const [requested, setRequested] = useState(false);
   const [filter, setFilter] = useState<CheckFilter>('all');
   const [selected, setSelected] = useState<Selection>();
+  // An artifact chosen in the list shows in the detail pane instead of the check, until a check is chosen again.
+  const [artifact, setArtifact] = useState<ArtifactSelection>();
+  const artifacts = usePrArtifacts(
+    subject.members.map((m) => ({ url: m.url, headSha: values[m.url]?.headSha ?? m.headSha })),
+    stateKey ?? subject.id,
+    active
+  );
+  const artifactResult = artifact && artifacts.values[artifact.url];
+  const shownArtifact =
+    view === 'list' && artifact && artifactResult?.state === 'ok'
+      ? artifactResult.artifacts.find((a) => a.number === artifact.number)
+      : undefined;
   useEffect(() => {
     if (view !== 'graph' || !graphDetails) return;
     const frame = requestAnimationFrame(() => {
@@ -166,6 +180,7 @@ export function PrChecksView({
         snapshot && (snapshot.checks.find((c) => c.id === focus.id) ?? orderedChecks(snapshot.checks, 'all').at(0));
       if (snapshot && check) {
         setSelected({ snapshot, check });
+        setArtifact(undefined);
         setFilter('all');
         if (focus.id) setView('list');
         setHandledFocus(focus.nonce);
@@ -418,6 +433,7 @@ export function PrChecksView({
           size="sm"
           onClick={() => {
             refresh();
+            artifacts.refresh();
             setGraphRefresh((n) => n + 1);
           }}
           disabled={busy}
@@ -459,6 +475,7 @@ export function PrChecksView({
                     detailOrigin.current =
                       document.activeElement instanceof HTMLElement ? document.activeElement : null;
                   setSelected({ snapshot, check });
+                  setArtifact(undefined);
                   setGraphDetails(true);
                 }}
               />
@@ -519,6 +536,7 @@ export function PrChecksView({
                       className="check-row"
                       key={check.id}
                       aria-current={
+                        !shownArtifact &&
                         selected?.snapshot.url === member.url &&
                         selected.check.id === check.id &&
                         selected.snapshot.headSha === snapshot?.headSha
@@ -527,6 +545,7 @@ export function PrChecksView({
                       }
                       onClick={() => {
                         if (snapshot) setSelected({ snapshot, check });
+                        setArtifact(undefined);
                       }}
                     >
                       <CheckIcon
@@ -564,6 +583,11 @@ export function PrChecksView({
                       {snapshot.checks.length ? 'No checks match this filter. Choose All checks to see the full list.' : 'No checks reported for this commit.'}
                     </p>
                   )}
+                  <PrArtifactRows
+                    result={artifacts.values[member.url]}
+                    selected={shownArtifact && artifact}
+                    onSelect={setArtifact}
+                  />
                 </section>
               );
             })}
@@ -599,7 +623,14 @@ export function PrChecksView({
               <div className="workflow-detail-navigation" ref={setDetailNavigation} />
             </div>
           )}
-          {!selected || !displayedCheck ? (
+          {shownArtifact && artifactResult?.state === 'ok' ? (
+            <PrArtifactDetail
+              key={`${artifactResult.url}:${shownArtifact.number}`}
+              artifact={shownArtifact}
+              result={artifactResult}
+              member={subject.members.find((m) => m.url === artifactResult.url)}
+            />
+          ) : !selected || !displayedCheck ? (
             <div className="checks-empty">
               {hasChecks ? (
                 <>

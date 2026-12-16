@@ -4905,6 +4905,17 @@ button.review-submit-line:hover span { text-decoration:underline; text-underline
 .check-output { margin:20px 0; }
 .check-output summary { cursor:pointer; font-weight:500; }
 .checks-update { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:12px 16px; background:var(--muted); margin-bottom:20px; }
+/* PR artifacts (GitHub preview): a group under each PR's checks, and one artifact in the detail pane. */
+.artifacts-group { margin-top:16px; }
+.artifacts-group h3 { display:flex; align-items:baseline; gap:6px; padding:0 16px 6px; font-size:var(--type-caption); font-weight:600; color:var(--muted-foreground); }
+.artifacts-group h3 span { font-weight:400; font-variant-numeric:tabular-nums; }
+.artifacts-group .github-scope-prompt { margin:0 16px; }
+.artifact-stale { color:var(--color-warning); }
+.check-row[aria-current=true] .artifact-stale { color:inherit; }
+.artifact-view-switch { display:flex; gap:4px; margin-bottom:4px; }
+.artifact-frame { display:block; width:100%; height:min(70vh, 720px); min-height:240px; margin-top:8px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.artifact-source { max-height:70vh; overflow:auto; margin-top:8px; padding:12px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--muted); font-family:var(--font-mono); font-size:var(--type-caption); white-space:pre-wrap; overflow-wrap:anywhere; }
+.check-detail .artifact-markdown { max-width:75ch; overflow-wrap:anywhere; }
 .checks-empty { display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:24px 0; color:var(--muted-foreground); }
 .checks-empty h2 { color:var(--foreground); font-size:var(--type-section-title); font-weight:600; }
 .checks-tab-count { margin-left:6px; color:var(--color-danger); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }

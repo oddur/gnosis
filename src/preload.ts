@@ -11,6 +11,7 @@ import type { OpenTarget } from '../lib/pr-open-targets';
 import type { OnboardingState, SetupDraft } from '../lib/onboarding';
 import type { HarnessEnvironment, EnvironmentVariable } from '../lib/harness-environment';
 import type { CheckTarget, CheckSelection, ChecksOptions, PrChecks, CheckDetails, CheckLog } from '../lib/pr-checks';
+import type { PrArtifactsResult, PrArtifactsTarget } from '../lib/pr-artifacts';
 import type { ExplanationMarkdownRequest } from '../lib/explanation-markdown';
 import type { MarkdownReviewRequest, MarkdownReview } from '../lib/markdown-review';
 import type { FileKinds, FileFilterState } from '../lib/file-kinds';
@@ -622,6 +623,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('workflow-graph', input, options),
   getPrChecks: (target: CheckTarget, options?: ChecksOptions): Promise<PrChecks | undefined> =>
     ipcRenderer.invoke('pr-checks', target, options),
+  getPrArtifacts: (target: PrArtifactsTarget, options?: { force?: boolean }): Promise<PrArtifactsResult> =>
+    ipcRenderer.invoke('pr-artifacts', target, options),
   getCachedCheckDetails: (target: CheckSelection): Promise<CheckDetails | undefined> =>
     ipcRenderer.invoke('cached-check-details', target),
   getCheckDetails: (target: CheckSelection, options?: { force?: boolean }): Promise<CheckDetails> =>

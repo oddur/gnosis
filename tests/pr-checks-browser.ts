@@ -450,6 +450,68 @@ void app.whenReady().then(async () => {
     await capture('estimates-narrow-dark');
     await js("document.documentElement.classList.remove('dark')");
     await resize(1280, 800);
+    // PR artifacts (GitHub preview) list under the PR's checks and open in the detail pane (components/PrArtifacts.tsx).
+    await js(`(()=>{
+      window.artifactReads=[];
+      const html='<!doctype html><html><head><title>artifact-fixture</title></head><body><p>Static</p><script>document.body.insertAdjacentHTML("beforeend","<p id=ran>Script ran</p>")</script></body></html>';
+      window.electronAPI.getPrArtifacts=async(input,options)=>{
+        window.artifactReads.push({url:input.url,force:!!options?.force});
+        const artifact=(number,name,type,body,commitOid)=>({number,name,type,body,commitOid,creator:'octocat',updatedBy:'octocat',updatedAt:'2026-12-16T11:24:15Z'});
+        return {state:'ok',url:input.url,headSha:input.headSha,checkedAt:Date.now(),artifacts:[
+          artifact(1,'Coverage report','generic','# Coverage\n\n- Lines: 91%\n- Branches: 84%\n\n\`\`\`ts\nconst covered = true;\n\`\`\`',input.headSha),
+          artifact(2,'Old benchmark','generic','## Benchmark\n\nFrom an earlier push.','a'.repeat(40)),
+          artifact(3,'Interactive report','embedded_html',html,null),
+        ]};
+      };
+    })()`);
+    await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
+    await wait("document.querySelectorAll('.artifact-row').length===3");
+    assert.ok(await js('window.artifactReads.every(r=>r.force)'), 'Refresh checks reads artifacts again, past the cache');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.artifact-row[data-stale]')].map(b=>b.querySelector('strong').textContent)"),
+      ['Old benchmark'],
+      'Only the artifact pinned to an earlier commit is stale'
+    );
+    const artifactRow = (name: string) =>
+      `[...document.querySelectorAll('.artifact-row')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(name)})`;
+    await js(`${artifactRow('Coverage report')}.click()`);
+    await wait("document.querySelector('.artifact-detail h2')?.textContent==='Coverage report'");
+    assert.equal(await js("document.querySelectorAll('.artifact-detail .markdown-body li').length"), 2, 'Markdown renders');
+    assert.ok(await js("!!document.querySelector('.artifact-detail .markdown-body pre')"), 'Code blocks render');
+    assert.ok(await js("[...document.querySelectorAll('.artifact-detail a')].some(a=>a.textContent.includes('Open on GitHub')&&a.href.endsWith('/artifacts'))"));
+    assert.ok(await js("!document.querySelector('.check-row:not(.artifact-row)[aria-current=true]')"), 'The chosen artifact, not a check, is current');
+    assert.ok(await js("!document.querySelector('.artifact-detail .checks-update')"), 'An artifact pinned to the head is not stale');
+    await js(`${artifactRow('Old benchmark')}.click()`);
+    await wait("document.querySelector('.artifact-detail h2')?.textContent==='Old benchmark'");
+    assert.ok(await js("document.querySelector('.artifact-detail .checks-update')?.textContent.includes('earlier commit')"));
+    await js(`${artifactRow('Interactive report')}.click()`);
+    await wait("!!document.querySelector('.artifact-detail iframe.artifact-frame')");
+    assert.equal(await js("document.querySelector('.artifact-frame').getAttribute('sandbox')"), 'allow-scripts', 'Never allow-same-origin');
+    assert.ok(await js("document.querySelector('.artifact-frame').srcdoc.startsWith('<!doctype html><meta http-equiv=\"Content-Security-Policy\"')"));
+    // The artifact's script runs, in an opaque origin that cannot reach the app.
+    const deadline = Date.now() + 10_000;
+    let frame: Electron.WebFrameMain | undefined;
+    while (!frame && Date.now() < deadline) {
+      for (const candidate of win.webContents.mainFrame.framesInSubtree) {
+        if (candidate === win.webContents.mainFrame) continue;
+        const ran = await candidate
+          .executeJavaScript("document.title==='artifact-fixture' && !!document.getElementById('ran')")
+          .catch(() => false);
+        if (ran) frame = candidate;
+      }
+      // timing-ok: poll
+      if (!frame) await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!frame) throw Error('The HTML artifact frame never ran its script. Frames: ' + win.webContents.mainFrame.framesInSubtree.map((f) => f.url).join(', '));
+    assert.equal(await frame.executeJavaScript('origin'), 'null');
+    assert.equal(await frame.executeJavaScript("(()=>{try{return String(parent.document.title)}catch{return 'blocked'}})()"), 'blocked');
+    assert.equal(await frame.executeJavaScript("typeof window.electronAPI"), 'undefined');
+    await capture('artifact-html-light');
+    await click('Source');
+    await wait("document.querySelector('.artifact-source')?.textContent.includes('<script>')");
+    assert.ok(await js("!document.querySelector('.artifact-frame')"));
+    await js(`${row('Package')}.click()`);
+    await wait("!document.querySelector('.artifact-detail') && document.querySelector('.check-detail-header h2')?.textContent==='Package'");
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);

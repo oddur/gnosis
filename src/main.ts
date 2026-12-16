@@ -87,6 +87,7 @@ import { setHarnessEnvironmentLoader } from '../lib/providers/environment';
 import type { EnvironmentVariable } from '../lib/harness-environment';
 import { createChatRuns, waitForChatContext } from './chat-runs';
 import { readPrChecks, readCurrentPrChecks, readPrChecksBatch, readCheckDetails, cachedCheckDetails, withCachedCheckDetails, readCheckLog, prefetchCheckLog, failingRunJobs, rerunChecks, savedPrChecks } from './pr-checks-service';
+import { readPrArtifacts, validArtifactsTarget } from './pr-artifacts-service';
 import { checkGroup, prChecksCacheKey, type CheckTarget, type CheckSelection, type ChecksOptions } from '../lib/pr-checks';
 import { createMarkdownReviewService } from './markdown-review-service';
 import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type SchemaModel } from './schema-diff-service';
@@ -7827,6 +7828,13 @@ ipcMain.handle('pr-checks', (_event, input: CheckTarget, options: ChecksOptions 
       async fresh => (await getPrMetadata(client, owner, repo, pullNumber, fresh)).headSha);
     return value && withCachedCheckDetails(client, value);
   }), { automatic });
+});
+// PR artifacts (GitHub preview), read-only in Checks. A push changes the head, and the view then forces a read.
+ipcMain.handle('pr-artifacts', (_event, raw: unknown, options: { force?: boolean } = {}) => {
+  const input = validArtifactsTarget(raw);
+  const force = options?.force === true;
+  return withGitHubPriority(force ? 'interactive' : 'foreground', () => checkAccount(client => readPrArtifacts(client, input, { force })),
+    { automatic: !force });
 });
 // A prediction warms the graph the Checks graph view opens on: the PR (or stack member) with failing checks, else
 // the first, and its preferred run (failed, then running), with that run's jobs and workflow definitions. Light

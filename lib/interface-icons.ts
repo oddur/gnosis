@@ -1,6 +1,6 @@
 import {
   Activity, BookMarked, BookOpen, Bookmark, CircleAlert, CircleCheck, CircleHelp, CircleMinus,
-  Clock3, Copy, FileDiff, FileText, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest,
+  Clock3, Copy, FileCode, FileDiff, FileText, FolderGit2, GitBranch, GitCommitHorizontal, GitPullRequest,
   History, Inbox, Layers, LayoutList, Lightbulb, ListChecks, MessageSquare,
   MessageSquarePlus, MessagesSquare, Network, NotebookPen, RefreshCw, RotateCcw, Settings, Star, UserRound, VolumeX, AlarmClock,
   CircleX, Eye, GitCompareArrows, GitMerge, GitMergeConflict, LayoutDashboard, MessageSquareWarning, Bot,
@@ -31,6 +31,12 @@ export const workspaceSections = {
   // Open in worktree: the PR's linked worktree, with its local changes and terminal.
   worktree: { label: 'Worktree', icon: FolderGit2 },
 } satisfies Record<WorkspaceTab, { label: string; icon: LucideIcon }>;
+
+/** PR artifacts in Checks, by type: a Markdown document or an HTML page. */
+export const artifactIcons = { generic: FileText, embedded_html: FileCode } satisfies Record<
+  import('./pr-artifacts').PrArtifactType,
+  LucideIcon
+>;
 
 /** Shared choices for features appearing in menus, search and toolbars. */
 export const workbenchIcons = {
