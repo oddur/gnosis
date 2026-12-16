@@ -209,7 +209,7 @@ function ShareFixture() {
           share.created.push({ options, repos, title: snapshot.meta.title });
           if (params.has('hold')) await new Promise<void>((resolve) => (release = resolve));
           // A new id for each link: L000000000000000000001, then …02.
-          const id = `L${String(share.created.length).padStart(20, '0')}`;
+          const id = `L${String(share.created.length).padStart(21, '0')}`;
           return { id, url: `https://gnosis.to/e/${id}#key=${'k'.repeat(43)}`, expiresAt: null };
         },
         openExternal: (url) => {
